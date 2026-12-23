@@ -1,8 +1,10 @@
 // Dictionary (names Coucou always spells right, and replacements) and
 // Snippets (say a short phrase, paste a whole text). Port of FlowHubWords.swift.
 
+import { redrawPreservingFocus } from "../../views/a11y";
 import { h, clear } from "../../views/dom";
 import { t, tl } from "../../i18n/i18n";
+import { liveBannerSlot } from "../../core/live-region";
 import {
   FlowBridge,
   type Replacement,
@@ -16,18 +18,22 @@ import { mountFlowAssetChrome } from "../flow-transfer";
 import {
   button,
   card,
+  createInlineEditorScope,
   emptyState,
   fieldRow,
   icon,
   iconButton,
   label,
   select,
+  setContextualLabel,
   textArea,
   textInput,
 } from "../ui";
 
 const OFFLINE_HINT =
   "Termos de um único caractere ou só símbolos não se aplicam offline no dicionário. Use uma regra de Substituição.";
+
+let nextOfflineHintId = 0;
 
 export interface SnippetPlaceholder {
   token: string;
@@ -36,21 +42,21 @@ export interface SnippetPlaceholder {
 }
 
 export const SNIPPET_PLACEHOLDERS: readonly SnippetPlaceholder[] = [
-  { token: "{date}", label: "{date}", description: "Data atual (AAAA-MM-DD)" },
-  { token: "{time}", label: "{time}", description: "Hora atual (HH:MM)" },
+  { token: "{date}", label: "Data", description: "Data atual (AAAA-MM-DD)" },
+  { token: "{time}", label: "Hora", description: "Hora atual (HH:MM)" },
   {
     token: "{datetime}",
-    label: "{datetime}",
+    label: "Data e hora",
     description: "Data e hora atuais",
   },
   {
     token: "{clipboard}",
-    label: "{clipboard}",
+    label: "Texto copiado",
     description: "Texto copiado na área de transferência",
   },
   {
     token: "{cursor}",
-    label: "{cursor}",
+    label: "Cursor",
     description: "Posição do cursor após colar",
   },
 ];
@@ -195,7 +201,7 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
   let replacementQuery = "";
   let editingReplacementId: string | null = null;
 
-  const { write, undo, showNotice, transfer } = mountFlowAssetChrome(
+  const { write, showError, undo, showNotice, transfer } = mountFlowAssetChrome(
     page,
     ctx,
     {
@@ -216,10 +222,15 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     },
   );
 
-  const fail = (msg: string) => {
+  const showValidationError = (
+    msg: string,
+    controls: Element | Iterable<Element | null | undefined>,
+  ) => {
     showNotice("");
-    return write(async () => {
-      throw new Error(msg);
+    showError(msg, {
+      controls,
+      focusFirst: true,
+      clearOnInput: true,
     });
   };
 
@@ -237,24 +248,46 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
 
   // ── Words ──
   const chips = h("div", { class: "hub-chips" });
-  const wordHint = h("div", { class: "hub-note hub-offline-hint" });
-  wordHint.hidden = true;
+  const wordHintId = `hub-offline-hint-${++nextOfflineHintId}`;
+  const wordHint = liveBannerSlot({
+    class: "hub-note hub-offline-hint",
+    politeness: "polite",
+    hideWhenEmpty: true,
+    attrs: { id: wordHintId },
+  });
   const wordField = textInput(tl("Add a word"), {
     placeholder: tl("Add a word, e.g. Supabase"),
     fieldStyle: "flex:1",
     onEnter: () => void addWord(),
   });
   const wordInput = wordField.input;
+  const syncWordHintDescribedBy = (visible: boolean) => {
+    const existing = wordInput.getAttribute("aria-describedby")?.trim();
+    const tokens = existing ? existing.split(/\s+/) : [];
+    if (visible) {
+      if (!tokens.includes(wordHintId)) {
+        tokens.push(wordHintId);
+        wordInput.setAttribute("aria-describedby", tokens.join(" "));
+      }
+    } else {
+      const remaining = tokens.filter((id) => id !== wordHintId);
+      if (remaining.length > 0) {
+        wordInput.setAttribute("aria-describedby", remaining.join(" "));
+      } else {
+        wordInput.removeAttribute("aria-describedby");
+      }
+    }
+  };
   const updateWordHint = () => {
     const val = (wordInput.value ?? "").trim();
     const showInputHint = Boolean(val) && !canMatchOffline(val);
     const hasNonOfflineSaved = words.some((w) => !canMatchOffline(w));
     if (showInputHint || hasNonOfflineSaved) {
-      wordHint.textContent = OFFLINE_HINT;
-      wordHint.hidden = false;
+      wordHint.show(OFFLINE_HINT);
+      syncWordHintDescribedBy(true);
     } else {
-      wordHint.textContent = "";
-      wordHint.hidden = true;
+      wordHint.clear();
+      syncWordHintDescribedBy(false);
     }
   };
   wordInput.addEventListener("input", updateWordHint);
@@ -273,11 +306,17 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
   const addWord = async () => {
     const w = (wordInput.value ?? "").trim();
     if (!w) {
-      await fail("Escreva uma palavra para adicionar. Nada foi salvo.");
+      showValidationError(
+        "Escreva uma palavra para adicionar. Nada foi salvo.",
+        wordInput,
+      );
       return;
     }
     if (words.some((x) => x.toLowerCase() === w.toLowerCase())) {
-      await fail(`A palavra «${w}» já está no dicionário. Nada foi salvo.`);
+      showValidationError(
+        `A palavra «${w}» já está no dicionário. Nada foi salvo.`,
+        wordInput,
+      );
       return;
     }
     if (await save({ words: [...words, w], replacements })) {
@@ -286,96 +325,105 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     }
   };
   const drawWords = () => {
-    clear(chips);
     updateWordHint();
-    if (words.length === 0) {
-      const emptyCard = emptyState(
-        "Nenhuma palavra no dicionário",
-        t("No word yet. Add the names, brands and jargon Coucou gets wrong."),
-        [
-          button(
-            "Adicionar palavra",
-            () => {
-              wordInput.focus?.();
-            },
-            "",
-            true,
-          ),
-        ],
-      );
-      emptyCard.classList.add("hub-state-compact");
-      chips.append(emptyCard);
-      return;
-    }
-    const filtered = wordQuery
-      ? words.filter((w) => matchesSearch(w, wordQuery))
-      : words;
-    if (filtered.length === 0) {
-      const emptyCard = emptyState(
-        "Nenhuma palavra encontrada.",
-        "Tente outro termo ou limpe o filtro para ver todo o dicionário.",
-        [
-          button(
-            "Limpar filtro",
-            () => {
-              wordSearchField.input.value = "";
-              wordQuery = "";
-              drawWords();
-              wordSearchField.input.focus?.();
-            },
-            "",
-            true,
-          ),
-        ],
-      );
-      emptyCard.classList.add("hub-state-compact");
-      chips.append(emptyCard);
-      return;
-    }
-    for (const w of filtered) {
-      const remove = h("button", {
-        type: "button",
-        class: "hit-target",
-        title: t("Delete"),
-        "aria-label": t("Delete"),
-      });
-      remove.append(icon("x"));
-      remove.addEventListener("click", () => {
-        const index = words.indexOf(w);
-        void save({ words: words.filter((x) => x !== w), replacements }).then(
-          (ok) => {
-            if (!ok) return;
-            undo.show(
-              `Palavra «${w}» removida.`,
-              async () => {
-                if (words.some((x) => x.toLowerCase() === w.toLowerCase()))
-                  return true;
-                const restored = [...words];
-                restored.splice(
-                  Math.max(0, Math.min(index, restored.length)),
-                  0,
-                  w,
-                );
-                return save({ words: restored, replacements });
+    redrawPreservingFocus(
+      chips,
+      () => {
+        if (words.length === 0) {
+          const emptyCard = emptyState(
+            "Nenhuma palavra no dicionário",
+            t(
+              "No word yet. Add the names, brands and jargon Coucou gets wrong.",
+            ),
+            [
+              button(
+                "Adicionar palavra",
+                () => {
+                  wordInput.focus?.();
+                },
+                "",
+                true,
+              ),
+            ],
+          );
+          emptyCard.classList.add("hub-state-compact");
+          chips.append(emptyCard);
+          return;
+        }
+        const filtered = wordQuery
+          ? words.filter((w) => matchesSearch(w, wordQuery))
+          : words;
+        if (filtered.length === 0) {
+          const emptyCard = emptyState(
+            "Nenhuma palavra encontrada.",
+            "Tente outro termo ou limpe o filtro para ver todo o dicionário.",
+            [
+              button(
+                "Limpar filtro",
+                () => {
+                  wordSearchField.input.value = "";
+                  wordQuery = "";
+                  drawWords();
+                  wordSearchField.input.focus?.();
+                },
+                "",
+                true,
+              ),
+            ],
+          );
+          emptyCard.classList.add("hub-state-compact");
+          chips.append(emptyCard);
+          return;
+        }
+        for (const w of filtered) {
+          const remove = h("button", {
+            type: "button",
+            class: "hit-target",
+            title: t("Delete"),
+            "data-focus-key": `dict-word-remove-${encodeURIComponent(w)}`,
+          });
+          setContextualLabel(remove, t("Delete"), w);
+          remove.append(icon("x"));
+          remove.addEventListener("click", () => {
+            const index = words.indexOf(w);
+            void save({
+              words: words.filter((x) => x !== w),
+              replacements,
+            }).then((ok) => {
+              if (!ok) return;
+              undo.show(
+                `Palavra «${w}» removida.`,
+                async () => {
+                  if (words.some((x) => x.toLowerCase() === w.toLowerCase()))
+                    return true;
+                  const restored = [...words];
+                  restored.splice(
+                    Math.max(0, Math.min(index, restored.length)),
+                    0,
+                    w,
+                  );
+                  return save({ words: restored, replacements });
+                },
+                `Palavra «${w}» restaurada.`,
+              );
+            });
+          });
+          const offlineOk = canMatchOffline(w);
+          chips.append(
+            h(
+              "span",
+              {
+                class: offlineOk ? "hub-chip" : "hub-chip hub-chip-hint",
+                ...(offlineOk ? {} : { title: OFFLINE_HINT }),
               },
-              `Palavra «${w}» restaurada.`,
-            );
-          },
-        );
-      });
-      const offlineOk = canMatchOffline(w);
-      chips.append(
-        h(
-          "span",
-          {
-            class: offlineOk ? "hub-chip" : "hub-chip hub-chip-hint",
-            ...(offlineOk ? {} : { title: OFFLINE_HINT }),
-          },
-          h("span", { text: w }),
-          remove,
-        ),
-      );
-    }
+              h("span", { text: w }),
+              remove,
+            ),
+          );
+        }
+      },
+      { fallback: () => (wordQuery ? wordSearchField.input : wordInput) },
+    );
   };
   const wordsCard = card(
     h(
@@ -386,7 +434,7 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     ),
     transfer.previewEl,
     h("div", { class: "hub-filter-row" }, wordSearchField.el),
-    wordHint,
+    wordHint.el,
     chips,
   );
   wordsCard.dataset.anchor = "flow.dictionary";
@@ -425,11 +473,25 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
       drawReplacements();
     },
   });
+  const replacementEditor = createInlineEditorScope();
+  let focusReplacementEditor = false;
+  const closeReplacementEdit = (restoreFocus: boolean) => {
+    editingReplacementId = null;
+    focusReplacementEditor = false;
+    drawReplacements();
+    replacementEditor.close(restoreFocus);
+  };
   const addReplacement = async () => {
     const f = (from.value ?? "").trim();
     const w = (to.value ?? "").trim();
     if (!f || !w) {
-      await fail("Preencha os campos Ouvido e Escrito. Nada foi salvo.");
+      const invalid = [!f ? from : null, !w ? to : null].filter(
+        (el): el is HTMLInputElement => el !== null,
+      );
+      showValidationError(
+        "Preencha os campos Ouvido e Escrito. Nada foi salvo.",
+        invalid,
+      );
       return;
     }
     const existing = replacements.find(
@@ -457,157 +519,213 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     }
   };
   const drawReplacements = () => {
-    clear(list);
-    const filtered = replacementQuery
-      ? replacements.filter((r) =>
-          matchesSearch(`${r.from} ${r.to}`, replacementQuery),
-        )
-      : replacements;
-    if (replacements.length > 0 && filtered.length === 0) {
-      const emptyCard = emptyState(
-        "Nenhuma substituição encontrada.",
-        "Tente outro termo ou limpe o filtro para ver todas as substituições.",
-        [
-          button(
-            "Limpar filtro",
-            () => {
-              replacementSearchField.input.value = "";
-              replacementQuery = "";
-              drawReplacements();
-              replacementSearchField.input.focus?.();
-            },
-            "",
-            true,
-          ),
-        ],
-      );
-      emptyCard.classList.add("hub-state-compact");
-      list.append(emptyCard);
-      return;
-    }
-    for (const r of filtered) {
-      if (editingReplacementId === r.id) {
-        const editFromField = textInput(tl("Heard"), {
-          placeholder: tl("Heard"),
-          value: r.from,
-          visuallyHiddenLabel: true,
-        });
-        const editFrom = editFromField.input;
-        const saveEdit = async () => {
-          const f = (editFrom.value ?? "").trim();
-          const w = (editTo.value ?? "").trim();
-          if (!f || !w) {
-            await fail("Preencha os campos Ouvido e Escrito. Nada foi salvo.");
-            return;
+    redrawPreservingFocus(
+      list,
+      () => {
+        const filtered = replacementQuery
+          ? replacements.filter((r) =>
+              matchesSearch(`${r.from} ${r.to}`, replacementQuery),
+            )
+          : replacements;
+        if (replacements.length > 0 && filtered.length === 0) {
+          if (replacementEditor.active) {
+            replacementEditor.close(false);
           }
-          const collision = replacements.find(
-            (x) => x.id !== r.id && x.from.toLowerCase() === f.toLowerCase(),
+          const emptyCard = emptyState(
+            "Nenhuma substituição encontrada.",
+            "Tente outro termo ou limpe o filtro para ver todas as substituições.",
+            [
+              button(
+                "Limpar filtro",
+                () => {
+                  replacementSearchField.input.value = "";
+                  replacementQuery = "";
+                  drawReplacements();
+                  replacementSearchField.input.focus?.();
+                },
+                "",
+                true,
+              ),
+            ],
           );
-          const next = replacements
-            .filter((x) => x.id !== collision?.id)
-            .map((x) => (x.id === r.id ? { ...x, from: f, to: w } : x));
-          const overwriteMsg = collision
-            ? `Substituição anterior para «${collision.from}» foi substituída por «${w}».`
-            : "";
-          if (await save({ words, replacements: next }, overwriteMsg)) {
-            editingReplacementId = null;
-            drawReplacements();
-          }
-        };
-        const editToField = textInput(tl("Written"), {
-          placeholder: tl("Written"),
-          value: r.to,
-          visuallyHiddenLabel: true,
-          onEnter: () => void saveEdit(),
-        });
-        const editTo = editToField.input;
-        const onKey = (e: KeyboardEvent) => {
-          if (e.key === "Escape") {
-            editingReplacementId = null;
-            drawReplacements();
-          }
-        };
-        editFrom.addEventListener("keydown", onKey);
-        editTo.addEventListener("keydown", onKey);
-        list.append(
-          h(
-            "div",
-            { class: "hub-list-row hub-replacement-edit" },
-            h(
+          emptyCard.classList.add("hub-state-compact");
+          list.append(emptyCard);
+          return;
+        }
+        let editorRow: HTMLElement | null = null;
+        let editorInput: HTMLInputElement | null = null;
+        let editorId: string | null = null;
+        for (const r of filtered) {
+          if (editingReplacementId === r.id) {
+            const editFromField = textInput(tl("Heard"), {
+              placeholder: tl("Heard"),
+              value: r.from,
+              visuallyHiddenLabel: true,
+            });
+            const editFrom = editFromField.input;
+            editFrom.setAttribute(
+              "data-focus-key",
+              `replacement-edit-from-${r.id}`,
+            );
+            const saveEdit = async () => {
+              const f = (editFrom.value ?? "").trim();
+              const w = (editTo.value ?? "").trim();
+              if (!f || !w) {
+                const invalid = [
+                  !f ? editFrom : null,
+                  !w ? editTo : null,
+                ].filter((el): el is HTMLInputElement => el !== null);
+                showValidationError(
+                  "Preencha os campos Ouvido e Escrito. Nada foi salvo.",
+                  invalid,
+                );
+                return;
+              }
+              const collision = replacements.find(
+                (x) =>
+                  x.id !== r.id && x.from.toLowerCase() === f.toLowerCase(),
+              );
+              const next = replacements
+                .filter((x) => x.id !== collision?.id)
+                .map((x) => (x.id === r.id ? { ...x, from: f, to: w } : x));
+              const overwriteMsg = collision
+                ? `Substituição anterior para «${collision.from}» foi substituída por «${w}».`
+                : "";
+              if (await save({ words, replacements: next }, overwriteMsg)) {
+                closeReplacementEdit(true);
+              }
+            };
+            const editToField = textInput(tl("Written"), {
+              placeholder: tl("Written"),
+              value: r.to,
+              visuallyHiddenLabel: true,
+              onEnter: () => void saveEdit(),
+            });
+            const editTo = editToField.input;
+            editTo.setAttribute(
+              "data-focus-key",
+              `replacement-edit-to-${r.id}`,
+            );
+            const cancelBtn = button(
+              t("Cancel"),
+              () => {
+                closeReplacementEdit(true);
+              },
+              "subtle",
+              true,
+            );
+            cancelBtn.setAttribute(
+              "data-focus-key",
+              `replacement-edit-cancel-${r.id}`,
+            );
+            const saveBtn = button(
+              t("Save"),
+              () => void saveEdit(),
+              "primary",
+              true,
+            );
+            saveBtn.setAttribute(
+              "data-focus-key",
+              `replacement-edit-save-${r.id}`,
+            );
+            const rowEl = h(
               "div",
-              { class: "grow hub-pair" },
-              editFromField.el,
-              h("span", { class: "arrow", text: "→" }),
-              editToField.el,
+              { class: "hub-list-row hub-replacement-edit" },
               h(
                 "div",
-                { class: "hub-inline-actions" },
-                button(
-                  t("Cancel"),
-                  () => {
-                    editingReplacementId = null;
-                    drawReplacements();
-                  },
-                  "subtle",
-                  true,
-                ),
-                button(t("Save"), () => void saveEdit(), "primary", true),
+                { class: "grow hub-pair" },
+                editFromField.el,
+                h("span", { class: "arrow", text: "→" }),
+                editToField.el,
+                h("div", { class: "hub-inline-actions" }, cancelBtn, saveBtn),
               ),
-            ),
-          ),
-        );
-        continue;
-      }
-      list.append(
-        h(
-          "div",
-          { class: "hub-list-row" },
-          h(
-            "div",
-            { class: "grow hub-pair" },
-            h("span", { text: r.from }),
-            h("span", { class: "arrow", text: "→" }),
-            h("b", { text: r.to, style: "font-weight:600" }),
+            );
+            list.append(rowEl);
+            editorRow = rowEl;
+            editorInput = editFrom;
+            editorId = r.id;
+            continue;
+          }
+          const pairLabel = `${r.from} → ${r.to}`;
+          const editBtn = iconButton("pencil", t("Edit"), () => {
+            editingReplacementId = r.id;
+            focusReplacementEditor = true;
+            drawReplacements();
+          });
+          setContextualLabel(editBtn, t("Edit"), pairLabel);
+          editBtn.setAttribute("data-focus-key", `replacement-edit-${r.id}`);
+          const deleteBtn = iconButton("trash", t("Delete"), () => {
+            const index = replacements.findIndex((x) => x.id === r.id);
+            const removed = r;
+            void save({
+              words,
+              replacements: replacements.filter((x) => x.id !== r.id),
+            }).then((ok) => {
+              if (!ok) return;
+              if (editingReplacementId === r.id) {
+                editingReplacementId = null;
+                focusReplacementEditor = false;
+                replacementEditor.close(false);
+              }
+              undo.show(
+                `Substituição «${removed.from}» removida.`,
+                async () => {
+                  if (replacements.some((x) => x.id === removed.id))
+                    return true;
+                  const restored = [...replacements];
+                  restored.splice(
+                    Math.max(0, Math.min(index, restored.length)),
+                    0,
+                    removed,
+                  );
+                  return save({ words, replacements: restored });
+                },
+                `Substituição «${removed.from}» restaurada.`,
+              );
+            });
+          });
+          setContextualLabel(deleteBtn, t("Delete"), pairLabel);
+          deleteBtn.setAttribute(
+            "data-focus-key",
+            `replacement-delete-${r.id}`,
+          );
+          list.append(
             h(
               "div",
-              { class: "hub-inline-actions" },
-              iconButton("pencil", t("Edit"), () => {
-                editingReplacementId = r.id;
-                drawReplacements();
-              }),
-              iconButton("trash", t("Delete"), () => {
-                const index = replacements.findIndex((x) => x.id === r.id);
-                const removed = r;
-                void save({
-                  words,
-                  replacements: replacements.filter((x) => x.id !== r.id),
-                }).then((ok) => {
-                  if (!ok) return;
-                  if (editingReplacementId === r.id) {
-                    editingReplacementId = null;
-                  }
-                  undo.show(
-                    `Substituição «${removed.from}» removida.`,
-                    async () => {
-                      if (replacements.some((x) => x.id === removed.id))
-                        return true;
-                      const restored = [...replacements];
-                      restored.splice(
-                        Math.max(0, Math.min(index, restored.length)),
-                        0,
-                        removed,
-                      );
-                      return save({ words, replacements: restored });
-                    },
-                    `Substituição «${removed.from}» restaurada.`,
-                  );
-                });
-              }),
+              { class: "hub-list-row" },
+              h(
+                "div",
+                { class: "grow hub-pair" },
+                h("span", { text: r.from }),
+                h("span", { class: "arrow", text: "→" }),
+                h("b", { text: r.to, style: "font-weight:600" }),
+                h("div", { class: "hub-inline-actions" }, editBtn, deleteBtn),
+              ),
             ),
-          ),
-        ),
-      );
-    }
+          );
+        }
+        if (editorRow && editorInput && editorId) {
+          if (focusReplacementEditor) {
+            focusReplacementEditor = false;
+            replacementEditor.open({
+              container: editorRow,
+              initialFocus: editorInput,
+              trigger: () =>
+                replacementQuery ? replacementSearchField.input : from,
+              triggerFocusKey: `replacement-edit-${editorId}`,
+              focusRoot: list,
+              onEscape: () => closeReplacementEdit(true),
+            });
+          } else {
+            replacementEditor.rebind(editorRow);
+          }
+        }
+      },
+      {
+        fallback: () =>
+          replacementQuery ? replacementSearchField.input : from,
+      },
+    );
   };
   page.append(
     card(
@@ -628,17 +746,18 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
 
 export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
   let snippets: Snippet[] = (await FlowBridge.snippets()) ?? [];
-  const { write, undo, showNotice } = mountFlowAssetChrome(page, ctx, {
-    kind: "snippets",
-    title: t("Snippets"),
-    subtitle: t(
-      "Say the trigger while dictating: Coucou pastes the whole text in its place.",
-    ),
-    onImported: async () => {
-      snippets = (await FlowBridge.snippets()) ?? [];
-      draw();
-    },
-  });
+  const { write, showError, clearError, undo, showNotice } =
+    mountFlowAssetChrome(page, ctx, {
+      kind: "snippets",
+      title: t("Snippets"),
+      subtitle: t(
+        "Say the trigger while dictating: Coucou pastes the whole text in its place.",
+      ),
+      onImported: async () => {
+        snippets = (await FlowBridge.snippets()) ?? [];
+        draw();
+      },
+    });
   const save = async (next: Snippet[]) => {
     showNotice("");
     if ((await write(() => FlowBridge.setSnippets(next))) !== "saved")
@@ -731,23 +850,45 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     },
     { labelledByRow: true },
   );
-  const cancel = button(t("Cancel"), () => edit(null));
+  const restoreEditFocus = (editedId: string | null) => {
+    if (editedId) {
+      const editBtn = list.querySelector(
+        `[data-focus-key="snippet-edit-${editedId}"]`,
+      ) as HTMLElement | null;
+      if (editBtn && typeof editBtn.focus === "function") {
+        editBtn.focus();
+        return;
+      }
+    }
+    trigger.focus?.();
+  };
+  const cancelEdit = () => {
+    const editedId = editing?.id ?? null;
+    clearError();
+    restoreEditFocus(editedId);
+    edit(null);
+  };
+  const cancel = button(t("Cancel"), cancelEdit);
   const saveButton = button(
     t("Save"),
     async () => {
       const tr = trigger.value.trim();
       const tx = text.value;
       if (!tr) {
-        await write(async () => {
-          throw new Error(
-            "Escreva a frase que você vai dizer. Nada foi salvo.",
-          );
+        showNotice("");
+        showError("Escreva a frase que você vai dizer. Nada foi salvo.", {
+          controls: trigger,
+          focusFirst: true,
+          clearOnInput: true,
         });
         return;
       }
       if (!tx.trim()) {
-        await write(async () => {
-          throw new Error("Escreva o texto que será colado. Nada foi salvo.");
+        showNotice("");
+        showError("Escreva o texto que será colado. Nada foi salvo.", {
+          controls: text,
+          focusFirst: true,
+          clearOnInput: true,
         });
         return;
       }
@@ -773,28 +914,34 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     cancel.style.display = s ? "" : "none";
     updatePreview();
   };
-  page.append(
-    card(
-      formTitle,
-      fieldRow(tl("You say"), trigger, {
-        labelClass: "hub-note",
-        labelStyle: "width:80px",
-      }),
-      fieldRow("Disparar", modeSelect, {
-        labelClass: "hub-note",
-        labelStyle: "width:80px",
-      }),
-      textField.el,
-      placeholderBar,
-      previewBox,
-      h(
-        "div",
-        { class: "hub-row", style: "justify-content:flex-end" },
-        cancel,
-        saveButton,
-      ),
+  const formCard = card(
+    formTitle,
+    fieldRow(tl("You say"), trigger, {
+      labelClass: "hub-note",
+      labelStyle: "width:80px",
+    }),
+    fieldRow("Disparar", modeSelect, {
+      labelClass: "hub-note",
+      labelStyle: "width:80px",
+    }),
+    textField.el,
+    placeholderBar,
+    previewBox,
+    h(
+      "div",
+      { class: "hub-row", style: "justify-content:flex-end" },
+      cancel,
+      saveButton,
     ),
   );
+  formCard.addEventListener("keydown", (e: Event) => {
+    const ke = e as KeyboardEvent;
+    if (ke.key !== "Escape" || !editing) return;
+    ke.preventDefault();
+    ke.stopPropagation();
+    cancelEdit();
+  });
+  page.append(formCard);
   edit(null);
 
   const list = h("div", {});
@@ -802,48 +949,40 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
   listCard.dataset.anchor = "flow.snippets";
   page.append(listCard);
   const draw = () => {
-    clear(list);
-    if (snippets.length === 0) {
-      const emptyCard = emptyState(
-        "Nenhum trecho criado ainda",
-        t(
-          "No snippet yet. Your booking link, your signature, your address: say a few words, get the whole text.",
-        ),
-        [
-          button(
-            "Criar primeiro trecho",
-            () => {
-              edit(null);
-              trigger.focus?.();
-            },
-            "primary",
-            true,
-          ),
-        ],
-      );
-      emptyCard.classList.add("hub-state-compact");
-      list.append(emptyCard);
-      return;
-    }
-    for (const s of snippets) {
-      list.append(
-        h(
-          "div",
-          { class: "hub-list-row" },
-          h(
-            "div",
-            { class: "grow" },
-            h("div", {
-              style: "font:600 13.5px var(--font)",
-              text: `« ${s.trigger} »${s.mode === "exact" ? " · só a frase inteira" : ""}`,
-            }),
-            h("div", { class: "hub-snippet-text", text: s.text }),
-          ),
-          iconButton("pencil", t("Edit"), () => {
+    redrawPreservingFocus(
+      list,
+      () => {
+        if (snippets.length === 0) {
+          const emptyCard = emptyState(
+            "Nenhum trecho criado ainda",
+            t(
+              "No snippet yet. Your booking link, your signature, your address: say a few words, get the whole text.",
+            ),
+            [
+              button(
+                "Criar primeiro trecho",
+                () => {
+                  edit(null);
+                  trigger.focus?.();
+                },
+                "",
+                true,
+              ),
+            ],
+          );
+          emptyCard.classList.add("hub-state-compact");
+          list.append(emptyCard);
+          return;
+        }
+        for (const s of snippets) {
+          const editBtn = iconButton("pencil", t("Edit"), () => {
+            clearError();
             edit(s);
             trigger.focus();
-          }),
-          iconButton("trash", t("Delete"), async () => {
+          });
+          setContextualLabel(editBtn, t("Edit"), s.trigger);
+          editBtn.setAttribute("data-focus-key", `snippet-edit-${s.id}`);
+          const deleteBtn = iconButton("trash", t("Delete"), async () => {
             const index = snippets.findIndex((x) => x.id === s.id);
             const removed = s;
             if (await save(snippets.filter((x) => x.id !== s.id))) {
@@ -863,10 +1002,30 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
                 `Trecho «${removed.trigger}» restaurado.`,
               );
             }
-          }),
-        ),
-      );
-    }
+          });
+          setContextualLabel(deleteBtn, t("Delete"), s.trigger);
+          deleteBtn.setAttribute("data-focus-key", `snippet-delete-${s.id}`);
+          list.append(
+            h(
+              "div",
+              { class: "hub-list-row" },
+              h(
+                "div",
+                { class: "grow" },
+                h("div", {
+                  style: "font:600 13.5px var(--font)",
+                  text: `« ${s.trigger} »${s.mode === "exact" ? " · só a frase inteira" : ""}`,
+                }),
+                h("div", { class: "hub-snippet-text", text: s.text }),
+              ),
+              editBtn,
+              deleteBtn,
+            ),
+          );
+        }
+      },
+      { fallback: () => trigger },
+    );
   };
   draw();
 }

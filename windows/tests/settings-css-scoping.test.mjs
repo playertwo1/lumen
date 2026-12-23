@@ -366,3 +366,12 @@ test("settings.css scopes flex-column spacing rules for .fala-instrucoes and .mo
   assert.match(match[1], /flex-direction\s*:\s*column/);
   assert.match(match[1], /gap\s*:\s*10px/);
 });
+
+test("a regra geral de botão do Hub não vence .switch, .primary e .danger (exclusões só em :where)", () => {
+  const css = readFileSync(
+    new URL("../src/hub/hub.css", import.meta.url),
+    "utf8",
+  );
+  assert.ok(css.includes(".hub-page #settings-root button:where(:not("));
+  assert.ok(!css.includes(".hub-page #settings-root button:not(."));
+});

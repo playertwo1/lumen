@@ -187,14 +187,9 @@ pub fn count_open(items: &[Item], km: &KanbanMail) -> usize {
 }
 
 /// Os cartões de e-mail, mais recentes primeiro. Cada um leva o token de uso único (o que já existe
-/// é mantido até ser usado); os tokens de cartões de e-mail que saíram são esquecidos.
-#[allow(dead_code)]
-pub fn build(items: &[Item], km: &KanbanMail, tokens: &mut HashMap<String, String>) -> Vec<Card> {
-    build_with_drafts(items, km, tokens, &HashMap::new(), 0, true)
-}
-
-/// Igual a `build`, mas preenche `draft`, `draft_expires_at` (TTL de 24 h) e `status` (`Ready`,
-/// `Expired` ou `NoQuota` abaixo de 10 % de cota) nos cartões pessoais acionáveis (`importante` e `conta`).
+/// é mantido até ser usado); os tokens de cartões de e-mail que saíram são esquecidos. Preenche
+/// `draft`, `draft_expires_at` (TTL de 24 h) e `status` (`Ready`, `Expired` ou `NoQuota` abaixo de
+/// 10 % de cota) nos cartões pessoais acionáveis (`importante` e `conta`).
 pub fn build_with_drafts(
     items: &[Item],
     km: &KanbanMail,
@@ -352,16 +347,32 @@ mod tests {
 
     #[test]
     fn without_a_personal_account_there_is_no_email_card() {
-        let cards = build(&items(), &km(None), &mut HashMap::new());
+        let empty = HashMap::new();
+        let cards = build_with_drafts(&items(), &km(None), &mut HashMap::new(), &empty, 0, true);
         assert!(cards.is_empty());
-        let cards = build(&items(), &km(Some("  ")), &mut HashMap::new());
+        let cards = build_with_drafts(
+            &items(),
+            &km(Some("  ")),
+            &mut HashMap::new(),
+            &empty,
+            0,
+            true,
+        );
         assert!(cards.is_empty());
     }
 
     #[test]
     fn only_the_personal_account_and_the_action_categories_become_cards() {
         let mut tokens = HashMap::new();
-        let cards = build(&items(), &km(Some(" Pessoal@Exemplo.test ")), &mut tokens);
+        let drafts = HashMap::new();
+        let cards = build_with_drafts(
+            &items(),
+            &km(Some(" Pessoal@Exemplo.test ")),
+            &mut tokens,
+            &drafts,
+            0,
+            true,
+        );
         assert_eq!(cards.len(), 3, "importante (2) e conta (1) da conta pessoal; promoção, assinatura e a conta do trabalho não");
         assert!(cards.iter().all(|c| c.kind == CardKind::Email
             && c.column == Column::NeedsYou
@@ -385,7 +396,7 @@ mod tests {
             "sem motivo, sem linha de resumo"
         );
         // Outra conta pessoal: os cartões da primeira não vazam.
-        let other = build(&items(), &km(Some(W)), &mut tokens);
+        let other = build_with_drafts(&items(), &km(Some(W)), &mut tokens, &drafts, 0, true);
         assert_eq!(other.len(), 1);
         assert_eq!(other[0].title, "Remetente Sintetico 5");
         assert_eq!(
@@ -422,7 +433,8 @@ mod tests {
         store.set_personal(Some(P.into()));
         let all = items();
         let mut tokens = HashMap::new();
-        let cards = build(&all, &store.kanban, &mut tokens);
+        let drafts = HashMap::new();
+        let cards = build_with_drafts(&all, &store.kanban, &mut tokens, &drafts, 0, true);
         let c = cards
             .iter()
             .find(|c| c.title == "Remetente Sintetico 1")
@@ -479,7 +491,7 @@ mod tests {
             ),
             Err(MoveError::SameColumn)
         );
-        let again = build(&all, &store.kanban, &mut tokens);
+        let again = build_with_drafts(&all, &store.kanban, &mut tokens, &drafts, 0, true);
         let c2 = again.iter().find(|x| x.id == c.id).unwrap().clone();
         assert!(move_card(
             &all,
@@ -505,7 +517,7 @@ mod tests {
             "uso único"
         );
         assert_eq!(
-            build(&all, &store.kanban, &mut tokens)
+            build_with_drafts(&all, &store.kanban, &mut tokens, &drafts, 0, true)
                 .iter()
                 .find(|x| x.id == c.id)
                 .unwrap()
@@ -523,9 +535,11 @@ mod tests {
             .into_iter()
             .filter(|i| i.message.entry_id != "1")
             .collect();
-        assert!(build(&left, &store.kanban, &mut tokens)
-            .iter()
-            .all(|x| x.id != c.id));
+        assert!(
+            build_with_drafts(&left, &store.kanban, &mut tokens, &drafts, 0, true)
+                .iter()
+                .all(|x| x.id != c.id)
+        );
     }
 
     #[test]

@@ -160,6 +160,30 @@ export function podeConfirmarMemoria(item: ItemMemoria): boolean {
   return item.tipo !== "permanente" || item.confirmada === false;
 }
 
+/** Preferência inferida pelo Lumen que ainda aguarda confirmação explícita do dono. */
+export function isMemoriaInferidaPendente(item: ItemMemoria): boolean {
+  return item.origem === "inferido" && item.confirmada === false;
+}
+
+/** Ordena memórias colocando inferências pendentes de confirmação no topo (recorrentes primeiro). */
+export function ordenarItensMemoria(
+  itens: readonly ItemMemoria[],
+): ItemMemoria[] {
+  const pendentes: ItemMemoria[] = [];
+  const demais: ItemMemoria[] = [];
+  for (const item of itens) {
+    if (isMemoriaInferidaPendente(item)) pendentes.push(item);
+    else demais.push(item);
+  }
+  pendentes.sort((a, b) => {
+    const recA = a.tipo === "diaria" ? 0 : 1;
+    const recB = b.tipo === "diaria" ? 0 : 1;
+    if (recA !== recB) return recA - recB;
+    return b.quandoMs - a.quandoMs;
+  });
+  return [...pendentes, ...demais];
+}
+
 /** Valor inicial para o campo de edição de uma memória existente. */
 export function valorInicialEdicao(item: ItemMemoria): string {
   if (typeof item.valor === "string" && item.valor.trim().length > 0) {

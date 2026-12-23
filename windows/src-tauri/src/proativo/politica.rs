@@ -79,6 +79,24 @@ pub enum AlertType {
 }
 
 impl AlertType {
+    /// Todos os tipos de alerta rastreados pela política local.
+    pub const ALL: &'static [AlertType] = &[
+        AlertType::BomDia,
+        AlertType::FecharDia,
+        AlertType::Instrucao,
+        AlertType::Compromisso,
+        AlertType::Conversa,
+        AlertType::Waiting,
+        AlertType::Promise,
+        AlertType::Suggestion,
+        AlertType::Quota,
+        AlertType::FollowUp,
+        AlertType::Vigia,
+        AlertType::Resumo,
+        AlertType::Antes,
+        AlertType::Mail,
+    ];
+
     pub fn from_kind(kind: Kind) -> Option<Self> {
         match kind {
             Kind::Waiting => Some(AlertType::Waiting),
@@ -822,6 +840,17 @@ impl PolicyState {
         }
     }
 
+    /// Coleta preferências inferidas por categoria de alerta (sem `target_hash`, zero PII).
+    pub fn inferred_alert_preferences(&self, now_ms: i64) -> Vec<(AlertType, bool)> {
+        AlertType::ALL
+            .iter()
+            .filter_map(|&alert_type| {
+                self.inferred_preference(alert_type, None, now_ms)
+                    .map(|allow| (alert_type, allow))
+            })
+            .collect()
+    }
+
     /// Avalia a regra A3: após 5 dias ativos com avisos mostrados e zero cliques/adiamentos, ativa a
     /// pausa automática global e devolve `true` uma única vez para o aviso final de "Religar".
     pub fn evaluate_auto_pause(&mut self, now_ms: i64, zone: &str) -> bool {
@@ -1110,6 +1139,12 @@ pub fn is_auto_paused_now() -> bool {
     let now = SystemClock.now_ms();
     let state = lock();
     state.is_auto_paused(now)
+}
+
+/// Preferências inferidas por categoria de alerta no estado global da política (zero PII).
+pub fn inferred_alert_preferences_now(now_ms: i64) -> Vec<(AlertType, bool)> {
+    let state = lock();
+    state.inferred_alert_preferences(now_ms)
 }
 
 pub fn active_rules_now() -> Vec<RuleView> {

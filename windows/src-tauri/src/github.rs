@@ -116,13 +116,13 @@ pub enum GitHubEvent {
     },
 }
 
-fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
+pub(crate) fn str_at<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
 /// Pull request fields shared by "my PRs" and "to review"; None when a required
 /// field is missing (that node is skipped, as on macOS).
-fn pr_basics(node: &Value) -> Option<(String, String, String, String, i64, bool)> {
+pub(crate) fn pr_basics(node: &Value) -> Option<(String, String, String, String, i64, bool)> {
     let number = node.get("number")?.as_i64()?;
     let title = str_at(node, "title")?.to_string();
     let url = str_at(node, "url")?.to_string();
@@ -144,7 +144,7 @@ fn pr_basics(node: &Value) -> Option<(String, String, String, String, i64, bool)
     ))
 }
 
-fn nodes(parent: Option<&Value>) -> &[Value] {
+pub(crate) fn nodes(parent: Option<&Value>) -> &[Value] {
     parent
         .and_then(|p| p.get("nodes"))
         .and_then(Value::as_array)

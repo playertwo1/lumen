@@ -5,12 +5,14 @@
 // quando o Rust avisa que mudou. Todo texto de conversa entra na tela como texto (textContent).
 
 import {
+  type AcaoPermissao,
   type Aviso,
   AvisosBridge,
   type AvisosResult,
   type AvisosView,
   avisoNote,
   avisoTitle,
+  type CanalPermissao,
   CONCENTRACAO_ATE_DESLIGAR_MS,
   clampFollowupDays,
   clampHours,
@@ -28,23 +30,31 @@ import {
   MIN_HOURS,
   openPromises,
   type PedidoSilencio,
+  type PermissaoCanal,
+  PermissoesBridge,
+  permissoesValidas,
   type PreviaDecisoes,
   PrevisaBridge,
   type PromiseCard,
   promiseTaskDraft,
   promiseWhen,
+  rotuloCanalPermissao,
   rotuloExemplo,
   SilencioBridge,
   textoAcao,
 } from "../../core/avisos";
-import { Bridge, onEvent, TasksBridge } from "../../core/bridge";
+import { Bridge, emitToWindow, onEvent, TasksBridge } from "../../core/bridge";
 import {
+  buildPreparedActionChatContext,
   EsperandoVoceBridge,
   isActionExpired,
   type PreparedActionView,
   type SourceFilter,
 } from "../../core/esperando-voce";
+import { State } from "../../core/state";
 import { liveBannerSlot, statusBanner } from "../../core/live-region";
+import { MemoriaBridge } from "../../core/memoria";
+import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { t } from "../../i18n/i18n";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
 import { clear, h, setExpanded } from "../../views/dom";
@@ -59,7 +69,9 @@ import {
   contextualLabel,
   createInlineConfirmScope,
   emptyState,
+  fieldRow,
   sectionHeading,
+  toggle,
 } from "../ui";
 
 export async function avisosPage(page: HTMLElement, ctx: HubContext) {
@@ -85,9 +97,47 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     h("div", { class: "av-list" }),
   );
   const noticesBox = h("div", { class: "av-list" });
+  let noticesHeadingEl: HTMLElement | null = null;
   const heldBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
+  const permissoesMsg = liveBannerSlot({
+    class: "hub-note ac-error",
+    politeness: "assertive",
+  });
+  const permissoesList = h("div", { class: "av-list" });
+  const permissoesBox = anchor(
+    "avisos.permissoes",
+    h(
+      "div",
+      {
+        class: "av-card",
+        "data-kind": "permissoes-canais",
+        role: "group",
+        "aria-labelledby": "av-permissoes-titulo",
+        "aria-describedby": "av-permissoes-dica",
+      },
+      (() => {
+        const heading = sectionHeading(
+          t("Channel approval permissions"),
+          "av-title",
+        );
+        heading.setAttribute("id", "av-permissoes-titulo");
+        return heading;
+      })(),
+      h("div", {
+        class: "hub-note",
+        id: "av-permissoes-dica",
+        text: t(
+          "Choose which channels can approve or reject mission prompts. Only the island and the Hub can approve.",
+        ),
+      }),
+      permissoesMsg.el,
+      permissoesList,
+    ),
+  );
   const settingsBox = h("div", { class: "av-settings" });
+  let pendingPromiseFocusId: string | null =
+    ctx.consumeNavigationTarget?.()?.promiseId ?? null;
 
   // Silêncio (AP05): concentração, modo privado e pausa global. Quem decide é o Rust; a tela só
   // pede o modo e mostra o estado que o Rust devolve. Um pedido recusado deixa a tela como estava.
@@ -323,10 +373,13 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     heldBox,
     promisesBox,
     silenceDrawer,
+    permissoesBox,
     settingsBox,
   );
 
   let view: AvisosView | null = null;
+  let permissoes: PermissaoCanal[] = [];
+  let permissoesSeq = 0;
   let preparedItems: PreparedActionView[] = [];
   let preparedLoading = true;
   let preparedError: string | null = null;
@@ -354,11 +407,15 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               preparedFilter = next;
               drawEsperando();
             },
-            onExecute: (item) => {
+            onExecute: (item, draftOverride) => {
               if (!item.decisionToken || preparedBusy.has(item.id)) return;
               preparedBusy.add(item.id);
               drawEsperando();
-              void EsperandoVoceBridge.execute(item.id, item.decisionToken)
+              void EsperandoVoceBridge.execute(
+                item.id,
+                item.decisionToken,
+                draftOverride,
+              )
                 .then((res) => {
                   if (left) return;
                   if (!res.ok) {
@@ -368,14 +425,27 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                   preparedFeedback =
                     res.value.card.receipt?.message ?? "Ação preparada pronta.";
                   void reloadEsperando();
-                  if (res.value.nextRoute === "kanban") {
-                    ctx.navigate("kanban");
+                  if (
+                    res.value.nextRoute === "kanban" ||
+                    res.value.nextRoute === "vigia"
+                  ) {
+                    ctx.navigate(res.value.nextRoute);
                   }
                 })
                 .finally(() => {
                   preparedBusy.delete(item.id);
                   if (!left) drawEsperando();
                 });
+            },
+            onAskLumen: (item) => {
+              const handoff = buildPreparedActionChatContext(item);
+              State.setPreparedActionContext(handoff);
+              void emitToWindow(
+                "island",
+                "prepared-action-chat-handoff",
+                handoff,
+              );
+              void Bridge.triggerShortcut("openChat");
             },
             onDismiss: (item) => {
               const expired = isActionExpired(item, Date.now());
@@ -462,6 +532,67 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                 preparedBusy.delete(item.id);
               }
             },
+            onConfirmMemory: (item) => {
+              const memoryId = item.memoryProposal?.memoryId;
+              if (!memoryId || preparedBusy.has(item.id)) return;
+              preparedBusy.add(item.id);
+              drawEsperando();
+              void MemoriaBridge.confirmar(memoryId)
+                .then((res) => {
+                  if (left) return;
+                  if (!res.ok) {
+                    preparedFeedback = res.error;
+                    return;
+                  }
+                  preparedItems = preparedItems.filter((p) => p.id !== item.id);
+                  preparedFeedback = t("Memory confirmed.");
+                  void reloadEsperando();
+                })
+                .finally(() => {
+                  preparedBusy.delete(item.id);
+                  if (!left) drawEsperando();
+                });
+            },
+            onEditMemory: async (item, novoValor) => {
+              const memoryId = item.memoryProposal?.memoryId;
+              if (!memoryId || preparedBusy.has(item.id)) return;
+              preparedBusy.add(item.id);
+              try {
+                const res = await MemoriaBridge.corrigir(memoryId, novoValor);
+                if (left) return;
+                if (!res.ok) {
+                  preparedFeedback = res.error;
+                  throw new Error(res.error);
+                }
+                preparedItems = preparedItems.filter((p) => p.id !== item.id);
+                preparedFeedback = t("Memory updated.");
+                void reloadEsperando();
+              } finally {
+                preparedBusy.delete(item.id);
+                if (!left) drawEsperando();
+              }
+            },
+            onForgetMemory: (item) => {
+              const memoryId = item.memoryProposal?.memoryId;
+              if (!memoryId || preparedBusy.has(item.id)) return;
+              preparedBusy.add(item.id);
+              drawEsperando();
+              void MemoriaBridge.esquecer(memoryId)
+                .then((res) => {
+                  if (left) return;
+                  if (!res.ok) {
+                    preparedFeedback = res.error;
+                    return;
+                  }
+                  preparedItems = preparedItems.filter((p) => p.id !== item.id);
+                  preparedFeedback = t("Memory forgotten.");
+                  void reloadEsperando();
+                })
+                .finally(() => {
+                  preparedBusy.delete(item.id);
+                  if (!left) drawEsperando();
+                });
+            },
           }),
         );
       },
@@ -472,7 +603,39 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  /** Um campo de texto da fila com o foco: um redesenho apagaria o que o dono está escrevendo. */
+  function digitandoNaFila(): boolean {
+    const ativo = document.activeElement as HTMLElement | null;
+    return (
+      !!ativo && esperandoBox.contains(ativo) && ativo.tagName === "TEXTAREA"
+    );
+  }
+  let esperandoAdiado = false;
+  // Sem timer (D10): ao sair do campo, ou clicar na fila, aplica a recarga que ficou adiada.
+  esperandoBox.addEventListener("focusout", (e) => {
+    const proximo = (e as FocusEvent).relatedTarget as Node | null;
+    if (esperandoAdiado && !(proximo && esperandoBox.contains(proximo))) {
+      esperandoAdiado = false;
+      void buscarEsperando();
+    }
+  });
+  esperandoBox.addEventListener("click", () => {
+    if (esperandoAdiado && !digitandoNaFila()) {
+      esperandoAdiado = false;
+      void buscarEsperando();
+    }
+  });
+
   function reloadEsperando(showLoading = false) {
+    if (left) return Promise.resolve();
+    if (digitandoNaFila()) {
+      esperandoAdiado = true;
+      return Promise.resolve();
+    }
+    return buscarEsperando(showLoading);
+  }
+
+  function buscarEsperando(showLoading = false) {
     if (left) return Promise.resolve();
     if (showLoading) {
       preparedLoading = true;
@@ -743,7 +906,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           () =>
             silenceConfirm.open({
               message: t(
-                "Pause all notices? Notices that arrive while it is on are discarded.",
+                "Pause all notices, routines and active desktop actions? Notices that arrive while it is on are discarded.",
               ),
               trigger: turnOn,
               host: pauseConfirmSlot,
@@ -1190,8 +1353,9 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     const { el: card, heading } = assistantCard(titleText, {
       className: "av-card",
       headingClassName: "av-title",
-      attrs: { "data-state": p.state },
+      attrs: { "data-state": p.state, "data-promise-id": p.id },
     });
+    card.tabIndex = -1;
     card.append(heading, h("div", { class: "hub-note", text: promiseWhen(p) }));
     for (const m of p.context)
       card.append(h("div", { class: "av-context", text: m.text }));
@@ -1366,6 +1530,32 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  function focusPromise(promiseId: string) {
+    if (left) return;
+    let card: HTMLElement | null = null;
+    for (const el of promisesBox.querySelectorAll("[data-promise-id]")) {
+      if (el.getAttribute("data-promise-id") === promiseId) {
+        card = el as HTMLElement;
+        break;
+      }
+    }
+    if (card) {
+      scrollIntoViewRespectingMotion(card, { block: "center" });
+      card.focus?.();
+      return;
+    }
+    const topTarget =
+      (page.firstElementChild as HTMLElement | null) ?? noticesBox;
+    scrollIntoViewRespectingMotion(topTarget, { block: "start" });
+    const noticesTop = noticesHeadingEl ?? getFocusable(noticesBox)[0] ?? null;
+    if (noticesTop) {
+      if (noticesTop.getAttribute("tabindex") === null) {
+        noticesTop.tabIndex = -1;
+      }
+      noticesTop.focus?.();
+    }
+  }
+
   function draw() {
     if (!view) return;
     const v = view;
@@ -1412,7 +1602,9 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     redrawPreservingFocus(
       noticesBox,
       () => {
-        noticesBox.append(sectionHeading(t("Notices"), "av-title"));
+        noticesHeadingEl = sectionHeading(t("Notices"), "av-title");
+        noticesHeadingEl.tabIndex = -1;
+        noticesBox.append(noticesHeadingEl);
         if (v.avisos.length === 0) {
           const openKanbanBtn = button(
             "Abrir Quadro de conversas",
@@ -1490,6 +1682,105 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       },
     );
     drawSettings(v);
+    if (pendingPromiseFocusId) {
+      const targetId = pendingPromiseFocusId;
+      pendingPromiseFocusId = null;
+      focusPromise(targetId);
+    }
+  }
+
+  function drawPermissoes() {
+    if (left) return;
+    redrawPreservingFocus(
+      permissoesList,
+      () => {
+        if (permissoes.length === 0) return;
+        for (const row of permissoes) {
+          const canalNome = rotuloCanalPermissao(row.canal);
+          const aprovarToggle = toggle(
+            row.podeAprovar ? row.aprovar : false,
+            (ativo) => void alterarPermissao(row.canal, "aprovar", ativo),
+            `${t("Approve")} · ${canalNome}`,
+          ) as HTMLButtonElement;
+          if (!row.podeAprovar) {
+            aprovarToggle.disabled = true;
+            aprovarToggle.setAttribute("disabled", "");
+            aprovarToggle.setAttribute("aria-disabled", "true");
+            aprovarToggle.title = t("Only the island and the Hub can approve.");
+          }
+          const recusarToggle = toggle(
+            row.recusar,
+            (ativo) => void alterarPermissao(row.canal, "recusar", ativo),
+            `${t("Reject")} · ${canalNome}`,
+          );
+          const item = h(
+            "div",
+            {
+              class: "av-context",
+              "data-canal": row.canal,
+            },
+            cardHeading(canalNome, "av-title"),
+            fieldRow(t("Approve"), aprovarToggle),
+            !row.podeAprovar
+              ? h("div", {
+                  class: "hub-note",
+                  text: t("Only the island and the Hub can approve."),
+                })
+              : null,
+            fieldRow(t("Reject"), recusarToggle),
+          );
+          permissoesList.append(item);
+        }
+      },
+      { fallback: () => getFocusable(permissoesBox)[0] ?? null },
+    );
+  }
+
+  async function reloadPermissoes() {
+    if (left) return;
+    const seq = ++permissoesSeq;
+    const res = await PermissoesBridge.listar();
+    if (left || seq !== permissoesSeq) return;
+    if (!res.ok) {
+      permissoesMsg.show(res.error, { force: true });
+      return;
+    }
+    if (!permissoesValidas(res.value)) return;
+    permissoesMsg.clear();
+    permissoes = res.value;
+    drawPermissoes();
+  }
+
+  async function alterarPermissao(
+    canal: CanalPermissao,
+    acao: AcaoPermissao,
+    ativo: boolean,
+  ) {
+    if (left) return;
+    const atual = permissoes.find((p) => p.canal === canal);
+    if (acao === "aprovar" && ativo && atual && !atual.podeAprovar) {
+      permissoesMsg.show(t("Only the island and the Hub can approve."), {
+        force: true,
+      });
+      drawPermissoes();
+      return;
+    }
+    const seq = ++permissoesSeq;
+    const res = await PermissoesBridge.permitir(canal, acao, ativo);
+    if (left || seq !== permissoesSeq) return;
+    if (!res.ok) {
+      permissoesMsg.show(res.error, { force: true });
+      drawPermissoes();
+      return;
+    }
+    if (!permissoesValidas(res.value)) {
+      permissoesMsg.show(t("Could not save the permission."), { force: true });
+      drawPermissoes();
+      return;
+    }
+    permissoesMsg.clear();
+    permissoes = res.value;
+    drawPermissoes();
   }
 
   const reload = () => {
@@ -1499,6 +1790,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   const unlisten = await onEvent("proativo-changed", () => {
     void reload();
     void reloadSilence();
+    void reloadPermissoes();
   });
   // Um modo mudado na ilha chega aqui: o bloco Silêncio, a prévia e o banner isQuiet leem de novo.
   const unlistenSilencio = await onEvent("proativo-silencio-changed", () => {
@@ -1509,16 +1801,29 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   const unlistenPrepared = await onEvent("prepared-actions-changed", () => {
     void reloadEsperando();
   });
+  const unlistenPromiseFocus = await onEvent<string>("promise-focus", (id) => {
+    if (left || typeof id !== "string" || id.trim() === "") return;
+    pendingPromiseFocusId = id;
+    if (view && openPromises(view.promises).some((p) => p.id === id)) {
+      const targetId = pendingPromiseFocusId;
+      pendingPromiseFocusId = null;
+      focusPromise(targetId);
+    } else {
+      void reload();
+    }
+  });
   ctx.onLeave = () => {
     left = true;
     unlisten();
     unlistenSilencio();
     unlistenPrepared();
+    unlistenPromiseFocus();
   };
   await Promise.all([
     reload(),
     reloadEsperando(),
     reloadSilence(),
     reloadPrevia(),
+    reloadPermissoes(),
   ]);
 }

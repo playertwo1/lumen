@@ -152,6 +152,43 @@
   display: none;
 }
 
+.ev-draft-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.ev-draft-form:empty {
+  display: none;
+}
+
+.ev-draft-input {
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 6px 10px;
+  border: 1px solid var(--hub-line);
+  border-radius: var(--radius-sm);
+  background: var(--hub-field);
+  color: var(--hub-text);
+  font-family: inherit;
+  font-size: 12px;
+  line-height: 1.45;
+  resize: vertical;
+}
+
+.ev-queue-compact .ev-draft-form {
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.ev-queue-compact .ev-draft-input {
+  padding: 5px 8px;
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
 .ev-snooze-presets {
   display: flex;
   flex-wrap: wrap;
@@ -163,22 +200,39 @@
 .ev-snooze-presets:empty {
   display: none;
 }
-
 .ev-form-row {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: flex-end;
   gap: 8px;
 }
 
-.ev-form-row > input[type="text"] {
-  flex: 1 1 180px;
+.ev-form-row > .hub-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
   min-width: 0;
 }
 
-.ev-form-row > input[type="date"] {
+.ev-form-row > .hub-field:has(> input[type="text"]) {
+  flex: 1 1 180px;
+}
+
+.ev-form-row > .hub-field:has(> input[type="date"]) {
   flex: 0 1 150px;
+}
+
+.ev-form-row > .hub-field > .hub-field-label {
+  font-size: 11.5px;
+  color: var(--hub-secondary);
+  line-height: 1.3;
+  cursor: pointer;
+}
+
+.ev-form-row > .hub-field > input {
+  width: 100%;
   min-width: 0;
+  box-sizing: border-box;
 }
 
 .ev-form-actions {
@@ -235,12 +289,20 @@
   gap: 6px;
 }
 
-.ev-queue-compact .ev-form-row > input[type="text"] {
+.ev-queue-compact .ev-form-row > .hub-field {
+  gap: 3px;
+}
+
+.ev-queue-compact .ev-form-row > .hub-field:has(> input[type="text"]) {
   flex: 1 1 140px;
 }
 
-.ev-queue-compact .ev-form-row > input[type="date"] {
+.ev-queue-compact .ev-form-row > .hub-field:has(> input[type="date"]) {
   flex: 0 1 130px;
+}
+
+.ev-queue-compact .ev-form-row > .hub-field > .hub-field-label {
+  font-size: 11px;
 }
 
 .ev-queue-compact .ev-form-actions {

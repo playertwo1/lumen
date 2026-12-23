@@ -904,7 +904,12 @@ mod tests {
         .await;
         let tools = list["result"]["tools"].as_array().unwrap();
         // bloquear_tela depende só do Windows; as demais ferramentas precisam de capacidade do computador.
-        let nomes: Vec<&str> = tools.iter().map(|t| t["name"].as_str().unwrap()).collect();
+        // A de e-mail depende das contas deste computador, não do teste.
+        let nomes: Vec<&str> = tools
+            .iter()
+            .map(|t| t["name"].as_str().unwrap())
+            .filter(|n| *n != crate::mail::rascunho_tool::TOOL_ID)
+            .collect();
         assert_eq!(
             nomes,
             if cfg!(windows) {

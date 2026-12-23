@@ -279,6 +279,34 @@ test("assinaturas de IA: falha em subscription_sign_in mostra erro visível", as
   assert.match(errBanner.textContent, /falha ao abrir terminal de login/);
 });
 
+test("assinaturas de IA: conta conectada não pede para entrar", async () => {
+  internals.invoke = async (cmd) => {
+    if (cmd === "plugin:event|listen") return 1;
+    if (cmd === "chatgpt_status")
+      return { accounts: [], activeProfileId: null };
+    if (cmd === "subscription_status") {
+      return [
+        {
+          provider: "openai",
+          tool: "codex",
+          installed: true,
+          signedIn: true,
+          on: true,
+          signIn: "codex login",
+          installUrl: "https://example.test",
+          subscriptionOnly: false,
+        },
+      ];
+    }
+    return null;
+  };
+  const container = makeRoot();
+  await renderNotch("chat", container);
+  await flush();
+  assert.match(container.textContent, /Conectado/);
+  assert.doesNotMatch(container.textContent, /codex login/);
+});
+
 test("Ajustes -> Agentes faz unlisten de pipe-error ao trocar ou sair da aba", async () => {
   let nextId = 10;
   const listened = [];

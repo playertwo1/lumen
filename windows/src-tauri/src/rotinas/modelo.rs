@@ -200,6 +200,7 @@ pub enum CategoriaRotina {
     Tela,
     Delegacao,
     WhatsAppRascunho,
+    EmailRascunho,
     #[cfg(test)]
     Teste,
 }
@@ -261,6 +262,9 @@ pub fn categoria_na_rotina(id: &str) -> Option<CategoriaRotina> {
     }
     if id == crate::whatsapp::rascunho_tool::TOOL_ID {
         return Some(CategoriaRotina::WhatsAppRascunho);
+    }
+    if id == crate::mail::rascunho_tool::TOOL_ID {
+        return Some(CategoriaRotina::EmailRascunho);
     }
     #[cfg(test)]
     if id.starts_with("t_") {
@@ -1390,5 +1394,41 @@ mod tests {
         // Apagar remove rotina e checkpoint.
         assert!(loja.apagar(&id));
         assert!(loja.achar(&id).is_none());
+    }
+
+    #[test]
+    fn email_preparar_rascunho_e_elegivel_em_rotina_agendada() {
+        let reg = ToolRegistry::with_default_tools();
+        assert_eq!(
+            categoria_na_rotina(crate::mail::rascunho_tool::TOOL_ID),
+            Some(CategoriaRotina::EmailRascunho)
+        );
+        assert!(pode_ser_passo_de_rotina(
+            crate::mail::rascunho_tool::TOOL_ID
+        ));
+        let passo = Passo {
+            ferramenta: crate::mail::rascunho_tool::TOOL_ID.to_string(),
+            argumentos: json!({
+                "thread_id": "em-0123456789abcdef",
+                "msg_id": "em-fedcba9876543210",
+            }),
+        };
+        let horario = Some(Horario {
+            hora: 9,
+            minuto: 0,
+            ate: None,
+            dias: vec![0],
+            em: None,
+        });
+        let reparados = validar(
+            "Rascunho semanal",
+            std::slice::from_ref(&passo),
+            &horario,
+            &None,
+            &reg,
+            None,
+        )
+        .expect("email_preparar_rascunho deve passar na validação com horário semanal");
+        assert_eq!(reparados.len(), 1);
     }
 }

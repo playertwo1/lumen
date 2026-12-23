@@ -261,10 +261,29 @@ fn mailcraft_gui_running() -> bool {
     crate::platform::process_running("mailcraft.exe")
 }
 
-/// Abre o MailCraft com `--control <port>` sem fechar um app que o usuário já tem aberto.
-pub fn open_app_with_control(port: u16) -> Result<String, String> {
+fn control_port_open(port: u16) -> bool {
     let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    if std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok() {
+    std::net::TcpStream::connect_timeout(&addr, Duration::from_millis(300)).is_ok()
+}
+
+/// Espera o canal de controle atender e minimiza a janela. O MailCraft continua lendo os e-mails
+/// minimizado; nenhuma configuração dele é alterada.
+fn minimize_when_ready(port: u16) -> Result<(), String> {
+    let started = std::time::Instant::now();
+    while started.elapsed() < Duration::from_secs(25) {
+        // A janela só é minimizada com o canal no ar: antes disso o MailCraft ainda está carregando.
+        if control_port_open(port) && crate::platform::minimize_app("mailcraft.exe") {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    Err("O MailCraft abriu, mas ainda não respondeu. Espere ele terminar de carregar e tente de novo.".to_string())
+}
+
+/// Abre o MailCraft com `--control <port>` sem fechar um app que o usuário já tem aberto. Com
+/// `minimized`, só volta quando o canal responde, e a janela aberta agora fica minimizada.
+pub fn open_app_with_control(port: u16, minimized: bool) -> Result<String, String> {
+    if control_port_open(port) {
         return Ok(format!(
             "MailCraft já está aberto com o canal de controle na porta {port}."
         ));
@@ -289,6 +308,9 @@ pub fn open_app_with_control(port: u16) -> Result<String, String> {
     }
     cmd.spawn()
         .map_err(|e| format!("Não foi possível abrir o MailCraft: {e}"))?;
+    if minimized {
+        minimize_when_ready(port)?;
+    }
     Ok(format!(
         "MailCraft aberto com o canal de controle na porta {port}."
     ))
@@ -297,7 +319,7 @@ pub fn open_app_with_control(port: u16) -> Result<String, String> {
 /// Fecha o MailCraft aberto sem o canal de controle e o abre de novo com `--control <port>`.
 /// O fechamento é o pedido normal da janela (sem `/F`): se houver rascunho aberto, o MailCraft
 /// pergunta se quer salvar, e nada é perdido à força.
-pub fn restart_app_with_control(port: u16) -> Result<String, String> {
+pub fn restart_app_with_control(port: u16, minimized: bool) -> Result<String, String> {
     if mailcraft_gui_running() {
         #[cfg(windows)]
         {
@@ -315,7 +337,7 @@ pub fn restart_app_with_control(port: u16) -> Result<String, String> {
             std::thread::sleep(Duration::from_millis(250));
         }
     }
-    open_app_with_control(port)
+    open_app_with_control(port, minimized)
 }
 
 pub fn key_path(settings: &Path, port: u16) -> PathBuf {
@@ -340,15 +362,17 @@ pub fn lookup_control_key(
         Ok(raw) => {
             let trimmed = raw.trim().to_string();
             if trimmed.is_empty() {
-                Err(format!("Arquivo de chave do MailCraft vazio em {}.", path.display()))
+                Err(format!(
+                    "Arquivo de chave do MailCraft vazio em {}.",
+                    path.display()
+                ))
             } else {
                 Ok((trimmed, Some(path)))
             }
         }
-        Err(_) => Err(format!(
-            "Chave do MailCraft não encontrada. Inicie o MailCraft com `--control {port}` (esperado em {}).",
-            path.display()
-        )),
+        Err(_) => Err(
+            "O MailCraft ainda não está ligado ao Lumen. Clique em Abrir MailCraft.".to_string(),
+        ),
     }
 }
 
@@ -2504,7 +2528,7 @@ mod tests {
     fn open_app_with_control_reuses_listening_control_channel() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("porta livre");
         let port = listener.local_addr().expect("endereço local").port();
-        let msg = open_app_with_control(port).expect("canal já ouvindo não é erro");
+        let msg = open_app_with_control(port, true).expect("canal já ouvindo não é erro");
         assert!(msg.contains("já está aberto"), "mensagem: {msg}");
         drop(listener);
     }

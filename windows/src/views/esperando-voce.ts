@@ -6,9 +6,11 @@ import "./esperando-voce.css";
 import {
   ALL_SOURCES,
   buildQueueSummary,
+  canEditDraft,
   filterActions,
   isActionExpired,
   isActionPending,
+  MAX_DRAFT_CHARS,
   quotaBadgeText,
   routineRiskLabel,
   sourceLabel,
@@ -22,9 +24,16 @@ import {
   setContextualLabel,
   textInput,
 } from "../hub/ui";
+import { t } from "../i18n/i18n";
 import { redrawPreservingFocus } from "./a11y";
 import { wireToolbar } from "./a11y-toolbar";
 import { h, setExpanded, toggleButton } from "./dom";
+
+/**
+ * Rascunho que o dono digitou e cujo resultado ainda não chegou (ou falhou). Fica fora do DOM para
+ * sobreviver ao redesenho da fila; sai quando o cartão é confirmado.
+ */
+const rascunhosNaoEnviados = new Map<string, string>();
 
 export interface EsperandoVoceViewOptions {
   items: PreparedActionView[];
@@ -45,7 +54,7 @@ export interface EsperandoVoceViewOptions {
   /** Mensagem de erro ou recibo recente da fila. */
   feedback?: string | null;
   onFilter: (filter: SourceFilter) => void;
-  onExecute: (item: PreparedActionView) => void;
+  onExecute: (item: PreparedActionView, draftOverride?: string) => void;
   onDismiss: (item: PreparedActionView) => void;
   onSnooze?: (
     item: PreparedActionView,
@@ -53,10 +62,16 @@ export interface EsperandoVoceViewOptions {
     feedback: string,
   ) => void;
   onReprepare?: (item: PreparedActionView) => void;
+  onAskLumen?: (item: PreparedActionView) => void;
   onConfirmTask: (
     item: PreparedActionView,
     input: { text: string; due_date: string | null },
   ) => Promise<void>;
+  onConfirmMemory?: (item: PreparedActionView) => void;
+  onEditMemory?: (item: PreparedActionView, novoValor: string) => Promise<void>;
+  onForgetMemory?: (item: PreparedActionView) => void;
+  /** Ação explícita opcional para enviar o trecho de uma mudança do radar para análise no chat do Lumen. */
+  onAskRadarLumen?: (prompt: string) => void;
 }
 
 export function buildEsperandoVoceQueue(
@@ -65,7 +80,12 @@ export function buildEsperandoVoceQueue(
   const { items, nowMs, filter, compact = false } = opts;
   const summary = buildQueueSummary(items, nowMs);
   const actionableCount = summary.totalPending + summary.expiredCount;
-  const visible = filterActions(items, filter, nowMs);
+  const activeSources = ALL_SOURCES.filter((s) =>
+    items.some((i) => i.source === s),
+  );
+  const effectiveFilter: SourceFilter =
+    filter !== "all" && activeSources.includes(filter) ? filter : "all";
+  const visible = filterActions(items, effectiveFilter, nowMs);
 
   const root = h("section", {
     class: compact ? "ev-queue ev-queue-compact pn-pane pn-list" : "ev-queue",
@@ -144,9 +164,6 @@ export function buildEsperandoVoceQueue(
     );
   }
 
-  const activeSources = ALL_SOURCES.filter((s) =>
-    items.some((i) => i.source === s),
-  );
   if (activeSources.length > 1) {
     const chips = h("div", {
       class: compact ? "pn-chips" : "av-actions",
@@ -154,7 +171,7 @@ export function buildEsperandoVoceQueue(
     const filters: SourceFilter[] = ["all", ...activeSources];
     const chipBtns: HTMLButtonElement[] = [];
     for (const f of filters) {
-      const selected = f === filter;
+      const selected = f === effectiveFilter;
       const label = f === "all" ? "Tudo" : sourceLabel(f);
       const btn = toggleButton({
         pressed: selected,
@@ -212,19 +229,30 @@ function buildActionCard(
   compact: boolean,
   opts: EsperandoVoceViewOptions,
 ): HTMLElement {
+  if (item.state === "confirmed") rascunhosNaoEnviados.delete(item.id);
   const pending = isActionPending(item, nowMs);
   const expired = isActionExpired(item, nowMs);
+  const editableDraft = canEditDraft(item, nowMs);
   const busy = opts.busyIds?.has(item.id) ?? false;
   const badge = quotaBadgeText(item, nowMs);
   const formSlot = h("div", { class: "ev-task-form" });
   const taskFormScope = createInlineEditorScope();
   formSlot.hidden = true;
+  const draftSlot = h("div", { class: "ev-draft-form" });
+  const draftEditorScope = createInlineEditorScope();
+  draftSlot.hidden = true;
   const snoozeSlot = h("div", { class: "ev-snooze-presets" });
   const snoozeScope = createInlineEditorScope();
   snoozeSlot.hidden = true;
   let cardPrimaryBtn: HTMLButtonElement | null = null;
+  let cardEditMemoryBtn: HTMLButtonElement | null = null;
   let cardSnoozeBtn: HTMLButtonElement | null = null;
   let cardDismissBtn: HTMLButtonElement | null = null;
+  let cardEditDraftBtn: HTMLButtonElement | null = null;
+  let previewEl: HTMLElement | null = null;
+  let submitDraftEditor: (() => void) | null = null;
+  const isMemoryConfirm =
+    item.kind === "confirm_memory" && Boolean(item.memoryProposal);
 
   const card = h("div", {
     class: compact ? "pn-dia-row ev-card" : "av-card ev-card",
@@ -266,12 +294,11 @@ function buildActionCard(
   );
 
   if (item.draftPreview && !expired) {
-    textBox.append(
-      h("div", {
-        class: compact ? "pn-row-sub ev-preview" : "av-quote ev-preview",
-        text: item.draftPreview,
-      }),
-    );
+    previewEl = h("div", {
+      class: compact ? "pn-row-sub ev-preview" : "av-quote ev-preview",
+      text: item.draftPreview,
+    });
+    textBox.append(previewEl);
   }
 
   if (item.quotaState === "noQuota" && pending) {
@@ -323,44 +350,137 @@ function buildActionCard(
       class: compact ? "pn-dia-acts" : "av-actions",
     });
 
+    const primaryLabel = isMemoryConfirm ? t("Confirm") : item.actionLabel;
     const primaryBtn = h("button", {
       type: "button",
       class: compact ? "pn-btn primary" : "hub-btn primary",
-      text: item.actionLabel,
+      text: primaryLabel,
       "data-focus-key": `ev-primary-${item.id}`,
       ...(busy ? { "aria-disabled": "true" } : {}),
       onclick: () => {
         if (busy) return;
-        if (item.kind === "create_task_proposal") {
+        if (isMemoryConfirm && opts.onConfirmMemory) {
+          opts.onConfirmMemory(item);
+        } else if (item.kind === "create_task_proposal") {
           openTaskForm();
+        } else if (submitDraftEditor) {
+          submitDraftEditor();
+        } else if (editableDraft && rascunhosNaoEnviados.has(item.id)) {
+          // Falha com o cartão ainda pendente: o texto do dono volta ao editor, não vai o original em silêncio.
+          openDraftEditor();
         } else {
           opts.onExecute(item);
         }
       },
     }) as HTMLButtonElement;
-    setContextualLabel(primaryBtn, item.actionLabel, item.title);
+    setContextualLabel(primaryBtn, primaryLabel, item.title);
     if (item.kind === "create_task_proposal") {
       setExpanded(primaryBtn, false, { controls: null });
     }
     cardPrimaryBtn = primaryBtn;
 
+    actionsRow.append(primaryBtn);
+
+    if (editableDraft) {
+      const editDraftBtn = h("button", {
+        type: "button",
+        class: compact ? "pn-btn plain" : "hub-btn",
+        text: "Editar rascunho",
+        "data-focus-key": `ev-edit-draft-${item.id}`,
+        ...(busy ? { "aria-disabled": "true" } : {}),
+        onclick: () => {
+          if (busy) return;
+          if (draftSlot.childNodes.length > 0) {
+            closeDraftEditor(true);
+          } else {
+            openDraftEditor();
+          }
+        },
+      }) as HTMLButtonElement;
+      setContextualLabel(editDraftBtn, "Editar rascunho", item.title);
+      setExpanded(editDraftBtn, false, { controls: null });
+      cardEditDraftBtn = editDraftBtn;
+      actionsRow.append(editDraftBtn);
+    }
+
+    if (isMemoryConfirm && opts.onEditMemory) {
+      const editBtn = h("button", {
+        type: "button",
+        class: compact ? "pn-btn plain" : "hub-btn",
+        text: t("Edit"),
+        "data-focus-key": `ev-edit-memory-${item.id}`,
+        ...(busy ? { "aria-disabled": "true" } : {}),
+        onclick: () => {
+          if (busy) return;
+          if (formSlot.hidden) openMemoryEditForm();
+          else closeTaskForm(true);
+        },
+      }) as HTMLButtonElement;
+      setContextualLabel(editBtn, t("Edit"), item.title);
+      setExpanded(editBtn, false, { controls: null });
+      cardEditMemoryBtn = editBtn;
+      actionsRow.append(editBtn);
+    }
+
+    if (opts.onAskLumen) {
+      const askBtn = h("button", {
+        type: "button",
+        class: compact ? "pn-btn plain" : "hub-btn",
+        text: "Perguntar à Lúmen",
+        "data-focus-key": `ev-ask-lumen-${item.id}`,
+        ...(busy ? { "aria-disabled": "true" } : {}),
+        onclick: () => {
+          if (busy) return;
+          opts.onAskLumen?.(item);
+        },
+      }) as HTMLButtonElement;
+      setContextualLabel(askBtn, "Perguntar à Lúmen", item.title);
+      actionsRow.append(askBtn);
+    }
+
+    if (
+      opts.onAskRadarLumen &&
+      item.source === "watcher" &&
+      item.title.toLowerCase().includes("radar")
+    ) {
+      const askBtn = h("button", {
+        type: "button",
+        class: compact ? "pn-btn plain" : "hub-btn",
+        text: "Analisar no chat",
+        "data-focus-key": `ev-ask-${item.id}`,
+        ...(busy ? { "aria-disabled": "true" } : {}),
+        onclick: () => {
+          if (busy) return;
+          const prompt = item.context
+            ? `Analise esta mudança detectada pelo radar e sugira próximos passos:\n${item.title}\n${item.context}`
+            : `Analise esta mudança detectada pelo radar e sugira próximos passos:\n${item.title}`;
+          opts.onAskRadarLumen?.(prompt);
+        },
+      }) as HTMLButtonElement;
+      setContextualLabel(askBtn, "Analisar no chat", item.title);
+      actionsRow.append(askBtn);
+    }
+
+    const dismissLabel = isMemoryConfirm ? t("Forget") : "Dispensar";
     const dismissBtn = h("button", {
       type: "button",
       class: compact ? "pn-btn plain" : "hub-btn",
-      text: "Dispensar",
+      text: dismissLabel,
       "data-focus-key": `ev-dismiss-${item.id}`,
       ...(busy ? { "aria-disabled": "true" } : {}),
       onclick: () => {
         if (busy) return;
-        opts.onDismiss(item);
+        if (isMemoryConfirm && opts.onForgetMemory) {
+          opts.onForgetMemory(item);
+        } else {
+          opts.onDismiss(item);
+        }
       },
     }) as HTMLButtonElement;
-    setContextualLabel(dismissBtn, "Dispensar", item.title);
+    setContextualLabel(dismissBtn, dismissLabel, item.title);
     cardDismissBtn = dismissBtn;
 
-    actionsRow.append(primaryBtn);
-
-    if (opts.onSnooze) {
+    if (opts.onSnooze && !isMemoryConfirm) {
       const snoozeBtn = h("button", {
         type: "button",
         class: compact ? "pn-btn plain" : "hub-btn",
@@ -385,7 +505,7 @@ function buildActionCard(
         h("span", { class: "ev-note ev-busy", text: "Processando…" }),
       );
     }
-    card.append(actionsRow, snoozeSlot, formSlot);
+    card.append(actionsRow, draftSlot, snoozeSlot, formSlot);
   } else if (expired && item.state !== "confirmed" && item.state !== "denied") {
     const actionsRow = h("div", {
       class: compact ? "pn-dia-acts" : "av-actions",
@@ -427,6 +547,109 @@ function buildActionCard(
       );
     }
     card.append(actionsRow);
+  }
+
+  function closeDraftEditor(restoreFocus: boolean) {
+    submitDraftEditor = null;
+    redrawPreservingFocus(
+      draftSlot,
+      () => {
+        /* esvazia o editor inline preservando foco antes de devolver ao botão Editar rascunho */
+      },
+      { fallback: () => cardEditDraftBtn },
+    );
+    draftSlot.hidden = true;
+    if (previewEl) previewEl.hidden = false;
+    if (cardEditDraftBtn) {
+      setExpanded(cardEditDraftBtn, false, { controls: null });
+    }
+    draftEditorScope.close(restoreFocus);
+  }
+
+  function openDraftEditor() {
+    if (draftSlot.childNodes.length > 0) return;
+    const textarea = h("textarea", {
+      class: compact
+        ? "pn-dia-input ev-draft-input"
+        : "hub-input ev-draft-input",
+      rows: compact ? "3" : "4",
+      maxlength: String(MAX_DRAFT_CHARS),
+      "data-focus-key": `ev-draft-input-${item.id}`,
+      "aria-label": `Editar rascunho: ${item.title}`,
+    }) as HTMLTextAreaElement;
+    textarea.value = rascunhosNaoEnviados.get(item.id) ?? item.draftFull ?? "";
+
+    const status = fieldErrorSlot({
+      class: compact ? "pn-error" : "ev-note ac-error",
+      politeness: "assertive",
+      hideWhenEmpty: true,
+      idPrefix: "ev-draft-err",
+    });
+
+    // Cancelar ou Esc descartam o texto guardado: o botão principal volta a executar o original.
+    const descartarRascunho = () => {
+      status.clear();
+      rascunhosNaoEnviados.delete(item.id);
+      closeDraftEditor(true);
+    };
+
+    const handleSubmit = () => {
+      const nextDraft = textarea.value.trim();
+      if (!nextDraft) {
+        status.show("Escreva o texto do rascunho antes de confirmar.", {
+          force: true,
+          controls: textarea,
+          focusFirst: true,
+          clearOnInput: true,
+        });
+        return;
+      }
+      status.clear();
+      // Guarda o texto até o resultado: se a entrega falhar, ele continua recuperável no cartão.
+      rascunhosNaoEnviados.set(item.id, nextDraft);
+      closeDraftEditor(false);
+      // Sem mudança, a entrega é a de sempre (o texto que o Rust já guarda); só texto editado vai no override.
+      const mudou = nextDraft !== (item.draftFull ?? "").trim();
+      opts.onExecute(item, mudou ? nextDraft : undefined);
+    };
+    submitDraftEditor = handleSubmit;
+
+    const confirmBtn = h("button", {
+      type: "button",
+      class: compact ? "pn-btn primary" : "hub-btn primary",
+      text: item.actionLabel,
+      "data-focus-key": `ev-draft-confirm-${item.id}`,
+      onclick: handleSubmit,
+    }) as HTMLButtonElement;
+    setContextualLabel(confirmBtn, item.actionLabel, item.title);
+
+    const cancelBtn = h("button", {
+      type: "button",
+      class: compact ? "pn-btn plain" : "hub-btn",
+      text: "Cancelar",
+      "data-focus-key": `ev-draft-cancel-${item.id}`,
+      onclick: descartarRascunho,
+    }) as HTMLButtonElement;
+
+    if (previewEl) previewEl.hidden = true;
+    draftSlot.hidden = false;
+    draftSlot.append(
+      textarea,
+      status.el,
+      h("div", { class: "ev-form-actions" }, confirmBtn, cancelBtn),
+    );
+    if (cardEditDraftBtn) {
+      setExpanded(cardEditDraftBtn, true, {
+        controls: draftSlot,
+        controlsIdPrefix: "ev-draft-form",
+      });
+    }
+    draftEditorScope.open({
+      container: draftSlot,
+      initialFocus: textarea,
+      trigger: () => cardEditDraftBtn,
+      onEscape: descartarRascunho,
+    });
   }
 
   function closeSnoozePresets(restoreFocus: boolean) {
@@ -490,13 +713,121 @@ function buildActionCard(
       () => {
         /* esvazia o formulário preservando foco antes de devolver ao gatilho */
       },
-      { fallback: () => cardPrimaryBtn },
+      {
+        fallback: () => (isMemoryConfirm ? cardEditMemoryBtn : cardPrimaryBtn),
+      },
     );
     formSlot.hidden = true;
     if (cardPrimaryBtn && item.kind === "create_task_proposal") {
       setExpanded(cardPrimaryBtn, false, { controls: null });
     }
+    if (cardEditMemoryBtn && isMemoryConfirm) {
+      setExpanded(cardEditMemoryBtn, false, { controls: null });
+    }
     taskFormScope.close(restoreFocus);
+  }
+
+  function openMemoryEditForm() {
+    if (
+      !opts.onEditMemory ||
+      !item.memoryProposal ||
+      formSlot.childNodes.length > 0
+    ) {
+      return;
+    }
+    const proposal = item.memoryProposal;
+    const valueField = textInput(t("Correct memory"), {
+      type: "text",
+      value: proposal.value,
+      placeholder: t("New value for this memory"),
+      inputClass: compact ? "pn-dia-input" : undefined,
+    });
+    const valueInput = valueField.input;
+    const status = fieldErrorSlot({
+      class: compact ? "pn-error" : "ev-note ac-error",
+      politeness: "assertive",
+      hideWhenEmpty: true,
+      idPrefix: "ev-mem-err",
+    });
+
+    const save = () => {
+      const novoValor = valueInput.value.trim();
+      if (!novoValor) {
+        status.show(t("Enter the new value for this memory."), {
+          force: true,
+          controls: valueInput,
+          focusFirst: true,
+          clearOnInput: true,
+        });
+        return;
+      }
+      status.clear();
+      saveBtn.disabled = true;
+      cancelBtn.disabled = true;
+      if (cardPrimaryBtn) cardPrimaryBtn.disabled = true;
+      if (cardEditMemoryBtn) cardEditMemoryBtn.disabled = true;
+      if (cardDismissBtn) cardDismissBtn.disabled = true;
+      void opts
+        .onEditMemory?.(item, novoValor)
+        .then(() => {
+          closeTaskForm(true);
+        })
+        .catch((err: unknown) => {
+          saveBtn.disabled = false;
+          cancelBtn.disabled = false;
+          if (cardPrimaryBtn) cardPrimaryBtn.disabled = false;
+          if (cardEditMemoryBtn) cardEditMemoryBtn.disabled = false;
+          if (cardDismissBtn) cardDismissBtn.disabled = false;
+          const msg =
+            err instanceof Error && err.message
+              ? err.message
+              : t("Could not read what Lumen learned right now.");
+          status.show(msg, { force: true });
+        });
+    };
+
+    valueInput.addEventListener("keydown", (ev) => {
+      if ((ev as KeyboardEvent).key === "Enter") {
+        ev.preventDefault?.();
+        save();
+      }
+    });
+
+    const saveBtn = h("button", {
+      type: "button",
+      class: compact ? "pn-btn primary" : "hub-btn primary",
+      text: t("Save correction"),
+      onclick: save,
+    }) as HTMLButtonElement;
+
+    const cancelBtn = h("button", {
+      type: "button",
+      class: compact ? "pn-btn plain" : "hub-btn",
+      text: t("Cancel"),
+      onclick: () => {
+        status.clear();
+        closeTaskForm(true);
+      },
+    }) as HTMLButtonElement;
+
+    formSlot.hidden = false;
+    formSlot.append(
+      h("div", { class: "ev-form-row" }, valueField.el),
+      status.el,
+      h("div", { class: "ev-form-actions" }, saveBtn, cancelBtn),
+    );
+    if (cardEditMemoryBtn) {
+      setExpanded(cardEditMemoryBtn, true, {
+        controls: formSlot,
+        controlsIdPrefix: "ev-memory-form",
+      });
+    }
+    taskFormScope.open({
+      container: formSlot,
+      initialFocus: valueInput,
+      trigger: () => cardEditMemoryBtn,
+      onEscape: () => closeTaskForm(true),
+    });
   }
 
   function openTaskForm() {
@@ -600,5 +931,15 @@ function buildActionCard(
     });
   }
 
+  const naoEnviado = rascunhosNaoEnviados.get(item.id);
+  if (naoEnviado && !pending) {
+    card.append(
+      h("div", {
+        class: "ev-note",
+        text: "Seu texto ainda não foi enviado. Copie se precisar:",
+      }),
+      h("div", { class: "ev-note", text: naoEnviado }),
+    );
+  }
   return card;
 }

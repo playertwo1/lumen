@@ -7,6 +7,7 @@ import type {
   IslandViewName,
 } from "./layout";
 import type { EyeShape } from "../lumen/compass-engine";
+import type { ConfirmacaoPassoEvento } from "./missoes";
 import {
   DEFAULT_MAIN_PILL,
   HOST_OS,
@@ -20,6 +21,7 @@ import {
 } from "./pills";
 import type { CodexPlanUsage, PlanUsage } from "./plan";
 import type { ProviderId } from "./providers";
+import type { PreparedActionChatContext } from "./esperando-voce";
 import type { FileDiff } from "./diff";
 import type { SessionTrack } from "./session-mood";
 import type { Bindings } from "./shortcuts";
@@ -125,15 +127,21 @@ export interface ApprovalInfo {
   command: string;
   /** Set when Claude Code is asking a question rather than for a permission. */
   questions?: AskedQuestion[];
-  /** Set when an internal Mochi tool needs confirmation in the island card. */
-  coucouKind?: "mochi_tool";
+  /** Set when an internal Mochi tool or proactive mission step needs confirmation in the island card. */
+  coucouKind?: "mochi_tool" | "proativo_passo";
   mochiSummary?: string;
   mochiRisk?: "low" | "medium" | "high";
   allowAlways?: boolean;
+  /** Payload emitted by `proativo-missao-confirmacao`, carrying the exact `impressao` displayed to the owner. */
+  proativo?: ConfirmacaoPassoEvento;
 }
 
 function isMochiApproval(info: ApprovalInfo): boolean {
-  return info.coucouKind === "mochi_tool" || info.pillId === "mochi";
+  return (
+    info.coucouKind === "mochi_tool" ||
+    info.coucouKind === "proativo_passo" ||
+    info.pillId === "mochi"
+  );
 }
 
 /** One question of an AskUserQuestion call. */
@@ -441,6 +449,8 @@ class AppState {
     title: string;
     url?: string | null;
   } | null = null;
+  /** Contexto estruturado somente leitura de uma ação preparada para "Perguntar à Lúmen" no chat. */
+  preparedActionContext: PreparedActionChatContext | null = null;
   noteMessage: string | null = null;
   searchResult: SearchResult | null = null;
   chatHistory: ChatMessage[] = [];
@@ -534,6 +544,12 @@ class AppState {
     return () => this.listeners.delete(fn);
   }
 
+  /** Define ou limpa o contexto somente leitura de uma ação preparada no compositor do chat. */
+  setPreparedActionContext(ctx: PreparedActionChatContext | null) {
+    this.preparedActionContext = ctx;
+    this.notify();
+  }
+
   /** Substitui a conversa ativa em memória e incrementa a revisão para redesenhar mesmo com mesmo número de turnos. */
   setChatThread(
     threadId: string | null,
@@ -543,6 +559,8 @@ class AppState {
     this.activeThreadId = threadId;
     this.chatHistory = messages;
     this.chatThreadRevision += 1;
+    // O cartão preparado anexado ao compositor não atravessa para outra conversa.
+    this.preparedActionContext = null;
     if (notice !== undefined) {
       this.chatStoreNotice = notice;
     }
