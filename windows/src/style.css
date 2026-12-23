@@ -3091,6 +3091,18 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--dim-3);
 }
 
+.int-card .link-btn {
+  color: var(--ink-muted);
+}
+
+.int-card .link-btn:hover {
+  color: var(--ink-3);
+}
+
+.int-card .link-btn.muted {
+  color: var(--dim-2);
+}
+
 .int-actions {
   display: flex;
   align-items: center;
@@ -3212,6 +3224,14 @@ input[type="range"]::-webkit-slider-thumb {
   font: 500 11px var(--mono);
   margin-left: auto;
   flex: 0 0 auto;
+}
+
+.int-amount.ok {
+  color: var(--green-text);
+}
+
+.int-amount.failed {
+  color: var(--red-text);
 }
 
 .int-time {

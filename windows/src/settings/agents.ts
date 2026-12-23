@@ -416,7 +416,7 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
     show(current);
     return h(
       "div",
-      { style: "display:flex;flex-direction:column;gap:4px" },
+      { class: "stack-4" },
       h(
         "div",
         { class: "row" },
@@ -464,9 +464,7 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
 
   if (initial.id === "antigravity") {
     // Looked up once, when the page opens: no timer.
-    const t3 = h("div", {
-      style: "display:flex;flex-direction:column;gap:8px",
-    });
+    const t3 = h("div", { class: "stack-8" });
     block.append(t3);
     void t3AccountsInto(t3);
   }

@@ -15,7 +15,7 @@ import {
   tl,
   onLanguageChange,
 } from "../i18n/i18n";
-import { onEvent } from "../core/bridge";
+import { Bridge, onEvent } from "../core/bridge";
 import type { Bindings } from "../core/shortcuts";
 import {
   FlowBridge,
@@ -665,10 +665,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       status.mics.length > 0 &&
       Boolean(status.prefs.mic) &&
       !status.mics.some((m) => m.name === status.prefs.mic);
-    if (
-      (status.keys !== "ok" && status.keys !== "wayland") ||
-      missingSelectedMic
-    ) {
+    if (status.keys !== "ok" || missingSelectedMic) {
       closeDrawer(false);
       await show("flowsettings", "flow.permission", { userInitiated: true });
       return;
@@ -712,17 +709,14 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
           ? t("Downloading the voice model…")
           : t("Download the voice model to dictate");
       title = "Abrir configuração de ditado";
-    } else if (status.keys !== "ok" && status.keys !== "wayland") {
+    } else if (status.keys !== "ok") {
       color = "#f7b32b";
       text = t("Use the pill's microphone to dictate");
       title = "Abrir ajustes de microfone e atalho";
     } else {
       color = "#34d399";
       text = t("Ready · hold {0}", {
-        0: keyLabel(
-          status.keys === "wayland" ? "wayland" : flowKeyId(status.prefs),
-          status.platform,
-        ),
+        0: keyLabel(flowKeyId(status.prefs), status.platform),
       });
       title = "Testar ditado agora";
     }
@@ -1265,6 +1259,15 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   clear(root);
   root.append(skipLink, scrim, drawerDialog, mainPanel);
   drawStatus();
+  const pendingPage = await Bridge.takePendingHubPage().catch(() => null);
+  if (typeof pendingPage === "string" && pendingPage.trim() !== "") {
+    const mapped = (
+      pendingPage === "settings" ? "flowsettings" : pendingPage
+    ) as PageId;
+    if (ALL.some((p) => p.id === mapped)) {
+      current = mapped;
+    }
+  }
   await show(current);
   onHubVisibleRefresh = () => {
     palette?.invalidate();

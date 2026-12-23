@@ -709,3 +709,38 @@ test("adiadaAindaValida mantém fecharDia ativo quando tarefas zeram mas há pro
     Falas.current = null;
   }
 });
+
+test("confirmarAcao bloqueia cliques concorrentes enquanto a execução está em andamento", async () => {
+  let resolveExec;
+  let execCalls = 0;
+  const prevInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "prepared_actions_execute") {
+      execCalls += 1;
+      return new Promise((resolve) => {
+        resolveExec = resolve;
+      });
+    }
+    return prevInvoke(cmd, args);
+  };
+
+  Falas.current = {
+    kind: "bomDia",
+    title: "Bom dia!",
+    lines: ["1 conversa esperando resposta."],
+    actions: ["confirmarAcao", "depois"],
+    actionId: "pa-concurrent",
+    decisionToken: "tok-concurrent",
+  };
+
+  const first = Falas.confirmarAcao();
+  assert.equal(Falas.busy, true);
+  const second = await Falas.confirmarAcao();
+  assert.equal(second.ok, false);
+  assert.equal(execCalls, 1, "segunda chamada não dispara IPC duplicado");
+
+  resolveExec({ ok: true, message: "Rascunho aberto." });
+  const firstRes = await first;
+  assert.equal(firstRes.ok, true);
+  assert.equal(Falas.busy, false);
+});

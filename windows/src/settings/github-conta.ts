@@ -14,9 +14,7 @@ import {
 } from "../core/github-conta";
 
 export function githubContaSection(onChange?: () => void): HTMLElement {
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
-  });
+  const body = h("div", { class: "stack-10" });
   const card = h(
     "section",
     { class: "gh-conta" },
@@ -82,15 +80,11 @@ export function githubContaSection(onChange?: () => void): HTMLElement {
     }
     const tela = telaDaConta(conta);
     body.append(
-      h(
-        "div",
-        { style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap" },
-        h("strong", { text: tela.texto }),
-      ),
+      h("div", { class: "row-inline-wrap" }, h("strong", { text: tela.texto })),
     );
     for (const n of tela.notas)
       body.append(h("div", { class: "hint", text: n }));
-    const linha = h("div", { style: "display:flex;gap:8px;flex-wrap:wrap" });
+    const linha = h("div", { class: "row-gap-8" });
     for (const acao of tela.acoes) {
       const b = h("button", {
         class: acao === "usar" || acao === "entrar" ? "primary" : "",

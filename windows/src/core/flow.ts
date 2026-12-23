@@ -15,8 +15,8 @@ export type FlowKey =
   | "custom";
 
 /** A key as the pages write it: a FlowKey, "custom:AltLeft+ShiftLeft+KeyF" for
- *  a shortcut of one's own, "wayland" where the desktop holds it, "" unknown. */
-export type FlowKeyId = FlowKey | `custom:${string}` | "wayland" | "";
+ *  a shortcut of one's own, or "" unknown. */
+export type FlowKeyId = FlowKey | `custom:${string}` | "";
 
 /** The key of `prefs` as the pages write it. */
 export function flowKeyId(prefs: {
@@ -35,7 +35,15 @@ export type Edge =
   | "right"
   | "top"
   | "hidden";
-export type Style = "verbatim" | "natural" | "polished";
+export type Style = "verbatim" | "natural" | "polished" | `mode:${string}`;
+
+export interface DictationMode {
+  id: string;
+  name: string;
+  prompt: string;
+  translateTo?: string | null;
+  shortcut?: string | null;
+}
 export type SummaryEngine = "claude" | "chatgpt" | "gemini" | "chat" | "off";
 
 export interface SummaryBackends {
@@ -486,7 +494,6 @@ export interface PillState {
     | "clipboardFailed"
     | "pastedAgain";
   edge: Edge;
-  /** "wayland" where the desktop holds the shortcut. */
   key: FlowKeyId;
   noteStartedAt: number | null;
   noteMode?: CaptureMode | null;
@@ -502,6 +509,8 @@ export interface PillState {
   agente?: "pc" | "web" | null;
   /** Modo Comando automático ativo: editando texto selecionado por voz. */
   commandMode?: boolean;
+  /** Nome do modo de ditado personalizado ativo nesta sessão. */
+  activeModeName?: string | null;
 }
 
 export interface VoiceView {
@@ -615,6 +624,12 @@ export const FlowBridge = {
   styles: () => call<AppStyle[]>("flow_styles"),
   setStyles: (styles: AppStyle[]) =>
     callOrThrow<void>("flow_set_styles", { styles }),
+  modesList: () => call<DictationMode[]>("flow_modes_list"),
+  modeSave: (mode: DictationMode) =>
+    callOrThrow<DictationMode>("flow_mode_save", { mode }),
+  modeDelete: (id: string) => callOrThrow<void>("flow_mode_delete", { id }),
+  modeTest: (sample: string, mode: DictationMode) =>
+    callOrThrow<string>("flow_mode_test", { sample, mode }),
   exportAssets: (kind: FlowAssetKind, format?: "csv" | "json") =>
     callOrThrow<FlowExportResult | null>("flow_export_assets", {
       kind,
@@ -657,7 +672,9 @@ export const FlowBridge = {
 
   notes: () => call<NotesState>("notes_state"),
   notesList: () => call<NotesList>("notes_list"),
+  notesListOrThrow: () => callOrThrow<NotesList>("notes_list"),
   note: (id: string) => call<NoteSnapshot>("notes_get", { id }),
+  noteOrThrow: (id: string) => callOrThrow<NoteSnapshot>("notes_get", { id }),
   startNote: (mode: CaptureMode = "idea") =>
     callOrThrow<string>("notes_start", { mode }),
   stopNote: () => call<void>("notes_stop"),

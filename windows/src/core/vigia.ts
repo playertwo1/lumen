@@ -150,7 +150,9 @@ export interface VigiaView {
   recentAlerts: AlertBrief[];
   recentBefores: BeforeBrief[];
   recentAfters?: AfterBrief[];
-  snoozedBriefs?: Partial<Record<"antes" | "resumo" | "vigia", number>>;
+  snoozedBriefs?: Partial<
+    Record<"antes" | "depois" | "resumo" | "vigia", number>
+  >;
   maxVigias: number;
   minInterval: number;
   maxInterval: number;

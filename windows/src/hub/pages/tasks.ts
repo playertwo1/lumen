@@ -16,6 +16,7 @@ import { createModalHost, trapFocus } from "../../views/a11y";
 import { t } from "../../i18n/i18n";
 import {
   GoogleBridge,
+  IS_TAURI,
   TasksBridge,
   onEvent,
   type GoogleAgendaSnapshot,
@@ -59,7 +60,15 @@ import {
 } from "../../core/tasks";
 import type { HubContext } from "../shell";
 import { createDraftRecoveryStrip, hubDrafts } from "../drafts";
-import { button, emptyState, fieldRow, icon, segmented, select } from "../ui";
+import {
+  button,
+  emptyState,
+  errorState,
+  fieldRow,
+  icon,
+  segmented,
+  select,
+} from "../ui";
 import { createCalendarPopover, createClockPopover } from "../schedule-picker";
 
 const TASKS_CAPTURE_DRAFT_KEY = "tasks.capture";
@@ -754,7 +763,23 @@ export async function tasksPage(
 
   const navTarget = _ctx?.consumeNavigationTarget?.() ?? null;
   const savedState = _ctx?.getPageState?.<TasksPageState>("tasks");
-  let snap: TasksSnapshot = (await TasksBridge.state()) ?? emptySnapshot();
+  let initialLoadError: string | null = null;
+  let hasLoaded = !IS_TAURI;
+  let snap: TasksSnapshot = emptySnapshot();
+  if (IS_TAURI) {
+    try {
+      snap = await TasksBridge.stateOrThrow();
+      hasLoaded = true;
+    } catch (err) {
+      initialLoadError = userErrorText(
+        err,
+        "Não foi possível carregar as tarefas.",
+        { context: "hub.tasks.load" },
+      );
+    }
+  } else {
+    snap = (await TasksBridge.state()) ?? emptySnapshot();
+  }
   let filter: FilterKind = savedState?.filter ?? "all";
   let query = savedState?.query ?? "";
   let draftProposal: TodoProposal | null = null;
@@ -2561,6 +2586,16 @@ export async function tasksPage(
             ),
           ]),
         );
+      } else if (initialLoadError && !hasLoaded) {
+        listSlot.append(
+          errorState(
+            "Não foi possível carregar as tarefas",
+            initialLoadError,
+            () => {
+              void reload();
+            },
+          ),
+        );
       } else {
         listSlot.append(
           emptyState(
@@ -2731,7 +2766,30 @@ export async function tasksPage(
   }
 
   async function reload() {
-    applySnapshot(await TasksBridge.state());
+    if (!IS_TAURI) {
+      applySnapshot(await TasksBridge.state());
+      return;
+    }
+    try {
+      const next = await TasksBridge.stateOrThrow();
+      initialLoadError = null;
+      hasLoaded = true;
+      statusError = "";
+      applySnapshot(next);
+    } catch (err) {
+      const msg = userErrorText(
+        err,
+        "Não foi possível atualizar a lista de tarefas.",
+        { context: "hub.tasks.reload" },
+      );
+      if (!hasLoaded) {
+        initialLoadError = msg;
+      } else {
+        statusError = msg;
+      }
+      updateCaptureButtons();
+      renderList();
+    }
   }
 
   async function runMutation(

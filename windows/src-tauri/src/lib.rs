@@ -1202,11 +1202,6 @@ fn local_set_key(url: String, key: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-fn chat_reset(chat: State<Chat>) {
-    chat.reset();
-}
-
-#[tauri::command]
 fn chat_rewind(chat: State<Chat>, keep_messages: usize) {
     chat.rewind(keep_messages);
 }
@@ -1584,6 +1579,10 @@ async fn hub_sidebar_counts(
     ))
 }
 
+/// Buffers the latest requested Hub page across cold-open or window recreation
+/// so `hub/shell.ts` can consume it once on mount instead of losing an early event.
+struct PendingHubPage(Mutex<Option<String>>);
+
 pub fn show_settings_window(app: &AppHandle) {
     show_hub(app, Some("general"));
 }
@@ -1591,6 +1590,11 @@ pub fn show_settings_window(app: &AppHandle) {
 /// Shows the Coucou window, on `page` when given ("dictation", "notes",
 /// "settings", "general", "shortcuts"…).
 pub fn show_hub(app: &AppHandle, page: Option<&str>) {
+    if let Some(page) = page {
+        if let Some(pending) = app.try_state::<PendingHubPage>() {
+            *pending.0.lock().unwrap() = Some(page.to_string());
+        }
+    }
     let Some(win) = app.get_webview_window(HUB_LABEL) else {
         // Creating it at startup can fail on some machines (WebView2
         // 0x80070578, #775): try again now, on the main thread, where
@@ -1616,6 +1620,11 @@ pub fn show_hub(app: &AppHandle, page: Option<&str>) {
     let _ = win.show();
     let _ = win.set_focus();
     set_hub_shown(&win, true);
+}
+
+#[tauri::command]
+fn take_pending_hub_page(pending: State<PendingHubPage>) -> Option<String> {
+    pending.0.lock().unwrap().take()
 }
 
 /// The argument the login item starts Coucou with.
@@ -1715,6 +1724,7 @@ pub fn run() {
             gate: gate.clone(),
         })
         .manage(Pending::default())
+        .manage(PendingHubPage(Mutex::new(None)))
         .manage(Chat::new_persistent())
         .manage(shortcuts::Registry::default())
         .manage(recap::load())
@@ -1898,7 +1908,6 @@ pub fn run() {
             claude_api_models,
             local_connect,
             local_set_key,
-            chat_reset,
             chat_rewind,
             chat_threads_state,
             chat_threads_list,
@@ -1934,6 +1943,7 @@ pub fn run() {
             github_drafts::github_draft_repositories,
             github_drafts::github_create_draft,
             open_settings_window,
+            take_pending_hub_page,
             open_hub_palette,
             trigger_shortcut,
             open_chat_with_prompt,
@@ -1982,8 +1992,6 @@ pub fn run() {
             desktop::desktop_mochi_carry,
             desktop::desktop_mochi_carry_end,
             desktop::desktop_mochi_drag_begin,
-            desktop::desktop_mochi_drag_move,
-            desktop::desktop_mochi_drag_end,
             desktop::desktop_mochi_fly_out,
             desktop::desktop_mochi_fly_home,
             desktop::desktop_mochi_set_asleep,
@@ -2193,6 +2201,10 @@ pub fn run() {
             flow::flow_set_snippets,
             flow::flow_styles,
             flow::flow_set_styles,
+            flow::flow_modes_list,
+            flow::flow_mode_save,
+            flow::flow_mode_delete,
+            flow::flow_mode_test,
             flow::flow_export_assets,
             flow::flow_preview_import,
             flow::flow_apply_import,

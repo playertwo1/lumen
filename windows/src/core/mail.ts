@@ -3,7 +3,7 @@
 // MailAgent's shapes; the wording is the Mac's (MailViews.swift, MailHubPages.swift).
 
 import { invoke } from "@tauri-apps/api/core";
-import { IS_TAURI } from "./bridge";
+import { IS_TAURI, callOrThrow } from "./bridge";
 import { t } from "../i18n/i18n";
 
 export const MAIL_ID = "integration_mail";
@@ -331,7 +331,16 @@ export const MailBridge = {
   /** Como `act`, mas o erro do Rust chega à tela. */
   actChecked: async (
     message: MailMessage,
-    kind: "read" | "flag" | "delete" | "junk" | "undelete" | "unjunk",
+    kind:
+      | "read"
+      | "flag"
+      | "unflag"
+      | "delete"
+      | "junk"
+      | "undelete"
+      | "unjunk"
+      | "archive"
+      | "unarchive",
   ): Promise<void> => {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
     await invoke<void>("mail_act", { message, kind });
@@ -397,6 +406,7 @@ export const MailBridge = {
     return invoke<DraftResult>("mail_prepare_draft", payload);
   },
   triage: () => call<TriageView>("mail_triage"),
+  triageOrThrow: () => callOrThrow<TriageView>("mail_triage"),
   setTriage: (settings: MailSettings) =>
     call<void>("mail_triage_set", { settings }),
   proposeRule: async (sentence: string): Promise<MailRuleProposal> => {

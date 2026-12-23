@@ -822,6 +822,9 @@ class FalasController {
   async confirmarAcao(): Promise<
     { ok: true; nextRoute: string | null } | { ok: false; error: string }
   > {
+    if (this.busy) {
+      return { ok: false, error: "Confirmação já em andamento." };
+    }
     const fala = this.current;
     if (!fala?.actionId || !fala.decisionToken) {
       return { ok: false, error: "Nenhuma ação pronta para confirmar." };
@@ -832,13 +835,18 @@ class FalasController {
     // Título e prazo não aparecem no cartão da fala: nada é gravado daqui. A rota "tasks" abre Meu dia,
     // onde fica o cartão "Esperando você" que confirma a tarefa.
     if (isTaskProposal) return { ok: true, nextRoute: "tasks" };
-    const res = await EsperandoVoceBridge.execute(
-      fala.actionId,
-      fala.decisionToken,
-    );
-    return res.ok
-      ? { ok: true, nextRoute: res.value.nextRoute }
-      : { ok: false, error: res.error };
+    this.busy = true;
+    try {
+      const res = await EsperandoVoceBridge.execute(
+        fala.actionId,
+        fala.decisionToken,
+      );
+      return res.ok
+        ? { ok: true, nextRoute: res.value.nextRoute }
+        : { ok: false, error: res.error };
+    } finally {
+      this.busy = false;
+    }
   }
 
   /** O que "Desfazer" devolve, enquanto a fala "Até amanhã!" estiver na tela. */

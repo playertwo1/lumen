@@ -5,7 +5,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -318,7 +318,7 @@ test("integration_player uses copper-amber #E99A3D while preserving third-party 
 
   assert.match(
     settingsMain,
-    /id:\s*"integration_player"[\s\S]*?color:\s*"#E99A3D"/,
+    /id:\s*"integration_player"[\s\S]*?color:\s*"var\(--hub-accent\)"/,
   );
   assert.doesNotMatch(
     settingsMain,
@@ -328,11 +328,11 @@ test("integration_player uses copper-amber #E99A3D while preserving third-party 
   // Preserve third-party brand colors for Spotify and YouTube Music.
   assert.match(
     settingsMain,
-    /id:\s*"integration_spotify"[\s\S]*?color:\s*"#1DB954"/,
+    /id:\s*"integration_spotify"[\s\S]*?color:\s*"var\(--brand-spotify\)"/,
   );
   assert.match(
     settingsMain,
-    /id:\s*"integration_youtubemusic"[\s\S]*?color:\s*"#FF0033"/,
+    /id:\s*"integration_youtubemusic"[\s\S]*?color:\s*"var\(--brand-youtube\)"/,
   );
 
   assert.match(pillsTs, /id:\s*"integration_player"[\s\S]*?color:\s*"#E99A3D"/);
@@ -496,5 +496,40 @@ test("island.ts compact notices and vitalsDot ban sky-blue, blue, and purple acc
     islandTs,
     /vitalsDot\.style\.backgroundColor\s*=[\s\S]*?var\(--hub-accent\)[\s\S]*?var\(--amber\)/,
     "vitalsDot must use approved design tokens",
+  );
+});
+
+test("settings TS drift guard: zero raw hex color literals and zero inline min-width styles in src/settings/*.ts", () => {
+  const settingsDir = resolve(srcDir, "settings");
+  const tsFiles = readdirSync(settingsDir).filter((f) => f.endsWith(".ts"));
+  assert.ok(tsFiles.length > 0, "expected settings TS files");
+
+  const hexViolations = [];
+  const minWidthViolations = [];
+  for (const file of tsFiles) {
+    const raw = readSrc(`settings/${file}`);
+    // Strip block and line comments to avoid matching doc comments
+    const code = raw
+      .replace(/\/\*[\s\S]*?\*\//g, "")
+      .replace(/^\s*\/\/.*$/gm, "");
+    const hexes = [...code.matchAll(/#[0-9a-f]{3,8}\b/gi)].map((m) => m[0]);
+    if (hexes.length > 0) {
+      hexViolations.push(`${file}: ${hexes.join(", ")}`);
+    }
+    const minWidths = [...code.matchAll(/min-width\s*:/gi)].map((m) => m[0]);
+    if (minWidths.length > 0) {
+      minWidthViolations.push(`${file}: ${minWidths.length} occurrence(s)`);
+    }
+  }
+
+  assert.deepEqual(
+    hexViolations,
+    [],
+    `Raw hex color literal(s) found in src/settings/*.ts:\n${hexViolations.join("\n")}`,
+  );
+  assert.deepEqual(
+    minWidthViolations,
+    [],
+    `Inline min-width style(s) found in src/settings/*.ts:\n${minWidthViolations.join("\n")}`,
   );
 });

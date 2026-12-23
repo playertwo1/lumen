@@ -128,9 +128,15 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
         .menu(&menu)
         .on_menu_event(|app: &AppHandle, event| match event.id.as_ref() {
             "quit" => app.exit(0),
-            "settings" => crate::show_settings_window(app),
+            "settings" => {
+                crate::pausa_global::set_paused(app, false);
+                crate::show_settings_window(app);
+            }
             // The Coucou window: dictation, notes and every setting.
-            "open" => crate::show_hub(app, None),
+            "open" => {
+                crate::pausa_global::set_paused(app, false);
+                crate::show_hub(app, None);
+            }
             id => {
                 let _ = app.emit_to(WINDOW_LABEL, "tray", id.to_string());
             }

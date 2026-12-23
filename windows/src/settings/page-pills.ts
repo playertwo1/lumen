@@ -42,9 +42,7 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
     settingsState.settings.activeIntegrations = next.activeIntegrations;
     declaredChanged();
   });
-  const groups = h("div", {
-    style: "display:flex;flex-direction:column;gap:12px",
-  });
+  const groups = h("div", { class: "stack-12" });
 
   /** Why a pill would show nothing yet, as on the Mac's row. */
   function hint(def: PillDefinition): string | null {

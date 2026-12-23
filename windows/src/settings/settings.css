@@ -72,6 +72,173 @@ body.settings-window {
   color: var(--dim);
 }
 
+#settings-root .hint.hint-ok {
+  color: var(--green-text);
+}
+
+#settings-root .hint.hint-warn {
+  color: var(--amber-text);
+}
+
+#settings-root .hint.hint-err {
+  color: var(--red-text);
+}
+
+#settings-root .hint-top-5 {
+  padding-top: 5px;
+}
+
+#settings-root .stack {
+  display: flex;
+  flex-direction: column;
+}
+
+#settings-root .stack-2 {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+#settings-root .stack-4 {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+#settings-root .stack-6 {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#settings-root .stack-8 {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+#settings-root .stack-10 {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+#settings-root .stack-12 {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+#settings-root .stack-14 {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+#settings-root .stack-start {
+  align-items: flex-start;
+}
+
+#settings-root .stack-min {
+  min-width: 0;
+}
+
+#settings-root .stack-top-12 {
+  padding-top: 12px;
+}
+
+#settings-root .divider-top {
+  padding-top: 8px;
+  border-top: 1px solid var(--hub-line);
+}
+
+#settings-root .row-gap-6 {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#settings-root .row-gap-8 {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#settings-root .row-inline-8 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+#settings-root .row-inline-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+#settings-root .diff-block-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 132px;
+}
+
+#settings-root .item-label {
+  font-size: 12.5px;
+}
+
+#settings-root .field-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+#settings-root .field-fill {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+#settings-root .field-textarea {
+  flex: 1 1 260px;
+  min-width: 0;
+  resize: vertical;
+}
+
+#settings-root .field-w-72 {
+  width: 72px;
+}
+
+#settings-root .field-w-90 {
+  width: 90px;
+}
+
+#settings-root .field-w-130 {
+  width: 130px;
+}
+
+#settings-root .backup-list {
+  margin: 0;
+  padding-left: 18px;
+}
+
+#settings-root .wa-qr {
+  width: 168px;
+  height: 168px;
+  image-rendering: pixelated;
+}
+
+#settings-root .wa-qr-copy {
+  flex: 1 1 160px;
+}
+
+#settings-root .dot-mr {
+  margin-right: 8px;
+}
+
+#settings-root .is-hidden {
+  display: none;
+}
+
 #settings-root .hint.provider-hint {
   margin: -4px 0 0;
   margin-inline-start: 144px;
@@ -178,10 +345,36 @@ body.settings-window {
   flex-wrap: wrap;
 }
 
-#settings-root .row > label {
+#settings-root .row.row-tight {
+  gap: 8px;
+}
+
+#settings-root .row.row-top {
+  align-items: flex-start;
+}
+
+#settings-root .row.row-mt-2 {
+  margin-top: 2px;
+}
+
+#settings-root .row > label,
+#settings-root .row > .row-label,
+#settings-root .row > .row-label-spacer {
   min-width: 132px;
   color: var(--dim);
   font-size: 12.5px;
+}
+
+#settings-root .row > label.label-compact,
+#settings-root .row > .row-label.label-compact,
+#settings-root .row > .row-label-spacer.label-compact {
+  min-width: 104px;
+}
+
+#settings-root .row > label.label-wide,
+#settings-root .row > .row-label.label-wide,
+#settings-root .row > .row-label-spacer.label-wide {
+  min-width: 150px;
 }
 
 #settings-root .row > label.sr-only {
@@ -198,6 +391,18 @@ body.settings-window {
   border-radius: 50%;
   display: inline-block;
   flex: 0 0 auto;
+}
+
+#settings-root .dot.status-dot[data-status="ok"] {
+  background: var(--green);
+}
+
+#settings-root .dot.status-dot[data-status="missing"] {
+  background: var(--hub-muted);
+}
+
+#settings-root .dot.status-dot[data-status="error"] {
+  background: var(--red);
 }
 
 #settings-root button {
@@ -682,10 +887,22 @@ html[dir="rtl"] #settings-root :is(.diff, .path, .keycap, input[type="password"]
     flex-wrap: wrap;
   }
 
-  #settings-root .row > label {
+  #settings-root .row > label,
+  #settings-root .row > label.label-compact,
+  #settings-root .row > label.label-wide,
+  #settings-root .row > .row-label,
+  #settings-root .row > .row-label.label-compact,
+  #settings-root .row > .row-label.label-wide,
+  #settings-root .row > .row-label-spacer,
+  #settings-root .row > .row-label-spacer.label-compact,
+  #settings-root .row > .row-label-spacer.label-wide {
     min-width: 0;
     flex: 1 1 auto;
     overflow-wrap: anywhere;
+  }
+
+  #settings-root .diff-block-head {
+    min-width: 0;
   }
 
   #settings-root .row.shortcut {

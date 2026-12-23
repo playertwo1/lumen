@@ -1763,3 +1763,60 @@ test(".capsule.command-mode e .live-preview.command-mode usam --pill-command-rin
   assert.doesNotMatch(css, /inset 0 0 0 2px var\(--pill-light-label\)/);
   assert.doesNotMatch(css, /border-color:\s*var\(--pill-light-label\)/);
 });
+
+test("light-theme pill bubbles consume theme tokens and vertical message icons omit hardcoded #e8e9ec stroke", async (context) => {
+  const css = readFileSync(
+    new URL("../src/pill/pill.css", import.meta.url),
+    "utf8",
+  );
+  const bubbleRule = css.match(/^\.bubble\s*\{([^}]*)\}/m)?.[1] ?? "";
+  assert.match(bubbleRule, /background:\s*var\(--pill-bubble-bg\)/);
+  assert.match(bubbleRule, /color:\s*var\(--pill-bubble-fg\)/);
+
+  const lightThemeBlock =
+    css.match(
+      /^#pill\[data-pill-theme="light"\],\s*\.live-preview\[data-pill-theme="light"\],\s*\.live-preview\.light\s*\{([^}]*)\}/m,
+    )?.[1] ?? "";
+  assert.match(
+    lightThemeBlock,
+    /--pill-bubble-bg:\s*var\(--pill-light-bubble-bg\)/,
+  );
+  assert.match(
+    lightThemeBlock,
+    /--pill-bubble-fg:\s*var\(--pill-light-confirmed\)/,
+  );
+
+  const systemLightBlock =
+    css.match(
+      /@media \(prefers-color-scheme: light\)\s*\{\s*#pill\[data-pill-theme="system"\]\s*\{([^}]*)\}/,
+    )?.[1] ?? "";
+  assert.match(
+    systemLightBlock,
+    /--pill-bubble-bg:\s*var\(--pill-light-bubble-bg\)/,
+  );
+  assert.match(
+    systemLightBlock,
+    /--pill-bubble-fg:\s*var\(--pill-light-confirmed\)/,
+  );
+
+  assert.match(
+    css,
+    /\.pill-msg-icon\s+svg\s*\{[^}]*stroke:\s*var\(--pill-confirmed\)/s,
+  );
+
+  await boot(context, {
+    ...idle,
+    edge: "left",
+    phase: "failed",
+    pillTheme: "light",
+  });
+  const msgIcon = root.querySelector(".pill-msg-icon");
+  assert.ok(msgIcon, "vertical message state renders .pill-msg-icon");
+  const svg = msgIcon.find("svg")[0];
+  assert.ok(svg);
+  assert.doesNotMatch(
+    svg.getAttribute("style") ?? "",
+    /#e8e9ec/i,
+    "vertical message SVG must not hardcode stroke:#e8e9ec",
+  );
+});

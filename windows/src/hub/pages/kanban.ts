@@ -135,6 +135,7 @@ import {
   contextualButton,
   contextualLabel,
   emptyState,
+  errorState,
   icon,
   keyLabel,
   loadingState,
@@ -182,10 +183,7 @@ export function computeOnboardingSteps(
       platform: status?.platform,
     }).state === "ready";
   const keyText = prefs
-    ? keyLabel(
-        status?.keys === "wayland" ? "wayland" : flowKeyId(prefs),
-        status?.platform ?? "windows",
-      )
+    ? keyLabel(flowKeyId(prefs), status?.platform ?? "windows")
     : "Ctrl direito";
 
   return [
@@ -820,9 +818,26 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let taskProposal: TodoProposal | null = null;
   let taskInputEl: HTMLInputElement | null = null;
   let editingTaskId: string | null = null;
+  let editingTaskDraft: {
+    id: string;
+    text: string;
+    due_date: string;
+    due_time: string;
+    priority: TodoPriority;
+  } | null = null;
   let editingTaskSaving = false;
   let editingTaskError = "";
   let taskEditorEl: HTMLElement | null = null;
+
+  function seedTaskEditDraft(item: TodoItem) {
+    editingTaskDraft = {
+      id: item.id,
+      text: item.text,
+      due_date: item.due_date ?? "",
+      due_time: item.due_date ? (item.due_time ?? "") : "",
+      priority: item.priority,
+    };
+  }
   let lastDrawTodayIso = todayIsoLocal();
   let accounts: MailAccounts | null = null;
   let cleanup: CleanupView | null = null;
@@ -849,6 +864,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   const unchecked = new Map<string, Set<string>>();
   let busy = false;
   let loaded = false;
+  let loadError: string | null = null;
   let left = false;
   let onboardingPromptHidden = false;
   let orbitFormEl: HTMLElement | null = null;
@@ -1495,6 +1511,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   function closeTaskEditor(restoreTaskId?: string) {
     if (editingTaskId === null) return;
     editingTaskId = null;
+    editingTaskDraft = null;
     editingTaskSaving = false;
     editingTaskError = "";
     draw();
@@ -1532,6 +1549,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       }
       editingTaskSaving = false;
       editingTaskId = null;
+      editingTaskDraft = null;
       editingTaskError = "";
       await loadTasks();
       if (left) return;
@@ -1573,6 +1591,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function hubTodoInlineEditor(item: TodoItem): HTMLElement {
+    if (!editingTaskDraft || editingTaskDraft.id !== item.id) {
+      seedTaskEditDraft(item);
+    }
+    const draft = editingTaskDraft;
+    if (!draft) return h("div");
+
     const titleField = labeledField({
       label: t("Title"),
       fieldClass: "kb-task-edit-group",
@@ -1582,12 +1606,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         type: "text",
         class: "kb-task-edit-input",
         "data-focus-key": `kb-task-edit-title-${item.id}`,
-        value: item.text,
+        value: draft.text,
         spellcheck: "false",
       },
     });
     const titleInput = titleField.control;
-    titleInput.value = item.text;
+    titleInput.value = draft.text;
 
     const dateField = labeledField({
       label: t("Date"),
@@ -1598,11 +1622,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         type: "date",
         class: "kb-task-edit-field",
         "data-focus-key": `kb-task-edit-date-${item.id}`,
-        value: item.due_date ?? "",
+        value: draft.due_date,
       },
     });
     const dateInput = dateField.control;
-    dateInput.value = item.due_date ?? "";
+    dateInput.value = draft.due_date;
 
     const timeField = labeledField({
       label: t("Time"),
@@ -1613,11 +1637,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         type: "time",
         class: "kb-task-edit-field",
         "data-focus-key": `kb-task-edit-time-${item.id}`,
-        value: item.due_date ? (item.due_time ?? "") : "",
+        value: draft.due_date ? draft.due_time : "",
       },
     });
     const timeInput = timeField.control;
-    timeInput.value = item.due_date ? (item.due_time ?? "") : "";
+    timeInput.value = draft.due_date ? draft.due_time : "";
     timeInput.disabled = !dateInput.value;
 
     const priorityField = labeledField({
@@ -1635,12 +1659,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           value: p,
           text: PRIORITY_LABELS[p],
         }) as HTMLOptionElement;
-        if (p === item.priority) opt.selected = true;
+        if (p === draft.priority) opt.selected = true;
         return opt;
       }),
     });
     const prioritySelect = priorityField.control;
-    prioritySelect.value = item.priority;
+    prioritySelect.value = draft.priority;
 
     const submit = () => {
       const text = titleInput.value.trim();
@@ -1671,10 +1695,27 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       saveBtn.setAttribute("aria-disabled", String(saveBtn.disabled));
     };
     syncDisabled();
-    titleInput.addEventListener("input", syncDisabled);
-    dateInput.addEventListener("change", () => {
+    titleInput.addEventListener("input", () => {
+      draft.text = titleInput.value;
+      syncDisabled();
+    });
+    const syncDateDraft = () => {
+      draft.due_date = dateInput.value;
       timeInput.disabled = !dateInput.value;
-      if (!dateInput.value) timeInput.value = "";
+      if (!dateInput.value) {
+        draft.due_time = "";
+        timeInput.value = "";
+      }
+    };
+    dateInput.addEventListener("input", syncDateDraft);
+    dateInput.addEventListener("change", syncDateDraft);
+    const syncTimeDraft = () => {
+      draft.due_time = dateInput.value ? timeInput.value : "";
+    };
+    timeInput.addEventListener("input", syncTimeDraft);
+    timeInput.addEventListener("change", syncTimeDraft);
+    prioritySelect.addEventListener("change", () => {
+      draft.priority = prioritySelect.value as TodoPriority;
     });
 
     const editor = h(
@@ -1748,7 +1789,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const isEditing = editingTaskId === item.id;
     const toggle = h("input", {
       type: "checkbox",
-      class: "kb-task-check",
+      class: "kb-task-check control-checkbox",
       "data-focus-key": `kb-task-check-${item.id}`,
       "aria-label": contextualLabel(
         item.done ? "Reabrir" : t("Mark done"),
@@ -1759,6 +1800,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     toggle.addEventListener("change", () => {
       if (editingTaskId === item.id) {
         editingTaskId = null;
+        editingTaskDraft = null;
         editingTaskError = "";
       }
       void TasksBridge.toggleDone(item.id, !item.done).then(
@@ -1789,6 +1831,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           closeTaskEditor(item.id);
         } else {
           editingTaskId = item.id;
+          seedTaskEditDraft(item);
           editingTaskError = "";
           draw();
           const input = columns.querySelector?.(
@@ -1887,7 +1930,20 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       redrawPreservingFocus(
         stateBox,
         () => {
-          stateBox.append(loadingState(t("Loading conversations…")));
+          if (loadError) {
+            stateBox.append(
+              errorState(
+                "Não foi possível carregar o quadro",
+                loadError,
+                () => {
+                  loadError = null;
+                  void load(true);
+                },
+              ),
+            );
+          } else {
+            stateBox.append(loadingState(t("Loading conversations…")));
+          }
         },
         { fallback: () => searchInput },
       );
@@ -2165,8 +2221,17 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
     const r = await KanbanBridge.board();
     if (left) return;
-    if (r.ok) board = r.value;
-    else message.show(r.error, { politeness: "assertive", force: true });
+    if (r.ok) {
+      board = r.value;
+      loadError = null;
+    } else {
+      if (!loaded) {
+        loadError = r.error;
+        draw();
+        return;
+      }
+      message.show(r.error, { politeness: "assertive", force: true });
+    }
     let targetCard: KanbanCard | null = null;
     if (pendingTargetCardId) {
       const requestedCardId = pendingTargetCardId;
