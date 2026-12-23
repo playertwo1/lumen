@@ -305,6 +305,14 @@ export function registerShortcutHandlers(
   void onEvent<string>("shortcut", (action) =>
     runGlobalShortcut(host, action, resume),
   );
+  // Não levanta a pausa global: com a Lúmen pausada, o rascunho não abre (o Rust já recusa antes).
+  void onEvent<string>("open-chat-prompt", (prompt) => {
+    const trimmed = typeof prompt === "string" ? prompt.trim() : "";
+    if (!trimmed || State.paused) return;
+    State.pendingChatPrompt = trimmed;
+    host.alert("prompt");
+    host.takeKeyboard();
+  });
   // The wardrobe shortcut comes as its own event (shortcuts.rs): it opens the
   // compass details view (lumen/compass-details.ts), or closes it again.
   void onEvent<null>("open-wardrobe", () => {

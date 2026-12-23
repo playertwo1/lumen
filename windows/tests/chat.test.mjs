@@ -761,6 +761,21 @@ test("chat toolbar wraps and lets the model button shrink instead of clipping", 
   assert.match(historyNewRule, /flex-shrink:\s*0\s*;/);
 });
 
+test("prefill and State.pendingChatPrompt populate and focus chat input without auto-sending", () => {
+  view.prefill?.("Analise esta mudança do radar");
+  assert.equal($(".chat-input").value, "Analise esta mudança do radar");
+  assert.equal(document.activeElement, $(".chat-input"));
+  assert.equal(sent("chat_send").length, 0);
+
+  $(".chat-input").value = "";
+  State.view = "prompt";
+  State.pendingChatPrompt = "Analise mudança via Hub";
+  view.sync();
+  assert.equal($(".chat-input").value, "Analise mudança via Hub");
+  assert.equal(State.pendingChatPrompt, null);
+  assert.equal(sent("chat_send").length, 0);
+});
+
 test("falha ao enviar com cartão anexado: o campo volta só com a pergunta do dono e o chip já saiu do compositor", async () => {
   let rejectSend;
   answers.chat_send = () => new Promise((_, reject) => (rejectSend = reject));
