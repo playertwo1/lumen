@@ -47,6 +47,9 @@ const NO_TTS_WIN_X64_ARCHIVE: &str =
 // SHA-256 publicado com o pacote sem TTS (release v1.13.8 de k2-fsa/sherpa-onnx).
 const NO_TTS_WIN_X64_SHA256: &str =
     "f0aa074ddc39553b30208b53e84c12275d09702911c9faa8d34fa932428e4641";
+// Alterado pelo Lumen: biblioteca principal do pacote sem TTS. Se ela não estiver na pasta
+// extraída (extração interrompida ou cache de CI que perdeu arquivos), a pasta é refeita.
+const NO_TTS_WIN_X64_MAIN_LIB: &str = "sherpa-onnx-c-api.lib";
 
 type DynError = Box<dyn Error>;
 
@@ -82,6 +85,14 @@ fn try_main() -> Result<(), DynError> {
         .is_some_and(|s| s.ends_with("-no-tts-lib"));
 
     println!("cargo:rustc-link-search=native={}", lib_dir.display());
+    if sem_tts {
+        // Alterado pelo Lumen: enquanto a biblioteca principal faltar, o Cargo refaz este script
+        // (um caminho inexistente conta como alterado) e a pasta é extraída de novo.
+        println!(
+            "cargo:rerun-if-changed={}",
+            lib_dir.join(NO_TTS_WIN_X64_MAIN_LIB).display()
+        );
+    }
 
     if link_mode == LinkMode::Shared && matches!(target_os.as_str(), "linux" | "macos" | "ios" | "android") {
         println!("cargo:rustc-link-arg=-Wl,-rpath,{}", lib_dir.display());
@@ -186,7 +197,10 @@ fn download_prebuilt_libs(
     let lib_dir_name = if is_ios_sim { "lib-sim" } else { "lib" };
     let lib_dir = extracted_dir.join(lib_dir_name);
 
-    if lib_dir.is_dir() {
+    // Alterado pelo Lumen: pasta sem a biblioteca principal do pacote sem TTS não serve.
+    let lib_completa = archive_name != NO_TTS_WIN_X64_ARCHIVE
+        || lib_dir.join(NO_TTS_WIN_X64_MAIN_LIB).is_file();
+    if lib_dir.is_dir() && lib_completa {
         return Ok((lib_dir, archive_stem.to_string()));
     }
 
