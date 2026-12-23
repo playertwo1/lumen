@@ -15,6 +15,7 @@ export type CompactCenterAction =
   | { kind: "painel"; area: PainelArea }
   | { kind: "music" }
   | { kind: "hubPage"; page: string }
+  | { kind: "ofertaPauta"; ofertaId: string }
   | { kind: "view"; view: "overview" | "taskCapture" | "agenda" | "prompt" };
 
 export interface CompactNotice {

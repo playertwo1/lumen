@@ -198,7 +198,7 @@ test("pausa global pede confirmação em dois cliques ao ligar, e cancelar não 
   assert.deepEqual(pedidos(), [], "o primeiro clique só pergunta");
   assert.match(
     page.textContent,
-    /Pausar todos os avisos\? Os que chegarem enquanto a pausa estiver ligada são descartados\./,
+    /Pausar todos os avisos, rotinas e ações ativas na tela\? Os avisos que chegarem enquanto a pausa estiver ligada são descartados\./,
   );
   botao(page, "Cancelar").fire("click");
   await flush();

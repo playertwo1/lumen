@@ -169,14 +169,12 @@ test("hub.css .hub-search:focus-within references shared focus tokens", () => {
 });
 
 test("no interactive control has unguarded outline: none or outline: 0 across the four stylesheets", () => {
-  // Only composite wrapper inputs with a compliant :focus-within ring
-  // (.hub-search-input:focus) may suppress outline.
   const allowedByFile = {
     "style.css": [],
     "settings/settings.css": [],
     "painel/painel.css": [],
     "pill/pill.css": [],
-    "hub/hub.css": [".hub-search-input:focus"],
+    "hub/hub.css": [],
   };
 
   for (const [file, allowedSelectors] of Object.entries(allowedByFile)) {

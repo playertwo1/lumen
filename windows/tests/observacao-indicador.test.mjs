@@ -11,8 +11,13 @@ import { clickAreaWith } from "../src/island/menu-fit.ts";
 installFakeDom();
 window.__TAURI_INTERNALS__ = internals;
 
-const { montarIndicadorObservacao, observacaoVisivel, horaObservacao } =
-  await import("../src/island/observacao.ts");
+const {
+  abrirOfertaPauta,
+  montarIndicadorObservacao,
+  observacaoVisivel,
+  horaObservacao,
+  textoOfertaPauta,
+} = await import("../src/island/observacao.ts");
 const { Bridge } = await import("../src/core/bridge.ts");
 const { ensureLiveRegions } = await import("../src/core/live-region.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
@@ -266,4 +271,56 @@ test("style.css posiciona #observacao-indicator por borda de dock e usa tokens c
   );
   assert.doesNotMatch(css, /#observacao-indicator:focus-visible/);
   assert.doesNotMatch(css, /#observacao-indicator[^{]*\{[^}]*#3B9EFF/i);
+});
+
+test("oferta pré-reunião formata rótulo e motivo em pt-BR e revalida clique antes de abrir a agenda", async () => {
+  assert.equal(
+    textoOfertaPauta({
+      ofertaId: "pauta-1",
+      rotulo: "Abrir pauta",
+      motivo: "Há uma reunião em 5 min e a pauta está disponível.",
+    }),
+    "Abrir pauta · Há uma reunião em 5 min e a pauta está disponível.",
+  );
+
+  // Revalidação aprovada abre a agenda do Hub sem erro.
+  let abriuAgenda = 0;
+  let erros = [];
+  const ok = await abrirOfertaPauta("pauta-1", {
+    revalidar: async (id) => {
+      assert.equal(id, "pauta-1");
+    },
+    abrirAgenda: () => {
+      abriuAgenda++;
+    },
+    mostrarErro: (m) => erros.push(m),
+  });
+  assert.equal(ok, true);
+  assert.equal(abriuAgenda, 1);
+  assert.deepEqual(erros, []);
+
+  // Revalidação recusada cancela a abertura e mostra a mensagem pt-BR do backend.
+  abriuAgenda = 0;
+  erros = [];
+  const negado = await abrirOfertaPauta("pauta-2", {
+    revalidar: async () => {
+      throw "A janela mudou desde a sugestão; nada foi aberto.";
+    },
+    abrirAgenda: () => {
+      abriuAgenda++;
+    },
+    mostrarErro: (m) => erros.push(m),
+  });
+  assert.equal(negado, false);
+  assert.equal(abriuAgenda, 0);
+  assert.deepEqual(erros, [
+    "A janela mudou desde a sugestão; nada foi aberto.",
+  ]);
+
+  // Bridge envia o comando Rust `proativo_observacao_abrir_pauta` com `ofertaId`.
+  resetCalls();
+  await Bridge.proativoObservacaoAbrirPauta("pauta-3");
+  const chamadas = sent("proativo_observacao_abrir_pauta");
+  assert.equal(chamadas.length, 1);
+  assert.deepEqual(chamadas[0], { ofertaId: "pauta-3" });
 });

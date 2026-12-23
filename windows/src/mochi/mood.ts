@@ -10,6 +10,8 @@ export interface MochiMood {
   hot: number;
   /** Memory is short: Mochi puffs up, like after a big meal. */
   full: number;
+  /** Disk/HD is busy or nearly full. */
+  disk?: number;
   /** The battery is low, or hours with the agents: heavy eyelids, a yawn now and then. */
   tired: number;
   /** The battery is nearly empty: Mochi sleeps. */
@@ -20,12 +22,13 @@ export const CALM: MochiMood = Object.freeze({
   busy: 0,
   hot: 0,
   full: 0,
+  disk: 0,
   tired: 0,
   asleep: false,
 });
 
 export const isCalm = (m: MochiMood) =>
-  !m.busy && !m.hot && !m.full && !m.tired && !m.asleep;
+  !m.busy && !m.hot && !m.full && !m.disk && !m.tired && !m.asleep;
 
 /** A drop of sweat thrown from Mochi's side, in his units (R), from his resting centre. */
 export interface MoodDrop {

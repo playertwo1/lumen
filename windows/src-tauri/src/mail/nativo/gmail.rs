@@ -101,7 +101,7 @@ pub fn busca_com_recorte(busca: &str, filtro: Filter, corte_ms: i64) -> String {
 
 pub fn cabecalhos(id: &str) -> Chamada {
     get(format!(
-        "/users/me/messages/{}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Message-ID",
+        "/users/me/messages/{}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=List-Unsubscribe&metadataHeaders=List-Unsubscribe-Post",
         seg(id)
     ))
 }
@@ -118,12 +118,46 @@ pub fn listar_enviadas_ids(limite: usize, depois_seg: i64) -> Chamada {
     get(c)
 }
 
-/// Só os cabeçalhos das mensagens de uma conversa do Gmail (nunca o corpo).
+/// Cabeçalhos e prévia curta (`snippet`) das mensagens de uma conversa do Gmail (nunca o corpo inteiro).
 pub fn ler_conversa_cabecalhos(thread_id: &str) -> Chamada {
     get(format!(
-        "/users/me/threads/{}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=List-Unsubscribe&metadataHeaders=Auto-Submitted",
+        "/users/me/threads/{}?format=metadata&metadataHeaders=From&metadataHeaders=To&metadataHeaders=Subject&metadataHeaders=Message-ID&metadataHeaders=List-Unsubscribe&metadataHeaders=List-Unsubscribe-Post&metadataHeaders=Auto-Submitted&metadataHeaders=Content-Type",
         seg(thread_id)
     ))
+}
+
+/// Decodifica entidades HTML comuns presentes no campo `snippet` da Gmail API.
+pub fn decodificar_snippet(raw: &str) -> String {
+    let mut out = raw
+        .replace("&amp;", "&")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&nbsp;", " ");
+    // Entidades numéricas decimais simples (ex.: `&#8217;`).
+    while let Some(start) = out.find("&#") {
+        let rest = &out[start + 2..];
+        let Some(end_rel) = rest.find(';') else {
+            break;
+        };
+        let digits = &rest[..end_rel];
+        let decoded = if let Some(hex) = digits
+            .strip_prefix('x')
+            .or_else(|| digits.strip_prefix('X'))
+        {
+            u32::from_str_radix(hex, 16).ok().and_then(char::from_u32)
+        } else {
+            digits.parse::<u32>().ok().and_then(char::from_u32)
+        };
+        if let Some(ch) = decoded {
+            out.replace_range(start..start + 2 + end_rel + 1, &ch.to_string());
+        } else {
+            break;
+        }
+    }
+    out
 }
 
 pub fn ler(id: &str) -> Chamada {
@@ -241,6 +275,14 @@ pub fn cabecalho<'a>(m: &'a Value, nome: &str) -> Option<&'a str> {
         })?
         .get("value")?
         .as_str()
+}
+
+/// Extrai e analisa `List-Unsubscribe` e `List-Unsubscribe-Post` de uma mensagem do Gmail.
+pub fn unsubscribe_de(m: &Value) -> crate::mail::unsubscribe::ParsedUnsubscribe {
+    crate::mail::unsubscribe::parse_headers(
+        cabecalho(m, "List-Unsubscribe"),
+        cabecalho(m, "List-Unsubscribe-Post"),
+    )
 }
 
 /// "Ana <ana@x>" → ("Ana", "ana@x").
@@ -714,7 +756,12 @@ mod tests {
             "/users/me/messages?labelIds=INBOX&maxResults=100&q=from%3Aana%20boleto"
         );
         assert!(chamada_permitida(&c).is_ok());
-        assert!(chamada_permitida(&cabecalhos("18c2a")).is_ok());
+        let cab = cabecalhos("18c2a");
+        assert!(cab.caminho.contains("metadataHeaders=List-Unsubscribe"));
+        assert!(cab
+            .caminho
+            .contains("metadataHeaders=List-Unsubscribe-Post"));
+        assert!(chamada_permitida(&cab).is_ok());
         assert!(chamada_permitida(&ler("18c2a")).is_ok());
         assert!(chamada_permitida(&contagem_entrada()).is_ok());
         let env = listar_enviadas_ids(50, 1_765_000_000);
@@ -723,6 +770,9 @@ mod tests {
         assert!(chamada_permitida(&env).is_ok());
         let conv = ler_conversa_cabecalhos("t18c2a");
         assert!(conv.caminho.starts_with("/users/me/threads/t18c2a?"));
+        assert!(conv
+            .caminho
+            .contains("metadataHeaders=List-Unsubscribe-Post"));
         assert!(chamada_permitida(&conv).is_ok());
         assert_eq!(
             thread_ids(&json!({

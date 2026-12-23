@@ -55,7 +55,10 @@ pub fn devidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
             let Some(h) = com_horario(r) else {
                 return false;
             };
-            if r.ultimo_dia.as_deref() == Some(hoje.as_str()) || !vale_no_dia(h, &hoje) {
+            if r.ultimo_dia.as_deref() == Some(hoje.as_str())
+                || r.tem_pendente_no_dia(&hoje, agora_ms)
+                || !vale_no_dia(h, &hoje)
+            {
                 return false;
             }
             instante(h, &hoje).is_some_and(|s| s <= agora_ms && agora_ms < s + JANELA_MS)
@@ -64,8 +67,9 @@ pub fn devidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
         .collect()
 }
 
-/// Os ids das rotinas aprovadas cuja janela de `JANELA_MS` já passou hoje sem terem sido
-/// executadas (nem já marcadas como perdidas/tentadas hoje após o horário agendado).
+/// Os ids das rotinas aprovadas cuja janela de `JANELA_MS` já passou hoje sem que o dono tenha
+/// hoje um resultado: não rodou, não está com ponto de retomada ativo, não foi rodada à mão nem
+/// aprovada depois do horário.
 pub fn perdidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
     let hoje = dia_de(agora_ms);
     loja.rotinas
@@ -74,7 +78,10 @@ pub fn perdidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
             let Some(h) = com_horario(r) else {
                 return false;
             };
-            if r.ultimo_dia.as_deref() == Some(hoje.as_str()) || !vale_no_dia(h, &hoje) {
+            if r.ultimo_dia.as_deref() == Some(hoje.as_str())
+                || r.tem_pendente_no_dia(&hoje, agora_ms)
+                || !vale_no_dia(h, &hoje)
+            {
                 return false;
             }
             let Some(s) = instante(h, &hoje) else {
@@ -83,10 +90,14 @@ pub fn perdidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
             if agora_ms < s + JANELA_MS {
                 return false;
             }
-            if let Some(u) = &r.ultima {
-                if dia_de(u.em_ms) == hoje && (u.fim == "perdida" || u.em_ms >= s) {
-                    return false;
-                }
+            // Rodou hoje (à mão ou já marcada como perdida): o dono já tem o resultado de hoje.
+            if r.ultima.as_ref().is_some_and(|u| dia_de(u.em_ms) == hoje) {
+                return false;
+            }
+            // Aprovada hoje depois do horário: não havia como rodar a tempo. Sem a hora (versões
+            // antigas), conta como aprovada antes, para não sumir com a recuperação.
+            if r.aprovada_em_ms.is_some_and(|a| a >= s) {
+                return false;
             }
             true
         })
@@ -95,7 +106,10 @@ pub fn perdidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
 }
 
 fn candidato_no_dia(r: &Rotina, h: &Horario, dia: &str, agora_ms: i64) -> Option<i64> {
-    if !vale_no_dia(h, dia) || r.ultimo_dia.as_deref() == Some(dia) {
+    if !vale_no_dia(h, dia)
+        || r.ultimo_dia.as_deref() == Some(dia)
+        || r.tem_pendente_no_dia(dia, agora_ms)
+    {
         return None;
     }
     let s = instante(h, dia)?;
@@ -508,5 +522,84 @@ mod tests {
         // Rotina não aprovada nunca aparece em `perdidas`.
         l.rotinas[0].aprovacao = None;
         assert!(perdidas(&l, amanha_depois).is_empty());
+    }
+
+    #[test]
+    fn active_pending_checkpoint_for_today_skips_devidas_within_window() {
+        let mut l = loja(None);
+        let agora = Relogio::em(2026, 12, 7, 8, 1).agora();
+        let hoje = dia_de(agora);
+        assert_eq!(devidas(&l, agora).len(), 1);
+
+        let imp = l.rotinas[0].impressao();
+        l.rotinas[0].pendente = Some(super::super::modelo::CheckpointPendente {
+            origem: crate::prepared_actions::ActionSource::ScheduledCheck,
+            escopo_gatilho: hoje.clone(),
+            dia: hoje,
+            impressao_aprovada: imp,
+            indice: 0,
+            ferramenta: "t_baixo".into(),
+            argumentos: json!({ "etiqueta": "x" }),
+            risco: crate::mochi::registry::RiskLevel::Low,
+            resumo_simulacao: "Ação de teste".into(),
+            resumos_anteriores: Vec::new(),
+            criado_em_ms: agora,
+            expira_em_ms: agora + crate::prepared_actions::DRAFT_TTL_MS,
+        });
+
+        // Ainda dentro da janela de 5 min (`JANELA_MS`), não dispara de novo.
+        let dois_min_depois = Relogio::em(2026, 12, 7, 8, 3).agora();
+        assert!(devidas(&l, dois_min_depois).is_empty());
+        assert_eq!(
+            proximo(&l, dois_min_depois),
+            Some(utc_ms_from_local(2026, 12, 8, 8, 0, ZONA))
+        );
+
+        // No dia seguinte, dispara normalmente.
+        let amanha = Relogio::em(2026, 12, 8, 8, 1).agora();
+        assert_eq!(devidas(&l, amanha).len(), 1);
+    }
+
+    #[test]
+    fn perdidas_ignora_aprovada_depois_do_horario_checkpoint_ativo_e_rodada_a_mao() {
+        use super::super::modelo::{CheckpointPendente, UltimaExecucao};
+        let depois = Relogio::em(2026, 12, 7, 15, 0).agora();
+
+        // Aprovada hoje às 15h com horário 8h: não havia como rodar a tempo, não perdeu nada.
+        let mut l = loja(None);
+        l.rotinas[0].aprovada_em_ms = Some(depois);
+        assert!(perdidas(&l, depois).is_empty());
+
+        // Aprovada ontem: a janela de hoje passou sem rodar, então conta como perdida.
+        l.rotinas[0].aprovada_em_ms = Some(Relogio::em(2026, 12, 6, 15, 0).agora());
+        assert_eq!(perdidas(&l, depois), vec![l.rotinas[0].id.clone()]);
+
+        // Ponto de retomada ativo hoje: o passo já está em "Esperando você", não é perda.
+        let imp = l.rotinas[0].impressao();
+        l.rotinas[0].pendente = Some(CheckpointPendente {
+            origem: crate::prepared_actions::ActionSource::ScheduledCheck,
+            escopo_gatilho: "2026-12-07".into(),
+            dia: "2026-12-07".into(),
+            impressao_aprovada: imp,
+            indice: 0,
+            ferramenta: "t_baixo".into(),
+            argumentos: json!({ "etiqueta": "x" }),
+            risco: crate::mochi::registry::RiskLevel::Low,
+            resumo_simulacao: "Ação de teste".into(),
+            resumos_anteriores: Vec::new(),
+            criado_em_ms: depois,
+            expira_em_ms: depois + crate::prepared_actions::DRAFT_TTL_MS,
+        });
+        assert!(perdidas(&l, depois).is_empty());
+
+        // Rodada à mão hoje, antes do horário: o dono já tem o resultado de hoje.
+        l.rotinas[0].pendente = None;
+        l.rotinas[0].ultima = Some(UltimaExecucao {
+            em_ms: Relogio::em(2026, 12, 7, 7, 30).agora(),
+            fim: "concluida".into(),
+            passo: None,
+            erro_categoria: None,
+        });
+        assert!(perdidas(&l, depois).is_empty());
     }
 }

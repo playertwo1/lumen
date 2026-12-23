@@ -22,10 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{
-    AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
-};
+use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewWindow};
 
 use crate::island::{self, PollGate};
 use crate::platform::{self, DesktopMode, MouseShape};
@@ -409,39 +406,11 @@ pub fn setup(app: &AppHandle) {
     }
 }
 
-fn page_url(app: &AppHandle) -> WebviewUrl {
-    #[cfg(dev)]
-    if let Some(mut base) = app.config().build.dev_url.clone() {
-        base.set_path("/lumen.html");
-        return WebviewUrl::External(base);
-    }
-    let _ = app;
-    WebviewUrl::App("lumen.html".into())
-}
-
 fn create_window(app: &AppHandle, _mode: DesktopMode) -> Option<WebviewWindow> {
-    let mut builder = WebviewWindowBuilder::new(app, LABEL, page_url(app))
-        .additional_browser_args(crate::BROWSER_ARGS)
-        .title(crate::PRODUCT_NAME)
-        .inner_size(SIZE, SIZE)
-        .resizable(false)
-        .decorations(false)
-        .transparent(true)
-        .shadow(false)
-        .always_on_top(true)
-        .skip_taskbar(true)
-        .visible_on_all_workspaces(true)
-        .focused(false)
-        .maximizable(false)
-        .minimizable(false)
-        .closable(false)
-        .disable_drag_drop_handler()
-        .focusable(false)
-        .visible(PARK);
-    if PARK {
-        builder = builder.position(PARKED.0, PARKED.1);
-    }
-    let built = builder.build();
+    let parked = PARK.then_some(PARKED);
+    let built =
+        crate::webview_window::overlay_builder(app, LABEL, "lumen.html", (SIZE, SIZE), parked)
+            .build();
     match built {
         Ok(win) => {
             crate::webview_memory::set_low(&win, true); // he starts at home

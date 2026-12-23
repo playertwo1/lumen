@@ -1,6 +1,111 @@
 {
   "releases": [
     {
+      "version": "0.9.4",
+      "items": [
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Notch Mini alinhado e animações por uso do PC"
+          },
+          "detail": {
+            "pt-BR": "Personagem centralizado sem corte, novas animações e reações em tempo real a CPU, RAM, disco e esforço."
+          }
+        },
+        {
+          "icon": "chat",
+          "title": {
+            "pt-BR": "Meu Dia limpo, Tarefas no Kanban e WhatsApp"
+          },
+          "detail": {
+            "pt-BR": "Meu Dia em coluna única, Tarefas no Quadro Kanban com estado vazio claro e WhatsApp abrindo no fim."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Ajudantes de repo compactos com pasta local"
+          },
+          "detail": {
+            "pt-BR": "Lista expansível para 20+ repos, seletor de pasta Git local e andamento real de PRs, triagens e CI."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.9.3",
+      "items": [
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Confirmação mais segura nas ações"
+          },
+          "detail": {
+            "pt-BR": "Cada proposta valida conta, destino, versão e conteúdo, com proteção contra clique duplo e erro incerto."
+          }
+        },
+        {
+          "icon": "chat",
+          "title": {
+            "pt-BR": "Contexto de PR, e-mail e WhatsApp"
+          },
+          "detail": {
+            "pt-BR": "Rascunhos em PR, e-mails agrupados por conversa e filtro de promessas com prévia citada no WhatsApp."
+          }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "Agenda, tarefas e reservas separadas"
+          },
+          "detail": {
+            "pt-BR": "Horários livres no fuso correto, propostas de tarefa sem duplicatas e reserva de horário separada."
+          }
+        },
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Visão do dia transparente"
+          },
+          "detail": {
+            "pt-BR": "A visão do dia reúne apenas as fontes aprovadas e mostra claramente quando alguma delas falhou."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.9.2",
+      "items": [
+        {
+          "icon": "sparkles",
+          "title": {
+            "pt-BR": "Família Lumen V3 ilustrada"
+          },
+          "detail": {
+            "pt-BR": "19 personagens ilustrados, com 14 agentes e 5 araras de voz de contornos nítidos até em fundo claro."
+          }
+        },
+        {
+          "icon": "paint",
+          "title": {
+            "pt-BR": "Página Personagens no Hub"
+          },
+          "detail": {
+            "pt-BR": "Escolha entre o visual ilustrado, o clássico ou pixel art, ajuste o movimento e veja a galeria completa."
+          }
+        },
+        {
+          "icon": "bolt",
+          "title": {
+            "pt-BR": "Motor de sprites leve e seguro"
+          },
+          "detail": {
+            "pt-BR": "Carrega sob demanda, respeita movimento reduzido e volta ao estilo clássico se algum recurso faltar."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.1",
       "items": [
         {

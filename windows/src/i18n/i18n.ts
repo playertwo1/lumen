@@ -19,12 +19,8 @@ import { applyDocumentLanguage, registerCatalog, type Table } from "./runtime";
 import MAC from "./strings.json";
 
 /** extra.json wins over the Mac's table where both have a string. */
-const TABLE: Table = {
-  ...(MAC as { strings: Table }).strings,
-  ...(EXTRA as { strings: Table }).strings,
-};
-
-registerCatalog(TABLE, { overwrite: true });
+registerCatalog((MAC as { strings: Table }).strings, { overwrite: true });
+registerCatalog((EXTRA as { strings: Table }).strings, { overwrite: true });
 
 const bootLumenWindows =
   typeof __LUMEN_WINDOWS__ !== "undefined" && __LUMEN_WINDOWS__;

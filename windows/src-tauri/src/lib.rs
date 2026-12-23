@@ -52,6 +52,7 @@ mod git;
 mod github;
 mod github_conta;
 mod github_drafts;
+mod github_prs;
 mod google;
 mod herdr;
 mod hooks;
@@ -72,6 +73,7 @@ mod openai_compat;
 mod orbit;
 mod orca;
 mod painel;
+mod pausa_global;
 mod permission_notifications;
 mod phone_link;
 mod pipe;
@@ -104,6 +106,7 @@ pub mod voice_hub;
 mod web;
 mod webview_drop;
 mod webview_memory;
+mod webview_window;
 mod whatsapp;
 mod window_context;
 mod window_guard;
@@ -113,7 +116,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindowBuilder};
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use chat::{Chat, ChatContext, ChatReply, ModelInfo};
@@ -747,7 +750,7 @@ fn open_file_in_vscode(path: String) -> bool {
 /// not just the island stopping showing things.
 #[tauri::command]
 fn set_paused(app: AppHandle, paused: bool) {
-    mochi::set_paused(&app, paused);
+    pausa_global::set_paused(&app, paused);
 }
 
 // ── Claude Code hooks ─────────────────────────────────────────────────────────
@@ -1221,8 +1224,11 @@ fn chat_threads_list(chat: State<Chat>) -> Vec<chat_threads::ThreadSummary> {
 }
 
 #[tauri::command]
-fn chat_threads_search(chat: State<Chat>, query: String) -> Vec<chat_threads::ThreadSummary> {
-    chat.search_threads(&query)
+async fn chat_threads_search(
+    chat: State<'_, Chat>,
+    query: String,
+) -> Result<Vec<chat_threads::ThreadSummary>, String> {
+    Ok(chat.search_threads_async(query).await)
 }
 
 #[tauri::command]
@@ -1416,20 +1422,8 @@ fn shortcuts_suspend(app: AppHandle, shared: State<Shared>, suspended: bool) {
 /// for the *same* arguments as the island (see `additionalBrowserArgs` in
 /// tauri.conf.json) — a mismatch makes the second window come up blank, with no
 /// error anywhere.
-// --disable-gpu: the GPU process held 90-170 MB; the UI is light enough to draw in software (0.7.20 test).
-pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required --disable-gpu";
-
-/// In a dev build the pages are served by Vite, so the second window needs the
-/// absolute dev URL; a bundled build resolves it inside the app bundle.
-fn settings_page_url(app: &AppHandle) -> WebviewUrl {
-    #[cfg(dev)]
-    if let Some(mut base) = app.config().build.dev_url.clone() {
-        base.set_path("/settings.html");
-        return WebviewUrl::External(base);
-    }
-    let _ = app;
-    WebviewUrl::App("settings.html".into())
-}
+// Hardware GPU acceleration enabled for smooth 120 FPS compositing on high-DPI displays.
+pub(crate) const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required";
 
 /// The Coucou window (Flow dictation, the Notetaker and every setting of the
 /// island), labelled "settings" since it grew out of the settings window.
@@ -1440,7 +1434,7 @@ pub const HUB_LABEL: &str = "settings";
 /// not — silently comes up blank in this app, so the window that works is the
 /// one that exists before the island's webview does.
 fn create_settings_window(app: &AppHandle) {
-    let url = settings_page_url(app);
+    let url = webview_window::page_url(app, "settings.html");
     match WebviewWindowBuilder::new(app, HUB_LABEL, url)
         .additional_browser_args(BROWSER_ARGS)
         .title(PRODUCT_NAME)
@@ -1751,6 +1745,9 @@ pub fn run() {
             mail::mail_rule_propose,
             mail::mail_journal_clear,
             mail::mail_undo,
+            mail::mail_newsletters,
+            mail::mail_unsubscribe_bulk,
+            mail::mail_unsubscribe_undo,
             mail::mail_plan_show,
             mail::mail_plan_test,
             mail::mail_plan_start,
@@ -1797,7 +1794,6 @@ pub fn run() {
             web::web_config,
             web::web_estado,
             web::web_ligar,
-            web::web_atalho,
             web::web_atalho_definir,
             web::web_modo_atalho_definir,
             web::web_dominios,
@@ -1816,6 +1812,8 @@ pub fn run() {
             ajudantes::ajudantes_remover,
             ajudantes::ajudantes_pastas,
             ajudantes::ajudantes_associar,
+            ajudantes::ajudantes_escolher_pasta,
+            ajudantes::ajudantes_atividade,
             ajudantes::ajudantes_propostas,
             ajudantes::ajudantes_descartar,
             ajudantes::ajudantes_publicar,
@@ -1913,6 +1911,9 @@ pub fn run() {
             github_conta::github_conta_usar_gh,
             github_conta::github_conta_desconectar,
             github_conta::github_conta_entrar,
+            github_prs::github_prs_abertas,
+            github_prs::github_pr_pasta,
+            github_prs::github_pr_agente,
             github_drafts::github_draft_repositories,
             github_drafts::github_create_draft,
             open_settings_window,
@@ -2047,6 +2048,7 @@ pub fn run() {
             proativo::proativo_observacao,
             proativo::proativo_observacao_ligar,
             proativo::proativo_observacao_encerrar,
+            proativo::proativo_observacao_abrir_pauta,
             proativo::broker::proativo_briefing_entregue,
             proativo::broker::proativo_marcar_briefing,
             proativo::broker::proativo_compromisso_entregue,
@@ -2069,6 +2071,7 @@ pub fn run() {
             proativo::proativo_promise_close,
             proativo::proativo_promise_date,
             proativo::proativo_promise_prepare_reply,
+            proativo::proativo_open_promise,
             proativo::proativo_set_limit,
             proativo::proativo_set_followup_days,
             proativo::proativo_set_quiet,
@@ -2104,6 +2107,7 @@ pub fn run() {
             vigia::interesses::vigia_interesse_acao,
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
+            vigia::vigia_set_after,
             vigia::vigia_add,
             vigia::vigia_update,
             vigia::vigia_set_enabled,
@@ -2160,6 +2164,9 @@ pub fn run() {
             flow::flow_history,
             flow::flow_delete,
             flow::flow_restore_entry,
+            flow::flow_purge_entry_audio,
+            flow::flow_entry_audio,
+            flow::flow_retranscribe_entry,
             flow::flow_clear,
             flow::flow_stats,
             flow::flow_words,
@@ -2309,6 +2316,7 @@ pub fn run() {
             secrets::warm_up();
             // AP05: o silêncio salvo (concentração, privado, pausa global, retidos) volta na partida.
             proativo::silencio::carregar_na_partida();
+            pausa_global::restore_on_startup();
             proativo::missao::carregar_na_partida();
             // AP02: os interesses do radar (e a fila retida) voltam na partida.
             vigia::interesses::carregar_na_partida();
@@ -2317,6 +2325,8 @@ pub fn run() {
             // Uma vez: tira do cofre o que a placa ESP32 (removida) deixou. Fora da abertura, sem atrasá-la.
             std::thread::spawn(secrets::clear_esp32_leftovers_once);
             app.manage(phone_link::PhoneLink::new(handle.clone()));
+            // Antes das janelas: a ilha pede as tarefas assim que carrega.
+            tasks::setup(&handle);
             tray::build(&handle)?;
             // Before the island: see create_settings_window.
             create_settings_window(&handle);
@@ -2338,8 +2348,7 @@ pub fn run() {
                     tauri::WindowEvent::Focused(true) => {
                         let app_focus = island_app.clone();
                         tauri::async_runtime::spawn(async move {
-                            let _ = proativo::broker::flush_held_routine_notices(&app_focus, false)
-                                .await;
+                            let _ = proativo::broker::flush_held_routine_notices(&app_focus).await;
                         });
                     }
                     _ => {}
@@ -2373,7 +2382,6 @@ pub fn run() {
             ));
             flow::setup(&handle);
             notes::setup(&handle);
-            tasks::setup(&handle);
             google::setup(&handle);
             mochi::setup(&handle);
             rotinas::start(&handle);

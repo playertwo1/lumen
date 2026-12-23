@@ -51,7 +51,8 @@ export type ViewCommand =
   | "toggleDiff"
   | "approveAllow"
   | "approveDeny"
-  | "closeHistory";
+  | "closeHistory"
+  | "dismissOverlay";
 
 function focusPill(host: ShortcutHost, id: string | null, open: boolean) {
   if (!id) return;

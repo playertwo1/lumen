@@ -523,7 +523,6 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
     "pn-dia-right",
     "hub-groups",
     "hub-side",
-    "hub-search-results",
     "notes-items",
     "kb-clean-rows",
     "hub-palette-tabs",

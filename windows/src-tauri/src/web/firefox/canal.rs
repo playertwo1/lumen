@@ -44,6 +44,7 @@ pub fn nome_do_pipe() -> Option<String> {
 
 /// Um servidor do canal. `parar` aborta a espera ou o cliente em curso.
 pub struct Canal {
+    #[cfg(test)]
     tarefa: tauri::async_runtime::JoinHandle<()>,
     concluido: Arc<AtomicBool>,
     pedidos: Arc<Pedidos>,
@@ -70,12 +71,13 @@ impl Canal {
         let nome = nome.to_string();
         let pedidos = Arc::new(Pedidos::new());
         let do_laco = pedidos.clone();
-        let tarefa = tauri::async_runtime::spawn(async move {
+        let _tarefa = tauri::async_runtime::spawn(async move {
             let _marca = marca;
             laco(servidor, nome, token, do_laco).await;
         });
         Ok(Canal {
-            tarefa,
+            #[cfg(test)]
+            tarefa: _tarefa,
             concluido,
             pedidos,
         })
@@ -88,7 +90,7 @@ impl Canal {
 
     /// Fecha o canal: a espera termina, um cliente conectado perde o pipe e o nome fica livre.
     /// Nenhuma saída do Lumen fecha o canal ainda (o processo acaba junto); só os testes chamam.
-    #[allow(dead_code)]
+    #[cfg(test)]
     pub fn parar(&self) {
         self.tarefa.abort();
     }

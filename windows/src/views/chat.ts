@@ -71,6 +71,11 @@ import { chatTodoListCard, chatTodoProposalCard } from "./tasks";
 import { attachPicker } from "./attach";
 import { buildHistoryDrawer } from "./chat-history";
 import { fazerPorMim, type MensagemFazerPorMim } from "./fazer-por-mim";
+import {
+  formatPreparedActionPrompt,
+  sourceLabel,
+  type PreparedActionChatContext,
+} from "../core/esperando-voce";
 
 /** Remove blocos intermediários `<mochi_tool_call>` e `<mochi_tool_result>` da interface. */
 export function stripMochiToolMarkup(raw: string): string {
@@ -140,7 +145,7 @@ interface BubbleHandlers {
   busy: boolean;
   onRegenerate(index: number): void;
   onEditSave(index: number, nextText: string): void;
-  onEditOpen(cancel: () => void): void;
+  onEditOpen(cancel: (restoreFocus?: boolean) => boolean): void;
 }
 
 async function writeClipboard(text: string): Promise<boolean> {
@@ -201,7 +206,7 @@ function bubble(
     const actions = h("div", { class: "chat-actions" }, copyBtn, editBtn);
     const row = h("div", { class: "chat-row user" }, textEl, actions);
 
-    let closeEditor: ((restoreFocus?: boolean) => void) | null = null;
+    let closeEditor: ((restoreFocus?: boolean) => boolean) | null = null;
     editBtn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (editBtn.disabled) return;
@@ -219,14 +224,17 @@ function bubble(
       }) as HTMLTextAreaElement;
       editor.value = message.content;
 
-      const finish = (restoreFocus = true) => {
-        if (!closeEditor) return;
-        closeEditor = null;
+      let open = true;
+      const finish = (restoreFocus = true): boolean => {
+        if (!open) return false;
+        open = false;
+        if (closeEditor === finish) closeEditor = null;
         form.remove();
         textEl.hidden = false;
         actions.hidden = false;
         row.classList.remove("editing");
         if (restoreFocus) editBtn.focus();
+        return true;
       };
 
       const submitEdit = () => {
@@ -257,6 +265,15 @@ function bubble(
         h("div", { class: "chat-edit-actions" }, cancelBtn, saveBtn),
       );
 
+      form.addEventListener("keydown", (ev) => {
+        const ke = ev as KeyboardEvent;
+        if (ke.key === "Escape") {
+          ev.preventDefault();
+          ev.stopPropagation();
+          finish(true);
+        }
+      });
+
       editor.addEventListener("keydown", (ev) => {
         const ke = ev as KeyboardEvent;
         if (ke.key === "Enter" && !ke.shiftKey) {
@@ -265,17 +282,12 @@ function bubble(
           submitEdit();
           return;
         }
-        if (ke.key === "Escape") {
-          ev.preventDefault();
-          ev.stopPropagation();
-          finish(true);
-          return;
-        }
+        if (ke.key === "Escape") return;
         ev.stopPropagation();
       });
 
       closeEditor = finish;
-      handlers.onEditOpen(() => finish(false));
+      handlers.onEditOpen((restoreFocus = false) => finish(restoreFocus));
       textEl.hidden = true;
       actions.hidden = true;
       row.classList.add("editing");
@@ -351,6 +363,41 @@ function contextChip(label: string): HTMLElement {
     { class: "chip" },
     h("i", { class: "chip-dot" }),
     h("span", { text: label }),
+  );
+  requestAnimationFrame(() => chip.classList.add("settled"));
+  return chip;
+}
+
+/** Chip removível com contexto somente leitura de uma ação preparada ("Perguntar à Lúmen"). */
+function preparedActionChip(
+  ctx: PreparedActionChatContext,
+  onRemove: () => void,
+): HTMLElement {
+  const label = `${sourceLabel(ctx.source)}: ${ctx.title}`;
+  const detail = [ctx.context, ctx.draftPreview].filter(Boolean).join(" · ");
+  const removeBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "chat-action-btn ev-context-remove",
+      "aria-label": "Remover contexto da ação preparada",
+      title: "Remover contexto",
+      onclick: (e) => {
+        e.stopPropagation();
+        onRemove();
+      },
+    },
+    svg(ICONS.xmark, 10, { stroke: 2 }),
+  );
+  const chip = h(
+    "div",
+    {
+      class: "chip ev-chat-context-chip",
+      title: detail || label,
+    },
+    h("i", { class: "chip-dot" }),
+    h("span", { text: label }),
+    removeBtn,
   );
   requestAnimationFrame(() => chip.classList.add("settled"));
   return chip;
@@ -760,7 +807,9 @@ export function buildPrompt(
     queueList,
   );
 
-  const body = h("div", { class: "chat-body" });
+  const body = h("div", {
+    class: options.embedded ? "chat-body embedded" : "chat-body",
+  });
   const picker = buildPicker(() => {
     body.classList.toggle("picking", picker.isOpen);
     drawModelButton();
@@ -818,15 +867,9 @@ export function buildPrompt(
   body.append(queueStrip, bar);
   void loadSubscriptions().then(() => drawModelButton());
 
-  const el = h(
-    "div",
-    { class: "view" },
-    h("div", { class: "card wash chat-card" }, body),
-  );
-  (el.querySelector(".card") as HTMLElement).style.setProperty(
-    "--wash",
-    washRGBA("amber"),
-  );
+  const card = h("div", { class: "card wash chat-card" }, body);
+  card.style.setProperty("--wash", washRGBA("amber"));
+  const el = h("div", { class: "view" }, card);
 
   interface FailedSubmission {
     prompt: string;
@@ -835,6 +878,7 @@ export function buildPrompt(
     mailOn: boolean;
     context: ChatContext | null;
     win: typeof State.windowContext;
+    preparedAction: PreparedActionChatContext | null;
     fromInput: boolean;
   }
 
@@ -850,7 +894,7 @@ export function buildPrompt(
   let failedSubmission: FailedSubmission | null = null;
   let interruptingTarget: FailedSubmission | null = null;
   let rewinding = false;
-  let cancelActiveEdit: (() => void) | null = null;
+  let cancelActiveEdit: ((restoreFocus?: boolean) => boolean) | null = null;
 
   function isTurnActive(): boolean {
     return (
@@ -959,6 +1003,7 @@ export function buildPrompt(
       mailOn: MailChat.on && HOST_OS === "windows",
       context: null,
       win: null,
+      preparedAction: null,
       fromInput: false,
     };
 
@@ -1132,6 +1177,7 @@ export function buildPrompt(
     cancelBtn.disabled = !sending;
 
     const showPause = sending || Boolean(run) || State.paused;
+    lastSyncedPaused = State.paused;
     pauseBtn.style.display = showPause ? "inline-flex" : "none";
     pauseBtn.textContent = t(State.paused ? STRINGS.paused : STRINGS.pause);
     setPressed(pauseBtn, State.paused);
@@ -1232,6 +1278,13 @@ export function buildPrompt(
     onHeightChange();
   });
 
+  let lastSyncedPaused = State.paused;
+  State.subscribe(() => {
+    if (State.paused !== lastSyncedPaused) {
+      syncControls();
+    }
+  });
+
   void onEvent<boolean>("mochi-paused", (on) => {
     State.applyPaused(Boolean(on));
     syncControls();
@@ -1279,6 +1332,13 @@ export function buildPrompt(
     fazer?.close();
     clearErrorState();
     sending = true;
+    // O cartão preparado vale só para esta pergunta: enviada, o chip sai (Tentar de novo leva o próprio payload).
+    if (
+      payload.preparedAction &&
+      State.preparedActionContext === payload.preparedAction
+    ) {
+      State.setPreparedActionContext(null);
+    }
     log.setAttribute("aria-busy", "true");
     drawModelButton();
     Sound.play("send");
@@ -1314,6 +1374,12 @@ export function buildPrompt(
         sentCapture = payload.context.path;
       // Sent: the window rode along once. A newer drop during the answer stays.
       if (State.windowContext === payload.win) State.windowContext = null;
+      if (
+        payload.preparedAction &&
+        State.preparedActionContext === payload.preparedAction
+      ) {
+        State.preparedActionContext = null;
+      }
       const cleanReply = stripMochiToolMarkup(reply.text);
       if (reply.threadId) {
         State.activeThreadId = reply.threadId;
@@ -1342,7 +1408,8 @@ export function buildPrompt(
         if (last && last.id === userMsg.id) State.chatHistory.pop();
         failedSubmission = payload;
         if (!input.value.trim()) {
-          input.value = payload.fromInput ? payload.prompt : payload.display;
+          // A pergunta do dono volta ao campo; o bloco de contexto do cartão nunca.
+          input.value = payload.display;
         }
         const msg = userErrorText(err, "Não foi possível enviar a mensagem.", {
           context: "views.chat.send",
@@ -1380,6 +1447,7 @@ export function buildPrompt(
           mailOn: MailChat.on && HOST_OS === "windows",
           context: null,
           win: null,
+          preparedAction: null,
           fromInput: false,
         };
       }
@@ -1429,6 +1497,7 @@ export function buildPrompt(
       mailOn: MailChat.on && HOST_OS === "windows",
       context,
       win,
+      preparedAction: null,
       fromInput: false,
     });
   }
@@ -1450,7 +1519,7 @@ export function buildPrompt(
   async function retryFailed() {
     if (sending || !failedSubmission) return;
     const retry = failedSubmission;
-    if (retry.fromInput && input.value.trim() === retry.prompt) {
+    if (retry.fromInput && input.value.trim() === retry.display) {
       input.value = "";
     }
     await sendPayload(retry);
@@ -1493,6 +1562,10 @@ export function buildPrompt(
     }
 
     const win = State.windowContext;
+    const preparedAction = fromInput ? State.preparedActionContext : null;
+    const finalPrompt = preparedAction
+      ? formatPreparedActionPrompt(preparedAction, prompt)
+      : prompt;
     const context: ChatContext | null = questionContext(
       State.chatHistory.length === 0,
       State.droppedFile,
@@ -1503,14 +1576,37 @@ export function buildPrompt(
     const mailOn = MailChat.on && HOST_OS === "windows";
 
     await sendPayload({
-      prompt,
+      prompt: finalPrompt,
       display,
       anexo,
       mailOn,
       context,
       win,
+      preparedAction,
       fromInput,
     });
+  }
+
+  function dismissEscape(): boolean {
+    if (cancelActiveEdit) {
+      const cancel = cancelActiveEdit;
+      cancelActiveEdit = null;
+      if (cancel(true)) return true;
+    }
+    if (historyDrawer.handleEscape()) {
+      return true;
+    }
+    if (picker.isOpen) {
+      picker.close();
+      if (active()) modelBtn.focus();
+      return true;
+    }
+    if (fazer?.isOpen) {
+      fazer.close(active());
+      onHeightChange();
+      return true;
+    }
+    return false;
   }
 
   send.addEventListener("click", () => void submit());
@@ -1519,19 +1615,18 @@ export function buildPrompt(
     if (key === "Enter") {
       e.preventDefault();
       void submit();
-    } else if (key === "Escape" && historyDrawer.handleEscape()) {
-      e.preventDefault();
-      e.stopPropagation();
-      return;
-    } else if (key === "Escape" && picker.isOpen) {
-      e.preventDefault();
-      picker.close();
-      e.stopPropagation();
-      return;
     } else if (key === "Tab" || key === "Escape") {
       return;
     }
-    e.stopPropagation(); // Escape closes the island, not the chat
+    e.stopPropagation(); // Escape bubbles to the chat root and then the host
+  });
+  card.addEventListener("keydown", (e) => {
+    const ke = e as KeyboardEvent;
+    if (ke.key !== "Escape" || ke.defaultPrevented) return;
+    if (dismissEscape()) {
+      ke.preventDefault();
+      ke.stopPropagation();
+    }
   });
 
   return {
@@ -1539,10 +1634,22 @@ export function buildPrompt(
     sync() {
       const wantChip =
         State.windowContext?.title ?? State.droppedFile?.name ?? "";
-      if (chipRow.dataset.label !== wantChip) {
-        chipRow.dataset.label = wantChip;
+      const paCtx = State.preparedActionContext;
+      const chipKey = paCtx
+        ? `pa:${paCtx.id ?? ""}:${paCtx.source}:${paCtx.title}:${paCtx.context}:${paCtx.draftPreview ?? ""}|${wantChip}`
+        : wantChip;
+      if (chipRow.dataset.label !== chipKey) {
+        chipRow.dataset.label = chipKey;
         clear(chipRow);
         if (wantChip) chipRow.append(contextChip(wantChip));
+        if (paCtx) {
+          chipRow.append(
+            preparedActionChip(paCtx, () => {
+              State.setPreparedActionContext(null);
+              if (active()) input.focus();
+            }),
+          );
+        }
       }
 
       const thinking = sending || State.stateOverride === "thinking";
@@ -1558,7 +1665,7 @@ export function buildPrompt(
           onEditSave: (index, nextText) =>
             void rewindAndResend(index, nextText),
           onEditOpen: (cancel) => {
-            cancelActiveEdit?.();
+            cancelActiveEdit?.(false);
             cancelActiveEdit = cancel;
           },
         };
@@ -1601,8 +1708,12 @@ export function buildPrompt(
     },
     command(cmd: string) {
       if (cmd === "closeHistory") {
-        historyDrawer.handleEscape();
+        return historyDrawer.handleEscape();
       }
+      if (cmd === "dismissOverlay") {
+        return dismissEscape();
+      }
+      return false;
     },
   };
 }

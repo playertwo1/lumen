@@ -3,7 +3,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 import {
   pessoalAudioLine,
   pessoalLinkColor,
@@ -18,7 +20,14 @@ import {
 } from "../src/core/whatsapp-pessoal.ts";
 import { lookup, setLanguage } from "../src/i18n/i18n.ts";
 
-installFakeDom();
+const { root } = installFakeDom();
+document.addEventListener = () => {};
+document.removeEventListener = () => {};
+const { whatsappPessoalSection } = await import(
+  "../src/settings/whatsapp-pessoal.ts"
+);
+const { h } = await import("../src/views/dom.ts");
+const originalInvoke = internals.invoke;
 
 const chat = (id, name, reason, group = false, copied = 0) => ({
   id,
@@ -177,4 +186,153 @@ test("o SVG do QR vira endereço de imagem, nunca HTML", () => {
   );
   assert.ok(src.startsWith("data:image/svg+xml;charset=utf-8,%3Csvg"), src);
   assert.ok(!src.includes("<"));
+});
+
+const makePessoalView = (over = {}) => ({
+  prefs: {
+    enabled: true,
+    autoStart: false,
+    bridgePath: "",
+    port: 8081,
+    approvalPort: 8082,
+  },
+  bridgeDir: "C:/lumen/wa-pessoal",
+  bridgeRunning: false,
+  link: { state: "connected" },
+  me: "+55 11 90000-0000",
+  chats: [chat("c1", "Ana", "individual", false, 5)],
+  store: "ok",
+  storedMessages: 5,
+  storedChats: 1,
+  audioQueued: 0,
+  ...over,
+});
+
+const makeHost = () => ({
+  toggle: (on, onChange) => {
+    const el = h("button", {
+      role: "switch",
+      class: on ? "switch on" : "switch",
+      "aria-checked": String(on),
+    });
+    el.addEventListener("click", () => {
+      const next = el.getAttribute("aria-checked") !== "true";
+      el.classList.toggle("on", next);
+      el.setAttribute("aria-checked", String(next));
+      onChange(next);
+    });
+    return el;
+  },
+});
+
+test("Erase all copies exige confirmação inline, cancela sem apagar, mostra status no sucesso e erro na falha", async () => {
+  resetCalls();
+  let eraseCalls = 0;
+  let eraseMode = "ok";
+  let resolveErase = null;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "pessoal_settings") return makePessoalView();
+    if (cmd === "chat_proprio_settings") return null;
+    if (cmd === "pessoal_erase_all") {
+      eraseCalls++;
+      if (eraseMode === "pending") {
+        return await new Promise((resolve) => {
+          resolveErase = resolve;
+        });
+      }
+      if (eraseMode === "fail") throw new Error("vault locked");
+      return undefined;
+    }
+    return originalInvoke(cmd, args);
+  };
+
+  try {
+    const page = root();
+    const section = whatsappPessoalSection(makeHost());
+    section.isConnected = true;
+    page.append(section);
+    await flush();
+
+    const eraseBtn = page
+      .find("button")
+      .find((b) => b.textContent === "Erase all copies");
+    assert.ok(eraseBtn, "botão Erase all copies presente");
+    assert.equal(eraseBtn.style.display, "");
+
+    // 1) Primeiro clique abre confirmação inline e NÃO chama pessoal_erase_all
+    eraseBtn.fire("click");
+    assert.equal(eraseCalls, 0, "não apaga no primeiro clique");
+    let confirmBanner = page.find(".hub-confirm-banner")[0];
+    assert.ok(confirmBanner, "abre banner de confirmação inline");
+
+    // 2) Cancelar fecha o banner sem chamar pessoal_erase_all
+    const cancelBtn = confirmBanner
+      .find("button")
+      .find((b) => b.textContent === "Cancel");
+    assert.ok(cancelBtn, "botão Cancel presente");
+    cancelBtn.fire("click");
+    assert.equal(page.find(".hub-confirm-banner").length, 0);
+    assert.equal(eraseCalls, 0, "cancelar não apaga");
+
+    // 3) Confirmar desabilita o botão durante a chamada e mostra statusBanner ao concluir
+    eraseMode = "pending";
+    eraseBtn.fire("click");
+    confirmBanner = page.find(".hub-confirm-banner")[0];
+    const confirmBtn = confirmBanner
+      .find("button")
+      .find((b) => b.classList.contains("danger"));
+    assert.ok(confirmBtn, "botão de confirmação destrutiva presente");
+    confirmBtn.fire("click");
+    assert.equal(eraseCalls, 1);
+    assert.equal(eraseBtn.disabled, true, "desabilita eraseBtn enquanto apaga");
+
+    resolveErase();
+    await flush();
+    assert.equal(eraseBtn.disabled, false, "reabilita eraseBtn após concluir");
+    const okBanners = page
+      .find(".notice")
+      .filter((el) => el.classList.contains("ok"));
+    assert.equal(okBanners.length, 1, "exibe statusBanner de sucesso");
+    assert.equal(okBanners[0].getAttribute("role"), "status");
+
+    // 4) Falha ao apagar exibe userErrorBanner e reabilita o botão
+    eraseMode = "fail";
+    eraseBtn.fire("click");
+    confirmBanner = page.find(".hub-confirm-banner")[0];
+    confirmBanner
+      .find("button")
+      .find((b) => b.classList.contains("danger"))
+      .fire("click");
+    await flush();
+    assert.equal(eraseCalls, 2);
+    assert.equal(eraseBtn.disabled, false, "reabilita eraseBtn após erro");
+    const errBanners = page.find(".user-error-banner");
+    assert.equal(errBanners.length, 1, "exibe userErrorBanner na falha");
+    assert.equal(errBanners[0].getAttribute("role"), "alert");
+    assert.equal(
+      page.find(".notice").filter((el) => el.classList.contains("ok")).length,
+      0,
+    );
+
+    // 5) Redesenho quando storedChats cai para 0 fecha confirmação aberta e esconde eraseBtn
+    eraseBtn.fire("click");
+    assert.equal(page.find(".hub-confirm-banner").length, 1);
+    emit(
+      "whatsapp-pessoal",
+      makePessoalView({ storedChats: 0, storedMessages: 0 }),
+    );
+    await flush();
+    assert.equal(
+      page.find(".hub-confirm-banner").length,
+      0,
+      "fecha confirmação aberta ao redesenhar",
+    );
+    assert.equal(
+      eraseBtn.style.display,
+      "none",
+      "esconde eraseBtn quando storedChats cai para 0",
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
 });

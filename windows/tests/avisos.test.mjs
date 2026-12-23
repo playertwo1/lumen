@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { flush, makeCtxFor } from "./helpers.mjs";
 import { readFileSync } from "node:fs";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
@@ -158,8 +158,9 @@ test("a página mostra os avisos e as promessas abertas, e dispensar chama só o
       "prepared_actions_list",
       "proativo_silencio_estado",
       "proativo_previa",
+      "proativo_permissoes",
     ],
-    "abrir a página só lê (a visão, a fila Esperando você, o silêncio e a prévia)",
+    "abrir a página só lê (a visão, a fila Esperando você, o silêncio, a prévia e as permissões)",
   );
   page
     .find("button")
@@ -889,17 +890,16 @@ test("botões Abrir o quadro e Abrir a Agenda registram clicou antes de navegar"
   internals.invoke = originalInvoke;
 });
 
-test("islandText preserva nome e prévia higienizada em avisos de rotina (resumo e falha)", () => {
+test("islandText mostra em rotinas só o nome e se concluiu ou falhou, nunca a prévia", () => {
   assert.equal(
     avisos.islandText({
       waiting: 0,
       others: 1,
       source: "routine",
       routineName: "Manhã",
-      routinePreview: "tarefas_buscar: 3 tarefa(s).",
       routineFailure: false,
     }),
-    'Rotina "Manhã": tarefas_buscar: 3 tarefa(s).',
+    'Rotina "Manhã" concluída.',
   );
   assert.equal(
     avisos.islandText({
@@ -907,20 +907,68 @@ test("islandText preserva nome e prévia higienizada em avisos de rotina (resumo
       others: 1,
       source: "routine",
       routineName: "Backup",
-      routinePreview: "Tempo limite esgotado",
       routineFailure: true,
     }),
-    'Rotina "Backup" falhou: Tempo limite esgotado',
+    'Rotina "Backup" falhou.',
   );
   assert.equal(
-    avisos.islandText({
-      waiting: 0,
-      others: 1,
-      source: "routine",
-      routineName: "Manhã",
-      routinePreview: 'Rotina "Manhã" concluída: 2 passo(s) feitos.',
-      routineFailure: false,
-    }),
-    'Rotina "Manhã" concluída: 2 passo(s) feitos.',
+    avisos.islandText({ waiting: 0, others: 3, source: "routine" }),
+    "Lumen: 3 avisos de rotinas",
   );
+  assert.equal(
+    avisos.islandText({ waiting: 0, others: 1, source: "routine" }),
+    "Lumen: aviso de rotina",
+  );
+});
+
+test("promise-focus rola até o cartão da promessa aberta e move o foco para ele; quando ausente, cai no topo de Avisos", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_view") return view();
+    return undefined;
+  };
+  const page = root();
+  const ctx = makeCtx();
+  await avisosPage(page, ctx);
+  await flush();
+
+  const targetCard = page.querySelector('[data-promise-id="pr-2"]');
+  assert.ok(
+    targetCard,
+    "cartão da promessa aberta pr-2 deve ter data-promise-id",
+  );
+  let scrolledCard = false;
+  let focusedCard = false;
+  targetCard.scrollIntoView = () => {
+    scrolledCard = true;
+  };
+  targetCard.focus = () => {
+    focusedCard = true;
+  };
+
+  emit("promise-focus", "pr-2");
+  await flush();
+  assert.equal(scrolledCard, true, "rola até o cartão da promessa");
+  assert.equal(focusedCard, true, "move o foco do teclado para o cartão");
+
+  // Quando a promessa não está mais aberta (ex.: pr-3 concluída), cai para o topo de Avisos.
+  let scrolledTop = false;
+  const heroEl = page.firstElementChild;
+  heroEl.scrollIntoView = () => {
+    scrolledTop = true;
+  };
+
+  emit("promise-focus", "pr-3");
+  await flush();
+  assert.equal(scrolledTop, true, "rola para o topo de Avisos no fallback");
+  assert.equal(
+    document.activeElement?.textContent,
+    "Avisos",
+    "move o foco para o topo de Avisos no fallback",
+  );
+  ctx.onLeave?.();
 });

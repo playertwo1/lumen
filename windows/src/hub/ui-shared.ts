@@ -16,6 +16,8 @@ export const HUB_ICONS: Record<string, string> = {
   prev: "M19 5v14L9 12l10-7zM6 5v14",
   next: "M5 5v14l10-7L5 5zM18 5v14",
   play: "M7 4.5v15l12-7.5-12-7.5z",
+  stop: "M6.5 6.5h11v11h-11z",
+  refresh: "M20 12a8 8 0 1 1-2.34-5.66M20 4v5h-5",
   pause: "M8 5v14M16 5v14",
   volumeDown: "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4zM16 12h5",
   volumeUp: "M4 9.5v5h3.5L12 18.5v-13L7.5 9.5H4zM16 12h5M18.5 9.5v5",
@@ -58,6 +60,8 @@ export const HUB_ICONS: Record<string, string> = {
   tray: "M3.5 13.5 6 5h12l2.5 8.5V19h-17zM3.5 13.5h5a3.5 3.5 0 0 0 7 0h5",
   filter: "M4 7h16M7 12h10M10 17h4",
   nosign: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM6 6l12 12",
+  sparkle:
+    "M11 4l1.8 5.2L18 11l-5.2 1.8L11 18l-1.8-5.2L4 11l5.2-1.8zM18.5 15.5v5M16 18h5",
   star: "M12 3.5l2.6 5.3 5.9.9-4.3 4.1 1 5.8L12 16.9l-5.2 2.7 1-5.8-4.3-4.1 5.9-.9z",
   search:
     "M10.5 3a7.5 7.5 0 0 1 5.96 12.06l4.24 4.24-1.4 1.4-4.24-4.24A7.5 7.5 0 1 1 10.5 3zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11z",

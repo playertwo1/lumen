@@ -92,17 +92,6 @@ pub fn can_transition(from: CardState, to: CardState) -> bool {
     )
 }
 
-/// O que um cartão que sobrou na memória de uma execução anterior vira depois de um reinício.
-/// Nada é retomado: quem esperava expira, quem estava permitido ou executando fica indeterminado.
-#[allow(dead_code)]
-pub fn state_after_restart(state: CardState) -> CardState {
-    match state {
-        CardState::Proposed | CardState::Awaiting => CardState::Expired,
-        CardState::Allowed | CardState::Executing => CardState::Indeterminate,
-        done => done,
-    }
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Allow,
@@ -1119,20 +1108,6 @@ mod tests {
 
     #[test]
     fn reinicio_nao_retoma_mutacao() {
-        assert_eq!(state_after_restart(CardState::Awaiting), CardState::Expired);
-        assert_eq!(state_after_restart(CardState::Proposed), CardState::Expired);
-        assert_eq!(
-            state_after_restart(CardState::Allowed),
-            CardState::Indeterminate
-        );
-        assert_eq!(
-            state_after_restart(CardState::Executing),
-            CardState::Indeterminate
-        );
-        assert_eq!(
-            state_after_restart(CardState::Confirmed),
-            CardState::Confirmed
-        );
         // O estado vive só em memória: uma loja nova não conhece cartões de antes.
         let r = rig();
         let c = propose(&r, "1", Scenario::Success);

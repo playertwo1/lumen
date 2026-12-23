@@ -19,10 +19,10 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::action_cards::{can_transition, random_hex, tokens_match, CardState};
-use crate::mochi::sanitize::sanitize_external_text;
+use crate::mochi::sanitize::{sanitize_draft_text, sanitize_external_text};
 use crate::proativo::estado::hash_id;
 use crate::proativo::politica::{self, AlertType, Outcome};
 
@@ -47,8 +47,10 @@ pub enum ActionSource {
     Promise,
     Watcher,
     PreMeeting,
+    PostMeeting,
     ScheduledCheck,
     DailyBriefing,
+    Memory,
 }
 
 /// Tipo seguro (allowlist) da próxima ação preparada. Nenhuma ação executa envio automático.
@@ -69,6 +71,8 @@ pub enum PreparedActionKind {
     RoutineStep,
     /// Recuperação opcional de rotina agendada (horário perdido ou falha transitória).
     RoutineRecovery,
+    /// Preferência inferida recorrente aguardando confirmação explícita do dono no Hub.
+    ConfirmMemory,
 }
 
 /// Estado da geração de rascunho em relação à cota de 10 % (`LOW_QUOTA_PCT`) e ao TTL de 24 h.
@@ -90,6 +94,12 @@ pub struct TaskDraftPayload {
     pub due_date: Option<String>,
     /// Motivo curto quando a data ficou em branco para o dono preencher.
     pub date_note: Option<String>,
+    /// ID da nota de origem no Anotador (quando a proposta veio de `Note.todos`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub note_id: Option<String>,
+    /// ID do item em `Note.todos` para gravar `task_id` de volta após confirmação.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub todo_id: Option<String>,
 }
 
 /// Metadados higienizados de um passo de rotina aguardando confirmação (sem argumentos crus).
@@ -104,6 +114,20 @@ pub struct RoutineStepView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resumos: Vec<String>,
     pub remaining_count: usize,
+    /// Ids das ferramentas dos passos seguintes; a tela mostra o nome amigável.
+    pub remaining_tools: Vec<String>,
+}
+
+/// Metadados de uma preferência inferida aguardando confirmação explícita no Hub.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MemoryProposalView {
+    /// Id opaco da memória (`mem-…`), enviado para `proativo_memoria_{confirmar,corrigir,esquecer}`.
+    pub memory_id: String,
+    pub subject: String,
+    pub value: String,
+    pub category: String,
+    pub distinct_days: u32,
 }
 
 /// Motivo de um cartão de recuperação de rotina em "Esperando você".
@@ -173,6 +197,7 @@ pub enum PreparedPayload {
         routine_name: String,
         approved_fingerprint: String,
         step_index: usize,
+        escopo_gatilho: String,
         tool_id: String,
         arguments: serde_json::Value,
         risk: crate::mochi::registry::RiskLevel,
@@ -188,6 +213,13 @@ pub enum PreparedPayload {
         label: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error_category: Option<String>,
+    },
+    ConfirmMemory {
+        memory_id: String,
+        subject: String,
+        value: String,
+        category: String,
+        distinct_days: u32,
     },
 }
 
@@ -224,6 +256,9 @@ pub struct PreparedActionView {
     pub decision_token: Option<String>,
     /// Prévia segura do rascunho ou proposta para o dono revisar antes do clique.
     pub draft_preview: Option<String>,
+    /// Rascunho inteiro que o editor inline abre (o que será entregue). `None` quando não cabe no
+    /// limite de edição: o cartão então não oferece editar, para não cortar o texto.
+    pub draft_full: Option<String>,
     /// Tarefa pré-preenchida (quando `kind == CreateTaskProposal`).
     pub task_draft: Option<TaskDraftPayload>,
     /// Detalhes higienizados do passo de rotina (quando `kind == RoutineStep`).
@@ -232,6 +267,9 @@ pub struct PreparedActionView {
     /// Detalhes higienizados da recuperação de rotina (quando `kind == RoutineRecovery`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub routine_recovery: Option<RoutineRecoveryView>,
+    /// Detalhes da preferência inferida aguardando confirmação (quando `kind == ConfirmMemory`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory_proposal: Option<MemoryProposalView>,
     /// Recibo após confirmação, dispensa ou expiração.
     pub receipt: Option<PreparedReceipt>,
 }
@@ -244,6 +282,7 @@ pub enum PreparedActionError {
     Expired,
     AlreadyExecuted,
     Blocked,
+    TaskConfirmationRequired,
     Internal,
 }
 
@@ -260,6 +299,9 @@ impl fmt::Display for PreparedActionError {
             }
             Self::AlreadyExecuted => "Esta ação já foi executada nesta sessão.",
             Self::Blocked => "Esta ação está silenciada pela política local no momento.",
+            Self::TaskConfirmationRequired => {
+                "Esta tarefa ainda precisa da sua confirmação. Nada foi gravado."
+            }
             Self::Internal => "Erro interno ao preparar a ação.",
         })
     }
@@ -280,8 +322,10 @@ pub fn policy_alert_type(source: ActionSource, kind: PreparedActionKind) -> Aler
         (ActionSource::Promise, _) => AlertType::Promise,
         (ActionSource::Watcher, _) => AlertType::Vigia,
         (ActionSource::PreMeeting, _) => AlertType::Antes,
+        (ActionSource::PostMeeting, _) => AlertType::FollowUp,
         (ActionSource::ScheduledCheck, _) => AlertType::Instrucao,
         (ActionSource::DailyBriefing, _) => AlertType::Resumo,
+        (ActionSource::Memory, _) => AlertType::Suggestion,
     }
 }
 
@@ -332,9 +376,19 @@ pub fn task_draft_was_edited(
     proposed_title != final_title || proposed_due != final_due
 }
 
+/// Compara em memória o rascunho preparado contra o texto confirmado pelo dono.
+/// Nunca grava nem registra o conteúdo do rascunho.
+pub fn draft_was_edited(original: Option<&str>, submitted: Option<&str>) -> bool {
+    let Some(final_text) = submitted.map(str::trim).filter(|s| !s.is_empty()) else {
+        return false;
+    };
+    let original_text = original.map(str::trim).unwrap_or("");
+    original_text != final_text
+}
+
 /// Estado opaco persistido em disco (`prepared-actions-state.json`).
 /// Guarda apenas hashes SHA-256 das chaves decididas com timestamps e contadores agregados
-/// de confirmação de tarefa (editada vs. como proposta). Nunca grava texto, assunto ou contato.
+/// de confirmação (editado vs. como proposto). Nunca grava texto, assunto, rascunho ou contato.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct PersistedState {
@@ -343,6 +397,8 @@ pub struct PersistedState {
     pub snoozed_keys: HashMap<String, i64>,
     pub task_confirmed_edited: u64,
     pub task_confirmed_as_is: u64,
+    pub draft_confirmed_edited: u64,
+    pub draft_confirmed_as_is: u64,
 }
 
 fn prune_key_map(map: &mut HashMap<String, i64>, now_ms: i64) -> bool {
@@ -416,6 +472,8 @@ struct Record {
     token: Option<String>,
     idempotency_key: String,
     payload: PreparedPayload,
+    shown_recorded: bool,
+    blocked_skip_recorded: bool,
 }
 
 impl Record {
@@ -433,9 +491,12 @@ impl Record {
         self.set_state(to);
         self.token = None;
         self.view.decision_token = None;
+        self.view.draft_full = None;
         if to == CardState::Expired {
             self.view.quota_state = DraftQuotaState::Expired;
             self.view.draft_preview = None;
+        } else {
+            self.view.expires_at_ms = None;
         }
         self.view.receipt = Some(PreparedReceipt {
             outcome: to,
@@ -549,12 +610,45 @@ fn clean_text(raw: &str, max: usize) -> String {
     sanitize_external_text(raw, max)
 }
 
+/// Rascunho que o editor inline abre: o texto inteiro que será entregue, só quando cabe no limite
+/// de edição. Acima disso devolve `None`, e o cartão não oferece editar.
+fn draft_full_for_editor(payload: &PreparedPayload) -> Option<String> {
+    let raw = match payload {
+        PreparedPayload::OpenMailDraft { draft, .. } => draft.as_deref()?,
+        PreparedPayload::WhatsAppApprovalDraft { draft, .. }
+        | PreparedPayload::FollowUpDraft { draft, .. } => draft.as_str(),
+        _ => return None,
+    };
+    if raw.chars().count() > MAX_DRAFT_CHARS {
+        return None;
+    }
+    let text = sanitize_draft_text(raw, MAX_DRAFT_CHARS);
+    (!text.is_empty()).then_some(text)
+}
+
+/// Qual "Cobrar" de e-mail pessoal usar: sem edição, o da main (corpo gerado no envio); com texto
+/// editado pelo dono, o texto do cartão.
+#[derive(Debug, PartialEq, Eq)]
+enum CobrancaEmail {
+    Padrao,
+    TextoEditado,
+}
+
+fn cobranca_email(editado: bool) -> CobrancaEmail {
+    if editado {
+        CobrancaEmail::TextoEditado
+    } else {
+        CobrancaEmail::Padrao
+    }
+}
+
 fn preview_from_payload(
     payload: &PreparedPayload,
 ) -> (
     Option<String>,
     Option<TaskDraftPayload>,
     Option<RoutineStepView>,
+    Option<MemoryProposalView>,
     Option<RoutineRecoveryView>,
 ) {
     match payload {
@@ -566,17 +660,22 @@ fn preview_from_payload(
             None,
             None,
             None,
+            None,
         ),
-        PreparedPayload::CreateTaskProposal { task } => (None, Some(task.clone()), None, None),
+        PreparedPayload::CreateTaskProposal { task } => {
+            (None, Some(task.clone()), None, None, None)
+        }
         PreparedPayload::WhatsAppApprovalDraft { draft, .. }
         | PreparedPayload::FollowUpDraft { draft, .. } => (
             Some(clean_text(draft, MAX_DRAFT_CHARS)).filter(|d| !d.is_empty()),
             None,
             None,
             None,
+            None,
         ),
         PreparedPayload::InspectTarget { target, .. } => (
             Some(clean_text(target, MAX_CONTEXT_CHARS)).filter(|d| !d.is_empty()),
+            None,
             None,
             None,
             None,
@@ -616,8 +715,29 @@ fn preview_from_payload(
                 summary: clean_summary,
                 resumos: clean_resumos,
                 remaining_count: remaining_steps.len(),
+                remaining_tools: remaining_steps
+                    .iter()
+                    .map(|t| clean_text(t, 64))
+                    .filter(|t| !t.is_empty())
+                    .collect(),
             };
-            (draft_preview, None, Some(view), None)
+            (draft_preview, None, Some(view), None, None)
+        }
+        PreparedPayload::ConfirmMemory {
+            memory_id,
+            subject,
+            value,
+            category,
+            distinct_days,
+        } => {
+            let view = MemoryProposalView {
+                memory_id: clean_text(memory_id, 64),
+                subject: clean_text(subject, MAX_TITLE_CHARS),
+                value: clean_text(value, MAX_CONTEXT_CHARS),
+                category: clean_text(category, 64),
+                distinct_days: *distinct_days,
+            };
+            (None, None, None, Some(view), None)
         }
         PreparedPayload::RoutineRecovery {
             routine_id,
@@ -627,6 +747,7 @@ fn preview_from_payload(
             error_category,
             ..
         } => (
+            None,
             None,
             None,
             None,
@@ -657,6 +778,16 @@ impl PreparedActionStore {
             state_dir: None,
             policy,
         }
+    }
+
+    /// Armazém de teste com persistência em `dir` e política própria: não lê nem grava a política real do app.
+    #[cfg(test)]
+    pub fn with_test_dir(dir: PathBuf) -> Self {
+        let mut store = Self::with_dir(dir);
+        store.policy = PolicyBackend::Local(std::sync::Arc::new(Mutex::new(
+            politica::PolicyState::default(),
+        )));
+        store
     }
 
     /// Cria o armazém carregando as chaves opacas persistidas em `dir/prepared-actions-state.json`.
@@ -750,6 +881,11 @@ impl PreparedActionStore {
         let alert_type = policy_alert_type(spec.source, spec.kind);
         let target_hash = policy_target_hash(&spec.idempotency_key, &spec.payload);
         if self.policy.is_blocked(alert_type, &target_hash, now_ms) {
+            let target = PolicyTarget {
+                alert_type,
+                target_hash,
+            };
+            self.policy.record(&target, Outcome::Pulou, now_ms);
             return Err(PreparedActionError::Blocked);
         }
 
@@ -780,8 +916,13 @@ impl PreparedActionStore {
                             random_hex(12).map_err(|_| PreparedActionError::Internal)?
                         );
                         let token = random_hex(16).map_err(|_| PreparedActionError::Internal)?;
-                        let (draft_preview, task_draft, routine_step, routine_recovery) =
-                            preview_from_payload(&spec.payload);
+                        let (
+                            draft_preview,
+                            task_draft,
+                            routine_step,
+                            memory_proposal,
+                            routine_recovery,
+                        ) = preview_from_payload(&spec.payload);
                         let expires_at_ms =
                             spec.ttl_ms.map(|ttl| now_ms.saturating_add(ttl.max(1)));
 
@@ -799,14 +940,18 @@ impl PreparedActionStore {
                                 expires_at_ms,
                                 decision_token: None,
                                 draft_preview,
+                                draft_full: draft_full_for_editor(&spec.payload),
                                 task_draft,
                                 routine_step,
+                                memory_proposal,
                                 routine_recovery,
                                 receipt: None,
                             },
                             token: Some(token.clone()),
                             idempotency_key: spec.idempotency_key,
                             payload: spec.payload,
+                            shown_recorded: false,
+                            blocked_skip_recorded: false,
                         };
                         rec.set_state(CardState::Awaiting);
                         rec.view.decision_token = Some(token);
@@ -859,31 +1004,86 @@ impl PreparedActionStore {
 
         self.record_expired_outcomes(&expired, now_ms);
 
-        let mut out: Vec<PreparedActionView> = candidates
-            .into_iter()
-            .filter(|(view, target)| {
-                if view.state == CardState::Awaiting {
-                    !self
-                        .policy
-                        .is_blocked(target.alert_type, &target.target_hash, now_ms)
+        let mut out: Vec<PreparedActionView> = Vec::with_capacity(candidates.len());
+        let mut unblocked_awaiting: Vec<(String, PolicyTarget)> = Vec::new();
+        let mut blocked_awaiting: Vec<(String, PolicyTarget)> = Vec::new();
+        for (view, target) in candidates {
+            if view.state == CardState::Awaiting {
+                if self
+                    .policy
+                    .is_blocked(target.alert_type, &target.target_hash, now_ms)
+                {
+                    blocked_awaiting.push((view.id, target));
                 } else {
-                    true
+                    unblocked_awaiting.push((view.id.clone(), target));
+                    out.push(view);
                 }
-            })
-            .map(|(view, _)| view)
-            .collect();
+            } else {
+                out.push(view);
+            }
+        }
+
+        if !unblocked_awaiting.is_empty() || !blocked_awaiting.is_empty() {
+            let (to_record_shown, to_record_blocked) = {
+                let mut inner = self.lock();
+                let mut to_record_shown: Vec<PolicyTarget> = Vec::new();
+                let mut to_record_blocked: Vec<PolicyTarget> = Vec::new();
+                for (id, target) in unblocked_awaiting {
+                    if let Some(rec) = inner.items.get_mut(&id) {
+                        rec.blocked_skip_recorded = false;
+                        if rec.view.state == CardState::Awaiting && !rec.shown_recorded {
+                            rec.shown_recorded = true;
+                            to_record_shown.push(target);
+                        }
+                    }
+                }
+                for (id, target) in blocked_awaiting {
+                    if let Some(rec) = inner.items.get_mut(&id) {
+                        if rec.view.state == CardState::Awaiting && !rec.blocked_skip_recorded {
+                            rec.blocked_skip_recorded = true;
+                            to_record_blocked.push(target);
+                        }
+                    }
+                }
+                (to_record_shown, to_record_blocked)
+            };
+            for target in &to_record_shown {
+                self.policy.record(target, Outcome::Mostrou, now_ms);
+            }
+            for target in &to_record_blocked {
+                self.policy.record(target, Outcome::Pulou, now_ms);
+            }
+        }
+
         out.sort_by_key(|v| (state_sort_rank(v.state), std::cmp::Reverse(v.created_at_ms)));
         out
     }
 
     /// Verifica estado, validade e token em tempo constante sob o mesmo lock, consumindo o token
     /// de uso único e transitando `Awaiting -> Allowed -> Executing`.
+    #[cfg(test)]
     pub fn claim_for_execution(
         &self,
         id: &str,
         token: &str,
         now_ms: i64,
     ) -> Result<PreparedPayload, PreparedActionError> {
+        self.claim_for_execution_with_draft(id, token, None, now_ms)
+    }
+
+    /// Variante de `claim_for_execution` que aceita um `draft_override` opcional (higienizado e
+    /// limitado a `MAX_DRAFT_CHARS`), comparando-o em memória com o rascunho original para
+    /// incrementar `draft_confirmed_edited` ou `draft_confirmed_as_is` sem gravar texto em disco.
+    pub fn claim_for_execution_with_draft(
+        &self,
+        id: &str,
+        token: &str,
+        draft_override: Option<&str>,
+        now_ms: i64,
+    ) -> Result<PreparedPayload, PreparedActionError> {
+        let sanitized_override = draft_override
+            .map(|raw| sanitize_draft_text(raw, MAX_DRAFT_CHARS))
+            .filter(|s| !s.is_empty());
         let (result, expired) = {
             let mut inner = self.lock();
             let expired = Self::expire_due(&mut inner, now_ms);
@@ -893,6 +1093,11 @@ impl PreparedActionStore {
                     .items
                     .get_mut(id)
                     .ok_or(PreparedActionError::NotFound)?;
+                if rec.view.kind == PreparedActionKind::CreateTaskProposal
+                    || matches!(rec.payload, PreparedPayload::CreateTaskProposal { .. })
+                {
+                    return Err(PreparedActionError::TaskConfirmationRequired);
+                }
                 match rec.view.state {
                     CardState::Awaiting => {}
                     CardState::Expired => return Err(PreparedActionError::Expired),
@@ -907,7 +1112,32 @@ impl PreparedActionStore {
                 rec.view.decision_token = None;
                 rec.set_state(CardState::Allowed);
                 let kh = decision_key_hash(&rec.idempotency_key);
-                let payload = rec.payload.clone();
+                let mut payload = rec.payload.clone();
+                let draft_outcome = match &mut payload {
+                    PreparedPayload::OpenMailDraft { draft, .. } => {
+                        let had_draft = draft.as_deref().is_some_and(|d| !d.trim().is_empty());
+                        if had_draft || sanitized_override.is_some() {
+                            let edited =
+                                draft_was_edited(draft.as_deref(), sanitized_override.as_deref());
+                            if let Some(next) = sanitized_override.as_ref() {
+                                *draft = Some(next.clone());
+                            }
+                            Some(edited)
+                        } else {
+                            None
+                        }
+                    }
+                    PreparedPayload::WhatsAppApprovalDraft { draft, .. }
+                    | PreparedPayload::FollowUpDraft { draft, .. } => {
+                        let edited =
+                            draft_was_edited(Some(draft.as_str()), sanitized_override.as_deref());
+                        if let Some(next) = sanitized_override.as_ref() {
+                            *draft = next.clone();
+                        }
+                        Some(edited)
+                    }
+                    _ => None,
+                };
                 rec.set_state(CardState::Executing);
                 if inner.persisted.executed_keys.contains_key(&kh) {
                     let rec = inner
@@ -924,6 +1154,17 @@ impl PreparedActionStore {
                 }
                 inner.persisted.snoozed_keys.remove(&kh);
                 inner.persisted.executed_keys.insert(kh, now_ms);
+                match draft_outcome {
+                    Some(true) => {
+                        inner.persisted.draft_confirmed_edited =
+                            inner.persisted.draft_confirmed_edited.saturating_add(1);
+                    }
+                    Some(false) => {
+                        inner.persisted.draft_confirmed_as_is =
+                            inner.persisted.draft_confirmed_as_is.saturating_add(1);
+                    }
+                    None => {}
+                }
                 inner.prune_decisions(now_ms);
                 self.persist_locked(&inner);
                 Ok(payload)
@@ -961,12 +1202,25 @@ impl PreparedActionStore {
 
     /// Dispensa uma ação aguardando ou expirada (`Awaiting`/`Expired` -> `Denied`), persiste a
     /// chave opaca em SHA-256 e registra `Outcome::Dispensou`.
+    #[cfg(test)]
     pub fn dismiss(
         &self,
         id: &str,
         token: &str,
         now_ms: i64,
     ) -> Result<PreparedActionView, PreparedActionError> {
+        self.dismiss_with_routine_info(id, token, now_ms)
+            .map(|(view, _)| view)
+    }
+
+    /// Dispensa uma ação e devolve também `(routine_id, step_index)` quando for `RoutineStep`,
+    /// para limpar o checkpoint persistido em `rotinas.json`.
+    pub fn dismiss_with_routine_info(
+        &self,
+        id: &str,
+        token: &str,
+        now_ms: i64,
+    ) -> Result<(PreparedActionView, Option<(String, usize)>), PreparedActionError> {
         let (result, expired) = {
             let mut inner = self.lock();
             let expired = Self::expire_due(&mut inner, now_ms);
@@ -977,6 +1231,14 @@ impl PreparedActionStore {
                     .ok_or(PreparedActionError::NotFound)?;
                 let dismissed_hash = decision_key_hash(&rec.idempotency_key);
                 let target = rec.policy_target();
+                let routine_info = match &rec.payload {
+                    PreparedPayload::RoutineStep {
+                        routine_id,
+                        step_index,
+                        ..
+                    } => Some((routine_id.clone(), *step_index)),
+                    _ => None,
+                };
                 match rec.view.state {
                     CardState::Awaiting => {
                         let is_quota_expired = rec.view.quota_state == DraftQuotaState::Expired;
@@ -1006,6 +1268,7 @@ impl PreparedActionStore {
                         rec.view.state = CardState::Denied;
                         rec.token = None;
                         rec.view.decision_token = None;
+                        rec.view.expires_at_ms = None;
                         rec.view.receipt = Some(PreparedReceipt {
                             outcome: CardState::Denied,
                             message: "Dispensado. Nada foi executado.".to_string(),
@@ -1023,15 +1286,15 @@ impl PreparedActionStore {
                     .insert(dismissed_hash, now_ms);
                 inner.prune_decisions(now_ms);
                 self.persist_locked(&inner);
-                Ok((view, target))
+                Ok((view, target, routine_info))
             })();
             (res, expired)
         };
 
         self.record_expired_outcomes(&expired, now_ms);
-        let (view, target) = result?;
+        let (view, target, routine_info) = result?;
         self.policy.record(&target, Outcome::Dispensou, now_ms);
-        Ok(view)
+        Ok((view, routine_info))
     }
 
     /// Adia temporariamente uma ação em `CardState::Awaiting` ("Depois"), mantendo o cartão e o
@@ -1084,6 +1347,25 @@ impl PreparedActionStore {
         Ok(view)
     }
 
+    /// Diz se o cartão é de rotina (passo ou recuperação): a confirmação em pausa é recusada antes do claim.
+    pub fn e_passo_de_rotina(&self, id: &str) -> bool {
+        self.lock().items.get(id).is_some_and(|r| {
+            matches!(
+                r.payload,
+                PreparedPayload::RoutineStep { .. } | PreparedPayload::RoutineRecovery { .. }
+            )
+        })
+    }
+
+    /// Diz se o cartão é uma recuperação de rotina (roda uma execução inteira, então não pode
+    /// atropelar um chat em andamento).
+    pub fn e_recuperacao_de_rotina(&self, id: &str) -> bool {
+        self.lock()
+            .items
+            .get(id)
+            .is_some_and(|r| matches!(r.payload, PreparedPayload::RoutineRecovery { .. }))
+    }
+
     /// Obtém o `mail_card_id` de um cartão `OpenMailDraft` aguardando ou expirado para repreparar o rascunho.
     pub fn mail_card_id(&self, id: &str, now_ms: i64) -> Result<String, PreparedActionError> {
         let (result, expired) = {
@@ -1134,7 +1416,7 @@ impl PreparedActionStore {
                 _ => return Err(PreparedActionError::Internal),
             }
             let token = random_hex(16).map_err(|_| PreparedActionError::Internal)?;
-            let (draft_preview, _, _, _) = preview_from_payload(&rec.payload);
+            let (draft_preview, _, _, _, _) = preview_from_payload(&rec.payload);
             let kh = decision_key_hash(&rec.idempotency_key);
             let target = rec.policy_target();
             rec.view.state = CardState::Awaiting;
@@ -1146,6 +1428,7 @@ impl PreparedActionStore {
                 "Abrir resposta".to_string()
             };
             rec.view.draft_preview = draft_preview;
+            rec.view.draft_full = draft_full_for_editor(&rec.payload);
             rec.view.receipt = None;
             rec.view.decision_token = Some(token.clone());
             rec.token = Some(token);
@@ -1181,9 +1464,36 @@ impl PreparedActionStore {
         self.confirm_task_with_diff(id, token, now_ms, None, persist, target_ref_of)
     }
 
+    /// Remove cartões `ConfirmMemory` em `Awaiting` cujas memórias já foram confirmadas, corrigidas
+    /// ou esquecidas no cofre.
+    pub fn reconcile_memory_confirmations(
+        &self,
+        pending_memory_ids: &std::collections::HashSet<String>,
+    ) {
+        let mut inner = self.lock();
+        let stale_ids: Vec<String> = inner
+            .items
+            .iter()
+            .filter_map(|(id, rec)| match &rec.payload {
+                PreparedPayload::ConfirmMemory { memory_id, .. }
+                    if rec.view.state == CardState::Awaiting
+                        && !pending_memory_ids.contains(memory_id) =>
+                {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        for id in stale_ids {
+            inner.items.remove(&id);
+            inner.order.retain(|existing| existing != &id);
+        }
+    }
+
     /// Confirma uma proposta de tarefa comparando opcionalmente `(text, due_date)` contra o
     /// `TaskDraftPayload` em memória para contabilizar edição vs. aceite direto sem gravar texto,
     /// e registra `Outcome::Clicou` na política local fora do lock de `STORE`.
+    #[cfg(test)]
     pub fn confirm_task_with_diff<T, F, G>(
         &self,
         id: &str,
@@ -1193,6 +1503,25 @@ impl PreparedActionStore {
         persist: F,
         target_ref_of: G,
     ) -> Result<(PreparedActionView, T), String>
+    where
+        F: FnOnce() -> Result<T, String>,
+        G: FnOnce(&T) -> Option<String>,
+    {
+        let (view, saved, _) =
+            self.confirm_task_with_diff_flag(id, token, now_ms, submitted, persist, target_ref_of)?;
+        Ok((view, saved))
+    }
+
+    /// Variante interna que também devolve o sinal estrutural `was_edited` (sem texto da tarefa).
+    pub fn confirm_task_with_diff_flag<T, F, G>(
+        &self,
+        id: &str,
+        token: &str,
+        now_ms: i64,
+        submitted: Option<(&str, Option<&str>)>,
+        persist: F,
+        target_ref_of: G,
+    ) -> Result<(PreparedActionView, T, bool), String>
     where
         F: FnOnce() -> Result<T, String>,
         G: FnOnce(&T) -> Option<String>,
@@ -1265,15 +1594,15 @@ impl PreparedActionStore {
                 }
                 inner.prune_decisions(now_ms);
                 self.persist_locked(&inner);
-                Ok((view, saved, target))
+                Ok((view, saved, target, was_edited))
             })();
             (res, expired)
         };
 
         self.record_expired_outcomes(&expired, now_ms);
-        let (view, saved, target) = result?;
+        let (view, saved, target, was_edited) = result?;
         self.policy.record(&target, Outcome::Clicou, now_ms);
-        Ok((view, saved))
+        Ok((view, saved, was_edited))
     }
 
     /// Invalida cartões pendentes (`Awaiting`) ligados à rotina alterada ou apagada, removendo o
@@ -1316,6 +1645,15 @@ impl PreparedActionStore {
             inner.persisted.task_confirmed_as_is,
         )
     }
+
+    #[cfg(test)]
+    fn draft_confirm_counts(&self) -> (u64, u64) {
+        let inner = self.lock();
+        (
+            inner.persisted.draft_confirmed_edited,
+            inner.persisted.draft_confirmed_as_is,
+        )
+    }
 }
 
 pub fn now_ms() -> i64 {
@@ -1355,7 +1693,25 @@ fn sync_live_sources(now: i64) {
     for spec in crate::proativo::prepared_promise_specs(now) {
         let _ = global_store().propose(spec, now);
     }
+    for spec in crate::proativo::prepared_email_followup_specs(now) {
+        let _ = global_store().propose(spec, now);
+    }
     for spec in crate::vigia::prepared_watcher_specs() {
+        let _ = global_store().propose(spec, now);
+    }
+    for spec in crate::rotinas::prepared_routine_step_specs(now) {
+        let _ = global_store().propose(spec, now);
+    }
+    let memory_specs = crate::proativo::memoria_hub::prepared_memory_confirmation_specs(now);
+    let pending_memory_ids: std::collections::HashSet<String> = memory_specs
+        .iter()
+        .filter_map(|spec| match &spec.payload {
+            PreparedPayload::ConfirmMemory { memory_id, .. } => Some(memory_id.clone()),
+            _ => None,
+        })
+        .collect();
+    global_store().reconcile_memory_confirmations(&pending_memory_ids);
+    for spec in memory_specs {
         let _ = global_store().propose(spec, now);
     }
     for spec in crate::rotinas::sync_missed_routines_for_queue(now) {
@@ -1367,7 +1723,7 @@ fn sync_live_sources(now: i64) {
 #[serde(rename_all = "camelCase")]
 pub struct ExecuteOutcome {
     pub card: PreparedActionView,
-    /// Rota sugerida para a UI abrir a etapa de confirmação (ex.: `"kanban"`, `"tasks"`, `"vigia"`).
+    /// Rota sugerida para a UI abrir a etapa de confirmação (ex.: `"kanban"`, `"vigia"`).
     pub next_route: Option<String>,
 }
 
@@ -1377,7 +1733,15 @@ pub fn prepared_actions_list(window: WebviewWindow) -> Result<Vec<PreparedAction
     crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     let now = now_ms();
     sync_live_sources(now);
-    Ok(global_store().list(now))
+    let items = global_store().list(now);
+    if window.label() == crate::HUB_LABEL {
+        Ok(items)
+    } else {
+        Ok(items
+            .into_iter()
+            .filter(|item| item.kind != PreparedActionKind::ConfirmMemory)
+            .collect())
+    }
 }
 
 /// Executa o passo seguro de confirmação de uma ação preparada após validar o token de uso único.
@@ -1389,14 +1753,44 @@ pub async fn prepared_actions_execute(
     window: WebviewWindow,
     id: String,
     token: String,
+    draft_override: Option<String>,
 ) -> Result<ExecuteOutcome, String> {
     crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
     }
+    let validated_override = match draft_override {
+        Some(raw) => {
+            if raw.chars().count() > MAX_DRAFT_CHARS {
+                return Err("O rascunho ultrapassa o limite permitido.".into());
+            }
+            let cleaned = sanitize_draft_text(&raw, MAX_DRAFT_CHARS);
+            if cleaned.is_empty() {
+                return Err("Escreva o texto do rascunho antes de confirmar.".into());
+            }
+            Some(cleaned)
+        }
+        None => None,
+    };
+    let editado = validated_override.is_some();
     let now = now_ms();
+    // Pausa global: o passo de rotina não gasta o token nem a chave, e o cartão segue em "Esperando você".
+    if crate::proativo::pausa_global_ativa() && global_store().e_passo_de_rotina(&id) {
+        return Err("O Lumen está em pausa. Nada foi executado.".into());
+    }
+    // Recuperação de rotina roda uma execução inteira e cancelaria a resposta do chat em andamento
+    // (`begin_run`). Recusa antes do claim, como o agendador faz; o cartão segue em "Esperando você".
+    if global_store().e_recuperacao_de_rotina(&id)
+        && app
+            .try_state::<crate::mochi::MochiRuntime>()
+            .is_some_and(|rt| rt.has_active_run())
+    {
+        return Err(
+            "Há uma resposta do chat em andamento. Tente de novo quando ela terminar.".into(),
+        );
+    }
     let payload = global_store()
-        .claim_for_execution(&id, &token, now)
+        .claim_for_execution_with_draft(&id, &token, validated_override.as_deref(), now)
         .map_err(|e| e.to_string())?;
 
     let (outcome, message, target_ref, next_route) = match payload {
@@ -1404,22 +1798,45 @@ pub async fn prepared_actions_execute(
             mail_card_id,
             draft,
             ..
-        } => match crate::mail::quadro::open_reply_for_card(&mail_card_id, draft.as_deref()).await {
-            Ok(()) => (
-                CardState::Confirmed,
-                "Rascunho aberto no seu cliente de e-mail para revisão. Nada foi enviado."
-                    .to_string(),
-                Some(mail_card_id),
-                None,
-            ),
-            Err(err) => (CardState::Failed, err, Some(mail_card_id), None),
-        },
-        PreparedPayload::CreateTaskProposal { .. } => (
-            CardState::Confirmed,
-            "Proposta de tarefa pronta para confirmação.".to_string(),
-            None,
-            Some("tasks".to_string()),
-        ),
+        } => {
+            if mail_card_id.starts_with("em-") {
+                match crate::mail::nativo::followup::abrir_rascunho_thread(
+                    &mail_card_id,
+                    draft.as_deref(),
+                )
+                .await
+                {
+                    Ok(res) => (
+                        CardState::Confirmed,
+                        if res.note.trim().is_empty() {
+                            "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado."
+                                .to_string()
+                        } else {
+                            res.note
+                        },
+                        Some(mail_card_id),
+                        None,
+                    ),
+                    Err(err) => (CardState::Failed, err, Some(mail_card_id), None),
+                }
+            } else {
+                match crate::mail::quadro::open_reply_for_card(&mail_card_id, draft.as_deref())
+                    .await
+                {
+                    Ok(()) => (
+                        CardState::Confirmed,
+                        "Rascunho aberto no seu cliente de e-mail para revisão. Nada foi enviado."
+                            .to_string(),
+                        Some(mail_card_id),
+                        None,
+                    ),
+                    Err(err) => (CardState::Failed, err, Some(mail_card_id), None),
+                }
+            }
+        }
+        PreparedPayload::CreateTaskProposal { .. } => {
+            return Err(PreparedActionError::TaskConfirmationRequired.to_string());
+        }
         PreparedPayload::WhatsAppApprovalDraft {
             chat_id,
             draft,
@@ -1459,7 +1876,19 @@ pub async fn prepared_actions_execute(
                 }
             } else if let Some(mid) = mail_card_id {
                 if mid.starts_with("em-") {
-                    match crate::mail::nativo::followup::cobrar_rascunho(&mid).await {
+                    let cobranca = match cobranca_email(editado) {
+                        CobrancaEmail::Padrao => {
+                            crate::mail::nativo::followup::cobrar_rascunho(&mid).await
+                        }
+                        CobrancaEmail::TextoEditado => {
+                            crate::mail::nativo::followup::cobrar_rascunho_com_texto(
+                                &mid,
+                                Some(&draft),
+                            )
+                            .await
+                        }
+                    };
+                    match cobranca {
                         Ok(res) => (
                             CardState::Confirmed,
                             if res.note.trim().is_empty() {
@@ -1494,21 +1923,61 @@ pub async fn prepared_actions_execute(
                 )
             }
         }
-        PreparedPayload::InspectTarget { target, route } => (
-            CardState::Confirmed,
-            "Aberto para revisão.".to_string(),
-            Some(target),
-            Some(route),
-        ),
+        PreparedPayload::InspectTarget { target, route } => {
+            if route == "external_url" {
+                let cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
+                let (classe, na_lista) =
+                    crate::web::radar::classificar_para_config(&target, &cfg);
+                let decisao = crate::web::radar::decidir_acesso(
+                    &target,
+                    classe,
+                    na_lista,
+                    &cfg.bloqueios,
+                    false,
+                    &[],
+                );
+                match (
+                    crate::web::autorizacao::analisar_url(&target),
+                    classe,
+                    decisao,
+                ) {
+                    (
+                        Ok(alvo),
+                        crate::web::radar::ClasseFonte::Autorizada,
+                        crate::web::radar::Decisao::Ler { .. },
+                    ) => {
+                        crate::platform::open_url(&alvo.url);
+                        (
+                            CardState::Confirmed,
+                            "Fonte permitida aberta no navegador.".to_string(),
+                            Some(alvo.url),
+                            None,
+                        )
+                    }
+                    _ => (
+                        CardState::Failed,
+                        "Fonte fora da lista permitida nos Ajustes. Nada foi aberto.".to_string(),
+                        None,
+                        None,
+                    ),
+                }
+            } else {
+                (
+                    CardState::Confirmed,
+                    "Aberto para revisão.".to_string(),
+                    Some(target),
+                    Some(route),
+                )
+            }
+        }
         PreparedPayload::RoutineStep {
             routine_id,
             routine_name,
             approved_fingerprint,
             step_index,
+            escopo_gatilho,
             tool_id,
             arguments,
-            risk,
-            remaining_steps,
             ..
         } => {
             crate::rotinas::executar_passo_preparado(
@@ -1517,10 +1986,9 @@ pub async fn prepared_actions_execute(
                 routine_name,
                 approved_fingerprint,
                 step_index,
+                escopo_gatilho,
                 tool_id,
                 arguments,
-                risk,
-                remaining_steps,
             )
             .await
         }
@@ -1540,6 +2008,12 @@ pub async fn prepared_actions_execute(
             )
             .await
         }
+        PreparedPayload::ConfirmMemory { memory_id, .. } => (
+            CardState::Confirmed,
+            "Preferência pronta para confirmação no Hub.".to_string(),
+            Some(memory_id),
+            None,
+        ),
     };
 
     let card = global_store()
@@ -1561,9 +2035,13 @@ pub fn prepared_actions_dismiss(
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
     }
-    let card = global_store()
-        .dismiss(&id, &token, now_ms())
+    let now = now_ms();
+    let (card, routine_info) = global_store()
+        .dismiss_with_routine_info(&id, &token, now)
         .map_err(|e| e.to_string())?;
+    if let Some((routine_id, step_index)) = routine_info {
+        crate::rotinas::dispensar_passo_pendente(&routine_id, step_index, now);
+    }
     emit_changed(&app);
     Ok(card)
 }
@@ -1582,14 +2060,13 @@ pub fn prepared_actions_snooze(
     if id.len() > 64 || token.len() > 128 {
         return Err("pedido inválido".into());
     }
+    let now = now_ms();
+    let duration = duration_ms.unwrap_or(politica::DEFAULT_SNOOZE_MS);
     let card = global_store()
-        .snooze(
-            &id,
-            &token,
-            duration_ms.unwrap_or(politica::DEFAULT_SNOOZE_MS),
-            now_ms(),
-        )
+        .snooze(&id, &token, duration, now)
         .map_err(|e| e.to_string())?;
+    let sinal = crate::proativo::memoria_hub::sinal_adiamento(duration, now);
+    let _ = crate::proativo::memoria_hub::registrar_inferencia_no_app(sinal, now);
     emit_changed(&app);
     Ok(card)
 }
@@ -1651,7 +2128,7 @@ pub fn prepared_actions_confirm_task(
     let now = now_ms();
     let submitted_text = input.text.clone();
     let submitted_due_date = input.due_date.clone();
-    let (card, task) = global_store().confirm_task_with_diff(
+    let (card, task, was_edited) = global_store().confirm_task_with_diff_flag(
         &id,
         &token,
         now,
@@ -1659,6 +2136,15 @@ pub fn prepared_actions_confirm_task(
         || crate::tasks::confirm_proposal_with_manager(&app, &mgr, input),
         |item| Some(item.id.clone()),
     )?;
+    let sinal = crate::proativo::memoria_hub::sinal_edicao_tarefa(was_edited, now);
+    let _ = crate::proativo::memoria_hub::registrar_inferencia_no_app(sinal, now);
+    if let Some(task_draft) = card.task_draft.as_ref() {
+        if let (Some(note_id), Some(todo_id)) =
+            (task_draft.note_id.as_deref(), task_draft.todo_id.as_deref())
+        {
+            let _ = crate::notes::link_todo_to_task(&app, note_id, todo_id, &task.id);
+        }
+    }
     emit_changed(&app);
     Ok(ConfirmTaskOutcome { card, task })
 }
@@ -1666,6 +2152,65 @@ pub fn prepared_actions_confirm_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draft_full_keeps_line_breaks_and_only_exists_when_it_fits_the_edit_limit() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+        let mut spec = sample_spec("draft-full-1", Some(DRAFT_TTL_MS));
+        spec.payload = PreparedPayload::OpenMailDraft {
+            mail_card_id: "mail-1111222233334444".to_string(),
+            sender: "Ana Sintética".to_string(),
+            subject: "Orçamento".to_string(),
+            draft: Some("Olá Ana,\n\nSegue o orçamento <anexo>.".to_string()),
+        };
+        let view = store.propose(spec, now).expect("propose");
+        assert_eq!(
+            view.draft_full.as_deref(),
+            Some("Olá Ana,\n\nSegue o orçamento <anexo>.")
+        );
+
+        let mut longo = sample_spec("draft-full-2", Some(DRAFT_TTL_MS));
+        longo.payload = PreparedPayload::OpenMailDraft {
+            mail_card_id: "mail-1111222233334445".to_string(),
+            sender: "Ana Sintética".to_string(),
+            subject: "Orçamento".to_string(),
+            draft: Some("a".repeat(MAX_DRAFT_CHARS + 1)),
+        };
+        let cortado = store.propose(longo, now).expect("propose longo");
+        assert_eq!(cortado.draft_full, None);
+        assert!(cortado.draft_preview.is_some());
+    }
+
+    #[test]
+    fn edited_draft_is_delivered_with_line_breaks_and_angle_brackets_intact() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+        let view = store
+            .propose(sample_spec("draft-edit-nl", Some(DRAFT_TTL_MS)), now)
+            .expect("propose");
+        let tok = view.decision_token.clone().expect("token");
+        let payload = store
+            .claim_for_execution_with_draft(
+                &view.id,
+                &tok,
+                Some("Oi Ana,\r\n\r\nvalor < 5 > 3\u{0000}"),
+                now + 10,
+            )
+            .expect("claim");
+        match payload {
+            PreparedPayload::OpenMailDraft { draft, .. } => {
+                assert_eq!(draft.as_deref(), Some("Oi Ana,\n\nvalor < 5 > 3"));
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn cobranca_de_email_so_usa_o_texto_do_cartao_quando_houve_edicao() {
+        assert_eq!(cobranca_email(false), CobrancaEmail::Padrao);
+        assert_eq!(cobranca_email(true), CobrancaEmail::TextoEditado);
+    }
 
     fn sample_spec(key: &str, ttl: Option<i64>) -> PreparedActionSpec {
         PreparedActionSpec {
@@ -1860,6 +2405,8 @@ mod tests {
                     title: "Enviar contrato".to_string(),
                     due_date: Some("2026-12-20".to_string()),
                     date_note: None,
+                    note_id: Some("nota-1".to_string()),
+                    todo_id: Some("todo-1".to_string()),
                 },
             },
         };
@@ -2193,6 +2740,8 @@ mod tests {
                     title: "Revisar relatório".to_string(),
                     due_date: None,
                     date_note: None,
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         };
@@ -2314,6 +2863,8 @@ mod tests {
                     title: title.to_string(),
                     due_date: due.map(str::to_string),
                     date_note: None,
+                    note_id: None,
+                    todo_id: None,
                 },
             },
         };
@@ -2427,6 +2978,87 @@ mod tests {
         }
     }
 
+    fn spec_passo_de_rotina(chave: &str, escopo: &str) -> PreparedActionSpec {
+        PreparedActionSpec {
+            idempotency_key: chave.to_string(),
+            source: ActionSource::ScheduledCheck,
+            kind: PreparedActionKind::RoutineStep,
+            title: "Rotina sintética — passo 2".to_string(),
+            context: "t_medio: Ação de teste".to_string(),
+            action_label: "Confirmar passo".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::RoutineStep {
+                routine_id: "rt-r".to_string(),
+                routine_name: "Rotina sintética".to_string(),
+                approved_fingerprint: "fp-r".to_string(),
+                step_index: 1,
+                escopo_gatilho: escopo.to_string(),
+                tool_id: "t_medio".to_string(),
+                arguments: serde_json::json!({ "etiqueta": "s" }),
+                risk: crate::mochi::registry::RiskLevel::Medium,
+                summary: "Ação de teste".to_string(),
+                resumos: Vec::new(),
+                remaining_steps: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn passo_de_rotina_confirmado_nao_repete_depois_de_reabrir() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-pa-rotina-reabrir-{}",
+            random_hex(6).expect("random")
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let t0 = 1_700_000_000_000;
+        let chave = "routine_step:rt-r:2026-12-18:1";
+        let store = PreparedActionStore::with_test_dir(dir.clone());
+        let view = store
+            .propose(spec_passo_de_rotina(chave, "2026-12-18"), t0)
+            .expect("propose");
+        let tok = view.decision_token.clone().expect("token");
+        store
+            .claim_for_execution(&view.id, &tok, t0 + 1_000)
+            .expect("claim grava a chave antes do passo");
+        drop(store);
+
+        // App reiniciado com o ponto de retomada ainda em rotinas.json: o cartão não volta.
+        let reaberto = PreparedActionStore::with_test_dir(dir.clone());
+        assert_eq!(
+            reaberto
+                .propose(spec_passo_de_rotina(chave, "2026-12-18"), t0 + 2_000)
+                .err(),
+            Some(PreparedActionError::AlreadyExecuted)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn passo_de_rotina_em_pausa_fica_em_esperando_sem_gastar_token() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-pa-rotina-pausa-{}",
+            random_hex(6).expect("random")
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let t0 = 1_700_000_000_000;
+        let store = PreparedActionStore::with_test_dir(dir.clone());
+        let view = store
+            .propose(
+                spec_passo_de_rotina("routine_step:rt-r:2026-12-18:1", "2026-12-18"),
+                t0,
+            )
+            .expect("propose");
+        assert!(store.e_passo_de_rotina(&view.id));
+        assert!(!store.e_passo_de_rotina("pa_inexistente"));
+        // A recusa em pausa não chama claim: o token segue valendo depois de religar.
+        let tok = view.decision_token.clone().expect("token");
+        assert!(store
+            .claim_for_execution(&view.id, &tok, t0 + 1_000)
+            .is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn routine_step_deduplicates_expires_in_24h_and_sanitizes_without_exposing_raw_args() {
         let store = PreparedActionStore::new();
@@ -2445,6 +3077,7 @@ mod tests {
                 routine_name: "Revisão <script>\nmatinal".to_string(),
                 approved_fingerprint: "fp-123".to_string(),
                 step_index: 1,
+                escopo_gatilho: "2026-12-18".to_string(),
                 tool_id: "tarefas_concluir".to_string(),
                 arguments: serde_json::json!({ "id": "segredo-interno-42" }),
                 risk: crate::mochi::registry::RiskLevel::Medium,
@@ -2522,6 +3155,246 @@ mod tests {
             store.claim_for_execution(&first.id, &tok, t0 + 6_000),
             Err(PreparedActionError::Expired)
         );
+    }
+
+    #[test]
+    fn dismiss_with_routine_info_returns_routine_id_and_step_index() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "routine_step:rt-xyz:2026-12-20:2".to_string(),
+            source: ActionSource::ScheduledCheck,
+            kind: PreparedActionKind::RoutineStep,
+            title: "Rotina — passo 3".to_string(),
+            context: "t_medio: Ação".to_string(),
+            action_label: "Confirmar passo".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::RoutineStep {
+                routine_id: "rt-xyz".to_string(),
+                routine_name: "Rotina".to_string(),
+                approved_fingerprint: "fp-xyz".to_string(),
+                step_index: 2,
+                escopo_gatilho: "2026-12-20".to_string(),
+                tool_id: "t_medio".to_string(),
+                arguments: serde_json::json!({ "etiqueta": "a" }),
+                risk: crate::mochi::registry::RiskLevel::Medium,
+                summary: "Ação".to_string(),
+                resumos: Vec::new(),
+                remaining_steps: Vec::new(),
+            },
+        };
+        let card = store.propose(spec, t0).expect("propose");
+        let tok = card.decision_token.clone().expect("token");
+        let (dismissed, info) = store
+            .dismiss_with_routine_info(&card.id, &tok, t0 + 100)
+            .expect("dismiss");
+        assert_eq!(dismissed.state, CardState::Denied);
+        assert_eq!(info, Some(("rt-xyz".to_string(), 2)));
+
+        // Ação que não é RoutineStep devolve None.
+        let mail = store
+            .propose(sample_spec("mail:non-routine", Some(DRAFT_TTL_MS)), t0)
+            .expect("propose mail");
+        let mtok = mail.decision_token.clone().expect("mail token");
+        let (_, mail_info) = store
+            .dismiss_with_routine_info(&mail.id, &mtok, t0 + 200)
+            .expect("dismiss mail");
+        assert_eq!(mail_info, None);
+    }
+
+    #[test]
+    fn draft_override_delivers_sanitized_text_consumes_token_and_tracks_counters() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-pa-draft-override-{}",
+            random_hex(6).unwrap()
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let store = PreparedActionStore::with_test_dir(dir.clone());
+        let now = 1_700_000_000_000;
+
+        // 1) E-mail editado inline: aplica override higienizado, gasta token e soma draft_confirmed_edited.
+        let mail = store
+            .propose(
+                sample_spec(
+                    &format!("mail:edit:{}", random_hex(6).expect("random")),
+                    Some(DRAFT_TTL_MS),
+                ),
+                now,
+            )
+            .expect("propose mail");
+        let mail_tok = mail.decision_token.clone().expect("token");
+        let edited_text = "Olá Maria, confirmei a fatura.\x00";
+        let payload = store
+            .claim_for_execution_with_draft(&mail.id, &mail_tok, Some(edited_text), now + 10)
+            .expect("claim edited mail");
+        match payload {
+            PreparedPayload::OpenMailDraft { draft, .. } => {
+                assert_eq!(draft.as_deref(), Some("Olá Maria, confirmei a fatura."));
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+        // Replay com o mesmo token falha após o consumo.
+        assert_eq!(
+            store.claim_for_execution_with_draft(&mail.id, &mail_tok, Some("Outro"), now + 20),
+            Err(PreparedActionError::AlreadyDecided)
+        );
+        assert_eq!(store.draft_confirm_counts(), (1, 0));
+
+        // 2) WhatsApp confirmado sem edição: soma draft_confirmed_as_is e mantém edited em 1.
+        let wa_spec = PreparedActionSpec {
+            idempotency_key: "wa:asis:1".to_string(),
+            source: ActionSource::Promise,
+            kind: PreparedActionKind::WhatsAppApprovalDraft,
+            title: "Responder Ana".to_string(),
+            context: "Promessa".to_string(),
+            action_label: "Preparar resposta".to_string(),
+            quota_state: DraftQuotaState::Ready,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::WhatsAppApprovalDraft {
+                chat_id: "chat-sintetico-1".to_string(),
+                contact: "Ana Sintética".to_string(),
+                draft: "Oi Ana, envio hoje.".to_string(),
+                promise_id: None,
+            },
+        };
+        let wa = store.propose(wa_spec, now + 30).expect("propose wa");
+        let wa_tok = wa.decision_token.clone().expect("wa token");
+        let wa_payload = store
+            .claim_for_execution_with_draft(&wa.id, &wa_tok, None, now + 40)
+            .expect("claim wa as-is");
+        match wa_payload {
+            PreparedPayload::WhatsAppApprovalDraft { draft, .. } => {
+                assert_eq!(draft, "Oi Ana, envio hoje.");
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+        assert_eq!(store.draft_confirm_counts(), (1, 1));
+
+        // 3) Follow-up confirmado com texto idêntico (apenas espaços nas pontas) conta como as-is.
+        let fu_spec = PreparedActionSpec {
+            idempotency_key: "fu:same:1".to_string(),
+            source: ActionSource::DailyBriefing,
+            kind: PreparedActionKind::FollowUpDraft,
+            title: "Cobrar Bruno".to_string(),
+            context: "Sem retorno há 3 dias".to_string(),
+            action_label: "Cobrar".to_string(),
+            quota_state: DraftQuotaState::Ready,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::FollowUpDraft {
+                chat_id: Some("chat-sintetico-2".to_string()),
+                mail_card_id: None,
+                contact: "Bruno Sintético".to_string(),
+                draft: "Oi Bruno, conseguiu ver?".to_string(),
+            },
+        };
+        let fu = store.propose(fu_spec, now + 50).expect("propose fu");
+        let fu_tok = fu.decision_token.clone().expect("fu token");
+        store
+            .claim_for_execution_with_draft(
+                &fu.id,
+                &fu_tok,
+                Some("  Oi Bruno, conseguiu ver?  "),
+                now + 60,
+            )
+            .expect("claim fu same text");
+        assert_eq!(store.draft_confirm_counts(), (1, 2));
+
+        // 4) Disco persiste apenas contadores agregados e hashes opacos — nunca texto do rascunho.
+        let raw_disk = std::fs::read_to_string(dir.join(STATE_FILE_NAME)).expect("state file");
+        assert!(!raw_disk.contains("Olá Maria"));
+        assert!(!raw_disk.contains("Oi Ana"));
+        assert!(!raw_disk.contains("Oi Bruno"));
+        let reloaded: PersistedState = serde_json::from_str(&raw_disk).expect("parse state");
+        assert_eq!(reloaded.draft_confirmed_edited, 1);
+        assert_eq!(reloaded.draft_confirmed_as_is, 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn claim_for_execution_rejects_create_task_proposal_without_consuming_token() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "daily_briefing:task:2026-12-18:1".to_string(),
+            source: ActionSource::DailyBriefing,
+            kind: PreparedActionKind::CreateTaskProposal,
+            title: "Enviar contrato".to_string(),
+            context: "Pendência do resumo do dia.".to_string(),
+            action_label: "Criar tarefa".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::CreateTaskProposal {
+                task: TaskDraftPayload {
+                    title: "Enviar contrato".to_string(),
+                    due_date: Some("2026-12-18".to_string()),
+                    date_note: None,
+                    note_id: None,
+                    todo_id: None,
+                },
+            },
+        };
+
+        let view = store.propose(spec, t0).expect("propose task");
+        let tok = view.decision_token.clone().expect("token");
+
+        let err = store
+            .claim_for_execution(&view.id, &tok, t0 + 10)
+            .expect_err("CreateTaskProposal must be rejected by claim_for_execution");
+        assert_eq!(err, PreparedActionError::TaskConfirmationRequired);
+        assert!(err.to_string().contains("Nada foi gravado"));
+        assert!(!err.to_string().contains("prepared_actions"));
+
+        // Cartão continua Awaiting com o mesmo token intacto.
+        let listed = store.list(t0 + 20);
+        let still_pending = listed
+            .iter()
+            .find(|item| item.id == view.id)
+            .expect("card still listed");
+        assert_eq!(still_pending.state, CardState::Awaiting);
+        assert_eq!(still_pending.decision_token.as_deref(), Some(tok.as_str()));
+
+        // Confirmação via confirm_task_with ainda funciona com o mesmo token.
+        let (confirmed, task_id) = store
+            .confirm_task_with(
+                &view.id,
+                &tok,
+                t0 + 30,
+                || Ok::<String, String>("task-42".to_string()),
+                |id| Some(id.clone()),
+            )
+            .expect("confirm_task_with succeeds after rejected execute");
+        assert_eq!(task_id, "task-42");
+        assert_eq!(confirmed.state, CardState::Confirmed);
+        assert_eq!(confirmed.decision_token, None);
+    }
+
+    #[test]
+    fn confirmed_close_clears_expires_at_ms() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let spec = sample_spec("confirm-clears-expiry", Some(DRAFT_TTL_MS));
+
+        let proposed = store.propose(spec, t0).expect("propose");
+        assert_eq!(proposed.expires_at_ms, Some(t0 + DRAFT_TTL_MS));
+
+        let tok = proposed.decision_token.clone().expect("token");
+        store
+            .claim_for_execution(&proposed.id, &tok, t0 + 1_000)
+            .expect("claim");
+        let confirmed = store
+            .finish_execution(
+                &proposed.id,
+                CardState::Confirmed,
+                "Rascunho aberto.".to_string(),
+                None,
+                t0 + 2_000,
+            )
+            .expect("finish");
+
+        assert_eq!(confirmed.state, CardState::Confirmed);
+        assert_eq!(confirmed.expires_at_ms, None);
     }
 
     #[test]
@@ -2643,6 +3516,28 @@ mod tests {
     }
 
     #[test]
+    fn draft_override_bounds_text_to_max_draft_chars() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+        let mail = store
+            .propose(sample_spec("mail:bound:1", Some(DRAFT_TTL_MS)), now)
+            .expect("propose");
+        let tok = mail.decision_token.clone().expect("token");
+        let huge = "a".repeat(MAX_DRAFT_CHARS + 500);
+        let payload = store
+            .claim_for_execution_with_draft(&mail.id, &tok, Some(&huge), now + 10)
+            .expect("claim bounded");
+        match payload {
+            PreparedPayload::OpenMailDraft { draft, .. } => {
+                let d = draft.expect("draft present");
+                assert!(d.chars().count() <= MAX_DRAFT_CHARS);
+            }
+            other => panic!("unexpected payload: {other:?}"),
+        }
+        assert_eq!(store.draft_confirm_counts(), (1, 0));
+    }
+
+    #[test]
     fn finish_execution_records_clicou_only_for_confirmed_and_never_for_failed() {
         let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
         let store = PreparedActionStore::with_test_policy(None, policy.clone());
@@ -2692,5 +3587,327 @@ mod tests {
         let p = policy.lock().unwrap();
         assert_eq!(p.entries.len(), 1);
         assert_eq!(p.entries[0].outcome, Outcome::Clicou);
+    }
+
+    #[test]
+    fn email_promise_and_followup_specs_propose_task_and_mail_draft_without_sending() {
+        use crate::mail::nativo::followup::EmailFollowUp;
+        use crate::mail::nativo::Provedor;
+        use crate::proativo::estado::{PState, Promise, PromiseChannel};
+        use crate::proativo::motor::{
+            email_followup_prepared_action, promise_prepared_actions_with_subject,
+        };
+
+        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let store = PreparedActionStore::with_test_policy(None, policy);
+        let t0 = 1_700_000_000_000;
+
+        let promise = Promise {
+            id: "pr-email-1".into(),
+            chat_id: "em-prom0000000010".into(),
+            msg_id: "em-msg00000000010".into(),
+            channel: PromiseChannel::Email,
+            date: Some("2026-12-12".into()),
+            why: None,
+            state: PState::Reminded,
+            at_ms: t0 - 3_600_000,
+        };
+        for spec in promise_prepared_actions_with_subject(
+            &promise,
+            "Bruno Sintético",
+            "Contrato Q4",
+            "Encaminho o contrato assinado até amanhã.",
+        ) {
+            store.propose(spec, t0).expect("propose email promise spec");
+        }
+
+        let followup = EmailFollowUp {
+            id_opaco: "em-follow00000010".into(),
+            entry_id: "gm:acct1:mf10".into(),
+            conta_id: "acct1".into(),
+            provedor: Provedor::Gmail,
+            recipient_name: "Carla Sintética".into(),
+            recipient_address: "carla@sintetico.test".into(),
+            subject: "Aprovação do orçamento".into(),
+            sent_ms: t0 - 4 * 86_400_000,
+            elapsed_days: 4,
+        };
+        store
+            .propose(email_followup_prepared_action(&followup), t0 + 10)
+            .expect("propose email followup spec");
+
+        let listed = store.list(t0 + 20);
+        assert_eq!(listed.len(), 3);
+        let kinds: Vec<PreparedActionKind> = listed.iter().map(|c| c.kind).collect();
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|&&k| k == PreparedActionKind::CreateTaskProposal)
+                .count(),
+            1
+        );
+        assert_eq!(
+            kinds
+                .iter()
+                .filter(|&&k| k == PreparedActionKind::OpenMailDraft)
+                .count(),
+            2
+        );
+        assert!(listed.iter().all(|c| c.state == CardState::Awaiting));
+        assert!(listed.iter().all(|c| c.decision_token.is_some()));
+    }
+
+    #[test]
+    fn finish_execution_failed_skips_clicou_and_preserves_backoff_and_auto_pause() {
+        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let store = PreparedActionStore::with_test_policy(None, policy.clone());
+        let t0 = 1_700_000_000_000;
+
+        let view = store
+            .propose(sample_spec("mail:fail-preserves-rules", None), t0)
+            .expect("propose");
+        let tok = view.decision_token.clone().expect("token");
+        store
+            .claim_for_execution(&view.id, &tok, t0 + 10)
+            .expect("claim");
+
+        // Ativa regras de backoff e pausa automática antes do término com falha.
+        {
+            let mut p = policy.lock().unwrap();
+            for i in 0..politica::BACKOFF_THRESHOLD {
+                p.record(
+                    AlertType::Mail,
+                    None,
+                    Outcome::Dispensou,
+                    t0 + 20 + i as i64,
+                );
+            }
+            p.rules.push(politica::Rule {
+                id: politica::AUTO_PAUSE_RULE_ID.to_string(),
+                kind: politica::RuleKind::AutoPause,
+                alert_type: None,
+                target_hash: None,
+                created_at_ms: t0 + 30,
+                until_ms: None,
+                level: None,
+            });
+            assert!(p
+                .rules
+                .iter()
+                .any(|r| r.kind == politica::RuleKind::Backoff
+                    && r.alert_type == Some(AlertType::Mail)));
+            assert!(p.is_auto_paused(t0 + 40));
+        }
+
+        let failed = store
+            .finish_execution(
+                &view.id,
+                CardState::Failed,
+                "Cliente de e-mail indisponível.".to_string(),
+                None,
+                t0 + 50,
+            )
+            .expect("finish failed");
+        assert_eq!(failed.state, CardState::Failed);
+
+        {
+            let p = policy.lock().unwrap();
+            assert!(
+                p.entries.iter().all(|e| e.outcome != Outcome::Clicou),
+                "CardState::Failed não deve registrar Outcome::Clicou"
+            );
+            assert!(
+                p.rules.iter().any(|r| r.kind == politica::RuleKind::Backoff
+                    && r.alert_type == Some(AlertType::Mail)),
+                "CardState::Failed não deve limpar RuleKind::Backoff ativo"
+            );
+            assert!(
+                p.is_auto_paused(t0 + 60),
+                "CardState::Failed não deve limpar RuleKind::AutoPause ativo"
+            );
+        }
+    }
+
+    #[test]
+    fn propose_and_list_record_pulou_once_when_blocked_and_mostrou_once_on_first_display() {
+        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let store = PreparedActionStore::with_test_policy(None, policy.clone());
+        let t0 = 1_700_000_000_000;
+
+        // 1) Cartão desbloqueado: list registra Outcome::Mostrou exatamente uma vez entre chamadas repetidas.
+        let awaiting = store
+            .propose(sample_spec("mail:unblocked-shown", None), t0)
+            .expect("propose awaiting");
+        assert_eq!(store.list(t0 + 10).len(), 1);
+        assert_eq!(store.list(t0 + 20).len(), 1);
+        assert_eq!(store.list(t0 + 30).len(), 1);
+        {
+            let p = policy.lock().unwrap();
+            let shown_count = p
+                .entries
+                .iter()
+                .filter(|e| e.alert_type == AlertType::Mail && e.outcome == Outcome::Mostrou)
+                .count();
+            assert_eq!(
+                shown_count, 1,
+                "Mostrou deve ser gravado exatamente uma vez"
+            );
+            assert_eq!(p.skip_counts.get(&AlertType::Mail).copied().unwrap_or(0), 0);
+        }
+
+        // 2) Cartão Awaiting existente passa a ficar bloqueado pela política:
+        //    list filtra e registra Outcome::Pulou apenas uma vez entre chamadas repetidas.
+        {
+            let mut p = policy.lock().unwrap();
+            p.record(AlertType::Mail, None, Outcome::Calou, t0 + 40);
+        }
+        assert!(store.list(t0 + 50).is_empty());
+        assert!(store.list(t0 + 60).is_empty());
+        assert!(store.list(t0 + 70).is_empty());
+        {
+            let p = policy.lock().unwrap();
+            assert_eq!(
+                p.skip_counts.get(&AlertType::Mail).copied(),
+                Some(1),
+                "list repetido não deve inflar Pulou para o mesmo cartão bloqueado"
+            );
+        }
+
+        // 3) Novo cartão rejeitado em propose por bloqueio da política registra Outcome::Pulou.
+        assert_eq!(
+            store.propose(sample_spec("mail:blocked-at-propose", None), t0 + 80),
+            Err(PreparedActionError::Blocked)
+        );
+        {
+            let p = policy.lock().unwrap();
+            assert_eq!(
+                p.skip_counts.get(&AlertType::Mail).copied(),
+                Some(2),
+                "propose bloqueado deve registrar Outcome::Pulou"
+            );
+            let summary = p.outcome_summary_7d(t0 + 80, "America/Sao_Paulo");
+            let mail_counts = summary.by_type.get(&AlertType::Mail).expect("mail summary");
+            assert_eq!(mail_counts.mostrou, 1);
+            assert_eq!(mail_counts.pulou, 2);
+            assert_eq!(mail_counts.calou, 1);
+        }
+
+        // 4) Cartão que já foi mostrado não duplica Mostrou se a regra for removida depois.
+        {
+            let mut p = policy.lock().unwrap();
+            p.delete_rule("mute:mail", t0 + 90);
+        }
+        let restored = store.list(t0 + 100);
+        assert_eq!(restored.len(), 1);
+        assert_eq!(restored[0].id, awaiting.id);
+        {
+            let p = policy.lock().unwrap();
+            let shown_count = p
+                .entries
+                .iter()
+                .filter(|e| e.alert_type == AlertType::Mail && e.outcome == Outcome::Mostrou)
+                .count();
+            assert_eq!(shown_count, 1);
+        }
+    }
+
+    #[test]
+    fn ignored_prepared_actions_across_five_local_days_trigger_auto_pause() {
+        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let store = PreparedActionStore::with_test_policy(None, policy.clone());
+        let base_day_ms = 1_700_050_000_000; // 2023-11-15 (horário estável no meio do dia)
+
+        for day in 0..politica::AUTO_PAUSE_DAYS {
+            let ts = base_day_ms + (day as i64) * politica::DAY_MS;
+            store
+                .propose(sample_spec(&format!("mail:ignored-day-{day}"), None), ts)
+                .expect("propose");
+            let listed = store.list(ts + 1_000);
+            assert!(!listed.is_empty());
+
+            let mut p = policy.lock().unwrap();
+            let triggered = p.evaluate_auto_pause(ts + 2_000, "America/Sao_Paulo");
+            if day + 1 < politica::AUTO_PAUSE_DAYS {
+                assert!(
+                    !triggered,
+                    "pausa automática não deve disparar antes de 5 dias ativos (dia {})",
+                    day + 1
+                );
+            } else {
+                assert!(
+                    triggered,
+                    "pausa automática deve disparar após 5 dias ativos com ações preparadas ignoradas"
+                );
+                assert!(p.is_auto_paused(ts + 2_000));
+            }
+        }
+    }
+
+    #[test]
+    fn confirm_memory_card_serializes_proposal_and_reconciles_when_resolved() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_050_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "mem-confirm:mem-1111222233334444".to_string(),
+            source: ActionSource::Memory,
+            kind: PreparedActionKind::ConfirmMemory,
+            title: "Confirmar preferência: Horário de foco".to_string(),
+            context: "costuma ativar foco pela manhã · Padrão observado em 3 dias distintos"
+                .to_string(),
+            action_label: "Confirmar".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::ConfirmMemory {
+                memory_id: "mem-1111222233334444".to_string(),
+                subject: "Horário de foco".to_string(),
+                value: "costuma ativar foco pela manhã".to_string(),
+                category: "rotina".to_string(),
+                distinct_days: 3,
+            },
+        };
+        let card = store.propose(spec, t0).expect("propose ConfirmMemory");
+        assert_eq!(card.source, ActionSource::Memory);
+        assert_eq!(card.kind, PreparedActionKind::ConfirmMemory);
+        let proposal = card.memory_proposal.expect("memory_proposal presente");
+        assert_eq!(proposal.memory_id, "mem-1111222233334444");
+        assert_eq!(proposal.distinct_days, 3);
+        assert_eq!(store.list(t0 + 1_000).len(), 1);
+
+        // Enquanto o memory_id continuar pendente, reconciliar mantém o cartão.
+        let mut pending = std::collections::HashSet::new();
+        pending.insert("mem-1111222233334444".to_string());
+        store.reconcile_memory_confirmations(&pending);
+        assert_eq!(store.list(t0 + 2_000).len(), 1);
+
+        // Quando confirmado/corrigido/esquecido no cofre, reconciliar remove o cartão da fila.
+        pending.clear();
+        store.reconcile_memory_confirmations(&pending);
+        assert!(store.list(t0 + 3_000).is_empty());
+    }
+
+    #[test]
+    fn cartao_de_recuperacao_e_tratado_como_rotina_na_pausa_e_no_chat() {
+        let store = PreparedActionStore::new();
+        let spec = PreparedActionSpec {
+            idempotency_key: "routine_recovery:rt-x:2026-12-20:missed".to_string(),
+            source: ActionSource::ScheduledCheck,
+            kind: PreparedActionKind::RoutineRecovery,
+            title: "Rotina perdeu o horário".to_string(),
+            context: "Nada rodou sozinho.".to_string(),
+            action_label: "Executar agora".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::RoutineRecovery {
+                routine_id: "rt-x".to_string(),
+                routine_name: "Manhã".to_string(),
+                approved_fingerprint: "fp".to_string(),
+                reason: RoutineRecoveryReason::Missed,
+                label: "Horário perdido hoje — executar sob demanda".to_string(),
+                error_category: None,
+            },
+        };
+        let view = store.propose(spec, 1_700_000_000_000).expect("propose");
+        assert!(store.e_passo_de_rotina(&view.id));
+        assert!(store.e_recuperacao_de_rotina(&view.id));
     }
 }

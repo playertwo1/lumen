@@ -22,10 +22,11 @@ use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
 use std::thread::JoinHandle;
 
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, WebviewWindow};
+use tauri::{Emitter, Manager, WebviewWindow};
 
 use super::dose::{Clock, SystemClock};
 use super::estado::hash_id;
+use super::politica::{opaque_target, AlertType};
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 
 /// Silêncio nunca aceita um pedido de aprovação. Constante de contrato, não configurável.
@@ -98,6 +99,10 @@ pub struct Aviso {
     pub vence_ms: Option<i64>,
     pub resolvido: bool,
     pub criado_ms: i64,
+    /// Metadados opacos para registrar `Outcome::Mostrou` na política quando retidos do `proativo`
+    /// forem liberados num ciclo posterior (enum + hash opaco `tg-…`, nunca texto livre).
+    pub tipo_alerta: Option<AlertType>,
+    pub alvo_opaco: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -196,9 +201,12 @@ fn concentracao_ativa(modos: &Modos, agora_ms: i64) -> bool {
         .is_some_and(|ate| agora_ms < ate)
 }
 
-/// Os retidos só saem quando não há pausa global nem retenção por prazo (concentração ou horário
-/// de silêncio) no instante atual. Sem isso, um retorno dentro do horário liberaria avisos no meio dele.
-fn aberto(modos: &Modos, agora_ms: i64) -> bool {
+/// Os retidos só saem quando não há pausa global, retenção por prazo (concentração ou horário
+/// de silêncio) nem contexto de interrupção ativo no instante atual.
+fn aberto(modos: &Modos, contexto: Contexto, agora_ms: i64) -> bool {
+    if e_contexto_de_interrupcao(contexto) {
+        return false;
+    }
     let minuto = super::broker::minuto_do_dia(agora_ms);
     !modos.pausa_global && proximo_fim_do_segurar(modos, agora_ms, minuto).is_none()
 }
@@ -458,19 +466,32 @@ pub fn previa_valida(previa_versao: u64, versao_regra_atual: u64) -> bool {
 }
 
 /// Ao voltar da suspensão do Windows, só libera o que ainda é válido. Não libera nada se a pausa
-/// global, a concentração absoluta ou o horário de silêncio continuam valendo; o chamador mantém os
-/// retidos.
-pub fn retorno_do_windows(retidos: &[Aviso], modos: &Modos, agora_ms: i64) -> Vec<Grupo> {
-    if !aberto(modos, agora_ms) {
+/// global, a concentração absoluta, o horário de silêncio ou um contexto de interrupção continuam
+/// valendo; o chamador mantém os retidos.
+pub fn retorno_do_windows(
+    retidos: &[Aviso],
+    modos: &Modos,
+    contexto: Contexto,
+    agora_ms: i64,
+) -> Vec<Grupo> {
+    if !aberto(modos, contexto, agora_ms) {
         return Vec::new();
     }
     liberar(retidos, agora_ms)
 }
 
-/// Resultado de `triar`: o que sai agora e o que a concentração segura. O resto é descartado.
+/// Item liberado por `triar` junto com os canais permitidos por `decidir`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Entregavel<T> {
+    pub item: T,
+    pub canais: Vec<Canal>,
+}
+
+/// Resultado de `triar`: o que sai agora (com seus canais permitidos) e o que a concentração ou o
+/// contexto segura. O resto é descartado.
 #[derive(Debug)]
 pub struct Triagem<T> {
-    pub entregar: Vec<T>,
+    pub entregar: Vec<Entregavel<T>>,
     pub retidos: Vec<Aviso>,
 }
 
@@ -556,7 +577,7 @@ pub fn triar<T>(
         let aviso = como_aviso(&item);
         let pref = preferencia(&item);
         match decidir(&aviso, contexto, modos, agora_ms, minuto_do_dia, pref) {
-            Veredito::Entregar { .. } => entregar.push(item),
+            Veredito::Entregar { canais } => entregar.push(Entregavel { item, canais }),
             Veredito::Segurar { .. } => retidos.push(aviso),
             Veredito::Bloquear { .. } => {}
         }
@@ -593,6 +614,10 @@ struct AvisoGuardado {
     vence_ms: Option<i64>,
     resolvido: bool,
     criado_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tipo_alerta: Option<AlertType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alvo_opaco: Option<String>,
 }
 
 /// Formato do arquivo. Campo ausente vira o padrão, então um arquivo mais antigo ainda carrega.
@@ -652,6 +677,9 @@ fn salvar_com(dir: &Path, modos: &Modos, retidos: &[Aviso], do_privado: &[String
                 vence_ms: a.vence_ms,
                 resolvido: a.resolvido,
                 criado_ms: a.criado_ms,
+                tipo_alerta: a.tipo_alerta,
+                // Normaliza antes de gravar: mantém hashes `tg-` intactos e garante que texto cru nunca vá ao disco.
+                alvo_opaco: opaque_target(a.alvo_opaco.as_deref()),
             })
             .collect(),
     };
@@ -697,6 +725,8 @@ pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
             vence_ms: g.vence_ms,
             resolvido: g.resolvido,
             criado_ms: g.criado_ms,
+            tipo_alerta: g.tipo_alerta,
+            alvo_opaco: opaque_target(g.alvo_opaco.as_deref()),
         })
         .filter(|a| vigente(a, agora))
         .collect();
@@ -844,10 +874,16 @@ impl Silencio {
         })
     }
 
-    /// Ao fim do modo, tira de `retidos` os avisos com o prefixo da origem e devolve os válidos
-    /// agrupados por `liberar`. Com pausa global ou concentração ativa, não tira nada.
-    pub fn retorno(&mut self, agora_ms: i64, prefixo: &str) -> (Vec<Aviso>, Option<Foto>) {
-        if !aberto(&self.estado.modos, agora_ms) {
+    /// Ao fim do modo ou do contexto de interrupção, tira de `retidos` os avisos com o prefixo da
+    /// origem e devolve os válidos agrupados por `liberar`. Com pausa global, concentração,
+    /// horário de silêncio ou contexto de interrupção ativo, não tira nada.
+    pub fn retorno(
+        &mut self,
+        agora_ms: i64,
+        prefixo: &str,
+        contexto: Contexto,
+    ) -> (Vec<Aviso>, Option<Foto>) {
+        if !aberto(&self.estado.modos, contexto, agora_ms) {
             return (Vec::new(), None);
         }
         // Os retidos do privado não são liberados: ficam na fila até o privado ser desligado.
@@ -881,10 +917,10 @@ impl Silencio {
             .any(|a| a.id.starts_with(prefixo) && !self.estado.do_privado.contains(&a.id))
     }
 
-    /// O tick do ciclo só chama `retorno` quando há retidos da origem e nenhum modo segura agora.
-    /// Assim uma origem sem nada a liberar não acorda o broker a cada minuto.
-    pub fn liberacao_devida(&self, prefixo: &str, agora_ms: i64) -> bool {
-        self.tem_retidos_da_origem(prefixo) && aberto(&self.estado.modos, agora_ms)
+    /// O tick do ciclo só chama `retorno` quando há retidos da origem e nenhum modo ou contexto
+    /// de interrupção segura agora. Assim uma origem sem nada a liberar não acorda o broker a cada minuto.
+    pub fn liberacao_devida(&self, prefixo: &str, agora_ms: i64, contexto: Contexto) -> bool {
+        self.tem_retidos_da_origem(prefixo) && aberto(&self.estado.modos, contexto, agora_ms)
     }
 
     /// Visão sem conteúdo: só modos e a contagem de retidos.
@@ -1057,8 +1093,19 @@ pub fn definir_horario(horario: Option<(u32, u32)>) {
     alterar_no_app(|s| s.definir_horario(horario));
 }
 
-pub fn definir_pausa_global(ligada: bool) {
-    alterar_no_app(|s| s.definir_pausa_global(ligada));
+/// Atualiza `pausa_global` e agenda gravação em disco apenas se o estado mudou.
+/// Restrita ao controlador autoritativo `crate::pausa_global`.
+pub(crate) fn definir_pausa_global(
+    _token: crate::pausa_global::PauseWriteToken,
+    ligada: bool,
+) -> bool {
+    let mut mudou = false;
+    alterar_no_app(|s| {
+        let foto = s.definir_pausa_global(ligada);
+        mudou = foto.is_some();
+        foto
+    });
+    mudou
 }
 
 pub fn definir_retidos(retidos: Vec<Aviso>) {
@@ -1072,9 +1119,10 @@ pub fn reter_no_app(novos: Vec<Aviso>) {
 
 /// Retorno do modo para a origem dada (`PREFIXO_PROATIVO` ou `PREFIXO_VIGIA`).
 pub fn retorno_no_app(agora_ms: i64, prefixo: &str) -> Vec<Aviso> {
+    let contexto = contexto_atual();
     let mut liberados = Vec::new();
     alterar_no_app(|s| {
-        let (lista, foto) = s.retorno(agora_ms, prefixo);
+        let (lista, foto) = s.retorno(agora_ms, prefixo, contexto);
         liberados = lista;
         foto
     });
@@ -1082,12 +1130,14 @@ pub fn retorno_no_app(agora_ms: i64, prefixo: &str) -> Vec<Aviso> {
 }
 
 /// Chamado pelos ticks do app (ciclo de 60 s do `proativo` e do agendador do `vigia`): a origem tem
-/// retidos e nenhum modo segura agora. Quem chama então roda `deliver_*`, que chama `retorno_no_app`.
+/// retidos e nenhum modo ou contexto de interrupção segura agora. Quem chama então roda `deliver_*`,
+/// que chama `retorno_no_app`.
 pub fn liberacao_devida_no_app(prefixo: &str, agora_ms: i64) -> bool {
+    let contexto = contexto_atual();
     SILENCIO
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .liberacao_devida(prefixo, agora_ms)
+        .liberacao_devida(prefixo, agora_ms, contexto)
 }
 
 /// Há retidos da origem que o agendador deve acompanhar? Usado para manter o laço do `vigia` vivo
@@ -1102,7 +1152,7 @@ pub fn tem_retidos_no_app(prefixo: &str) -> bool {
 /// Se o silêncio configurado no app está aberto para liberar avisos retidos neste instante.
 pub(crate) fn aberto_no_app(agora_ms: i64) -> bool {
     let modos = modos_no_app();
-    aberto(&modos, agora_ms)
+    aberto(&modos, contexto_atual(), agora_ms)
 }
 
 /// Cópia dos modos atuais, para o broker decidir um lote.
@@ -1313,6 +1363,8 @@ fn exemplo(
         vence_ms,
         resolvido: false,
         criado_ms: agora_ms - 60_000,
+        tipo_alerta: None,
+        alvo_opaco: None,
     };
     (id, aviso)
 }
@@ -1560,7 +1612,12 @@ pub fn proativo_silencio_definir(
     let agora = SystemClock.now_ms();
     match pedido {
         PedidoSilencio::Concentracao { ate_ms } => {
-            definir_concentracao(validar_concentracao(ate_ms, agora)?)
+            let validado = validar_concentracao(ate_ms, agora)?;
+            definir_concentracao(validado);
+            if validado.is_some() {
+                let sinal = super::memoria_hub::sinal_foco(agora);
+                let _ = super::memoria_hub::registrar_inferencia_no_app(sinal, agora);
+            }
         }
         PedidoSilencio::Privado { ligado } => {
             definir_privado(ligado);
@@ -1569,17 +1626,19 @@ pub fn proativo_silencio_definir(
             let _ = window.emit("proativo-observacao-changed", visao);
         }
         PedidoSilencio::PausaGlobal { ligada } => {
-            definir_pausa_global(ligada);
-            if ligada {
-                let visao = super::pausar_observacao_por_pausa_global(agora);
-                let _ = window.emit("proativo-observacao-changed", visao);
-            }
+            crate::pausa_global::set_paused(window.app_handle(), ligada);
+            return Ok(estado_no_app(agora));
         }
         PedidoSilencio::Horario {
             inicio_min,
             fim_min,
         } => {
-            definir_horario(validar_horario(inicio_min, fim_min)?);
+            let validado = validar_horario(inicio_min, fim_min)?;
+            definir_horario(validado);
+            if let Some((ini, fim)) = validado {
+                let sinal = super::memoria_hub::sinal_horario_silencio(ini, fim, agora);
+                let _ = super::memoria_hub::registrar_inferencia_no_app(sinal, agora);
+            }
             // Atualiza também quem lê `isQuiet` pela visão do pró-ativo.
             let _ = window.emit("proativo-changed", ());
         }
@@ -1587,6 +1646,12 @@ pub fn proativo_silencio_definir(
     // A ilha e o Hub leem de novo ao ouvir isto: a concentração que um mudou aparece no outro.
     let _ = window.emit("proativo-silencio-changed", ());
     Ok(estado_no_app(agora))
+}
+
+#[cfg(test)]
+pub(crate) fn definir_pausa_global_em_memoria_para_teste(ligada: bool) -> bool {
+    let mut s = SILENCIO.lock().unwrap_or_else(PoisonError::into_inner);
+    s.definir_pausa_global(ligada).is_some()
 }
 
 #[cfg(test)]
@@ -1610,6 +1675,8 @@ mod tests {
             vence_ms: None,
             resolvido: false,
             criado_ms: 1,
+            tipo_alerta: None,
+            alvo_opaco: None,
         }
     }
 
@@ -1876,7 +1943,13 @@ mod tests {
                 );
             }
         }
-        assert!(retorno_do_windows(&[aviso("p", "x", Prioridade::Critica)], &modos, t).is_empty());
+        assert!(retorno_do_windows(
+            &[aviso("p", "x", Prioridade::Critica)],
+            &modos,
+            Contexto::Normal,
+            t
+        )
+        .is_empty());
     }
 
     #[test]
@@ -2101,7 +2174,7 @@ mod tests {
             aviso("a", "x", Prioridade::Alta),
             aviso("b", "y", Prioridade::Informativa),
         ];
-        let primeiro = retorno_do_windows(&retidos, &Modos::default(), t);
+        let primeiro = retorno_do_windows(&retidos, &Modos::default(), Contexto::Normal, t);
         assert_eq!(primeiro.len(), 2);
         // Depois de entregue, o chamador marca os avisos como resolvidos: nada se repete.
         let entregues: Vec<Aviso> = retidos
@@ -2112,15 +2185,15 @@ mod tests {
                 a
             })
             .collect();
-        assert!(retorno_do_windows(&entregues, &Modos::default(), t).is_empty());
+        assert!(retorno_do_windows(&entregues, &Modos::default(), Contexto::Normal, t).is_empty());
         // Pausa global segue ligada: volta vazio.
         let pausado = Modos {
             pausa_global: true,
             ..Modos::default()
         };
-        assert!(retorno_do_windows(&retidos, &pausado, t).is_empty());
+        assert!(retorno_do_windows(&retidos, &pausado, Contexto::Normal, t).is_empty());
         // Concentração ainda ativa também não libera.
-        assert!(retorno_do_windows(&retidos, &com_concentracao(t), t).is_empty());
+        assert!(retorno_do_windows(&retidos, &com_concentracao(t), Contexto::Normal, t).is_empty());
         // Entrada inalterada: o retorno é só leitura.
         assert!(!retidos[0].resolvido);
     }
@@ -2218,7 +2291,7 @@ mod tests {
         assert_eq!(ids, vec!["antes"]);
 
         // A concentração acaba: só o de antes é liberado. O do privado nunca sai como aviso.
-        let (liberados, _) = s.retorno(t + 3_600_000, "");
+        let (liberados, _) = s.retorno(t + 3_600_000, "", Contexto::Normal);
         let ids: Vec<&str> = liberados.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, vec!["antes"]);
         assert!(s.retidos().is_empty());
@@ -2262,7 +2335,7 @@ mod tests {
         assert!(s.definir_privado(false).is_none());
         assert_eq!(s.retidos().len(), 1);
 
-        let (liberados, _) = s.retorno(t + 3_600_000, "");
+        let (liberados, _) = s.retorno(t + 3_600_000, "", Contexto::Normal);
         assert_eq!(liberados.len(), 1, "sem privado, o retido sai normalmente");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2380,7 +2453,7 @@ mod tests {
         }
         // Enquanto a pausa existir, nem o retorno do Windows libera.
         let retido = [aviso("r", "x", Prioridade::Critica)];
-        assert!(retorno_do_windows(&retido, &volta.modos, t).is_empty());
+        assert!(retorno_do_windows(&retido, &volta.modos, Contexto::Normal, t).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2558,7 +2631,8 @@ mod tests {
             |a| a.clone(),
             |_| None,
         );
-        assert_eq!(t.entregar, itens);
+        let entregues: Vec<Aviso> = t.entregar.into_iter().map(|e| e.item).collect();
+        assert_eq!(entregues, itens);
         assert!(t.retidos.is_empty());
     }
 
@@ -2616,20 +2690,20 @@ mod tests {
         s.reter(tri.retidos);
 
         // Durante a concentração, o retorno não solta nada e mantém os retidos.
-        let (durante, _) = s.retorno(t0 + 10 * 60_000, "");
+        let (durante, _) = s.retorno(t0 + 10 * 60_000, "", Contexto::Normal);
         assert!(durante.is_empty());
         assert_eq!(s.retidos().len(), 4);
 
         // Expirada a concentração: sai o que ainda vale, por prioridade e antiguidade; o vencido não.
         relogio.advance_min(61);
-        let (liberados, foto) = s.retorno(relogio.now_ms(), "");
+        let (liberados, foto) = s.retorno(relogio.now_ms(), "", Contexto::Normal);
         assert!(foto.is_some());
         let ids: Vec<&str> = liberados.iter().map(|a| a.id.as_str()).collect();
         assert_eq!(ids, vec!["a1", "a2", "a3"]);
         assert!(s.retidos().is_empty());
 
         // Sem repetição: uma segunda liberação não devolve nada.
-        let (depois, _) = s.retorno(relogio.now_ms(), "");
+        let (depois, _) = s.retorno(relogio.now_ms(), "", Contexto::Normal);
         assert!(depois.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2644,7 +2718,7 @@ mod tests {
         s.reter(vec![aviso("a1", "x", Prioridade::Alta)]);
         s.definir_pausa_global(true);
         relogio.advance_min(120);
-        let (liberados, foto) = s.retorno(relogio.now_ms(), "");
+        let (liberados, foto) = s.retorno(relogio.now_ms(), "", Contexto::Normal);
         assert!(liberados.is_empty() && foto.is_none());
         assert_eq!(s.retidos().len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
@@ -2675,7 +2749,7 @@ mod tests {
         assert_eq!(tri.retidos.len(), 1);
         s.reter(tri.retidos);
         relogio.advance_min(61);
-        let (liberados, _) = s.retorno(relogio.now_ms(), "");
+        let (liberados, _) = s.retorno(relogio.now_ms(), "", Contexto::Normal);
         assert_eq!(liberados.len(), 1);
         assert!(liberados[0].e_pedido_de_aprovacao);
         assert!(!liberados[0].resolvido);
@@ -2710,7 +2784,7 @@ mod tests {
             aviso("vig:v1", "y", Prioridade::Alta),
         ]);
         relogio.advance_min(61);
-        let (vigia, _) = s.retorno(relogio.now_ms(), "vig:");
+        let (vigia, _) = s.retorno(relogio.now_ms(), "vig:", Contexto::Normal);
         assert_eq!(vigia.len(), 1);
         assert_eq!(vigia[0].id, "vig:v1");
         // O do proativo continua guardado para a sua própria liberação.
@@ -3138,9 +3212,18 @@ mod tests {
         let modos = horario(22 * 60, 7 * 60);
         let retido = aviso("r", "conversa", Prioridade::Alta);
         let dentro = FakeClock::at(2026, 12, 15, 23, 0).now_ms();
-        assert!(retorno_do_windows(std::slice::from_ref(&retido), &modos, dentro).is_empty());
+        assert!(retorno_do_windows(
+            std::slice::from_ref(&retido),
+            &modos,
+            Contexto::Normal,
+            dentro
+        )
+        .is_empty());
         let depois = FakeClock::at(2026, 12, 16, 7, 30).now_ms();
-        assert_eq!(retorno_do_windows(&[retido], &modos, depois).len(), 1);
+        assert_eq!(
+            retorno_do_windows(&[retido], &modos, Contexto::Normal, depois).len(),
+            1
+        );
     }
 
     #[test]
@@ -3155,7 +3238,10 @@ mod tests {
         ));
         // Depois do fim do silêncio, o aviso já venceu: não sai.
         let depois = FakeClock::at(2026, 12, 16, 7, 30).now_ms();
-        assert!(retorno_do_windows(&[vencimento], &Modos::default(), depois).is_empty());
+        assert!(
+            retorno_do_windows(&[vencimento], &Modos::default(), Contexto::Normal, depois)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -3257,6 +3343,8 @@ mod tests {
             vence_ms: Some(t + 86_400_000),
             resolvido: false,
             criado_ms: 1,
+            tipo_alerta: None,
+            alvo_opaco: None,
         };
         assert!(salvar_em(&dir, &Modos::default(), &[aviso_cru]));
         let raw_1 = std::fs::read_to_string(dir.join(ARQUIVO_SILENCIO)).unwrap();
@@ -3290,6 +3378,8 @@ mod tests {
             vence_ms: Some(t + 86_400_000),
             resolvido: false,
             criado_ms: 1,
+            tipo_alerta: None,
+            alvo_opaco: None,
         };
         assert!(salvar_em(
             &dir,
@@ -3369,6 +3459,8 @@ mod tests {
             vence_ms: None,
             resolvido: false,
             criado_ms: 2,
+            tipo_alerta: None,
+            alvo_opaco: None,
         };
 
         // Mesmo com o recarregado tendo maior prioridade e entrando primeiro, o grupo prefere o rótulo cru.
@@ -3468,10 +3560,10 @@ mod tests {
 
     /// Um tick do app para a origem: o que `proativo::after_cycle` faz quando `liberacao_devida`.
     fn tick_da_origem(s: &mut Silencio, prefixo: &str, agora: i64) -> Vec<String> {
-        if !s.liberacao_devida(prefixo, agora) {
+        if !s.liberacao_devida(prefixo, agora, Contexto::Normal) {
             return Vec::new();
         }
-        s.retorno(agora, prefixo)
+        s.retorno(agora, prefixo, Contexto::Normal)
             .0
             .into_iter()
             .map(|a| a.id)
@@ -3489,10 +3581,13 @@ mod tests {
         s.reter(vec![aviso("pro:a1", "conversa", Prioridade::Alta)]);
         assert_eq!(proximo_fim_do_segurar(s.modos(), t0, MEIO_DIA), Some(ate));
         assert!(
-            !s.liberacao_devida(P, ate - 1),
+            !s.liberacao_devida(P, ate - 1, Contexto::Normal),
             "um milissegundo antes segura"
         );
-        assert!(s.liberacao_devida(P, ate), "no instante do fim, libera");
+        assert!(
+            s.liberacao_devida(P, ate, Contexto::Normal),
+            "no instante do fim, libera"
+        );
 
         let mut liberado_em = None;
         for _ in 0..30 {
@@ -3510,7 +3605,7 @@ mod tests {
         assert!(s.retidos().is_empty());
         // Nada se repete: o tick seguinte não devolve nada.
         relogio.advance_min(1);
-        assert!(!s.liberacao_devida(P, relogio.now_ms()));
+        assert!(!s.liberacao_devida(P, relogio.now_ms(), Contexto::Normal));
         assert!(tick_da_origem(&mut s, P, relogio.now_ms()).is_empty());
     }
 
@@ -3531,8 +3626,14 @@ mod tests {
             proximo_fim_do_segurar(s.modos(), antes_do_fim, minuto(antes_do_fim)),
             Some(fim)
         );
-        assert!(!s.liberacao_devida(P, fim - 1), "6:59:59,999 ainda segura");
-        assert!(s.liberacao_devida(P, fim), "7:00:00 já não segura");
+        assert!(
+            !s.liberacao_devida(P, fim - 1, Contexto::Normal),
+            "6:59:59,999 ainda segura"
+        );
+        assert!(
+            s.liberacao_devida(P, fim, Contexto::Normal),
+            "7:00:00 já não segura"
+        );
 
         let mut liberado_em = None;
         for _ in 0..600 {
@@ -3592,12 +3693,12 @@ mod tests {
         );
         assert_eq!(s.retidos().len(), 1, "o do privado fica na fila");
         assert!(
-            !s.liberacao_devida(P, agora),
+            !s.liberacao_devida(P, agora, Contexto::Normal),
             "só o do privado sobrou: nada a liberar"
         );
 
         // Ao desligar o privado, ele sai da fila sem ser liberado.
-        let (liberados, foto) = s.retorno(agora, P);
+        let (liberados, foto) = s.retorno(agora, P, Contexto::Normal);
         assert!(liberados.is_empty() && foto.is_none());
         s.definir_privado(false);
         assert!(s.retidos().is_empty());
@@ -3747,7 +3848,8 @@ mod tests {
             },
         );
         assert_eq!(tri_reuniao.entregar.len(), 1);
-        assert_eq!(tri_reuniao.entregar[0].id, "a-util");
+        assert_eq!(tri_reuniao.entregar[0].item.id, "a-util");
+        assert_eq!(tri_reuniao.entregar[0].canais, vec![Canal::Ilha]);
         assert_eq!(tri_reuniao.retidos.len(), 2);
 
         // Em foco sem preferência positiva: tudo de alta/média fica retido.
@@ -3762,6 +3864,134 @@ mod tests {
         );
         assert!(tri_foco.entregar.is_empty());
         assert_eq!(tri_foco.retidos.len(), 2);
+    }
+
+    #[test]
+    fn liberacao_e_retorno_mantem_retidos_durante_contextos_de_interrupcao() {
+        let dir = pasta_de_teste("retidos-interrupcao");
+        let relogio = FakeClock::at(2026, 12, 15, 14, 0);
+        let t = relogio.now_ms();
+        let mut s = Silencio::carregar(dir.clone(), &relogio);
+        let retido = aviso("pro:ctx1", "conversa", Prioridade::Alta);
+        s.reter(vec![retido.clone()]);
+
+        for contexto in [
+            Contexto::Reuniao,
+            Contexto::Foco,
+            Contexto::Jogo,
+            Contexto::Apresentacao,
+            Contexto::CompartilhandoTela,
+        ] {
+            assert!(
+                !s.liberacao_devida(P, t, contexto),
+                "liberacao_devida deve segurar em {contexto:?}"
+            );
+            let (liberados, foto) = s.retorno(t, P, contexto);
+            assert!(
+                liberados.is_empty() && foto.is_none(),
+                "retorno não deve drenar em {contexto:?}"
+            );
+            assert_eq!(s.retidos().len(), 1);
+            assert!(
+                retorno_do_windows(
+                    std::slice::from_ref(&retido),
+                    &Modos::default(),
+                    contexto,
+                    t
+                )
+                .is_empty(),
+                "retorno_do_windows deve segurar em {contexto:?}"
+            );
+        }
+
+        // Em Programação, o contexto não é de interrupção: libera normalmente.
+        assert!(s.liberacao_devida(P, t, Contexto::Programacao));
+        assert_eq!(
+            retorno_do_windows(
+                std::slice::from_ref(&retido),
+                &Modos::default(),
+                Contexto::Programacao,
+                t
+            )
+            .len(),
+            1
+        );
+        let (liberados_prog, foto_prog) = s.retorno(t, P, Contexto::Programacao);
+        assert!(foto_prog.is_some());
+        assert_eq!(liberados_prog.len(), 1);
+        assert_eq!(liberados_prog[0].id, "pro:ctx1");
+        assert!(s.retidos().is_empty());
+
+        // Em Normal também libera.
+        s.reter(vec![retido.clone()]);
+        assert!(s.liberacao_devida(P, t, Contexto::Normal));
+        let (liberados_norm, foto_norm) = s.retorno(t, P, Contexto::Normal);
+        assert!(foto_norm.is_some());
+        assert_eq!(liberados_norm.len(), 1);
+        assert!(s.retidos().is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn triar_preserva_canais_retornados_por_decidir() {
+        let informativa = aviso("info-1", "resumo", Prioridade::Informativa);
+        let alta = aviso("alta-1", "conversa", Prioridade::Alta);
+        let modos = Modos::default();
+
+        // Em contexto de interrupção: alta com preferência positiva só ganha Canal::Ilha;
+        // informativa só ganha Canal::Resumo. Nenhum recebe Canal::Toast.
+        let tri_interrupcao = triar(
+            vec![alta.clone(), informativa.clone()],
+            Contexto::Foco,
+            &modos,
+            agora(),
+            MEIO_DIA,
+            |a| a.clone(),
+            |a| (a.id == "alta-1").then_some(true),
+        );
+        assert_eq!(tri_interrupcao.entregar.len(), 2);
+        assert_eq!(tri_interrupcao.entregar[0].item.id, "alta-1");
+        assert_eq!(tri_interrupcao.entregar[0].canais, vec![Canal::Ilha]);
+        assert_eq!(tri_interrupcao.entregar[1].item.id, "info-1");
+        assert_eq!(tri_interrupcao.entregar[1].canais, vec![Canal::Resumo]);
+
+        // Em contexto normal: alta recebe os canais padrão (inclui Toast); informativa só Resumo.
+        let tri_normal = triar(
+            vec![alta, informativa],
+            Contexto::Normal,
+            &modos,
+            agora(),
+            MEIO_DIA,
+            |a| a.clone(),
+            |_| None,
+        );
+        assert_eq!(tri_normal.entregar.len(), 2);
+        assert_eq!(
+            tri_normal.entregar[0].canais,
+            canais_padrao(Prioridade::Alta)
+        );
+        assert_eq!(tri_normal.entregar[1].canais, vec![Canal::Resumo]);
+    }
+
+    #[test]
+    fn persistencia_preserva_metadados_opacos_sem_gravar_texto_cru() {
+        let dir = pasta_de_teste("metadados-opacos");
+        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
+        let mut item = aviso("pro:m1", "conversa", Prioridade::Alta);
+        item.tipo_alerta = Some(AlertType::Waiting);
+        item.alvo_opaco = Some("contato-privado@c.us".into());
+        assert!(salvar_em(&dir, &Modos::default(), &[item]));
+
+        let raw = std::fs::read_to_string(dir.join(ARQUIVO_SILENCIO)).unwrap();
+        assert!(!raw.contains("contato-privado"));
+        let esperado = opaque_target(Some("contato-privado@c.us"));
+        assert!(raw.contains(esperado.as_deref().unwrap()));
+
+        let carregado = carregar_de(&dir, &relogio).retidos;
+        assert_eq!(carregado.len(), 1);
+        assert_eq!(carregado[0].tipo_alerta, Some(AlertType::Waiting));
+        assert_eq!(carregado[0].alvo_opaco, esperado);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

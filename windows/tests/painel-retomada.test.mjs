@@ -456,11 +456,11 @@ test("botão fixo Hoje nos agentes alterna para o resumo com agentes ativos e so
   );
 });
 
-test("aba Quadro: tarefa abre editor inline em Meu dia, promessa não redireciona, botão Concluir move para feito, e cartão sessao seleciona sessão alvo ou Hoje nos agentes", async (t) => {
+test("aba Quadro: tarefa fica em Quadro, promessa não redireciona, botão Concluir move para feito, e cartão sessao seleciona sessão alvo ou Hoje nos agentes", async (t) => {
   cleanup(t);
   setLanguage("pt-BR");
 
-  assert.equal(areaDoCartao(card({ kind: "tarefa" })), "dia");
+  assert.equal(areaDoCartao(card({ kind: "tarefa" })), "quadro");
   assert.equal(areaDoCartao(card({ kind: "promessa" })), null);
   assert.equal(areaDoCartao(card({ kind: "sessao" })), "agentes");
 
@@ -566,7 +566,7 @@ test("aba Quadro: tarefa abre editor inline em Meu dia, promessa não redirecion
     "promessa não redireciona de volta ao Meu dia",
   );
 
-  // Cartão de tarefa clicável abre a aba Meu dia.
+  // Cartão de tarefa clicável permanece na aba Quadro.
   const tarefaBtn = page
     .find(".pn-q-open")
     .find(
@@ -575,7 +575,7 @@ test("aba Quadro: tarefa abre editor inline em Meu dia, promessa não redirecion
   assert.ok(tarefaBtn);
   tarefaBtn.fire("click");
   await flush();
-  assert.equal(painel.area(), "dia");
+  assert.equal(painel.area(), "quadro");
 
   // Cartão de sessão ativa abre a aba Agentes selecionando a sessão alvo (Codex).
   painel.select("quadro");
@@ -914,9 +914,12 @@ test("Meu dia: retomada em 1 clique em Em andamento, botão Hoje nos agentes, Co
     "Desfazer devolve o cartão para a coluna original",
   );
 
-  // 3. Clique no título da tarefa abre editor inline, salva via tasks_update sem tasks_open_page
+  // 3. Na aba Quadro, clique no título da tarefa abre editor inline, salva via tasks_update sem tasks_open_page
+  painel.select("quadro");
+  await flush();
+  await flush();
   const taskLink = page
-    .find(".pn-dia-task-link")
+    .find(".pn-q-task-title")
     .find((b) => b.textContent === "Revisar proposta");
   assert.ok(taskLink);
   taskLink.fire("click");
@@ -956,7 +959,7 @@ test("Meu dia: retomada em 1 clique em Em andamento, botão Hoje nos agentes, Co
 
   // 4. Botão explícito Abrir no Hub continua acessível no editor inline
   page
-    .find(".pn-dia-task-link")
+    .find(".pn-q-task-title")
     .find((b) => b.textContent === "Revisar proposta final")
     .fire("click");
   await flush();
@@ -974,7 +977,7 @@ test("Meu dia: retomada em 1 clique em Em andamento, botão Hoje nos agentes, Co
     "Abrir no Hub chama tasks_open_page",
   );
 
-  // 5. Clicar em cartão tarefa no Quadro volta ao Meu dia abrindo editor inline
+  // 5. Clicar em cartão tarefa no Quadro permanece no Quadro abrindo editor inline
   painel.select("quadro");
   await flush();
   const tarefaCardBtn = page
@@ -986,12 +989,14 @@ test("Meu dia: retomada em 1 clique em Em andamento, botão Hoje nos agentes, Co
   assert.ok(tarefaCardBtn);
   tarefaCardBtn.fire("click");
   await flush();
-  assert.equal(painel.area(), "dia");
+  assert.equal(painel.area(), "quadro");
   assert.equal(
     page.find(".pn-dia-task-editor").length,
     1,
-    "clicar em tarefa no Quadro abre o editor inline no Meu dia",
+    "clicar em tarefa no Quadro abre o editor inline no próprio Quadro",
   );
+  painel.select("dia");
+  await flush();
 
   // 6. Botão Hoje nos agentes no cabeçalho de Em andamento abre Agentes no resumo sem keepSelection sobrescrever
   const hojeAgentesBtn = page
@@ -1096,14 +1101,15 @@ test("atalhos escopados do painel: Ctrl+1..6 alternam abas, Ctrl+N foca Nova tar
   fireKey({ ctrlKey: true, key: "5", code: "Digit5" });
   assert.equal(painel.area(), "agentes");
 
-  // Ctrl+N volta para Meu dia e foca .pn-dia-input
+  // Ctrl+N abre Quadro e foca .pn-q-task-input (.pn-dia-input)
   fireKey({ ctrlKey: true, key: "n", code: "KeyN" });
-  assert.equal(painel.area(), "dia");
-  const novaInput = painel.el.find(".pn-dia-input")[0];
+  await flush();
+  assert.equal(painel.area(), "quadro");
+  const novaInput = painel.el.find(".pn-q-task-input")[0];
   assert.equal(document.activeElement, novaInput);
 
   // Abrir editor inline e pressionar Escape fecha só o editor, mantendo o painel aberto
-  painel.el.find(".pn-dia-task-link")[0].fire("click");
+  painel.el.find(".pn-q-task-title")[0].fire("click");
   await flush();
   assert.equal(painel.el.find(".pn-dia-task-editor").length, 1);
 

@@ -691,13 +691,12 @@ test("handleProativoAviso preserves routine name/preview and routes to Hub rotin
       others: 1,
       source: "routine",
       routineName: "Manhã",
-      routinePreview: "tarefas_buscar: 2 tarefa(s).",
       routineFailure: false,
     },
     NOW,
   );
   assert.equal(notices.length, 1);
-  assert.equal(notices[0][0], 'Rotina "Manhã": tarefas_buscar: 2 tarefa(s).');
+  assert.equal(notices[0][0], 'Rotina "Manhã" concluída.');
   assert.deepEqual(notices[0][2], { kind: "hubPage", page: "rotinas" });
   assert.equal(notices[0][4], false);
 
@@ -708,13 +707,12 @@ test("handleProativoAviso preserves routine name/preview and routes to Hub rotin
       others: 1,
       source: "routine",
       routineName: "Backup",
-      routinePreview: "Tempo limite esgotado",
       routineFailure: true,
     },
     NOW,
   );
   assert.equal(notices.length, 2);
-  assert.equal(notices[1][0], 'Rotina "Backup" falhou: Tempo limite esgotado');
+  assert.equal(notices[1][0], 'Rotina "Backup" falhou.');
   assert.deepEqual(notices[1][2], { kind: "hubPage", page: "rotinas" });
   assert.equal(notices[1][4], false);
 });

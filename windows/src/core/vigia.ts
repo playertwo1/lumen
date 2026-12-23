@@ -94,6 +94,8 @@ export interface AlertBrief {
   sha: string;
   workflow: string;
   tema?: string;
+  sourceUrl?: string;
+  excerpt?: string;
 }
 
 export interface ChatMessageBrief {
@@ -123,12 +125,23 @@ export interface BeforeBrief {
   memoriaNotas?: string[];
 }
 
+export interface AfterBrief {
+  atMs: number;
+  title: string;
+  todosCount: number;
+  chats: string[];
+  mailsCount: number;
+  preparedCount: number;
+  summary: string;
+}
+
 export interface VigiaView {
   summaryOn: boolean;
   summaryHour: number;
   summaryMin: number;
   summaryDay: string;
   beforeOn: boolean;
+  afterOn?: boolean;
   ownChat: boolean;
   vigias: Watcher[];
   chats: ChatOption[];
@@ -136,6 +149,7 @@ export interface VigiaView {
   latestSummary: SummaryBrief | null;
   recentAlerts: AlertBrief[];
   recentBefores: BeforeBrief[];
+  recentAfters?: AfterBrief[];
   snoozedBriefs?: Partial<Record<"antes" | "resumo" | "vigia", number>>;
   maxVigias: number;
   minInterval: number;
@@ -183,6 +197,8 @@ export const VigiaBridge = {
     ask<VigiaView>("vigia_set_summary", { enabled, hour, minute }),
   setBefore: (enabled: boolean) =>
     ask<VigiaView>("vigia_set_before", { enabled }),
+  setAfter: (enabled: boolean) =>
+    ask<VigiaView>("vigia_set_after", { enabled }),
   add: (kind: VigiaKind, target: string, intervalMin: number) =>
     ask<VigiaView>("vigia_add", { kind, target, intervalMin }),
   update: (id: string, target: string) =>
@@ -420,10 +436,22 @@ export function alertBriefText(a: AlertBrief): string {
       return t("A task is due today");
     case "quota":
       return t("Quota under 20%");
-    case "radar":
-      return a.tema
+    case "radar": {
+      const base = a.tema
         ? t("Radar noticed a change in {topic}", { topic: a.tema })
         : t("Radar noticed a change");
+      let sourceLabel = "";
+      if (a.sourceUrl) {
+        try {
+          sourceLabel = new URL(a.sourceUrl).hostname || a.sourceUrl;
+        } catch {
+          sourceLabel = a.sourceUrl;
+        }
+      }
+      const withSource = sourceLabel ? `${base} (${sourceLabel})` : base;
+      const excerpt = a.excerpt?.trim();
+      return excerpt ? `${withSource}: ${excerpt}` : withSource;
+    }
     case "disabled":
       return t("A watcher was turned off after 10 failures in a row");
     case "ci": {

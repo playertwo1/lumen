@@ -401,6 +401,8 @@ pub async fn executar(
         registro,
         prazo_total,
         ModoExecucao::Interativa,
+        0,
+        Vec::new(),
     )
     .await
 }
@@ -425,6 +427,37 @@ pub async fn executar_desacompanhada(
         registro,
         prazo_total,
         ModoExecucao::Desacompanhada,
+        0,
+        Vec::new(),
+    )
+    .await
+}
+
+/// Retoma a execução de uma rotina em modo desacompanhado a partir de `proximo_indice`
+/// (`step_index + 1..N`), preservando resumos anteriores, guarda de passos já executados,
+/// pausa, cancelamento e prazo.
+#[allow(clippy::too_many_arguments)]
+pub async fn retomar_desacompanhada(
+    runtime: &MochiRuntime,
+    tool_ctx: &ToolContext,
+    sink: &dyn RunStateSink,
+    rotina: &Rotina,
+    registro: &ToolRegistry,
+    prazo_total: Duration,
+    proximo_indice: usize,
+    resumos_anteriores: Vec<String>,
+) -> Relato {
+    executar_com_modo(
+        runtime,
+        tool_ctx,
+        Option::<fn(u64) -> Box<dyn ApprovalRequester>>::None,
+        sink,
+        rotina,
+        registro,
+        prazo_total,
+        ModoExecucao::Desacompanhada,
+        proximo_indice,
+        resumos_anteriores,
     )
     .await
 }
@@ -439,6 +472,8 @@ async fn executar_com_modo(
     registro: &ToolRegistry,
     prazo_total: Duration,
     modo: ModoExecucao,
+    inicio: usize,
+    resumos_iniciais: Vec<String>,
 ) -> Relato {
     // Confere de novo, na hora de rodar: aprovada, com o conteúdo aprovado e ainda válida.
     let mut loja = Loja::default();
@@ -458,12 +493,29 @@ async fn executar_com_modo(
     };
     let mut guardas = Guardas::novo();
 
+    let inicio = inicio.min(rotina.passos.len());
     let mut passos: Vec<(String, Estado)> = rotina
         .passos
         .iter()
-        .map(|p| (p.ferramenta.clone(), Estado::NaoRodou))
+        .enumerate()
+        .map(|(idx, p)| {
+            let estado = if idx < inicio {
+                Estado::Feito
+            } else {
+                Estado::NaoRodou
+            };
+            (p.ferramenta.clone(), estado)
+        })
         .collect();
-    let mut resumos: Vec<String> = Vec::new();
+    for passo in rotina.passos.iter().take(inicio) {
+        let argumentos = match registro.definition(&passo.ferramenta) {
+            Some(d) => reparar_argumentos(&d.input_schema, &passo.argumentos),
+            None => passo.argumentos.clone(),
+        };
+        let chave = chave_chamada(&passo.ferramenta, &argumentos);
+        guardas.lembrar(chave, String::new());
+    }
+    let mut resumos: Vec<String> = resumos_iniciais;
     let mut pendente: Option<PassoPendente> = None;
     sink.emit(MochiRunStatePayload {
         state: MochiRunState::Thinking,
@@ -472,7 +524,7 @@ async fn executar_com_modo(
     });
 
     let mut fim = Fim::Concluida;
-    for (i, passo) in rotina.passos.iter().enumerate() {
+    for (i, passo) in rotina.passos.iter().enumerate().skip(inicio) {
         if *cancel_rx.borrow() {
             fim = Fim::Cancelada;
             break;
@@ -1322,5 +1374,76 @@ mod tests {
             };
             assert_eq!(relato.erro_categoria(), None);
         }
+    }
+
+    #[test]
+    fn resume_unattended_executes_remaining_steps_and_handles_second_gate() {
+        let (dir, rt) = runtime("retomar");
+        let r = aprovada(
+            "retomar",
+            vec![
+                passo("t_baixo", "ret-1"),
+                passo("t_medio", "ret-2"),
+                passo("t_baixo", "ret-3"),
+                passo("t_medio", "ret-4"),
+            ],
+        );
+        let sink = MemoryRunStateSink::default();
+        let tokio_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        // Retoma a partir do índice 2 (passo 3): roda passo 3 (`t_baixo`) e para no passo 4 (`t_medio`).
+        let relato = tokio_rt.block_on(retomar_desacompanhada(
+            &rt,
+            &ToolContext::new(),
+            &sink,
+            &r,
+            &registro(),
+            PRAZO_TURNO,
+            2,
+            vec!["resumo passo 1".into()],
+        ));
+        assert_eq!(relato.fim, Fim::AguardandoAprovacao(4));
+        assert_eq!(relato.passos[0].1, Estado::Feito);
+        assert_eq!(relato.passos[1].1, Estado::Feito);
+        assert_eq!(relato.passos[2].1, Estado::Feito);
+        assert_eq!(relato.passos[3].1, Estado::AguardandoAprovacao);
+        assert_eq!(relato.resumos, vec!["resumo passo 1".to_string()]);
+        assert_eq!(rodou("ret-"), vec!["t_baixo:ret-3"]);
+        let pend = relato.pendente.expect("segundo passo pendente");
+        assert_eq!(pend.indice, 3);
+        assert_eq!(pend.ferramenta, "t_medio");
+        assert!(pend.passos_restantes.is_empty());
+
+        // Retomar após o último passo (índice 4) conclui imediatamente preservando resumos.
+        let fim = tokio_rt.block_on(retomar_desacompanhada(
+            &rt,
+            &ToolContext::new(),
+            &sink,
+            &r,
+            &registro(),
+            PRAZO_TURNO,
+            4,
+            vec!["resumo passo 1".into()],
+        ));
+        assert_eq!(fim.fim, Fim::Concluida);
+        assert_eq!(fim.resumos, vec!["resumo passo 1".to_string()]);
+
+        // Pausa continua bloqueando retomada.
+        let pausada = tokio_rt.block_on(retomar_desacompanhada(
+            &rt,
+            &ToolContext::new().with_paused(true),
+            &sink,
+            &r,
+            &registro(),
+            PRAZO_TURNO,
+            2,
+            Vec::new(),
+        ));
+        assert_eq!(pausada.fim, Fim::Pausada);
+
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

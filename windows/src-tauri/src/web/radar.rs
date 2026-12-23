@@ -336,6 +336,71 @@ pub fn comparar(
     }
 }
 
+/// Tamanho máximo do trecho higienizado de mudança mantido apenas em memória para avisos do radar.
+pub const MAX_TRECHO_MUDANCA: usize = 220;
+
+/// Extrai um trecho curto e higienizado do que mudou em uma leitura do radar.
+/// Devolve `Some` apenas para `Resultado::Mudanca` com `Leitura::Ok`; nunca persiste texto em disco
+/// e devolve `None` para `ReferenciaInicial`, `SemMudanca` ou `Preservada`.
+pub fn extrair_trecho_mudanca(
+    anterior_texto: Option<&str>,
+    leitura: &Leitura,
+    resultado: &Resultado,
+    ignorar: &[String],
+    max_chars: usize,
+) -> Option<String> {
+    if max_chars == 0 || !matches!(resultado, Resultado::Mudanca { .. }) {
+        return None;
+    }
+    let Leitura::Ok(texto) = leitura else {
+        return None;
+    };
+    let anteriores: std::collections::HashSet<String> = anterior_texto
+        .into_iter()
+        .flat_map(|t| t.lines())
+        .map(|l| normalizar(l, ignorar))
+        .filter(|n| !n.is_empty())
+        .collect();
+
+    let mut linhas_significativas: Vec<&str> = Vec::new();
+    let mut linhas_novas: Vec<&str> = Vec::new();
+    for linha in texto.lines() {
+        let limpa = linha.trim();
+        if limpa.is_empty() {
+            continue;
+        }
+        let norm = normalizar(limpa, ignorar);
+        if norm.is_empty() {
+            continue;
+        }
+        linhas_significativas.push(limpa);
+        if !anteriores.is_empty() && !anteriores.contains(&norm) {
+            linhas_novas.push(limpa);
+        }
+    }
+
+    let selecionadas = if !linhas_novas.is_empty() {
+        linhas_novas
+    } else {
+        linhas_significativas
+    };
+    if selecionadas.is_empty() {
+        return None;
+    }
+
+    let bruto = selecionadas
+        .into_iter()
+        .take(3)
+        .collect::<Vec<_>>()
+        .join(" · ");
+    let saneado = crate::mochi::sanitize::sanitize_external_text(&bruto, max_chars);
+    if saneado.is_empty() {
+        None
+    } else {
+        Some(saneado)
+    }
+}
+
 /// O modelo só é chamado quando há mudança e a cota permite. Consulta sem mudança nunca consome modelo.
 #[allow(dead_code)] // AP02.6/AP02.7: pesquisa proativa
 pub fn precisa_modelo(r: &Resultado, cota_permite: bool) -> bool {
@@ -914,5 +979,68 @@ mod tests {
         assert!(reserva_permite(10, 5, 5));
         // Custo maior que o orçamento: adia, mesmo sem reserva.
         assert!(!reserva_permite(3, 0, 5));
+    }
+
+    #[test]
+    fn extrair_trecho_mudanca_produz_trecho_higienizado_so_em_mudanca() {
+        let ignorar = s(&["Banner rotativo"]);
+        let antes = "Banner rotativo\nVersão 1.0 publicada\nNotas antigas";
+        let inicial_leitura = Leitura::Ok(antes.into());
+        let r_inicial = comparar(None, &inicial_leitura, &ignorar, 1);
+        assert!(
+            extrair_trecho_mudanca(
+                None,
+                &inicial_leitura,
+                &r_inicial,
+                &ignorar,
+                MAX_TRECHO_MUDANCA
+            )
+            .is_none(),
+            "referência inicial não emite trecho"
+        );
+        let Resultado::ReferenciaInicial(ref_inicial) = r_inicial else {
+            panic!("esperava referência inicial");
+        };
+
+        let r_sem = comparar(Some(&ref_inicial), &inicial_leitura, &ignorar, 2);
+        assert_eq!(r_sem, Resultado::SemMudanca);
+        assert!(
+            extrair_trecho_mudanca(
+                Some(antes),
+                &inicial_leitura,
+                &r_sem,
+                &ignorar,
+                MAX_TRECHO_MUDANCA
+            )
+            .is_none(),
+            "sem mudança não emite trecho"
+        );
+
+        let r_preservada = comparar(Some(&ref_inicial), &Leitura::Parcial, &ignorar, 3);
+        assert!(matches!(r_preservada, Resultado::Preservada { .. }));
+        assert!(
+            extrair_trecho_mudanca(
+                Some(antes),
+                &Leitura::Parcial,
+                &r_preservada,
+                &ignorar,
+                MAX_TRECHO_MUDANCA
+            )
+            .is_none(),
+            "leitura preservada não emite trecho"
+        );
+
+        let depois = "Banner rotativo\nVersão 1.0 publicada\n<script>Versão 2.0\x00 lançada com correção crítica</script>";
+        let leitura_nova = Leitura::Ok(depois.into());
+        let r_mudanca = comparar(Some(&ref_inicial), &leitura_nova, &ignorar, 4);
+        assert!(matches!(r_mudanca, Resultado::Mudanca { .. }));
+
+        let trecho = extrair_trecho_mudanca(Some(antes), &leitura_nova, &r_mudanca, &ignorar, 60)
+            .expect("mudança deve produzir trecho");
+        assert!(trecho.chars().count() <= 60);
+        assert!(!trecho.contains('<') && !trecho.contains('>'));
+        assert!(!trecho.contains('\0'));
+        assert!(trecho.contains("Versão 2.0"));
+        assert!(!trecho.contains("Banner rotativo"));
     }
 }
