@@ -77,4 +77,11 @@ Estes arquivos só tomam a ideia de outro programa. O cabeçalho de cada um cred
 
 ## Pendência
 
-Nenhuma pendência nas licenças de dependências. As dependências Rust e npm que vão no instalador estão em `licenses/THIRD-PARTY-LICENSES.txt`, gerado por `windows/scripts/licencas.mjs` (`npm run licencas`) e conferido por `windows/tests/licencas.test.mjs` ([R09](docs/roadmap/R09-instalacao-desempenho.md)). Pacote sem arquivo de licença na própria pasta entra com a licença declarada e a frase "texto não incluído pelo pacote".
+As dependências Rust e npm que vão no instalador estão em `licenses/THIRD-PARTY-LICENSES.txt`, gerado por `windows/scripts/licencas.mjs` (`npm run licencas`) e conferido por `windows/tests/licencas.test.mjs` ([R09](docs/roadmap/R09-instalacao-desempenho.md)). Pacote sem arquivo de licença na própria pasta entra com a licença declarada e a frase "texto não incluído pelo pacote".
+
+Falta:
+
+- **Bibliotecas nativas dentro do `sherpa-onnx`:** ele é ligado de forma estática e traz o onnxruntime e outras bibliotecas em C++, que o `cargo metadata` não lista. As licenças delas ainda não estão aqui.
+- **Pacotes sem texto:** dez pacotes Rust não trazem o arquivo de licença. Eles aparecem no fim da lista só com a licença declarada.
+
+Cinco pacotes usam a MPL-2.0 (`cssparser`, `cssparser-macros`, `dtoa-short`, `option-ext` e `selectors`), sem alterações. O código-fonte de cada um está em crates.io, na versão listada.
