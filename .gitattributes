@@ -18,3 +18,6 @@ relay/**/*.ts text eol=lf
 relay/**/*.mjs text eol=lf
 relay/**/*.js text eol=lf
 .githooks/* text eol=lf
+
+# Lista gerada de licenças: o teste compara o texto byte a byte, então fica em LF no Windows também.
+THIRD-PARTY-LICENSES.txt text eol=lf
