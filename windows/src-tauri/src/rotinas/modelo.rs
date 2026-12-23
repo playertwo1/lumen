@@ -109,6 +109,9 @@ pub struct Rotina {
     /// A impressão que o dono aprovou.
     #[serde(default)]
     pub aprovacao: Option<String>,
+    /// Quando o dono aprovou (ms). Sem ele, a rotina conta como aprovada antes de qualquer horário de hoje.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub aprovada_em_ms: Option<i64>,
     /// `aaaa-mm-dd` do último dia em que o horário disparou (no máximo uma vez por dia).
     #[serde(default)]
     pub ultimo_dia: Option<String>,
@@ -491,6 +494,7 @@ impl Loja {
                     horario: entrada.horario,
                     vigia: entrada.vigia,
                     aprovacao: None,
+                    aprovada_em_ms: None,
                     ultimo_dia: None,
                     ultima: None,
                     pendente: None,
@@ -526,6 +530,7 @@ impl Loja {
             Some(&hoje),
         )?;
         rotina.aprovacao = Some(impressao.to_string());
+        rotina.aprovada_em_ms = Some(agora_ms);
         Ok(())
     }
 
@@ -1473,5 +1478,21 @@ mod tests {
         )
         .expect("email_preparar_rascunho deve passar na validação com horário semanal");
         assert_eq!(reparados.len(), 1);
+    }
+
+    #[test]
+    fn rotinas_json_com_perdida_abre_sem_erro_e_sem_aprovada_em_antiga() {
+        // Arquivo gravado pela versão nova (com "perdida" e a hora da aprovação) e lido pela anterior
+        // (sem `aprovadaEmMs`): nenhum dos dois pode quebrar a leitura.
+        let nova = r#"{"rotinas":[{"id":"rt-1","nome":"Manhã","passos":[{"ferramenta":"t_baixo","argumentos":{}}],"horario":{"hora":8,"minuto":0,"dias":[],"ate":null,"em":null},"vigia":null,"aprovacao":null,"aprovadaEmMs":1796000000000,"ultimoDia":null,"ultima":{"emMs":1796000000000,"fim":"perdida","passo":null,"erroCategoria":null}}]}"#;
+        let l: Loja = serde_json::from_str(nova).expect("perdida lê sem erro");
+        assert_eq!(l.rotinas[0].ultima.as_ref().unwrap().fim, "perdida");
+        assert_eq!(l.rotinas[0].aprovada_em_ms, Some(1_796_000_000_000));
+
+        let antiga = r#"{"rotinas":[{"id":"rt-2","nome":"Tarde","passos":[{"ferramenta":"t_baixo","argumentos":{}}],"horario":null,"vigia":null,"aprovacao":null,"ultimoDia":null,"ultima":null}]}"#;
+        let a: Loja = serde_json::from_str(antiga).expect("sem aprovadaEmMs lê sem erro");
+        assert_eq!(a.rotinas[0].aprovada_em_ms, None);
+        // Não grava o campo vazio: o arquivo continua como antes.
+        assert!(!serde_json::to_string(&a).unwrap().contains("aprovadaEmMs"));
     }
 }

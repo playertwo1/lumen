@@ -209,6 +209,9 @@ export function ultimaLabel(u: UltimaExecucao): string {
       status = categoria ? `${base} (${categoria})` : base;
       break;
     }
+    case "perdida":
+      status = "Última execução: horário perdido hoje";
+      break;
     case "pausada":
       status = "Última execução: pausada";
       break;

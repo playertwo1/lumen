@@ -464,9 +464,13 @@ async fn montar_view(runtime: &MochiRuntime, settings: Option<&crate::settings::
 #[tauri::command]
 pub async fn rotinas_view(
     window: WebviewWindow,
+    app: AppHandle,
     runtime: tauri::State<'_, MochiRuntime>,
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
+    registrar_rotinas_perdidas(&app, now_ms());
+    // Os avisos retidos só saem se o silêncio já terminou: abrir a página não fura o silêncio.
+    let _ = crate::proativo::broker::flush_held_routine_notices(&app).await;
     let settings = settings_de(&window);
     Ok(montar_view(&runtime, settings.as_ref()).await)
 }
@@ -512,10 +516,23 @@ pub async fn rotinas_salvar(
     entrada: Entrada,
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
-    {
+    // Só invalida os cartões quando a impressão mudou: salvar sem mudar nada mantém o ponto de retomada.
+    let impressao_mudou = {
         let mut l = loja();
-        l.salvar(entrada, &runtime.registry, now_ms())?;
+        let antes = entrada
+            .id
+            .as_deref()
+            .and_then(|id| l.achar(id))
+            .map(|r| r.impressao());
+        let id = l.salvar(entrada, &runtime.registry, now_ms())?;
         persistir(&l);
+        let depois = l.achar(&id).map(|r| r.impressao());
+        impressao_mudou(antes.as_deref(), depois.as_deref()).then_some(id)
+    };
+    if let Some(id) = impressao_mudou {
+        if crate::prepared_actions::invalidate_routine_cards(&id) > 0 {
+            crate::prepared_actions::emit_changed(&app);
+        }
     }
     rearmar(&app);
     let settings = settings_de(&window);
@@ -554,6 +571,9 @@ pub async fn rotinas_apagar(
         let mut l = loja();
         l.apagar(&id);
         persistir(&l);
+    }
+    if crate::prepared_actions::invalidate_routine_cards(&id) > 0 {
+        crate::prepared_actions::emit_changed(&app);
     }
     rearmar(&app);
     let settings = settings_de(&window);
@@ -612,7 +632,8 @@ pub async fn rotinas_rodar(
     id: String,
 ) -> Result<String, String> {
     crate::window_guard::only_hub(&window)?;
-    if let Some(rotina) = loja().achar(&id).cloned() {
+    let rotina = loja().achar(&id).cloned();
+    if let Some(rotina) = rotina {
         let mut hist = execucoes_manuais();
         registrar_execucao_manual_em(&mut hist, &rotina, &runtime.registry, now_ms());
     }
@@ -627,6 +648,7 @@ fn frase_de_log(codigo: &str) -> &'static str {
         "concluida" => "rotinas: rotina concluída",
         "aguardando_aprovacao" => "rotinas: passo aguardando confirmação",
         "falhou" => "rotinas: passo falhou",
+        "perdida" => "rotinas: horário perdido",
         "pausada" => "rotinas: parou na pausa",
         "cancelada" => "rotinas: cancelada",
         "prazo" => "rotinas: prazo do turno acabou",
@@ -634,6 +656,282 @@ fn frase_de_log(codigo: &str) -> &'static str {
         "teto" => "rotinas: teto de rodadas",
         _ => "rotinas: não rodou",
     }
+}
+
+/// Classifica falhas transitórias de disponibilidade ou execução (que merecem um cartão opcional
+/// de nova tentativa no dia) separando-as de bloqueios permanentes (permissão negada, argumentos
+/// inválidos, verificação falhou, rotina não aprovada/inválida ou teto/loop).
+pub(crate) fn e_falha_transitoria(relato: &Relato) -> bool {
+    match relato.fim {
+        executor::Fim::Prazo => true,
+        executor::Fim::Falhou(_) => matches!(
+            relato.erro_categoria(),
+            Some(
+                "tempo_esgotado"
+                    | "pre_requisito_ausente"
+                    | "ferramenta_indisponivel"
+                    | "erro_execucao"
+            )
+        ),
+        executor::Fim::Concluida
+        | executor::Fim::AguardandoAprovacao(_)
+        | executor::Fim::Pausada
+        | executor::Fim::Cancelada
+        | executor::Fim::Iguais
+        | executor::Fim::Teto
+        | executor::Fim::NaoRodou => false,
+    }
+}
+
+/// Salvar só invalida os cartões de rotina quando a impressão mudou: salvar sem mudar nada mantém
+/// o ponto de retomada que ainda vale.
+fn impressao_mudou(antes: Option<&str>, depois: Option<&str>) -> bool {
+    antes.is_some() && antes != depois
+}
+
+/// Monta a especificação de cartão em "Esperando você" para recuperar uma rotina perdida ou tentar
+/// novamente após falha transitória. Requer clique explícito e revalidação da impressão aprovada.
+/// `ja_rodados` são os passos que já rodaram: "Tentar novamente" começa do primeiro passo, então
+/// eles rodam de novo; o texto avisa isso antes do clique.
+fn construir_acao_recuperacao_rotina(
+    rotina: &modelo::Rotina,
+    motivo: crate::prepared_actions::RoutineRecoveryReason,
+    dia: &str,
+    erro_categoria: Option<&str>,
+    ja_rodados: usize,
+) -> crate::prepared_actions::PreparedActionSpec {
+    use crate::mochi::sanitize::sanitize_external_text;
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        RoutineRecoveryReason, DRAFT_TTL_MS,
+    };
+
+    let nome_limpo = sanitize_external_text(&rotina.nome, 80);
+    let (chave_motivo, titulo, contexto, rotulo_acao, label) = match motivo {
+        RoutineRecoveryReason::Missed => (
+            "missed",
+            format!("Rotina \"{nome_limpo}\" perdeu o horário"),
+            "O horário agendado passou antes de o Lumen conseguir executar. Nada rodou sozinho."
+                .to_string(),
+            "Executar agora".to_string(),
+            "Horário perdido hoje — executar sob demanda".to_string(),
+        ),
+        RoutineRecoveryReason::TransientFailure => {
+            let detalhe = match erro_categoria {
+                Some("tempo_esgotado") => "tempo limite esgotado",
+                Some("pre_requisito_ausente") => "pré-requisito temporariamente indisponível",
+                Some("ferramenta_indisponivel") => "ferramenta temporariamente indisponível",
+                _ => "falha temporária na execução",
+            };
+            let repeticao = match ja_rodados {
+                0 => "Nenhum passo tinha rodado.".to_string(),
+                1 => "1 passo já rodou e roda de novo, podendo criar tarefa ou rascunho outra vez."
+                    .to_string(),
+                n => format!(
+                    "{n} passos já rodaram e rodam de novo, podendo criar tarefa ou rascunho outra vez."
+                ),
+            };
+            (
+                "transient_failure",
+                format!("Tentar rotina \"{nome_limpo}\" novamente"),
+                format!(
+                    "A execução agendada falhou ({detalhe}). Retentativa automática pausada hoje. \
+                     Tentar novamente recomeça do primeiro passo. {repeticao}"
+                ),
+                "Tentar novamente".to_string(),
+                format!("Falha temporária ({detalhe})"),
+            )
+        }
+    };
+
+    PreparedActionSpec {
+        idempotency_key: format!("routine_recovery:{}:{dia}:{chave_motivo}", rotina.id),
+        source: ActionSource::ScheduledCheck,
+        kind: PreparedActionKind::RoutineRecovery,
+        title: titulo,
+        context: contexto,
+        action_label: rotulo_acao,
+        quota_state: DraftQuotaState::Deterministic,
+        ttl_ms: Some(DRAFT_TTL_MS),
+        payload: PreparedPayload::RoutineRecovery {
+            routine_id: rotina.id.clone(),
+            routine_name: nome_limpo,
+            approved_fingerprint: rotina.impressao(),
+            reason: motivo,
+            label,
+            error_category: erro_categoria.map(String::from),
+        },
+    }
+}
+
+/// Valida pausa rápida, existência da rotina, aprovação vigente e impressão antes de executar
+/// uma recuperação/retentativa de rotina confirmada em "Esperando você".
+fn validar_recuperacao_rotina(
+    pausado: bool,
+    rotina: Option<&modelo::Rotina>,
+    approved_fingerprint: &str,
+    motivo: crate::prepared_actions::RoutineRecoveryReason,
+    hoje: &str,
+) -> Result<(), String> {
+    if pausado {
+        return Err("O Lumen está em pausa. Nada foi executado.".to_string());
+    }
+    let Some(rotina) = rotina else {
+        return Err("A rotina não existe mais. Nada foi executado.".to_string());
+    };
+    if !rotina.aprovada() || rotina.impressao() != approved_fingerprint {
+        return Err(
+            "A rotina foi alterada desde que este cartão foi preparado. Nada foi executado."
+                .to_string(),
+        );
+    }
+    // Horário perdido com a rotina já concluída hoje: rodar de novo duplicaria a execução.
+    if matches!(
+        motivo,
+        crate::prepared_actions::RoutineRecoveryReason::Missed
+    ) && rotina.ultimo_dia.as_deref() == Some(hoje)
+    {
+        return Err("A rotina já concluiu hoje. Nada foi executado.".to_string());
+    }
+    Ok(())
+}
+
+/// Detecta rotinas aprovadas cuja janela de 5 min passou hoje sem rodar, registra `fim = "perdida"`
+/// em `UltimaExecucao` e devolve os cartões de recuperação para "Esperando você".
+pub(crate) fn sync_missed_routines_for_queue(
+    agora_ms: i64,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    let hoje = modelo::dia_de(agora_ms);
+    let mut specs = Vec::new();
+    let mut mudou = false;
+    {
+        let mut l = loja();
+        let perdidas = agendador::perdidas_sem_em_execucao(&l, agora_ms);
+        for id in perdidas {
+            if let Some(r) = l.achar_mut(&id) {
+                r.ultima = Some(UltimaExecucao {
+                    em_ms: agora_ms,
+                    fim: "perdida".to_string(),
+                    passo: None,
+                    erro_categoria: None,
+                });
+                specs.push(construir_acao_recuperacao_rotina(
+                    r,
+                    crate::prepared_actions::RoutineRecoveryReason::Missed,
+                    &hoje,
+                    None,
+                    0,
+                ));
+                mudou = true;
+            }
+        }
+        if mudou {
+            persistir(&l);
+        }
+    }
+    if mudou {
+        crate::log::line(frase_de_log("perdida"));
+        avisar_hub();
+    }
+    specs
+}
+
+fn registrar_rotinas_perdidas(app: &AppHandle, agora_ms: i64) {
+    let specs = sync_missed_routines_for_queue(agora_ms);
+    let mut staged = false;
+    for spec in specs {
+        if crate::prepared_actions::register(spec).is_some() {
+            staged = true;
+        }
+    }
+    if staged {
+        crate::prepared_actions::emit_changed(app);
+    }
+}
+
+/// Executa uma rotina após confirmação explícita do cartão `RoutineRecovery` em "Esperando você".
+pub(crate) async fn executar_recuperacao_rotina(
+    app: &AppHandle,
+    routine_id: String,
+    routine_name: String,
+    approved_fingerprint: String,
+    reason: crate::prepared_actions::RoutineRecoveryReason,
+) -> (
+    crate::action_cards::CardState,
+    String,
+    Option<String>,
+    Option<String>,
+) {
+    use crate::action_cards::CardState;
+
+    let pausado = crate::proativo::pausa_global_ativa();
+    let hoje = modelo::dia_de(now_ms());
+    let validacao = {
+        let l = loja();
+        validar_recuperacao_rotina(
+            pausado,
+            l.achar(&routine_id),
+            &approved_fingerprint,
+            reason,
+            &hoje,
+        )
+    };
+    if let Err(msg) = validacao {
+        return (CardState::Failed, msg, Some(routine_id), None);
+    }
+    let Some(runtime) = app.try_state::<MochiRuntime>() else {
+        return (
+            CardState::Failed,
+            "O assistente não está pronto para executar esta rotina agora.".to_string(),
+            Some(routine_id),
+            None,
+        );
+    };
+    let escopo = match reason {
+        crate::prepared_actions::RoutineRecoveryReason::Missed => format!("recovery:{hoje}:missed"),
+        crate::prepared_actions::RoutineRecoveryReason::TransientFailure => {
+            format!("recovery:{hoje}:retry")
+        }
+    };
+    let (nome, relato) = rodar_rotina_desacompanhada(
+        app,
+        &runtime,
+        &routine_id,
+        crate::prepared_actions::ActionSource::ScheduledCheck,
+        &escopo,
+    )
+    .await;
+    let nome_final = if nome.is_empty() { routine_name } else { nome };
+    if deve_marcar_ultimo_dia(&relato.fim) {
+        {
+            let mut l = loja();
+            if let Some(r) = l.achar_mut(&routine_id) {
+                r.ultimo_dia = Some(hoje);
+            }
+            persistir(&l);
+        }
+        entregar_segundo_plano(app, entrega_segundo_plano(&nome_final, &relato)).await;
+        return (
+            CardState::Confirmed,
+            relato.texto(&nome_final),
+            Some(routine_id),
+            None,
+        );
+    }
+    if matches!(relato.fim, executor::Fim::AguardandoAprovacao(_)) {
+        return (
+            CardState::Confirmed,
+            relato.texto(&nome_final),
+            Some(routine_id),
+            None,
+        );
+    }
+    (
+        CardState::Failed,
+        relato.texto(&nome_final),
+        Some(routine_id),
+        None,
+    )
 }
 
 fn sanitizar_resumos(resumos: &[String]) -> Vec<String> {
@@ -1100,6 +1398,7 @@ pub(crate) async fn executar_passo_preparado(
 ) {
     use crate::action_cards::CardState;
 
+    let _em_execucao = agendador::marcar_em_execucao(&routine_id);
     let pausado = crate::proativo::pausa_global_ativa();
     let agora_inicio = now_ms();
     let validacao = {
@@ -1220,6 +1519,7 @@ pub async fn rodar_rotina_desacompanhada(
             Relato::nao_rodou("a rotina não existe mais.".into()),
         );
     };
+    let _em_execucao = agendador::marcar_em_execucao(id);
     let impressao_inicial = rotina.impressao();
     let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
         .await
@@ -1341,8 +1641,8 @@ pub async fn pedido_no_chat_proprio(app: &AppHandle, nome: &str) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum EntregaSegundoPlano {
     Nenhuma,
-    Resumo(String),
-    Falha(String),
+    Resumo { nome: String, texto: String },
+    Falha { nome: String, texto: String },
 }
 
 /// Decide se o resultado de uma rotina em segundo plano deve ser entregue ao broker:
@@ -1352,12 +1652,18 @@ enum EntregaSegundoPlano {
 fn entrega_segundo_plano(nome: &str, relato: &Relato) -> EntregaSegundoPlano {
     if matches!(relato.fim, executor::Fim::Concluida) {
         if relato.resumos.iter().any(|s| !s.trim().is_empty()) {
-            return EntregaSegundoPlano::Resumo(relato.texto(nome));
+            return EntregaSegundoPlano::Resumo {
+                nome: nome.to_string(),
+                texto: relato.texto(nome),
+            };
         }
         return EntregaSegundoPlano::Nenhuma;
     }
     if deve_notificar_falha(&relato.fim) {
-        return EntregaSegundoPlano::Falha(relato.texto(nome));
+        return EntregaSegundoPlano::Falha {
+            nome: nome.to_string(),
+            texto: relato.texto(nome),
+        };
     }
     EntregaSegundoPlano::Nenhuma
 }
@@ -1378,11 +1684,11 @@ fn planejar_entregas_vigia(
 async fn entregar_segundo_plano(app: &AppHandle, entrega: EntregaSegundoPlano) {
     match entrega {
         EntregaSegundoPlano::Nenhuma => {}
-        EntregaSegundoPlano::Resumo(msg) => {
-            let _ = crate::proativo::broker::deliver_routine_summary(app, &msg).await;
+        EntregaSegundoPlano::Resumo { nome, texto } => {
+            let _ = crate::proativo::broker::deliver_routine_summary(app, &nome, &texto).await;
         }
-        EntregaSegundoPlano::Falha(msg) => {
-            let _ = crate::proativo::broker::deliver_routine_failure(app, &msg).await;
+        EntregaSegundoPlano::Falha { nome, texto } => {
+            let _ = crate::proativo::broker::deliver_routine_failure(app, &nome, &texto).await;
         }
     }
 }
@@ -1436,7 +1742,9 @@ pub fn disparar_por_vigia_em_segundo_plano(app: &AppHandle, vigia_id: &str) {
 /// Recria (ou encerra) a tarefa de espera. Sem rotina aprovada com horário a cumprir, não cria nada.
 pub fn rearmar(app: &AppHandle) {
     let minha = GERACAO.fetch_add(1, Ordering::SeqCst) + 1;
-    if !agendador::precisa_tarefa(&loja(), now_ms()) {
+    let agora = now_ms();
+    registrar_rotinas_perdidas(app, agora);
+    if !agendador::precisa_tarefa(&loja(), agora) {
         return;
     }
     let app = app.clone();
@@ -1473,6 +1781,8 @@ async fn laco(app: AppHandle, minha: u64) {
             aguardando_hoje.clear();
             dia_falhas = hoje.clone();
         }
+        registrar_rotinas_perdidas(&app, agora);
+        let _ = crate::proativo::broker::flush_held_routine_notices(&app).await;
         let devidas = agendador::devidas(&loja(), agora);
         let mut rodou_ou_pendente = false;
         for id in &devidas {
@@ -1549,6 +1859,32 @@ async fn rodar_agendada(app: &AppHandle, id: &str, hoje: &str) -> ResultadoAgend
         return ResultadoAgendada::AguardandoAprovacao;
     }
     if deve_notificar_falha(&relato.fim) {
+        if e_falha_transitoria(&relato) {
+            // Guarda separada: o lock de `loja()` não pode ficar preso enquanto se registra o cartão.
+            let rotina = loja().achar(id).cloned();
+            if let Some(rotina) = rotina {
+                let categoria = if matches!(relato.fim, executor::Fim::Prazo) {
+                    Some("tempo_esgotado")
+                } else {
+                    relato.erro_categoria()
+                };
+                let ja_rodados = relato
+                    .passos
+                    .iter()
+                    .filter(|(_, estado)| matches!(estado, executor::Estado::Feito))
+                    .count();
+                let spec = construir_acao_recuperacao_rotina(
+                    &rotina,
+                    crate::prepared_actions::RoutineRecoveryReason::TransientFailure,
+                    hoje,
+                    categoria,
+                    ja_rodados,
+                );
+                if crate::prepared_actions::register(spec).is_some() {
+                    crate::prepared_actions::emit_changed(app);
+                }
+            }
+        }
         entregar_segundo_plano(app, entrega_segundo_plano(&nome, &relato)).await;
         return ResultadoAgendada::Falhou;
     }
@@ -1977,7 +2313,10 @@ mod tests {
         assert!(deve_marcar_ultimo_dia(&com_resumo.fim));
         assert_eq!(
             entrega_segundo_plano("Manhã", &com_resumo),
-            EntregaSegundoPlano::Resumo(com_resumo.texto("Manhã"))
+            EntregaSegundoPlano::Resumo {
+                nome: "Manhã".into(),
+                texto: com_resumo.texto("Manhã"),
+            }
         );
 
         let sem_resumo = Relato {
@@ -2043,7 +2382,10 @@ mod tests {
         };
         assert_eq!(
             entrega_segundo_plano("Vigia CI", &falhou),
-            EntregaSegundoPlano::Falha(falhou.texto("Vigia CI"))
+            EntregaSegundoPlano::Falha {
+                nome: "Vigia CI".into(),
+                texto: falhou.texto("Vigia CI"),
+            }
         );
     }
 
@@ -2131,8 +2473,14 @@ mod tests {
         assert_eq!(
             entregas,
             vec![
-                EntregaSegundoPlano::Resumo(relato_ok.texto("Resumo CI")),
-                EntregaSegundoPlano::Falha(relato_err.texto("Alerta CI")),
+                EntregaSegundoPlano::Resumo {
+                    nome: "Resumo CI".into(),
+                    texto: relato_ok.texto("Resumo CI"),
+                },
+                EntregaSegundoPlano::Falha {
+                    nome: "Alerta CI".into(),
+                    texto: relato_err.texto("Alerta CI"),
+                },
                 EntregaSegundoPlano::Nenhuma,
             ]
         );
@@ -2695,7 +3043,7 @@ mod tests {
         ));
         let res = aplicar_pos_retomada(&mut l, &id, "Falha", &cp, exec, t0 + 2_000);
         assert_eq!(res.card_state, crate::action_cards::CardState::Failed);
-        assert!(matches!(res.entrega, EntregaSegundoPlano::Falha(_)));
+        assert!(matches!(res.entrega, EntregaSegundoPlano::Falha { .. }));
         let r = l.achar(&id).unwrap();
         assert!(r.pendente.is_none());
         assert_eq!(r.ultima.as_ref().map(|u| u.fim.as_str()), Some("falhou"));
@@ -2806,5 +3154,306 @@ mod tests {
             now
         ));
         assert_eq!(hist.len(), antes);
+    }
+
+    #[test]
+    fn transient_failure_classification_separates_availability_errors_from_permanent_blocks() {
+        let transitorio_tempo = Relato {
+            fim: executor::Fim::Falhou(1),
+            motivo: None,
+            passos: vec![(
+                "ler_pagina".into(),
+                executor::Estado::Falhou("Tempo limite esgotado".into()),
+            )],
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        assert!(e_falha_transitoria(&transitorio_tempo));
+
+        let transitorio_prazo = Relato {
+            fim: executor::Fim::Prazo,
+            motivo: None,
+            passos: Vec::new(),
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        assert!(e_falha_transitoria(&transitorio_prazo));
+
+        let transitorio_prereq = Relato {
+            fim: executor::Fim::Falhou(1),
+            motivo: None,
+            passos: vec![(
+                "ler_pagina".into(),
+                executor::Estado::Falhou("Pré-requisito ausente: rede".into()),
+            )],
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        assert!(e_falha_transitoria(&transitorio_prereq));
+
+        let permanente_perm = Relato {
+            fim: executor::Fim::Falhou(1),
+            motivo: None,
+            passos: vec![(
+                "apps".into(),
+                executor::Estado::Falhou("Permissão negada".into()),
+            )],
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        assert!(!e_falha_transitoria(&permanente_perm));
+
+        let permanente_args = Relato {
+            fim: executor::Fim::Falhou(1),
+            motivo: None,
+            passos: vec![(
+                "apps".into(),
+                executor::Estado::Falhou("Argumentos inválidos".into()),
+            )],
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        assert!(!e_falha_transitoria(&permanente_args));
+
+        let permanente_nao_rodou = Relato::nao_rodou("espera a sua aprovação".into());
+        assert!(!e_falha_transitoria(&permanente_nao_rodou));
+    }
+
+    #[test]
+    fn recovery_validation_rejects_pause_unapproved_and_edited_routine() {
+        let mut loja = Loja::default();
+        let reg = ToolRegistry::with_default_tools();
+        let agora = 1_800_000_000_000;
+        let id = loja
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Manhã".into(),
+                    passos: vec![Passo {
+                        ferramenta: "ping".into(),
+                        argumentos: json!({}),
+                    }],
+                    horario: Some(modelo::Horario {
+                        hora: 8,
+                        minuto: 0,
+                        ..modelo::Horario::default()
+                    }),
+                    vigia: None,
+                },
+                &reg,
+                agora,
+            )
+            .unwrap();
+        let imp = loja.achar(&id).unwrap().impressao();
+        loja.aprovar(&id, &imp, &reg, agora).unwrap();
+
+        let rotina = loja.achar(&id).unwrap();
+        assert!(validar_recuperacao_rotina(
+            false,
+            Some(rotina),
+            &imp,
+            crate::prepared_actions::RoutineRecoveryReason::TransientFailure,
+            &modelo::dia_de(agora)
+        )
+        .is_ok());
+        assert!(validar_recuperacao_rotina(
+            true,
+            Some(rotina),
+            &imp,
+            crate::prepared_actions::RoutineRecoveryReason::TransientFailure,
+            &modelo::dia_de(agora)
+        )
+        .is_err());
+        assert!(validar_recuperacao_rotina(
+            false,
+            None,
+            &imp,
+            crate::prepared_actions::RoutineRecoveryReason::TransientFailure,
+            &modelo::dia_de(agora)
+        )
+        .is_err());
+        assert!(validar_recuperacao_rotina(
+            false,
+            Some(rotina),
+            "outra-impressao",
+            crate::prepared_actions::RoutineRecoveryReason::TransientFailure,
+            &modelo::dia_de(agora)
+        )
+        .is_err());
+
+        // Editar a rotina muda a impressão e remove aprovação -> cartão antigo falha na validação.
+        loja.salvar(
+            Entrada {
+                id: Some(id.clone()),
+                nome: "Manhã editada".into(),
+                passos: vec![Passo {
+                    ferramenta: "ping".into(),
+                    argumentos: json!({}),
+                }],
+                horario: Some(modelo::Horario {
+                    hora: 8,
+                    minuto: 30,
+                    ..modelo::Horario::default()
+                }),
+                vigia: None,
+            },
+            &reg,
+            agora + 1_000,
+        )
+        .unwrap();
+        let editada = loja.achar(&id).unwrap();
+        assert!(validar_recuperacao_rotina(
+            false,
+            Some(editada),
+            &imp,
+            crate::prepared_actions::RoutineRecoveryReason::TransientFailure,
+            &modelo::dia_de(agora)
+        )
+        .is_err());
+
+        // Construção do cartão de recuperação inclui idempotência por dia e motivo.
+        let spec = construir_acao_recuperacao_rotina(
+            editada,
+            crate::prepared_actions::RoutineRecoveryReason::Missed,
+            "2026-12-20",
+            None,
+            0,
+        );
+        assert_eq!(
+            spec.idempotency_key,
+            format!("routine_recovery:{id}:2026-12-20:missed")
+        );
+        assert_eq!(
+            spec.kind,
+            crate::prepared_actions::PreparedActionKind::RoutineRecovery
+        );
+    }
+
+    #[test]
+    fn salvar_sem_mudar_a_impressao_nao_invalida_cartoes() {
+        assert!(!impressao_mudou(None, Some("a")));
+        assert!(!impressao_mudou(Some("a"), Some("a")));
+        assert!(impressao_mudou(Some("a"), Some("b")));
+
+        // Com a rotina real: salvar de novo o mesmo conteúdo mantém a impressão.
+        let reg = ToolRegistry::with_default_tools();
+        let t0 = 1_800_000_000_000;
+        let entrada = || Entrada {
+            id: None,
+            nome: "Manhã".into(),
+            passos: vec![Passo {
+                ferramenta: "ping".into(),
+                argumentos: json!({}),
+            }],
+            horario: Some(modelo::Horario {
+                hora: 8,
+                minuto: 0,
+                ..modelo::Horario::default()
+            }),
+            vigia: None,
+        };
+        let mut loja = Loja::default();
+        let id = loja.salvar(entrada(), &reg, t0).unwrap();
+        let antes = loja.achar(&id).unwrap().impressao();
+        let mesma = Entrada {
+            id: Some(id.clone()),
+            ..entrada()
+        };
+        loja.salvar(mesma, &reg, t0 + 1_000).unwrap();
+        let depois = loja.achar(&id).unwrap().impressao();
+        assert!(!impressao_mudou(Some(&antes), Some(&depois)));
+    }
+
+    #[test]
+    fn recuperacao_por_falha_avisa_que_recomeca_e_quantos_passos_ja_rodaram() {
+        let reg = modelo::testes::registro();
+        let t0 = 1_800_000_000_000;
+        let mut loja = Loja::default();
+        let id = loja
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Manhã".into(),
+                    passos: vec![
+                        Passo {
+                            ferramenta: "t_baixo".into(),
+                            argumentos: json!({ "etiqueta": "a" }),
+                        },
+                        Passo {
+                            ferramenta: "t_medio".into(),
+                            argumentos: json!({ "etiqueta": "b" }),
+                        },
+                        Passo {
+                            ferramenta: "t_baixo".into(),
+                            argumentos: json!({ "etiqueta": "c" }),
+                        },
+                    ],
+                    horario: Some(modelo::Horario {
+                        hora: 8,
+                        minuto: 0,
+                        ..modelo::Horario::default()
+                    }),
+                    vigia: None,
+                },
+                &reg,
+                t0,
+            )
+            .unwrap();
+        let rotina = loja.achar(&id).unwrap();
+        let motivo = crate::prepared_actions::RoutineRecoveryReason::TransientFailure;
+
+        let nenhum = construir_acao_recuperacao_rotina(
+            rotina,
+            motivo,
+            "2026-12-20",
+            Some("tempo_esgotado"),
+            0,
+        );
+        assert!(nenhum.context.contains("recomeça do primeiro passo"));
+        assert!(nenhum.context.contains("Nenhum passo tinha rodado."));
+
+        let um = construir_acao_recuperacao_rotina(rotina, motivo, "2026-12-20", None, 1);
+        assert!(um.context.contains("1 passo já rodou e roda de novo"));
+
+        let dois = construir_acao_recuperacao_rotina(rotina, motivo, "2026-12-20", None, 2);
+        assert!(dois.context.contains("2 passos já rodaram e rodam de novo"));
+        assert!(dois.context.contains("recomeça do primeiro passo"));
+    }
+
+    #[test]
+    fn recuperacao_de_horario_perdido_recusada_se_a_rotina_ja_concluiu_hoje() {
+        let reg = modelo::testes::registro();
+        let t0 = 1_800_000_000_000;
+        let mut loja = Loja::default();
+        let id = loja
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Manhã".into(),
+                    passos: vec![Passo {
+                        ferramenta: "t_baixo".into(),
+                        argumentos: json!({ "etiqueta": "a" }),
+                    }],
+                    horario: Some(modelo::Horario {
+                        hora: 8,
+                        minuto: 0,
+                        ..modelo::Horario::default()
+                    }),
+                    vigia: None,
+                },
+                &reg,
+                t0,
+            )
+            .unwrap();
+        let imp = loja.achar(&id).unwrap().impressao();
+        loja.aprovar(&id, &imp, &reg, t0).unwrap();
+        let hoje = modelo::dia_de(t0);
+        loja.achar_mut(&id).unwrap().ultimo_dia = Some(hoje.clone());
+
+        let rotina = loja.achar(&id);
+        let perdida = crate::prepared_actions::RoutineRecoveryReason::Missed;
+        let reexec = crate::prepared_actions::RoutineRecoveryReason::TransientFailure;
+        assert!(validar_recuperacao_rotina(false, rotina, &imp, perdida, &hoje).is_err());
+        assert!(validar_recuperacao_rotina(false, rotina, &imp, reexec, &hoje).is_ok());
     }
 }

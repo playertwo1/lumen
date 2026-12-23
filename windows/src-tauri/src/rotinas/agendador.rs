@@ -6,6 +6,7 @@
 // Regras: todo dia, no horário, até a data de fim (inclusive); no máximo uma vez por dia; a janela
 // perdida (o Lumen desligado ou ocupado por mais de 5 minutos) é pulada, nunca recuperada.
 
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use super::modelo::{dia_da_semana, dia_de, dia_seguinte, Horario, Loja, Rotina, ZONA};
@@ -64,6 +65,80 @@ pub fn devidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
             instante(h, &hoje).is_some_and(|s| s <= agora_ms && agora_ms < s + JANELA_MS)
         })
         .map(|r| r.id.clone())
+        .collect()
+}
+
+/// Os ids das rotinas aprovadas cuja janela de `JANELA_MS` já passou hoje sem que o dono tenha
+/// hoje um resultado: não rodou, não está com ponto de retomada ativo, não foi rodada à mão nem
+/// aprovada depois do horário.
+pub fn perdidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
+    let hoje = dia_de(agora_ms);
+    loja.rotinas
+        .iter()
+        .filter(|r| {
+            let Some(h) = com_horario(r) else {
+                return false;
+            };
+            if r.ultimo_dia.as_deref() == Some(hoje.as_str())
+                || r.tem_pendente_no_dia(&hoje, agora_ms)
+                || !vale_no_dia(h, &hoje)
+            {
+                return false;
+            }
+            let Some(s) = instante(h, &hoje) else {
+                return false;
+            };
+            if agora_ms < s + JANELA_MS {
+                return false;
+            }
+            // Rodou hoje (à mão ou já marcada como perdida): o dono já tem o resultado de hoje.
+            if r.ultima.as_ref().is_some_and(|u| dia_de(u.em_ms) == hoje) {
+                return false;
+            }
+            // Aprovada hoje depois do horário: não havia como rodar a tempo. Sem a hora (versões
+            // antigas), conta como aprovada antes, para não sumir com a recuperação.
+            if r.aprovada_em_ms.is_some_and(|a| a >= s) {
+                return false;
+            }
+            true
+        })
+        .map(|r| r.id.clone())
+        .collect()
+}
+
+/// Rotinas rodando agora (desacompanhada ou retomada). O horário de uma rotina em execução ainda não
+/// é perdido: o resultado de hoje só é gravado no fim (`ultima` e `ultimo_dia`).
+static EM_EXECUCAO: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Mantém a rotina marcada como em execução até sair de escopo, também em erro ou pânico.
+pub struct EmExecucao(String);
+
+pub fn marcar_em_execucao(id: &str) -> EmExecucao {
+    EM_EXECUCAO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(id.to_string());
+    EmExecucao(id.to_string())
+}
+
+impl Drop for EmExecucao {
+    fn drop(&mut self) {
+        let mut rodando = EM_EXECUCAO.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(i) = rodando.iter().position(|x| *x == self.0) {
+            rodando.remove(i);
+        }
+    }
+}
+
+/// `perdidas` sem as rotinas que estão rodando agora.
+pub fn perdidas_sem_em_execucao(loja: &Loja, agora_ms: i64) -> Vec<String> {
+    let rodando = EM_EXECUCAO
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    perdidas(loja, agora_ms)
+        .into_iter()
+        .filter(|id| !rodando.contains(id))
         .collect()
 }
 
@@ -440,6 +515,53 @@ mod tests {
     }
 
     #[test]
+    fn perdidas_detects_approved_routines_past_window_and_skips_completed_or_recorded() {
+        let mut l = loja(None);
+        let antes = Relogio::em(2026, 12, 7, 7, 59).agora();
+        let dentro = Relogio::em(2026, 12, 7, 8, 4).agora();
+        let depois = Relogio::em(2026, 12, 7, 8, 5).agora();
+
+        // Antes ou dentro da janela de 5 min: ainda não foi perdida.
+        assert!(perdidas(&l, antes).is_empty());
+        assert!(perdidas(&l, dentro).is_empty());
+
+        // Passou da janela de 5 min sem rodar: detectada como perdida.
+        let achadas = perdidas(&l, depois);
+        assert_eq!(achadas, vec![l.rotinas[0].id.clone()]);
+
+        // Já marcada como perdida hoje: não repete no mesmo dia.
+        l.rotinas[0].ultima = Some(super::super::modelo::UltimaExecucao {
+            em_ms: depois,
+            fim: "perdida".into(),
+            passo: None,
+            erro_categoria: None,
+        });
+        assert!(perdidas(&l, depois + 60_000).is_empty());
+
+        // Se tentou e falhou após o horário agendado hoje, não conta como janela perdida.
+        l.rotinas[0].ultima = Some(super::super::modelo::UltimaExecucao {
+            em_ms: Relogio::em(2026, 12, 7, 8, 1).agora(),
+            fim: "falhou".into(),
+            passo: Some(1),
+            erro_categoria: Some("tempo_esgotado".into()),
+        });
+        assert!(perdidas(&l, depois + 60_000).is_empty());
+
+        // Se concluiu hoje (`ultimo_dia`), também não conta como perdida.
+        l.rotinas[0].ultima = None;
+        l.rotinas[0].ultimo_dia = Some("2026-12-07".into());
+        assert!(perdidas(&l, depois + 60_000).is_empty());
+
+        // No dia seguinte, após a janela, volta a detectar se não rodou.
+        let amanha_depois = Relogio::em(2026, 12, 8, 8, 10).agora();
+        assert_eq!(perdidas(&l, amanha_depois), vec![l.rotinas[0].id.clone()]);
+
+        // Rotina não aprovada nunca aparece em `perdidas`.
+        l.rotinas[0].aprovacao = None;
+        assert!(perdidas(&l, amanha_depois).is_empty());
+    }
+
+    #[test]
     fn active_pending_checkpoint_for_today_skips_devidas_within_window() {
         let mut l = loja(None);
         let agora = Relogio::em(2026, 12, 7, 8, 1).agora();
@@ -473,5 +595,62 @@ mod tests {
         // No dia seguinte, dispara normalmente.
         let amanha = Relogio::em(2026, 12, 8, 8, 1).agora();
         assert_eq!(devidas(&l, amanha).len(), 1);
+    }
+
+    #[test]
+    fn perdidas_ignora_aprovada_depois_do_horario_checkpoint_ativo_e_rodada_a_mao() {
+        use super::super::modelo::{CheckpointPendente, UltimaExecucao};
+        let depois = Relogio::em(2026, 12, 7, 15, 0).agora();
+
+        // Aprovada hoje às 15h com horário 8h: não havia como rodar a tempo, não perdeu nada.
+        let mut l = loja(None);
+        l.rotinas[0].aprovada_em_ms = Some(depois);
+        assert!(perdidas(&l, depois).is_empty());
+
+        // Aprovada ontem: a janela de hoje passou sem rodar, então conta como perdida.
+        l.rotinas[0].aprovada_em_ms = Some(Relogio::em(2026, 12, 6, 15, 0).agora());
+        assert_eq!(perdidas(&l, depois), vec![l.rotinas[0].id.clone()]);
+
+        // Ponto de retomada ativo hoje: o passo já está em "Esperando você", não é perda.
+        let imp = l.rotinas[0].impressao();
+        l.rotinas[0].pendente = Some(CheckpointPendente {
+            origem: crate::prepared_actions::ActionSource::ScheduledCheck,
+            escopo_gatilho: "2026-12-07".into(),
+            dia: "2026-12-07".into(),
+            impressao_aprovada: imp,
+            indice: 0,
+            ferramenta: "t_baixo".into(),
+            argumentos: json!({ "etiqueta": "x" }),
+            risco: crate::mochi::registry::RiskLevel::Low,
+            resumo_simulacao: "Ação de teste".into(),
+            resumos_anteriores: Vec::new(),
+            criado_em_ms: depois,
+            expira_em_ms: depois + crate::prepared_actions::DRAFT_TTL_MS,
+        });
+        assert!(perdidas(&l, depois).is_empty());
+
+        // Rodada à mão hoje, antes do horário: o dono já tem o resultado de hoje.
+        l.rotinas[0].pendente = None;
+        l.rotinas[0].ultima = Some(UltimaExecucao {
+            em_ms: Relogio::em(2026, 12, 7, 7, 30).agora(),
+            fim: "concluida".into(),
+            passo: None,
+            erro_categoria: None,
+        });
+        assert!(perdidas(&l, depois).is_empty());
+    }
+
+    #[test]
+    fn rotina_em_execucao_nao_e_perdida_ate_soltar_a_guarda() {
+        let l = loja(None);
+        let id = l.rotinas[0].id.clone();
+        let depois = Relogio::em(2026, 12, 7, 8, 5).agora();
+        assert_eq!(perdidas_sem_em_execucao(&l, depois), vec![id.clone()]);
+
+        let guarda = marcar_em_execucao(&id);
+        assert!(perdidas_sem_em_execucao(&l, depois).is_empty());
+
+        drop(guarda);
+        assert_eq!(perdidas_sem_em_execucao(&l, depois), vec![id]);
     }
 }

@@ -630,6 +630,10 @@ fn run_cycle(app: &AppHandle, now: i64, scan_whatsapp: bool) {
     } else if held_changed {
         let _ = app.emit("proativo-changed", ());
     }
+    let app_for_routines = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = broker::flush_held_routine_notices(&app_for_routines).await;
+    });
     // AP05a: consolidação diária da memória, na primeira passada depois da virada (sem timer novo).
     memoria_hub::consolidar_no_ciclo(now);
     // Sinais comportamentais determinísticos dos alertas (sem IA, sem timer novo, zero PII).
@@ -4118,6 +4122,7 @@ mod tests {
             horario: None,
             vigia: None,
             aprovacao: None,
+            aprovada_em_ms: None,
             ultimo_dia: None,
             ultima: None,
             pendente: None,

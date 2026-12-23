@@ -931,6 +931,114 @@ test("cartão routine_step exibe nome da rotina, resumo da ferramenta, indicador
   assert.deepEqual(dismissed, ["pa-rt-2"]);
 });
 
+test("cartões routine_recovery exibem selo em pt-BR, ação opt-in e expiração sem rodar sozinhos", () => {
+  const executed = [];
+  const dismissed = [];
+
+  const missedCard = makeItem({
+    id: "pa-rec-1",
+    source: "scheduled_check",
+    kind: "routine_recovery",
+    title: 'Rotina "Manhã" perdeu o horário',
+    context:
+      "O horário agendado passou antes de o Lumen conseguir executar. Nada rodou sozinho.",
+    actionLabel: "Executar agora",
+    quotaState: "deterministic",
+    expiresAtMs: NOW + 12 * 3600_000,
+    decisionToken: "tok-rec-1",
+    draftPreview: null,
+    routineRecovery: {
+      routineId: "rt-1",
+      routineName: "Manhã",
+      reason: "missed",
+      label: "Horário perdido hoje — executar sob demanda",
+      errorCategory: null,
+    },
+  });
+
+  const retryCard = makeItem({
+    id: "pa-rec-2",
+    source: "scheduled_check",
+    kind: "routine_recovery",
+    title: 'Tentar rotina "Backup" novamente',
+    context:
+      "A execução agendada falhou (tempo limite esgotado). Retentativa automática pausada hoje.",
+    actionLabel: "Tentar novamente",
+    quotaState: "deterministic",
+    expiresAtMs: NOW + 6 * 3600_000,
+    decisionToken: "tok-rec-2",
+    draftPreview: null,
+    routineRecovery: {
+      routineId: "rt-2",
+      routineName: "Backup",
+      reason: "transient_failure",
+      label: "Falha temporária (tempo limite esgotado)",
+      errorCategory: "tempo_esgotado",
+    },
+  });
+
+  const expiredRecovery = makeItem({
+    id: "pa-rec-exp",
+    source: "scheduled_check",
+    kind: "routine_recovery",
+    title: 'Rotina "Antiga" perdeu o horário',
+    context: "O horário agendado passou.",
+    actionLabel: "Executar agora",
+    quotaState: "deterministic",
+    expiresAtMs: NOW - 1_000,
+    decisionToken: null,
+    draftPreview: null,
+    routineRecovery: {
+      routineId: "rt-3",
+      routineName: "Antiga",
+      reason: "missed",
+      label: "Horário perdido hoje",
+      errorCategory: null,
+    },
+  });
+
+  assert.equal(quotaBadgeText(missedCard, NOW), "Expira em 12h");
+  assert.equal(quotaBadgeText(expiredRecovery, NOW), "Expirado (24h)");
+
+  const el = buildEsperandoVoceQueue({
+    items: [missedCard, retryCard, expiredRecovery],
+    nowMs: NOW,
+    filter: "all",
+    onFilter: () => {},
+    onExecute: (item) => executed.push(item.id),
+    onDismiss: (item) => dismissed.push(item.id),
+    onConfirmTask: async () => {},
+  });
+
+  const allText = el.textContent;
+  assert.ok(allText.includes("Horário perdido"));
+  assert.ok(allText.includes("Falha temporária"));
+  assert.ok(allText.includes('Rotina "Manhã" perdeu o horário'));
+  assert.ok(allText.includes('Tentar rotina "Backup" novamente'));
+  assert.ok(allText.includes("Recuperação expirada após 24 horas."));
+
+  const runBtn = el
+    .find("button")
+    .find((b) => b.textContent === "Executar agora");
+  assert.ok(runBtn);
+  runBtn.fire("click");
+  assert.deepEqual(executed, ["pa-rec-1"]);
+
+  const retryBtn = el
+    .find("button")
+    .find((b) => b.textContent === "Tentar novamente");
+  assert.ok(retryBtn);
+  retryBtn.fire("click");
+  assert.deepEqual(executed, ["pa-rec-1", "pa-rec-2"]);
+
+  const dismissBtns = el
+    .find("button")
+    .filter((b) => b.textContent === "Dispensar");
+  assert.equal(dismissBtns.length, 3);
+  dismissBtns[0].fire("click");
+  assert.deepEqual(dismissed, ["pa-rec-1"]);
+});
+
 test("editor inline de rascunho aparece nos 3 tipos com rascunho, valida vazio, envia draftOverride e restaura foco ao cancelar", () => {
   const executed = [];
   const asked = [];

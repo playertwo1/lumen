@@ -1169,6 +1169,8 @@ export async function handleProativoAviso(
     others: notice.others,
     source: notice.source,
     deliveryId: notice.deliveryId,
+    routineName: notice.routineName,
+    routineFailure: notice.routineFailure,
   };
   const entregar = async (): Promise<ProativoAvisoDeliveryStatus> => {
     if (State.paused) {
@@ -1208,12 +1210,16 @@ export async function handleProativoAviso(
         return "suppressed";
       }
     }
+    const targetAction =
+      effective.source === "vigia"
+        ? ({ kind: "hubPage", page: "vigia" } as const)
+        : effective.source === "routine"
+          ? ({ kind: "hubPage", page: "rotinas" } as const)
+          : ({ kind: "hubPage", page: "avisos" } as const);
     const shown = island.pushCompactNotice(
       islandText(effective),
       "#38BDF8",
-      effective.source === "vigia"
-        ? { kind: "hubPage", page: "vigia" }
-        : { kind: "hubPage", page: "avisos" },
+      targetAction,
       9000,
       effective.waiting > 0,
       "alert",
@@ -1229,7 +1235,12 @@ export async function handleProativoAviso(
     {
       fonte: "proativo",
       app: NOMES_FONTE.proativo,
-      conversa: effective.source === "vigia" ? "Vigias" : "Avisos",
+      conversa:
+        effective.source === "vigia"
+          ? "Vigias"
+          : effective.source === "routine"
+            ? "Rotinas"
+            : "Avisos",
     },
     () => {
       void entregar();
