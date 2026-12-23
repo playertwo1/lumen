@@ -642,15 +642,16 @@ fn cobranca_email(editado: bool) -> CobrancaEmail {
     }
 }
 
-fn preview_from_payload(
-    payload: &PreparedPayload,
-) -> (
+/// Campos de pré-visualização de um cartão: rascunho, tarefa, passo, memória e recuperação.
+type PrevisaoDoCartao = (
     Option<String>,
     Option<TaskDraftPayload>,
     Option<RoutineStepView>,
     Option<MemoryProposalView>,
     Option<RoutineRecoveryView>,
-) {
+);
+
+fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
     match payload {
         PreparedPayload::OpenMailDraft { draft, .. } => (
             draft
