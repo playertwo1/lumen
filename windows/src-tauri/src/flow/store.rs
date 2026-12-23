@@ -430,27 +430,21 @@ impl Store {
         true
     }
 
+    pub fn resolve_audio_path(&self, id: &str) -> Result<PathBuf, String> {
+        self.audio_path(id)
+            .ok_or_else(|| "Identificador de ditado inválido.".to_string())
+    }
+
     /// Reads and unseals `Flow/audio/<id>.bin`, returning raw 16 kHz mono 16-bit PCM bytes.
     pub fn read_audio_pcm(&self, id: &str) -> Result<Vec<u8>, String> {
-        let path = self
-            .audio_path(id)
-            .ok_or_else(|| "Identificador de ditado inválido.".to_string())?;
-        let bytes = std::fs::read(&path)
-            .map_err(|_| "Áudio não encontrado para este ditado.".to_string())?;
-        let sealed = bytes
-            .strip_prefix(SEALED)
-            .ok_or_else(|| "Arquivo de áudio inválido ou corrompido.".to_string())?;
-        crate::platform::unprotect_for_user(sealed)
-            .ok_or_else(|| "Não foi possível abrir o áudio selado neste usuário.".to_string())
+        let path = self.resolve_audio_path(id)?;
+        read_audio_pcm_at(&path)
     }
 
     /// Reads and unseals `Flow/audio/<id>.bin` as normalized 16 kHz mono float samples.
     pub fn read_audio_samples(&self, id: &str) -> Result<Vec<f32>, String> {
-        let pcm = self.read_audio_pcm(id)?;
-        if pcm.len() < 2 {
-            return Err("Áudio vazio para este ditado.".to_string());
-        }
-        Ok(pcm16_le_to_samples(&pcm))
+        let path = self.resolve_audio_path(id)?;
+        read_audio_samples_at(&path)
     }
 
     fn delete_audio_blob(&self, id: &str) {
@@ -834,6 +828,27 @@ impl Store {
         }
         out
     }
+}
+
+/// Reads and unseals an audio blob at `path`, returning raw 16 kHz mono 16-bit PCM bytes.
+/// Runs lock-free so callers can drop the `flow.store` mutex before disk I/O and DPAPI decryption.
+pub fn read_audio_pcm_at(path: &std::path::Path) -> Result<Vec<u8>, String> {
+    let bytes =
+        std::fs::read(path).map_err(|_| "Áudio não encontrado para este ditado.".to_string())?;
+    let sealed = bytes
+        .strip_prefix(SEALED)
+        .ok_or_else(|| "Arquivo de áudio inválido ou corrompido.".to_string())?;
+    crate::platform::unprotect_for_user(sealed)
+        .ok_or_else(|| "Não foi possível abrir o áudio selado neste usuário.".to_string())
+}
+
+/// Reads and unseals an audio blob at `path` as normalized 16 kHz mono float samples.
+pub fn read_audio_samples_at(path: &std::path::Path) -> Result<Vec<f32>, String> {
+    let pcm = read_audio_pcm_at(path)?;
+    if pcm.len() < 2 {
+        return Err("Áudio vazio para este ditado.".to_string());
+    }
+    Ok(pcm16_le_to_samples(&pcm))
 }
 
 #[cfg(test)]
@@ -1613,6 +1628,42 @@ mod tests {
             .map(|d| d.count())
             .unwrap_or(0);
         assert_eq!(remaining, 0);
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn resolve_audio_path_rejects_unsafe_ids_and_read_helpers_preserve_errors() {
+        let (store, path) = temp_store();
+        assert_eq!(
+            store.resolve_audio_path("../escape").unwrap_err(),
+            "Identificador de ditado inválido."
+        );
+        assert_eq!(
+            store.resolve_audio_path("").unwrap_err(),
+            "Identificador de ditado inválido."
+        );
+
+        let valid_path = store.resolve_audio_path("entry-123").unwrap();
+        assert_eq!(valid_path, store.audio_dir().join("entry-123.bin"));
+
+        // Missing file error.
+        assert_eq!(
+            read_audio_pcm_at(&valid_path).unwrap_err(),
+            "Áudio não encontrado para este ditado."
+        );
+
+        // Corrupt header error.
+        std::fs::create_dir_all(store.audio_dir()).unwrap();
+        std::fs::write(&valid_path, b"NOT_SEALED_HEADER").unwrap();
+        assert_eq!(
+            read_audio_pcm_at(&valid_path).unwrap_err(),
+            "Arquivo de áudio inválido ou corrompido."
+        );
+        assert_eq!(
+            read_audio_samples_at(&valid_path).unwrap_err(),
+            "Arquivo de áudio inválido ou corrompido."
+        );
 
         let _ = std::fs::remove_dir_all(&path);
     }

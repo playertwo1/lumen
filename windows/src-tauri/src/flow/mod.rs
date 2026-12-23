@@ -2384,11 +2384,19 @@ pub fn flow_purge_entry_audio(flow: State<Arc<Flow>>, id: String) {
 }
 
 #[tauri::command]
-pub fn flow_entry_audio(flow: State<Arc<Flow>>, id: String) -> Result<String, String> {
-    use base64::Engine as _;
-    let pcm = flow.store.lock_or_recover().read_audio_pcm(&id)?;
-    let wav = speech::audio::pcm16_to_wav(&pcm);
-    Ok(base64::engine::general_purpose::STANDARD.encode(&wav))
+pub async fn flow_entry_audio(flow: State<'_, Arc<Flow>>, id: String) -> Result<String, String> {
+    let audio_path = {
+        let store = flow.store.lock_or_recover();
+        store.resolve_audio_path(&id)?
+    };
+    tokio::task::spawn_blocking(move || {
+        use base64::Engine as _;
+        let pcm = store::read_audio_pcm_at(&audio_path)?;
+        let wav = speech::audio::pcm16_to_wav(&pcm);
+        Ok(base64::engine::general_purpose::STANDARD.encode(&wav))
+    })
+    .await
+    .map_err(|_| "Falha ao carregar o áudio em segundo plano.".to_string())?
 }
 
 #[tauri::command]
@@ -2400,36 +2408,41 @@ pub async fn flow_retranscribe_entry(
     style: Option<store::Style>,
 ) -> Result<Entry, String> {
     let flow = flow.inner().clone();
-    let (samples, entry_app, target_profile, boost_quiet) = {
+    let (audio_path, entry_app, target_profile, boost_quiet) = {
         let store = flow.store.lock_or_recover();
         let Some(entry) = store.history.iter().find(|e| e.id == id) else {
             return Err("Ditado não encontrado no histórico.".into());
         };
-        let samples = store.read_audio_samples(&id)?;
+        let audio_path = store.resolve_audio_path(&id)?;
         let target_profile = profile
             .as_deref()
             .map(DictationProfile::from_pref)
             .unwrap_or_else(|| DictationProfile::from_pref(&store.prefs.speech_model));
         (
-            samples,
+            audio_path,
             entry.app.clone(),
             target_profile,
             store.prefs.boost_quiet,
         )
     };
 
-    let transcript = tokio::task::spawn_blocking(move || {
-        let boosted = if boost_quiet {
-            Some(speech::audio::boost_quiet_voice(&samples))
-        } else {
-            None
-        };
-        let audio_for_model = boosted.as_deref().unwrap_or(&samples);
-        speech::transcribe_profile_exact(target_profile, audio_for_model)
-    })
-    .await
-    .map_err(|_| "Falha ao executar a re-transcrição em segundo plano.".to_string())?
-    .ok_or_else(|| "Modelo de voz indisponível no momento.".to_string())?;
+    let transcript =
+        tokio::task::spawn_blocking(move || -> Result<Option<speech::Transcript>, String> {
+            let samples = store::read_audio_samples_at(&audio_path)?;
+            let boosted = if boost_quiet {
+                Some(speech::audio::boost_quiet_voice(&samples))
+            } else {
+                None
+            };
+            let audio_for_model = boosted.as_deref().unwrap_or(&samples);
+            Ok(speech::transcribe_profile_exact(
+                target_profile,
+                audio_for_model,
+            ))
+        })
+        .await
+        .map_err(|_| "Falha ao executar a re-transcrição em segundo plano.".to_string())??
+        .ok_or_else(|| "Modelo de voz indisponível no momento.".to_string())?;
 
     let raw = transcript.text.trim().to_string();
     if raw.is_empty() {
@@ -4116,5 +4129,33 @@ mod take_tests {
             false
         ));
         assert!(slot.is_none());
+    }
+
+    #[test]
+    fn audio_path_resolution_releases_store_lock_before_blocking_io() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-flow-lock-test-{}",
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let store_mutex = Arc::new(Mutex::new(Store::load_from(dir.clone())));
+        let audio_path = {
+            let guard = store_mutex.lock_or_recover();
+            guard.resolve_audio_path("entry-concurrent").unwrap()
+        };
+        // Another thread can immediately acquire the store lock while blocking read executes.
+        let store_clone = Arc::clone(&store_mutex);
+        let handle = std::thread::spawn(move || {
+            let guard = store_clone
+                .try_lock()
+                .expect("flow.store mutex should not be held during blocking audio I/O");
+            guard.audio_dir()
+        });
+        let err = store::read_audio_pcm_at(&audio_path).unwrap_err();
+        assert_eq!(err, "Áudio não encontrado para este ditado.");
+        assert_eq!(handle.join().unwrap(), dir.join("audio"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
