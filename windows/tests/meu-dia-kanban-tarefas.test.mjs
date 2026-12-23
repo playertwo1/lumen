@@ -14,12 +14,14 @@ const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { paneReady } = await import("../src/core/async-pane.ts");
 const {
   canDropTodo,
+  executeTodoColumnTransition,
   groupTodosByColumn,
   matchesTodoItem,
   openTodosCount,
   planTodoColumnTransition,
   todoColumnFor,
   todoMoveTargets,
+  undoTodoColumnTransition,
   visibleTodosCount,
 } = await import("../src/core/kanban.ts");
 const { diaTab } = await import("../src/painel/aba-dia.ts");
@@ -427,4 +429,209 @@ test("abaQuadro permite arrastar tarefa entre colunas válidas e no chip Mostrar
   moveSelect.value = "precisa";
   moveSelect.fire("change");
   assert.deepEqual(moves.at(-1), { id: "t-drag", to: "precisa" });
+});
+
+test("executeTodoColumnTransition executa toggleDone antes de update, captura ocorrência recorrente e propaga erros", async () => {
+  const refDate = new Date(2026, 11, 21, 9, 0, 0);
+  const log = [];
+  let nextToggleResult = { item: makeTodo(), next_occurrence: null };
+  let failOn = null;
+  const bridge = {
+    async toggleDone(id, done) {
+      log.push(["toggleDone", id, done]);
+      if (failOn === "toggleDone") throw new Error("toggle_failed");
+      return nextToggleResult;
+    },
+    async update(input) {
+      log.push(["update", input]);
+      if (failOn === "update") throw new Error("update_failed");
+      return makeTodo();
+    },
+    async undoComplete(id, spawnedOccurrenceId) {
+      log.push(["undoComplete", id, spawnedOccurrenceId]);
+      return { item: makeTodo(), removed_occurrence: null };
+    },
+  };
+
+  // 1. Movimento apenas com update (afazer -> precisa)
+  const toPrecisa = planTodoColumnTransition(
+    makeTodo({ id: "t-1", due_date: null }),
+    "precisa",
+    refDate,
+  );
+  assert.ok(toPrecisa);
+  const r1 = await executeTodoColumnTransition(toPrecisa, bridge);
+  assert.deepEqual(r1, { spawnedOccurrenceId: null });
+  assert.deepEqual(log, [
+    ["update", { id: "t-1", due_date: "2026-12-21", clear_snooze: true }],
+  ]);
+
+  // 2. Conclusão recorrente captura next_occurrence.id
+  log.length = 0;
+  nextToggleResult = {
+    item: makeTodo({ id: "t-rec", done: true }),
+    next_occurrence: makeTodo({ id: "t-rec-next" }),
+  };
+  const toFeito = planTodoColumnTransition(
+    makeTodo({ id: "t-rec", due_date: "2026-12-21" }),
+    "feito",
+    refDate,
+  );
+  assert.ok(toFeito);
+  const r2 = await executeTodoColumnTransition(toFeito, bridge);
+  assert.deepEqual(r2, { spawnedOccurrenceId: "t-rec-next" });
+  assert.deepEqual(log, [["toggleDone", "t-rec", true]]);
+
+  // 3. Reabertura (feito -> afazer) chama toggleDone(false) antes de update e ignora next_occurrence
+  log.length = 0;
+  nextToggleResult = {
+    item: makeTodo({ id: "t-done", done: false }),
+    next_occurrence: makeTodo({ id: "should-ignore" }),
+  };
+  const reopen = planTodoColumnTransition(
+    makeTodo({ id: "t-done", done: true, due_date: "2026-12-20" }),
+    "afazer",
+    refDate,
+  );
+  assert.ok(reopen);
+  const r3 = await executeTodoColumnTransition(reopen, bridge);
+  assert.deepEqual(r3, { spawnedOccurrenceId: null });
+  assert.deepEqual(log, [
+    ["toggleDone", "t-done", false],
+    ["update", { id: "t-done", due_date: "2026-12-22", clear_snooze: true }],
+  ]);
+
+  // 4. Erro em toggleDone propaga e não chama update
+  log.length = 0;
+  failOn = "toggleDone";
+  await assert.rejects(
+    () => executeTodoColumnTransition(reopen, bridge),
+    /toggle_failed/,
+  );
+  assert.deepEqual(log, [["toggleDone", "t-done", false]]);
+});
+
+test("undoTodoColumnTransition reverte conclusão via undoComplete e movimentos não-terminais na ordem correta", async () => {
+  const log = [];
+  let failUpdate = false;
+  const bridge = {
+    async toggleDone(id, done) {
+      log.push(["toggleDone", id, done]);
+      return { item: makeTodo(), next_occurrence: null };
+    },
+    async update(input) {
+      log.push(["update", input]);
+      if (failUpdate) throw new Error("undo_update_failed");
+      return makeTodo();
+    },
+    async undoComplete(id, spawnedOccurrenceId) {
+      log.push(["undoComplete", id, spawnedOccurrenceId]);
+      return { item: makeTodo(), removed_occurrence: null };
+    },
+  };
+
+  // 1. Rollback de conclusão (aceita diretamente formato PendingTodoMoveUndo)
+  await undoTodoColumnTransition(
+    {
+      kind: "todo",
+      taskId: "t-rec",
+      title: "Recorrente",
+      from: "precisa",
+      to: "feito",
+      previous: { done: false, due_date: "2026-12-21", due_time: "09:00" },
+      spawnedOccurrenceId: "t-rec-next",
+      ts: 1,
+    },
+    bridge,
+  );
+  assert.deepEqual(log, [["undoComplete", "t-rec", "t-rec-next"]]);
+
+  // 2. Rollback não-terminal de tarefa aberta com data e hora
+  log.length = 0;
+  await undoTodoColumnTransition(
+    {
+      taskId: "t-open",
+      to: "afazer",
+      previous: { done: false, due_date: "2026-12-21", due_time: "14:00" },
+      spawnedOccurrenceId: null,
+    },
+    bridge,
+  );
+  assert.deepEqual(log, [
+    [
+      "update",
+      {
+        id: "t-open",
+        due_date: "2026-12-21",
+        due_time: "14:00",
+        clear_snooze: true,
+      },
+    ],
+  ]);
+
+  // 3. Rollback não-terminal sem due_date zera due_time
+  log.length = 0;
+  await undoTodoColumnTransition(
+    {
+      taskId: "t-nodate",
+      to: "precisa",
+      previous: { done: false, due_date: null, due_time: "14:00" },
+      spawnedOccurrenceId: null,
+    },
+    bridge,
+  );
+  assert.deepEqual(log, [
+    [
+      "update",
+      {
+        id: "t-nodate",
+        due_date: null,
+        due_time: null,
+        clear_snooze: true,
+      },
+    ],
+  ]);
+
+  // 4. Rollback de tarefa que estava concluída chama update antes de toggleDone(true)
+  log.length = 0;
+  await undoTodoColumnTransition(
+    {
+      taskId: "t-was-done",
+      to: "precisa",
+      previous: { done: true, due_date: "2026-12-20", due_time: null },
+      spawnedOccurrenceId: null,
+    },
+    bridge,
+  );
+  assert.deepEqual(log, [
+    [
+      "update",
+      {
+        id: "t-was-done",
+        due_date: "2026-12-20",
+        due_time: null,
+        clear_snooze: true,
+      },
+    ],
+    ["toggleDone", "t-was-done", true],
+  ]);
+
+  // 5. Erro em update propaga e não chama toggleDone
+  log.length = 0;
+  failUpdate = true;
+  await assert.rejects(
+    () =>
+      undoTodoColumnTransition(
+        {
+          taskId: "t-was-done",
+          to: "precisa",
+          previous: { done: true, due_date: "2026-12-20", due_time: null },
+          spawnedOccurrenceId: null,
+        },
+        bridge,
+      ),
+    /undo_update_failed/,
+  );
+  assert.equal(log.length, 1);
+  assert.equal(log[0][0], "update");
 });
