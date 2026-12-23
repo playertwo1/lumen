@@ -54,6 +54,7 @@ import {
 import { State } from "../../core/state";
 import { liveBannerSlot, statusBanner } from "../../core/live-region";
 import { createMemoryQueueHandlers } from "../../core/memoria";
+import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { t } from "../../i18n/i18n";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
@@ -550,10 +551,10 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               // Erro (ex.: pausa ligada) aparece no aviso da fila, não some em silêncio.
               Bridge.openChatWithPrompt(prompt).catch((err: unknown) => {
                 if (left) return;
-                preparedFeedback =
-                  err instanceof Error && err.message
-                    ? err.message
-                    : String(err);
+                preparedFeedback = userErrorText(
+                  err,
+                  "Não foi possível abrir o chat com este cartão.",
+                );
                 drawEsperando();
               });
             },

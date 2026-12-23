@@ -466,7 +466,7 @@ function buildActionCard(
           // Título e contexto do radar vêm de páginas de terceiros: entram como dado não confiável.
           const prompt = formatPreparedActionPrompt(
             buildPreparedActionChatContext(item),
-            "Analise esta mudança detectada pelo radar e sugira próximos passos.",
+            "Analise esta mudança detectada pelo radar e sugira próximos passos:",
           );
           opts.onAskRadarLumen(prompt);
         },
