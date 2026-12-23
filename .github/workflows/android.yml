@@ -4,7 +4,7 @@ on:
     paths: ['android/**', 'docs/ANDROID_LINK.md', '.github/workflows/android.yml']
   push:
     branches: [main]
-    paths: ['android/**']
+    paths: ['android/**', 'docs/ANDROID_LINK.md', '.github/workflows/android.yml']
 
 permissions:
   contents: read
@@ -23,7 +23,10 @@ jobs:
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with: { distribution: temurin, java-version: '17' }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with: { node-version: '22' }
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: windows/package-lock.json
       - name: Install Windows source-parity test dependencies
         working-directory: windows
         run: npm ci

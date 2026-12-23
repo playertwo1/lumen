@@ -71,6 +71,11 @@ import { chatTodoListCard, chatTodoProposalCard } from "./tasks";
 import { attachPicker } from "./attach";
 import { buildHistoryDrawer } from "./chat-history";
 import { fazerPorMim, type MensagemFazerPorMim } from "./fazer-por-mim";
+import {
+  formatPreparedActionPrompt,
+  sourceLabel,
+  type PreparedActionChatContext,
+} from "../core/esperando-voce";
 
 /** Remove blocos intermediários `<mochi_tool_call>` e `<mochi_tool_result>` da interface. */
 export function stripMochiToolMarkup(raw: string): string {
@@ -358,6 +363,41 @@ function contextChip(label: string): HTMLElement {
     { class: "chip" },
     h("i", { class: "chip-dot" }),
     h("span", { text: label }),
+  );
+  requestAnimationFrame(() => chip.classList.add("settled"));
+  return chip;
+}
+
+/** Chip removível com contexto somente leitura de uma ação preparada ("Perguntar à Lúmen"). */
+function preparedActionChip(
+  ctx: PreparedActionChatContext,
+  onRemove: () => void,
+): HTMLElement {
+  const label = `${sourceLabel(ctx.source)}: ${ctx.title}`;
+  const detail = [ctx.context, ctx.draftPreview].filter(Boolean).join(" · ");
+  const removeBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "chat-action-btn ev-context-remove",
+      "aria-label": "Remover contexto da ação preparada",
+      title: "Remover contexto",
+      onclick: (e) => {
+        e.stopPropagation();
+        onRemove();
+      },
+    },
+    svg(ICONS.xmark, 10, { stroke: 2 }),
+  );
+  const chip = h(
+    "div",
+    {
+      class: "chip ev-chat-context-chip",
+      title: detail || label,
+    },
+    h("i", { class: "chip-dot" }),
+    h("span", { text: label }),
+    removeBtn,
   );
   requestAnimationFrame(() => chip.classList.add("settled"));
   return chip;
@@ -838,6 +878,7 @@ export function buildPrompt(
     mailOn: boolean;
     context: ChatContext | null;
     win: typeof State.windowContext;
+    preparedAction: PreparedActionChatContext | null;
     fromInput: boolean;
   }
 
@@ -962,6 +1003,7 @@ export function buildPrompt(
       mailOn: MailChat.on && HOST_OS === "windows",
       context: null,
       win: null,
+      preparedAction: null,
       fromInput: false,
     };
 
@@ -1290,6 +1332,13 @@ export function buildPrompt(
     fazer?.close();
     clearErrorState();
     sending = true;
+    // O cartão preparado vale só para esta pergunta: enviada, o chip sai (Tentar de novo leva o próprio payload).
+    if (
+      payload.preparedAction &&
+      State.preparedActionContext === payload.preparedAction
+    ) {
+      State.setPreparedActionContext(null);
+    }
     log.setAttribute("aria-busy", "true");
     drawModelButton();
     Sound.play("send");
@@ -1325,6 +1374,12 @@ export function buildPrompt(
         sentCapture = payload.context.path;
       // Sent: the window rode along once. A newer drop during the answer stays.
       if (State.windowContext === payload.win) State.windowContext = null;
+      if (
+        payload.preparedAction &&
+        State.preparedActionContext === payload.preparedAction
+      ) {
+        State.preparedActionContext = null;
+      }
       const cleanReply = stripMochiToolMarkup(reply.text);
       if (reply.threadId) {
         State.activeThreadId = reply.threadId;
@@ -1353,7 +1408,8 @@ export function buildPrompt(
         if (last && last.id === userMsg.id) State.chatHistory.pop();
         failedSubmission = payload;
         if (!input.value.trim()) {
-          input.value = payload.fromInput ? payload.prompt : payload.display;
+          // A pergunta do dono volta ao campo; o bloco de contexto do cartão nunca.
+          input.value = payload.display;
         }
         const msg = userErrorText(err, "Não foi possível enviar a mensagem.", {
           context: "views.chat.send",
@@ -1391,6 +1447,7 @@ export function buildPrompt(
           mailOn: MailChat.on && HOST_OS === "windows",
           context: null,
           win: null,
+          preparedAction: null,
           fromInput: false,
         };
       }
@@ -1440,6 +1497,7 @@ export function buildPrompt(
       mailOn: MailChat.on && HOST_OS === "windows",
       context,
       win,
+      preparedAction: null,
       fromInput: false,
     });
   }
@@ -1461,7 +1519,7 @@ export function buildPrompt(
   async function retryFailed() {
     if (sending || !failedSubmission) return;
     const retry = failedSubmission;
-    if (retry.fromInput && input.value.trim() === retry.prompt) {
+    if (retry.fromInput && input.value.trim() === retry.display) {
       input.value = "";
     }
     await sendPayload(retry);
@@ -1504,6 +1562,10 @@ export function buildPrompt(
     }
 
     const win = State.windowContext;
+    const preparedAction = fromInput ? State.preparedActionContext : null;
+    const finalPrompt = preparedAction
+      ? formatPreparedActionPrompt(preparedAction, prompt)
+      : prompt;
     const context: ChatContext | null = questionContext(
       State.chatHistory.length === 0,
       State.droppedFile,
@@ -1514,12 +1576,13 @@ export function buildPrompt(
     const mailOn = MailChat.on && HOST_OS === "windows";
 
     await sendPayload({
-      prompt,
+      prompt: finalPrompt,
       display,
       anexo,
       mailOn,
       context,
       win,
+      preparedAction,
       fromInput,
     });
   }
@@ -1571,10 +1634,22 @@ export function buildPrompt(
     sync() {
       const wantChip =
         State.windowContext?.title ?? State.droppedFile?.name ?? "";
-      if (chipRow.dataset.label !== wantChip) {
-        chipRow.dataset.label = wantChip;
+      const paCtx = State.preparedActionContext;
+      const chipKey = paCtx
+        ? `pa:${paCtx.id ?? ""}:${paCtx.source}:${paCtx.title}:${paCtx.context}:${paCtx.draftPreview ?? ""}|${wantChip}`
+        : wantChip;
+      if (chipRow.dataset.label !== chipKey) {
+        chipRow.dataset.label = chipKey;
         clear(chipRow);
         if (wantChip) chipRow.append(contextChip(wantChip));
+        if (paCtx) {
+          chipRow.append(
+            preparedActionChip(paCtx, () => {
+              State.setPreparedActionContext(null);
+              if (active()) input.focus();
+            }),
+          );
+        }
       }
 
       const thinking = sending || State.stateOverride === "thinking";

@@ -73,6 +73,18 @@ pub fn sanitize_external_text(raw: &str, max_chars: usize) -> String {
     collapsed[..end_byte].trim_end().to_string()
 }
 
+/// Limpa um rascunho digitado pelo dono (vai ao e-mail/WhatsApp como está): mantém quebras de linha,
+/// não escapa `<`/`>` e remove só controles e invisíveis. Corta em `max_chars` caracteres.
+pub fn sanitize_draft_text(raw: &str, max_chars: usize) -> String {
+    let kept: String = raw
+        .chars()
+        .filter(|&c| {
+            c == '\n' || c == '\t' || (c != '\r' && !is_disallowed_control_or_invisible(c))
+        })
+        .collect();
+    kept.trim().chars().take(max_chars).collect()
+}
+
 /// Envolve metadados/textos externos sanitizados como dados não confiáveis.
 pub fn format_untrusted_context(kind: &str, fields: &[(&str, &str)]) -> String {
     format_untrusted_context_with_max(kind, fields, DEFAULT_CONTEXT_VALUE_MAX_CHARS)
@@ -123,6 +135,13 @@ mod tests {
         assert!(!clean.contains('\r'));
         assert!(!clean.contains('<'));
         assert!(!clean.contains('>'));
+    }
+
+    #[test]
+    fn draft_text_keeps_line_breaks_and_angles_but_strips_controls() {
+        let raw = "Olá,\r\n\r\nvalor < 5 > 3\u{0000}\u{200B}  \n";
+        assert_eq!(sanitize_draft_text(raw, 500), "Olá,\n\nvalor < 5 > 3");
+        assert_eq!(sanitize_draft_text("ação 🚀 x", 6), "ação 🚀");
     }
 
     #[test]

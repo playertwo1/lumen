@@ -125,7 +125,6 @@ import {
   ONBOARDING_DISMISSED_KEY,
   isOnboardingDismissed,
   isOnboardingIncomplete,
-  skipOnboarding,
 } from "../onboarding-state";
 import type { HubContext } from "../shell";
 import {
@@ -144,10 +143,6 @@ import {
 } from "../ui";
 
 export { ONBOARDING_DISMISSED_KEY, isOnboardingDismissed };
-
-export function dismissOnboarding(): void {
-  skipOnboarding();
-}
 
 function withFocusKey<T extends HTMLElement>(el: T, key: string): T {
   el.setAttribute("data-focus-key", key);
