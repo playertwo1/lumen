@@ -7,8 +7,11 @@
 // (coucou-hook, lumen-firefox-host), pelo `cargo metadata --offline --locked` (não
 // compila). Fora: o que é só dev ou build, e os crates do próprio repositório.
 // npm: as dependências de produção de windows/package-lock.json, com o texto lido de
-// windows/node_modules. Não usa rede nem pacote novo. A saída não tem data nem caminho
-// local, e textos iguais aparecem uma vez só, com os pacotes que os usam.
+// windows/node_modules. Nativas: as bibliotecas C/C++ que sherpa-onnx-sys liga
+// estaticamente, e os pacotes Rust sem arquivo de licença, ambos descritos e com texto
+// em scripts/licencas-extra/ (índice indice.json). Não usa rede nem pacote novo. A saída
+// não tem data nem caminho local, e textos iguais aparecem uma vez só, com os pacotes
+// que os usam.
 
 import { execFileSync } from "node:child_process";
 import {
@@ -23,6 +26,7 @@ import { fileURLToPath } from "node:url";
 
 const WINDOWS = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SAIDA = join(WINDOWS, "..", "THIRD-PARTY-LICENSES.txt");
+const EXTRA = join(WINDOWS, "scripts", "licencas-extra");
 const RAIZES_RUST = ["coucou", "coucou-hook", "lumen-firefox-host"];
 const ALVO = "x86_64-pc-windows-msvc";
 const ARQUIVO_LICENCA = /^(LICEN[CS]E|UNLICEN[CS]E|COPYING|NOTICE)/i;
@@ -179,8 +183,8 @@ function montarArquivo(registros) {
     grupos.get(r.texto).push(r);
   }
   const blocos = [...grupos.entries()];
-  const rust = registros.filter((r) => r.origem === "Rust").length;
-  const npm = registros.length - rust;
+  const contar = (origem) =>
+    registros.filter((r) => r.origem === origem).length;
 
   const linhas = [
     "Licenças de terceiros do Lumen",
@@ -189,7 +193,7 @@ function montarArquivo(registros) {
     "",
     "Gerado por windows/scripts/licencas.mjs (npm run licencas, em windows/). Não editar à mão.",
     "",
-    `Pacotes: ${rust} Rust e ${npm} npm. Textos de licença diferentes: ${blocos.length}.`,
+    `Pacotes: ${contar("Rust")} Rust, ${contar("npm")} npm e ${contar("nativa")} bibliotecas nativas. Textos de licença diferentes: ${blocos.length}.`,
   ];
   blocos.forEach(([texto, membros], i) => {
     linhas.push(
@@ -241,12 +245,54 @@ function relatar(registros) {
   console.log(`Sem arquivo de licença no pacote: ${semTexto.length}`);
 }
 
+// Bibliotecas nativas do índice (que o cargo não lista) e textos de pacotes Rust sem
+// arquivo de licença. Falha se a versão do sherpa-onnx-sys no Cargo.lock mudou: aí o
+// índice precisa ser revisto antes de o arquivo sair.
+function aplicarExtra(registros) {
+  const indice = JSON.parse(readFileSync(join(EXTRA, "indice.json"), "utf8"));
+  const sys = registros.find(
+    (r) => r.origem === "Rust" && r.nome === "sherpa-onnx-sys",
+  );
+  if (!sys || sys.versao !== indice["sherpa-onnx-sys"]) {
+    throw new Error(
+      `sherpa-onnx-sys ${sys?.versao ?? "ausente"} não bate com scripts/licencas-extra/indice.json (${indice["sherpa-onnx-sys"]}): revise as bibliotecas nativas`,
+    );
+  }
+  for (const item of indice.itens) {
+    const texto = lerTexto(join(EXTRA, item.arquivo));
+    if (item.origem === "nativa") {
+      registros.push({
+        origem: "nativa",
+        nome: item.nome,
+        versao: item.versao,
+        licenca: item.licenca,
+        texto,
+        caminho: `ligada por sherpa-onnx-sys (build.rs): ${item.bibliotecas.join(", ")}`,
+      });
+      continue;
+    }
+    const r = registros.find(
+      (x) =>
+        x.origem === "Rust" && x.nome === item.nome && x.versao === item.versao,
+    );
+    if (!r) {
+      throw new Error(
+        `${item.nome} ${item.versao} não está no grafo do app: revise o índice`,
+      );
+    }
+    if (!r.texto) r.texto = texto;
+  }
+  return registros;
+}
+
 function principal() {
-  const registros = [...coletarRust(), ...coletarNpm()].sort((a, b) => {
-    const x = chaveOrdem(a);
-    const y = chaveOrdem(b);
-    return x < y ? -1 : x > y ? 1 : 0;
-  });
+  const registros = aplicarExtra([...coletarRust(), ...coletarNpm()]).sort(
+    (a, b) => {
+      const x = chaveOrdem(a);
+      const y = chaveOrdem(b);
+      return x < y ? -1 : x > y ? 1 : 0;
+    },
+  );
   writeFileSync(SAIDA, montarArquivo(registros), "utf8");
   console.log(`Gravado: ${registros.length} pacotes.`);
   relatar(registros);

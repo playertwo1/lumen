@@ -1,0 +1,203 @@
+{
+  "sherpa-onnx-sys": "1.13.8",
+  "itens": [
+    {
+      "origem": "nativa",
+      "nome": "sherpa-onnx",
+      "versao": "1.13.8",
+      "licenca": "Apache-2.0",
+      "fonte": "https://github.com/k2-fsa/sherpa-onnx",
+      "ref": "v1.13.8",
+      "arquivo": "sherpa-onnx.txt",
+      "bibliotecas": ["sherpa-onnx-c-api", "sherpa-onnx-core"]
+    },
+    {
+      "origem": "nativa",
+      "nome": "openfst",
+      "versao": "1.8.5-2026-07-09",
+      "licenca": "Apache-2.0",
+      "fonte": "https://github.com/csukuangfj/openfst",
+      "ref": "v1.8.5-2026-07-09",
+      "arquivo": "openfst.txt",
+      "bibliotecas": ["sherpa-onnx-fst", "sherpa-onnx-fstfar"]
+    },
+    {
+      "origem": "nativa",
+      "nome": "kaldifst",
+      "versao": "1.8.0",
+      "licenca": "Apache-2.0",
+      "fonte": "https://github.com/k2-fsa/kaldifst",
+      "ref": "v1.8.0",
+      "arquivo": "kaldifst.txt",
+      "bibliotecas": ["sherpa-onnx-kaldifst-core"]
+    },
+    {
+      "origem": "nativa",
+      "nome": "kaldi-decoder",
+      "versao": "0.3.0",
+      "licenca": "Apache-2.0",
+      "fonte": "https://github.com/k2-fsa/kaldi-decoder",
+      "ref": "v0.3.0",
+      "arquivo": "kaldi-decoder.txt",
+      "bibliotecas": ["kaldi-decoder-core"]
+    },
+    {
+      "origem": "nativa",
+      "nome": "kaldi-native-fbank",
+      "versao": "1.22.3",
+      "licenca": "Apache-2.0",
+      "fonte": "https://github.com/csukuangfj/kaldi-native-fbank",
+      "ref": "v1.22.3",
+      "arquivo": "kaldi-native-fbank.txt",
+      "bibliotecas": ["kaldi-native-fbank-core"]
+    },
+    {
+      "origem": "nativa",
+      "nome": "kissfft",
+      "versao": "febd4cae",
+      "licenca": "BSD-3-Clause",
+      "fonte": "https://github.com/mborgerding/kissfft",
+      "ref": "febd4caeed32e33ad8b2e0bb5ea77542c40f18ec",
+      "arquivo": "kissfft.txt",
+      "bibliotecas": ["kissfft-float"]
+    },
+    {
+      "origem": "nativa",
+      "nome": "espeak-ng",
+      "versao": "ed530aa1",
+      "licenca": "GPL-3.0 (COPYING); partes em Apache-2.0, BSD-2-Clause e licença UCD",
+      "fonte": "https://github.com/csukuangfj/espeak-ng",
+      "ref": "ed530aa113046142eb5115cf2fc9157854d0ffe1",
+      "arquivo": "espeak-ng.txt",
+      "bibliotecas": ["espeak-ng"]
+    },
+    {
+      "origem": "nativa",
+      "nome": "ucd",
+      "versao": "ed530aa1",
+      "licenca": "licença UCD (COPYING.UCD do espeak-ng)",
+      "fonte": "https://github.com/csukuangfj/espeak-ng/tree/ed530aa113046142eb5115cf2fc9157854d0ffe1/src/ucd-tools",
+      "ref": "ed530aa113046142eb5115cf2fc9157854d0ffe1",
+      "arquivo": "espeak-ng.txt",
+      "bibliotecas": ["ucd"]
+    },
+    {
+      "origem": "nativa",
+      "nome": "piper-phonemize",
+      "versao": "f3ff95af",
+      "licenca": "MIT",
+      "fonte": "https://github.com/csukuangfj/piper-phonemize",
+      "ref": "f3ff95afc03640bc1399e113e83361192a2fafb4",
+      "arquivo": "piper-phonemize.txt",
+      "bibliotecas": ["piper_phonemize"]
+    },
+    {
+      "origem": "nativa",
+      "nome": "simple-sentencepiece",
+      "versao": "0.7",
+      "licenca": "Apache-2.0",
+      "fonte": "https://github.com/pkufool/simple-sentencepiece",
+      "ref": "v0.7",
+      "arquivo": "simple-sentencepiece.txt",
+      "bibliotecas": ["ssentencepiece_core"]
+    },
+    {
+      "origem": "nativa",
+      "nome": "onnxruntime",
+      "versao": "1.28.2",
+      "licenca": "MIT; componentes com as licenças de ThirdPartyNotices.txt",
+      "fonte": "https://github.com/microsoft/onnxruntime",
+      "ref": "v1.28.2",
+      "arquivo": "onnxruntime.txt",
+      "bibliotecas": ["onnxruntime"],
+      "componentes": [
+        { "nome": "abseil-cpp", "versao": "20250814.0" },
+        { "nome": "protobuf (libprotobuf-lite)", "versao": "v21.12" },
+        { "nome": "re2", "versao": "2024-07-02" },
+        { "nome": "pytorch cpuinfo", "versao": "4628dc06" },
+        { "nome": "onnx", "versao": "v1.22.0" }
+      ]
+    },
+    {
+      "origem": "Rust",
+      "nome": "alloc-stdlib",
+      "versao": "0.2.4",
+      "licenca": "BSD-3-Clause",
+      "fonte": "https://github.com/dropbox/rust-alloc-no-stdlib",
+      "ref": "ae42d22078b98549e987d2f03d12df7b984fde47",
+      "arquivo": "alloc-stdlib.txt"
+    },
+    {
+      "origem": "Rust",
+      "nome": "alloc-stdlib",
+      "versao": "0.3.0",
+      "licenca": "BSD-3-Clause",
+      "fonte": "https://github.com/dropbox/rust-alloc-no-stdlib",
+      "ref": "0a81fd6928ea3b33c8cd484aa4575d50ffb98012",
+      "arquivo": "alloc-stdlib.txt"
+    },
+    {
+      "origem": "Rust",
+      "nome": "clipboard-win",
+      "versao": "5.4.1",
+      "licenca": "BSL-1.0",
+      "fonte": "https://github.com/DoumanAsh/clipboard-win",
+      "ref": "3b27cf2bfd1adcfa6e0264eb51c1025ddaf0f342",
+      "arquivo": "clipboard-win.txt"
+    },
+    {
+      "origem": "Rust",
+      "nome": "dasp_sample",
+      "versao": "0.11.0",
+      "licenca": "MIT OR Apache-2.0",
+      "fonte": "https://github.com/rustaudio/sample",
+      "ref": "97c3bb9b2363c0b46ac1633858bf1054fd02a980",
+      "arquivo": "dasp-sample.txt"
+    },
+    {
+      "origem": "Rust",
+      "nome": "defmt-parser",
+      "versao": "1.0.0",
+      "licenca": "MIT OR Apache-2.0",
+      "fonte": "https://github.com/knurling-rs/defmt",
+      "ref": "4a8cdb44891ed57b8ff5a023b6bec7137c48708f",
+      "arquivo": "defmt-parser.txt"
+    },
+    {
+      "origem": "Rust",
+      "nome": "webview2-com",
+      "versao": "0.39.1",
+      "licenca": "MIT",
+      "fonte": "https://github.com/wravery/webview2-rs",
+      "ref": "edc2caf886175ccaebe86078c9cfe1ae2a187328",
+      "arquivo": "webview2-rs.txt"
+    },
+    {
+      "origem": "Rust",
+      "nome": "webview2-com-macros",
+      "versao": "0.8.1",
+      "licenca": "MIT",
+      "fonte": "https://github.com/wravery/webview2-rs",
+      "ref": "dffa41a8a46d3f5565eefbff2de57d38d399f158",
+      "arquivo": "webview2-rs.txt"
+    },
+    {
+      "origem": "Rust",
+      "nome": "webview2-com-sys",
+      "versao": "0.39.1",
+      "licenca": "MIT",
+      "fonte": "https://github.com/wravery/webview2-rs",
+      "ref": "edc2caf886175ccaebe86078c9cfe1ae2a187328",
+      "arquivo": "webview2-rs.txt"
+    },
+    {
+      "origem": "Rust",
+      "nome": "yasna",
+      "versao": "0.5.2",
+      "licenca": "MIT OR Apache-2.0",
+      "fonte": "https://github.com/qnighy/yasna.rs",
+      "ref": "b7e65f9a4c317494cce2d18ea02b3d6eaaea7985",
+      "arquivo": "yasna.txt"
+    }
+  ]
+}

@@ -121,6 +121,14 @@ const EXCECOES = [
     motivo: "contato público de licença do projeto original (upstream)",
   },
   {
+    // Texto do ThirdPartyNotices.txt do ONNX Runtime v1.28.2, copiado sem alteração:
+    // e-mails públicos de autores dos componentes (copyright), não dados do dono.
+    arq: /^windows\/scripts\/licencas-extra\/onnxruntime\.txt$/,
+    cat: "email",
+    motivo:
+      "contatos públicos de autores de componentes no texto de licença do ONNX Runtime (upstream)",
+  },
+  {
     arq: /^docs\/arquivadas\/releases\/releases-windows\.md$/,
     cat: "telefone",
     quando: /workflow|Preflight/i,

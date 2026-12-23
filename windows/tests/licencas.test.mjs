@@ -1,7 +1,8 @@
 // Confere THIRD-PARTY-LICENSES.txt (gerado por scripts/licencas.mjs) sem rodar o
 // cargo: cada pacote npm de produção do lock está no arquivo com a versão certa; cada
 // Rust listado existe no Cargo.lock; cada dependência direta dos executáveis está na
-// lista; e o texto não tem caminho de usuário.
+// lista; cada item do índice de licencas-extra está no arquivo, e a versão de
+// sherpa-onnx-sys é a do Cargo.lock; e o texto não tem caminho de usuário.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -15,11 +16,13 @@ const ler = (arquivo) => readFileSync(join(RAIZ, arquivo), "utf8");
 
 const texto = ler("THIRD-PARTY-LICENSES.txt");
 
-// Cada pacote listado: "- nome versão (Rust|npm), licença: …".
+// Cada pacote listado: "- nome versão (Rust|npm|nativa), licença: …".
 const listados = new Map();
-for (const m of texto.matchAll(/^- (\S+) (\S+) \((Rust|npm)\)/gm)) {
+for (const m of texto.matchAll(/^- (\S+) (\S+) \((Rust|npm|nativa)\)/gm)) {
   listados.set(`${m[3]}|${m[1]}|${m[2]}`, true);
 }
+const EXTRA = join(WINDOWS, "scripts", "licencas-extra");
+const indice = JSON.parse(readFileSync(join(EXTRA, "indice.json"), "utf8"));
 const listadoNpm = (nome, versao) => listados.has(`npm|${nome}|${versao}`);
 const nomesRust = new Set(
   [...listados.keys()]
@@ -94,6 +97,32 @@ test("Rust: cada nome e versão listado existe no Cargo.lock", () => {
     .filter((par) => !lock.has(par));
   assert.ok(nomesRust.size > 0, "nenhum pacote Rust listado");
   assert.deepEqual(fora, []);
+});
+
+test("licencas-extra: cada item do índice está na lista com o texto, e o sherpa-onnx-sys é o do Cargo.lock", () => {
+  const lock = pacotesDoCargoLock();
+  const faltando = [];
+  if (!lock.has(`sherpa-onnx-sys|${indice["sherpa-onnx-sys"]}`)) {
+    faltando.push(
+      `sherpa-onnx-sys ${indice["sherpa-onnx-sys"]} não está no Cargo.lock: revise as bibliotecas nativas`,
+    );
+  }
+  for (const item of indice.itens) {
+    const chave = `${item.origem}|${item.nome}|${item.versao}`;
+    if (!listados.has(chave)) faltando.push(`${chave} não está na lista`);
+    if (item.origem === "Rust" && !lock.has(`${item.nome}|${item.versao}`)) {
+      faltando.push(`${chave} não está no Cargo.lock`);
+    }
+    const conteudo = readFileSync(join(EXTRA, item.arquivo), "utf8")
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n?/g, "\n")
+      .trim();
+    if (!texto.includes(conteudo)) {
+      faltando.push(`o texto de ${chave} não está no arquivo`);
+    }
+  }
+  assert.ok(indice.itens.length > 0, "o índice está vazio");
+  assert.deepEqual(faltando, []);
 });
 
 test("Rust: toda dependência direta do app e dos executáveis está na lista", () => {
