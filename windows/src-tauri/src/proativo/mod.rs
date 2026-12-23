@@ -1556,9 +1556,13 @@ pub fn proativo_registrar(
 pub fn proativo_pode_avisar(
     window: WebviewWindow,
     alert_type: politica::AlertType,
+    target_hash: Option<String>,
 ) -> Result<politica::DeliveryDecision, String> {
     crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
-    Ok(politica::check_delivery_now(alert_type, None))
+    Ok(politica::check_delivery_now(
+        alert_type,
+        target_hash.as_deref(),
+    ))
 }
 
 /// Lista todas as regras ativas (manuais e aprendidas) como frases simples para Ajustes.

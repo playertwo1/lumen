@@ -808,7 +808,15 @@ pub(crate) fn processar_leitura_radar_com_trecho(
         Resultado::Mudanca { ref para, .. } => {
             let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
             let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
-            let desfecho = radar.avaliar_mudanca(
+            let alvo_opaco = crate::proativo::estado::hash_id("radsrc", &fonte_id);
+            let preferencia = crate::proativo::politica::with_policy(|p| {
+                p.inferred_preference(
+                    crate::proativo::politica::AlertType::Vigia,
+                    Some(&alvo_opaco),
+                    now_ms,
+                )
+            });
+            let desfecho = radar.avaliar_mudanca_com_preferencia(
                 &fonte_id,
                 &interest_id,
                 ClasseFonte::Autorizada,
@@ -817,6 +825,7 @@ pub(crate) fn processar_leitura_radar_com_trecho(
                 contexto,
                 now_ms,
                 minuto,
+                preferencia,
             );
             let nova = Some(RadarRef {
                 hash: para.hash.clone(),
@@ -937,7 +946,19 @@ pub(crate) fn drenar_radar_para_saida(
     }
     let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
     let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
-    let liberados = radar.soltar_avisos(doser, modos, contexto, now_ms, minuto, zone, quiet);
+    let preferencia = crate::proativo::politica::with_policy(|p| {
+        p.inferred_preference(crate::proativo::politica::AlertType::Vigia, None, now_ms)
+    });
+    let liberados = radar.soltar_avisos_com_preferencia(
+        doser,
+        modos,
+        contexto,
+        now_ms,
+        minuto,
+        zone,
+        quiet,
+        preferencia,
+    );
     for (chave, assunto_id) in liberados {
         let Some(interest_id) = radar.id_por_assunto(&assunto_id) else {
             continue;

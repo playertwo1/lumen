@@ -504,3 +504,67 @@ test("confirmarAcao propaga erro em pt-BR e trata checagem agendada criar_tarefa
   assert.equal(execErr.ok, false);
   assert.match(execErr.error, /expir/i);
 });
+
+test("permitidoPelaPolitica encaminha instrucaoId e targetHash para proativo_pode_avisar", async () => {
+  const prevInvoke = internals.invoke;
+  const policyCalls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_pode_avisar") {
+      policyCalls.push(args);
+      return { allowed: false, resumeNotice: false };
+    }
+    if (cmd === "proativo_silencio_ativo") return false;
+    if (cmd === "quiet_state") return { locked: false, busy: null };
+    return prevInvoke(cmd, args);
+  };
+  try {
+    const host = {
+      open: () => {},
+      close: () => {},
+      push: () => {},
+      alert: () => true,
+    };
+    State.settings.falaInstrucoes = [
+      {
+        id: "inst-42",
+        texto: "Checar pendências",
+        hora: 9,
+        minuto: 0,
+        diasUteis: false,
+        ligada: true,
+      },
+    ];
+    State.settings.falaCaladas = {};
+    const now = new Date(2026, 11, 20, 9, 5, 0);
+    await Falas.checkInstrucoes(host, now);
+    assert.ok(
+      policyCalls.some(
+        (c) => c.alertType === "instrucao" && c.targetHash === "inst-42",
+      ),
+      "checkInstrucoes deve encaminhar devida.id como targetHash",
+    );
+
+    // Snoozed re-delivery encaminha item.targetHash
+    policyCalls.length = 0;
+    Falas.show(host, {
+      kind: "instrucao",
+      instrucaoId: "inst-42",
+      title: "O Lumen deu uma olhada",
+      lines: ["Aviso adiado"],
+      actions: ["depois"],
+    });
+    const snoozeStart = new Date(2026, 11, 20, 10, 0, 0);
+    Falas.adiarDepois(snoozeStart, 60 * 60 * 1000);
+    const afterSnooze = new Date(2026, 11, 20, 11, 5, 0);
+    await Falas.checkAdiadas(host, afterSnooze);
+    assert.ok(
+      policyCalls.some(
+        (c) => c.alertType === "instrucao" && c.targetHash === "inst-42",
+      ),
+      "checkAdiadas deve encaminhar item.targetHash para proativo_pode_avisar",
+    );
+  } finally {
+    internals.invoke = prevInvoke;
+    State.settings.falaInstrucoes = [];
+  }
+});

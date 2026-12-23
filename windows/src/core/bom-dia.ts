@@ -402,7 +402,8 @@ class FalasController {
       }
       if (await this.emSilencio(item.kind)) return;
       if (await this.emSilencioOs()) return;
-      if (!(await this.permitidoPelaPolitica(host, item.kind))) return;
+      if (!(await this.permitidoPelaPolitica(host, item.kind, item.targetHash)))
+        return;
       if (!this.quiet()) return;
       removerAdiada(item.kind, item.targetHash);
       this.show(host, falaParaMostrar);
@@ -592,7 +593,14 @@ class FalasController {
         try {
           if (await this.emSilencio("instrucao")) return;
           if (await this.emSilencioOs()) return;
-          if (!(await this.permitidoPelaPolitica(host, "instrucao"))) return;
+          if (
+            !(await this.permitidoPelaPolitica(
+              host,
+              "instrucao",
+              fala.instrucaoId,
+            ))
+          )
+            return;
           const atual = this.pendente;
           if (!atual || !this.quiet()) return;
           const caladasAgora = State.settings.falaCaladas;
@@ -635,7 +643,8 @@ class FalasController {
     try {
       if (await this.emSilencio("instrucao")) return;
       if (await this.emSilencioOs()) return;
-      if (!(await this.permitidoPelaPolitica(host, "instrucao"))) return;
+      if (!(await this.permitidoPelaPolitica(host, "instrucao", devida.id)))
+        return;
       // Uma volta seguinte no mesmo minuto não repete a chamada: `checking` segura enquanto esta roda, e o
       // dia só é marcado quando o Rust diz um fim que encerra (L-MB3); falha ou ocupado tenta aos 15 e 30 min.
       let r: FalaInstrucaoResultado | null = null;
@@ -964,8 +973,9 @@ class FalasController {
   private async permitidoPelaPolitica(
     host: FalaHost,
     kind: string,
+    targetHash?: string | null,
   ): Promise<boolean> {
-    const decision = await Bridge.proativoPodeAvisar(kind);
+    const decision = await Bridge.proativoPodeAvisar(kind, targetHash);
     if (!decision) return true;
     if (decision.resumeNotice) {
       this.show(host, falaAutoPausa());
