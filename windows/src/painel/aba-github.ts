@@ -53,6 +53,22 @@ import {
   type ReposEstado,
 } from "../core/aba-github";
 import type { InventarioGithub, RepoGithub } from "../core/github-conta";
+import {
+  FILTROS_PR,
+  contagemDe,
+  corChecks,
+  filtrarPrs,
+  rotuloChecks,
+  rotuloConflito,
+  rotuloEstadoPr,
+  rotuloFiltroPr,
+  type FiltroPr,
+  type IssueTriagem,
+  type PrTriagem,
+  type ReleaseTriagem,
+  type Triagem,
+  type TriagemAberta,
+} from "../core/github-triagem";
 import { t } from "../i18n/i18n";
 import { paneErrorView } from "./pane-error";
 
@@ -87,6 +103,12 @@ export interface GitHubTabOptions {
   onFavorito?(nome: string): void;
   /** Lê os repositórios de novo (botão Atualizar da vista e da falha). */
   reloadRepos?(): void;
+  /** A triagem aberta do repositório escolhido na vista (o painel lê ao apertar "Triagem"). */
+  triagem?: TriagemAberta | null;
+  onTriagem?(repo: string): void;
+  onTriagemFechar?(): void;
+  onTriagemFiltro?(filtro: FiltroPr): void;
+  reloadTriagem?(): void;
 }
 
 /** Abre um link já checado pelo filtro de github.com; sem link, nada acontece. */
@@ -450,6 +472,17 @@ function repoRow(
       }),
     ),
   );
+  if (o.onTriagem)
+    row.append(
+      h("button", {
+        type: "button",
+        class: "pn-btn plain",
+        "aria-label": `${t("Triage")}: ${r.nameWithOwner}`,
+        "data-focus-key": `gh:triage:${r.nameWithOwner}`,
+        text: t("Triage"),
+        onclick: () => o.onTriagem?.(r.nameWithOwner),
+      }),
+    );
   if (link)
     row.append(
       h("button", {
@@ -461,6 +494,211 @@ function repoRow(
       }),
     );
   return row;
+}
+
+/** Um botão com chave de foco: a tela o acha de novo depois de desenhar, e o foco fica onde estava. */
+function keyedButton(
+  label: string,
+  key: string,
+  run: () => void,
+  kind: "primary" | "plain" = "plain",
+): HTMLElement {
+  const el = button(label, run, kind);
+  el.setAttribute("data-focus-key", key);
+  return el;
+}
+
+/** Uma PR da triagem: título, número e autor, o estado escrito, o CI, a revisão, o conflito e a data. */
+function prTriagemRow(p: PrTriagem): HTMLElement {
+  const link = safeGitHubUrl(p.url);
+  const chips: HTMLElement[] = [
+    chip(rotuloEstadoPr(p.estado), "draft"),
+    chip(rotuloChecks(p.checks), "ci", corChecks(p.checks)),
+    chip(reviewWord(p.revisao) ?? t("No review yet"), "review"),
+  ];
+  if (p.estado === "aberta" || p.estado === "rascunho")
+    chips.push(chip(rotuloConflito(p.conflito), "review"));
+  chips.push(chip(t("Created {when}", { when: quando(p.criadaEm) }), "draft"));
+  const row = h(
+    "div",
+    { class: "pn-row pn-repo-row" },
+    h(
+      "div",
+      { class: "pn-row-text" },
+      h("div", { class: "pn-row-title", text: p.title }),
+      h("div", {
+        class: "pn-row-sub",
+        text: [`#${p.number}`, p.autor].filter(Boolean).join(" · "),
+      }),
+      h("div", { class: "pn-gh-chips" }, ...chips),
+    ),
+  );
+  if (link)
+    row.append(
+      keyedButton(t("Open on GitHub"), `gh:triage:pr:${p.number}`, () =>
+        open(link),
+      ),
+    );
+  return row;
+}
+
+/** Uma issue aberta da triagem: título, número, autor e a data de criação. */
+function issueTriagemRow(i: IssueTriagem): HTMLElement {
+  const link = safeGitHubUrl(i.url);
+  const row = h(
+    "div",
+    { class: "pn-row pn-repo-row" },
+    h(
+      "div",
+      { class: "pn-row-text" },
+      h("div", { class: "pn-row-title", text: i.title }),
+      h("div", {
+        class: "pn-row-sub",
+        text: [`#${i.number}`, i.autor].filter(Boolean).join(" · "),
+      }),
+      h(
+        "div",
+        { class: "pn-gh-chips" },
+        chip(t("Created {when}", { when: quando(i.criadaEm) }), "draft"),
+      ),
+    ),
+  );
+  if (link)
+    row.append(
+      keyedButton(t("Open on GitHub"), `gh:triage:issue:${i.number}`, () =>
+        open(link),
+      ),
+    );
+  return row;
+}
+
+/** A última release do repositório, ou "Sem release". */
+function releaseTriagem(r: ReleaseTriagem | null): HTMLElement[] {
+  if (!r) return [empty(t("No release"))];
+  const link = safeGitHubUrl(r.url);
+  const row = h(
+    "div",
+    { class: "pn-row pn-repo-row" },
+    h(
+      "div",
+      { class: "pn-row-text" },
+      h("div", { class: "pn-row-title", text: r.nome }),
+      h("div", {
+        class: "pn-row-sub",
+        text: t("Published {when}", { when: quando(r.publicadaEm) }),
+      }),
+    ),
+  );
+  if (link)
+    row.append(
+      keyedButton(t("Open on GitHub"), "gh:triage:release", () => open(link)),
+    );
+  return [row];
+}
+
+/** O corpo da triagem com a leitura pronta: a origem e a hora, as PRs (filtradas) com "N de M", as issues e a release. */
+function triagemCorpo(tr: Triagem, filtro: FiltroPr): HTMLElement[] {
+  const out: HTMLElement[] = [
+    h("div", {
+      class: "pn-small",
+      text: t("Read from GitHub with the GitHub CLI at {when}", {
+        when: quando(tr.lidoEm),
+      }),
+    }),
+    sectionHeading(
+      `${t("Pull requests")} · ${contagemDe(tr.prs.length, tr.prsTotal)}`,
+    ),
+  ];
+  const prs = filtrarPrs(tr.prs, filtro);
+  if (tr.prs.length === 0)
+    out.push(
+      h("div", {
+        class: "pn-small pn-group-empty",
+        text: t("No pull request yet."),
+      }),
+    );
+  else if (prs.length === 0)
+    out.push(
+      h("div", {
+        class: "pn-small pn-group-empty",
+        text: t("No pull request matches this filter."),
+      }),
+    );
+  else out.push(...prs.map(prTriagemRow));
+  out.push(
+    sectionHeading(
+      `${t("Open issues")} · ${contagemDe(tr.issues.length, tr.issuesTotal)}`,
+    ),
+  );
+  if (tr.issues.length === 0)
+    out.push(
+      h("div", { class: "pn-small pn-group-empty", text: t("No open issue.") }),
+    );
+  else out.push(...tr.issues.map(issueTriagemRow));
+  out.push(sectionHeading(t("Latest release")), ...releaseTriagem(tr.release));
+  return out;
+}
+
+/**
+ * O detalhe da triagem de um repositório. Cabeçalho, Atualizar e o filtro ficam sempre na tela, com as chaves
+ * de foco, para o foco não se perder ao atualizar; só o corpo muda: carregando, erro, ou a triagem.
+ */
+function triagemDetail(a: TriagemAberta, o: GitHubTabOptions): HTMLElement[] {
+  const out: HTMLElement[] = [
+    h(
+      "div",
+      { class: "pn-gh-detail-head" },
+      h("h2", { class: "pn-title", text: t("Triage") }),
+      keyedButton(t("Close triage"), "gh:triage:fechar", () =>
+        o.onTriagemFechar?.(),
+      ),
+    ),
+    h("div", { class: "pn-sub", text: a.repo }),
+    h(
+      "div",
+      { class: "pn-actions" },
+      keyedButton(
+        t("Update"),
+        "gh:triage:atualizar",
+        () => o.reloadTriagem?.(),
+        "primary",
+      ),
+    ),
+    h(
+      "div",
+      {
+        class: "pn-actions pn-gh-views",
+        role: "group",
+        "aria-label": t("Filter pull requests by state"),
+      },
+      ...FILTROS_PR.map((f) =>
+        h("button", {
+          type: "button",
+          class: f === a.filtro ? "pn-btn primary" : "pn-btn plain",
+          "aria-pressed": String(f === a.filtro),
+          "data-focus-key": `gh:triage:filtro:${f}`,
+          text: rotuloFiltroPr(f),
+          onclick: () => o.onTriagemFiltro?.(f),
+        }),
+      ),
+    ),
+  ];
+  const e = a.estado;
+  if (e.kind === "loading") {
+    out.push(empty(GH_STRINGS.loading));
+  } else if (e.kind === "error") {
+    out.push(
+      paneErrorView({
+        message: e.text,
+        onRetry: () => o.reloadTriagem?.(),
+        dedupeKey: "painel-github-triagem-err",
+        focusKeyPrefix: "gh:triage:erro",
+      }),
+    );
+  } else {
+    out.push(...triagemCorpo(e.triagem, a.filtro));
+  }
+  return out;
 }
 
 /**
@@ -577,9 +815,9 @@ function reposTab(o: GitHubTabOptions): HTMLElement {
     h(
       "div",
       { class: "pn-pane pn-detail pn-detail-scroll pn-gh-detail" },
-      ...out,
+      ...(o.triagem ? triagemDetail(o.triagem, o) : out),
     ),
-    t("Repositories"),
+    o.triagem ? t("Triage") : t("Repositories"),
   );
   return h("div", { class: "pn-split" }, lista, detail);
 }

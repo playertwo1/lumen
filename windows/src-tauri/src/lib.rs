@@ -52,6 +52,7 @@ mod github;
 mod github_conta;
 mod github_drafts;
 mod github_prs;
+mod github_triagem;
 mod google;
 mod herdr;
 mod hooks;
@@ -1945,6 +1946,7 @@ pub fn run() {
             github_prs::github_prs_abertas,
             github_prs::github_pr_pasta,
             github_prs::github_pr_agente,
+            github_triagem::github_triagem_ler,
             github_drafts::github_draft_repositories,
             github_drafts::github_create_draft,
             open_settings_window,

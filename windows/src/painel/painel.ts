@@ -64,6 +64,13 @@ import {
   type ReposEstado,
 } from "../core/aba-github";
 import { GithubContaBridge } from "../core/github-conta";
+import {
+  GithubTriagemBridge,
+  triagemAindaValida,
+  type FiltroPr,
+  type TriagemAberta,
+  type TriagemEstado,
+} from "../core/github-triagem";
 import type { HistorySession, HistoryState } from "../core/agent-usage";
 import {
   AjudantesBridge,
@@ -398,6 +405,8 @@ interface PainelPayloadState {
   githubView: GhView;
   githubRepos: ReposEstado | undefined;
   githubFavoritos: Set<string> | null;
+  /** A triagem aberta na vista Repositórios (um repositório, o filtro e a leitura). Some ao esconder o painel. */
+  githubTriagem: TriagemAberta | null;
   mailState: MailState | null;
   loadedOnce: boolean;
   /** Aba Quadro: "Mostrar concluídas", cartão destacado e o motivo de um "Mover" ou ação do Orbit que falhou. */
@@ -550,6 +559,7 @@ function initialPayloadState(): PainelPayloadState {
     githubView: "atividade",
     githubRepos: undefined,
     githubFavoritos: null,
+    githubTriagem: null,
     quadroHighlight: null,
     quadroActionError: "",
     orbit: {},
@@ -650,6 +660,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   const nav: PainelNavState = initialNavState();
   let area: PainelArea = nav.area;
   let shown = false;
+  /** Número da última leitura de triagem pedida: a resposta de uma leitura anterior é descartada. */
+  let triagemSeq = 0;
   let hasClosedOnce = false;
   let timer: number | null = null;
   /** O timer curto da conversa ao vivo aberta: só existe com o painel à mostra nela (nunca com a ilha escondida). */
@@ -3925,9 +3937,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       onView: (view) => {
         st.githubView = view;
         if (view === "repositorios") loadGithubRepos();
+        else fecharTriagemSilenciosa();
         draw();
       },
       repos: st.githubRepos,
+      triagem: st.githubView === "repositorios" ? st.githubTriagem : null,
+      onTriagem: (repo) => abrirTriagem(repo),
+      onTriagemFechar: () => fecharTriagem(),
+      onTriagemFiltro: (filtro) => filtrarTriagem(filtro),
+      reloadTriagem: () => {
+        const aberta = st.githubTriagem;
+        if (aberta) abrirTriagem(aberta.repo, aberta.filtro);
+      },
       favoritos:
         st.githubView === "repositorios" ? githubFavoritos() : undefined,
       onFavorito: (nome) => {
@@ -3959,6 +3980,50 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     } catch {
       // Sem armazenamento, o favorito vale até fechar o painel.
     }
+  }
+
+  /**
+   * Lê a triagem de um repositório (PRs, issues e release) pela conta do `gh`. Sem cache: cada leitura vai ao
+   * GitHub. Zera antes, para os dados de outro repositório não ficarem à vista, e só a última leitura pedida
+   * vale: a resposta de um repositório anterior (ou de antes de fechar o painel) é descartada.
+   */
+  function abrirTriagem(repo: string, filtro: FiltroPr = "todas") {
+    const seq = ++triagemSeq;
+    st.githubTriagem = { repo, filtro, estado: { kind: "loading" } };
+    draw();
+    void GithubTriagemBridge.ler(repo).then((r) => {
+      const aberta = st.githubTriagem;
+      if (
+        !shown ||
+        !aberta ||
+        !triagemAindaValida(aberta.repo, triagemSeq, repo, seq)
+      )
+        return;
+      const estado: TriagemEstado = !r.ok
+        ? { kind: "error", text: r.error }
+        : r.value.repo === repo
+          ? { kind: "ready", triagem: r.value }
+          : { kind: "error", text: t("Could not read this repository.") };
+      st.githubTriagem = { ...aberta, estado };
+      draw();
+    });
+  }
+
+  /** Fecha a triagem e descarta a leitura que ainda estiver no ar. */
+  function fecharTriagem() {
+    fecharTriagemSilenciosa();
+    draw();
+  }
+
+  function fecharTriagemSilenciosa() {
+    triagemSeq++;
+    st.githubTriagem = null;
+  }
+
+  function filtrarTriagem(filtro: FiltroPr) {
+    if (!st.githubTriagem) return;
+    st.githubTriagem = { ...st.githubTriagem, filtro };
+    draw();
   }
 
   /**
@@ -6271,6 +6336,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // Escondido: nenhum timer e nenhum texto de conversa, e-mail ou mídia fica em memória ou no DOM;
     // apenas o estado de navegação da sessão (aba, buscas, filtros e IDs selecionados) é preservado.
     saveNavState();
+    // A triagem em andamento não pode voltar depois de fechar o painel.
+    triagemSeq++;
     hasClosedOnce = true;
     closeZoom(false);
     closeChat(false);
