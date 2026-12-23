@@ -2592,6 +2592,34 @@ pub fn vigia_set_after(
     })
 }
 
+fn validate_radar_target_with<F, G>(
+    target: &str,
+    interest_exists: F,
+    host_allowed: G,
+) -> Result<(), String>
+where
+    F: FnOnce(&str) -> bool,
+    G: FnOnce(&str) -> bool,
+{
+    let (interest_id, url) = estado::parse_radar_target(target).map_err(String::from)?;
+    if !interest_exists(&interest_id) {
+        return Err("Este interesse não existe no radar.".into());
+    }
+    let alvo = crate::web::autorizacao::analisar_url(&url).map_err(|r| r.explicacao())?;
+    if !host_allowed(&alvo.host) {
+        return Err(
+            "Adicione esse domínio à lista permitida em Ajustes → Navegação web antes de monitorar."
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+fn validate_radar_target(target: &str) -> Result<(), String> {
+    let cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
+    validate_radar_target_with(target, interesses::existe, |host| cfg.na_lista(host))
+}
+
 /// Cria um vigia do catálogo. Ele nasce ligado (o dono acabou de configurá-lo); sem nenhum criado, nada roda.
 #[tauri::command]
 pub fn vigia_add(
@@ -2604,18 +2632,7 @@ pub fn vigia_add(
     crate::window_guard::only_hub(&window)?;
     let target = estado::clean_target(kind, &target).map_err(String::from)?;
     if kind == Kind::Radar {
-        let (interest_id, url) = estado::parse_radar_target(&target).map_err(String::from)?;
-        if !interesses::existe(&interest_id) {
-            return Err("Este interesse não existe no radar.".into());
-        }
-        let cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
-        let alvo = crate::web::autorizacao::analisar_url(&url).map_err(|r| r.explicacao())?;
-        if !cfg.na_lista(&alvo.host) {
-            return Err(
-                "Adicione esse domínio à lista permitida em Ajustes → Navegação web antes de monitorar."
-                    .into(),
-            );
-        }
+        validate_radar_target(&target)?;
     }
     let interval = interval_min.unwrap_or_else(|| kind.default_interval_min());
     if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&interval) {
@@ -2645,12 +2662,16 @@ pub fn vigia_add(
     })
 }
 
-fn apply_update(
+fn apply_update_with_radar_validator<F>(
     state: &mut State,
     ci: &mut HashMap<String, CiInfo>,
     id: &str,
     raw_target: &str,
-) -> Result<(), String> {
+    validate_radar: F,
+) -> Result<bool, String>
+where
+    F: FnOnce(&str) -> Result<(), String>,
+{
     let kind = state
         .vigias
         .iter()
@@ -2658,6 +2679,9 @@ fn apply_update(
         .map(|v| v.kind)
         .ok_or_else(|| "vigia não encontrado".to_string())?;
     let target = estado::clean_target(kind, raw_target).map_err(String::from)?;
+    if kind == Kind::Radar {
+        validate_radar(&target)?;
+    }
     if state
         .vigias
         .iter()
@@ -2678,8 +2702,19 @@ fn apply_update(
         v.next_ms = 0;
         state.pending.retain(|p| p.who != id);
         ci.remove(id);
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
+}
+
+#[cfg(test)]
+fn apply_update(
+    state: &mut State,
+    ci: &mut HashMap<String, CiInfo>,
+    id: &str,
+    raw_target: &str,
+) -> Result<(), String> {
+    apply_update_with_radar_validator(state, ci, id, raw_target, |_| Ok(())).map(|_| ())
 }
 
 /// Atualiza o alvo de um vigia no lugar, mantendo o mesmo id estável para não quebrar rotinas ligadas.
@@ -2691,6 +2726,20 @@ pub fn vigia_update(
     target: String,
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
+    let maybe_radar_target = {
+        let rt = runtime();
+        let Some(v) = rt.state.vigias.iter().find(|v| v.id == id) else {
+            return Err("vigia não encontrado".into());
+        };
+        if v.kind == Kind::Radar {
+            Some(estado::clean_target(Kind::Radar, &target).map_err(String::from)?)
+        } else {
+            None
+        }
+    };
+    if let Some(ref radar_target) = maybe_radar_target {
+        validate_radar_target(radar_target)?;
+    }
     {
         let mut rt = runtime();
         let Runtime {
@@ -2701,11 +2750,13 @@ pub fn vigia_update(
             radar_last_text,
             ..
         } = &mut *rt;
-        apply_update(state, ci, &id, &target)?;
-        radar_status.remove(&id);
-        radar_changes.remove(&id);
-        radar_last_text.remove(&id);
-        persist(state);
+        let changed = apply_update_with_radar_validator(state, ci, &id, &target, |_| Ok(()))?;
+        if changed {
+            radar_status.remove(&id);
+            radar_changes.remove(&id);
+            radar_last_text.remove(&id);
+            persist(state);
+        }
     }
     agendador::ensure(&app);
     let _ = app.emit("vigia-changed", ());
@@ -3739,6 +3790,80 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         assert_eq!(v.next_ms, 0);
         assert!(state.pending.iter().all(|p| p.who != "vg-3"));
         assert!(!ci.contains_key("vg-3"));
+    }
+
+    #[test]
+    fn apply_update_validates_radar_interest_and_allowlist_and_preserves_state_on_rejection() {
+        let mut state = State::default();
+        state.vigias.push(Vigia {
+            id: "vg-radar".into(),
+            kind: Kind::Radar,
+            target: "int-1|https://example.com/news".into(),
+            seen: vec!["hash-old".into()],
+            seeded: true,
+            radar_ref: Some("ref-1".into()),
+            enabled: true,
+            ..Vigia::default()
+        });
+        let mut ci = HashMap::new();
+
+        // Missing interest is rejected and preserves state.
+        let err_missing = apply_update_with_radar_validator(
+            &mut state,
+            &mut ci,
+            "vg-radar",
+            "int-missing|https://example.com/other",
+            |t| validate_radar_target_with(t, |id| id == "int-1", |_| true),
+        )
+        .unwrap_err();
+        assert_eq!(err_missing, "Este interesse não existe no radar.");
+        assert_eq!(state.vigias[0].target, "int-1|https://example.com/news");
+        assert_eq!(state.vigias[0].seen, vec!["hash-old"]);
+        assert!(state.vigias[0].seeded);
+        assert_eq!(state.vigias[0].radar_ref.as_deref(), Some("ref-1"));
+
+        // Non-allowlisted host is rejected and preserves state.
+        let err_host = apply_update_with_radar_validator(
+            &mut state,
+            &mut ci,
+            "vg-radar",
+            "int-1|https://blocked.example.org/feed",
+            |t| validate_radar_target_with(t, |id| id == "int-1", |h| h == "example.com"),
+        )
+        .unwrap_err();
+        assert!(err_host.contains("lista permitida"));
+        assert_eq!(state.vigias[0].target, "int-1|https://example.com/news");
+        assert_eq!(state.vigias[0].seen, vec!["hash-old"]);
+        assert!(state.vigias[0].seeded);
+        assert_eq!(state.vigias[0].radar_ref.as_deref(), Some("ref-1"));
+
+        // Whitespace-only edit is a no-op (returns changed = false) and preserves baseline.
+        let changed_noop = apply_update_with_radar_validator(
+            &mut state,
+            &mut ci,
+            "vg-radar",
+            " int-1 | https://example.com/news ",
+            |t| validate_radar_target_with(t, |id| id == "int-1", |h| h == "example.com"),
+        )
+        .unwrap();
+        assert!(!changed_noop);
+        assert_eq!(state.vigias[0].seen, vec!["hash-old"]);
+        assert_eq!(state.vigias[0].radar_ref.as_deref(), Some("ref-1"));
+
+        // Valid Radar edit updates target and resets baseline.
+        let changed = apply_update_with_radar_validator(
+            &mut state,
+            &mut ci,
+            "vg-radar",
+            "int-1|https://example.com/updates",
+            |t| validate_radar_target_with(t, |id| id == "int-1", |h| h == "example.com"),
+        )
+        .unwrap();
+        assert!(changed);
+        assert_eq!(state.vigias[0].target, "int-1|https://example.com/updates");
+        assert!(state.vigias[0].seen.is_empty());
+        assert!(!state.vigias[0].seeded);
+        assert!(state.vigias[0].radar_ref.is_none());
     }
 
     #[test]
