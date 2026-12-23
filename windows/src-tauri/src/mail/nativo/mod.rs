@@ -289,16 +289,24 @@ async fn chamar(c: &Conta, ch: &graph::Chamada) -> Result<Value, String> {
 }
 
 /// As mensagens da Entrada do Gmail: a lista só traz ids, então os cabeçalhos vêm em lotes de 10
-/// pedidos ao mesmo tempo.
+/// pedidos ao mesmo tempo. Retém `List-Unsubscribe` / `List-Unsubscribe-Post` já retornados sem
+/// chamadas extras.
 async fn listar_gmail(
     c: &Conta,
     limite: usize,
     busca: &str,
     off: i64,
-) -> Result<Vec<super::outlook::Message>, String> {
+) -> Result<
+    (
+        Vec<super::outlook::Message>,
+        Vec<super::unsubscribe::SenderMessage>,
+    ),
+    String,
+> {
     let ids = gmail::ids(&chamar(c, &gmail::listar_ids(limite, busca)).await?);
     let tok = token(c).await?;
     let mut out = Vec::with_capacity(ids.len());
+    let mut descadastros = Vec::with_capacity(ids.len());
     for lote in ids.chunks(10) {
         let mut tarefas = tokio::task::JoinSet::new();
         for id in lote {
@@ -307,11 +315,17 @@ async fn listar_gmail(
         }
         while let Some(r) = tarefas.join_next().await {
             if let Ok(Ok(v)) = r {
-                out.extend(gmail::mensagem(&v, &c.id, &c.email, off));
+                if let Some(message) = gmail::mensagem(&v, &c.id, &c.email, off) {
+                    descadastros.push(super::unsubscribe::SenderMessage {
+                        message: message.clone(),
+                        unsubscribe: gmail::unsubscribe_de(&v),
+                    });
+                    out.push(message);
+                }
             }
         }
     }
-    Ok(out)
+    Ok((out, descadastros))
 }
 
 fn alvo(entry_id: &str) -> Result<(Conta, String), String> {
@@ -333,6 +347,7 @@ fn kql(raw: &str) -> String {
 
 struct LeituraConta {
     mensagens: Vec<super::outlook::Message>,
+    descadastros: Vec<super::unsubscribe::SenderMessage>,
     nao_lidas: i64,
     total_reportado: usize,
 }
@@ -408,6 +423,7 @@ where
         }
     }
 
+    let mut todos_descadastros: Vec<super::unsubscribe::SenderMessage> = Vec::new();
     for (c, resultado) in lista.iter().zip(resultados) {
         let leitura = match resultado
             .unwrap_or_else(|| Err("Leitura da conta não retornou resultado.".into()))
@@ -427,10 +443,14 @@ where
         nao_lidas += leitura.nao_lidas;
         out.total_reported += leitura.total_reportado.max(leitura.mensagens.len());
         out.messages.extend(leitura.mensagens);
+        todos_descadastros.extend(leitura.descadastros);
     }
     erros.extend(erros_extras);
     if !erros.is_empty() {
         return Err(erros.join(" | "));
+    }
+    if matches!(filtro, Filter::All) && !todos_descadastros.is_empty() {
+        super::cache_newsletter_messages(todos_descadastros);
     }
     match filtro {
         Filter::Unread => out.messages.retain(|m| m.unread),
@@ -478,7 +498,13 @@ impl Transporte {
         limite: usize,
         busca: &str,
         off: i64,
-    ) -> Result<Vec<super::outlook::Message>, String> {
+    ) -> Result<
+        (
+            Vec<super::outlook::Message>,
+            Vec<super::unsubscribe::SenderMessage>,
+        ),
+        String,
+    > {
         match self {
             Transporte::Producao => listar_gmail(c, limite, busca, off).await,
             #[cfg(test)]
@@ -490,6 +516,7 @@ impl Transporte {
                         .await?,
                 );
                 let mut out = Vec::with_capacity(ids.len());
+                let mut descadastros = Vec::with_capacity(ids.len());
                 for lote in ids.chunks(10) {
                     let mut tarefas = tokio::task::JoinSet::new();
                     for id in lote {
@@ -502,11 +529,17 @@ impl Transporte {
                     }
                     while let Some(r) = tarefas.join_next().await {
                         if let Ok(Ok(v)) = r {
-                            out.extend(gmail::mensagem(&v, &c.id, &c.email, off));
+                            if let Some(message) = gmail::mensagem(&v, &c.id, &c.email, off) {
+                                descadastros.push(super::unsubscribe::SenderMessage {
+                                    message: message.clone(),
+                                    unsubscribe: gmail::unsubscribe_de(&v),
+                                });
+                                out.push(message);
+                            }
                         }
                     }
                 }
-                Ok(out)
+                Ok((out, descadastros))
             }
         }
     }
@@ -543,7 +576,13 @@ async fn listar_com_opcoes_em(
                                 &graph::listar_entrada(limite.min(100), &termos, &recorte),
                             )
                             .await
-                            .map(|v| graph::mensagens(&v, &c.id, &c.email, offset_min)),
+                            .map(|v| {
+                                let desc = graph::mensagens_com_descadastro(
+                                    &v, &c.id, &c.email, offset_min,
+                                );
+                                let msgs = desc.iter().map(|sm| sm.message.clone()).collect();
+                                (msgs, desc)
+                            }),
                         // O Gmail entende a busca como o dono escreveu (`from:`, `subject:`), com o recorte junto.
                         Provedor::Gmail => {
                             transporte
@@ -568,8 +607,8 @@ async fn listar_com_opcoes_em(
                         None
                     }
                 };
-                let (msgs, contagem) = tokio::join!(listar_fut, contagem_fut);
-                let msgs = msgs?;
+                let (msgs_e_desc, contagem) = tokio::join!(listar_fut, contagem_fut);
+                let (msgs, descadastros) = msgs_e_desc?;
                 let n = contagem
                     .as_ref()
                     .map(|v| match c.provedor {
@@ -588,6 +627,11 @@ async fn listar_com_opcoes_em(
                     total_reportado: total.unwrap_or(msgs.len()).max(msgs.len()),
                     nao_lidas,
                     mensagens: msgs,
+                    descadastros: if busca.trim().is_empty() {
+                        descadastros
+                    } else {
+                        Vec::new()
+                    },
                 })
             }
         },

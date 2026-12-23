@@ -1660,6 +1660,14 @@ pub struct NewsletterUndoResult {
     pub error: Option<String>,
 }
 
+/// Atualiza o cache em memória de mensagens com cabeçalhos de descadastro capturados na sincronização normal.
+pub(crate) fn cache_newsletter_messages(msgs: Vec<unsubscribe::SenderMessage>) {
+    if msgs.is_empty() {
+        return;
+    }
+    rt().newsletter_messages = msgs;
+}
+
 /// Lista remetentes recorrentes agrupados por endereço normalizado com capacidade de descadastro.
 /// Somente leitura: nunca dispara POST externo nem abre URLs.
 #[tauri::command]
