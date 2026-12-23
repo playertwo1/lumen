@@ -1371,6 +1371,7 @@ export function mochiAuditRows(): HTMLElement[] {
     host: auditConfirmHost,
     message: t("Clear the local tool log?"),
     confirmLabel: T.clear,
+    keepDisabled: () => clearTimer !== null,
     onConfirm: async () => {
       if (clearTimer !== null) {
         window.clearTimeout(clearTimer);
@@ -1388,6 +1389,7 @@ export function mochiAuditRows(): HTMLElement[] {
         clearTimer = window.setTimeout(() => {
           clearTimer = null;
           clearedActive = false;
+          clearBtn.disabled = false;
           feedback.clear();
         }, 2400);
       } catch (err) {

@@ -408,13 +408,19 @@ test("page-chat: subscriptionsSection, localSection, chatLocationSection, and ch
     "local-ollama-connection",
   );
 
-  // 5. localSection: "Disconnect" restores focus to "Connect" on same server row.
+  // 5. localSection: "Disconnect" opens inline confirm and restores focus to "Connect" on same server row.
   const disconnectBtn = container.querySelector(
     '[data-focus-key="local-ollama-connection"]',
   );
   assert.ok(disconnectBtn);
   disconnectBtn.focus();
   disconnectBtn.fire("click");
+  const confirmDisconnectBtn = container
+    .querySelector(".hub-confirm-banner")
+    ?.find("button")
+    .find((b) => b.classList.contains("danger"));
+  assert.ok(confirmDisconnectBtn);
+  confirmDisconnectBtn.fire("click");
   await settle();
   assert.notEqual(document.activeElement, document.body);
   assert.equal(
@@ -752,6 +758,12 @@ test("page-integrations: googleSection labels, aria-busy focus preservation, fal
   assert.ok(clearCfgBtn);
   clearCfgBtn.focus();
   clearCfgBtn.fire("click");
+  const confirmClearCfgBtn = container
+    .querySelector(".hub-confirm-banner")
+    ?.find("button")
+    .find((b) => b.classList.contains("danger"));
+  assert.ok(confirmClearCfgBtn);
+  confirmClearCfgBtn.fire("click");
   await settle();
   assert.equal(
     container.querySelector('[data-focus-key="google-clear-cfg"]'),

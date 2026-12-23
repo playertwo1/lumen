@@ -262,6 +262,11 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
         title: N_("Styles"),
         terms: [N_("Default"), N_("Style per app")],
       },
+      {
+        id: "flow.modes",
+        title: "Modos personalizados",
+        terms: ["Modos personalizados", "Prompt", "Tradução", "Atalho"],
+      },
     ],
   },
   personagens: {

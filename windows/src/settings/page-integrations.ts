@@ -408,6 +408,7 @@ export function googleSection(
             message:
               "Remover a credencial OAuth e encerrar a sessão Google salva no cofre?",
             confirmLabel: "Limpar credencial",
+            ariaDisabled: true,
             onConfirm: async () => {
               if (busy) return;
               await runAction(

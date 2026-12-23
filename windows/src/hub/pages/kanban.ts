@@ -186,10 +186,7 @@ export function computeOnboardingSteps(
       platform: status?.platform,
     }).state === "ready";
   const keyText = prefs
-    ? keyLabel(
-        status?.keys === "wayland" ? "wayland" : flowKeyId(prefs),
-        status?.platform ?? "windows",
-      )
+    ? keyLabel(flowKeyId(prefs), status?.platform ?? "windows")
     : "Ctrl direito";
 
   return [

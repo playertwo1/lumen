@@ -2026,6 +2026,14 @@ impl BatchSession {
     }
 }
 
+/// Move uma única mensagem para a pasta Arquivo da mesma conta.
+pub async fn archive(cfg: &BackendConfig, id: &str, account: &str) -> Result<(), String> {
+    let mut session = BatchSession::new(cfg.clone());
+    let res = session.archive(id, account, || Ok(())).await;
+    session.close().await;
+    res
+}
+
 /// Bulk recovery never falls back to the inbox of a different account.
 pub async fn restore_archived(cfg: &BackendConfig, id: &str, account: &str) -> Result<(), String> {
     let mut session = BatchSession::new(cfg.clone());

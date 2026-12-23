@@ -7443,7 +7443,10 @@ button.hub-icon.tasks-cal-close {
   font: 500 13px/1.4 var(--font);
 }
 
-.hub-page #settings-root .row > label:not(:empty),
+.hub-page #settings-root .row > label:not(:empty) {
+  margin-inline-end: auto;
+}
+
 .hub-page #settings-root .row > .row-label:not(:empty) {
   margin-inline-end: auto;
 }
@@ -8368,8 +8371,170 @@ input.phone-mono-input {
 }
 
 .mail-triage-row:hover,
-.mail-triage-row:focus-within {
+.mail-triage-row:focus-within,
+.mail-triage-row.is-cursor {
   background: var(--mail-row-hover);
+}
+
+.mail-triage-row.is-cursor {
+  box-shadow: inset 3px 0 0 var(--hub-accent);
+}
+
+.mail-triage-row.is-cursor:focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: -2px;
+}
+
+.mail-shortcut-hints {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding: 6px 10px;
+  margin-top: 6px;
+  border-radius: 8px;
+  background: var(--hub-surface-2);
+  color: var(--hub-secondary);
+  font-size: 11.5px;
+  line-height: 1.4;
+}
+
+.mail-shortcut-hints.is-empty {
+  display: none;
+}
+
+.mail-shortcut-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mail-shortcut-hints kbd {
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 5px;
+  border-radius: 4px;
+  border: 1px solid var(--hub-line);
+  background: var(--hub-surface);
+  color: var(--hub-text);
+}
+
+.styles-modes-list {
+  display: grid;
+  gap: 8px;
+}
+
+.styles-mode-row {
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.styles-mode-meta {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.styles-mode-title {
+  font-weight: 600;
+  color: var(--hub-text);
+}
+
+.styles-mode-prompt {
+  font-size: 12.5px;
+  color: var(--hub-secondary);
+  line-height: 1.4;
+}
+
+.styles-mode-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.styles-mode-badge,
+.styles-mode-shortcut {
+  font-family: inherit;
+  font-size: 11px;
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid var(--hub-line);
+  background: var(--hub-surface-2);
+  color: var(--hub-text);
+}
+
+.styles-mode-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.styles-mode-form {
+  display: grid;
+  gap: 10px;
+}
+
+.styles-mode-form-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--hub-secondary);
+}
+
+.styles-template-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.styles-mode-field {
+  display: grid;
+  gap: 4px;
+}
+
+.styles-mode-field-label {
+  font-size: 12px;
+  color: var(--hub-secondary);
+}
+
+.styles-mode-shortcut-row,
+.styles-mode-test-row,
+.styles-mode-submit-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.styles-mode-test-row .hub-input {
+  flex: 1;
+  min-width: 200px;
+}
+
+.styles-shortcut-value {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--hub-line);
+  color: var(--hub-text);
+}
+
+.styles-mode-test-output {
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--hub-line);
+  background: var(--hub-surface-2);
+  color: var(--hub-text);
+  font-size: 13px;
+  white-space: pre-wrap;
+}
+
+.styles-mode-test-output.is-empty {
+  display: none;
 }
 
 .mail-triage-row:hover .mail-triage-reason,

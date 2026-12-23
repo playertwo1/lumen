@@ -276,13 +276,21 @@ function openLength(l: Look): number {
     case "note":
       return vertical() ? 128 : hours ? 152 : 136;
     case "handsFree":
-      return state.commandMode ? (vertical() ? 186 : 204) : 158;
+      return state.commandMode || state.activeModeName
+        ? vertical()
+          ? 186
+          : 204
+        : 158;
     case "message":
       return vertical() ? 76 : measure(messageText() ?? "") + 22 + 9 + 26 + 2;
     case "voice":
       return 118;
     default:
-      return state.commandMode ? (vertical() ? 146 : 164) : 118;
+      return state.commandMode || state.activeModeName
+        ? vertical()
+          ? 146
+          : 164
+        : 118;
   }
 }
 
@@ -640,6 +648,18 @@ function toolbarLabel(l: Look): string | null {
   }
 }
 
+function modeBadge(name: string): HTMLElement {
+  const short = name.length > 14 ? `${name.slice(0, 13)}…` : name;
+  const badge = el(
+    "span",
+    vertical() ? "command-badge compact" : "command-badge",
+  );
+  badge.dataset.modeBadge = "true";
+  badge.title = `Modo: ${name}`;
+  badge.textContent = vertical() ? short.slice(0, 4) : short;
+  return badge;
+}
+
 function commandBadge(): HTMLElement {
   if (vertical()) {
     const badge = el("span", "command-badge compact");
@@ -771,7 +791,11 @@ function content(l: Look): HTMLElement {
           label: t("Cancel"),
           small: true,
         }),
-        ...(state.commandMode ? [commandBadge()] : []),
+        ...(state.commandMode
+          ? [commandBadge()]
+          : state.activeModeName
+            ? [modeBadge(state.activeModeName)]
+            : []),
         barsEl,
         pillButton(
           "check",
@@ -814,6 +838,8 @@ function content(l: Look): HTMLElement {
     default:
       if (state.commandMode) {
         c.append(mochiSlot(), commandBadge(), barsEl);
+      } else if (state.activeModeName) {
+        c.append(mochiSlot(), modeBadge(state.activeModeName), barsEl);
       } else {
         c.append(mochiSlot(), barsEl);
       }
@@ -1194,7 +1220,7 @@ function render() {
     resetBarStyles();
   }
   lastVertical = isVertical;
-  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.agente ?? ""}|${state.commandMode ? 1 : 0}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
+  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.agente ?? ""}|${state.commandMode ? 1 : 0}|${state.activeModeName ?? ""}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
   const active = document.activeElement as HTMLElement | null;
   const hadFocusInAnnounce = Boolean(
     active && announceBubble?.contains(active),

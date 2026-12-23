@@ -522,6 +522,57 @@ function mailCraftTriageCard(
     politeness: "polite",
   });
   const list = h("div", { class: "mail-triage-results" });
+  const shortcutHints = h(
+    "div",
+    {
+      class: "mail-shortcut-hints is-empty",
+      "aria-label": "Atalhos de teclado da triagem",
+    },
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "j" }),
+      "/",
+      h("kbd", { text: "k" }),
+      " navegar",
+    ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "e" }),
+      " arquivar",
+    ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "d" }),
+      " excluir",
+    ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "s" }),
+      " importante",
+    ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "r" }),
+      " responder",
+    ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "o" }),
+      " abrir",
+    ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "u" }),
+      " lida",
+    ),
+  );
   const status = liveBannerSlot({
     class: "mail-status-line",
     emptyClass: "is-empty",
@@ -531,6 +582,47 @@ function mailCraftTriageCard(
   let filter: TriageFilter | null = null;
   const collapsedGroups = new Set<MailCategory>(["promocao", "spam"]);
   let rows = new Map<ClassifiedMail, HTMLElement>();
+  type VisibleRowEntry = {
+    key: string;
+    item: ClassifiedMail;
+    row: HTMLElement;
+    runArchive: (viaKeyboard?: boolean) => void;
+    runDelete: (viaKeyboard?: boolean) => void;
+    runToggleFlag: () => void;
+    runReply: () => void;
+    runOpen: () => void;
+    runMarkRead: () => void;
+  };
+  let visibleRows: VisibleRowEntry[] = [];
+  let cursorKey: string | null = null;
+  const messageKey = (item: ClassifiedMail) =>
+    `${item.message.storeId}/${item.message.entryId}`;
+  const syncCursor = (focusRow = false) => {
+    if (visibleRows.length === 0) {
+      cursorKey = null;
+      return;
+    }
+    let idx = cursorKey
+      ? visibleRows.findIndex((v) => v.key === cursorKey)
+      : -1;
+    if (idx < 0) {
+      idx = 0;
+      cursorKey = visibleRows[0].key;
+    }
+    for (let i = 0; i < visibleRows.length; i++) {
+      const entry = visibleRows[i];
+      const active = i === idx;
+      entry.row.classList.toggle("is-cursor", active);
+      entry.row.setAttribute("tabindex", active ? "0" : "-1");
+      if (active) entry.row.setAttribute("data-cursor", "true");
+      else entry.row.removeAttribute("data-cursor");
+    }
+    if (focusRow) {
+      const targetRow = visibleRows[idx].row;
+      targetRow.focus();
+      scrollIntoViewRespectingMotion(targetRow, { block: "nearest" });
+    }
+  };
   let closeOpenMenu: (() => void) | null = null;
   let rowMenuSeq = 0;
 
@@ -639,11 +731,11 @@ function mailCraftTriageCard(
     return handle.el;
   };
 
-  /** Depois de Apagar/Spam, no lugar da linha: "Desfazer" devolve a mensagem para a Entrada e para a lista. */
+  /** Depois de Apagar/Spam/Arquivar, no lugar da linha: "Desfazer" devolve a mensagem para a Entrada e para a lista. */
   const undoStrip = (
     item: ClassifiedMail,
     at: number,
-    where: "Excluídos" | "Spam",
+    where: "Excluídos" | "Spam" | "Arquivo",
   ) => {
     const undo = h("button", {
       class: "mail-filter-clear mail-undo",
@@ -659,7 +751,11 @@ function mailCraftTriageCard(
       undo.textContent = "Desfazendo…";
       void MailBridge.actChecked(
         item.message,
-        where === "Spam" ? "unjunk" : "undelete",
+        where === "Spam"
+          ? "unjunk"
+          : where === "Arquivo"
+            ? "unarchive"
+            : "undelete",
       )
         .then(() => {
           items.splice(Math.min(at, items.length), 0, item);
@@ -927,7 +1023,10 @@ function mailCraftTriageCard(
 
   const renderList = () => {
     rows = new Map();
+    visibleRows = [];
+    shortcutHints.classList.toggle("is-empty", items.length === 0);
     if (items.length === 0) {
+      cursorKey = null;
       list.append(
         h("div", {
           class: "mail-section-sub",
@@ -939,6 +1038,7 @@ function mailCraftTriageCard(
     const active = TRIAGE_FILTERS.find((f) => f.id === filter);
     const shown = active ? items.filter(active.has) : items;
     if (shown.length === 0) {
+      cursorKey = null;
       list.append(
         h("div", {
           class: "mail-section-sub mail-triage-empty",
@@ -1007,36 +1107,122 @@ function mailCraftTriageCard(
 
       for (const item of group) {
         const m = item.message;
+        const key = messageKey(item);
         const row = h("div", {
           class: "hub-list-row mail-journal mail-triage-row",
+          tabindex: "-1",
+          "data-message-key": key,
         });
         rows.set(item, row);
 
-        // A mensagem saiu da caixa (Apagar/Spam): some da lista, atualiza contador e exibe Desfazer com foco seguro.
-        const gone = (where: "Excluídos" | "Spam") => () =>
-          leaveRow(row, () => {
-            const at = items.indexOf(item);
-            items = items.filter((i) => i !== item);
-            drawStats();
-            const strip = undoStrip(item, at, where);
-            row.replaceWith(strip);
-            (
-              strip.querySelector(".mail-undo") as HTMLButtonElement | null
-            )?.focus();
-            left -= 1;
-            countEl.textContent = String(left);
-            if (clearGroupBtn) {
-              if (left === 0) {
-                clearGroupBtn.el.remove();
-                clearGroupBtn.description?.remove();
-              } else {
-                clearGroupBtn.setIdleText(`Limpar grupo (${left})`);
+        // A mensagem saiu da caixa (Apagar/Spam/Arquivar): some da lista, atualiza contador e exibe Desfazer com foco seguro.
+        const gone =
+          (
+            where: "Excluídos" | "Spam" | "Arquivo",
+            optsGone: { focusNextRow?: boolean } = {},
+          ) =>
+          () => {
+            const removedVisIdx = visibleRows.findIndex((v) => v.item === item);
+            leaveRow(row, () => {
+              const at = items.indexOf(item);
+              items = items.filter((i) => i !== item);
+              visibleRows = visibleRows.filter((v) => v.item !== item);
+              drawStats();
+              const strip = undoStrip(item, at, where);
+              row.replaceWith(strip);
+              left -= 1;
+              countEl.textContent = String(left);
+              if (clearGroupBtn) {
+                if (left === 0) {
+                  clearGroupBtn.el.remove();
+                  clearGroupBtn.description?.remove();
+                } else {
+                  clearGroupBtn.setIdleText(`Limpar grupo (${left})`);
+                }
               }
-            }
-            if (left === 0 && !filter) groupHead.classList.add("is-emptied");
-          });
+              if (left === 0 && !filter) groupHead.classList.add("is-emptied");
+              if (optsGone.focusNextRow && visibleRows.length > 0) {
+                const nextIdx = Math.min(
+                  Math.max(removedVisIdx, 0),
+                  visibleRows.length - 1,
+                );
+                cursorKey = visibleRows[nextIdx].key;
+                syncCursor(true);
+              } else {
+                syncCursor(false);
+                (
+                  strip.querySelector(".mail-undo") as HTMLButtonElement | null
+                )?.focus();
+              }
+            });
+          };
 
         const deletes = item.recommend === "apagar";
+        let rowBusy = false;
+        const runArchive = (viaKeyboard = false) => {
+          if (rowBusy) return;
+          rowBusy = true;
+          void MailBridge.actChecked(m, "archive")
+            .then(() => gone("Arquivo", { focusNextRow: viaKeyboard })())
+            .catch((err) => {
+              rowBusy = false;
+              showError(err);
+            });
+        };
+        const runDelete = (viaKeyboard = false) => {
+          if (rowBusy) return;
+          rowBusy = true;
+          void MailBridge.actChecked(m, "delete")
+            .then(() => gone("Excluídos", { focusNextRow: viaKeyboard })())
+            .catch((err) => {
+              rowBusy = false;
+              showError(err);
+            });
+        };
+        const runToggleFlag = () => {
+          const next = !m.flagged;
+          void MailBridge.actChecked(m, next ? "flag" : "unflag")
+            .then(() => {
+              m.flagged = next;
+              status.show(
+                next ? "Marcada como importante." : "Removida dos importantes.",
+                {
+                  class: "mail-status-line ok",
+                  politeness: "polite",
+                  force: true,
+                },
+              );
+            })
+            .catch(showError);
+        };
+        const runMarkRead = () => {
+          if (!m.unread) {
+            status.show("Já estava marcada como lida.", {
+              class: "mail-status-line",
+              politeness: "polite",
+              force: true,
+            });
+            return;
+          }
+          void MailBridge.actChecked(m, "read")
+            .then(() => {
+              m.unread = false;
+              status.show("Marcada como lida.", {
+                class: "mail-status-line ok",
+                politeness: "polite",
+                force: true,
+              });
+            })
+            .catch(showError);
+        };
+        const runOpen = () => {
+          void MailBridge.openChecked(m).catch(showError);
+        };
+        const runReply = () => {
+          if (opts.onReply) opts.onReply(item);
+          else void MailBridge.openChecked(m, true).catch(showError);
+        };
+
         const mkOpen = () => {
           const open = button(
             "Abrir",
@@ -1057,6 +1243,12 @@ function mailCraftTriageCard(
           open.title = openLabel;
           return open;
         };
+        const mkArchive = () =>
+          actionButton("Arquivar", () => MailBridge.actChecked(m, "archive"), {
+            removeRow: gone("Arquivo"),
+            label: `Arquivar (vai para Arquivo): ${m.subject}`,
+            descriptionContainer: row,
+          });
         const mkDelete = (labelText: "Apagar" | "Excluir" = "Apagar") =>
           actionButton(labelText, () => MailBridge.actChecked(m, "delete"), {
             // Dupla confirmação (J3, spec 2026-12-05-j3-email-limpeza): o primeiro clique arma "Apagar?".
@@ -1069,7 +1261,7 @@ function mailCraftTriageCard(
 
         const rowButtons = deletes
           ? [mkDelete("Apagar")]
-          : [mkOpen(), mkDelete("Excluir")];
+          : [mkOpen(), mkArchive(), mkDelete("Excluir")];
 
         // Menu secundário acessível ("⋯"): ações complementares sem poluir a linha em repouso.
         const menuId = `mail-row-menu-${++rowMenuSeq}`;
@@ -1118,6 +1310,11 @@ function mailCraftTriageCard(
             addMenuItem("Responder em rascunho", () => opts.onReply?.(item));
           }
           if (deletes) {
+            addMenuItem("Arquivar", () =>
+              MailBridge.actChecked(m, "archive")
+                .then(() => gone("Arquivo")())
+                .catch(showError),
+            );
             addMenuItem(
               m.storeId === "nativo"
                 ? "Abrir no navegador"
@@ -1220,9 +1417,29 @@ function mailCraftTriageCard(
           ),
           actions,
         );
+        row.addEventListener("focusin", () => {
+          cursorKey = key;
+          syncCursor(false);
+        });
+        row.addEventListener("click", () => {
+          cursorKey = key;
+          syncCursor(false);
+        });
+        visibleRows.push({
+          key,
+          item,
+          row,
+          runArchive,
+          runDelete,
+          runToggleFlag,
+          runReply,
+          runOpen,
+          runMarkRead,
+        });
         list.append(row);
       }
     }
+    syncCursor(false);
   };
   const drawList = () => {
     closeOpenMenu?.();
@@ -1295,9 +1512,81 @@ function mailCraftTriageCard(
     status.el,
     stats,
     filterNote.el,
+    shortcutHints,
     list,
   );
   triageCard.classList.add("mail-card");
+
+  const isEditableTarget = (target: EventTarget | null): boolean => {
+    const el = target as HTMLElement | null;
+    if (!el || typeof el.tagName !== "string") return false;
+    const tag = el.tagName.toUpperCase();
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+    if (
+      el.isContentEditable ||
+      el.getAttribute?.("contenteditable") === "true"
+    ) {
+      return true;
+    }
+    return false;
+  };
+
+  const onTriageKeydown = (e: KeyboardEvent) => {
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    if (isEditableTarget(e.target)) return;
+    if (closeOpenMenu || bulkBusy || visibleRows.length === 0) return;
+    if (document.querySelector?.('[role="dialog"], dialog[open]')) return;
+
+    const k = e.key;
+    const lower = k.toLowerCase();
+    let idx = cursorKey
+      ? visibleRows.findIndex((v) => v.key === cursorKey)
+      : -1;
+    if (idx < 0) idx = 0;
+
+    if (lower === "j" || k === "ArrowDown") {
+      e.preventDefault();
+      const nextIdx =
+        cursorKey === null ? 0 : Math.min(idx + 1, visibleRows.length - 1);
+      cursorKey = visibleRows[nextIdx].key;
+      syncCursor(true);
+      return;
+    }
+    if (lower === "k" || k === "ArrowUp") {
+      e.preventDefault();
+      const prevIdx = cursorKey === null ? 0 : Math.max(idx - 1, 0);
+      cursorKey = visibleRows[prevIdx].key;
+      syncCursor(true);
+      return;
+    }
+
+    const activeEntry = visibleRows[idx];
+    if (!activeEntry) return;
+
+    if (lower === "e") {
+      e.preventDefault();
+      activeEntry.runArchive(true);
+    } else if (lower === "d" || k === "#") {
+      e.preventDefault();
+      activeEntry.runDelete(true);
+    } else if (lower === "s") {
+      e.preventDefault();
+      activeEntry.runToggleFlag();
+    } else if (lower === "r") {
+      e.preventDefault();
+      activeEntry.runReply();
+    } else if (
+      lower === "o" ||
+      (k === "Enter" && e.target === activeEntry.row)
+    ) {
+      e.preventDefault();
+      activeEntry.runOpen();
+    } else if (lower === "u") {
+      e.preventDefault();
+      activeEntry.runMarkRead();
+    }
+  };
+  triageCard.addEventListener("keydown", onTriageKeydown);
   triageCard.dataset.anchor = "mail.autosort";
   return triageCard;
 }

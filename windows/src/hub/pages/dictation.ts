@@ -163,10 +163,7 @@ function createWavPlaybackUrl(b64: string): {
 export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   const status = ctx.status;
   const navTarget = ctx.consumeNavigationTarget?.() ?? null;
-  const key = keyLabel(
-    status.keys === "wayland" ? "wayland" : flowKeyId(status.prefs),
-    status.platform,
-  );
+  const key = keyLabel(flowKeyId(status.prefs), status.platform);
 
   const captureNotice = sectionNoticeSlot();
   const startCapture = (mode: "meeting" | "idea") => {

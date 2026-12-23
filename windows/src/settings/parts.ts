@@ -63,6 +63,7 @@ export interface DestructiveActionOptions {
   confirmLabel: string;
   cancelLabel?: string;
   ariaDisabled?: boolean;
+  keepDisabled?: () => boolean;
   onConfirm: () => Promise<void>;
 }
 
@@ -101,10 +102,11 @@ export function wireDestructiveAction(
           await opts.onConfirm();
         } finally {
           busy = false;
+          const keep = opts.keepDisabled?.() ?? false;
           if (opts.ariaDisabled) {
-            btn.removeAttribute("aria-disabled");
+            if (!keep) btn.removeAttribute("aria-disabled");
           } else {
-            btn.disabled = false;
+            btn.disabled = keep;
           }
           btn.removeAttribute("aria-busy");
         }

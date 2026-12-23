@@ -740,13 +740,18 @@ test("tokens.css defines --popover-shadow and Hub/Settings avoid undefined --hub
 
   assert.match(
     pageIntegrationsTs,
-    /const\s+authRow\s*=\s*h\([\s\S]*?border-top:1px solid var\(--hub-line\)/,
-    "page-integrations.ts authRow divider must use var(--hub-line)",
+    /const\s+authRow\s*=\s*h\([\s\S]*?divider-top/,
+    "page-integrations.ts authRow divider must use divider-top class",
   );
   assert.match(
     pageIntegrationsTs,
-    /const\s+driveBox\s*=\s*h\([\s\S]*?border-top:1px solid var\(--hub-line\)/,
-    "page-integrations.ts driveBox divider must use var(--hub-line)",
+    /const\s+driveBox\s*=\s*h\([\s\S]*?divider-top/,
+    "page-integrations.ts driveBox divider must use divider-top class",
+  );
+  assert.match(
+    stripComments(settingsCss),
+    /\.divider-top\s*\{[^}]*border-top:\s*1px solid var\(--hub-line\)/,
+    "settings.css .divider-top must use var(--hub-line)",
   );
 });
 

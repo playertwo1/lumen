@@ -15,12 +15,10 @@ import {
   alertActive,
   gaze,
   isOverBody,
-  layerDragTopLeft,
   lookOrigin,
   pointerDistance,
   shouldRetractOnLanding,
   shouldSleep,
-  windowDragTopLeft,
 } from "../src/mochi/desktop-logic.ts";
 
 // ── shouldSleep ───────────────────────────────────────────────────────────────
@@ -202,35 +200,6 @@ test("a permission or a question sends him back to the island", () => {
       tasks: [],
     }),
     true,
-  );
-});
-
-// ── Linux drags ───────────────────────────────────────────────────────────────
-
-test("layer-shell drag: display coordinates once the overlay is up", () => {
-  const origin = { x: 500, y: 300 };
-  const grab = { x: 60, y: 62 };
-  // Not applied yet: the pointer is still relative to the small surface.
-  assert.deepEqual(layerDragTopLeft(origin, { x: 70, y: 62 }, grab, false), {
-    x: 510,
-    y: 300,
-  });
-  // Applied: the pointer reads in display coordinates.
-  assert.deepEqual(layerDragTopLeft(origin, { x: 900, y: 462 }, grab, true), {
-    x: 840,
-    y: 400,
-  });
-});
-
-test("X11 drag: screen delta, in physical pixels", () => {
-  assert.deepEqual(
-    windowDragTopLeft(
-      { x: 1000, y: 600 },
-      { x: 520, y: 310 },
-      { x: 500, y: 300 },
-      2,
-    ),
-    { x: 1040, y: 620 },
   );
 });
 

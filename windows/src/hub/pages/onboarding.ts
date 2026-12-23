@@ -310,10 +310,7 @@ export async function onboardingPage(
 
   const renderDictationStep = (): HTMLElement => {
     const status = ctx.status;
-    const keyText = keyLabel(
-      status.keys === "wayland" ? "wayland" : flowKeyId(status.prefs),
-      status.platform,
-    );
+    const keyText = keyLabel(flowKeyId(status.prefs), status.platform);
     const whisperMb = status.models?.whisperMb ?? 1066;
 
     const mics: [string, string][] = [
@@ -487,10 +484,7 @@ export async function onboardingPage(
 
   const renderVoiceStep = (): HTMLElement => {
     const status = ctx.status;
-    const keyText = keyLabel(
-      status.keys === "wayland" ? "wayland" : flowKeyId(status.prefs),
-      status.platform,
-    );
+    const keyText = keyLabel(flowKeyId(status.prefs), status.platform);
     const ready = isDictationSetupComplete(status);
     const micTest = createMicTestControl(ctx, () => ctx.status.prefs.mic);
     activeMicTest = micTest;

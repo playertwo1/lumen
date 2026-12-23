@@ -13,7 +13,7 @@ import {
 import { formatUserError } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { redrawPreservingFocus } from "../../views/a11y";
-import { clear, h } from "../../views/dom";
+import { clear, h, setExpanded } from "../../views/dom";
 import {
   AJUDANTES,
   AjudantesBridge,
@@ -36,10 +36,12 @@ import {
   anchor,
   bindFieldError,
   button,
+  contextualButton,
   emptyState,
   errorState,
   loadingState,
   sectionHeading,
+  sectionNoticeSlot,
   toggle,
 } from "../ui";
 import { t } from "../../i18n/i18n";
@@ -65,10 +67,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     class: "hub-note",
     politeness: "polite",
   });
-  const message = liveBannerSlot({
-    class: "hub-note ac-error",
-    politeness: "assertive",
-  });
+  const message = sectionNoticeSlot();
   const stateBox = h("div", { class: "hub-state-slot" });
   const listBox = anchor("ajudantes.helpers", h("div", { class: "av-list" }));
   const addBox = h("div", { class: "av-settings" });
@@ -102,6 +101,8 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     if (running || left) return;
     running = true;
     runNowBtn.disabled = true;
+    runNowBtn.setAttribute("aria-disabled", "true");
+    runNowBtn.setAttribute("aria-busy", "true");
     runNowBtn.textContent = "Rodando…";
     message.clear();
     status.clear();
@@ -119,6 +120,8 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       running = false;
       if (!left) {
         runNowBtn.disabled = false;
+        runNowBtn.removeAttribute("aria-disabled");
+        runNowBtn.removeAttribute("aria-busy");
         runNowBtn.textContent = "Rodar agora";
       }
     }
@@ -175,8 +178,9 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     field.addEventListener("keydown", (e) => {
       if (e.key === "Enter") persist();
     });
-    const choose = button(
+    const choose = contextualButton(
       "Escolher pasta…",
+      c.repo,
       async () => {
         const result = await AjudantesBridge.escolherPasta();
         if (!result.ok) {
@@ -191,7 +195,13 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       "",
       true,
     );
-    const saveFolder = button("Salvar pasta", persist, "", true);
+    const saveFolder = contextualButton(
+      "Salvar pasta",
+      c.repo,
+      persist,
+      "",
+      true,
+    );
     const box = h(
       "div",
       { class: "aj-folder-controls" },
@@ -353,11 +363,6 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       "aria-label",
       `${isExpanded ? "Recolher" : "Expandir"} ${c.repo}`,
     );
-    header.setAttribute("aria-expanded", String(isExpanded));
-    header.setAttribute(
-      "aria-controls",
-      `aj-details-${encodeURIComponent(key)}`,
-    );
     header.setAttribute("data-focus-key", `ajudante-${key}-expand`);
     const indicators: string[] = AJUDANTES.filter((a) => c[a.id]).map((a) =>
       a.id === "revisor" ? "PR" : a.id === "triagem" ? "Issue" : "CI",
@@ -381,13 +386,13 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
         text: path ? nomeDaPasta(path) : "Sem pasta",
       }),
     );
-    card.append(header);
     const details = h("div", {
       class: "aj-repo-details",
       id: `aj-details-${encodeURIComponent(key)}`,
       hidden: !isExpanded,
     });
-    card.append(details);
+    setExpanded(header, isExpanded, { controls: details });
+    card.append(header, details);
     if (!isExpanded) return card;
     details.append(folderField(c));
     const activity = activities.get(key);
@@ -465,8 +470,9 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
           : t("Turn on a helper to be able to turn on Autonomous."),
       }),
     );
-    const removeRepoBtn = button(
+    const removeRepoBtn = contextualButton(
       t("Remove repository"),
+      c.repo,
       () => {
         pending = pending.filter(
           (r) => r.toLowerCase() !== c.repo.toLowerCase(),
@@ -650,11 +656,21 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   function add() {
     const problem = repoError(typed);
     if (problem) {
-      message.show(problem, { force: true });
+      message.show(problem, {
+        force: true,
+        controls: addInput ? [addInput] : undefined,
+        focusFirst: true,
+        clearOnInput: true,
+      });
       return;
     }
     if (cards().length >= MAX_REPOS) {
-      message.show(t("The repository limit was reached."), { force: true });
+      message.show(t("The repository limit was reached."), {
+        force: true,
+        controls: addInput ? [addInput] : undefined,
+        focusFirst: true,
+        clearOnInput: true,
+      });
       return;
     }
     message.clear();

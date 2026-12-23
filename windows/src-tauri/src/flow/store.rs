@@ -47,8 +47,7 @@ pub struct Stats {
 }
 
 /// How the words are written in an app, when the clean-up is on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum Style {
     /// Only the dictionary, replacements and snippets: code, terminals, AI chats.
     Verbatim,
@@ -57,6 +56,68 @@ pub enum Style {
     Natural,
     /// Full sentences, for mails.
     Polished,
+    /// A custom dictation mode referenced by its `DictationMode.id` (`"mode:<id>"`).
+    Custom(String),
+}
+
+impl Style {
+    pub fn as_str(&self) -> std::borrow::Cow<'_, str> {
+        match self {
+            Style::Verbatim => std::borrow::Cow::Borrowed("verbatim"),
+            Style::Natural => std::borrow::Cow::Borrowed("natural"),
+            Style::Polished => std::borrow::Cow::Borrowed("polished"),
+            Style::Custom(id) => std::borrow::Cow::Owned(format!("mode:{id}")),
+        }
+    }
+
+    pub fn parse_str(raw: &str) -> Option<Self> {
+        let trimmed = raw.trim();
+        match trimmed.to_ascii_lowercase().as_str() {
+            "verbatim" => Some(Style::Verbatim),
+            "natural" => Some(Style::Natural),
+            "polished" => Some(Style::Polished),
+            _ => trimmed
+                .strip_prefix("mode:")
+                .map(str::trim)
+                .filter(|id| !id.is_empty())
+                .map(|id| Style::Custom(id.to_string())),
+        }
+    }
+
+    pub fn custom_id(&self) -> Option<&str> {
+        match self {
+            Style::Custom(id) => Some(id.as_str()),
+            _ => None,
+        }
+    }
+}
+
+impl Serialize for Style {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.as_str())
+    }
+}
+
+impl<'de> Deserialize<'de> for Style {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let raw = String::deserialize(deserializer)?;
+        Style::parse_str(&raw)
+            .ok_or_else(|| serde::de::Error::custom(format!("invalid style: {raw}")))
+    }
+}
+
+/// A user-defined dictation mode with custom rewrite prompt, optional translation target,
+/// and optional global shortcut.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DictationMode {
+    pub id: String,
+    pub name: String,
+    pub prompt: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub translate_to: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shortcut: Option<String>,
 }
 
 /// An app with its own style. `id` is the program's name in lower case
@@ -243,6 +304,7 @@ pub struct Store {
     pub words: Words,
     pub snippets: Vec<Snippet>,
     pub app_styles: Vec<AppStyle>,
+    pub modes: Vec<DictationMode>,
     pub prefs: Prefs,
     /// When the history is not kept, the last dictation still waits here
     /// (memory only) for "paste again".
@@ -350,6 +412,7 @@ impl Store {
             words: Words::default(),
             snippets: Vec::new(),
             app_styles: default_app_styles(),
+            modes: Vec::new(),
             prefs: Prefs::default(),
             last_unkept: None,
             folder: Self::folder(),
@@ -372,6 +435,7 @@ impl Store {
             words: load(&folder, "words.json").unwrap_or_default(),
             snippets: load(&folder, "snippets.json").unwrap_or_default(),
             app_styles: load(&folder, "styles.json").unwrap_or_else(default_app_styles),
+            modes: load(&folder, "modes.json").unwrap_or_default(),
             prefs,
             last_unkept: None,
             folder,
@@ -604,6 +668,75 @@ impl Store {
         self.app_styles = styles;
         Ok(())
     }
+
+    pub fn set_modes(&mut self, modes: Vec<DictationMode>) -> Result<(), String> {
+        self.write(&modes, "modes.json")
+            .map_err(|e| format!("Could not save dictation modes: {e}"))?;
+        self.modes = modes;
+        Ok(())
+    }
+
+    pub fn upsert_mode(&mut self, mut mode: DictationMode) -> Result<DictationMode, String> {
+        mode.name = mode.name.trim().to_string();
+        mode.prompt = mode.prompt.trim().to_string();
+        mode.translate_to = mode
+            .translate_to
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        mode.shortcut = mode
+            .shortcut
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if mode.name.is_empty() {
+            return Err("Informe um nome para o modo de ditado.".into());
+        }
+        if mode.prompt.is_empty() && mode.translate_to.is_none() {
+            return Err("Informe instruções ou um idioma de tradução para o modo.".into());
+        }
+        if mode.id.trim().is_empty() {
+            mode.id = new_id();
+        }
+        let mut next = self.modes.clone();
+        if let Some(existing) = next.iter_mut().find(|m| m.id == mode.id) {
+            *existing = mode.clone();
+        } else {
+            next.push(mode.clone());
+        }
+        self.set_modes(next)?;
+        Ok(mode)
+    }
+
+    pub fn delete_mode(&mut self, id: &str) -> Result<(), String> {
+        let next: Vec<DictationMode> = self.modes.iter().filter(|m| m.id != id).cloned().collect();
+        self.set_modes(next)?;
+        // Clear dangling references in app_styles and default_style.
+        let mut styles_changed = false;
+        let mut next_styles = self.app_styles.clone();
+        for s in &mut next_styles {
+            if s.style.custom_id() == Some(id) {
+                s.style = Style::Natural;
+                styles_changed = true;
+            }
+        }
+        if styles_changed {
+            let _ = self.set_styles(next_styles);
+        }
+        if self.prefs.default_style.custom_id() == Some(id) {
+            let mut next_prefs = self.prefs.clone();
+            next_prefs.default_style = Style::Natural;
+            self.set_prefs(next_prefs);
+        }
+        Ok(())
+    }
+
+    pub fn mode_by_id(&self, id: &str) -> Option<DictationMode> {
+        self.modes.iter().find(|m| m.id == id).cloned()
+    }
+
+    pub fn mode_for_style(&self, style: &Style) -> Option<DictationMode> {
+        style.custom_id().and_then(|id| self.mode_by_id(id))
+    }
+
     fn save_history(&self) {
         if let Err(err) = self.write_history(&self.history) {
             crate::log::line(format!("flow: could not save history.json: {err}"));
@@ -625,8 +758,8 @@ impl Store {
 
     pub fn style_for(&self, app: Option<&str>) -> Style {
         app.and_then(|id| self.app_styles.iter().find(|s| s.id == id))
-            .map(|s| s.style)
-            .unwrap_or(self.prefs.default_style)
+            .map(|s| s.style.clone())
+            .unwrap_or_else(|| self.prefs.default_style.clone())
     }
 
     /// The last thing dictated, for "paste again".

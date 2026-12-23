@@ -501,6 +501,7 @@ export const Bridge = {
 
   openSettingsWindow: (page?: string) =>
     call<void>("open_settings_window", page ? { page } : undefined),
+  takePendingHubPage: () => call<string | null>("take_pending_hub_page"),
 
   openHubPalette: () => call<void>("open_hub_palette"),
 
@@ -719,7 +720,6 @@ export const Bridge = {
     }),
   /** J10.8: as tarefas e notas recentes que podem ir anexadas ao chat. */
   chatAttachables: () => call<ChatAttachable[]>("chat_anexaveis"),
-  chatReset: () => call<void>("chat_reset"),
   chatRewind: (keepMessages: number) =>
     call<void>("chat_rewind", { keepMessages }),
   chatThreadsState: () => call<ChatThreadState>("chat_threads_state"),
@@ -839,11 +839,6 @@ export const Bridge = {
   /** A drag started on the desktop Mochi; resolves to his top-left corner. */
   desktopDragBegin: () =>
     call<[number, number] | null>("desktop_mochi_drag_begin"),
-  /** X11: top-left corner, physical pixels. */
-  desktopDragMove: (x: number, y: number) =>
-    call<void>("desktop_mochi_drag_move", { x, y }),
-  desktopDragEnd: (x: number, y: number) =>
-    call<void>("desktop_mochi_drag_end", { x, y }),
   /** From the island to his spot. False: no spot on any connected display.
    *  `anywhere`: the first-visit corner then, rather than staying home. */
   desktopFlyOut: (anywhere = false) =>
@@ -995,12 +990,6 @@ export const Bridge = {
   /** Registra no broker Rust que o bom-dia foi exibido neste dia (`aaaa-mm-dd`). */
   proativoMarcarBriefing: (day: string) =>
     call<void>("proativo_marcar_briefing", { day }),
-  /** Este compromisso já recebeu aviso (30 min no vigia ou 10 min na ilha)? */
-  proativoCompromissoEntregue: (eventId: string) =>
-    call<boolean>("proativo_compromisso_entregue", { eventId }),
-  /** Registra no broker Rust que este compromisso já foi avisado (só hash opaco em disco). */
-  proativoMarcarCompromisso: (eventId: string) =>
-    call<void>("proativo_marcar_compromisso", { eventId }),
   /** Confirma ao broker Rust se o aviso `proativo-aviso` foi exibido, silenciado ou suprimido. */
   proativoConfirmarEntrega: (
     deliveryId: string,

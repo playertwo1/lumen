@@ -720,6 +720,7 @@ function localSection(customKey: boolean): HTMLElement {
         host: disconnectConfirmHost,
         message: t("Disconnect {name}?", { name: def.name }),
         confirmLabel: CHAT_STRINGS.disconnect,
+        ariaDisabled: true,
         onConfirm: async () => {
           settingsState.settings[field] = "";
           if (settingsState.settings.chatProvider === id)

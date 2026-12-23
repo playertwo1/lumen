@@ -331,7 +331,16 @@ export const MailBridge = {
   /** Como `act`, mas o erro do Rust chega à tela. */
   actChecked: async (
     message: MailMessage,
-    kind: "read" | "flag" | "delete" | "junk" | "undelete" | "unjunk",
+    kind:
+      | "read"
+      | "flag"
+      | "unflag"
+      | "delete"
+      | "junk"
+      | "undelete"
+      | "unjunk"
+      | "archive"
+      | "unarchive",
   ): Promise<void> => {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
     await invoke<void>("mail_act", { message, kind });

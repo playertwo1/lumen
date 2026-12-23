@@ -52,11 +52,9 @@ import {
   agentActive,
   gaze,
   isOverBody,
-  layerDragTopLeft,
   lookOrigin,
   pointerDistance,
   shouldSleep,
-  windowDragTopLeft,
   type DesktopSnapshot,
   type Point,
 } from "../mochi/desktop-logic";
@@ -115,10 +113,6 @@ export class DesktopMochi {
   private offset: Point = { x: 0, y: 0 };
   private press: { client: Point; screen: Point } | null = null;
   private dragging = false;
-  /** Window's top-left corner when the drag began (mode's space). */
-  private dragOrigin: Point | null = null;
-  private dragTopLeft: Point | null = null;
-  private moveFrame = false;
   private pokeTimer: number | null = null;
   private pointerClickHandled = false;
 
@@ -571,7 +565,6 @@ export class DesktopMochi {
           return;
         this.beginDrag();
       }
-      this.dragTo(e);
     });
 
     document.addEventListener("pointerup", (e) => {
@@ -640,69 +633,20 @@ export class DesktopMochi {
     if (this.popover.open) this.popover.close(false);
     this.dragging = true;
     this.cancelPoke();
-    this.dragOrigin = null;
-    this.dragTopLeft = null;
     this.updateSleep(performance.now());
     if (isMascotStaticMotion()) this.schedule();
     void Bridge.desktopDragBegin().then((pos) => {
       if (!pos) {
         this.dragging = false;
         this.press = null;
-        return;
       }
-      this.dragOrigin = { x: pos[0], y: pos[1] };
     });
   }
 
-  /** Linux: the page drives the drag. Windows: the cursor poll carries him. */
-  private dragTo(e: PointerEvent) {
-    const origin = this.dragOrigin;
-    const press = this.press;
-    if (!origin || !press || this.mode === "poll") return;
-    if (this.mode === "layer") {
-      const applied = window.innerWidth > PANEL_SIZE + 20;
-      const topLeft = layerDragTopLeft(
-        origin,
-        { x: e.clientX, y: e.clientY },
-        press.client,
-        applied,
-      );
-      this.dragTopLeft = topLeft;
-      this.setOffset(
-        applied
-          ? topLeft
-          : { x: topLeft.x - origin.x, y: topLeft.y - origin.y },
-      );
-      return;
-    }
-    if (this.mode === "window") {
-      const topLeft = windowDragTopLeft(
-        origin,
-        { x: e.screenX, y: e.screenY },
-        press.screen,
-        this.dpr(),
-      );
-      this.dragTopLeft = topLeft;
-      if (this.moveFrame) return;
-      this.moveFrame = true;
-      requestAnimationFrame(() => {
-        this.moveFrame = false;
-        const p = this.dragTopLeft;
-        if (p && this.dragging) void Bridge.desktopDragMove(p.x, p.y);
-      });
-    }
-  }
-
-  private endDrag(e: PointerEvent) {
-    this.dragTo(e);
+  private endDrag(_e: PointerEvent) {
     this.dragging = false;
-    const topLeft = this.dragTopLeft;
-    this.dragOrigin = null;
-    this.dragTopLeft = null;
     this.updateSleep(performance.now());
     if (isMascotStaticMotion()) this.schedule();
-    if (this.mode === "poll" || !topLeft) return;
-    void Bridge.desktopDragEnd(Math.round(topLeft.x), Math.round(topLeft.y));
   }
 
   private setOffset(p: Point) {

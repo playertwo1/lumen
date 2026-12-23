@@ -195,7 +195,8 @@ pub fn serialize_export(
         (FlowAssetKind::Styles, "csv") => {
             let mut out = String::from("id,name,style\n");
             for s in &store.app_styles {
-                out.push_str(&csv_row(&[&s.id, &s.name, style_str(s.style)]));
+                let style = style_str(&s.style);
+                out.push_str(&csv_row(&[&s.id, &s.name, style.as_ref()]));
             }
             Ok((out.into_bytes(), store.app_styles.len()))
         }
@@ -206,20 +207,17 @@ pub fn serialize_export(
     }
 }
 
-fn style_str(style: Style) -> &'static str {
-    match style {
-        Style::Verbatim => "verbatim",
-        Style::Natural => "natural",
-        Style::Polished => "polished",
-    }
+fn style_str(style: &Style) -> std::borrow::Cow<'_, str> {
+    style.as_str()
 }
 
 fn parse_style(raw: &str) -> Option<Style> {
-    match raw.trim().to_ascii_lowercase().as_str() {
+    let trimmed = raw.trim();
+    match trimmed.to_ascii_lowercase().as_str() {
         "verbatim" | "as said" | "as_said" | "como dito" => Some(Style::Verbatim),
         "natural" => Some(Style::Natural),
         "polished" | "formal" | "polido" => Some(Style::Polished),
-        _ => None,
+        _ => Style::parse_str(trimmed),
     }
 }
 
