@@ -230,6 +230,36 @@ test("pressionar Escape no rascunho fecha o overlay e libera o teclado", () => {
   assert.deepEqual(keyboardCalls, [true, false]);
 });
 
+test("fechar o rascunho com Esc guarda o texto digitado e reabrir o devolve", () => {
+  focarMail();
+  State.integrations[MAIL_ID] = caixa({ backend: "nativo" });
+  const { card, botao } = montar();
+
+  botao("Rascunho").fire("click");
+  const draftBox = card.el.find(".mail-draft-box")[0];
+  const [toInput] = draftBox.find("input");
+  const [bodyInput] = draftBox.find("textarea");
+  toInput.value = "ana@exemplo.com";
+  toInput.fire("input");
+  bodyInput.value = "Segue a ata.";
+  bodyInput.fire("input");
+
+  draftBox.fire("keydown", {
+    key: "Escape",
+    preventDefault: () => {},
+    stopPropagation: () => {},
+  });
+  assert.equal(card.el.find(".mail-draft-box").length, 0);
+
+  botao("Rascunho").fire("click");
+  const reaberto = card.el.find(".mail-draft-box")[0];
+  const [toDeNovo, subjDeNovo] = reaberto.find("input");
+  const [bodyDeNovo] = reaberto.find("textarea");
+  assert.equal(toDeNovo.value, "ana@exemplo.com");
+  assert.equal(subjDeNovo.value, "");
+  assert.equal(bodyDeNovo.value, "Segue a ata.");
+});
+
 test("rascunho valida campos vazios, marca aria-invalid, limpa ao digitar e foca o primeiro faltante", async () => {
   focarMail();
   State.integrations[MAIL_ID] = caixa({ backend: "nativo" });

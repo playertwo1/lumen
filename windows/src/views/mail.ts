@@ -151,6 +151,10 @@ export function buildMailCard(host: MailCardHost): MailCard {
   let mcBusy = false;
   let mcError = "";
   let mcRestart = false;
+  /** O que o dono digitou no rascunho: fechar, Esc, trocar de tela ou falha não o apagam. */
+  let draftStash: { to: string; subject: string; body: string } | null = null;
+  /** Cada abertura do rascunho ganha um número: um salvamento antigo que volta depois não mexe no atual. */
+  let draftSeq = 0;
 
   function releaseDraftKeyboard() {
     if (!draftKeyboard) return;
@@ -646,6 +650,22 @@ export function buildMailCard(host: MailCardHost): MailCard {
               },
             });
             const bodyInput = bodyField.control;
+            const seq = ++draftSeq;
+            if (draftStash) {
+              toInput.value = draftStash.to;
+              subjInput.value = draftStash.subject;
+              bodyInput.value = draftStash.body;
+            }
+            const keepDraft = () => {
+              draftStash = {
+                to: toInput.value,
+                subject: subjInput.value,
+                body: bodyInput.value,
+              };
+            };
+            for (const c of [toInput, subjInput, bodyInput]) {
+              c.addEventListener("input", keepDraft);
+            }
             const noteSlot = fieldErrorSlot({
               idPrefix: "mail-draft-note",
               class: "mail-empty mail-draft-note",
@@ -702,6 +722,9 @@ export function buildMailCard(host: MailCardHost): MailCard {
                   body,
                 })
                   .then((res) => {
+                    // Um rascunho antigo que volta depois de outra abertura não mexe no atual.
+                    if (seq !== draftSeq) return;
+                    draftStash = null;
                     toInput.value = "";
                     subjInput.value = "";
                     bodyInput.value = "";
@@ -715,6 +738,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
                     actionsRow.append(closeDraftBtn());
                   })
                   .catch((err) => {
+                    if (seq !== draftSeq) return;
                     noteSlot.show(
                       userErrorText(
                         err,
