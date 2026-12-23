@@ -138,9 +138,6 @@ async function main() {
   await onEvent<{ x: number; y: number }>("cursor", ({ x, y }) =>
     island.onCursor(x, y),
   );
-  await onEvent<boolean>("pointer-inside", (inside) =>
-    island.setPointerInside(inside),
-  );
   await onEvent<null>("closed-hover", () => island.wakeFromClosed());
   await onEvent<unknown>("island-dock", (dock) => island.setDock(dock));
   island.setDock(await Bridge.islandDock());
@@ -154,14 +151,6 @@ async function main() {
 
   await onEvent<string>("tray", (what) => {
     switch (what) {
-      case "settings":
-        setPaused(false);
-        void Bridge.openSettingsWindow();
-        break;
-      case "open":
-        setPaused(false);
-        island.alert(State.defaultView());
-        break;
       case "meu-dia":
         setPaused(false);
         void island.openPainelAt("dia");

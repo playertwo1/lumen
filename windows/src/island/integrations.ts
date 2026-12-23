@@ -31,6 +31,20 @@ export function registerIntegrationHandlers(island: Island) {
   void refreshConfigured();
   State.subscribe(refreshGitHubWhenShown);
   State.subscribe(handleMailAlertWhenShown);
+  State.subscribe(handleIntegrationAlertWhenShown);
+}
+
+function nomeIntegracao(id: string): string {
+  switch (id) {
+    case "integration_stripe":
+      return "Stripe";
+    case "integration_vercel":
+      return "Vercel";
+    case GITHUB:
+      return "GitHub";
+    default:
+      return NOMES_FONTE.integracao;
+  }
 }
 
 /**
@@ -45,17 +59,36 @@ export function handleGitHubAlerts(events: GitHubEvent[]) {
   if (!alert) return;
   const task = State.tasks.find((t) => t.id === GITHUB);
   if (!task) return;
-  if (State.focusId !== GITHUB) task.pillBadge = alert.badge;
-  Sound.play(alert.sound);
-  State.notify();
+  void Bridge.proativoPodeAvisar("integracao", GITHUB).then((decision) => {
+    if (decision && !decision.allowed) {
+      void Bridge.proativoRegistrar("integracao", "pulou", GITHUB);
+      return;
+    }
+    const deliver = () => {
+      if (State.focusId !== GITHUB) task.pillBadge = alert.badge;
+      Sound.play(alert.sound);
+      activeIntegrationAlerts.add(GITHUB);
+      void Bridge.proativoRegistrar("integracao", "mostrou", GITHUB);
+      State.notify();
+    };
+    void portao(
+      { fonte: "integracao", app: "GitHub", conversa: alert.badge },
+      deliver,
+      false,
+    ).then((decisao) => {
+      if (decisao !== "fila") deliver();
+    });
+  });
 }
 
 let gitHubShown = false;
 let mailAlertActive = false;
+const activeIntegrationAlerts = new Set<string>();
 
-/** @internal Reinicia o estado de alerta de e-mail ativo na ilha (uso em testes). */
+/** @internal Reinicia o estado de alerta de e-mail e integrações ativo na ilha (uso em testes). */
 export function resetMailAlertState() {
   mailAlertActive = false;
+  activeIntegrationAlerts.clear();
 }
 
 /** Registra uma ação explícita do usuário na pílula de e-mail pessoal (`clicou`, `dispensou` ou `calou`). */
@@ -71,6 +104,15 @@ function handleMailAlertWhenShown() {
   if (!mailAlertActive) return;
   if (State.mode === "expanded" && State.focusTask?.id === MAIL_ID) {
     recordMailAlertAction("clicou");
+  }
+}
+
+/** Quando o dono abre uma pílula de integração (Stripe, Vercel, GitHub) após alerta, registra `clicou`. */
+function handleIntegrationAlertWhenShown() {
+  if (activeIntegrationAlerts.size === 0 || State.mode !== "expanded") return;
+  const focusId = State.focusTask?.id;
+  if (focusId && activeIntegrationAlerts.delete(focusId)) {
+    void Bridge.proativoRegistrar("integracao", "clicou", focusId);
   }
 }
 
@@ -155,6 +197,14 @@ export async function refreshHookPills() {
   State.notify();
 }
 
+/** @internal Handler de atualização de integração (exportado para testes). */
+export function handleIntegrationUpdate(
+  island: Island,
+  update: IntegrationUpdate,
+) {
+  handle(island, update);
+}
+
 function handle(island: Island, update: IntegrationUpdate) {
   if (State.paused) return;
 
@@ -195,7 +245,28 @@ function handle(island: Island, update: IntegrationUpdate) {
       });
     });
   } else if (event) {
-    popEvent(island, update);
+    void Bridge.proativoPodeAvisar("integracao", update.id).then((decision) => {
+      if (decision && !decision.allowed) {
+        void Bridge.proativoRegistrar("integracao", "pulou", update.id);
+        return;
+      }
+      const pop = () => {
+        popEvent(island, update);
+        activeIntegrationAlerts.add(update.id);
+        void Bridge.proativoRegistrar("integracao", "mostrou", update.id);
+      };
+      void portao(
+        {
+          fonte: "integracao",
+          app: nomeIntegracao(update.id),
+          conversa: event.label,
+        },
+        pop,
+        false,
+      ).then((decisao) => {
+        if (decisao !== "fila") pop();
+      });
+    });
   }
 
   State.notify();

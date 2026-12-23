@@ -2,7 +2,11 @@
 
 import { alertBanner, statusBanner } from "../core/live-region";
 import { userErrorBanner, userErrorText } from "../core/user-error";
-import { anchor } from "../hub/ui";
+import {
+  anchor,
+  createInlineConfirmScope,
+  type InlineConfirmScope,
+} from "../hub/ui";
 import {
   getFocusable,
   type PreserveFocusOptions,
@@ -17,9 +21,125 @@ function uniqueId(prefix: string): string {
   return `${prefix}-${++nextFieldId}`;
 }
 
+export interface GuardAsyncButtonOptions {
+  busyLabel?: string;
+  keepDisabled?: () => boolean;
+}
+
+/**
+ * Wraps an async click handler on a Settings button with re-entry locking,
+ * disabled + aria-busy="true" toggling, and try/finally cleanup.
+ */
+export function guardAsyncButton(
+  btn: HTMLButtonElement,
+  run: () => Promise<void>,
+  opts: GuardAsyncButtonOptions = {},
+): () => Promise<void> {
+  let busy = false;
+  return async () => {
+    if (busy || btn.disabled) return;
+    busy = true;
+    const prevText = btn.textContent;
+    btn.disabled = true;
+    btn.setAttribute("aria-busy", "true");
+    if (opts.busyLabel) btn.textContent = opts.busyLabel;
+    try {
+      await run();
+    } finally {
+      busy = false;
+      btn.removeAttribute("aria-busy");
+      if (opts.busyLabel && btn.textContent === opts.busyLabel) {
+        btn.textContent = prevText;
+      }
+      btn.disabled = opts.keepDisabled?.() ?? false;
+    }
+  };
+}
+
+export interface DestructiveActionOptions {
+  scope?: InlineConfirmScope;
+  host: HTMLElement;
+  message: string;
+  confirmLabel: string;
+  cancelLabel?: string;
+  ariaDisabled?: boolean;
+  keepDisabled?: () => boolean;
+  onConfirm: () => Promise<void>;
+}
+
+/**
+ * Wires a destructive Settings button to an inline confirmation banner built
+ * on createInlineConfirmScope (focus on Cancel, Escape restores focus to trigger),
+ * running the guarded async mutation only after explicit confirmation.
+ */
+export function wireDestructiveAction(
+  btn: HTMLButtonElement,
+  opts: DestructiveActionOptions,
+): void {
+  const scope = opts.scope ?? createInlineConfirmScope();
+  let busy = false;
+  btn.addEventListener("click", () => {
+    if (busy || btn.disabled || btn.getAttribute("aria-disabled") === "true") {
+      return;
+    }
+    scope.open({
+      trigger: btn,
+      host: opts.host,
+      message: opts.message,
+      confirmLabel: opts.confirmLabel,
+      cancelLabel: opts.cancelLabel ?? t("Cancel"),
+      onConfirm: async () => {
+        if (busy) return;
+        busy = true;
+        if (opts.ariaDisabled) {
+          btn.setAttribute("aria-disabled", "true");
+          if (btn.isConnected) btn.focus();
+        } else {
+          btn.disabled = true;
+        }
+        btn.setAttribute("aria-busy", "true");
+        try {
+          await opts.onConfirm();
+        } finally {
+          busy = false;
+          const keep = opts.keepDisabled?.() ?? false;
+          if (opts.ariaDisabled) {
+            if (!keep) btn.removeAttribute("aria-disabled");
+          } else {
+            btn.disabled = keep;
+          }
+          btn.removeAttribute("aria-busy");
+        }
+      },
+    });
+  });
+}
+
 export function setSwitch(el: HTMLElement, on: boolean) {
   el.classList.toggle("on", on);
   el.setAttribute("aria-checked", String(on));
+}
+
+/**
+ * Semantic non-control row caption (<span class="row-label">) styled identically
+ * to `#settings-root .row > label` without misusing `<label>` for static text.
+ */
+export function rowLabel(text: string | Msg, extraClass = ""): HTMLElement {
+  return h("span", {
+    class: extraClass ? `row-label ${extraClass}` : "row-label",
+    text,
+  });
+}
+
+/**
+ * Visual spacer (<span class="row-label-spacer" aria-hidden="true">) for indented
+ * rows that align beneath a labeled row without emitting an empty `<label>`.
+ */
+export function rowLabelSpacer(extraClass = ""): HTMLElement {
+  return h("span", {
+    class: extraClass ? `row-label-spacer ${extraClass}` : "row-label-spacer",
+    "aria-hidden": "true",
+  });
 }
 
 function isNativeLabelable(el: HTMLElement): boolean {
@@ -32,10 +152,8 @@ function isNativeLabelable(el: HTMLElement): boolean {
 
 export interface LabeledRowOptions {
   labelClass?: string;
-  labelStyle?: string;
   visuallyHiddenLabel?: boolean;
   rowClass?: string;
-  rowStyle?: string;
   controlRowClass?: string;
   describedBy?: HTMLElement | null;
   extra?: (HTMLElement | null | false)[];
@@ -58,7 +176,6 @@ export function labeledRow(
     text: labelText,
   };
   if (labelClasses) labelAttrs.class = labelClasses;
-  if (opts.labelStyle) labelAttrs.style = opts.labelStyle;
   const labelEl = h("label", labelAttrs);
 
   const wireDescribedBy = (target: HTMLElement) => {
@@ -84,7 +201,6 @@ export function labeledRow(
   }
 
   const rowAttrs: Attrs = { class: opts.rowClass ?? "row" };
-  if (opts.rowStyle) rowAttrs.style = opts.rowStyle;
   const extras = (opts.extra ?? []).filter((item): item is HTMLElement =>
     Boolean(item),
   );
@@ -173,9 +289,9 @@ export function providerKeyRow(opts: ProviderKeyRowOptions): HTMLElement {
   if (accent && labelEl) {
     labelEl.prepend(
       h("i", {
-        class: "dot",
+        class: "dot dot-mr",
         "aria-hidden": "true",
-        style: `background:${accent};margin-right:8px`,
+        style: `background:${accent}`,
       }),
     );
   }
@@ -303,12 +419,6 @@ export interface ReviewDiffOptions {
 
 export type StatusDotState = "ok" | "missing" | "error";
 
-const STATUS_DOT_COLOR: Record<StatusDotState, string> = {
-  ok: "#22c55e",
-  missing: "var(--hub-muted, #706d68)",
-  error: "var(--hub-red, #f4505e)",
-};
-
 function defaultStatusDotLabel(state: StatusDotState): string {
   if (state === "ok") return t("Stored");
   if (state === "error") return t("Save failed");
@@ -322,7 +432,7 @@ export function setStatusDot(
 ): void {
   const resolved: StatusDotState =
     typeof state === "boolean" ? (state ? "ok" : "missing") : state;
-  el.style.background = STATUS_DOT_COLOR[resolved];
+  el.classList.add("status-dot");
   el.setAttribute("role", "img");
   el.setAttribute("aria-label", label ?? defaultStatusDotLabel(resolved));
   el.dataset.status = resolved;
@@ -332,7 +442,7 @@ export function statusDot(
   ok: boolean | StatusDotState,
   label?: string,
 ): HTMLElement {
-  const el = h("i", { class: "dot" });
+  const el = h("i", { class: "dot status-dot" });
   setStatusDot(el, ok, label);
   return el;
 }
@@ -546,9 +656,7 @@ export interface DiffItemSectionOptions<T> {
 export function diffItemSection<T>(
   opts: DiffItemSectionOptions<T>,
 ): HTMLElement {
-  const blocks = h("div", {
-    style: "display:flex;flex-direction:column;gap:14px",
-  });
+  const blocks = h("div", { class: "stack-14" });
   if (!opts.items || opts.items.length === 0) {
     blocks.append(h("div", { class: "hint", text: opts.emptyText }));
   }
@@ -591,20 +699,9 @@ export function diffManagedBlock<T>(
 ): HTMLElement {
   let item = opts.initial;
   const head = h("div", { class: "row" });
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
-  });
-  const content = h(
-    "div",
-    { style: "display:flex;flex-direction:column;gap:8px" },
-    head,
-    body,
-  );
-  const block = h(
-    "div",
-    { style: "display:flex;flex-direction:column;gap:8px" },
-    content,
-  );
+  const body = h("div", { class: "stack-10" });
+  const content = h("div", { class: "stack-8" }, head, body);
+  const block = h("div", { class: "stack-8" }, content);
   if (opts.anchorId) anchor(opts.anchorId, block);
 
   async function refresh() {
@@ -631,10 +728,10 @@ export function diffManagedBlock<T>(
       head.append(
         h(
           "div",
-          { style: "display:flex;align-items:center;gap:8px;min-width:132px" },
+          { class: "diff-block-head" },
           statusDot(opts.statusOk(item)),
           h("span", {
-            style: "font-size:12.5px",
+            class: "item-label",
             text: opts.name(item),
             title: opts.path(item),
           }),

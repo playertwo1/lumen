@@ -292,9 +292,9 @@ impl Radar {
             .map(|r| r.id.clone())
     }
 
-    /// Avalia uma mudança de fonte contra os interesses persistidos e o estado do radar.
+    /// Avalia uma mudança de fonte encaminhando a preferência inferida pela política local.
     #[allow(clippy::too_many_arguments)]
-    pub fn avaliar_mudanca(
+    pub fn avaliar_mudanca_com_preferencia(
         &mut self,
         fonte_id: &str,
         interesse_id: &str,
@@ -304,6 +304,7 @@ impl Radar {
         contexto: Contexto,
         agora_ms: i64,
         minuto_do_dia: u32,
+        preferencia_inferida_permite: Option<bool>,
     ) -> Desfecho {
         let Some(tema) = self.tema_por_id(interesse_id).map(str::to_string) else {
             return Desfecho::Ignorado(Motivo::SemInteresseAtivo);
@@ -316,6 +317,7 @@ impl Radar {
             contexto,
             agora_ms,
             minuto_do_dia,
+            preferencia_inferida_permite,
         };
         let m = Mudanca {
             fonte: fonte_id,
@@ -326,9 +328,9 @@ impl Radar {
         avaliar_radar(&mut self.estado, &m, &amb)
     }
 
-    /// Drena a fila do radar respeitando silêncio e dose; devolve pares `(chave, assunto_id)` liberados.
+    /// Drena a fila do radar encaminhando a preferência inferida pela política local.
     #[allow(clippy::too_many_arguments)]
-    pub fn soltar_avisos(
+    pub fn soltar_avisos_com_preferencia(
         &mut self,
         doser: &mut Doser,
         modos: &Modos,
@@ -337,6 +339,7 @@ impl Radar {
         minuto_do_dia: u32,
         zone: &str,
         quiet: Quiet,
+        preferencia_inferida_permite: Option<bool>,
     ) -> Vec<(String, String)> {
         if self.estado.fila.is_empty() {
             return Vec::new();
@@ -355,6 +358,7 @@ impl Radar {
             contexto,
             agora_ms,
             minuto_do_dia,
+            preferencia_inferida_permite,
         };
         let saem = soltar_radar(&mut self.estado, doser, &amb, zone, quiet);
         saem.into_iter()

@@ -165,10 +165,10 @@ pub struct Report {
     pub blocked: Option<String>,
 }
 
-/// What is registered right now: hot-key id → action id, plus the last report.
+/// What is registered right now: hot-key id → action id (static or `"flowMode:<id>"`), plus the last report.
 #[derive(Default)]
 pub struct Registry {
-    by_id: Mutex<HashMap<u32, &'static str>>,
+    by_id: Mutex<HashMap<u32, String>>,
     report: Mutex<Vec<ActionStatus>>,
 }
 
@@ -292,17 +292,21 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
             let Some(registry) = app.try_state::<Registry>() else {
                 return;
             };
-            let action = registry.by_id.lock().unwrap().get(&shortcut.id()).copied();
+            let action = registry.by_id.lock().unwrap().get(&shortcut.id()).cloned();
             if let Some(action) = action {
-                dispatch(app, action);
+                dispatch(app, &action);
             }
         })
         .build()
 }
 
-/// Hands an action to the island or Hub.
+/// Hands an action to the island, Hub, or custom dictation mode.
 pub fn dispatch(app: &AppHandle, action: &str) {
     crate::log::line(format!("shortcut {action}"));
+    if let Some(mode_id) = action.strip_prefix("flowMode:") {
+        crate::flow::trigger_mode_dictation(app, mode_id);
+        return;
+    }
     if action == "wardrobeToggle" {
         let _ = app.emit_to(WINDOW_LABEL, "open-wardrobe", ());
     } else if action == "focusPill" {
@@ -350,7 +354,8 @@ pub fn apply(app: &AppHandle, stored: &Bindings) {
     let plan = plan(stored, typed_character);
     let gs = app.try_state::<GlobalShortcut<tauri::Wry>>();
 
-    let mut by_id = HashMap::new();
+    let mut by_id: HashMap<u32, String> = HashMap::new();
+    let mut seen_ids: HashSet<u32> = HashSet::new();
     let mut report = Vec::new();
     for (def, outcome) in plan {
         let status = match outcome {
@@ -366,7 +371,8 @@ pub fn apply(app: &AppHandle, stored: &Bindings) {
                 let result = gs.as_ref().map(|gs| gs.register(shortcut));
                 let status = match result {
                     Some(Ok(())) => {
-                        by_id.insert(shortcut.id(), def.id);
+                        seen_ids.insert(shortcut.id());
+                        by_id.insert(shortcut.id(), def.id.to_string());
                         Status::Active
                     }
                     Some(Err(err)) => {
@@ -385,11 +391,122 @@ pub fn apply(app: &AppHandle, stored: &Bindings) {
         report.push(status);
     }
 
+    // Register dynamic shortcuts for custom dictation modes (respecting AltGr and conflict checks).
+    if blocked.is_none() {
+        if let (Some(gs), Some(flow)) = (
+            gs.as_ref(),
+            app.try_state::<std::sync::Arc<crate::flow::Flow>>(),
+        ) {
+            let modes = flow
+                .store
+                .lock()
+                .map(|s| s.modes.clone())
+                .unwrap_or_default();
+            for mode in modes {
+                let Some(keys) = mode
+                    .shortcut
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                else {
+                    continue;
+                };
+                let Some(shortcut) = parse(keys) else {
+                    crate::log::line(format!(
+                        "shortcuts: mode {} invalid shortcut {keys}",
+                        mode.id
+                    ));
+                    continue;
+                };
+                if typed_character(&shortcut).is_some() {
+                    crate::log::line(format!(
+                        "shortcuts: mode {} skipped (AltGr character): {keys}",
+                        mode.id
+                    ));
+                    continue;
+                }
+                if !seen_ids.insert(shortcut.id()) {
+                    crate::log::line(format!(
+                        "shortcuts: mode {} skipped (duplicate): {keys}",
+                        mode.id
+                    ));
+                    continue;
+                }
+                match gs.register(shortcut) {
+                    Ok(()) => {
+                        by_id.insert(shortcut.id(), format!("flowMode:{}", mode.id));
+                    }
+                    Err(err) => {
+                        crate::log::line(format!(
+                            "shortcuts: mode {} not registered ({keys}): {err}",
+                            mode.id
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
     if let Some(registry) = app.try_state::<Registry>() {
         *registry.by_id.lock().unwrap() = by_id;
         *registry.report.lock().unwrap() = report;
     }
     let _ = app.emit("shortcuts-status", status(app));
+}
+
+/// Validates a custom dictation mode shortcut against syntax, AltGr layout characters,
+/// global app shortcuts, and other custom modes.
+pub fn validate_mode_shortcut(
+    keys: &str,
+    mode_id: &str,
+    stored: &Bindings,
+    modes: &[crate::flow::store::DictationMode],
+) -> Result<(), String> {
+    let trimmed = keys.trim();
+    if trimmed.is_empty() {
+        return Ok(());
+    }
+    let Some(shortcut) = parse(trimmed) else {
+        return Err(
+            "Atalho inválido: use pelo menos Ctrl, Alt ou Win junto com outra tecla (exceto Esc)."
+                .into(),
+        );
+    };
+    if let Some(ch) = typed_character(&shortcut) {
+        return Err(format!(
+            "Esse atalho conflita com o AltGr do seu teclado (digita «{ch}»). Escolha outra combinação."
+        ));
+    }
+    let target_id = shortcut.id();
+    for def in ACTIONS {
+        if !def.ported {
+            continue;
+        }
+        let binding = effective(def, stored);
+        if !binding.enabled || binding.keys.trim().is_empty() {
+            continue;
+        }
+        if parse(&binding.keys).is_some_and(|s| s.id() == target_id) {
+            return Err(format!(
+                "O atalho «{trimmed}» já está em uso pelo atalho global «{}».",
+                def.id
+            ));
+        }
+    }
+    for other in modes {
+        if other.id == mode_id {
+            continue;
+        }
+        if let Some(other_keys) = other.shortcut.as_deref() {
+            if parse(other_keys).is_some_and(|s| s.id() == target_id) {
+                return Err(format!(
+                    "O atalho «{trimmed}» já está em uso pelo modo «{}».",
+                    other.name
+                ));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Lets go of every shortcut while a new one is being recorded in Settings,

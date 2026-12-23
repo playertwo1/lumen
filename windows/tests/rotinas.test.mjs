@@ -1609,3 +1609,41 @@ test("ações de cartão de proposta e rotina bloqueiam cliques duplicados e rec
     internals.invoke = originalInvoke;
   }
 });
+
+test("rotinas-inspector narrow-viewport modal overrides desktop translateX animation and respects reduced motion", () => {
+  const css = readFileSync(
+    new URL("../src/hub/hub.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    css,
+    /@keyframes\s+rotinas-inspector-modal-in\s*\{[\s\S]*?translate\(-50%,[\s\S]*?translate\(-50%,\s*-50%\)/,
+    "hub.css must define rotinas-inspector-modal-in preserving -50%, -50% centering",
+  );
+  const media980 =
+    css.match(
+      /@media\s*\(max-width:\s*980px\)\s*\{[\s\S]*?\.rotinas-inspector:not\(\[hidden\]\)\s*\{([^}]*)\}/,
+    )?.[1] ?? "";
+  assert.ok(
+    media980,
+    "expected @media (max-width: 980px) .rotinas-inspector:not([hidden]) rule",
+  );
+  assert.match(
+    media980,
+    /animation:\s*rotinas-inspector-modal-in\b/,
+    "narrow-viewport .rotinas-inspector:not([hidden]) must override desktop animation with rotinas-inspector-modal-in",
+  );
+  const reducedMotionBlocks = [
+    ...css.matchAll(
+      /@media\s*\(prefers-reduced-motion:\s*reduce\)\s*\{([\s\S]*?)\n\}/g,
+    ),
+  ].map((m) => m[1]);
+  assert.ok(
+    reducedMotionBlocks.some((b) =>
+      /\.rotinas-inspector:not\(\[hidden\]\)\s*\{[^}]*animation:\s*none/s.test(
+        b,
+      ),
+    ),
+    "prefers-reduced-motion: reduce must disable animation on .rotinas-inspector:not([hidden])",
+  );
+});

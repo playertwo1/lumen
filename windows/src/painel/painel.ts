@@ -49,6 +49,10 @@ import {
   textoDoEmail,
 } from "../core/aba-dia";
 import { AvisosBridge } from "../core/avisos";
+import {
+  calcularBalancoSemanal,
+  semanaDoBalanco,
+} from "../core/balanco-semanal";
 import { VigiaBridge } from "../core/vigia";
 import { githubAttentionCount, githubConnection } from "../core/aba-github";
 import type { HistorySession, HistoryState } from "../core/agent-usage";
@@ -692,7 +696,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** A leitura mais recente de `prepared_actions_list`: descarta respostas fora de ordem. */
   let preparedLoadSeq = 0;
   /** Uma leitura da fila chegou enquanto o dono digitava num campo do painel: roda ao largar o campo. */
-  let preparedDeferred = false;
+  let diaRedrawDeferred = false;
   /** Listener de alterações nas tarefas locais do Lumen (ativo apenas com o painel aberto). */
   let tasksUnlisten: (() => void) | null = null;
   let tasksListenSeq = 0;
@@ -749,14 +753,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   });
   const heading = h("h1", { class: "sr-only", text: AREA_NAMES[area]() });
   const body = h("div", { id: "pn-body", class: "pn-body" });
-  // Leitura da fila adiada enquanto o dono digitava: roda quando ele larga o painel ou clica nele.
-  // Dentro do painel o foco vai a um botão, e o redesenho não pode trocá-lo antes do clique.
+  // Redesenho adiado enquanto o dono digitava no Meu dia: roda ao sair do campo ou fechar o editor.
   body.addEventListener("focusout", (e) => {
     const next = e.relatedTarget as Node | null;
     if (next && body.contains(next)) return;
-    setTimeout(flushDeferredPrepared, 0);
+    setTimeout(flushDeferredDiaRedraw, 0);
   });
-  body.addEventListener("click", flushDeferredPrepared);
+  body.addEventListener("click", () => {
+    setTimeout(flushDeferredDiaRedraw, 0);
+  });
   /** O chat do Lumen dentro do painel ("Pergunte ao Lumen"): abre por cima da direita, sem encolher a ilha. */
   const chatDrawer = h("div", {
     class: "pn-chat-drawer",
@@ -938,13 +943,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       const next = Array.isArray(list) ? list : [];
       if (next.length > 0 || st.pendingQuestions.length > 0) {
         st.pendingQuestions = next;
-        if (area === "dia") draw();
+        requestDiaRedraw();
       }
     });
     void onEvent<PerguntaPendente[]>("mochi-pending-questions", (list) => {
       if (!shown || seq !== questionsListenSeq) return;
       st.pendingQuestions = Array.isArray(list) ? list : [];
-      if (area === "dia") draw();
+      requestDiaRedraw();
     }).then((unlisten) => {
       if (!shown || seq !== questionsListenSeq) unlisten();
       else questionsUnlisten = unlisten;
@@ -973,7 +978,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     preparedListenSeq++;
     preparedUnlisten?.();
     preparedUnlisten = null;
-    preparedDeferred = false;
+    diaRedrawDeferred = false;
   }
 
   function startTasksListener() {
@@ -1132,13 +1137,34 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function typing(): boolean {
     const active = document.activeElement as HTMLElement | null;
-    return (
-      !!active &&
+    if (
+      active &&
       (active.tagName === "INPUT" ||
         active.tagName === "TEXTAREA" ||
         active.tagName === "SELECT") &&
       body.contains(active)
-    );
+    ) {
+      return true;
+    }
+    return Boolean(body.querySelector(".ev-draft-input"));
+  }
+
+  function requestDiaRedraw() {
+    if (area !== "dia") return;
+    if (typing()) {
+      diaRedrawDeferred = true;
+      drawToday();
+      syncHeaderTabs();
+      return;
+    }
+    diaRedrawDeferred = false;
+    draw();
+  }
+
+  function flushDeferredDiaRedraw() {
+    if (!diaRedrawDeferred || !shown || area !== "dia" || typing()) return;
+    diaRedrawDeferred = false;
+    draw();
   }
 
   async function loadMessages() {
@@ -3933,8 +3959,53 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       agendaSemFalha && tarefasData != null
         ? tarefasData.atrasadas.length + tarefasData.hoje.length
         : null;
+    const nowDate = new Date(now);
+    const balancoSemanal =
+      semanaDoBalanco(nowDate, State.settings.falaFecharDiaHora) !== null
+        ? calcularBalancoSemanal({
+            tasks: paneData(st.tasks) ?? [],
+            cards: currentBoard()?.cards ?? [],
+            events: agendaSemFalha ? IlhaInfo.events : null,
+            now: nowDate,
+          })
+        : null;
     return diaTab({
       now,
+      balancoSemanal,
+      onBalancoReschedule: (taskId, dueDate) => {
+        void TasksBridge.update({
+          id: taskId,
+          due_date: dueDate,
+          clear_snooze: true,
+        })
+          .then(() => {
+            setFlash(`Tarefa movida para ${dueDate}.`);
+            void loadTasks();
+          })
+          .catch((e) =>
+            setFlash(userErrorText(e, "Não deu para mover a tarefa.")),
+          );
+      },
+      onBalancoDropTask: (taskId) => {
+        void TasksBridge.delete(taskId)
+          .then(() => {
+            setFlash("Tarefa removida.");
+            void loadTasks();
+          })
+          .catch((e) =>
+            setFlash(userErrorText(e, "Não deu para remover a tarefa.")),
+          );
+      },
+      onBalancoResolvePromise: (card) => {
+        void PainelBridge.move(card, "feito")
+          .then(() => {
+            setFlash("Promessa marcada como resolvida.");
+            void loadBoard();
+          })
+          .catch((e) =>
+            setFlash(userErrorText(e, "Não deu para atualizar a promessa.")),
+          );
+      },
       agenda: agendaHoje(IlhaInfo.events, now, tarefasAtivasDia),
       agendaState,
       permissaoCard: precisa.permissaoRow
@@ -5239,6 +5310,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     nav.area = next;
     if (next !== "quadro") clearBoardHighlight();
     if (next !== "dia") {
+      diaRedrawDeferred = false;
       st.editingTaskId = null;
       st.editingTaskError = "";
     }
@@ -5557,7 +5629,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.tasks = paneReady([]);
       st.tasksShortcuts = null;
       drawToday();
-      if (area === "dia" || area === "quadro") draw();
+      if (area === "dia") requestDiaRedraw();
+      else if (area === "quadro") draw();
       return;
     }
     try {
@@ -5570,7 +5643,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.tasks = paneError(failureText(err));
     }
     drawToday();
-    if (area === "dia" || area === "quadro") draw();
+    if (area === "dia") requestDiaRedraw();
+    else if (area === "quadro") draw();
   }
 
   function retryTasks() {
@@ -5583,7 +5657,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   async function loadPauta() {
     if (!IS_TAURI) {
       st.pauta = paneReady({ itens: [], indisponiveis: [] });
-      if (area === "dia") draw();
+      requestDiaRedraw();
       return;
     }
     const r = await VigiaBridge.pautaDoDia();
@@ -5595,7 +5669,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           indisponiveis: r.value?.indisponiveis ?? [],
         })
       : paneError(r.error);
-    if (area === "dia") draw();
+    requestDiaRedraw();
   }
 
   function retryPauta() {
@@ -5604,38 +5678,19 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     void loadPauta();
   }
 
-  /** Há um campo de texto do painel com o foco: um redesenho o recriaria e apagaria o que o dono escreve. */
-  function typingInPainel(): boolean {
-    const active = document.activeElement as HTMLElement | null;
-    return (
-      !!active &&
-      body.contains(active) &&
-      (active.tagName === "INPUT" || active.tagName === "TEXTAREA")
-    );
-  }
-
-  function flushDeferredPrepared() {
-    if (preparedDeferred) void loadPreparedActions();
-  }
-
   /** Lê a fila unificada "Esperando você" sob demanda (ao abrir o painel ou em evento do Rust; zero timer). */
   async function loadPreparedActions() {
     if (!IS_TAURI) {
       st.esperando = paneReady([]);
-      if (area === "dia") draw();
+      requestDiaRedraw();
       return;
     }
-    if (typingInPainel()) {
-      preparedDeferred = true;
-      return;
-    }
-    preparedDeferred = false;
     const mine = st;
     const seq = ++preparedLoadSeq;
     const r = await EsperandoVoceBridge.list();
     if (!shown || st !== mine || seq !== preparedLoadSeq) return;
     st.esperando = r.ok ? paneReady(r.value ?? []) : paneError(r.error);
-    if (area === "dia") draw();
+    requestDiaRedraw();
   }
 
   function retryPreparedActions() {

@@ -41,6 +41,8 @@ const TIPOS_DE_PEDIDO = new Set([
 ]);
 // Até quando esperar um download terminar. O Lumen espera 90 s; a extensão desiste antes e limpa o que ficou.
 const PRAZO_DOWNLOAD_MS = 80000;
+// Intervalo de conferência de bytesReceived para downloads sem Content-Length (onChanged não dispara só por bytes).
+const INTERVALO_POLL_DOWNLOAD_MS = 250;
 // Um olhar por download em curso: id do download -> função que confere o estado dele.
 const vigiados = new Map();
 let ouvindoDownloads = false;
@@ -234,7 +236,7 @@ async function baixar(pedido) {
     return {
       ok: true,
       caminho: item.filename,
-      bytes: Number(item.fileSize) || 0,
+      bytes: tamanhoDoDownload(item),
     };
   }
   await descartarDownload(id);
@@ -307,21 +309,36 @@ function acompanharDownload(id, limite) {
   return new Promise((resolver) => {
     let encerrado = false;
     let pararRelogio = () => {};
+    let pararPoll = () => {};
     const encerrar = (desfecho) => {
       if (encerrado) {
         return;
       }
       encerrado = true;
       pararRelogio();
+      pararPoll();
       vigiados.delete(id);
       resolver(desfecho);
     };
+    const agendarPoll = () => {
+      if (encerrado) {
+        return;
+      }
+      pararPoll = relogioDoFundo(INTERVALO_POLL_DOWNLOAD_MS, () => {
+        if (!encerrado) {
+          olhar();
+        }
+      });
+    };
     const olhar = () => {
+      pararPoll();
       browser.downloads.search({ id }).then(
         ([item]) => {
           const desfecho = desfechoDoDownload(item, limite);
           if (desfecho) {
             encerrar(desfecho);
+          } else {
+            agendarPoll();
           }
         },
         () => encerrar("interrompido"),
@@ -333,15 +350,28 @@ function acompanharDownload(id, limite) {
   });
 }
 
+function byteNaoNegativo(valor) {
+  const n = Number(valor);
+  return Number.isFinite(n) && n > 0 ? n : 0;
+}
+
+function tamanhoDoDownload(item) {
+  if (!item || typeof item !== "object") {
+    return 0;
+  }
+  return Math.max(
+    byteNaoNegativo(item.fileSize),
+    byteNaoNegativo(item.totalBytes),
+    byteNaoNegativo(item.bytesReceived),
+  );
+}
+
 function desfechoDoDownload(item, limite) {
   if (!item || item.error || item.state === "interrupted") {
     return "interrompido";
   }
-  // O maior entre o tamanho até agora e o total (o total pode ser -1, desconhecido).
-  const tamanho = Math.max(
-    Number(item.fileSize) || 0,
-    Number(item.totalBytes) || 0,
-  );
+  // O maior entre fileSize, totalBytes e bytesReceived (streams sem Content-Length vêm com -1 nos dois primeiros).
+  const tamanho = tamanhoDoDownload(item);
   if (tamanho > limite) {
     return "grande_demais";
   }

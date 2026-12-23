@@ -75,7 +75,10 @@ pub enum AlertType {
     Vigia,
     Resumo,
     Antes,
+    Depois,
     Mail,
+    Integracao,
+    BalancoSemanal,
 }
 
 impl AlertType {
@@ -94,7 +97,10 @@ impl AlertType {
         AlertType::Vigia,
         AlertType::Resumo,
         AlertType::Antes,
+        AlertType::Depois,
         AlertType::Mail,
+        AlertType::Integracao,
+        AlertType::BalancoSemanal,
     ];
 
     pub fn from_kind(kind: Kind) -> Option<Self> {
@@ -123,7 +129,10 @@ impl AlertType {
             AlertType::Vigia => "vigia",
             AlertType::Resumo => "resumo",
             AlertType::Antes => "antes",
+            AlertType::Depois => "depois",
             AlertType::Mail => "mail",
+            AlertType::Integracao => "integracao",
+            AlertType::BalancoSemanal => "balancoSemanal",
         }
     }
 
@@ -142,7 +151,10 @@ impl AlertType {
             "vigia" => Some(AlertType::Vigia),
             "resumo" => Some(AlertType::Resumo),
             "antes" => Some(AlertType::Antes),
+            "depois" => Some(AlertType::Depois),
             "mail" => Some(AlertType::Mail),
+            "integracao" => Some(AlertType::Integracao),
+            "balancoSemanal" => Some(AlertType::BalancoSemanal),
             _ => None,
         }
     }
@@ -162,7 +174,10 @@ impl AlertType {
             AlertType::Vigia => "Vigias",
             AlertType::Resumo => "Resumo do dia",
             AlertType::Antes => "Aviso antes do compromisso",
+            AlertType::Depois => "Pós-reunião",
             AlertType::Mail => "E-mails",
+            AlertType::Integracao => "Integrações",
+            AlertType::BalancoSemanal => "Balanço da semana",
         }
     }
 }
@@ -700,6 +715,7 @@ impl PolicyState {
             }
             Outcome::Calou => {
                 if let Some(tg) = target
+                    .as_ref()
                     .filter(|_| matches!(alert_type, AlertType::Waiting | AlertType::FollowUp))
                 {
                     let id = format!("mute:{}:{tg}", alert_type.key());
@@ -707,9 +723,23 @@ impl PolicyState {
                         id,
                         kind: RuleKind::Mute,
                         alert_type: Some(alert_type),
-                        target_hash: Some(tg),
+                        target_hash: Some(tg.clone()),
                         created_at_ms: now_ms,
                         until_ms: None,
+                        level: None,
+                    });
+                } else if let Some(tg) = target
+                    .as_ref()
+                    .filter(|_| alert_type == AlertType::Instrucao)
+                {
+                    let id = format!("mute:{}:{tg}", alert_type.key());
+                    self.upsert_rule(Rule {
+                        id,
+                        kind: RuleKind::Mute,
+                        alert_type: Some(alert_type),
+                        target_hash: Some(tg.clone()),
+                        created_at_ms: now_ms,
+                        until_ms: Some(now_ms + MUTE_DAYS * DAY_MS),
                         level: None,
                     });
                 } else {
@@ -1732,5 +1762,59 @@ mod tests {
         assert!(parsed.daily_rollups.is_empty());
         assert_eq!(parsed.legacy_useful_count, 3);
         assert_eq!(parsed.legacy_not_useful_count, 1);
+    }
+
+    #[test]
+    fn calou_em_instrucao_com_alvo_silencia_so_essa_instrucao_por_7_dias() {
+        let mut s = PolicyState::default();
+        let now = 1_800_000_000_000_i64;
+        s.record(AlertType::Instrucao, Some("inst-1"), Outcome::Calou, now);
+
+        let expected_tg = opaque_target(Some("inst-1")).unwrap();
+        let rule = s
+            .rules
+            .iter()
+            .find(|r| r.id == format!("mute:instrucao:{expected_tg}"))
+            .expect("regra mute:instrucao:{tg} deve existir");
+        assert_eq!(rule.target_hash.as_deref(), Some(expected_tg.as_str()));
+        assert_eq!(rule.until_ms, Some(now + MUTE_DAYS * DAY_MS));
+
+        assert!(s.is_blocked(AlertType::Instrucao, Some("inst-1"), now + 1_000));
+        assert!(!s.is_blocked(AlertType::Instrucao, Some("inst-2"), now + 1_000));
+        assert!(!s.is_blocked(
+            AlertType::Instrucao,
+            Some("inst-1"),
+            now + MUTE_DAYS * DAY_MS + 1
+        ));
+    }
+
+    #[test]
+    fn check_delivery_respeita_snooze_e_mute_por_instrucao() {
+        let mut s = PolicyState::default();
+        let now = 1_800_000_000_000_i64;
+        s.record_snooze(AlertType::Instrucao, Some("inst-1"), 3_600_000, now);
+
+        let d1 = s.check_delivery(AlertType::Instrucao, Some("inst-1"), now + 1_000, ZONE);
+        assert!(!d1.allowed);
+        let d2 = s.check_delivery(AlertType::Instrucao, Some("inst-2"), now + 1_000, ZONE);
+        assert!(d2.allowed);
+        let d1_after =
+            s.check_delivery(AlertType::Instrucao, Some("inst-1"), now + 3_600_001, ZONE);
+        assert!(d1_after.allowed);
+
+        s.record(
+            AlertType::Instrucao,
+            Some("inst-1"),
+            Outcome::Calou,
+            now + 4_000_000,
+        );
+        assert!(
+            !s.check_delivery(AlertType::Instrucao, Some("inst-1"), now + 4_001_000, ZONE)
+                .allowed
+        );
+        assert!(
+            s.check_delivery(AlertType::Instrucao, Some("inst-2"), now + 4_001_000, ZONE)
+                .allowed
+        );
     }
 }

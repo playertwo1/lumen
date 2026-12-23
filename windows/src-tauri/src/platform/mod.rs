@@ -40,6 +40,7 @@ pub enum DesktopMode {
     Poll,
     /// Linux on X11: an ordinary window the window manager lets us place; the
     /// input region is the click-through and the page drives the drag.
+    #[allow(dead_code)]
     Window,
     /// Linux on a layer-shell compositor (KDE, COSMIC, wlroots): a layer
     /// surface anchored to the top-left corner of the island's display, placed

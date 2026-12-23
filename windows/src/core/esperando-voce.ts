@@ -22,7 +22,14 @@ export type PreparedActionKind =
   | "inspect_target"
   | "routine_step"
   | "routine_recovery"
-  | "confirm_memory";
+  | "confirm_memory"
+  | "newsletter_cleanup";
+
+export interface NewsletterCleanupView {
+  senderCount: number;
+  capabilitySummary: string;
+  topSenders: string[];
+}
 
 export interface MemoryProposalView {
   memoryId: string;
@@ -100,6 +107,7 @@ export interface PreparedActionView {
   routineStep?: RoutineStepView | null;
   routineRecovery?: RoutineRecoveryView | null;
   memoryProposal?: MemoryProposalView | null;
+  newsletterCleanup?: NewsletterCleanupView | null;
   receipt: PreparedReceipt | null;
 }
 

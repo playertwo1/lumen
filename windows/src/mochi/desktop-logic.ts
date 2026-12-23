@@ -159,34 +159,6 @@ export function pointerDistance(
   return sincePointerMs < POINTER_MEMORY_MS ? 0 : Infinity;
 }
 
-/**
- * Layer-shell drag: the surface is stretched over the display, so the pointer
- * reads in display coordinates — once the compositor has applied it. Until
- * then the pointer is still relative to the small surface at `origin`.
- */
-export function layerDragTopLeft(
-  origin: Point,
-  client: Point,
-  grab: Point,
-  overlayApplied: boolean,
-): Point {
-  const base = overlayApplied ? { x: 0, y: 0 } : origin;
-  return { x: base.x + client.x - grab.x, y: base.y + client.y - grab.y };
-}
-
-/** X11 drag: screen coordinates are global there; the window moves in physical pixels. */
-export function windowDragTopLeft(
-  origin: Point,
-  screen: Point,
-  screenAtPress: Point,
-  dpr: number,
-): Point {
-  return {
-    x: origin.x + (screen.x - screenAtPress.x) * dpr,
-    y: origin.y + (screen.y - screenAtPress.y) * dpr,
-  };
-}
-
 // ── Life cycle (DesktopMochiController) ──────────────────────────────────────
 
 export type DesktopPhase =

@@ -130,6 +130,12 @@ pub struct TodoItem {
     pub source: Option<TodoSource>,
     #[serde(default, skip_serializing_if = "is_false")]
     pub source_stale: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original_due_date: Option<String>,
+    #[serde(default, skip_serializing_if = "is_zero_u32")]
+    pub rollover_count: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_rollover_at: Option<String>,
     #[serde(default = "default_version")]
     pub version: u32,
     #[serde(default)]
@@ -150,6 +156,10 @@ fn default_version() -> u32 {
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+fn is_zero_u32(value: &u32) -> bool {
+    *value == 0
 }
 
 impl TodoItem {
@@ -183,6 +193,9 @@ impl TodoItem {
             snoozed_until,
             source,
             source_stale,
+            original_due_date,
+            rollover_count,
+            last_rollover_at,
             version: _,
             deleted_at,
         } = self;
@@ -203,6 +216,9 @@ impl TodoItem {
             && snoozed_until == &other.snoozed_until
             && source == &other.source
             && source_stale == &other.source_stale
+            && original_due_date == &other.original_due_date
+            && rollover_count == &other.rollover_count
+            && last_rollover_at == &other.last_rollover_at
             && deleted_at == &other.deleted_at
     }
 
@@ -717,6 +733,9 @@ mod tests {
             snoozed_until: None,
             source: None,
             source_stale: false,
+            original_due_date: None,
+            rollover_count: 0,
+            last_rollover_at: None,
             version: 1,
             deleted_at: None,
         }

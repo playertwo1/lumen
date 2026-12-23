@@ -120,9 +120,7 @@ function claudeDiffOptions(change: Change, install: boolean) {
 // ── Claude Code section ───────────────────────────────────────────────────────
 
 export function claudeSection(status: HookStatus): HTMLElement {
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:12px",
-  });
+  const body = h("div", { class: "stack-12" });
   const section = anchor(
     "agents.claude",
     h(
@@ -340,9 +338,7 @@ const PLAN_SETTINGS_TEXT = {
 };
 
 function planSection(status: HookStatus): HTMLElement {
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:12px",
-  });
+  const body = h("div", { class: "stack-12" });
   const section = anchor(
     "agents.plan",
     h("section", {}, h("h2", {}, h("span", { text: t("Plan usage") })), body),

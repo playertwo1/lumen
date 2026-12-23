@@ -231,7 +231,7 @@ export class CompanionActionPopover {
           pressed: false,
           activeClass: "active",
           attrs: {
-            class: "companion-pos-btn hit-target",
+            class: "companion-pos-btn control-bordered hit-target",
             "data-corner": corner.id,
             title: tl(corner.fullLabel),
           },

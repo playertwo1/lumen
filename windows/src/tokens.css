@@ -50,6 +50,12 @@
   --on-bright-accent: #0b0c0e;
   --brand-whatsapp: #25d366;
   --brand-spotify: #1ed760;
+  --brand-stripe: #0570de;
+  --brand-gitlab: #fc6d26;
+  --brand-gitea: #609926;
+  --brand-notion: #8c8c8c;
+  --brand-calcom: #c9956a;
+  --brand-youtube: #ff0033;
 
   /* Non-text UI control boundaries (WCAG 2.2 SC 1.4.11 >= 3.0:1) */
   --control-track-off: #666b75; /* 3.41:1 on #141518, 3.29:1 on #18191c, 5.35:1 vs #fff thumb */
@@ -106,6 +112,14 @@
   --pill-light-unavailable-fg: #991b1b;
   --pill-light-unavailable-bg: #fee2e2;
   --pill-light-unavailable-border: #ef4444;
+  --pill-light-bubble-bg: #ffffff;
+  --pill-light-bubble-border: rgba(15, 23, 42, 0.16);
+  --pill-light-bubble-shadow: 0 6px 18px rgba(15, 23, 42, 0.14);
+  --pill-light-bubble-btn-bg: rgba(15, 23, 42, 0.08);
+  --pill-light-bubble-btn-hover-bg: rgba(15, 23, 42, 0.14);
+  --pill-light-bubble-btn-border: rgba(15, 23, 42, 0.22);
+  --pill-light-bubble-close-bg: rgba(15, 23, 42, 0.1);
+  --pill-light-bubble-close-hover-bg: rgba(15, 23, 42, 0.18);
 
   /* Mascot accent colors (pill.css data-mascot) */
   --mascot-caninde-accent: #3bc9ff;

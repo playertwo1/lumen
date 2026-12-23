@@ -54,6 +54,34 @@ pub struct CreateTaskInput {
     pub source: Option<TodoSource>,
 }
 
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
+pub struct RolloverSnapshot {
+    #[serde(default)]
+    pub original_due_date: Option<String>,
+    #[serde(default)]
+    pub rollover_count: u32,
+    #[serde(default)]
+    pub last_rollover_at: Option<String>,
+}
+
+/// Registra adiamento determinístico quando uma tarefa aberta e não recorrente tem sua data
+/// empurrada para frente (`new_date > old_date`).
+fn apply_rollover_tracking(prev: &TodoItem, next: &mut TodoItem, now_ms: i64) {
+    if prev.done || prev.recurrence.is_some() || next.recurrence.is_some() {
+        return;
+    }
+    let (Some(old_d), Some(new_d)) = (prev.due_date.as_deref(), next.due_date.as_deref()) else {
+        return;
+    };
+    if new_d > old_d {
+        if next.original_due_date.is_none() {
+            next.original_due_date = Some(old_d.to_string());
+        }
+        next.rollover_count = next.rollover_count.saturating_add(1);
+        next.last_rollover_at = Some(iso_utc(now_ms));
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct UpdateTaskInput {
     pub id: String,
@@ -75,6 +103,8 @@ pub struct UpdateTaskInput {
     pub recurrence: Option<Option<TodoRecurrence>>,
     #[serde(default)]
     pub clear_snooze: bool,
+    #[serde(default)]
+    pub restore_rollover: Option<RolloverSnapshot>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -331,6 +361,9 @@ impl TaskStore {
             snoozed_until: None,
             source: input.source,
             source_stale: false,
+            original_due_date: None,
+            rollover_count: 0,
+            last_rollover_at: None,
             version: 1,
             deleted_at: None,
         };
@@ -409,6 +442,13 @@ impl TaskStore {
         }
         if input.clear_snooze {
             next.snoozed_until = None;
+        }
+        if let Some(snap) = input.restore_rollover {
+            next.original_due_date = snap.original_due_date;
+            next.rollover_count = snap.rollover_count;
+            next.last_rollover_at = snap.last_rollover_at;
+        } else {
+            apply_rollover_tracking(&self.items[idx], &mut next, crate::tasks::now_utc_ms());
         }
         next.version = next.version.saturating_add(1);
         self.items[idx] = next.clone();
@@ -495,6 +535,9 @@ impl TaskStore {
                             snoozed_until: None,
                             source: current.source.clone(),
                             source_stale: current.source_stale,
+                            original_due_date: None,
+                            rollover_count: 0,
+                            last_rollover_at: None,
                             version: 1,
                             deleted_at: None,
                         };
@@ -607,6 +650,7 @@ impl TaskStore {
             return Ok(Vec::new());
         }
 
+        let now_ms = crate::tasks::now_utc_ms();
         let mut updated: Vec<(u32, TodoItem)> = Vec::with_capacity(prepared.len());
         for (idx, due_date, due_time, clear_snooze) in prepared {
             let prev_version = self.items[idx].version;
@@ -623,6 +667,7 @@ impl TaskStore {
                     next.due_time = None;
                 }
             }
+            apply_rollover_tracking(&self.items[idx], &mut next, now_ms);
             next.due = format_due_label(next.due_date.as_deref(), next.due_time.as_deref());
             if clear_snooze {
                 next.snoozed_until = None;
@@ -974,6 +1019,7 @@ fn write_atomic_with(
 mod tests {
     use super::*;
     use crate::tasks::model::{TodoRepeatFrequency, TODO_TIME_ZONE};
+    use crate::tasks::utc_ms_from_local;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -1215,6 +1261,9 @@ mod tests {
             snoozed_until: None,
             source: None,
             source_stale: false,
+            original_due_date: None,
+            rollover_count: 0,
+            last_rollover_at: None,
             version,
             deleted_at: None,
         }
@@ -1384,6 +1433,85 @@ mod tests {
         assert_eq!(restored.len(), 2);
         assert_eq!(store.persist_count(), before_rest + 1);
         assert_eq!(store.active_items().len(), 2);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn rollover_tracking_increments_on_forward_postponement_and_reverts_on_restore() {
+        let dir = temp_dir("rollover-tracking");
+        let mut store = TaskStore::load_at(dir.clone());
+        let now = utc_ms_from_local(2026, 12, 10, 10, 0, TODO_TIME_ZONE);
+        let created = store
+            .create(
+                CreateTaskInput {
+                    text: "Enviar proposta".into(),
+                    due: None,
+                    due_date: Some("2026-12-10".into()),
+                    due_time: Some("15:00".into()),
+                    time_zone: None,
+                    alert_minutes: None,
+                    priority: None,
+                    subtasks: Vec::new(),
+                    recurrence: None,
+                    source: None,
+                },
+                now,
+            )
+            .unwrap();
+        assert_eq!(created.original_due_date, None);
+        assert_eq!(created.rollover_count, 0);
+
+        let moved = store
+            .update(UpdateTaskInput {
+                id: created.id.clone(),
+                text: None,
+                due: None,
+                due_date: Some(Some("2026-12-11".into())),
+                due_time: None,
+                time_zone: None,
+                alert_minutes: None,
+                priority: None,
+                recurrence: None,
+                clear_snooze: true,
+                restore_rollover: None,
+            })
+            .unwrap();
+        assert_eq!(moved.original_due_date.as_deref(), Some("2026-12-10"));
+        assert_eq!(moved.rollover_count, 1);
+        assert!(moved.last_rollover_at.is_some());
+
+        let reverted = store
+            .update(UpdateTaskInput {
+                id: created.id.clone(),
+                text: None,
+                due: None,
+                due_date: Some(Some("2026-12-10".into())),
+                due_time: None,
+                time_zone: None,
+                alert_minutes: None,
+                priority: None,
+                recurrence: None,
+                clear_snooze: false,
+                restore_rollover: Some(RolloverSnapshot {
+                    original_due_date: None,
+                    rollover_count: 0,
+                    last_rollover_at: None,
+                }),
+            })
+            .unwrap();
+        assert_eq!(reverted.original_due_date, None);
+        assert_eq!(reverted.rollover_count, 0);
+        assert_eq!(reverted.last_rollover_at, None);
+
+        // Backward-compatible JSON without rollover fields deserializes cleanly.
+        let legacy: TodoItem = serde_json::from_str(
+            r#"{"id":"legacy-1","text":"Legado","due":"","created_at":"2026-12-01T10:00:00Z"}"#,
+        )
+        .unwrap();
+        assert_eq!(legacy.original_due_date, None);
+        assert_eq!(legacy.rollover_count, 0);
+        assert_eq!(legacy.last_rollover_at, None);
 
         let _ = fs::remove_dir_all(dir);
     }

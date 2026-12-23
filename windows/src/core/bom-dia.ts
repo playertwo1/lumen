@@ -6,6 +6,13 @@
 import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
 import { FlowBridge } from "./flow";
 import { EsperandoVoceBridge, isActionPending } from "./esperando-voce";
+import { VigiaBridge } from "./vigia";
+import type { RolloverSnapshot, TodoItem } from "./tasks";
+import {
+  balancoSemanalDevido,
+  calcularBalancoSemanal,
+  semanaDoBalanco,
+} from "./balanco-semanal";
 import { islandText, type IslandNotice } from "./avisos";
 import type { CompactNoticePriority } from "./compact-queue";
 import type { IslandViewName } from "./layout";
@@ -32,6 +39,7 @@ import {
   cutucadaCompromisso,
   cutucadaConversa,
   falaAutoPausa,
+  falaBalancoSemanal,
   falaDaInstrucao,
   fecharDia,
   fecharDiaDevido,
@@ -52,6 +60,7 @@ import {
   type FalaInstrucaoResultado,
   type FalaKind,
   type FalaSilenciavel,
+  type FecharDiaContexto,
   type TentativaInstrucao,
 } from "./falas";
 import { popAllowed } from "./music";
@@ -94,6 +103,7 @@ export interface ProativoAvisoHost extends FalaHost {
 
 const LAST_KEY = "lumen.falas.bomDia.ultimoDia";
 const LAST_CLOSE_KEY = "lumen.falas.fecharDia.ultimoDia";
+const LAST_BALANCO_KEY = "lumen.falas.balancoSemanal.ultimaSemana";
 const COUNT_KEY = "lumen.falas.cutucadas";
 const INSTRUCOES_KEY = "lumen.falas.instrucoes.ultimas";
 const TENTATIVAS_KEY = "lumen.falas.instrucoes.tentativas";
@@ -288,6 +298,7 @@ class FalasController {
           await this.checkAdiadas(current.host, ts);
           await this.checkBomDia(current.host, ts);
           await this.checkFecharDia(current.host, ts);
+          await this.checkBalancoSemanal(current.host, ts);
           await this.checkInstrucoes(current.host, ts);
           if (this.pendingRun) {
             next = this.pendingRun;
@@ -402,7 +413,8 @@ class FalasController {
       }
       if (await this.emSilencio(item.kind)) return;
       if (await this.emSilencioOs()) return;
-      if (!(await this.permitidoPelaPolitica(host, item.kind))) return;
+      if (!(await this.permitidoPelaPolitica(host, item.kind, item.targetHash)))
+        return;
       if (!this.quiet()) return;
       removerAdiada(item.kind, item.targetHash);
       this.show(host, falaParaMostrar);
@@ -417,9 +429,26 @@ class FalasController {
     now: Date,
   ): Promise<Fala | null> {
     if (item.kind === "fecharDia") {
-      const snap = await TasksBridge.state();
-      if (!snap) return null;
-      return fecharDia(snap.items ?? [], now);
+      const contexto = await this.lerContextoFecharDia();
+      if (!contexto) return null;
+      return fecharDia(contexto.tasks, now, contexto.ctx);
+    }
+    if (item.kind === "balancoSemanal") {
+      const [snap, board] = await Promise.all([
+        TasksBridge.state(),
+        PainelBridge.board(),
+      ]);
+      if (!snap && !board.ok) return null;
+      const resumo = calcularBalancoSemanal({
+        tasks: snap?.items ?? [],
+        cards: board.ok ? board.value.cards : [],
+        events:
+          IlhaInfo.loaded && IlhaInfo.sources.some((src) => src.state === "ok")
+            ? IlhaInfo.events
+            : null,
+        now,
+      });
+      return falaBalancoSemanal(resumo);
     }
     if (item.kind === "conversa") {
       const board = await PainelBridge.board();
@@ -442,6 +471,7 @@ class FalasController {
         showNames: State.settings.falaNomes ?? false,
         semLeitura: dia.semLeitura,
         preparedAction: dia.preparedAction,
+        memoriaNotas: dia.memoriaNotas,
       });
     }
     if (item.kind === "compromisso") {
@@ -464,6 +494,8 @@ class FalasController {
           events: dia.events,
           tasks: dia.tasks,
           waiting: dia.waiting,
+          waitingOther: dia.waitingOther,
+          promises: dia.promises,
           mails: dia.mails,
           notes: dia.notes,
           semLeitura: dia.semLeitura,
@@ -492,9 +524,9 @@ class FalasController {
     now: Date,
   ): Promise<boolean> {
     if (fala.kind === "fecharDia") {
-      const snap = await TasksBridge.state();
-      if (!snap) return false;
-      return fecharDia(snap.items ?? [], now) !== null;
+      const contexto = await this.lerContextoFecharDia();
+      if (!contexto) return false;
+      return fecharDia(contexto.tasks, now, contexto.ctx) !== null;
     }
     if (fala.kind === "conversa") {
       const board = await PainelBridge.board();
@@ -547,6 +579,7 @@ class FalasController {
         showNames: s.falaNomes ?? false,
         semLeitura: dia.semLeitura,
         preparedAction: dia.preparedAction,
+        memoriaNotas: dia.memoriaNotas,
       });
       // Nenhuma fonte respondeu: não há o que dizer e o dia não é marcado (a próxima conferência tenta de novo).
       if (!fala) return;
@@ -592,7 +625,14 @@ class FalasController {
         try {
           if (await this.emSilencio("instrucao")) return;
           if (await this.emSilencioOs()) return;
-          if (!(await this.permitidoPelaPolitica(host, "instrucao"))) return;
+          if (
+            !(await this.permitidoPelaPolitica(
+              host,
+              "instrucao",
+              fala.instrucaoId,
+            ))
+          )
+            return;
           const atual = this.pendente;
           if (!atual || !this.quiet()) return;
           const caladasAgora = State.settings.falaCaladas;
@@ -635,7 +675,8 @@ class FalasController {
     try {
       if (await this.emSilencio("instrucao")) return;
       if (await this.emSilencioOs()) return;
-      if (!(await this.permitidoPelaPolitica(host, "instrucao"))) return;
+      if (!(await this.permitidoPelaPolitica(host, "instrucao", devida.id)))
+        return;
       // Uma volta seguinte no mesmo minuto não repete a chamada: `checking` segura enquanto esta roda, e o
       // dia só é marcado quando o Rust diz um fim que encerra (L-MB3); falha ou ocupado tenta aos 15 e 30 min.
       let r: FalaInstrucaoResultado | null = null;
@@ -679,14 +720,15 @@ class FalasController {
     }
   }
 
-  /** O que as falas leem: agenda, tarefas, quadro, promessas, e-mail, notas e ação preparada; `null` em cada fonte que não respondeu. */
+  /** O que as falas leem: agenda, tarefas, quadro, promessas, e-mail, notas, memória e ação preparada; `null` em cada fonte que não respondeu. */
   private async lerDia(now = new Date()) {
     if (!IlhaInfo.loaded) await IlhaInfo.refresh();
-    const [snap, board, notesList, actionsRes] = await Promise.all([
+    const [snap, board, notesList, actionsRes, pautaRes] = await Promise.all([
       TasksBridge.state(),
       PainelBridge.board(),
       FlowBridge.notesList(),
       EsperandoVoceBridge.list(),
+      VigiaBridge.pautaDoDia().catch(() => null),
     ]);
     const cards = board.ok ? board.value : null;
     const mail = State.integrations[MAIL_ID]?.data as
@@ -726,6 +768,7 @@ class FalasController {
         : null,
       mails: mail ? unreadMails(mail, mailCards(cards)) : null,
       notes: notesList ? (notesList.notes ?? []) : null,
+      memoriaNotas: pautaRes?.ok ? (pautaRes.value?.memoriaNotas ?? []) : null,
       preparedAction: topBriefing?.decisionToken
         ? {
             id: topBriefing.id,
@@ -741,10 +784,47 @@ class FalasController {
     };
   }
 
+  /** Contexto do fechamento do dia: tarefas + promessas, conversas e agenda cedo de amanhã. */
+  private async lerContextoFecharDia(): Promise<{
+    tasks: TodoItem[];
+    ctx: FecharDiaContexto;
+  } | null> {
+    if (!IlhaInfo.loaded) await IlhaInfo.refresh().catch(() => {});
+    const [snap, board] = await Promise.all([
+      TasksBridge.state(),
+      PainelBridge.board(),
+    ]);
+    const cards = board.ok ? board.value : null;
+    const hasEvents =
+      IlhaInfo.loaded && IlhaInfo.sources.some((src) => src.state === "ok");
+    if (!snap && !cards && !hasEvents) return null;
+    return {
+      tasks: snap ? (snap.items ?? []) : [],
+      ctx: {
+        waiting: cards
+          ? whatsappCards(cards).filter((c) => c.column === "precisa")
+          : null,
+        waitingOther: cards
+          ? whatsappCards(cards).filter((c) => c.column === "esperando")
+          : null,
+        promises: cards
+          ? cards.cards.filter(
+              (c) => c.kind === "promessa" && OPEN_COLUMNS.includes(c.column),
+            )
+          : null,
+        tomorrowEvents: hasEvents ? IlhaInfo.events : null,
+        showNames: State.settings.falaNomes ?? false,
+      },
+    };
+  }
+
   /** Executa ou confirma a ação preparada da fala usando o token de uso único. */
   async confirmarAcao(): Promise<
     { ok: true; nextRoute: string | null } | { ok: false; error: string }
   > {
+    if (this.busy) {
+      return { ok: false, error: "Confirmação já em andamento." };
+    }
     const fala = this.current;
     if (!fala?.actionId || !fala.decisionToken) {
       return { ok: false, error: "Nenhuma ação pronta para confirmar." };
@@ -755,17 +835,22 @@ class FalasController {
     // Título e prazo não aparecem no cartão da fala: nada é gravado daqui. A rota "tasks" abre Meu dia,
     // onde fica o cartão "Esperando você" que confirma a tarefa.
     if (isTaskProposal) return { ok: true, nextRoute: "tasks" };
-    const res = await EsperandoVoceBridge.execute(
-      fala.actionId,
-      fala.decisionToken,
-    );
-    return res.ok
-      ? { ok: true, nextRoute: res.value.nextRoute }
-      : { ok: false, error: res.error };
+    this.busy = true;
+    try {
+      const res = await EsperandoVoceBridge.execute(
+        fala.actionId,
+        fala.decisionToken,
+      );
+      return res.ok
+        ? { ok: true, nextRoute: res.value.nextRoute }
+        : { ok: false, error: res.error };
+    } finally {
+      this.busy = false;
+    }
   }
 
   /** O que "Desfazer" devolve, enquanto a fala "Até amanhã!" estiver na tela. */
-  private undo: Adiamento[] = [];
+  private undo: (Adiamento & { rolloverAntes?: RolloverSnapshot })[] = [];
   private busy = false;
 
   /** Fechar o dia (fala 3): dia útil, do horário escolhido até as 22h, só com tarefa de hoje aberta. */
@@ -786,12 +871,11 @@ class FalasController {
       if (await this.emSilencio("fecharDia")) return;
       if (await this.emSilencioOs()) return;
       if (!(await this.permitidoPelaPolitica(host, "fecharDia"))) return;
-      const snap = await TasksBridge.state();
-      if (!snap) return;
+      const contexto = await this.lerContextoFecharDia();
+      if (!contexto) return;
       const day = dayKey(now);
-      // Sem nada de hoje aberto não há o que fechar: nada aparece e o dia não é marcado, então uma tarefa
-      // criada depois ainda pode fechar o dia. O dia só é marcado quando a fala aparece.
-      const fala = fecharDia(snap.items ?? [], now);
+      // Sem nada aberto (tarefas ou compromissos extras) não há o que fechar: o dia só é marcado quando a fala aparece.
+      const fala = fecharDia(contexto.tasks, now, contexto.ctx);
       if (!fala) return;
       if ((await this.emSilencio()) || (await this.emSilencioOs())) return;
       window.setTimeout(() => {
@@ -814,8 +898,15 @@ class FalasController {
       // Sem leitura, não dá para saber o que adiar: não mostra "0 tarefas foram para amanhã".
       if (!snap) return this.show(host, semLeituraDeTarefas());
       const plano = planoDeAdiar(snap.items ?? [], now);
-      const feitos: Adiamento[] = [];
+      const porId = new Map((snap.items ?? []).map((t) => [t.id, t]));
+      const feitos: (Adiamento & { rolloverAntes?: RolloverSnapshot })[] = [];
       for (const a of plano) {
+        const orig = porId.get(a.id);
+        const rolloverAntes: RolloverSnapshot = {
+          original_due_date: orig?.original_due_date ?? null,
+          rollover_count: orig?.rollover_count ?? 0,
+          last_rollover_at: orig?.last_rollover_at ?? null,
+        };
         try {
           await TasksBridge.update({
             id: a.id,
@@ -823,7 +914,7 @@ class FalasController {
             due_time: a.depois.due_time,
             clear_snooze: true,
           });
-          feitos.push(a);
+          feitos.push({ ...a, rolloverAntes });
         } catch {
           // Uma tarefa que não aceitou (apagada no meio-tempo, por exemplo) fica como estava e é contada.
         }
@@ -842,7 +933,7 @@ class FalasController {
     }
   }
 
-  /** "Desfazer": cada tarefa volta ao prazo de antes. */
+  /** "Desfazer": cada tarefa volta ao prazo e contador de adiamento de antes. */
   async desfazer() {
     if (this.busy) return;
     this.busy = true;
@@ -855,6 +946,7 @@ class FalasController {
             id: a.id,
             due_date: a.antes.due_date,
             due_time: a.antes.due_time,
+            restore_rollover: a.rolloverAntes ?? null,
           });
         } catch {
           // Se uma não voltar, ela continua amanhã: nada se perde.
@@ -862,6 +954,62 @@ class FalasController {
       }
     } finally {
       this.busy = false;
+    }
+  }
+
+  /** Balanço da semana: sexta no horário de fechar o dia (ou segunda de manhã se pulado), no máximo 1x por semana. */
+  async checkBalancoSemanal(host: FalaHost, now = new Date()) {
+    const s = State.settings;
+    if (
+      !LUMEN_WINDOWS ||
+      this.checking ||
+      !IS_TAURI ||
+      calada(s.falaCaladas, "balancoSemanal", now.getTime()) ||
+      !balancoSemanalDevido(
+        now,
+        lastDay(LAST_BALANCO_KEY),
+        s.falaFecharDiaHora,
+      ) ||
+      !this.quiet()
+    )
+      return;
+    const semana = semanaDoBalanco(now, s.falaFecharDiaHora);
+    if (!semana) return;
+    this.checking = true;
+    try {
+      if (await this.emSilencio("balancoSemanal")) return;
+      if (await this.emSilencioOs()) return;
+      if (!(await this.permitidoPelaPolitica(host, "balancoSemanal"))) return;
+      if (!IlhaInfo.loaded) await IlhaInfo.refresh().catch(() => {});
+      const [snap, board] = await Promise.all([
+        TasksBridge.state(),
+        PainelBridge.board(),
+      ]);
+      if (!snap && !board.ok) return;
+      const resumo = calcularBalancoSemanal({
+        tasks: snap?.items ?? [],
+        cards: board.ok ? board.value.cards : [],
+        events:
+          IlhaInfo.loaded && IlhaInfo.sources.some((src) => src.state === "ok")
+            ? IlhaInfo.events
+            : null,
+        now,
+      });
+      const fala = falaBalancoSemanal(resumo);
+      if (!fala) return;
+      if ((await this.emSilencio()) || (await this.emSilencioOs())) return;
+      window.setTimeout(() => {
+        if (
+          !this.quiet() ||
+          estaBloqueada() ||
+          lastDay(LAST_BALANCO_KEY) === semana
+        )
+          return;
+        if (!this.show(host, fala)) return;
+        markDay(semana, LAST_BALANCO_KEY);
+      }, SHOW_DELAY_MS);
+    } finally {
+      this.checking = false;
     }
   }
 
@@ -964,8 +1112,9 @@ class FalasController {
   private async permitidoPelaPolitica(
     host: FalaHost,
     kind: string,
+    targetHash?: string | null,
   ): Promise<boolean> {
-    const decision = await Bridge.proativoPodeAvisar(kind);
+    const decision = await Bridge.proativoPodeAvisar(kind, targetHash);
     if (!decision) return true;
     if (decision.resumeNotice) {
       this.show(host, falaAutoPausa());

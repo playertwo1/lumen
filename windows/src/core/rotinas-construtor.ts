@@ -493,28 +493,58 @@ export function removerPasso<T>(passos: T[], i: number): T[] {
 
 // ── Do rascunho para a Entrada (e de volta) ───────────────────────────────────
 
-/** Valida o rascunho antes de enviar. O Rust valida de novo (nome, schema, limites); isto só poupa a ida. */
-export function validarRascunho(
+export type ErroRascunhoCampo =
+  | { tipo: "nome" }
+  | { tipo: "passos" }
+  | { tipo: "hora" }
+  | { tipo: "dias" }
+  | { tipo: "data" }
+  | { tipo: "vigia" }
+  | { tipo: "passo"; indice: number; chave?: string };
+
+export interface ErroRascunho {
+  mensagem: string;
+  campo: ErroRascunhoCampo;
+}
+
+/** Valida o rascunho retornando também o campo com erro para foco e `aria-invalid`. */
+export function validarRascunhoDetalhado(
   d: Rascunho,
   ferramentas: FerramentaView[],
   maxPassos: number,
-): string | null {
-  if (d.nome.trim() === "") return "Dê um nome à rotina.";
-  if (d.passos.length === 0) return "Adicione pelo menos um passo.";
+): ErroRascunho | null {
+  if (d.nome.trim() === "")
+    return { mensagem: "Dê um nome à rotina.", campo: { tipo: "nome" } };
+  if (d.passos.length === 0)
+    return {
+      mensagem: "Adicione pelo menos um passo.",
+      campo: { tipo: "passos" },
+    };
   if (d.passos.length > maxPassos)
-    return `A rotina pode ter no máximo ${maxPassos} passos.`;
+    return {
+      mensagem: `A rotina pode ter no máximo ${maxPassos} passos.`,
+      campo: { tipo: "passos" },
+    };
   if (d.quando === "dia" || d.quando === "semana" || d.quando === "uma_vez") {
-    if (!partesHora(d.hora)) return "Escolha o horário.";
+    if (!partesHora(d.hora))
+      return { mensagem: "Escolha o horário.", campo: { tipo: "hora" } };
   }
   if (d.quando === "semana" && d.dias.length === 0)
-    return "Escolha pelo menos um dia da semana.";
+    return {
+      mensagem: "Escolha pelo menos um dia da semana.",
+      campo: { tipo: "dias" },
+    };
   if (d.quando === "uma_vez" && !/^\d{4}-\d{2}-\d{2}$/.test(d.data))
-    return "Escolha a data.";
-  if (d.quando === "vigia" && d.vigia === "") return "Escolha o vigia.";
+    return { mensagem: "Escolha a data.", campo: { tipo: "data" } };
+  if (d.quando === "vigia" && d.vigia === "")
+    return { mensagem: "Escolha o vigia.", campo: { tipo: "vigia" } };
   for (const [i, p] of d.passos.entries()) {
     const f = ferramentas.find((x) => x.id === p.ferramenta);
     if (!f)
-      return `Passo ${i + 1}: a ferramenta “${nomeFerramenta(p.ferramenta)}” não está disponível.`;
+      return {
+        mensagem: `Passo ${i + 1}: a ferramenta “${nomeFerramenta(p.ferramenta)}” não está disponível.`,
+        campo: { tipo: "passo", indice: i },
+      };
     for (const c of camposVisiveis(p.ferramenta, f.esquema, p.argumentos)) {
       if (!c.obrigatorio) continue;
       const v = p.argumentos[c.chave];
@@ -522,11 +552,23 @@ export function validarRascunho(
         (c.tipo === "texto" && txt(v) === "") ||
         (c.tipo === "lista_numeros" && (!Array.isArray(v) || v.length === 0))
       ) {
-        return `Passo ${i + 1} (${nomeFerramenta(p.ferramenta)}): preencha “${c.rotulo}”.`;
+        return {
+          mensagem: `Passo ${i + 1} (${nomeFerramenta(p.ferramenta)}): preencha “${c.rotulo}”.`,
+          campo: { tipo: "passo", indice: i, chave: c.chave },
+        };
       }
     }
   }
   return null;
+}
+
+/** Valida o rascunho antes de enviar. O Rust valida de novo (nome, schema, limites); isto só poupa a ida. */
+export function validarRascunho(
+  d: Rascunho,
+  ferramentas: FerramentaView[],
+  maxPassos: number,
+): string | null {
+  return validarRascunhoDetalhado(d, ferramentas, maxPassos)?.mensagem ?? null;
 }
 
 /** O mesmo payload que o editor de JSON enviava: `{ id, nome, passos, horario, vigia }`. */

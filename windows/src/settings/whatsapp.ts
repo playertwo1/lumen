@@ -27,7 +27,14 @@ import { clear, h } from "../views/dom";
 import { errorState } from "../hub/ui";
 import { alertBanner } from "../core/live-region";
 import { t, tl } from "../i18n/i18n";
-import { labeledRow, selectField, setSwitch, textField } from "./parts";
+import {
+  guardAsyncButton,
+  labeledRow,
+  selectField,
+  setSwitch,
+  textField,
+  wireDestructiveAction,
+} from "./parts";
 
 type Gateway = WaPrefs["gateway"];
 
@@ -42,8 +49,6 @@ export interface WhatsAppSettingsHost {
   /** How many pills may be active. */
   maxPills: number;
 }
-
-const hintStyle = (color: string) => `color:${color}`;
 
 export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   let view: WaSettingsView | null = null;
@@ -64,12 +69,8 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     true,
     (on) => void setOptions({ markReadOnOpen: on }),
   );
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
-  });
-  const dynamic = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
-  });
+  const body = h("div", { class: "stack-10" });
+  const dynamic = h("div", { class: "stack-10" });
   // Silêncio do WhatsApp inteiro: quatro prazos, e a dica com "Reativar agora" enquanto vale.
   const silenceRow = h(
     "div",
@@ -77,7 +78,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     h("label", { text: "Silenciar o WhatsApp" }),
     h(
       "div",
-      { style: "display:flex;gap:6px;flex-wrap:wrap" },
+      { class: "row-gap-6" },
       ...SILENCE_OPTIONS.map(({ option, label }) =>
         h("button", {
           text: label,
@@ -94,7 +95,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   });
   const silenceNoteRow = h(
     "div",
-    { class: "row", style: "gap:8px" },
+    { class: "row row-tight" },
     silenceNote,
     silenceResume,
   );
@@ -103,7 +104,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     "Conversa",
     [["", "Escolha uma conversa"]],
     "",
-    { selectStyle: "flex:1 1 auto;min-width:0" },
+    { selectClass: "field-grow" },
   );
   const recentSelect = recentField.select;
   const silenceChatBtn = h("button", {
@@ -114,24 +115,20 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     },
   });
   recentField.row.append(silenceChatBtn);
-  const ignoredList = h("div", {
-    style: "display:flex;flex-direction:column;gap:4px",
-  });
+  const ignoredList = h("div", { class: "stack-4" });
   const addBtn = h("button", { text: t("Add") });
   const ignoreField = textField("Ignorar", {
     placeholder: tl("Phone number or chat id to ignore"),
     autocomplete: "off",
     spellcheck: false,
-    inputStyle: "flex:1 1 auto;min-width:0",
+    inputClass: "field-grow",
     extra: [addBtn],
   });
   const ignoreInput = ignoreField.input;
 
   // Advanced
   const advancedBtn = h("button", { text: t("Advanced: your own gateway") });
-  const advanced = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
-  });
+  const advanced = h("div", { class: "stack-10" });
   const gatewayField = selectField<Gateway>(
     tl("Gateway"),
     [
@@ -145,7 +142,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   const urlField = textField("Endereço", {
     autocomplete: "off",
     spellcheck: false,
-    inputStyle: "flex:1 1 auto;min-width:0",
+    inputClass: "field-grow",
   });
   const urlInput = urlField.input;
   const credentialRemove = h("button", { class: "danger", text: t("Remove") });
@@ -154,7 +151,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     type: "password",
     autocomplete: "off",
     spellcheck: false,
-    inputStyle: "flex:1 1 auto;min-width:0",
+    inputClass: "field-grow",
     extra: [credentialRemove],
   });
   const credentialInput = credentialField.input;
@@ -170,20 +167,18 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   });
   const pathInput = h("input", {
     type: "text",
+    class: "field-grow",
     placeholder: t("Path to the GOWA binary (whatsapp)"),
     autocomplete: "off",
     spellcheck: "false",
-    style: "flex:1 1 auto;min-width:0",
   }) as HTMLInputElement;
   const autoStartHint = h("div", { class: "hint" });
-  const autoStartBlock = h("div", {
-    style: "display:flex;flex-direction:column;gap:8px",
-  });
+  const autoStartBlock = h("div", { class: "stack-8" });
   const portInput = h("input", {
     type: "number",
+    class: "field-w-90",
     min: "1024",
     max: "65535",
-    style: "width:90px",
   }) as HTMLInputElement;
   const saveBtn = h("button", { class: "primary", text: t("Save WhatsApp") });
   const testBtn = h("button", { text: t("Test connection") });
@@ -287,22 +282,48 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     }
   }
 
-  saveBtn.addEventListener("click", () => {
-    const typed = credentialInput.value.trim();
-    void saveGateway(typed ? typed : null);
+  const credConfirmHost = h("div", {});
+  saveBtn.addEventListener(
+    "click",
+    guardAsyncButton(saveBtn as HTMLButtonElement, async () => {
+      const typed = credentialInput.value.trim();
+      await saveGateway(typed ? typed : null);
+    }),
+  );
+  wireDestructiveAction(credentialRemove as HTMLButtonElement, {
+    host: credConfirmHost,
+    message: t("Remove the saved WhatsApp gateway credential?"),
+    confirmLabel: t("Remove"),
+    onConfirm: async () => {
+      await saveGateway("");
+    },
   });
-  credentialRemove.addEventListener("click", () => void saveGateway(""));
-  testBtn.addEventListener("click", async () => {
-    const typed = credentialInput.value.trim();
-    if (!(await saveGateway(typed ? typed : null))) return;
-    testing = true;
-    testResult = "";
-    drawAdvanced();
-    const result = await Bridge.whatsappTest();
-    testing = false;
-    testResult = result ? testResultLabel(result, selectedGateway()) : "";
-    drawAdvanced();
-  });
+  testBtn.addEventListener(
+    "click",
+    guardAsyncButton(testBtn as HTMLButtonElement, async () => {
+      const typed = credentialInput.value.trim();
+      if (!(await saveGateway(typed ? typed : null))) return;
+      testing = true;
+      testResult = "";
+      drawAdvanced();
+      try {
+        const result = await Bridge.whatsappTest();
+        testResult = result ? testResultLabel(result, selectedGateway()) : "";
+      } catch (err) {
+        testResult = "";
+        clear(saveNote);
+        saveNote.append(
+          userErrorBanner(err, {
+            fallback: "Não foi possível testar a conexão do WhatsApp.",
+            context: "settings.whatsapp.test",
+          }),
+        );
+      } finally {
+        testing = false;
+        drawAdvanced();
+      }
+    }),
+  );
 
   // ── Drawn from each report ──
 
@@ -371,7 +392,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
           "div",
           { class: "row" },
           h("span", { style: `color:${WHATSAPP_GREEN}`, text: "✓" }),
-          h("span", { style: "font-size:12.5px", text }),
+          h("span", { class: "item-label", text }),
           h("span", { class: "spacer" }),
           update,
         ),
@@ -410,9 +431,9 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     out.push(
       h(
         "div",
-        { class: "row", style: "gap:8px" },
+        { class: "row row-tight" },
         h("i", { class: "dot", style: `background:${linkColor(v.link)}` }),
-        h("span", { style: "font-size:12.5px", text }),
+        h("span", { class: "item-label", text }),
       ),
     );
     if (v.link.state === "connected")
@@ -423,18 +444,16 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
         out.push(
           h(
             "div",
-            { class: "row", style: "align-items:flex-start" },
+            { class: "row row-top" },
             h("img", {
-              class: "qr",
+              class: "qr wa-qr",
               src: v.qr,
               width: "168",
               height: "168",
               alt: t("QR code to link your phone"),
-              style: "width:168px;height:168px;image-rendering:pixelated",
             }),
             h("div", {
-              class: "hint",
-              style: "flex:1 1 160px",
+              class: "hint wa-qr-copy",
               text: t(
                 "On your phone: WhatsApp › Settings › Linked devices › Link a device, then scan this code.",
               ),
@@ -445,7 +464,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
         out.push(
           h(
             "div",
-            { class: "row", style: "gap:8px" },
+            { class: "row row-tight" },
             h("span", {
               class: "hint",
               text: "Gerando código QR do WhatsApp…",
@@ -488,8 +507,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     if (v.prefs.enabled && !host.pillActive()) {
       parts.push(
         h("div", {
-          class: "hint",
-          style: hintStyle("#F4505E"),
+          class: "hint hint-err",
           text: t(
             "Turn off another pill to make room for WhatsApp ({max} at most).",
             { max: host.maxPills },
@@ -506,8 +524,8 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
       ...v.ignored.map((chat) =>
         h(
           "div",
-          { class: "row", style: "gap:8px" },
-          h("span", { style: "font-size:12.5px", text: chat.name }),
+          { class: "row row-tight" },
+          h("span", { class: "item-label", text: chat.name }),
           h("span", { class: "spacer" }),
           h("button", {
             text: "Reativar",
@@ -524,6 +542,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     orbitHint,
     urlField.row,
     credentialRow,
+    credConfirmHost,
     autoStartBlock,
     labeledRow(t("Coucou’s webhook port"), portInput),
     h("div", { class: "row" }, saveBtn, testBtn),
@@ -570,8 +589,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
       h("span", { text: t("WhatsApp (experimental)") }),
     ),
     h("div", {
-      class: "hint",
-      style: hintStyle("#F5B83D"),
+      class: "hint hint-warn",
       text: t(
         "Unofficial integration: it goes through a gateway you run on this computer. Use it on your own account only. WhatsApp may restrict accounts that abuse it.",
       ),

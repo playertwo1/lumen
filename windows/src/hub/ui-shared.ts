@@ -156,9 +156,6 @@ export function keyLabel(
       return t("Left {0}", { 0: "Shift" });
     case "left_ctrl_super":
       return "Ctrl + Win";
-    case "wayland":
-      // Held by the desktop (GlobalShortcuts portal): the keys Coucou suggests.
-      return "Ctrl+Alt+V";
     default:
       return t("Right {0}", { 0: "Ctrl" });
   }

@@ -52,7 +52,7 @@ import {
   type SourceFilter,
 } from "../../core/esperando-voce";
 import { State } from "../../core/state";
-import { liveBannerSlot, statusBanner } from "../../core/live-region";
+import { statusBanner } from "../../core/live-region";
 import { createMemoryQueueHandlers } from "../../core/memoria";
 import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
@@ -72,6 +72,7 @@ import {
   emptyState,
   fieldRow,
   sectionHeading,
+  sectionNoticeSlot,
   toggle,
 } from "../ui";
 
@@ -87,10 +88,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       true,
     ),
   );
-  const message = liveBannerSlot({
-    class: "hub-note ac-error",
-    politeness: "assertive",
-  });
+  const message = sectionNoticeSlot();
   const brain = h("div", { class: "hub-note" });
   const pausedBox = h("div", { class: "av-list" });
   const esperandoBox = anchor(
@@ -101,10 +99,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   let noticesHeadingEl: HTMLElement | null = null;
   const heldBox = h("div", { class: "av-list" });
   const promisesBox = h("div", { class: "av-list" });
-  const permissoesMsg = liveBannerSlot({
-    class: "hub-note ac-error",
-    politeness: "assertive",
-  });
+  const permissoesMsg = sectionNoticeSlot();
   const permissoesList = h("div", { class: "av-list" });
   const permissoesBox = anchor(
     "avisos.permissoes",
@@ -143,10 +138,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   // Silêncio (AP05): concentração, modo privado e pausa global. Quem decide é o Rust; a tela só
   // pede o modo e mostra o estado que o Rust devolve. Um pedido recusado deixa a tela como estava.
   let silence: EstadoSilencio | null = null;
-  const silenceMsg = liveBannerSlot({
-    class: "hub-note ac-error",
-    politeness: "assertive",
-  });
+  const silenceMsg = sectionNoticeSlot();
   const silenceConfirm = createInlineConfirmScope();
   const focusHeading = cardHeading(t("Focus time"), "av-title");
   focusHeading.setAttribute("id", "av-silencio-foco");
@@ -211,10 +203,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   // Prévia (AP05.1): o que os avisos fariam agora, com exemplos fixos e inventados. O Rust calcula;
   // a tela só pede de novo ao abrir e quando o silêncio muda. Resposta antiga não sobrepõe a nova.
   let previaSeq = 0;
-  const previaMsg = liveBannerSlot({
-    class: "hub-note ac-error",
-    politeness: "assertive",
-  });
+  const previaMsg = sectionNoticeSlot();
   const previaList = h("ul", {
     class: "av-list",
     "aria-labelledby": "av-previa-titulo",
@@ -725,8 +714,14 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     const inicioMin = minutosDoDia(scheduleStart.value);
     const fimMin = minutosDoDia(scheduleEnd.value);
     if (inicioMin === null || fimMin === null) {
+      const invalidControls: HTMLElement[] = [];
+      if (inicioMin === null) invalidControls.push(scheduleStart);
+      if (fimMin === null) invalidControls.push(scheduleEnd);
       silenceMsg.show(t("Choose both times of the quiet schedule."), {
         force: true,
+        controls: invalidControls,
+        focusFirst: true,
+        clearOnInput: true,
       });
       return;
     }
@@ -1349,17 +1344,19 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       }) as HTMLInputElement;
       title.value = draft.title;
       day.value = draft.date ?? "";
-      const status = liveBannerSlot({
-        class: "hub-note",
-        politeness: "assertive",
-      });
+      const status = sectionNoticeSlot({ class: "hub-note" });
       const confirm = contextualButton(
         t("Confirm task"),
         context,
         () => {
           const text = title.value.trim();
           if (!text) {
-            status.show(t("Write the task title first."), { force: true });
+            status.show(t("Write the task title first."), {
+              force: true,
+              controls: [title],
+              focusFirst: true,
+              clearOnInput: true,
+            });
             return;
           }
           confirm.disabled = true;

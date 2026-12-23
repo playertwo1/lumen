@@ -31,6 +31,7 @@ env:
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 60
     outputs:
       version: ${{ steps.pack.outputs.version }}
       publish: ${{ steps.gate.outputs.publish }}
@@ -130,7 +131,7 @@ jobs:
           )
 
           cargo_lock = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
-          cargo_lock_versions = {"coucou": None, "coucou-hook": None}
+          cargo_lock_versions = {"coucou": None, "coucou-hook": None, "lumen-firefox-host": None}
           for entry in cargo_lock.get("package", []):
               if isinstance(entry, dict) and entry.get("name") in cargo_lock_versions:
                   cargo_lock_versions[entry["name"]] = entry.get("version")
@@ -143,6 +144,7 @@ jobs:
               ("Cargo.toml", cargo_ver),
               ("Cargo.lock (coucou)", cargo_lock_versions["coucou"]),
               ("Cargo.lock (coucou-hook)", cargo_lock_versions["coucou-hook"]),
+              ("Cargo.lock (lumen-firefox-host)", cargo_lock_versions["lumen-firefox-host"]),
           ]
           print("tag=" + tag + " " + " ".join(f"{name}={ver}" for name, ver in checks))
 
@@ -228,6 +230,7 @@ jobs:
     needs: build
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/windows-v') && needs.build.outputs.publish == 'true'
     runs-on: windows-latest
+    timeout-minutes: 15
     concurrency:
       group: publish-windows-release
       cancel-in-progress: false

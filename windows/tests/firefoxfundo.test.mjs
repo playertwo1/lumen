@@ -449,6 +449,81 @@ test("baixar: download que termina acima do limite também é apagado do disco",
   assert.deepEqual(nav.downloads.apagados, [100]);
 });
 
+test("baixar: stream sem Content-Length (-1) acima do limite via bytesReceived cancela como grande_demais", async () => {
+  const nav = navegadorFalso({
+    aoBaixar: (item) => {
+      item.state = "in_progress";
+      item.fileSize = -1;
+      item.totalBytes = -1;
+      item.bytesReceived = 650;
+    },
+  });
+  await abrirAba(nav);
+  nav.porta.receber({
+    id: 2,
+    tipo: "baixar",
+    aba: 7,
+    ref: "@e2",
+    nome: "Lumen/stream.bin",
+    limite: 500,
+  });
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.deepEqual(resposta, { id: 2, ok: false, erro: "grande_demais" });
+  assert.deepEqual(nav.downloads.cancelados, [100]);
+  assert.deepEqual(nav.downloads.apagados, [100]);
+});
+
+test("baixar: stream sem onChanged detecta crescimento progressivo de bytesReceived via poll", async () => {
+  const nav = navegadorFalso({
+    aoBaixar: (item) => {
+      item.state = "in_progress";
+      item.fileSize = -1;
+      item.totalBytes = -1;
+      item.bytesReceived = 100;
+      setTimeout(() => {
+        item.bytesReceived = 700;
+      }, 30);
+    },
+  });
+  await abrirAba(nav);
+  nav.porta.receber({
+    id: 2,
+    tipo: "baixar",
+    aba: 7,
+    ref: "@e2",
+    nome: "Lumen/progressivo.bin",
+    limite: 500,
+  });
+  await new Promise((r) => setTimeout(r, 350));
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.deepEqual(resposta, { id: 2, ok: false, erro: "grande_demais" });
+  assert.deepEqual(nav.downloads.cancelados, [100]);
+  assert.deepEqual(nav.downloads.apagados, [100]);
+});
+
+test("baixar: conclusão com fileSize -1 devolve bytes não-negativo usando bytesReceived", async () => {
+  const nav = navegadorFalso({
+    aoBaixar: (item) => {
+      item.state = "complete";
+      item.fileSize = -1;
+      item.totalBytes = -1;
+      item.bytesReceived = 321;
+    },
+  });
+  await abrirAba(nav);
+  nav.porta.receber({
+    id: 2,
+    tipo: "baixar",
+    aba: 7,
+    ref: "@e2",
+    nome: "Lumen/ok.bin",
+    limite: 500,
+  });
+  const resposta = (await esperarResposta(nav, 2))[1];
+  assert.equal(resposta.ok, true);
+  assert.equal(resposta.bytes, 321);
+});
+
 test("baixar: download interrompido responde interrompido e tira o registro", async () => {
   const nav = navegadorFalso({
     aoBaixar: (item) => {

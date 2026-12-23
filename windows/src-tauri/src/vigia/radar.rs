@@ -22,6 +22,7 @@
 use crate::agenda::plano::Quiet;
 use crate::proativo::dose::{Doser, Due, Kind as DoseKind};
 use crate::proativo::estado::hash_id;
+use crate::proativo::politica::AlertType;
 use crate::proativo::silencio::{
     decidir, id_do_assunto, Aviso, Contexto, Modos, Prioridade, Veredito,
 };
@@ -88,6 +89,7 @@ pub struct Ambiente<'a> {
     pub contexto: Contexto,
     pub agora_ms: i64,
     pub minuto_do_dia: u32,
+    pub preferencia_inferida_permite: Option<bool>,
 }
 
 /// O que a ligação guarda entre ciclos. Só chaves em hash e avisos sem texto.
@@ -141,7 +143,7 @@ fn chave_da_troca(fonte: &str, de: &str, para: &str) -> String {
     hash_id("rad", &format!("{fonte}|{de}|{para}"))
 }
 
-fn aviso_do_radar(chave: &str, tema: &str, agora_ms: i64) -> Aviso {
+fn aviso_do_radar(chave: &str, fonte: &str, tema: &str, agora_ms: i64) -> Aviso {
     Aviso {
         id: chave.into(),
         assunto: id_do_assunto(tema),
@@ -150,8 +152,8 @@ fn aviso_do_radar(chave: &str, tema: &str, agora_ms: i64) -> Aviso {
         vence_ms: None,
         resolvido: false,
         criado_ms: agora_ms,
-        tipo_alerta: None,
-        alvo_opaco: None,
+        tipo_alerta: Some(AlertType::Vigia),
+        alvo_opaco: Some(hash_id("radsrc", fonte)),
     }
 }
 
@@ -176,14 +178,14 @@ pub fn avaliar(estado: &mut EstadoRadar, m: &Mudanca, amb: &Ambiente) -> Desfech
         return Desfecho::Ignorado(Motivo::Repetida);
     }
     estado.lembrar(chave.clone());
-    let aviso = aviso_do_radar(&chave, m.tema, amb.agora_ms);
+    let aviso = aviso_do_radar(&chave, m.fonte, m.tema, amb.agora_ms);
     match decidir(
         &aviso,
         amb.contexto,
         amb.modos,
         amb.agora_ms,
         amb.minuto_do_dia,
-        None,
+        amb.preferencia_inferida_permite,
     ) {
         Veredito::Bloquear { motivo } => Desfecho::Ignorado(Motivo::Bloqueada(motivo)),
         Veredito::Segurar { .. } => {
@@ -216,7 +218,7 @@ pub fn soltar(
             amb.modos,
             amb.agora_ms,
             amb.minuto_do_dia,
-            None,
+            amb.preferencia_inferida_permite,
         ) {
             Veredito::Entregar { .. } => liberados.push(aviso),
             Veredito::Segurar { .. } => seguram.push(aviso),
@@ -284,6 +286,7 @@ mod tests {
             contexto: Contexto::Normal,
             agora_ms: agora,
             minuto_do_dia: minuto,
+            preferencia_inferida_permite: None,
         }
     }
 
@@ -586,5 +589,49 @@ mod tests {
         noite.advance_min(8 * 60);
         let a = amb(&interesses, &modos, noite.now_ms(), 7 * 60);
         assert_eq!(soltar(&mut estado, &mut doser, &a, ZONE, QUIET).len(), 1);
+    }
+
+    #[test]
+    fn aviso_do_radar_preenche_tipo_alvo_e_encaminha_preferencia_inferida() {
+        let clock = FakeClock::at(2026, 12, 15, 10, 0);
+        let interesses = [Interesse::do_dono(TEMA)];
+        let modos = Modos::default();
+        let r = troca("Versão 1.0", "Versão 2.0", &[]);
+        let mut estado = EstadoRadar::default();
+        let mut doser = Doser::default();
+
+        // Em contexto de interrupção com preferencia_inferida_permite = Some(false), segura
+        let amb_segura = Ambiente {
+            interesses: &interesses,
+            modos: &modos,
+            contexto: Contexto::Foco,
+            agora_ms: clock.now_ms(),
+            minuto_do_dia: MIN_10H,
+            preferencia_inferida_permite: Some(false),
+        };
+        let d = avaliar(
+            &mut estado,
+            &mudanca(&r, ClasseFonte::Autorizada),
+            &amb_segura,
+        );
+        assert!(matches!(d, Desfecho::Retido { .. }));
+        let aviso = estado.fila.first().expect("aviso retido na fila");
+        assert_eq!(aviso.tipo_alerta, Some(AlertType::Vigia));
+        assert_eq!(aviso.alvo_opaco, Some(hash_id("radsrc", FONTE)));
+
+        // `silencio::decidir` libera `Prioridade::Alta` em contexto de interrupção quando
+        // `preferencia_inferida_permite == Some(true)`. Com `Some(false)` continua retido.
+        estado.fila[0].prioridade = Prioridade::Alta;
+        assert!(soltar(&mut estado, &mut doser, &amb_segura, ZONE, QUIET).is_empty());
+
+        // Quando preferencia_inferida_permite = Some(true), libera
+        let amb_libera = Ambiente {
+            preferencia_inferida_permite: Some(true),
+            ..amb_segura
+        };
+        assert_eq!(
+            soltar(&mut estado, &mut doser, &amb_libera, ZONE, QUIET).len(),
+            1
+        );
     }
 }

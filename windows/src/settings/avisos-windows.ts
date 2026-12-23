@@ -14,7 +14,7 @@ import {
 } from "../core/avisos-windows";
 import { userErrorBanner } from "../core/user-error";
 import { clear, h } from "../views/dom";
-import { labeledRow, setSwitch } from "./parts";
+import { guardAsyncButton, labeledRow, setSwitch } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -30,7 +30,10 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
   let view: AvisosSettingsView | null = null;
 
   const status = liveBannerSlot({ class: "hint" });
-  const allowBtn = h("button", { class: "primary", text: "Permitir" });
+  const allowBtn = h("button", {
+    class: "primary",
+    text: "Permitir",
+  }) as HTMLButtonElement;
   const privacyBtn = h("button", { text: "Abrir a privacidade do Windows" });
   const enableSwitch = host.toggle(
     false,
@@ -41,12 +44,8 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
     (on) => void setOptions({ skipCovered: on }),
   );
   const feedback = h("div", {});
-  const apps = h("div", {
-    style: "display:flex;flex-direction:column;gap:6px",
-  });
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:10px",
-  });
+  const apps = h("div", { class: "stack-6" });
+  const body = h("div", { class: "stack-10" });
 
   async function setOptions(
     change: Partial<{ enabled: boolean; skipCovered: boolean }>,
@@ -71,20 +70,57 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
     }
   }
 
-  allowBtn.addEventListener("click", () => {
-    status.show("Aguardando a resposta do Windows…");
-    void Bridge.avisosWindowsRequestAccess();
-  });
+  allowBtn.addEventListener(
+    "click",
+    guardAsyncButton(allowBtn, async () => {
+      clear(feedback);
+      status.show("Aguardando a resposta do Windows…");
+      try {
+        await Bridge.avisosWindowsRequestAccess();
+      } catch (err) {
+        status.show(view ? acessoRotulo(view.access) : "");
+        feedback.append(
+          userErrorBanner(err, {
+            fallback:
+              "Não foi possível pedir permissão para os avisos do Windows.",
+            context: "settings.avisosWindows.requestAccess",
+          }),
+        );
+      }
+    }),
+  );
   privacyBtn.addEventListener(
     "click",
     () => void Bridge.avisosWindowsOpenPrivacy(),
   );
 
   function appRow(app: AppAvisos): HTMLElement {
-    const sw = host.toggle(
-      app.on,
-      (on) => void Bridge.avisosWindowsSetApp(app.id, on),
-    );
+    let currentOn = app.on;
+    let busyApp = false;
+    const sw = host.toggle(app.on, (on) => {
+      if (busyApp) {
+        setSwitch(sw, currentOn);
+        return;
+      }
+      busyApp = true;
+      clear(feedback);
+      void Bridge.avisosWindowsSetApp(app.id, on)
+        .then(() => {
+          currentOn = on;
+        })
+        .catch((err) => {
+          setSwitch(sw, currentOn);
+          feedback.append(
+            userErrorBanner(err, {
+              fallback: `Não foi possível salvar a preferência de ${app.name}.`,
+              context: "settings.avisosWindows.setApp",
+            }),
+          );
+        })
+        .finally(() => {
+          busyApp = false;
+        });
+    });
     sw.setAttribute("aria-label", `Mostrar os avisos de ${app.name}`);
     return h(
       "div",

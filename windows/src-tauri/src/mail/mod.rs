@@ -914,6 +914,16 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                 let mut r = rt();
                 restore_undeleted_in_runtime(&mut r, &message);
             }
+            "archive" => {
+                mailcraft::archive(&backend, &message.entry_id, &message.account).await?;
+                let mut r = rt();
+                record_deleted_in_runtime(&mut r, &message);
+            }
+            "unarchive" => {
+                mailcraft::restore_archived(&backend, &message.entry_id, &message.account).await?;
+                let mut r = rt();
+                restore_undeleted_in_runtime(&mut r, &message);
+            }
             _ => {
                 return Err(
                     "Esta ação de triagem só se aplica ao Outlook clássico (secundário)."
@@ -922,7 +932,10 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
             }
         }
         emit_card(&app, true);
-        if matches!(kind.as_str(), "delete" | "junk" | "undelete" | "unjunk") {
+        if matches!(
+            kind.as_str(),
+            "delete" | "junk" | "undelete" | "unjunk" | "archive" | "unarchive"
+        ) {
             emit_board_changed(&app);
         }
         return Ok(());
@@ -1658,6 +1671,14 @@ pub struct NewsletterUndoResult {
     pub restored: usize,
     pub failed: usize,
     pub error: Option<String>,
+}
+
+/// Atualiza o cache em memória de mensagens com cabeçalhos de descadastro capturados na sincronização normal.
+pub(crate) fn cache_newsletter_messages(msgs: Vec<unsubscribe::SenderMessage>) {
+    if msgs.is_empty() {
+        return;
+    }
+    rt().newsletter_messages = msgs;
 }
 
 /// Lista remetentes recorrentes agrupados por endereço normalizado com capacidade de descadastro.

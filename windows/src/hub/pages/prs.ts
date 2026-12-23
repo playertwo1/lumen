@@ -25,8 +25,16 @@ import {
 } from "../../core/prs";
 import { timeAgo } from "../../core/time-ago";
 import { redrawPreservingFocus } from "../../views/a11y";
-import { h } from "../../views/dom";
-import { button, errorState, loadingState, select } from "../ui";
+import { h, setExpanded } from "../../views/dom";
+import {
+  button,
+  contextualButton,
+  createInlineEditorScope,
+  errorState,
+  loadingState,
+  sectionNoticeSlot,
+  select,
+} from "../ui";
 
 const POR_VEZ = 15;
 const VALE_MS = 60_000;
@@ -40,11 +48,10 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     "aria-label": "Pull requests abertas",
   });
   const aviso = liveBannerSlot({ class: "hub-note", politeness: "polite" });
-  const erro = liveBannerSlot({
-    class: "hub-note ac-error",
-    politeness: "assertive",
-  });
+  const erro = sectionNoticeSlot();
   const corpo = h("div", { class: "pr-body" });
+  const askScope = createInlineEditorScope();
+  let extraInput: HTMLInputElement | null = null;
   const atualizar = button("Atualizar", () => void carregar(), "", true);
   el.append(
     h(
@@ -98,6 +105,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
   async function abrirPedido(pr: PrAberta) {
     if (aberta?.pr.id === pr.id) {
       aberta = null;
+      askScope.close(true);
       desenhar();
       return;
     }
@@ -138,7 +146,12 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     const pedido = aberta;
     if (!pedido || pedido.abrindo || !pedido.pasta) return;
     if (pedido.tarefa === "livre" && !pedido.extra.trim()) {
-      erro.show("Escreva o que o agente deve fazer.", { force: true });
+      erro.show("Escreva o que o agente deve fazer.", {
+        force: true,
+        controls: extraInput ? [extraInput] : undefined,
+        focusFirst: true,
+        clearOnInput: true,
+      });
       return;
     }
     pedido.abrindo = true;
@@ -149,7 +162,10 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     if (saiu) return;
     pedido.abrindo = false;
     if (r.ok) {
-      if (aberta === pedido) aberta = null;
+      if (aberta === pedido) {
+        aberta = null;
+        askScope.close(true);
+      }
       aviso.show(
         `${r.value} aberto na PR #${pr.number} de ${shortRepo(pr.repo)}. Acompanhe na ilha ou no terminal.`,
         { force: true },
@@ -169,9 +185,10 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
         pedido.tarefa === "livre"
           ? "O que o agente deve fazer?"
           : "Algo a mais? (opcional)",
-      "aria-label": "Instrução para o agente",
+      "aria-label": `Instrução para o agente na PR #${pr.number}`,
       "data-focus-key": `pr-${pr.id}-extra`,
     }) as HTMLInputElement;
+    extraInput = extra;
     extra.addEventListener("input", () => {
       pedido.extra = extra.value;
     });
@@ -186,7 +203,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     for (const [id, nome] of TAREFAS) {
       const b = h("button", {
         type: "button",
-        class: "pr-filter",
+        class: "pr-filter control-bordered",
         "aria-pressed": String(pedido.tarefa === id),
         "data-focus-key": `pr-${pr.id}-tarefa-${id}`,
         text: nome,
@@ -206,26 +223,36 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
       "Agente",
     );
     agente.setAttribute("data-focus-key", `pr-${pr.id}-agente`);
-    const trocar = button(
+    const trocar = contextualButton(
       pedido.pasta ? "Trocar pasta" : "Escolher pasta",
+      `PR #${pr.number}`,
       () => void escolherPasta(),
       "",
       true,
     );
     trocar.setAttribute("data-focus-key", `pr-${pr.id}-pasta`);
-    trocar.disabled = pedido.pasta === undefined;
-    const abrir = button(
+    if (pedido.pasta === undefined) {
+      trocar.setAttribute("aria-disabled", "true");
+      trocar.setAttribute("aria-busy", "true");
+    }
+    const abrir = contextualButton(
       pedido.abrindo ? "Abrindo…" : "Abrir agente",
+      `PR #${pr.number}`,
       () => void abrirAgente(),
       "primary",
       true,
     );
     abrir.setAttribute("data-focus-key", `pr-${pr.id}-abrir`);
-    abrir.disabled = pedido.abrindo || !pedido.pasta;
-    return h(
+    abrir.disabled = !pedido.pasta;
+    if (pedido.abrindo) {
+      abrir.setAttribute("aria-disabled", "true");
+      abrir.setAttribute("aria-busy", "true");
+    }
+    const askEl = h(
       "div",
       {
         class: "pr-ask",
+        id: `pr-ask-${pr.id}`,
         role: "group",
         "aria-label": `Pedido ao agente para a PR #${pr.number}`,
       },
@@ -253,6 +280,22 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
             : "O agente pode enviar mudanças para a branch desta PR. Ele é instruído a nunca fazer merge.",
       }),
     );
+    if (askScope.active) {
+      askScope.rebind(askEl);
+    } else {
+      askScope.open({
+        container: askEl,
+        triggerFocusKey: `pr-${pr.id}-pedir`,
+        focusRoot: corpo,
+        autoFocus: false,
+        onEscape: () => {
+          aberta = null;
+          askScope.close(true);
+          desenhar();
+        },
+      });
+    }
+    return askEl;
   }
 
   function linha(pr: PrAberta): HTMLElement {
@@ -287,14 +330,16 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     );
     github.setAttribute("data-focus-key", `pr-${pr.id}-github`);
     github.setAttribute("aria-label", `Abrir a PR #${pr.number} no GitHub`);
-    const pedir = button(
+    const pedir = contextualButton(
       pedindo ? "Fechar" : "Pedir a um agente",
+      `PR #${pr.number}`,
       () => void abrirPedido(pr),
       "",
       true,
     );
     pedir.setAttribute("data-focus-key", `pr-${pr.id}-pedir`);
-    pedir.setAttribute("aria-expanded", String(pedindo));
+    const askForm = pedindo && aberta ? formulario(aberta) : null;
+    setExpanded(pedir, pedindo, { controls: askForm });
     return h(
       "li",
       { class: "pr-row", "data-situacao": s },
@@ -311,7 +356,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
         github,
         pedir,
       ),
-      pedindo && aberta ? formulario(aberta) : null,
+      askForm,
     );
   }
 
@@ -371,8 +416,15 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
 
   function desenhar() {
     if (saiu) return;
-    atualizar.disabled = lendo;
+    if (lendo) {
+      atualizar.setAttribute("aria-disabled", "true");
+      atualizar.setAttribute("aria-busy", "true");
+    } else {
+      atualizar.removeAttribute("aria-disabled");
+      atualizar.removeAttribute("aria-busy");
+    }
     atualizar.textContent = lendo ? "Lendo…" : "Atualizar";
+    extraInput = null;
     redrawPreservingFocus(corpo, () => {
       const dados = guardada?.dados;
       if (semConta) {
@@ -440,6 +492,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     el,
     leave: () => {
       saiu = true;
+      askScope.close(false);
     },
   };
 }

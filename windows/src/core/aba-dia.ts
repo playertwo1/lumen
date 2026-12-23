@@ -1211,6 +1211,8 @@ export interface PautaDia {
   blocosColados?: number;
   minutosReuniao?: number;
   sobrecarregado?: boolean;
+  /** Notas de memória pessoal relevantes para a pauta (omitidas no modo privado). */
+  memoriaNotas?: string[];
 }
 
 /** Para onde leva "Abrir" de cada item da pauta. */

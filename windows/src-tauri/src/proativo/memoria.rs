@@ -30,6 +30,10 @@ use crate::tasks::model::local_parts_at;
 
 /// Um dia em milissegundos.
 pub const DIA_MS: i64 = 86_400_000;
+/// Janela de validade para inferências recorrentes aguardando confirmação do dono (14 dias).
+pub const VALIDEZ_CONFIRMACAO_MS: i64 = 14 * DIA_MS;
+/// Motivo de bloqueio quando outra inferência do mesmo assunto ainda tem mais ou igual recorrência.
+pub const MOTIVO_CONFLITO_RIVAL: &str = "inferência em conflito com outra mais recorrente";
 /// Dias distintos a partir dos quais um padrão é recorrente.
 pub const LIMITE_RECORRENCIA: u32 = 3;
 /// Certeza perdida por consolidação diária em inferência com mais de `IDADE_DECAIMENTO_DIAS`.
@@ -370,9 +374,13 @@ pub fn inferir(estado: &mut Estado, ev: &Evento, agora_ms: i64) -> Result<(), St
         .map(|m| m.dias_distintos)
         .max();
     if rival.is_some_and(|d| d >= dias) {
-        return Err("inferência em conflito com outra mais recorrente".to_string());
+        return Err(MOTIVO_CONFLITO_RIVAL.to_string());
     }
-    estado.memorias.retain(|m| !mesmo_assunto_outro_valor(m));
+    // Se a inferência rival já foi confirmada pelo dono, mantém ativa para consulta até o dono
+    // confirmar explicitamente a nova candidata; se ainda não foi confirmada, substitui direto.
+    estado
+        .memorias
+        .retain(|m| !(mesmo_assunto_outro_valor(m) && !m.confirmada));
 
     let pos = estado.memorias.iter().position(|m| {
         m.origem == Origem::Inferido
@@ -403,31 +411,43 @@ pub fn inferir(estado: &mut Estado, ev: &Evento, agora_ms: i64) -> Result<(), St
     if recorrente(dias) && pode_ser_permanente(m) {
         m.duracao = Duracao::Permanente;
         m.valida_ate_ms = None;
+    } else if recorrente(dias) {
+        m.duracao = Duracao::Diaria;
+        m.valida_ate_ms = Some(agora_ms + VALIDEZ_CONFIRMACAO_MS);
     } else {
-        m.duracao = if recorrente(dias) {
-            Duracao::Diaria
-        } else {
-            Duracao::Temporaria
-        };
+        m.duracao = Duracao::Temporaria;
         m.valida_ate_ms = Some(agora_ms + DIA_MS);
     }
     Ok(())
 }
 
 /// Confirmação do dono. Se a memória puder ser permanente agora, vira Permanente.
+/// Ao confirmar uma inferência, substitui qualquer outra inferência anterior do mesmo assunto/categoria.
 /// Devolve `false` se o id não existir.
 pub fn confirmar(estado: &mut Estado, id: &str) -> bool {
-    match estado.memorias.iter_mut().find(|m| m.id == id) {
+    let confirmada_info = match estado.memorias.iter_mut().find(|m| m.id == id) {
         Some(m) => {
             m.confirmada = true;
             if pode_ser_permanente(m) {
                 m.duracao = Duracao::Permanente;
                 m.valida_ate_ms = None;
             }
-            true
+            Some((m.origem, m.sujeito.clone(), m.categoria.clone()))
         }
-        None => false,
+        None => None,
+    };
+    let Some((origem, sujeito, categoria)) = confirmada_info else {
+        return false;
+    };
+    if origem == Origem::Inferido {
+        estado.memorias.retain(|m| {
+            !(m.origem == Origem::Inferido
+                && m.sujeito == sujeito
+                && m.categoria == categoria
+                && m.id != id)
+        });
     }
+    true
 }
 
 /// Correção explícita do dono. Substitui o que havia no mesmo assunto e prevalece sobre inferências.
@@ -1772,5 +1792,133 @@ mod armazenamento_tests {
             crate::sealed_store::decode_key(&format!("+{}", "a".repeat(63))),
             None
         );
+    }
+
+    #[test]
+    fn inferencia_recorrente_nao_confirmada_sobrevive_14_dias_mas_nao_expira_em_24h() {
+        let mut estado = Estado::default();
+        let consent = Consentimento {
+            consulta: true,
+            aprendizado: true,
+        };
+        let t0: i64 = 1_800_000_000_000;
+        for d in 0..3_i64 {
+            let ev = Evento {
+                id_evento: format!("sig:rec:{d}"),
+                fonte: "sinal-silencio".to_string(),
+                categoria: "rotina".to_string(),
+                sujeito: "Horário de silêncio".to_string(),
+                valor: "prefere silêncio das 22:00 às 07:00".to_string(),
+                em_ms: t0 + d * DIA_MS,
+                pedido_explicito: false,
+                sensivel: false,
+                ambigua: true,
+            };
+            assert_eq!(
+                registrar_evento(&mut estado, &ev, &consent, false, t0 + d * DIA_MS),
+                Resultado::Aprendeu
+            );
+        }
+        let t_rec = t0 + 2 * DIA_MS;
+        let m = estado.memorias.first().unwrap();
+        assert_eq!(m.duracao, Duracao::Diaria);
+        assert_eq!(m.valida_ate_ms, Some(t_rec + VALIDEZ_CONFIRMACAO_MS));
+
+        // 2 dias depois + consolidação diária: continua ativa aguardando confirmação
+        consolidar_dia(&mut estado, t_rec + 2 * DIA_MS);
+        assert_eq!(ativas(&estado, t_rec + 2 * DIA_MS).len(), 1);
+
+        // 13 dias depois: ainda ativa
+        consolidar_dia(&mut estado, t_rec + 13 * DIA_MS);
+        assert_eq!(ativas(&estado, t_rec + 13 * DIA_MS).len(), 1);
+
+        // 14 dias depois: expira
+        consolidar_dia(&mut estado, t_rec + 14 * DIA_MS);
+        assert!(ativas(&estado, t_rec + 14 * DIA_MS).is_empty());
+    }
+
+    #[test]
+    fn rival_supera_inferencia_confirmada_mantendo_antiga_ate_confirmacao() {
+        let mut estado = Estado::default();
+        let consent = Consentimento {
+            consulta: true,
+            aprendizado: true,
+        };
+        let t0: i64 = 1_800_000_000_000;
+        for d in 0..3_i64 {
+            let ev = Evento {
+                id_evento: format!("sig:a:{d}"),
+                fonte: "sinal-silencio".to_string(),
+                categoria: "rotina".to_string(),
+                sujeito: "Horário de silêncio".to_string(),
+                valor: "valor A".to_string(),
+                em_ms: t0 + d * DIA_MS,
+                pedido_explicito: false,
+                sensivel: false,
+                ambigua: true,
+            };
+            assert_eq!(
+                registrar_evento(&mut estado, &ev, &consent, false, t0 + d * DIA_MS),
+                Resultado::Aprendeu
+            );
+        }
+        let id_a = estado.memorias[0].id.clone();
+        assert!(confirmar(&mut estado, &id_a));
+        assert_eq!(estado.memorias[0].duracao, Duracao::Permanente);
+
+        // Valor B aparece em 3 dias (bloqueado por rival com 3 dias) e depois no 4º dia supera
+        for d in 3..6_i64 {
+            let ev = Evento {
+                id_evento: format!("sig:b:{d}"),
+                fonte: "sinal-silencio".to_string(),
+                categoria: "rotina".to_string(),
+                sujeito: "Horário de silêncio".to_string(),
+                valor: "valor B".to_string(),
+                em_ms: t0 + d * DIA_MS,
+                pedido_explicito: false,
+                sensivel: false,
+                ambigua: true,
+            };
+            assert_eq!(
+                registrar_evento(&mut estado, &ev, &consent, false, t0 + d * DIA_MS),
+                Resultado::Bloqueado(MOTIVO_CONFLITO_RIVAL.to_string())
+            );
+        }
+        let ev_b4 = Evento {
+            id_evento: "sig:b:6".to_string(),
+            fonte: "sinal-silencio".to_string(),
+            categoria: "rotina".to_string(),
+            sujeito: "Horário de silêncio".to_string(),
+            valor: "valor B".to_string(),
+            em_ms: t0 + 6 * DIA_MS,
+            pedido_explicito: false,
+            sensivel: false,
+            ambigua: true,
+        };
+        assert_eq!(
+            registrar_evento(&mut estado, &ev_b4, &consent, false, t0 + 6 * DIA_MS),
+            Resultado::Aprendeu
+        );
+
+        // A confirmada permanece ativa enquanto B aguarda confirmação
+        assert_eq!(estado.memorias.len(), 2);
+        let id_b = estado
+            .memorias
+            .iter()
+            .find(|m| m.valor == "valor B")
+            .unwrap()
+            .id
+            .clone();
+        assert!(estado.memorias.iter().any(|m| m.id == id_a && m.confirmada));
+        assert!(estado
+            .memorias
+            .iter()
+            .any(|m| m.id == id_b && !m.confirmada));
+
+        // Confirmar B substitui A
+        assert!(confirmar(&mut estado, &id_b));
+        assert_eq!(estado.memorias.len(), 1);
+        assert_eq!(estado.memorias[0].id, id_b);
+        assert_eq!(estado.memorias[0].duracao, Duracao::Permanente);
     }
 }

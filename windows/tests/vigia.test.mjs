@@ -2730,12 +2730,45 @@ test("o feed do Hub mostra resumos pós-reunião recentes em pt-BR e oculta quan
 
     const afterCards = page.find(".vg-card-after");
     assert.equal(afterCards.length, 1);
-    const cardText = afterCards[0].textContent;
+    const afterCard = afterCards[0];
+    const head = afterCard
+      .find(".vg-card-head")
+      .find((el) => el.tagName === "HEADER");
+    assert.ok(head, "usa header.vg-card-head alinhado aos demais briefs");
+    assert.equal(afterCard.find(".vg-brief-head").length, 0);
+    assert.equal(
+      afterCard.find(".vg-brief-footer").length,
+      1,
+      "combina contagens sob uma única borda .vg-brief-footer",
+    );
+    assert.equal(afterCard.find(".vg-brief-footer-row").length, 2);
+    const feedbackBar = afterCard.querySelector('[data-alert-type="depois"]');
+    assert.ok(
+      feedbackBar,
+      "exibe barra de feedback com data-alert-type='depois'",
+    );
+    assert.ok(
+      feedbackBar.find("button").length >= 2,
+      "barra de feedback inclui botões de retorno",
+    );
+    const cardText = afterCard.textContent;
     assert.match(cardText, /Pós-reunião: Revisão de Projeto/);
     assert.match(cardText, /Ações extraídas/);
     assert.match(cardText, /2 ações extraídas/);
     assert.match(cardText, /Preparados em Esperando você/);
     assert.match(cardText, /4/);
+
+    // Quando "depois" está adiado (snoozedBriefs.depois no futuro), o cartão fica oculto.
+    current = view({
+      afterOn: true,
+      recentAfters: current.recentAfters,
+      snoozedBriefs: { depois: Date.now() + 60_000 },
+    });
+    const pageSnoozed = root();
+    await vigiaPage(pageSnoozed, makeCtx());
+    await flush();
+    assert.equal(pageSnoozed.find(".vg-card-after").length, 0);
+    assert.ok(pageSnoozed.find(".vg-empty").length > 0);
 
     // Quando modo privado está ativo, o backend retorna `recentAfters: []` e o cartão desaparece.
     current = view({ afterOn: true, recentAfters: [] });

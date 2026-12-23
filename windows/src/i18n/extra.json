@@ -5215,21 +5215,6 @@
       "ko": "다시 붙여넣기",
       "ja": "もう一度貼り付け"
     },
-    "Coucou can't watch the keyboard here: use the pill's microphone to dictate.": {
-      "zh-Hans": "Coucou 在这里无法监听键盘：请用胶囊上的麦克风听写。",
-      "hi": "Coucou यहाँ कीबोर्ड नहीं देख सकता: बोलकर लिखने के लिए पिल का माइक्रोफ़ोन इस्तेमाल करें।",
-      "es": "Coucou no puede vigilar el teclado aquí: usa el micrófono de la píldora para dictar.",
-      "ar": "لا يستطيع Coucou مراقبة لوحة المفاتيح هنا: استخدم ميكروفون الكبسولة للإملاء.",
-      "fr": "Coucou ne peut pas surveiller le clavier ici : utilise le micro de la pilule pour dicter.",
-      "bn": "Coucou এখানে কিবোর্ড দেখতে পারে না: ডিক্টেট করতে পিলের মাইক্রোফোন ব্যবহার করুন।",
-      "pt-BR": "O Coucou não consegue observar o teclado aqui: use o microfone da pílula para ditar.",
-      "ru": "Здесь Coucou не может следить за клавиатурой: диктуйте через микрофон на пилюле.",
-      "id": "Coucou tidak bisa memantau keyboard di sini: gunakan mikrofon pil untuk mendikte.",
-      "de": "Coucou kann hier die Tastatur nicht überwachen: Nutze zum Diktieren das Mikrofon der Kapsel.",
-      "tr": "Coucou burada klavyeyi izleyemiyor: dikte etmek için aracın mikrofonunu kullan.",
-      "ko": "여기선 Coucou가 키보드를 볼 수 없어요. 받아쓰는 모찌의 마이크를 써 주세요.",
-      "ja": "ここでは Coucou がキーボードを監視できません：口述にはピルのマイクを使ってください。"
-    },
     "Microphone": {
       "zh-Hans": "麦克风",
       "hi": "माइक्रोफ़ोन",
@@ -5559,21 +5544,6 @@
       "tr": "Sözlerin kopyalandı: istediğin yere tıkla ve Ctrl+V tuşlarına bas.",
       "ko": "복사해 뒀어요. 원하는 곳을 클릭하고 Ctrl+V!",
       "ja": "言葉はコピーされています：入れたい場所をクリックして Ctrl+V を押してください。"
-    },
-    "On Wayland, the desktop holds the dictation key for Coucou: Ctrl+Alt+V, or the keys you picked when it asked. The first paste asks once to let Coucou type for you.": {
-      "zh-Hans": "在 Wayland 上，桌面会替 Coucou 管理听写按键：Ctrl+Alt+V，或者它询问时你选的按键。第一次粘贴时会询问一次，是否允许 Coucou 替你输入。",
-      "hi": "Wayland पर डेस्कटॉप Coucou के लिए डिक्टेशन कुंजी संभालता है: Ctrl+Alt+V, या वे कुंजियाँ जो आपने पूछे जाने पर चुनी थीं। पहली बार पेस्ट करते समय यह एक बार पूछता है कि क्या Coucou आपके लिए टाइप कर सकता है।",
-      "es": "En Wayland, el escritorio gestiona la tecla de dictado por Coucou: Ctrl+Alt+V, o las teclas que elegiste cuando te lo preguntó. La primera vez que pegues, te preguntará una sola vez si Coucou puede escribir por ti.",
-      "ar": "على Wayland، يتولى سطح المكتب مفتاح الإملاء نيابةً عن Coucou: ‏Ctrl+Alt+V، أو المفاتيح التي اخترتها عندما سألك. عند أول لصق يسألك مرة واحدة للسماح لـ Coucou بالكتابة نيابةً عنك.",
-      "fr": "Sous Wayland, c'est le bureau qui gère la touche de dictée pour Coucou : Ctrl+Alt+V, ou les touches que tu as choisies quand il te l'a demandé. Au premier collage, il te demande une seule fois de laisser Coucou écrire pour toi.",
-      "bn": "Wayland-এ ডেস্কটপ Coucou-র হয়ে ডিক্টেশন কী সামলায়: Ctrl+Alt+V, অথবা জিজ্ঞেস করার সময় আপনি যে কীগুলো বেছে নিয়েছিলেন। প্রথমবার পেস্ট করার সময় একবার জিজ্ঞেস করা হয় Coucou-কে আপনার হয়ে টাইপ করতে দেবেন কি না।",
-      "pt-BR": "No Wayland, a área de trabalho cuida da tecla de ditado para o Coucou: Ctrl+Alt+V, ou as teclas que você escolheu quando ela perguntou. Na primeira vez que colar, ela pergunta uma única vez se o Coucou pode digitar por você.",
-      "ru": "В Wayland клавишей диктовки для Coucou управляет рабочий стол: Ctrl+Alt+V или клавиши, которые вы выбрали, когда он спросил. При первой вставке он один раз спросит, разрешить ли Coucou печатать за вас.",
-      "id": "Di Wayland, desktop yang memegang tombol dikte untuk Coucou: Ctrl+Alt+V, atau tombol yang kamu pilih saat ditanya. Saat menempel pertama kali, desktop akan bertanya sekali apakah Coucou boleh mengetik untukmu.",
-      "de": "Unter Wayland verwaltet der Desktop die Diktiertaste für Coucou: Ctrl+Alt+V oder die bei der Abfrage gewählten Tasten. Beim ersten Einfügen wirst du einmal gefragt, ob Coucou für dich tippen darf.",
-      "tr": "Wayland'da masaüstü, Coucou için dikte tuşunu yönetir: Ctrl+Alt+V veya sorulduğunda seçtiğin tuşlar. İlk yapıştırmada Coucou'nun senin için yazmasına bir kez izin vermen istenir.",
-      "ko": "Wayland에서는 데스크톱이 Coucou 대신 받아쓰기 키를 맡아요: Ctrl+Alt+V, 또는 물어봤을 때 고른 키예요. 처음 붙여넣을 때 Coucou가 대신 입력해도 되는지 한 번 물어봐요.",
-      "ja": "Wayland では、デスクトップが Coucou のために口述キーを保持します：Ctrl+Alt+V、または尋ねられたときに選んだキーです。最初の貼り付けで、Coucou による入力を許可するよう一度だけ求められます。"
     },
     "ElevenLabs key": {
       "zh-Hans": "ElevenLabs 密钥",
@@ -14618,6 +14588,33 @@
     },
     "Memory forgotten.": {
       "pt-BR": "Preferência esquecida."
+    },
+    "Remove the PIN for high-risk actions?": {
+      "pt-BR": "Remover o PIN para ações de alto risco?"
+    },
+    "Remove the saved Anthropic API key from the system vault?": {
+      "pt-BR": "Remover a chave da API da Anthropic salva no cofre do sistema?"
+    },
+    "Remove the saved {name} API key?": {
+      "pt-BR": "Remover a chave de API salva de {name}?"
+    },
+    "Disconnect {name}?": {
+      "pt-BR": "Desconectar {name}?"
+    },
+    "Clear saved weekly recap history?": {
+      "pt-BR": "Limpar o histórico salvo de resumos semanais?"
+    },
+    "Clear the local tool log?": {
+      "pt-BR": "Limpar o registro local de ferramentas?"
+    },
+    "Restore default tool permissions? Permanent allowances will be cleared.": {
+      "pt-BR": "Restaurar permissões padrão de ferramentas? As liberações permanentes serão limpas."
+    },
+    "Stop reading {name} and erase its local copy?": {
+      "pt-BR": "Parar de ler {name} e apagar a cópia local?"
+    },
+    "Remove the saved WhatsApp gateway credential?": {
+      "pt-BR": "Remover a credencial salva do gateway do WhatsApp?"
     }
   }
 }

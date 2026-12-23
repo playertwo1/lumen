@@ -73,6 +73,8 @@ pub enum PreparedActionKind {
     RoutineRecovery,
     /// Preferência inferida recorrente aguardando confirmação explícita do dono no Hub.
     ConfirmMemory,
+    /// Limpeza proativa de newsletters não lidas recorrentes (confirmação explícita, desfazível).
+    NewsletterCleanup,
 }
 
 /// Estado da geração de rascunho em relação à cota de 10 % (`LOW_QUOTA_PCT`) e ao TTL de 24 h.
@@ -150,6 +152,15 @@ pub struct RoutineRecoveryView {
     pub error_category: Option<String>,
 }
 
+/// Metadados higienizados de limpeza proativa de newsletters em "Esperando você".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewsletterCleanupView {
+    pub sender_count: usize,
+    pub capability_summary: String,
+    pub top_senders: Vec<String>,
+}
+
 /// Recibo devolvido depois que o dono confirma, dispensa ou quando o rascunho expira.
 /// Nunca contém texto de mensagem ou rascunho.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -221,6 +232,12 @@ pub enum PreparedPayload {
         category: String,
         distinct_days: u32,
     },
+    NewsletterCleanup {
+        addresses: Vec<String>,
+        sender_count: usize,
+        capability_summary: String,
+        top_senders: Vec<String>,
+    },
 }
 
 /// Especificação usada pelas superfícies proativas para registrar uma ação na fila.
@@ -270,6 +287,9 @@ pub struct PreparedActionView {
     /// Detalhes da preferência inferida aguardando confirmação (quando `kind == ConfirmMemory`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory_proposal: Option<MemoryProposalView>,
+    /// Detalhes higienizados de limpeza de newsletters (quando `kind == NewsletterCleanup`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub newsletter_cleanup: Option<NewsletterCleanupView>,
     /// Recibo após confirmação, dispensa ou expiração.
     pub receipt: Option<PreparedReceipt>,
 }
@@ -642,13 +662,14 @@ fn cobranca_email(editado: bool) -> CobrancaEmail {
     }
 }
 
-/// Campos de pré-visualização de um cartão: rascunho, tarefa, passo, memória e recuperação.
+/// Campos de pré-visualização de um cartão: rascunho, tarefa, passo, memória, recuperação e newsletters.
 type PrevisaoDoCartao = (
     Option<String>,
     Option<TaskDraftPayload>,
     Option<RoutineStepView>,
     Option<MemoryProposalView>,
     Option<RoutineRecoveryView>,
+    Option<NewsletterCleanupView>,
 );
 
 fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
@@ -662,9 +683,10 @@ fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
             None,
             None,
             None,
+            None,
         ),
         PreparedPayload::CreateTaskProposal { task } => {
-            (None, Some(task.clone()), None, None, None)
+            (None, Some(task.clone()), None, None, None, None)
         }
         PreparedPayload::WhatsAppApprovalDraft { draft, .. }
         | PreparedPayload::FollowUpDraft { draft, .. } => (
@@ -673,9 +695,11 @@ fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
             None,
             None,
             None,
+            None,
         ),
         PreparedPayload::InspectTarget { target, .. } => (
             Some(clean_text(target, MAX_CONTEXT_CHARS)).filter(|d| !d.is_empty()),
+            None,
             None,
             None,
             None,
@@ -722,7 +746,7 @@ fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
                     .filter(|t| !t.is_empty())
                     .collect(),
             };
-            (draft_preview, None, Some(view), None, None)
+            (draft_preview, None, Some(view), None, None, None)
         }
         PreparedPayload::ConfirmMemory {
             memory_id,
@@ -738,7 +762,7 @@ fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
                 category: clean_text(category, 64),
                 distinct_days: *distinct_days,
             };
-            (None, None, None, Some(view), None)
+            (None, None, None, Some(view), None, None)
         }
         PreparedPayload::RoutineRecovery {
             routine_id,
@@ -761,6 +785,29 @@ fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
                     .as_deref()
                     .map(|c| clean_text(c, 48))
                     .filter(|c| !c.is_empty()),
+            }),
+            None,
+        ),
+        PreparedPayload::NewsletterCleanup {
+            sender_count,
+            capability_summary,
+            top_senders,
+            ..
+        } => (
+            None,
+            None,
+            None,
+            None,
+            None,
+            Some(NewsletterCleanupView {
+                sender_count: *sender_count,
+                capability_summary: clean_text(capability_summary, MAX_CONTEXT_CHARS),
+                top_senders: top_senders
+                    .iter()
+                    .take(5)
+                    .map(|s| clean_text(s, 64))
+                    .filter(|s| !s.is_empty())
+                    .collect(),
             }),
         ),
     }
@@ -923,6 +970,7 @@ impl PreparedActionStore {
                             routine_step,
                             memory_proposal,
                             routine_recovery,
+                            newsletter_cleanup,
                         ) = preview_from_payload(&spec.payload);
                         let expires_at_ms =
                             spec.ttl_ms.map(|ttl| now_ms.saturating_add(ttl.max(1)));
@@ -946,6 +994,7 @@ impl PreparedActionStore {
                                 routine_step,
                                 memory_proposal,
                                 routine_recovery,
+                                newsletter_cleanup,
                                 receipt: None,
                             },
                             token: Some(token.clone()),
@@ -1417,7 +1466,7 @@ impl PreparedActionStore {
                 _ => return Err(PreparedActionError::Internal),
             }
             let token = random_hex(16).map_err(|_| PreparedActionError::Internal)?;
-            let (draft_preview, _, _, _, _) = preview_from_payload(&rec.payload);
+            let (draft_preview, _, _, _, _, _) = preview_from_payload(&rec.payload);
             let kh = decision_key_hash(&rec.idempotency_key);
             let target = rec.policy_target();
             rec.view.state = CardState::Awaiting;
@@ -2018,6 +2067,35 @@ pub async fn prepared_actions_execute(
                     None,
                 ),
                 Err(err) => (CardState::Failed, err, Some(memory_id), None),
+            }
+        }
+        PreparedPayload::NewsletterCleanup { addresses, .. } => {
+            match crate::mail::mail_unsubscribe_bulk(
+                app.clone(),
+                crate::mail::BulkUnsubscribeRequest {
+                    addresses,
+                    archive_messages: true,
+                    mode: None,
+                },
+            )
+            .await
+            {
+                Ok(res) => {
+                    let msg = if res.archived_count > 0 {
+                        format!(
+                            "Limpeza concluída: {} remetente(s) processado(s) e {} mensagem(ns) arquivada(s). Você pode desfazer em E-mail → Newsletters.",
+                            res.outcomes.len(),
+                            res.archived_count
+                        )
+                    } else {
+                        format!(
+                            "Limpeza concluída para {} remetente(s). Você pode revisar ou desfazer em E-mail → Newsletters.",
+                            res.outcomes.len()
+                        )
+                    };
+                    (CardState::Confirmed, msg, res.undo_batch, None)
+                }
+                Err(err) => (CardState::Failed, err, None, None),
             }
         }
     };

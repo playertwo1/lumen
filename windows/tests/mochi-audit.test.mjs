@@ -164,6 +164,12 @@ test("mochiAuditRows renders local count, clear button calls mochi_audit_clear a
   assert.equal(clearBtn.textContent, "Clear tool log");
 
   await clearBtn.fire("click");
+  const confirmBtn = container
+    .querySelector(".hub-confirm-banner")
+    ?.find("button")
+    .find((b) => b.classList.contains("danger"));
+  assert.ok(confirmBtn, "deve abrir confirmação inline para limpar o registro");
+  await confirmBtn.fire("click");
   await settle();
 
   assert.equal(sent("mochi_audit_clear").length, 1);
@@ -204,6 +210,12 @@ test("generalSection places mochiAuditRows right below recapRows and supports pt
 
   const clearBtn = buttons[clearToolLogIdx];
   await clearBtn.fire("click");
+  const confirmBtn = section
+    .querySelector(".hub-confirm-banner")
+    ?.find("button")
+    .find((b) => b.classList.contains("danger"));
+  assert.ok(confirmBtn, "deve abrir confirmação inline para limpar o registro");
+  await confirmBtn.fire("click");
   await settle();
 
   assert.equal(sent("mochi_audit_clear").length, 1);
@@ -221,6 +233,12 @@ test("mochiAuditRows keeps count and shows error when mochi_audit_clear fails", 
     .find("button")
     .find((b) => b.classList.contains("danger"));
   await clearBtn.fire("click");
+  const confirmBtn = container
+    .querySelector(".hub-confirm-banner")
+    ?.find("button")
+    .find((b) => b.classList.contains("danger"));
+  assert.ok(confirmBtn, "deve abrir confirmação inline para limpar o registro");
+  await confirmBtn.fire("click");
   await settle();
 
   assert.equal(sent("mochi_audit_clear").length, 1);
@@ -258,6 +276,15 @@ test("mochiPermissionsRows shows fail-closed warning and restores default permis
   assert.equal(resetBtn.textContent, "Restore default permissions");
 
   await resetBtn.fire("click");
+  const confirmBtn = container
+    .querySelector(".hub-confirm-banner")
+    ?.find("button")
+    .find((b) => b.classList.contains("danger"));
+  assert.ok(
+    confirmBtn,
+    "deve abrir confirmação inline para restaurar permissões padrão",
+  );
+  await confirmBtn.fire("click");
   await settle();
 
   assert.equal(sent("mochi_permissions_reset_default").length, 1);

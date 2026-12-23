@@ -470,7 +470,17 @@ impl SessionStopController {
     /// 1) revoga `input_authorized = false` **antes** de qualquer dreno de fila;
     /// 2) drena fila pendente, solta teclas/botões, desativa captura/adaptador;
     /// 3) em `GlobalPause`, corta ferramentas e pedidos remotos.
+    ///
+    /// As transições de estado são monotônicas (`Cancelled` nunca regride para
+    /// `Paused`) e o registro de `revocation_order` é idempotente em chamadas
+    /// repetidas, mantendo a limpeza defensiva em todas elas.
     pub fn stop(&self, reason: StopReason, now_ms: u64) {
+        fn record_revocation_step(order: &mut Vec<RevocationStep>, step: RevocationStep) {
+            if !order.contains(&step) {
+                order.push(step);
+            }
+        }
+
         // Ordem estrita: revogação atômica antes de adquirir mutex ou drenar filas.
         self.input_authorized.store(false, Ordering::SeqCst);
         if reason == StopReason::GlobalPause {
@@ -478,33 +488,35 @@ impl SessionStopController {
         }
 
         let mut inner = self.lock_inner();
-        if inner.revocation_order.is_empty() {
-            inner
-                .revocation_order
-                .push(RevocationStep::InputAuthorizedRevoked);
-        }
+        record_revocation_step(
+            &mut inner.revocation_order,
+            RevocationStep::InputAuthorizedRevoked,
+        );
         inner.queued_actions.clear();
-        inner.revocation_order.push(RevocationStep::QueuesDrained);
+        record_revocation_step(&mut inner.revocation_order, RevocationStep::QueuesDrained);
         inner.held_inputs.clear();
-        inner
-            .revocation_order
-            .push(RevocationStep::HeldInputsReleased);
+        record_revocation_step(
+            &mut inner.revocation_order,
+            RevocationStep::HeldInputsReleased,
+        );
         inner.capture_active = false;
         inner.adapter_active = false;
-        inner
-            .revocation_order
-            .push(RevocationStep::CaptureAndAdapterCancelled);
+        record_revocation_step(
+            &mut inner.revocation_order,
+            RevocationStep::CaptureAndAdapterCancelled,
+        );
         if reason == StopReason::GlobalPause {
-            inner
-                .revocation_order
-                .push(RevocationStep::RemoteAndToolsPaused);
+            record_revocation_step(
+                &mut inner.revocation_order,
+                RevocationStep::RemoteAndToolsPaused,
+            );
         }
 
         if inner.stopped_at_ms.is_none() {
             inner.stopped_at_ms = Some(now_ms);
             inner.stop_reason = Some(reason);
         }
-        inner.state = match reason {
+        let next_state = match reason {
             StopReason::PhysicalMouse | StopReason::PhysicalKey | StopReason::GlobalPause => {
                 ControlState::Paused
             }
@@ -513,6 +525,9 @@ impl SessionStopController {
             | StopReason::VoiceStop
             | StopReason::TargetLost => ControlState::Cancelled,
         };
+        if inner.state != ControlState::Cancelled || next_state == ControlState::Cancelled {
+            inner.state = next_state;
+        }
     }
 
     /// Processa entrada observada distinguindo evento sintético do físico.
@@ -1296,6 +1311,111 @@ mod tests {
 
         ctrl.clear_global_pause();
         assert_eq!(ctrl.resume(true, true), Ok(ControlState::Executing));
+    }
+
+    #[test]
+    fn av9_8_cancelado_nao_regride_para_pausado_e_revogacao_e_idempotente() {
+        let ctrl = SessionStopController::new(101, DEFAULT_MOUSE_THRESHOLD_PX);
+        ctrl.authorize_execution().unwrap();
+        ctrl.set_capture_and_adapter_active(true, true);
+
+        ctrl.stop(StopReason::SingleEsc, 4_000);
+        assert_eq!(ctrl.state(), ControlState::Cancelled);
+        assert_eq!(
+            ctrl.revocation_order(),
+            vec![
+                RevocationStep::InputAuthorizedRevoked,
+                RevocationStep::QueuesDrained,
+                RevocationStep::HeldInputsReleased,
+                RevocationStep::CaptureAndAdapterCancelled,
+            ]
+        );
+
+        // Movimento físico ou tecla após cancelamento não pode rebaixar Cancelled -> Paused
+        // nem duplicar etapas em `revocation_order`, mantendo a limpeza defensiva.
+        ctrl.set_capture_and_adapter_active(true, true);
+        ctrl.stop(StopReason::PhysicalMouse, 4_010);
+        assert_eq!(ctrl.state(), ControlState::Cancelled);
+        assert!(!ctrl.is_capture_active());
+        assert!(!ctrl.is_adapter_active());
+        assert_eq!(ctrl.revocation_order().len(), 4);
+
+        ctrl.stop(StopReason::PhysicalKey, 4_020);
+        assert_eq!(ctrl.state(), ControlState::Cancelled);
+        assert_eq!(ctrl.revocation_order().len(), 4);
+
+        // Pausa geral após cancelamento ativa corte remoto/ferramentas sem rebaixar o estado.
+        ctrl.stop(StopReason::GlobalPause, 4_030);
+        assert_eq!(ctrl.state(), ControlState::Cancelled);
+        assert!(ctrl.are_remote_and_tools_paused());
+        assert_eq!(
+            ctrl.revocation_order(),
+            vec![
+                RevocationStep::InputAuthorizedRevoked,
+                RevocationStep::QueuesDrained,
+                RevocationStep::HeldInputsReleased,
+                RevocationStep::CaptureAndAdapterCancelled,
+                RevocationStep::RemoteAndToolsPaused,
+            ]
+        );
+
+        // Segunda chamada de GlobalPause não duplica RemoteAndToolsPaused.
+        ctrl.stop(StopReason::GlobalPause, 4_040);
+        assert_eq!(ctrl.state(), ControlState::Cancelled);
+        assert_eq!(ctrl.revocation_order().len(), 5);
+
+        assert_eq!(ctrl.resume(true, true), Err(StopError::GlobalPauseActive));
+        ctrl.clear_global_pause();
+        assert_eq!(
+            ctrl.resume(true, true),
+            Err(StopError::CannotResume(ControlState::Cancelled))
+        );
+    }
+
+    #[test]
+    fn av9_8_pausa_escala_para_cancelado_e_pausas_repetidas_nao_duplicam_revogacao() {
+        // PhysicalMouse -> SingleEsc escala Paused -> Cancelled sem duplicar etapas.
+        let ctrl_escalate = SessionStopController::new(102, DEFAULT_MOUSE_THRESHOLD_PX);
+        ctrl_escalate.authorize_execution().unwrap();
+        ctrl_escalate.stop(StopReason::PhysicalMouse, 5_000);
+        assert_eq!(ctrl_escalate.state(), ControlState::Paused);
+        assert_eq!(ctrl_escalate.revocation_order().len(), 4);
+
+        ctrl_escalate.stop(StopReason::SingleEsc, 5_050);
+        assert_eq!(ctrl_escalate.state(), ControlState::Cancelled);
+        assert_eq!(
+            ctrl_escalate.revocation_order(),
+            vec![
+                RevocationStep::InputAuthorizedRevoked,
+                RevocationStep::QueuesDrained,
+                RevocationStep::HeldInputsReleased,
+                RevocationStep::CaptureAndAdapterCancelled,
+            ]
+        );
+        assert_eq!(
+            ctrl_escalate.resume(true, true),
+            Err(StopError::CannotResume(ControlState::Cancelled))
+        );
+
+        // PhysicalMouse repetido mantém Paused, executa limpeza defensiva e não duplica etapas.
+        let ctrl_repeat = SessionStopController::new(103, DEFAULT_MOUSE_THRESHOLD_PX);
+        ctrl_repeat.authorize_execution().unwrap();
+        ctrl_repeat.stop(StopReason::PhysicalMouse, 6_000);
+        ctrl_repeat.set_capture_and_adapter_active(true, true);
+        ctrl_repeat.stop(StopReason::PhysicalMouse, 6_010);
+        assert_eq!(ctrl_repeat.state(), ControlState::Paused);
+        assert!(!ctrl_repeat.is_capture_active());
+        assert!(!ctrl_repeat.is_adapter_active());
+        assert_eq!(
+            ctrl_repeat.revocation_order(),
+            vec![
+                RevocationStep::InputAuthorizedRevoked,
+                RevocationStep::QueuesDrained,
+                RevocationStep::HeldInputsReleased,
+                RevocationStep::CaptureAndAdapterCancelled,
+            ]
+        );
+        assert_eq!(ctrl_repeat.resume(true, true), Ok(ControlState::Executing));
     }
 
     // ── AV9.3 (control_suite) ────────────────────────────────────────────────
