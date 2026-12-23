@@ -545,7 +545,7 @@ function mailCraftTriageCard(
     h(
       "span",
       { class: "mail-shortcut-item" },
-      h("kbd", { text: "d" }),
+      h("kbd", { text: "d (2x)" }),
       " excluir",
     ),
     h(
@@ -572,6 +572,12 @@ function mailCraftTriageCard(
       h("kbd", { text: "u" }),
       " lida",
     ),
+    h(
+      "span",
+      { class: "mail-shortcut-item" },
+      h("kbd", { text: "z" }),
+      " desfazer",
+    ),
   );
   const status = liveBannerSlot({
     class: "mail-status-line",
@@ -586,6 +592,7 @@ function mailCraftTriageCard(
     key: string;
     item: ClassifiedMail;
     row: HTMLElement;
+    deleteHandle: ArmedActionButtonHandle;
     runArchive: (viaKeyboard?: boolean) => void;
     runDelete: (viaKeyboard?: boolean) => void;
     runToggleFlag: () => void;
@@ -595,29 +602,75 @@ function mailCraftTriageCard(
   };
   let visibleRows: VisibleRowEntry[] = [];
   let cursorKey: string | null = null;
+  let armedDeleteKey: string | null = null;
+  let armedDeleteTimer: ReturnType<typeof setTimeout> | null = null;
+  let activeUndo: { btn: HTMLButtonElement; run: () => void } | null = null;
   const messageKey = (item: ClassifiedMail) =>
     `${item.message.storeId}/${item.message.entryId}`;
+  const clearArmedDelete = (optsClear: { announceCancel?: boolean } = {}) => {
+    if (armedDeleteTimer !== null) {
+      clearTimeout(armedDeleteTimer);
+      armedDeleteTimer = null;
+    }
+    if (armedDeleteKey !== null) {
+      const armedEntry = visibleRows.find((v) => v.key === armedDeleteKey);
+      if (armedEntry) {
+        armedEntry.row.classList.remove("is-delete-armed");
+        armedEntry.deleteHandle.disarm();
+      }
+      armedDeleteKey = null;
+      if (optsClear.announceCancel) {
+        status.show("Exclusão cancelada.", {
+          class: "mail-status-line",
+          politeness: "polite",
+          force: true,
+        });
+      }
+    }
+  };
+  const armKeyboardDelete = (entry: VisibleRowEntry, keyPressed: string) => {
+    clearArmedDelete();
+    armedDeleteKey = entry.key;
+    entry.row.classList.add("is-delete-armed");
+    entry.deleteHandle.arm();
+    const timer = setTimeout(() => {
+      clearArmedDelete();
+    }, 4000);
+    if (typeof timer === "object" && timer !== null && "unref" in timer) {
+      (timer as { unref: () => void }).unref();
+    }
+    armedDeleteTimer = timer;
+    const keyHint = keyPressed === "#" ? "#" : "d";
+    status.show(
+      `Pressione ${keyHint} novamente para excluir '${entry.item.message.subject}' (Esc cancela).`,
+      {
+        class: "mail-status-line err",
+        politeness: "assertive",
+        force: true,
+      },
+    );
+  };
   const syncCursor = (focusRow = false) => {
     if (visibleRows.length === 0) {
       cursorKey = null;
       return;
     }
-    let idx = cursorKey
+    const idx = cursorKey
       ? visibleRows.findIndex((v) => v.key === cursorKey)
       : -1;
     if (idx < 0) {
-      idx = 0;
-      cursorKey = visibleRows[0].key;
+      cursorKey = null;
     }
     for (let i = 0; i < visibleRows.length; i++) {
       const entry = visibleRows[i];
-      const active = i === idx;
+      const active = idx >= 0 && i === idx;
+      const tabbable = idx >= 0 ? i === idx : i === 0;
       entry.row.classList.toggle("is-cursor", active);
-      entry.row.setAttribute("tabindex", active ? "0" : "-1");
+      entry.row.setAttribute("tabindex", tabbable ? "0" : "-1");
       if (active) entry.row.setAttribute("data-cursor", "true");
       else entry.row.removeAttribute("data-cursor");
     }
-    if (focusRow) {
+    if (focusRow && idx >= 0) {
       const targetRow = visibleRows[idx].row;
       targetRow.focus();
       scrollIntoViewRespectingMotion(targetRow, { block: "nearest" });
@@ -700,7 +753,7 @@ function mailCraftTriageCard(
   };
 
   /** `confirm`: o primeiro clique arma a confirmação, o segundo executa. `removeRow`: some com a linha. */
-  const actionButton = (
+  const actionButtonHandle = (
     text: string,
     run: () => Promise<void>,
     optsBtn: {
@@ -710,11 +763,11 @@ function mailCraftTriageCard(
       label?: string;
       descriptionContainer?: Element | null;
     } = {},
-  ) => {
+  ): ArmedActionButtonHandle => {
     const cls = ["hub-btn", optsBtn.kind ?? "", "small"]
       .filter(Boolean)
       .join(" ");
-    const handle = armedActionButton({
+    return armedActionButton({
       idleText: text,
       armedText: optsBtn.confirm,
       description: optsBtn.label,
@@ -728,8 +781,18 @@ function mailCraftTriageCard(
       },
       onError: (err) => showError(err),
     });
-    return handle.el;
   };
+  const actionButton = (
+    text: string,
+    run: () => Promise<void>,
+    optsBtn: {
+      confirm?: string;
+      removeRow?: () => void;
+      kind?: "" | "danger";
+      label?: string;
+      descriptionContainer?: Element | null;
+    } = {},
+  ) => actionButtonHandle(text, run, optsBtn).el;
 
   /** Depois de Apagar/Spam/Arquivar, no lugar da linha: "Desfazer" devolve a mensagem para a Entrada e para a lista. */
   const undoStrip = (
@@ -741,12 +804,15 @@ function mailCraftTriageCard(
       class: "mail-filter-clear mail-undo",
       type: "button",
       text: "Desfazer",
+      title: "Desfazer (z)",
     }) as HTMLButtonElement;
     undo.setAttribute(
       "aria-label",
       `Desfazer: voltar para a Entrada: ${item.message.subject}`,
     );
-    undo.addEventListener("click", () => {
+    const runUndo = () => {
+      if (undo.disabled) return;
+      if (activeUndo?.btn === undo) activeUndo = null;
       undo.disabled = true;
       undo.textContent = "Desfazendo…";
       void MailBridge.actChecked(
@@ -770,9 +836,13 @@ function mailCraftTriageCard(
         .catch((err) => {
           undo.disabled = false;
           undo.textContent = "Desfazer";
+          if (list.contains(undo)) activeUndo = undoEntry;
           showError(err);
         });
-    });
+    };
+    const undoEntry = { btn: undo, run: runUndo };
+    activeUndo = undoEntry;
+    undo.addEventListener("click", runUndo);
     const movedText = `${item.message.senderName || item.message.address} · movida para ${where}`;
     const undoRow = statusBanner(
       { class: "mail-undo-row", silent: true },
@@ -1022,6 +1092,8 @@ function mailCraftTriageCard(
   };
 
   const renderList = () => {
+    clearArmedDelete();
+    activeUndo = null;
     rows = new Map();
     visibleRows = [];
     shortcutHints.classList.toggle("is-empty", items.length === 0);
@@ -1122,6 +1194,7 @@ function mailCraftTriageCard(
             optsGone: { focusNextRow?: boolean } = {},
           ) =>
           () => {
+            if (armedDeleteKey === key) clearArmedDelete();
             const removedVisIdx = visibleRows.findIndex((v) => v.item === item);
             leaveRow(row, () => {
               const at = items.indexOf(item);
@@ -1179,11 +1252,13 @@ function mailCraftTriageCard(
               showError(err);
             });
         };
+        let syncRowState = () => {};
         const runToggleFlag = () => {
           const next = !m.flagged;
           void MailBridge.actChecked(m, next ? "flag" : "unflag")
             .then(() => {
               m.flagged = next;
+              syncRowState();
               status.show(
                 next ? "Marcada como importante." : "Removida dos importantes.",
                 {
@@ -1207,6 +1282,7 @@ function mailCraftTriageCard(
           void MailBridge.actChecked(m, "read")
             .then(() => {
               m.unread = false;
+              syncRowState();
               status.show("Marcada como lida.", {
                 class: "mail-status-line ok",
                 politeness: "polite",
@@ -1250,18 +1326,23 @@ function mailCraftTriageCard(
             descriptionContainer: row,
           });
         const mkDelete = (labelText: "Apagar" | "Excluir" = "Apagar") =>
-          actionButton(labelText, () => MailBridge.actChecked(m, "delete"), {
-            // Dupla confirmação (J3, spec 2026-12-05-j3-email-limpeza): o primeiro clique arma "Apagar?".
-            confirm: `${labelText}?`,
-            removeRow: gone("Excluídos"),
-            kind: "danger",
-            label: `${labelText} (vai para Excluídos): ${m.subject}`,
-            descriptionContainer: row,
-          });
+          actionButtonHandle(
+            labelText,
+            () => MailBridge.actChecked(m, "delete"),
+            {
+              // Dupla confirmação (J3, spec 2026-12-05-j3-email-limpeza): o primeiro clique arma "Apagar?".
+              confirm: `${labelText}?`,
+              removeRow: gone("Excluídos"),
+              kind: "danger",
+              label: `${labelText} (vai para Excluídos): ${m.subject}`,
+              descriptionContainer: row,
+            },
+          );
 
+        const deleteHandle = mkDelete(deletes ? "Apagar" : "Excluir");
         const rowButtons = deletes
-          ? [mkDelete("Apagar")]
-          : [mkOpen(), mkArchive(), mkDelete("Excluir")];
+          ? [deleteHandle.el]
+          : [mkOpen(), mkArchive(), deleteHandle.el];
 
         // Menu secundário acessível ("⋯"): ações complementares sem poluir a linha em repouso.
         const menuId = `mail-row-menu-${++rowMenuSeq}`;
@@ -1327,6 +1408,7 @@ function mailCraftTriageCard(
               MailBridge.actChecked(m, "read")
                 .then(() => {
                   m.unread = false;
+                  syncRowState();
                   status.show("Marcada como lida.", {
                     class: "mail-status-line ok",
                     politeness: "polite",
@@ -1341,6 +1423,7 @@ function mailCraftTriageCard(
               MailBridge.actChecked(m, "flag")
                 .then(() => {
                   m.flagged = true;
+                  syncRowState();
                   status.show("Marcada como importante.", {
                     class: "mail-status-line ok",
                     politeness: "polite",
@@ -1389,21 +1472,50 @@ function mailCraftTriageCard(
           item.recommend === "ler"
             ? h("span", { class: "mail-rule-outcome accent", text: "Ler" })
             : null;
+        const unreadDot = h("span", {
+          class: "mail-triage-unread-dot",
+          "aria-label": "Não lida",
+        });
+        const flagBadge = h("span", {
+          class: "mail-triage-flag-badge",
+          text: "★",
+          "aria-label": "Importante",
+        });
+        const senderEl = h("b", {
+          class: "mail-triage-sender",
+          text: m.senderName || m.address,
+          title: m.address,
+        });
+        const headEl = h("div", { class: "mail-triage-head" }, senderEl, badge);
+        syncRowState = () => {
+          const unread = Boolean(m.unread);
+          const flagged = Boolean(m.flagged);
+          row.classList.toggle("is-unread", unread);
+          row.classList.toggle("is-flagged", flagged);
+          row.setAttribute("data-unread", String(unread));
+          row.setAttribute("data-flagged", String(flagged));
+          if (unread) {
+            if (!unreadDot.parentNode) {
+              headEl.insertBefore(unreadDot, senderEl);
+            }
+          } else if (unreadDot.parentNode) {
+            unreadDot.remove();
+          }
+          if (flagged) {
+            if (!flagBadge.parentNode) {
+              headEl.insertBefore(flagBadge, badge ?? null);
+            }
+          } else if (flagBadge.parentNode) {
+            flagBadge.remove();
+          }
+        };
+        syncRowState();
         row.style.setProperty("--i", String(Math.min(rowIdx++, 8)));
         row.append(
           h(
             "div",
             { class: "grow mail-triage-text" },
-            h(
-              "div",
-              { class: "mail-triage-head" },
-              h("b", {
-                class: "mail-triage-sender",
-                text: m.senderName || m.address,
-                title: m.address,
-              }),
-              badge,
-            ),
+            headEl,
             h("div", {
               class: "mail-triage-subject",
               text: m.subject,
@@ -1418,10 +1530,12 @@ function mailCraftTriageCard(
           actions,
         );
         row.addEventListener("focusin", () => {
+          if (armedDeleteKey && armedDeleteKey !== key) clearArmedDelete();
           cursorKey = key;
           syncCursor(false);
         });
         row.addEventListener("click", () => {
+          if (armedDeleteKey && armedDeleteKey !== key) clearArmedDelete();
           cursorKey = key;
           syncCursor(false);
         });
@@ -1429,6 +1543,7 @@ function mailCraftTriageCard(
           key,
           item,
           row,
+          deleteHandle,
           runArchive,
           runDelete,
           runToggleFlag,
@@ -1531,44 +1646,78 @@ function mailCraftTriageCard(
     return false;
   };
 
+  const isTargetInRow = (target: EventTarget | null): boolean => {
+    if (!target || !list.contains(target as Node)) return false;
+    return visibleRows.some((v) => v.row.contains(target as Node));
+  };
+
   const onTriageKeydown = (e: KeyboardEvent) => {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (isEditableTarget(e.target)) return;
-    if (closeOpenMenu || bulkBusy || visibleRows.length === 0) return;
+    if (closeOpenMenu || bulkBusy) return;
     if (document.querySelector?.('[role="dialog"], dialog[open]')) return;
 
     const k = e.key;
     const lower = k.toLowerCase();
-    let idx = cursorKey
+
+    if (k === "Escape" && armedDeleteKey !== null) {
+      e.preventDefault();
+      clearArmedDelete({ announceCancel: true });
+      return;
+    }
+
+    if (lower === "z") {
+      if (
+        activeUndo &&
+        !activeUndo.btn.disabled &&
+        list.contains(activeUndo.btn)
+      ) {
+        e.preventDefault();
+        activeUndo.run();
+      }
+      return;
+    }
+
+    if (visibleRows.length === 0) return;
+    if (!isTargetInRow(e.target)) return;
+
+    const idx = cursorKey
       ? visibleRows.findIndex((v) => v.key === cursorKey)
       : -1;
-    if (idx < 0) idx = 0;
 
     if (lower === "j" || k === "ArrowDown") {
       e.preventDefault();
-      const nextIdx =
-        cursorKey === null ? 0 : Math.min(idx + 1, visibleRows.length - 1);
+      clearArmedDelete();
+      const nextIdx = idx < 0 ? 0 : Math.min(idx + 1, visibleRows.length - 1);
       cursorKey = visibleRows[nextIdx].key;
       syncCursor(true);
       return;
     }
     if (lower === "k" || k === "ArrowUp") {
       e.preventDefault();
-      const prevIdx = cursorKey === null ? 0 : Math.max(idx - 1, 0);
+      clearArmedDelete();
+      const prevIdx = idx < 0 ? 0 : Math.max(idx - 1, 0);
       cursorKey = visibleRows[prevIdx].key;
       syncCursor(true);
       return;
     }
 
+    if (cursorKey === null || idx < 0) return;
     const activeEntry = visibleRows[idx];
     if (!activeEntry) return;
 
     if (lower === "e") {
       e.preventDefault();
+      clearArmedDelete();
       activeEntry.runArchive(true);
     } else if (lower === "d" || k === "#") {
       e.preventDefault();
-      activeEntry.runDelete(true);
+      if (armedDeleteKey === activeEntry.key) {
+        clearArmedDelete();
+        activeEntry.runDelete(true);
+      } else {
+        armKeyboardDelete(activeEntry, k);
+      }
     } else if (lower === "s") {
       e.preventDefault();
       activeEntry.runToggleFlag();
