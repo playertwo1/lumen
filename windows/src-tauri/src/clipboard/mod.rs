@@ -24,9 +24,10 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
+#[cfg(test)]
+use history::build_preview;
 use history::{
-    build_preview, clamp_max_items, History, Kind, KindFilter, StoredHistory, MAX_ITEMS,
-    PREVIEW_CHARS,
+    clamp_max_items, History, Kind, KindFilter, StoredHistory, MAX_ITEMS, PREVIEW_CHARS,
 };
 
 /// What starts the sealed file. The same magic as the dictation history: sealed with the user's DPAPI key.
@@ -943,11 +944,6 @@ pub struct PasteOutcome {
     pub reason: &'static str,
 }
 
-#[cfg_attr(not(test), allow(dead_code))]
-fn preview(text: &str) -> String {
-    build_preview(text, PREVIEW_CHARS)
-}
-
 fn write_item_to_clipboard(id: u64) -> Option<bool> {
     let found = with(|s| {
         let item = s.history.get(id)?;
@@ -1715,9 +1711,9 @@ mod tests {
 
     #[test]
     fn the_preview_cuts_a_long_text_and_marks_it() {
-        assert_eq!(preview("curto"), "curto");
+        assert_eq!(build_preview("curto", PREVIEW_CHARS), "curto");
         let long = "a".repeat(PREVIEW_CHARS + 10);
-        let shown = preview(&long);
+        let shown = build_preview(&long, PREVIEW_CHARS);
         assert_eq!(shown.chars().count(), PREVIEW_CHARS + 1);
         assert!(shown.ends_with('…'));
     }
@@ -2111,7 +2107,7 @@ mod tests {
                 .map(|item| SearchItemView {
                     id: item.id,
                     kind: item.kind,
-                    preview: preview(&item.text),
+                    preview: build_preview(&item.text, PREVIEW_CHARS),
                     snippet: if item.kind == Kind::Text {
                         history::match_snippet(&item.text, query, PREVIEW_CHARS)
                     } else {
