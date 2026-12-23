@@ -9,7 +9,8 @@
 // - O modelo responde um JSON curto: `{"avisar": false}` não gera fala ("pulou"); texto fora do formato é
 //   "falhou" e nunca vira fala (L-MB2, estudo do OpenMausBot). Abaixo de 10 % nas duas assinaturas ninguém é
 //   chamado ("sem_cota", D23). No máximo 6 chamadas por dia, somando todas as instruções.
-// - Retrato igual ao da última chamada da mesma instrução: "sem_novidade", sem chamar e sem contar (L-MB1).
+// - Retrato sem nenhum item, ou igual ao da última chamada da mesma instrução: "sem_novidade", sem chamar e sem
+//   contar (L-MB1).
 // - O registro guarda só o dia, quantas chamadas houve e um resumo (hash) por instrução; nunca a instrução,
 //   o retrato ou a resposta.
 //
@@ -148,6 +149,49 @@ const TERMOS_VAZIOS_RETRATO: &[&str] = &[
     "uma", "uns", "umas", "por", "nos", "nas", "nao",
 ];
 
+/// O que vem depois do rótulo de uma linha do retrato ("Agenda de hoje: nada" → "nada"); sem rótulo, a linha inteira.
+fn payload_do_retrato(trimmed: &str) -> &str {
+    let folded_line = crate::text_fold::fold_pt(trimmed);
+    let tem_rotulo = PREFIXOS_RETRATO
+        .iter()
+        .any(|prefix| folded_line.starts_with(prefix));
+    if tem_rotulo {
+        trimmed
+            .split_once(':')
+            .map_or(trimmed, |(_, rest)| rest.trim())
+    } else {
+        trimmed
+    }
+}
+
+/// `true` se a parte depois do rótulo diz que não há nada ("nada", "nenhuma", "sem leitura" ou vazia).
+fn retrato_vazio_na_linha(payload: &str) -> bool {
+    matches!(
+        crate::text_fold::fold_pt(payload).as_str(),
+        "" | "nada" | "nenhum" | "nenhuma" | "sem leitura"
+    )
+}
+
+/// Retrato sem nenhum item (todas as fontes vazias ou sem leitura): não há o que checar, e o modelo não é chamado.
+pub fn retrato_sem_itens(contexto: &str) -> bool {
+    contexto
+        .lines()
+        .map(str::trim)
+        .filter(|linha| !linha.is_empty())
+        .all(|linha| retrato_vazio_na_linha(payload_do_retrato(linha)))
+}
+
+/// Pula sem chamar o modelo e sem gastar o teto: o retrato é vazio ou é igual ao da última chamada que respondeu.
+/// Devolve o fim da checagem ("sem_novidade") ou `None` para seguir para o modelo.
+pub fn pular_antes_do_modelo(
+    uso: &Uso,
+    id: &str,
+    resumo: &str,
+    contexto: &str,
+) -> Option<&'static str> {
+    (retrato_sem_itens(contexto) || uso.sem_novidade(id, resumo)).then_some("sem_novidade")
+}
+
 /// Combina o texto da instrução com termos únicos e limitados extraídos do `retratoDoDia`
 /// para que memórias ligadas a contatos, projetos ou remetentes do dia sejam lembradas.
 pub fn consulta_memoria_checagem(instrucao: &str, contexto: &str) -> String {
@@ -168,18 +212,9 @@ pub fn consulta_memoria_checagem(instrucao: &str, contexto: &str) -> String {
         if trimmed.is_empty() {
             continue;
         }
-        let folded_line = crate::text_fold::fold_pt(trimmed);
-        let payload = PREFIXOS_RETRATO
-            .iter()
-            .find(|&&prefix| folded_line.starts_with(prefix))
-            .and_then(|_| trimmed.split_once(':').map(|(_, rest)| rest.trim()))
-            .unwrap_or(trimmed);
+        let payload = payload_do_retrato(trimmed);
 
-        let folded_payload = crate::text_fold::fold_pt(payload);
-        if matches!(
-            folded_payload.as_str(),
-            "" | "nada" | "nenhum" | "nenhuma" | "sem leitura"
-        ) {
+        if retrato_vazio_na_linha(payload) {
             continue;
         }
 
@@ -261,13 +296,29 @@ fn linha_limpa(raw: &str) -> Option<String> {
     Some(cortar(sem_aspas, MAX_RESPOSTA).trim_end().to_string())
 }
 
-/// O primeiro objeto JSON da resposta, se ele for JSON válido (uma cerca de código em volta é tolerada).
+/// Tira uma cerca de código (```` ```json ... ``` ````) em volta da resposta; sem cerca, devolve o texto inteiro.
+/// Qualquer outro texto em volta do objeto fica, e então a resposta não é JSON válido (vira falha).
+fn sem_cerca(t: &str) -> Option<&str> {
+    let t = t.trim();
+    let Some(resto) = t.strip_prefix("```") else {
+        return Some(t);
+    };
+    let (_, corpo) = resto.split_once('\n')?;
+    corpo.trim_end().strip_suffix("```")
+}
+
+/// A resposta inteira é um objeto JSON válido (uma cerca de código em volta é tolerada).
 fn objeto_json(t: &str) -> Option<serde_json::Value> {
-    let (ini, fim) = (t.find('{')?, t.rfind('}')?);
-    if fim < ini {
-        return None;
-    }
-    serde_json::from_str(&t[ini..=fim]).ok()
+    let v: serde_json::Value = serde_json::from_str(sem_cerca(t)?.trim()).ok()?;
+    v.is_object().then_some(v)
+}
+
+/// O `[NADA]` antigo, sozinho (com aspas ou um ponto em volta, se o modelo puser). Dentro de uma frase, não vale.
+fn e_nada_antigo(t: &str) -> bool {
+    t.trim()
+        .trim_matches(|c: char| matches!(c, '"' | '\'' | '`' | '.'))
+        .trim()
+        .eq_ignore_ascii_case(NADA)
 }
 
 /// O que volta do modelo, incluindo uma proposta opcional de ação segura.
@@ -357,7 +408,7 @@ pub fn ler_resposta_com_acao(raw: &str) -> LeituraComAcao {
         return LeituraComAcao::Quieto;
     }
     let Some(v) = objeto_json(t) else {
-        return if t.to_uppercase().contains(NADA) {
+        return if e_nada_antigo(t) {
             LeituraComAcao::Quieto
         } else {
             LeituraComAcao::Invalida
@@ -904,14 +955,14 @@ pub async fn falas_instrucao_rodar(
     };
     let consulta_memoria = consulta_memoria_checagem(&instrucao.texto, &contexto);
     let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
-    // Retrato igual ao da última chamada que respondeu: nada novo, sem chamar nem contar (L-MB1).
+    // Retrato vazio ou igual ao da última chamada que respondeu: nada novo, sem chamar nem contar (L-MB1).
     let contexto_para_resumo = match memoria.as_deref() {
         Some(bloco) => format!("{contexto}\n{bloco}"),
         None => contexto.clone(),
     };
     let r = resumo(&instrucao.texto, &contexto_para_resumo);
-    if uso.sem_novidade(&instrucao.id, &r) {
-        return Resultado::fim("sem_novidade");
+    if let Some(fim) = pular_antes_do_modelo(&uso, &instrucao.id, &r, &contexto) {
+        return Resultado::fim(fim);
     }
     let Some(_vez) = Vez::pegar() else {
         return Resultado::fim("ocupado");
@@ -1025,14 +1076,14 @@ mod tests {
             ler_resposta_com_acao("{\"avisar\": false, \"texto\": \"[NADA]\"}"),
             LeituraComAcao::Quieto
         );
-        // Sem JSON válido, o [NADA] continua sendo o silêncio antigo.
+        // O [NADA] antigo só é silêncio sozinho; dentro de uma frase ou de um JSON quebrado é texto fora do formato.
         assert_eq!(
             ler_resposta_com_acao("O banco disse [NADA] hoje"),
-            LeituraComAcao::Quieto
+            LeituraComAcao::Invalida
         );
         assert_eq!(
             ler_resposta_com_acao("{avisar: true, texto: \"[NADA]\"}"),
-            LeituraComAcao::Quieto
+            LeituraComAcao::Invalida
         );
     }
 
@@ -1106,6 +1157,12 @@ mod tests {
             "{\"texto\": \"oi\"}",
             "{avisar: true}",
             "} {",
+            "{\"avisar\": false} obrigado",
+            "Aqui está: {\"avisar\": true, \"texto\": \"Cliente X pediu retorno.\"}",
+            "```json\n{\"avisar\": false}\n``` e pronto",
+            "{\"avisar\": \"true\", \"texto\": \"oi\"}",
+            "[{\"avisar\": false}]",
+            "```json\n{\"avisar\": false}",
         ] {
             assert_eq!(
                 ler_resposta_com_acao(raw),
@@ -1113,6 +1170,95 @@ mod tests {
                 "{raw:?}"
             );
         }
+    }
+
+    #[test]
+    fn an_empty_picture_is_no_news_whatever_the_sources_say_no_item() {
+        // Todas as fontes sem item (ou sem leitura): não há o que checar.
+        assert!(retrato_sem_itens(""));
+        assert!(retrato_sem_itens(
+            "Agenda de hoje: nada\nTarefas: nenhuma\nConversas: sem leitura\nE-mails: nenhum"
+        ));
+        assert!(retrato_sem_itens("Promessas: sem leitura\n\n"));
+        // Uma fonte com item já basta para chamar.
+        assert!(!retrato_sem_itens(
+            "Agenda de hoje: nada\nTarefas: Pagar boleto do banco"
+        ));
+        assert!(!retrato_sem_itens("E-mails não lidos: Banco: boleto"));
+        // Uma linha sem rótulo com texto também é item.
+        assert!(!retrato_sem_itens("nada\nBoleto vence hoje"));
+    }
+
+    #[test]
+    fn a_skipped_check_does_not_count_or_call_the_model() {
+        let fresco = Uso::default();
+        // Retrato vazio pula mesmo sem nenhum registro antes (nenhuma chamada gasta).
+        assert_eq!(
+            pular_antes_do_modelo(
+                &fresco,
+                "a",
+                &resumo("banco", "Agenda de hoje: nada"),
+                "Agenda de hoje: nada"
+            ),
+            Some("sem_novidade")
+        );
+        assert_eq!(fresco.hoje("2026-12-10"), 0);
+
+        // Retrato igual ao da última chamada pula mesmo com o teto quase cheio: não conta mais uma.
+        let quase_cheio = Uso {
+            dia: "2026-12-10".into(),
+            n: TETO_POR_DIA - 1,
+            ultimos: BTreeMap::new(),
+        }
+        .lembrar("a", &resumo("banco", "E-mails: boleto"), &["a"]);
+        let r = resumo("banco", "E-mails: boleto");
+        assert_eq!(
+            pular_antes_do_modelo(&quase_cheio, "a", &r, "E-mails: boleto"),
+            Some("sem_novidade")
+        );
+        assert_eq!(quase_cheio.hoje("2026-12-10"), TETO_POR_DIA - 1);
+
+        // Retrato diferente, com itens, segue para o modelo.
+        assert_eq!(
+            pular_antes_do_modelo(
+                &quase_cheio,
+                "a",
+                &resumo("banco", "E-mails: outro"),
+                "E-mails: outro"
+            ),
+            None
+        );
+        // Outra instrução com o mesmo retrato não herda o "igual".
+        assert_eq!(
+            pular_antes_do_modelo(&quase_cheio, "b", &r, "E-mails: boleto"),
+            None
+        );
+    }
+
+    #[test]
+    fn a_fenced_or_plain_json_object_is_read_and_nothing_else_is() {
+        assert_eq!(
+            ler_resposta_com_acao("```json\n{\"avisar\": false}\n```"),
+            LeituraComAcao::Quieto
+        );
+        assert_eq!(
+            ler_resposta_com_acao("```\n{\"avisar\": false}\n```"),
+            LeituraComAcao::Quieto
+        );
+        assert_eq!(
+            ler_resposta_com_acao("  {\"avisar\": false}  "),
+            LeituraComAcao::Quieto
+        );
+        assert_eq!(
+            ler_resposta_com_acao("{\"avisar\": false, \"texto\": \"[NADA]\"}"),
+            LeituraComAcao::Quieto
+        );
+        assert_eq!(ler_resposta_com_acao("'[NADA]'."), LeituraComAcao::Quieto);
+        assert_eq!(ler_resposta_com_acao("[NADA] "), LeituraComAcao::Quieto);
+        assert_eq!(
+            ler_resposta_com_acao("Não vale avisar. [NADA]"),
+            LeituraComAcao::Invalida
+        );
     }
 
     #[test]
