@@ -927,6 +927,9 @@ function pautaPane(o: DiaTabOptions): HTMLElement | null {
     const { itens, indisponiveis } = pauta.data;
     const avisos = pauta.data.avisos ?? [];
     const omitidos = pauta.data.omitidosComPrazo ?? 0;
+    const memoriaNotas = (pauta.data.memoriaNotas ?? [])
+      .map((n) => n.trim())
+      .filter(Boolean);
     for (const aviso of avisos) {
       out.append(
         h("div", {
@@ -967,6 +970,26 @@ function pautaPane(o: DiaTabOptions): HTMLElement | null {
               ? t("1 more scheduled item today.")
               : t("{count} more scheduled items today.", { count: omitidos }),
         }),
+      );
+    }
+    if (memoriaNotas.length > 0) {
+      out.append(
+        h(
+          "div",
+          { class: "pn-dia-memoria", "data-pauta-memoria": "1" },
+          h("h3", { class: "pn-dia-subhead", text: "Memória relevante" }),
+          h(
+            "div",
+            { class: "pn-rows pn-dia-memoria-list" },
+            ...memoriaNotas.map((nota) =>
+              h("div", {
+                class: "pn-small pn-dia-memoria-item",
+                "data-pauta-memoria-item": "1",
+                text: nota,
+              }),
+            ),
+          ),
+        ),
       );
     }
   }

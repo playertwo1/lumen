@@ -69,6 +69,7 @@ beforeEach(() => {
   State.settings.falaBomDia = true;
   State.settings.falaBomDiaHora = 8;
   State.settings.falaCaladas = {};
+  Falas.adiadasEmMemoria.length = 0;
   IlhaInfo.loaded = true;
   IlhaInfo.sources = [];
   IlhaInfo.events = [];
@@ -566,5 +567,145 @@ test("permitidoPelaPolitica encaminha instrucaoId e targetHash para proativo_pod
   } finally {
     internals.invoke = prevInvoke;
     State.settings.falaInstrucoes = [];
+  }
+});
+
+test("reidratarAdiada de instrucao envia waitingOther e promises no retratoDoDia", async () => {
+  const prevInvoke = internals.invoke;
+  let capturedContexto = "";
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_pode_avisar") {
+      return { allowed: true, resumeNotice: false };
+    }
+    if (cmd === "proativo_silencio_ativo") return false;
+    if (cmd === "avisos_quiet_state" || cmd === "quiet_state")
+      return { locked: false, busy: null };
+    if (cmd === "tasks_state") return { items: [] };
+    if (cmd === "painel_board") {
+      return {
+        cards: [
+          {
+            id: "wa-1",
+            kind: "conversa",
+            title: "Pessoa A",
+            column: "esperando",
+          },
+          {
+            id: "pr-1",
+            kind: "promessa",
+            title: "Enviar proposta",
+            column: "precisa",
+          },
+        ],
+      };
+    }
+    if (cmd === "notes_list") return { notes: [] };
+    if (cmd === "prepared_actions_list") return [];
+    if (cmd === "vigia_pauta_do_dia")
+      return { itens: [], indisponiveis: [], memoriaNotas: [] };
+    if (cmd === "falas_instrucao_rodar") {
+      capturedContexto = String(args?.contexto ?? "");
+      return { fim: "avisou", texto: "Lembrete re-hidratado." };
+    }
+    return prevInvoke(cmd, args);
+  };
+  try {
+    const host = {
+      open: () => {},
+      close: () => {},
+      push: () => {},
+      alert: () => true,
+    };
+    State.settings.falaInstrucoes = [
+      {
+        id: "inst-reid",
+        texto: "Checar promessas",
+        hora: 9,
+        minuto: 0,
+        diasUteis: false,
+        ligada: true,
+      },
+    ];
+    State.settings.falaCaladas = {};
+    // Persistir apenas metadados opacos (simulando reinício do app)
+    localStorage.setItem(
+      "lumen.falas.adiadas",
+      JSON.stringify([
+        {
+          kind: "instrucao",
+          targetHash: "inst-reid",
+          untilMs: new Date(2026, 11, 20, 10, 0, 0).getTime(),
+          day: "2026-12-20",
+        },
+      ]),
+    );
+    await Falas.checkAdiadas(host, new Date(2026, 11, 20, 10, 5, 0));
+    assert.ok(
+      capturedContexto.includes("Conversas aguardando retorno: Pessoa A"),
+      "retratoDoDia re-hidratado deve incluir waitingOther",
+    );
+    assert.ok(
+      capturedContexto.includes("Promessas em aberto: Enviar proposta"),
+      "retratoDoDia re-hidratado deve incluir promises",
+    );
+  } finally {
+    internals.invoke = prevInvoke;
+    State.settings.falaInstrucoes = [];
+    localStorage.removeItem("lumen.falas.adiadas");
+    Falas.current = null;
+  }
+});
+
+test("adiadaAindaValida mantém fecharDia ativo quando tarefas zeram mas há promessas em aberto", async () => {
+  const prevInvoke = internals.invoke;
+  const shown = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_pode_avisar") {
+      return { allowed: true, resumeNotice: false };
+    }
+    if (cmd === "proativo_silencio_ativo") return false;
+    if (cmd === "avisos_quiet_state" || cmd === "quiet_state")
+      return { locked: false, busy: null };
+    if (cmd === "tasks_state") return { items: [] };
+    if (cmd === "painel_board") {
+      return {
+        cards: [
+          {
+            id: "pr-open",
+            kind: "promessa",
+            title: "Retornar orçamento",
+            column: "precisa",
+          },
+        ],
+      };
+    }
+    return prevInvoke(cmd, args);
+  };
+  try {
+    const host = {
+      open: () => {},
+      close: () => {},
+      push: () => {},
+      alert: () => {
+        shown.push(Falas.current);
+        return true;
+      },
+    };
+    State.settings.falaCaladas = {};
+    Falas.show(host, {
+      kind: "fecharDia",
+      title: "Fechando o dia",
+      lines: ["1 promessa em aberto."],
+      actions: ["verDia", "depois", "menosDisso"],
+    });
+    shown.length = 0;
+    const t0 = new Date(2026, 11, 20, 18, 0, 0);
+    Falas.adiarDepois(t0, 30 * 60 * 1000);
+    await Falas.checkAdiadas(host, new Date(2026, 11, 20, 18, 35, 0));
+    assert.equal(shown.length, 1);
+    assert.equal(shown[0].kind, "fecharDia");
+  } finally {
+    internals.invoke = prevInvoke;
+    Falas.current = null;
   }
 });

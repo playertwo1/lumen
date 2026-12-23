@@ -6,6 +6,8 @@
 import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
 import { FlowBridge } from "./flow";
 import { EsperandoVoceBridge, isActionPending } from "./esperando-voce";
+import { VigiaBridge } from "./vigia";
+import type { TodoItem } from "./tasks";
 import { islandText, type IslandNotice } from "./avisos";
 import type { CompactNoticePriority } from "./compact-queue";
 import type { IslandViewName } from "./layout";
@@ -52,6 +54,7 @@ import {
   type FalaInstrucaoResultado,
   type FalaKind,
   type FalaSilenciavel,
+  type FecharDiaContexto,
   type TentativaInstrucao,
 } from "./falas";
 import { popAllowed } from "./music";
@@ -418,9 +421,9 @@ class FalasController {
     now: Date,
   ): Promise<Fala | null> {
     if (item.kind === "fecharDia") {
-      const snap = await TasksBridge.state();
-      if (!snap) return null;
-      return fecharDia(snap.items ?? [], now);
+      const contexto = await this.lerContextoFecharDia();
+      if (!contexto) return null;
+      return fecharDia(contexto.tasks, now, contexto.ctx);
     }
     if (item.kind === "conversa") {
       const board = await PainelBridge.board();
@@ -443,6 +446,7 @@ class FalasController {
         showNames: State.settings.falaNomes ?? false,
         semLeitura: dia.semLeitura,
         preparedAction: dia.preparedAction,
+        memoriaNotas: dia.memoriaNotas,
       });
     }
     if (item.kind === "compromisso") {
@@ -465,6 +469,8 @@ class FalasController {
           events: dia.events,
           tasks: dia.tasks,
           waiting: dia.waiting,
+          waitingOther: dia.waitingOther,
+          promises: dia.promises,
           mails: dia.mails,
           notes: dia.notes,
           semLeitura: dia.semLeitura,
@@ -493,9 +499,9 @@ class FalasController {
     now: Date,
   ): Promise<boolean> {
     if (fala.kind === "fecharDia") {
-      const snap = await TasksBridge.state();
-      if (!snap) return false;
-      return fecharDia(snap.items ?? [], now) !== null;
+      const contexto = await this.lerContextoFecharDia();
+      if (!contexto) return false;
+      return fecharDia(contexto.tasks, now, contexto.ctx) !== null;
     }
     if (fala.kind === "conversa") {
       const board = await PainelBridge.board();
@@ -548,6 +554,7 @@ class FalasController {
         showNames: s.falaNomes ?? false,
         semLeitura: dia.semLeitura,
         preparedAction: dia.preparedAction,
+        memoriaNotas: dia.memoriaNotas,
       });
       // Nenhuma fonte respondeu: não há o que dizer e o dia não é marcado (a próxima conferência tenta de novo).
       if (!fala) return;
@@ -688,14 +695,15 @@ class FalasController {
     }
   }
 
-  /** O que as falas leem: agenda, tarefas, quadro, promessas, e-mail, notas e ação preparada; `null` em cada fonte que não respondeu. */
+  /** O que as falas leem: agenda, tarefas, quadro, promessas, e-mail, notas, memória e ação preparada; `null` em cada fonte que não respondeu. */
   private async lerDia(now = new Date()) {
     if (!IlhaInfo.loaded) await IlhaInfo.refresh();
-    const [snap, board, notesList, actionsRes] = await Promise.all([
+    const [snap, board, notesList, actionsRes, pautaRes] = await Promise.all([
       TasksBridge.state(),
       PainelBridge.board(),
       FlowBridge.notesList(),
       EsperandoVoceBridge.list(),
+      VigiaBridge.pautaDoDia().catch(() => null),
     ]);
     const cards = board.ok ? board.value : null;
     const mail = State.integrations[MAIL_ID]?.data as
@@ -735,6 +743,7 @@ class FalasController {
         : null,
       mails: mail ? unreadMails(mail, mailCards(cards)) : null,
       notes: notesList ? (notesList.notes ?? []) : null,
+      memoriaNotas: pautaRes?.ok ? (pautaRes.value?.memoriaNotas ?? []) : null,
       preparedAction: topBriefing?.decisionToken
         ? {
             id: topBriefing.id,
@@ -747,6 +756,40 @@ class FalasController {
             actionKind: topBriefing.kind,
           }
         : null,
+    };
+  }
+
+  /** Contexto do fechamento do dia: tarefas + promessas, conversas e agenda cedo de amanhã. */
+  private async lerContextoFecharDia(): Promise<{
+    tasks: TodoItem[];
+    ctx: FecharDiaContexto;
+  } | null> {
+    if (!IlhaInfo.loaded) await IlhaInfo.refresh().catch(() => {});
+    const [snap, board] = await Promise.all([
+      TasksBridge.state(),
+      PainelBridge.board(),
+    ]);
+    const cards = board.ok ? board.value : null;
+    const hasEvents =
+      IlhaInfo.loaded && IlhaInfo.sources.some((src) => src.state === "ok");
+    if (!snap && !cards && !hasEvents) return null;
+    return {
+      tasks: snap ? (snap.items ?? []) : [],
+      ctx: {
+        waiting: cards
+          ? whatsappCards(cards).filter((c) => c.column === "precisa")
+          : null,
+        waitingOther: cards
+          ? whatsappCards(cards).filter((c) => c.column === "esperando")
+          : null,
+        promises: cards
+          ? cards.cards.filter(
+              (c) => c.kind === "promessa" && OPEN_COLUMNS.includes(c.column),
+            )
+          : null,
+        tomorrowEvents: hasEvents ? IlhaInfo.events : null,
+        showNames: State.settings.falaNomes ?? false,
+      },
     };
   }
 
@@ -795,12 +838,11 @@ class FalasController {
       if (await this.emSilencio("fecharDia")) return;
       if (await this.emSilencioOs()) return;
       if (!(await this.permitidoPelaPolitica(host, "fecharDia"))) return;
-      const snap = await TasksBridge.state();
-      if (!snap) return;
+      const contexto = await this.lerContextoFecharDia();
+      if (!contexto) return;
       const day = dayKey(now);
-      // Sem nada de hoje aberto não há o que fechar: nada aparece e o dia não é marcado, então uma tarefa
-      // criada depois ainda pode fechar o dia. O dia só é marcado quando a fala aparece.
-      const fala = fecharDia(snap.items ?? [], now);
+      // Sem nada aberto (tarefas ou compromissos extras) não há o que fechar: o dia só é marcado quando a fala aparece.
+      const fala = fecharDia(contexto.tasks, now, contexto.ctx);
       if (!fala) return;
       if ((await this.emSilencio()) || (await this.emSilencioOs())) return;
       window.setTimeout(() => {
