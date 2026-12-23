@@ -23,14 +23,14 @@ Como usar:
 | [R04 · Windows nativo, agenda e abertura](roadmap/R04-windows-nativo-agenda.md) | Abertura, notebook, botões de comando e agenda no app instalado | dono | PENDENTE | Em andamento |
 | [R05 · Semana J0–J7 e a J8](roadmap/R05-semana-j0-j8.md) | A etapa J passa por sete dias de uso e pela conferência | dono | PENDENTE | Em andamento |
 | [R06 · Rotinas, vigias, tarefas e delegação](roadmap/R06-rotinas-vigias-tarefas-delegacao.md) | Rotinas, vigias, tarefas e delegação funcionam no uso real | dono | PENDENTE | Em andamento |
+| [R07 · Controle do PC](roadmap/R07-controle-do-pc.md) | Shift direito, atalho programável e acesso total, nessa ordem | código + dono | PENDENTE | Em andamento |
+| [R08 · Navegação web e Firefox](roadmap/R08-navegacao-web-firefox.md) | O Lumen age no navegador que o dono usa | código + dono | PENDENTE | Em andamento |
 | [R09 · Instalação e desempenho (CP17)](roadmap/R09-instalacao-desempenho.md) | CPU, RAM, instalação, atualização e desinstalação conferidas, por último | dono | PENDENTE | Condicional a validação de R01 a R08 |
 
 ## Destravar
 
 | Fatia | Resultado | Quem age | Checkpoint | Estado |
 |---|---|---|---|---|
-| [R07 · Controle do PC](roadmap/R07-controle-do-pc.md) | Shift direito, atalho programável e acesso total, nessa ordem | código + dono | PENDENTE | Em andamento |
-| [R08 · Navegação web e Firefox](roadmap/R08-navegacao-web-firefox.md) | O Lumen age no navegador que o dono usa | código + dono | PENDENTE | Em andamento |
 | [R10 · Decisões do dono](roadmap/R10-decisoes-do-dono.md) | Cada decisão que espera o dono está tomada | dono | PENDENTE | Condicional a decisões do dono |
 | [R11 · Pendências técnicas](roadmap/R11-pendencias-tecnicas.md) | Código que ficou devendo, fechado | código + dono | PENDENTE | Em andamento |
 

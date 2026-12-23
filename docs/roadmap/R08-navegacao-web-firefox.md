@@ -4,6 +4,10 @@
 **Resultado:** o Lumen lê e age no navegador que o dono usa (Edge, Chrome ou Firefox), nos sites que o dono liberou.
 **Pré-requisito:** a assinatura da extensão do Firefox na Mozilla depende da conta e das chaves do dono (NW-A.9).
 
+## Por que esta fatia existe
+
+Hoje a página Navegação web não serve para o dono. A lista de domínios começa vazia, então toda página é recusada. O Lumen só dirige um Chrome ou Edge aberto por ele numa janela própria, pela porta de depuração (CDP, `--remote-debugging-port=9222`, `web/adaptador.rs`), e nunca o navegador que o dono usa. Neste PC o padrão é o Edge e o Firefox está fixado na barra de tarefas. Referência estudada: [browser-use](https://github.com/browser-use/browser-use) (MIT, Python). Ele usa só o modelo, um REPL e o CDP, e liga ao Chrome que o dono já tem aberto, com os logins dele, depois que o dono ativa uma vez a depuração remota em `chrome://inspect/#remote-debugging`. Dele vale copiar a ideia, não a dependência: ele roda em Python, manda telemetria por padrão e leva para a nuvem deles.
+
 ## Checklist
 
 ### J16 (grupo c) e Firefox
