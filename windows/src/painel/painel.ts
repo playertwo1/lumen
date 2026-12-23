@@ -94,6 +94,7 @@ import {
 import {
   approveHint,
   canApprove,
+  executeTodoColumnTransition,
   expiresLabel,
   type KanbanBoard,
   type KanbanCard,
@@ -104,6 +105,7 @@ import {
   shownDraft,
   statusNote,
   type TodoColumnTransition,
+  undoTodoColumnTransition,
 } from "../core/kanban";
 import {
   canDropCard,
@@ -269,6 +271,7 @@ import {
   todayAgentsDetail,
 } from "./aba-agentes-hoje";
 import {
+  buildPreparedActionChatContext,
   EsperandoVoceBridge,
   isActionExpired,
   type PreparedActionView,
@@ -3964,11 +3967,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.esperandoFilter = filter;
         draw();
       },
-      onEsperandoExecute: (item) => {
+      onEsperandoExecute: (item, draftOverride) => {
         if (!item.decisionToken || st.esperandoBusy.has(item.id)) return;
         st.esperandoBusy.add(item.id);
         draw();
-        void EsperandoVoceBridge.execute(item.id, item.decisionToken)
+        void EsperandoVoceBridge.execute(
+          item.id,
+          item.decisionToken,
+          draftOverride,
+        )
           .then((res) => {
             if (!shown) return;
             if (!res.ok) {
@@ -3980,12 +3987,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             void loadPreparedActions();
             if (res.value.nextRoute === "kanban") {
               select("whatsapp");
+            } else if (res.value.nextRoute === "vigia") {
+              void Bridge.openSettingsWindow("vigia");
             }
           })
           .finally(() => {
             st.esperandoBusy.delete(item.id);
             if (shown) draw();
           });
+      },
+      onEsperandoAskLumen: (item) => {
+        State.setPreparedActionContext(buildPreparedActionChatContext(item));
+        openChat();
       },
       onEsperandoDismiss: (item) => {
         const expired = isActionExpired(item, Date.now());
@@ -5674,18 +5687,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     draw();
     let spawnedOccurrenceId: string | null = null;
     try {
-      if (transition.toggleDone !== null) {
-        const outcome = await TasksBridge.toggleDone(
-          transition.taskId,
-          transition.toggleDone,
-        );
-        if (transition.toggleDone) {
-          spawnedOccurrenceId = outcome?.next_occurrence?.id ?? null;
-        }
-      }
-      if (transition.update) {
-        await TasksBridge.update(transition.update);
-      }
+      ({ spawnedOccurrenceId } = await executeTodoColumnTransition(transition));
     } catch (err) {
       busy = false;
       if (!shown) return;
@@ -5713,21 +5715,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.quadroActionError = "";
     draw();
     try {
-      if (transition.to === "feito") {
-        await TasksBridge.undoComplete(transition.taskId, spawnedOccurrenceId);
-      } else {
-        await TasksBridge.update({
-          id: transition.taskId,
-          due_date: transition.previous.due_date,
-          due_time: transition.previous.due_date
-            ? transition.previous.due_time
-            : null,
-          clear_snooze: true,
-        });
-        if (transition.previous.done) {
-          await TasksBridge.toggleDone(transition.taskId, true);
-        }
-      }
+      await undoTodoColumnTransition({ ...transition, spawnedOccurrenceId });
     } catch (err) {
       busy = false;
       if (!shown) return;

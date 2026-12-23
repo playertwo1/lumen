@@ -674,30 +674,14 @@ fn executar(
     entrada: Option<Vec<u8>>,
     prazo: Duration,
 ) -> Result<Saida, String> {
-    use crate::platform::subprocess::{run, RunOptions, SubprocessError};
-    use std::process::Command;
-
-    let mut cmd = Command::new(exe);
-    cmd.args(args);
-    let out = run(
-        cmd,
-        RunOptions {
-            timeout: prazo,
-            poll_interval: Duration::from_millis(25),
-            stdin: entrada,
-            capture_stderr: false,
-            max_output_bytes: Some(MAX_SAIDA),
-            adopt_job: true,
-        },
-    )
-    .map_err(|e| match e {
-        SubprocessError::Spawn(_) => "não abriu".to_string(),
-        SubprocessError::Timeout => "o prazo acabou".into(),
-        SubprocessError::Wait(err) => err.to_string(),
-    })?;
-    if out.stdout_truncated {
-        return Err("a resposta é grande demais".into());
-    }
+    let out = crate::platform::subprocess::run_bounded(
+        exe,
+        args,
+        entrada,
+        prazo,
+        MAX_SAIDA,
+        "a resposta é grande demais",
+    )?;
     Ok(Saida {
         codigo: out.status.code(),
         texto: String::from_utf8_lossy(&out.stdout).into_owned(),
