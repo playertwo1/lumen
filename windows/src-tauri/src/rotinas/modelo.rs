@@ -68,8 +68,9 @@ pub struct UltimaExecucao {
 }
 
 /// Ponto de retomada persistido de uma rotina desacompanhada parada em um passo que exige
-/// confirmação. Guarda apenas resumos higienizados e argumentos validados pelo schema, sem
-/// segredos nem tokens, e nunca entra em `impressao()`.
+/// confirmação. Guarda o resumo da simulação e os argumentos validados pelo schema (já estão em
+/// `passos`), sem segredos nem tokens, e nunca entra em `impressao()`. Os resumos de leitura
+/// ficam só na memória: podem trazer títulos, páginas ou tela de terceiros.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CheckpointPendente {
@@ -86,8 +87,9 @@ pub struct CheckpointPendente {
     pub risco: RiskLevel,
     /// Resumo curto e higienizado da simulação (`dry_run`).
     pub resumo_simulacao: String,
-    /// Resumos higienizados dos passos anteriores acumulados nesta execução.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    /// Resumos higienizados dos passos anteriores acumulados nesta execução. Nunca vão ao disco
+    /// (como `Relato::resumos`): depois de um reinício a retomada segue só com o que rodar dali.
+    #[serde(skip)]
     pub resumos_anteriores: Vec<String>,
     pub criado_em_ms: i64,
     pub expira_em_ms: i64,
@@ -1366,7 +1368,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         assert!(gravar(&dir, &loja));
         let recarregada = carregar(&dir);
-        assert_eq!(recarregada.achar(&id).unwrap().pendente, Some(cp));
+        // Os resumos de leitura não vão ao disco: voltam vazios depois de reabrir.
+        assert_eq!(
+            recarregada.achar(&id).unwrap().pendente,
+            Some(CheckpointPendente {
+                resumos_anteriores: Vec::new(),
+                ..cp.clone()
+            })
+        );
         let _ = std::fs::remove_dir_all(&dir);
 
         // Editar qualquer campo limpa `pendente` e invalida aprovação.
@@ -1394,6 +1403,40 @@ mod tests {
         // Apagar remove rotina e checkpoint.
         assert!(loja.apagar(&id));
         assert!(loja.achar(&id).is_none());
+    }
+
+    #[test]
+    fn checkpoint_nao_grava_resumos_de_leitura_em_disco() {
+        let cp = CheckpointPendente {
+            origem: crate::prepared_actions::ActionSource::ScheduledCheck,
+            escopo_gatilho: dia_de(AGORA),
+            dia: dia_de(AGORA),
+            impressao_aprovada: "fp-sintetico".into(),
+            indice: 1,
+            ferramenta: "t_medio".into(),
+            argumentos: json!({ "etiqueta": "cp-2" }),
+            risco: RiskLevel::Medium,
+            resumo_simulacao: "Ação de teste".into(),
+            resumos_anteriores: vec!["tarefas_buscar: 1 tarefa(s) (Titulo Sintetico).".into()],
+            criado_em_ms: AGORA,
+            expira_em_ms: AGORA + crate::prepared_actions::DRAFT_TTL_MS,
+        };
+        let json = serde_json::to_string(&cp).unwrap();
+        assert!(!json.contains("Titulo Sintetico"), "{json}");
+        assert!(!json.contains("resumosAnteriores"), "{json}");
+        let volta: CheckpointPendente = serde_json::from_str(&json).unwrap();
+        assert!(volta.resumos_anteriores.is_empty());
+        assert_eq!(volta.resumo_simulacao, "Ação de teste");
+    }
+
+    #[test]
+    fn rotinas_json_sem_pendente_abre_na_versao_nova() {
+        // Formato que a main grava hoje: nenhum campo `pendente`.
+        let json = r#"{"rotinas":[{"id":"rt-1","nome":"Manhã","passos":[{"ferramenta":"t_baixo","argumentos":{}}],"horario":null,"vigia":null,"aprovacao":null,"ultimoDia":null,"ultima":null}]}"#;
+        let loja: Loja = serde_json::from_str(json).expect("abre sem erro");
+        assert_eq!(loja.rotinas.len(), 1);
+        assert!(loja.rotinas[0].pendente.is_none());
+        assert!(loja.rotinas[0].checkpoint_ativo(AGORA).is_none());
     }
 
     #[test]

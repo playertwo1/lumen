@@ -847,6 +847,7 @@ test("cartão routine_step exibe nome da rotina, resumo da ferramenta, indicador
       summary: "Marcar tarefa como concluída",
       resumos: ["tarefas_buscar: 1 tarefa(s) (Pagar conta)."],
       remainingCount: 1,
+      remainingTools: ["apps"],
     },
   });
   const highCard = makeItem({
@@ -908,7 +909,11 @@ test("cartão routine_step exibe nome da rotina, resumo da ferramenta, indicador
   assert.ok(allText.includes("tarefas_concluir: Marcar tarefa como concluída"));
   assert.ok(allText.includes("Risco médio"));
   assert.ok(allText.includes("Risco alto"));
-  assert.ok(allText.includes("Mais 1 passo depois deste não roda sozinho."));
+  assert.ok(
+    allText.includes(
+      "Depois deste, rodam sozinhos em ordem, até o próximo que pedir sua confirmação: Abrir aplicativo.",
+    ),
+  );
   assert.ok(allText.includes("Confirmação expirada após 24 horas."));
 
   const confirmBtns = el

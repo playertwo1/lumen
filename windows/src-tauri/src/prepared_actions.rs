@@ -112,6 +112,8 @@ pub struct RoutineStepView {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub resumos: Vec<String>,
     pub remaining_count: usize,
+    /// Ids das ferramentas dos passos seguintes; a tela mostra o nome amigável.
+    pub remaining_tools: Vec<String>,
 }
 
 /// Metadados de uma preferência inferida aguardando confirmação explícita no Hub.
@@ -173,6 +175,7 @@ pub enum PreparedPayload {
         routine_name: String,
         approved_fingerprint: String,
         step_index: usize,
+        escopo_gatilho: String,
         tool_id: String,
         arguments: serde_json::Value,
         risk: crate::mochi::registry::RiskLevel,
@@ -672,6 +675,11 @@ fn preview_from_payload(
                 summary: clean_summary,
                 resumos: clean_resumos,
                 remaining_count: remaining_steps.len(),
+                remaining_tools: remaining_steps
+                    .iter()
+                    .map(|t| clean_text(t, 64))
+                    .filter(|t| !t.is_empty())
+                    .collect(),
             };
             (draft_preview, None, Some(view), None)
         }
@@ -1271,6 +1279,14 @@ impl PreparedActionStore {
     }
 
     /// Obtém o `mail_card_id` de um cartão `OpenMailDraft` aguardando ou expirado para repreparar o rascunho.
+    /// Diz se o cartão é um passo de rotina (a confirmação em pausa é recusada antes do claim).
+    pub fn e_passo_de_rotina(&self, id: &str) -> bool {
+        self.lock()
+            .items
+            .get(id)
+            .is_some_and(|r| matches!(r.payload, PreparedPayload::RoutineStep { .. }))
+    }
+
     pub fn mail_card_id(&self, id: &str, now_ms: i64) -> Result<String, PreparedActionError> {
         let (result, expired) = {
             let mut inner = self.lock();
@@ -1638,6 +1654,10 @@ pub async fn prepared_actions_execute(
     };
     let editado = validated_override.is_some();
     let now = now_ms();
+    // Pausa global: o passo de rotina não gasta o token nem a chave, e o cartão segue em "Esperando você".
+    if crate::proativo::pausa_global_ativa() && global_store().e_passo_de_rotina(&id) {
+        return Err("O Lumen está em pausa. Nada foi executado.".into());
+    }
     let payload = global_store()
         .claim_for_execution_with_draft(&id, &token, validated_override.as_deref(), now)
         .map_err(|e| e.to_string())?;
@@ -1824,6 +1844,7 @@ pub async fn prepared_actions_execute(
             routine_name,
             approved_fingerprint,
             step_index,
+            escopo_gatilho,
             tool_id,
             arguments,
             ..
@@ -1834,6 +1855,7 @@ pub async fn prepared_actions_execute(
                 routine_name,
                 approved_fingerprint,
                 step_index,
+                escopo_gatilho,
                 tool_id,
                 arguments,
             )
@@ -2809,6 +2831,87 @@ mod tests {
         }
     }
 
+    fn spec_passo_de_rotina(chave: &str, escopo: &str) -> PreparedActionSpec {
+        PreparedActionSpec {
+            idempotency_key: chave.to_string(),
+            source: ActionSource::ScheduledCheck,
+            kind: PreparedActionKind::RoutineStep,
+            title: "Rotina sintética — passo 2".to_string(),
+            context: "t_medio: Ação de teste".to_string(),
+            action_label: "Confirmar passo".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::RoutineStep {
+                routine_id: "rt-r".to_string(),
+                routine_name: "Rotina sintética".to_string(),
+                approved_fingerprint: "fp-r".to_string(),
+                step_index: 1,
+                escopo_gatilho: escopo.to_string(),
+                tool_id: "t_medio".to_string(),
+                arguments: serde_json::json!({ "etiqueta": "s" }),
+                risk: crate::mochi::registry::RiskLevel::Medium,
+                summary: "Ação de teste".to_string(),
+                resumos: Vec::new(),
+                remaining_steps: Vec::new(),
+            },
+        }
+    }
+
+    #[test]
+    fn passo_de_rotina_confirmado_nao_repete_depois_de_reabrir() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-pa-rotina-reabrir-{}",
+            random_hex(6).expect("random")
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let t0 = 1_700_000_000_000;
+        let chave = "routine_step:rt-r:2026-12-18:1";
+        let store = PreparedActionStore::with_test_dir(dir.clone());
+        let view = store
+            .propose(spec_passo_de_rotina(chave, "2026-12-18"), t0)
+            .expect("propose");
+        let tok = view.decision_token.clone().expect("token");
+        store
+            .claim_for_execution(&view.id, &tok, t0 + 1_000)
+            .expect("claim grava a chave antes do passo");
+        drop(store);
+
+        // App reiniciado com o ponto de retomada ainda em rotinas.json: o cartão não volta.
+        let reaberto = PreparedActionStore::with_test_dir(dir.clone());
+        assert_eq!(
+            reaberto
+                .propose(spec_passo_de_rotina(chave, "2026-12-18"), t0 + 2_000)
+                .err(),
+            Some(PreparedActionError::AlreadyExecuted)
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn passo_de_rotina_em_pausa_fica_em_esperando_sem_gastar_token() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-pa-rotina-pausa-{}",
+            random_hex(6).expect("random")
+        ));
+        let _ = std::fs::create_dir_all(&dir);
+        let t0 = 1_700_000_000_000;
+        let store = PreparedActionStore::with_test_dir(dir.clone());
+        let view = store
+            .propose(
+                spec_passo_de_rotina("routine_step:rt-r:2026-12-18:1", "2026-12-18"),
+                t0,
+            )
+            .expect("propose");
+        assert!(store.e_passo_de_rotina(&view.id));
+        assert!(!store.e_passo_de_rotina("pa_inexistente"));
+        // A recusa em pausa não chama claim: o token segue valendo depois de religar.
+        let tok = view.decision_token.clone().expect("token");
+        assert!(store
+            .claim_for_execution(&view.id, &tok, t0 + 1_000)
+            .is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn routine_step_deduplicates_expires_in_24h_and_sanitizes_without_exposing_raw_args() {
         let store = PreparedActionStore::new();
@@ -2827,6 +2930,7 @@ mod tests {
                 routine_name: "Revisão <script>\nmatinal".to_string(),
                 approved_fingerprint: "fp-123".to_string(),
                 step_index: 1,
+                escopo_gatilho: "2026-12-18".to_string(),
                 tool_id: "tarefas_concluir".to_string(),
                 arguments: serde_json::json!({ "id": "segredo-interno-42" }),
                 risk: crate::mochi::registry::RiskLevel::Medium,
@@ -2877,6 +2981,7 @@ mod tests {
                 routine_name: "Rotina".to_string(),
                 approved_fingerprint: "fp-xyz".to_string(),
                 step_index: 2,
+                escopo_gatilho: "2026-12-20".to_string(),
                 tool_id: "t_medio".to_string(),
                 arguments: serde_json::json!({ "etiqueta": "a" }),
                 risk: crate::mochi::registry::RiskLevel::Medium,
@@ -2904,6 +3009,7 @@ mod tests {
         assert_eq!(mail_info, None);
     }
 
+    #[test]
     fn draft_override_delivers_sanitized_text_consumes_token_and_tracks_counters() {
         let dir = std::env::temp_dir().join(format!(
             "lumen-pa-draft-override-{}",

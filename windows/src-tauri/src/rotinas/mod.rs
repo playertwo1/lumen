@@ -721,6 +721,7 @@ fn construir_acao_passo_de_checkpoint(
             routine_name: nome_limpo,
             approved_fingerprint: cp.impressao_aprovada.clone(),
             step_index: cp.indice,
+            escopo_gatilho: cp.escopo_gatilho.clone(),
             tool_id: cp.ferramenta.clone(),
             arguments: cp.argumentos.clone(),
             risk: cp.risco,
@@ -827,12 +828,18 @@ fn validar_passo_preparado(
     Ok(())
 }
 
+/// Mesma versão aprovada que começou a execução: só ela pode criar ponto, cartão ou `ultimo_dia`.
+fn mesma_versao_aprovada(rotina: &modelo::Rotina, impressao_inicial: &str) -> bool {
+    rotina.aprovada() && rotina.impressao() == impressao_inicial
+}
+
 fn validar_e_extrair_checkpoint(
     pausado: bool,
     rotina: Option<&modelo::Rotina>,
     approved_fingerprint: &str,
     step_index: usize,
     tool_id: &str,
+    escopo_gatilho: &str,
     agora_ms: i64,
 ) -> Result<(modelo::Rotina, CheckpointPendente), String> {
     validar_passo_preparado(pausado, rotina, approved_fingerprint, step_index, tool_id)?;
@@ -845,6 +852,7 @@ fn validar_e_extrair_checkpoint(
     if cp.indice != step_index
         || cp.impressao_aprovada != approved_fingerprint
         || cp.ferramenta != tool_id
+        || cp.escopo_gatilho != escopo_gatilho
     {
         return Err("O passo preparado não corresponde mais ao ponto de retomada atual. Nada foi executado.".to_string());
     }
@@ -985,6 +993,7 @@ fn aplicar_pos_retomada(
         ExecucaoPassoRetomada::Retomada(relato) => match relato.fim {
             executor::Fim::Concluida => {
                 if let Some(r) = loja.achar_mut(routine_id) {
+                    let mesma = mesma_versao_aprovada(r, &cp.impressao_aprovada);
                     r.pendente = None;
                     r.ultima = Some(UltimaExecucao {
                         em_ms: agora_ms,
@@ -992,7 +1001,7 @@ fn aplicar_pos_retomada(
                         passo: None,
                         erro_categoria: None,
                     });
-                    if cp.origem == crate::prepared_actions::ActionSource::ScheduledCheck {
+                    if cp.origem == crate::prepared_actions::ActionSource::ScheduledCheck && mesma {
                         r.ultimo_dia = Some(cp.dia.clone());
                     }
                 }
@@ -1015,7 +1024,8 @@ fn aplicar_pos_retomada(
             executor::Fim::AguardandoAprovacao(proximo_passo) => {
                 let mut novo_cartao = None;
                 if let Some(r) = loja.achar_mut(routine_id) {
-                    if let Some(novo_pendente) = &relato.pendente {
+                    let mesma = mesma_versao_aprovada(r, &cp.impressao_aprovada);
+                    if let Some(novo_pendente) = relato.pendente.as_ref().filter(|_| mesma) {
                         let novo_cp = construir_checkpoint(
                             r,
                             novo_pendente,
@@ -1079,6 +1089,7 @@ pub(crate) async fn executar_passo_preparado(
     routine_name: String,
     approved_fingerprint: String,
     step_index: usize,
+    escopo_gatilho: String,
     tool_id: String,
     arguments: Value,
 ) -> (
@@ -1099,6 +1110,7 @@ pub(crate) async fn executar_passo_preparado(
             &approved_fingerprint,
             step_index,
             &tool_id,
+            &escopo_gatilho,
             agora_inicio,
         )
     };
@@ -1161,6 +1173,7 @@ fn aplicar_resultado_desacompanhada(
     relato: &Relato,
     origem: crate::prepared_actions::ActionSource,
     escopo_gatilho: &str,
+    impressao_inicial: &str,
     agora_ms: i64,
 ) -> Option<crate::prepared_actions::PreparedActionSpec> {
     let r = loja.achar_mut(id)?;
@@ -1171,7 +1184,8 @@ fn aplicar_resultado_desacompanhada(
         erro_categoria: relato.erro_categoria().map(String::from),
     });
     if matches!(relato.fim, executor::Fim::AguardandoAprovacao(_)) {
-        if let Some(pendente) = &relato.pendente {
+        let mesma = mesma_versao_aprovada(r, impressao_inicial);
+        if let Some(pendente) = relato.pendente.as_ref().filter(|_| mesma) {
             let cp = construir_checkpoint(
                 r,
                 pendente,
@@ -1206,6 +1220,7 @@ pub async fn rodar_rotina_desacompanhada(
             Relato::nao_rodou("a rotina não existe mais.".into()),
         );
     };
+    let impressao_inicial = rotina.impressao();
     let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
         .await
         .with_routine_capabilities();
@@ -1220,8 +1235,15 @@ pub async fn rodar_rotina_desacompanhada(
     .await;
     let spec = {
         let mut l = loja();
-        let spec =
-            aplicar_resultado_desacompanhada(&mut l, id, &relato, origem, escopo_gatilho, now_ms());
+        let spec = aplicar_resultado_desacompanhada(
+            &mut l,
+            id,
+            &relato,
+            origem,
+            escopo_gatilho,
+            &impressao_inicial,
+            now_ms(),
+        );
         persistir(&l);
         spec
     };
@@ -1539,7 +1561,7 @@ mod tests {
     use crate::mochi::registry::Availability;
 
     /// Monta o recibo final de um passo de rotina confirmado em "Esperando você", informando
-    /// explicitamente quais passos seguintes não rodaram automaticamente.
+    /// quais passos seguintes rodam em seguida, até o próximo que peça confirmação.
     fn recibo_passo_confirmado(
         routine_name: &str,
         step_index: usize,
@@ -1552,7 +1574,7 @@ mod tests {
         } else {
             let restantes = remaining_steps.join(", ");
             format!(
-                "Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação. Passos seguintes não rodaram automaticamente: {restantes}."
+                "Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação. Passos seguintes rodam em seguida, até o próximo que peça confirmação: {restantes}."
             )
         }
     }
@@ -1781,10 +1803,163 @@ mod tests {
         )
         .is_err());
 
-        // Recibo relata passos restantes que não rodaram automaticamente.
+        // Recibo relata os passos seguintes que rodam em seguida.
         let recibo = recibo_passo_confirmado("Manhã", 1, &["orbit_complete".into()]);
         assert!(recibo.contains("Passo 2"));
         assert!(recibo.contains("orbit_complete"));
+    }
+
+    fn rotina_de_tres_passos(nome: &str) -> Entrada {
+        Entrada {
+            id: None,
+            nome: nome.into(),
+            passos: vec![
+                Passo {
+                    ferramenta: "t_baixo".into(),
+                    argumentos: json!({ "etiqueta": "v-1" }),
+                },
+                Passo {
+                    ferramenta: "t_medio".into(),
+                    argumentos: json!({ "etiqueta": "v-2" }),
+                },
+                Passo {
+                    ferramenta: "t_baixo".into(),
+                    argumentos: json!({ "etiqueta": "v-3" }),
+                },
+            ],
+            horario: None,
+            vigia: None,
+        }
+    }
+
+    fn ponto_no_passo_dois(impressao: &str, escopo: &str, agora: i64) -> CheckpointPendente {
+        CheckpointPendente {
+            origem: crate::prepared_actions::ActionSource::ScheduledCheck,
+            escopo_gatilho: escopo.into(),
+            dia: escopo.into(),
+            impressao_aprovada: impressao.into(),
+            indice: 1,
+            ferramenta: "t_medio".into(),
+            argumentos: json!({ "etiqueta": "v-2" }),
+            risco: RiskLevel::Medium,
+            resumo_simulacao: "Ação de teste".into(),
+            resumos_anteriores: Vec::new(),
+            criado_em_ms: agora,
+            expira_em_ms: agora + crate::prepared_actions::DRAFT_TTL_MS,
+        }
+    }
+
+    #[test]
+    fn versao_editada_no_meio_do_passo_nao_cria_ponto_nem_marca_dia() {
+        let reg = modelo::testes::registro();
+        let mut l = Loja::default();
+        let t0 = 1_800_000_000_000;
+        let dia = modelo::dia_de(t0);
+        let id = l.salvar(rotina_de_tres_passos("Manhã"), &reg, t0).unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, t0).unwrap();
+        let cp = ponto_no_passo_dois(&imp, &dia, t0);
+        l.achar_mut(&id).unwrap().pendente = Some(cp.clone());
+        // O dono edita a rotina enquanto o passo 2 roda: a impressão muda e a aprovação some.
+        l.salvar(
+            Entrada {
+                id: Some(id.clone()),
+                ..rotina_de_tres_passos("Manhã editada")
+            },
+            &reg,
+            t0 + 500,
+        )
+        .unwrap();
+        assert!(!l.achar(&id).unwrap().aprovada());
+
+        // A execução da versão antiga pede o passo 3: não pode virar ponto nem cartão.
+        let pede_confirmacao = Relato {
+            fim: executor::Fim::AguardandoAprovacao(3),
+            motivo: None,
+            passos: Vec::new(),
+            resumos: Vec::new(),
+            pendente: Some(executor::PassoPendente {
+                indice: 2,
+                ferramenta: "t_baixo".into(),
+                argumentos: json!({ "etiqueta": "v-3" }),
+                risco: RiskLevel::Medium,
+                resumo_simulacao: "Ação de teste".into(),
+                passos_restantes: Vec::new(),
+            }),
+        };
+        let res = aplicar_pos_retomada(
+            &mut l,
+            &id,
+            "Manhã",
+            &cp,
+            ExecucaoPassoRetomada::Retomada(pede_confirmacao.clone()),
+            t0 + 1_000,
+        );
+        assert!(res.novo_cartao.is_none());
+        assert!(l.achar(&id).unwrap().pendente.is_none());
+
+        // Versão antiga concluída: não marca `ultimo_dia` da versão nova.
+        let concluida = Relato {
+            fim: executor::Fim::Concluida,
+            motivo: None,
+            passos: Vec::new(),
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        aplicar_pos_retomada(
+            &mut l,
+            &id,
+            "Manhã",
+            &cp,
+            ExecucaoPassoRetomada::Retomada(concluida),
+            t0 + 2_000,
+        );
+        assert!(l.achar(&id).unwrap().ultimo_dia.is_none());
+
+        // Caminho agendado: mesma regra ao gravar o novo ponto.
+        let spec = aplicar_resultado_desacompanhada(
+            &mut l,
+            &id,
+            &pede_confirmacao,
+            crate::prepared_actions::ActionSource::ScheduledCheck,
+            &dia,
+            &imp,
+            t0 + 3_000,
+        );
+        assert!(spec.is_none());
+        assert!(l.achar(&id).unwrap().pendente.is_none());
+    }
+
+    #[test]
+    fn cartao_de_outro_disparo_nao_executa_o_ponto_atual() {
+        let reg = modelo::testes::registro();
+        let mut l = Loja::default();
+        let t0 = 1_800_000_000_000;
+        let id = l.salvar(rotina_de_tres_passos("Manhã"), &reg, t0).unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, t0).unwrap();
+        l.achar_mut(&id).unwrap().pendente = Some(ponto_no_passo_dois(&imp, "2026-12-19", t0));
+        // Cartão de outro disparo (escopo diferente) não executa o ponto atual.
+        assert!(validar_e_extrair_checkpoint(
+            false,
+            l.achar(&id),
+            &imp,
+            1,
+            "t_medio",
+            "2026-12-20",
+            t0 + 1_000
+        )
+        .is_err());
+        assert!(validar_e_extrair_checkpoint(
+            false,
+            l.achar(&id),
+            &imp,
+            1,
+            "t_medio",
+            "2026-12-19",
+            t0 + 1_000
+        )
+        .is_ok());
     }
 
     #[test]
@@ -2137,6 +2312,7 @@ mod tests {
             &relato_inicial,
             crate::prepared_actions::ActionSource::ScheduledCheck,
             &dia,
+            &imp,
             t0,
         )
         .expect("cartão preparado");
@@ -2152,7 +2328,7 @@ mod tests {
         );
 
         let (rotina_snap, cp) =
-            validar_e_extrair_checkpoint(false, l.achar(&id), &imp, 1, "t_medio", t0 + 5_000)
+            validar_e_extrair_checkpoint(false, l.achar(&id), &imp, 1, "t_medio", &dia, t0 + 5_000)
                 .expect("checkpoint válido");
         let execucao = tokio_rt.block_on(executar_passo_e_retomar_com_runtime(
             &rt,
@@ -2239,14 +2415,22 @@ mod tests {
             &r1,
             crate::prepared_actions::ActionSource::Watcher,
             &escopo,
+            &imp,
             t0,
         )
         .expect("cartão passo 2");
 
         // Confirma passo 2: roda passo 2 e passo 3, avança checkpoint para passo 4.
-        let (snap, cp1) =
-            validar_e_extrair_checkpoint(false, l.achar(&id), &imp, 1, "t_medio", t0 + 1_000)
-                .unwrap();
+        let (snap, cp1) = validar_e_extrair_checkpoint(
+            false,
+            l.achar(&id),
+            &imp,
+            1,
+            "t_medio",
+            &escopo,
+            t0 + 1_000,
+        )
+        .unwrap();
         let exec1 = tokio_rt.block_on(executar_passo_e_retomar_com_runtime(
             &rt,
             &ToolContext::new(),
@@ -2278,9 +2462,16 @@ mod tests {
         );
 
         // Confirma passo 4: conclui rotina e limpa checkpoint.
-        let (snap2, cp2) =
-            validar_e_extrair_checkpoint(false, l.achar(&id), &imp, 3, "t_medio", t0 + 3_000)
-                .unwrap();
+        let (snap2, cp2) = validar_e_extrair_checkpoint(
+            false,
+            l.achar(&id),
+            &imp,
+            3,
+            "t_medio",
+            &escopo,
+            t0 + 3_000,
+        )
+        .unwrap();
         let exec2 = tokio_rt.block_on(executar_passo_e_retomar_com_runtime(
             &rt,
             &ToolContext::new(),
@@ -2373,6 +2564,7 @@ mod tests {
             &relato_pausa,
             crate::prepared_actions::ActionSource::ScheduledCheck,
             &dia,
+            &imp,
             t0,
         )
         .unwrap();
@@ -2483,12 +2675,13 @@ mod tests {
             &r1,
             crate::prepared_actions::ActionSource::ScheduledCheck,
             &dia,
+            &imp,
             t0,
         )
         .unwrap();
 
         let (snap, cp) =
-            validar_e_extrair_checkpoint(false, l.achar(&id), &imp, 0, "t_medio", t0 + 1_000)
+            validar_e_extrair_checkpoint(false, l.achar(&id), &imp, 0, "t_medio", &dia, t0 + 1_000)
                 .unwrap();
         let exec = tokio_rt.block_on(executar_passo_e_retomar_com_runtime(
             &rt,
