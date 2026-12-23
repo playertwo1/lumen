@@ -135,6 +135,16 @@
     },
     {
       "origem": "Rust",
+      "nome": "selectors",
+      "versao": "0.38.0",
+      "licenca": "MPL-2.0",
+      "fonte": "https://github.com/servo/stylo",
+      "ref": "572ecba2d1600e7c3d490586692a209faf703baa",
+      "arquivo": "selectors.txt",
+      "nota": "Texto oficial da MPL-2.0 (16726 bytes, sha256 fab3dd6b…), copiado byte a byte do LICENSE do crate cssparser 0.38.0 (MPL-2.0, servo/rust-cssparser, ref d128a90e…), que traz o mesmo arquivo. O crate selectors 0.38.0 não traz LICENSE."
+    },
+    {
+      "origem": "Rust",
       "nome": "webview2-com",
       "versao": "0.39.1",
       "licenca": "MIT",

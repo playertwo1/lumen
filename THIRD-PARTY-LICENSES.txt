@@ -9731,10 +9731,11 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 ========================================================================
-Texto 48, usado por 2 pacote(s):
+Texto 48, usado por 3 pacote(s):
 
 - cssparser 0.37.0 (Rust), licença: MPL-2.0
 - cssparser-macros 0.7.1 (Rust), licença: MPL-2.0
+- selectors 0.38.0 (Rust), licença: MPL-2.0
 
 Mozilla Public License Version 2.0
 ==================================
@@ -44470,8 +44471,3 @@ PackageDownloadLocation: git://github.com/tauri-apps/tauri
 PackageDownloadLocation: git+https://github.com/tauri-apps/tauri.git
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/tauri.git
 Creator: Person: Daniel Thompson-Yvetot
-
-========================================================================
-Pacotes sem arquivo de licença
-
-- selectors 0.38.0 (Rust), licença: MPL-2.0, texto não incluído pelo pacote
