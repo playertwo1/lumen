@@ -3,6 +3,7 @@
 
 import { Tracked, Spring, clamp } from "../core/anim";
 import { collectAttentionFromState } from "../core/attention";
+import type { PreparedActionChatContext } from "../core/esperando-voce";
 import { announce } from "../core/live-region";
 import { MissoesBridge, respostaProativoValida } from "../core/missoes";
 import { userErrorText } from "../core/user-error";
@@ -482,6 +483,14 @@ export class Island {
     this.refreshVitalsSampling();
     void this.iniciarObservacao();
     void iniciarConcentracao();
+    void onEvent<PreparedActionChatContext>(
+      "prepared-action-chat-handoff",
+      (payload) => {
+        if (payload && typeof payload.title === "string") {
+          State.setPreparedActionContext(payload);
+        }
+      },
+    );
   }
 
   /**

@@ -43,13 +43,15 @@ import {
   SilencioBridge,
   textoAcao,
 } from "../../core/avisos";
-import { Bridge, onEvent, TasksBridge } from "../../core/bridge";
+import { Bridge, emitToWindow, onEvent, TasksBridge } from "../../core/bridge";
 import {
+  buildPreparedActionChatContext,
   EsperandoVoceBridge,
   isActionExpired,
   type PreparedActionView,
   type SourceFilter,
 } from "../../core/esperando-voce";
+import { State } from "../../core/state";
 import { liveBannerSlot, statusBanner } from "../../core/live-region";
 import { createMemoryQueueHandlers } from "../../core/memoria";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
@@ -405,11 +407,15 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               preparedFilter = next;
               drawEsperando();
             },
-            onExecute: (item) => {
+            onExecute: (item, draftOverride) => {
               if (!item.decisionToken || preparedBusy.has(item.id)) return;
               preparedBusy.add(item.id);
               drawEsperando();
-              void EsperandoVoceBridge.execute(item.id, item.decisionToken)
+              void EsperandoVoceBridge.execute(
+                item.id,
+                item.decisionToken,
+                draftOverride,
+              )
                 .then((res) => {
                   if (left) return;
                   if (!res.ok) {
@@ -430,6 +436,16 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                   preparedBusy.delete(item.id);
                   if (!left) drawEsperando();
                 });
+            },
+            onAskLumen: (item) => {
+              const handoff = buildPreparedActionChatContext(item);
+              State.setPreparedActionContext(handoff);
+              void emitToWindow(
+                "island",
+                "prepared-action-chat-handoff",
+                handoff,
+              );
+              void Bridge.triggerShortcut("openChat");
             },
             onDismiss: (item) => {
               const expired = isActionExpired(item, Date.now());
@@ -530,7 +546,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               },
               draw: drawEsperando,
             }),
-            onAskLumen: (prompt) => {
+            onAskRadarLumen: (prompt) => {
               void Bridge.openChatWithPrompt(prompt);
             },
           }),
@@ -543,7 +559,39 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  /** Um campo de texto da fila com o foco: um redesenho apagaria o que o dono está escrevendo. */
+  function digitandoNaFila(): boolean {
+    const ativo = document.activeElement as HTMLElement | null;
+    return (
+      !!ativo && esperandoBox.contains(ativo) && ativo.tagName === "TEXTAREA"
+    );
+  }
+  let esperandoAdiado = false;
+  // Sem timer (D10): ao sair do campo, ou clicar na fila, aplica a recarga que ficou adiada.
+  esperandoBox.addEventListener("focusout", (e) => {
+    const proximo = (e as FocusEvent).relatedTarget as Node | null;
+    if (esperandoAdiado && !(proximo && esperandoBox.contains(proximo))) {
+      esperandoAdiado = false;
+      void buscarEsperando();
+    }
+  });
+  esperandoBox.addEventListener("click", () => {
+    if (esperandoAdiado && !digitandoNaFila()) {
+      esperandoAdiado = false;
+      void buscarEsperando();
+    }
+  });
+
   function reloadEsperando(showLoading = false) {
+    if (left) return Promise.resolve();
+    if (digitandoNaFila()) {
+      esperandoAdiado = true;
+      return Promise.resolve();
+    }
+    return buscarEsperando(showLoading);
+  }
+
+  function buscarEsperando(showLoading = false) {
     if (left) return Promise.resolve();
     if (showLoading) {
       preparedLoading = true;

@@ -21,6 +21,7 @@ import {
 } from "./pills";
 import type { CodexPlanUsage, PlanUsage } from "./plan";
 import type { ProviderId } from "./providers";
+import type { PreparedActionChatContext } from "./esperando-voce";
 import type { FileDiff } from "./diff";
 import type { SessionTrack } from "./session-mood";
 import type { Bindings } from "./shortcuts";
@@ -450,6 +451,8 @@ class AppState {
     title: string;
     url?: string | null;
   } | null = null;
+  /** Contexto estruturado somente leitura de uma ação preparada para "Perguntar à Lúmen" no chat. */
+  preparedActionContext: PreparedActionChatContext | null = null;
   noteMessage: string | null = null;
   searchResult: SearchResult | null = null;
   chatHistory: ChatMessage[] = [];
@@ -543,6 +546,12 @@ class AppState {
     return () => this.listeners.delete(fn);
   }
 
+  /** Define ou limpa o contexto somente leitura de uma ação preparada no compositor do chat. */
+  setPreparedActionContext(ctx: PreparedActionChatContext | null) {
+    this.preparedActionContext = ctx;
+    this.notify();
+  }
+
   /** Substitui a conversa ativa em memória e incrementa a revisão para redesenhar mesmo com mesmo número de turnos. */
   setChatThread(
     threadId: string | null,
@@ -552,6 +561,8 @@ class AppState {
     this.activeThreadId = threadId;
     this.chatHistory = messages;
     this.chatThreadRevision += 1;
+    // O cartão preparado anexado ao compositor não atravessa para outra conversa.
+    this.preparedActionContext = null;
     if (notice !== undefined) {
       this.chatStoreNotice = notice;
     }

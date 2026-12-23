@@ -9,6 +9,7 @@ import { announce, liveBannerSlot } from "../core/live-region";
 import { Falas } from "../core/bom-dia";
 import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
 import { IlhaBridge } from "../core/ilha-info";
+import { State } from "../core/state";
 import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../core/snooze";
 import type { ViewActions, ViewHost } from "./views";
 
@@ -131,6 +132,13 @@ export function buildFalaView(actions: ViewActions): ViewHost {
     Falas.registrarResultado("clicou");
     if (acao === "verDia") return actions.openPainelAt("dia");
     if (acao === "abrirChat") return actions.setView("prompt");
+    if (acao === "perguntarLumen") {
+      if (fala?.preparedActionContext) {
+        State.setPreparedActionContext(fala.preparedActionContext);
+      }
+      actions.setView("prompt");
+      return;
+    }
     if (acao === "responder") return actions.openPainelAt("whatsapp");
     if (acao === "reconectar") {
       actions.openSettingsWindow(fala?.pagina);
