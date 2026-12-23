@@ -1701,10 +1701,22 @@ export function buildPrompt(
           : STRINGS.placeholderNext,
       );
       input.disabled = false;
+      if (active() && State.pendingChatPrompt) {
+        const pending = State.pendingChatPrompt;
+        State.pendingChatPrompt = null;
+        input.value = pending;
+        syncControls();
+      }
     },
     focus() {
       input.focus();
       input.select();
+    },
+    prefill(text: string) {
+      input.value = text;
+      syncControls();
+      input.focus();
+      input.setSelectionRange?.(text.length, text.length);
     },
     command(cmd: string) {
       if (cmd === "closeHistory") {

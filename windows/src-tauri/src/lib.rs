@@ -1652,6 +1652,25 @@ fn trigger_shortcut(app: AppHandle, action: String) {
     }
 }
 
+#[tauri::command]
+fn open_chat_with_prompt(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    prompt: String,
+) -> Result<(), String> {
+    window_guard::only_any(&window, &[HUB_LABEL, island::WINDOW_LABEL])?;
+    let trimmed = prompt.trim();
+    if trimmed.is_empty() || trimmed.chars().count() > 4000 {
+        return Err("pedido inválido".into());
+    }
+    let _ = app.emit_to(
+        island::WINDOW_LABEL,
+        "open-chat-prompt",
+        trimmed.to_string(),
+    );
+    Ok(())
+}
+
 pub fn run() {
     // COM may launch the registered local server for an old toast after Coucou exits.
     // The class is only available in the live process; a new process must not open the app.
@@ -1919,6 +1938,7 @@ pub fn run() {
             open_settings_window,
             open_hub_palette,
             trigger_shortcut,
+            open_chat_with_prompt,
             set_paused,
             shortcuts_status,
             shortcuts_suspend,

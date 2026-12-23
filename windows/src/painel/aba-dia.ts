@@ -99,6 +99,13 @@ export interface DiaTabOptions {
     item: PreparedActionView,
     input: { text: string; due_date: string | null },
   ) => Promise<void>;
+  onEsperandoConfirmMemory?: (item: PreparedActionView) => void;
+  onEsperandoEditMemory?: (
+    item: PreparedActionView,
+    novoValor: string,
+  ) => Promise<void>;
+  onEsperandoForgetMemory?: (item: PreparedActionView) => void;
+  onEsperandoAskRadarLumen?: (prompt: string) => void;
   retryPauta?: () => void;
   /** "Abrir" de um item da pauta: leva à tarefa, ao compromisso ou à conversa (ver `acaoDaPauta`). */
   openPauta?: (item: ItemPautaDia) => void;
@@ -1146,7 +1153,11 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
     o.onEsperandoFilter &&
     o.onEsperandoExecute &&
     o.onEsperandoDismiss &&
-    o.onEsperandoConfirmTask
+    o.onEsperandoConfirmTask &&
+    o.onEsperandoConfirmMemory &&
+    o.onEsperandoEditMemory &&
+    o.onEsperandoForgetMemory &&
+    o.onEsperandoAskRadarLumen
       ? buildEsperandoVoceQueue({
           items: o.esperando.status === "ready" ? o.esperando.data : [],
           nowMs: o.now,
@@ -1166,6 +1177,10 @@ export function diaTab(o: DiaTabOptions): HTMLElement {
           onReprepare: o.onEsperandoReprepare,
           onAskLumen: o.onEsperandoAskLumen,
           onConfirmTask: o.onEsperandoConfirmTask,
+          onConfirmMemory: o.onEsperandoConfirmMemory,
+          onEditMemory: o.onEsperandoEditMemory,
+          onForgetMemory: o.onEsperandoForgetMemory,
+          onAskRadarLumen: o.onEsperandoAskRadarLumen,
         })
       : null;
   return h(

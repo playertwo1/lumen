@@ -277,6 +277,7 @@ import {
   type PreparedActionView,
   type SourceFilter,
 } from "../core/esperando-voce";
+import { createMemoryQueueHandlers } from "../core/memoria";
 import { diaTab, propostaBloco } from "./aba-dia";
 import { githubTab } from "./aba-github";
 import { abaQuadro, colunasDoQuadro, fecharEditorOrbit } from "./aba-quadro";
@@ -4087,6 +4088,33 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           st.esperandoBusy.delete(item.id);
         }
       },
+      ...(() => {
+        const memHandlers = createMemoryQueueHandlers({
+          busy: st.esperandoBusy,
+          isAlive: () => shown,
+          setFeedback: (msg) => {
+            st.esperandoFeedback = msg;
+          },
+          removeItem: (itemId) => {
+            if (st.esperando.status === "ready") {
+              st.esperando = {
+                ...st.esperando,
+                data: st.esperando.data.filter((p) => p.id !== itemId),
+              };
+            }
+          },
+          reload: () => {
+            void loadPreparedActions();
+          },
+          draw: () => draw(),
+        });
+        return {
+          onEsperandoConfirmMemory: memHandlers.onConfirmMemory,
+          onEsperandoEditMemory: memHandlers.onEditMemory,
+          onEsperandoForgetMemory: memHandlers.onForgetMemory,
+        };
+      })(),
+      onEsperandoAskRadarLumen: (prompt) => openChat(prompt),
       retryPauta,
       openPauta: openPautaItem,
       cobrarPauta: (item) => void cobrarPautaItem(item),
@@ -4711,11 +4739,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   /** "Pergunte ao Lumen": o chat abre dentro do painel, com o foco no campo. O mesmo histórico do chat da ilha. */
-  function openChat() {
+  function openChat(prefill?: string) {
     if (!shown) return;
+    const trimmedPrefill =
+      typeof prefill === "string" ? prefill.trim() || undefined : undefined;
     if (chatOpen) {
       chat?.sync();
-      chat?.focus?.();
+      if (trimmedPrefill) {
+        chat?.prefill?.(trimmedPrefill);
+      } else {
+        chat?.focus?.();
+      }
       return;
     }
     const active = document.activeElement as HTMLElement | null;
@@ -4766,7 +4800,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       },
     });
     chat.sync();
-    chat.focus?.();
+    if (trimmedPrefill) {
+      chat.prefill?.(trimmedPrefill);
+    } else {
+      chat.focus?.();
+    }
   }
 
   function closeChat(restoreFocus = true) {
