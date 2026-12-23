@@ -1,8 +1,10 @@
 # Lumen Windows `0.9.5`
 
-**Data:** 2026-12-23 (preparação na branch `release/0.9.5`; não publicada)
+**Data:** 2026-12-23
 
-**Pedido do dono:** 2026-12-23, "seguir na roadmap". Entra o que está na `main` desde a tag `windows-v0.9.4`.
+Baixe `Lumen-Windows-0.9.5-setup.exe` ou `Lumen-Windows-0.9.5.msi` e execute. O instalador não tem assinatura digital; se o SmartScreen avisar, clique em **Mais informações** e em **Executar assim mesmo**.
+
+Entra o que está na `main` desde a tag `windows-v0.9.4`.
 
 ## Novidades
 
@@ -29,10 +31,10 @@
 - Ajustes de CI, pré-commit e proveniência; workflow de auto-merge da Stitch.
 - Especificações novas: revisão do Hub (2026-12-22) e piloto de OAuth com PKCE no Android (só documento).
 - Biblioteca AG-UI removida: nunca esteve ligada às telas.
+- Roadmap refeita em fatias, com checklist e checkpoint em cada uma.
 
 ## Validação
 
-- `python scripts/pre-commit-check.py` e `python scripts/test-whats-new.py windows`: PASS na preparação.
-- Bateria completa (`tudo`: TypeScript, lint, formato, build, testes JS, Rust e sintético): rodada depois do commit de preparação.
-- Teste visual e interativo real no app Windows instalado: **PENDING_OWNER**. Esta release não tem teste real do dono.
-- Publicação (push, tag `windows-v0.9.5`, release e assets) não feita: depende de pedido explícito do dono e do [checklist de release](../../release-checklist.md).
+- Bateria local completa (TypeScript, lint, formato, build, testes JS, Rust e sintético): PASS.
+- O resultado do teste no app instalado fica no [registro de releases](https://github.com/playertwo1/lumen/blob/main/docs/arquivadas/releases/releases-windows.md).
+- Voz, celular e uso por vários dias seguem pendentes com o dono (`PENDING_OWNER`), nas fatias da [roadmap](https://github.com/playertwo1/lumen/blob/main/docs/ROADMAP.md).
