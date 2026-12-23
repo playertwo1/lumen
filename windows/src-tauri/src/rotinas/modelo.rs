@@ -67,6 +67,34 @@ pub struct UltimaExecucao {
     pub erro_categoria: Option<String>,
 }
 
+/// Ponto de retomada persistido de uma rotina desacompanhada parada em um passo que exige
+/// confirmação. Guarda o resumo da simulação e os argumentos validados pelo schema (já estão em
+/// `passos`), sem segredos nem tokens, e nunca entra em `impressao()`. Os resumos de leitura
+/// ficam só na memória: podem trazer títulos, páginas ou tela de terceiros.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckpointPendente {
+    pub origem: crate::prepared_actions::ActionSource,
+    pub escopo_gatilho: String,
+    /// `aaaa-mm-dd` local em que a rotina disparou.
+    pub dia: String,
+    pub impressao_aprovada: String,
+    /// Índice 0-based do passo que aguarda confirmação em `rotina.passos`.
+    pub indice: usize,
+    pub ferramenta: String,
+    #[serde(default = "objeto_vazio")]
+    pub argumentos: Value,
+    pub risco: RiskLevel,
+    /// Resumo curto e higienizado da simulação (`dry_run`).
+    pub resumo_simulacao: String,
+    /// Resumos higienizados dos passos anteriores acumulados nesta execução. Nunca vão ao disco
+    /// (como `Relato::resumos`): depois de um reinício a retomada segue só com o que rodar dali.
+    #[serde(skip)]
+    pub resumos_anteriores: Vec<String>,
+    pub criado_em_ms: i64,
+    pub expira_em_ms: i64,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Rotina {
@@ -86,6 +114,9 @@ pub struct Rotina {
     pub ultimo_dia: Option<String>,
     #[serde(default)]
     pub ultima: Option<UltimaExecucao>,
+    /// Checkpoint persistido quando uma rotina desacompanhada aguarda confirmação de um passo.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pendente: Option<CheckpointPendente>,
 }
 
 /// O que a tela e o modelo enviam para criar ou mudar uma rotina (sem aprovação nem histórico).
@@ -110,6 +141,28 @@ impl Rotina {
 
     pub fn aprovada(&self) -> bool {
         self.aprovacao.as_deref() == Some(self.impressao().as_str())
+    }
+
+    /// Devolve o checkpoint pendente apenas se a rotina continuar aprovada com a mesma impressão,
+    /// o passo ainda corresponder e o prazo de 24 h não tiver expirado.
+    pub fn checkpoint_ativo(&self, agora_ms: i64) -> Option<&CheckpointPendente> {
+        let cp = self.pendente.as_ref()?;
+        if !self.aprovada()
+            || cp.impressao_aprovada != self.impressao()
+            || agora_ms >= cp.expira_em_ms
+        {
+            return None;
+        }
+        self.passos
+            .get(cp.indice)
+            .filter(|p| p.ferramenta == cp.ferramenta)?;
+        Some(cp)
+    }
+
+    /// Indica se há um checkpoint pendente ativo para o dia local informado (`aaaa-mm-dd`).
+    pub fn tem_pendente_no_dia(&self, dia: &str, agora_ms: i64) -> bool {
+        self.checkpoint_ativo(agora_ms)
+            .is_some_and(|cp| cp.dia == dia)
     }
 }
 
@@ -414,10 +467,14 @@ impl Loja {
                 let rotina = self
                     .achar_mut(&id)
                     .ok_or_else(|| "Rotina não encontrada.".to_string())?;
+                let impressao_antes = rotina.impressao();
                 rotina.nome = nome;
                 rotina.passos = passos;
                 rotina.horario = entrada.horario;
                 rotina.vigia = entrada.vigia;
+                if rotina.impressao() != impressao_antes {
+                    rotina.pendente = None;
+                }
                 Ok(id)
             }
             None => {
@@ -436,6 +493,7 @@ impl Loja {
                     aprovacao: None,
                     ultimo_dia: None,
                     ultima: None,
+                    pendente: None,
                 });
                 Ok(id)
             }
@@ -1250,6 +1308,135 @@ mod tests {
         );
         let roundtrip: UltimaExecucao = serde_json::from_str(&serialized).unwrap();
         assert_eq!(roundtrip, with_cat);
+    }
+
+    #[test]
+    fn checkpoint_pendente_does_not_change_fingerprint_and_clears_on_edit_or_delete() {
+        let reg = registro();
+        let mut loja = Loja::default();
+        let id = loja
+            .salvar(
+                entrada(
+                    "Manhã",
+                    vec![
+                        passo("t_baixo", "cp-1"),
+                        passo("t_medio", "cp-2"),
+                        passo("t_baixo", "cp-3"),
+                    ],
+                ),
+                &reg,
+                AGORA,
+            )
+            .unwrap();
+        let imp = loja.achar(&id).unwrap().impressao();
+        loja.aprovar(&id, &imp, &reg, AGORA).unwrap();
+
+        let cp = CheckpointPendente {
+            origem: crate::prepared_actions::ActionSource::ScheduledCheck,
+            escopo_gatilho: dia_de(AGORA),
+            dia: dia_de(AGORA),
+            impressao_aprovada: imp.clone(),
+            indice: 1,
+            ferramenta: "t_medio".into(),
+            argumentos: json!({ "etiqueta": "cp-2" }),
+            risco: RiskLevel::Medium,
+            resumo_simulacao: "Ação de teste".into(),
+            resumos_anteriores: vec!["tarefas_buscar: 1 tarefa(s).".into()],
+            criado_em_ms: AGORA,
+            expira_em_ms: AGORA + crate::prepared_actions::DRAFT_TTL_MS,
+        };
+
+        loja.achar_mut(&id).unwrap().pendente = Some(cp.clone());
+        // `pendente` não entra em `impressao()`.
+        assert_eq!(loja.achar(&id).unwrap().impressao(), imp);
+        assert!(loja.achar(&id).unwrap().aprovada());
+        assert_eq!(
+            loja.achar(&id).unwrap().checkpoint_ativo(AGORA + 1000),
+            Some(&cp)
+        );
+        // Expirado após 24h deixa de estar ativo.
+        assert_eq!(
+            loja.achar(&id)
+                .unwrap()
+                .checkpoint_ativo(AGORA + crate::prepared_actions::DRAFT_TTL_MS),
+            None
+        );
+
+        // Round-trip em `rotinas.json`.
+        let dir = std::env::temp_dir().join(format!("lumen-rotinas-cp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(gravar(&dir, &loja));
+        let recarregada = carregar(&dir);
+        // Os resumos de leitura não vão ao disco: voltam vazios depois de reabrir.
+        assert_eq!(
+            recarregada.achar(&id).unwrap().pendente,
+            Some(CheckpointPendente {
+                resumos_anteriores: Vec::new(),
+                ..cp.clone()
+            })
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+
+        // Editar qualquer campo limpa `pendente` e invalida aprovação.
+        let mut editada = loja.clone();
+        editada
+            .salvar(
+                Entrada {
+                    id: Some(id.clone()),
+                    ..entrada(
+                        "Manhã editada",
+                        vec![
+                            passo("t_baixo", "cp-1"),
+                            passo("t_medio", "cp-2"),
+                            passo("t_baixo", "cp-3"),
+                        ],
+                    )
+                },
+                &reg,
+                AGORA + 2000,
+            )
+            .unwrap();
+        assert_eq!(editada.achar(&id).unwrap().pendente, None);
+        assert!(!editada.achar(&id).unwrap().aprovada());
+
+        // Apagar remove rotina e checkpoint.
+        assert!(loja.apagar(&id));
+        assert!(loja.achar(&id).is_none());
+    }
+
+    #[test]
+    fn checkpoint_nao_grava_resumos_de_leitura_em_disco() {
+        let cp = CheckpointPendente {
+            origem: crate::prepared_actions::ActionSource::ScheduledCheck,
+            escopo_gatilho: dia_de(AGORA),
+            dia: dia_de(AGORA),
+            impressao_aprovada: "fp-sintetico".into(),
+            indice: 1,
+            ferramenta: "t_medio".into(),
+            argumentos: json!({ "etiqueta": "cp-2" }),
+            risco: RiskLevel::Medium,
+            resumo_simulacao: "Ação de teste".into(),
+            resumos_anteriores: vec!["tarefas_buscar: 1 tarefa(s) (Titulo Sintetico).".into()],
+            criado_em_ms: AGORA,
+            expira_em_ms: AGORA + crate::prepared_actions::DRAFT_TTL_MS,
+        };
+        let json = serde_json::to_string(&cp).unwrap();
+        assert!(!json.contains("Titulo Sintetico"), "{json}");
+        assert!(!json.contains("resumosAnteriores"), "{json}");
+        let volta: CheckpointPendente = serde_json::from_str(&json).unwrap();
+        assert!(volta.resumos_anteriores.is_empty());
+        assert_eq!(volta.resumo_simulacao, "Ação de teste");
+    }
+
+    #[test]
+    fn rotinas_json_sem_pendente_abre_na_versao_nova() {
+        // Formato que a main grava hoje: nenhum campo `pendente`.
+        let json = r#"{"rotinas":[{"id":"rt-1","nome":"Manhã","passos":[{"ferramenta":"t_baixo","argumentos":{}}],"horario":null,"vigia":null,"aprovacao":null,"ultimoDia":null,"ultima":null}]}"#;
+        let loja: Loja = serde_json::from_str(json).expect("abre sem erro");
+        assert_eq!(loja.rotinas.len(), 1);
+        assert!(loja.rotinas[0].pendente.is_none());
+        assert!(loja.rotinas[0].checkpoint_ativo(AGORA).is_none());
     }
 
     #[test]

@@ -41,6 +41,8 @@ export interface RoutineStepView {
   summary: string;
   resumos?: string[];
   remainingCount: number;
+  /** Ids das ferramentas dos passos seguintes, que rodam logo depois do clique. */
+  remainingTools?: string[];
 }
 
 export type PreparedCardState =

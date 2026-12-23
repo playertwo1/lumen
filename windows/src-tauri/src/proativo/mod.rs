@@ -4120,6 +4120,7 @@ mod tests {
             aprovacao: None,
             ultimo_dia: None,
             ultima: None,
+            pendente: None,
         }];
 
         let aviso_wa = Aviso {

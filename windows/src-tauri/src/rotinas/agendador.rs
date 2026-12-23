@@ -55,7 +55,10 @@ pub fn devidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
             let Some(h) = com_horario(r) else {
                 return false;
             };
-            if r.ultimo_dia.as_deref() == Some(hoje.as_str()) || !vale_no_dia(h, &hoje) {
+            if r.ultimo_dia.as_deref() == Some(hoje.as_str())
+                || r.tem_pendente_no_dia(&hoje, agora_ms)
+                || !vale_no_dia(h, &hoje)
+            {
                 return false;
             }
             instante(h, &hoje).is_some_and(|s| s <= agora_ms && agora_ms < s + JANELA_MS)
@@ -65,7 +68,10 @@ pub fn devidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
 }
 
 fn candidato_no_dia(r: &Rotina, h: &Horario, dia: &str, agora_ms: i64) -> Option<i64> {
-    if !vale_no_dia(h, dia) || r.ultimo_dia.as_deref() == Some(dia) {
+    if !vale_no_dia(h, dia)
+        || r.ultimo_dia.as_deref() == Some(dia)
+        || r.tem_pendente_no_dia(dia, agora_ms)
+    {
         return None;
     }
     let s = instante(h, dia)?;
@@ -431,5 +437,41 @@ mod tests {
         assert_eq!(proximo(&l, agora), None);
         assert!(!precisa_tarefa(&l, agora));
         assert_eq!(dormir(&l, agora), None);
+    }
+
+    #[test]
+    fn active_pending_checkpoint_for_today_skips_devidas_within_window() {
+        let mut l = loja(None);
+        let agora = Relogio::em(2026, 12, 7, 8, 1).agora();
+        let hoje = dia_de(agora);
+        assert_eq!(devidas(&l, agora).len(), 1);
+
+        let imp = l.rotinas[0].impressao();
+        l.rotinas[0].pendente = Some(super::super::modelo::CheckpointPendente {
+            origem: crate::prepared_actions::ActionSource::ScheduledCheck,
+            escopo_gatilho: hoje.clone(),
+            dia: hoje,
+            impressao_aprovada: imp,
+            indice: 0,
+            ferramenta: "t_baixo".into(),
+            argumentos: json!({ "etiqueta": "x" }),
+            risco: crate::mochi::registry::RiskLevel::Low,
+            resumo_simulacao: "Ação de teste".into(),
+            resumos_anteriores: Vec::new(),
+            criado_em_ms: agora,
+            expira_em_ms: agora + crate::prepared_actions::DRAFT_TTL_MS,
+        });
+
+        // Ainda dentro da janela de 5 min (`JANELA_MS`), não dispara de novo.
+        let dois_min_depois = Relogio::em(2026, 12, 7, 8, 3).agora();
+        assert!(devidas(&l, dois_min_depois).is_empty());
+        assert_eq!(
+            proximo(&l, dois_min_depois),
+            Some(utc_ms_from_local(2026, 12, 8, 8, 0, ZONA))
+        );
+
+        // No dia seguinte, dispara normalmente.
+        let amanha = Relogio::em(2026, 12, 8, 8, 1).agora();
+        assert_eq!(devidas(&l, amanha).len(), 1);
     }
 }

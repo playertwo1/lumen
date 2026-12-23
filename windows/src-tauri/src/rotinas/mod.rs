@@ -28,7 +28,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use self::executor::Relato;
-use self::modelo::{Entrada, Horario, Loja, Passo, UltimaExecucao};
+use self::modelo::{CheckpointPendente, Entrada, Horario, Loja, Passo, UltimaExecucao};
 use crate::mochi::approval_bridge::TauriApprovalRequester;
 use crate::mochi::chat_bridge::ASK_CAPABILITY;
 use crate::mochi::guardas::PRAZO_TURNO;
@@ -636,58 +636,164 @@ fn frase_de_log(codigo: &str) -> &'static str {
     }
 }
 
-/// Monta a especificação de cartão em "Esperando você" para um passo de rotina desacompanhada
-/// que exige confirmação explícita do dono. Todo texto é higienizado e o cartão expira em 24 h.
-fn construir_acao_passo_rotina(
+fn sanitizar_resumos(resumos: &[String]) -> Vec<String> {
+    resumos
+        .iter()
+        .map(|r| crate::mochi::sanitize::sanitize_external_text(r, 200))
+        .filter(|r| !r.is_empty())
+        .collect()
+}
+
+/// Constrói o checkpoint persistível em `rotinas.json` para um passo desacompanhado que
+/// aguarda confirmação explícita do dono (apenas resumos higienizados e argumentos validados).
+fn construir_checkpoint(
     rotina: &modelo::Rotina,
     pendente: &executor::PassoPendente,
     resumos: &[String],
     origem: crate::prepared_actions::ActionSource,
     escopo_gatilho: &str,
+    dia: String,
+    agora_ms: i64,
+) -> CheckpointPendente {
+    CheckpointPendente {
+        origem,
+        escopo_gatilho: escopo_gatilho.to_string(),
+        dia,
+        impressao_aprovada: rotina.impressao(),
+        indice: pendente.indice,
+        ferramenta: pendente.ferramenta.clone(),
+        argumentos: pendente.argumentos.clone(),
+        risco: pendente.risco,
+        resumo_simulacao: crate::mochi::sanitize::sanitize_external_text(
+            &pendente.resumo_simulacao,
+            200,
+        ),
+        resumos_anteriores: sanitizar_resumos(resumos),
+        criado_em_ms: agora_ms,
+        expira_em_ms: agora_ms.saturating_add(crate::prepared_actions::DRAFT_TTL_MS),
+    }
+}
+
+/// Monta a especificação de cartão em "Esperando você" a partir de um `CheckpointPendente`
+/// (usada tanto ao pausar uma execução quanto na re-hidratação sob demanda após reinício).
+fn construir_acao_passo_de_checkpoint(
+    rotina: &modelo::Rotina,
+    cp: &CheckpointPendente,
+    agora_ms: i64,
 ) -> crate::prepared_actions::PreparedActionSpec {
     use crate::mochi::sanitize::sanitize_external_text;
     use crate::prepared_actions::{
-        DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload, DRAFT_TTL_MS,
+        DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
     };
 
-    let passo_num = pendente.indice.saturating_add(1);
+    let passo_num = cp.indice.saturating_add(1);
     let nome_limpo = sanitize_external_text(&rotina.nome, 80);
-    let resumo_limpo = sanitize_external_text(&pendente.resumo_simulacao, 200);
+    let resumo_limpo = sanitize_external_text(&cp.resumo_simulacao, 200);
     let contexto = if resumo_limpo.is_empty() {
-        format!("Ferramenta: {}", pendente.ferramenta)
+        format!("Ferramenta: {}", cp.ferramenta)
     } else {
-        format!("{}: {resumo_limpo}", pendente.ferramenta)
+        format!("{}: {resumo_limpo}", cp.ferramenta)
     };
-    let resumos_limpos: Vec<String> = resumos
+    let resumos_limpos = sanitizar_resumos(&cp.resumos_anteriores);
+    let passos_restantes: Vec<String> = rotina
+        .passos
+        .get(cp.indice.saturating_add(1)..)
+        .unwrap_or(&[])
         .iter()
-        .map(|r| sanitize_external_text(r, 200))
-        .filter(|r| !r.is_empty())
+        .map(|p| p.ferramenta.clone())
         .collect();
+    let ttl_restante = (cp.expira_em_ms - agora_ms).max(1);
 
     PreparedActionSpec {
         idempotency_key: format!(
-            "routine_step:{}:{escopo_gatilho}:{}",
-            rotina.id, pendente.indice
+            "routine_step:{}:{}:{}",
+            rotina.id, cp.escopo_gatilho, cp.indice
         ),
-        source: origem,
+        source: cp.origem,
         kind: PreparedActionKind::RoutineStep,
         title: format!("{nome_limpo} — passo {passo_num}"),
         context: contexto,
         action_label: "Confirmar passo".to_string(),
         quota_state: DraftQuotaState::Deterministic,
-        ttl_ms: Some(DRAFT_TTL_MS),
+        ttl_ms: Some(ttl_restante),
         payload: PreparedPayload::RoutineStep {
             routine_id: rotina.id.clone(),
             routine_name: nome_limpo,
-            approved_fingerprint: rotina.impressao(),
-            step_index: pendente.indice,
-            tool_id: pendente.ferramenta.clone(),
-            arguments: pendente.argumentos.clone(),
-            risk: pendente.risco,
+            approved_fingerprint: cp.impressao_aprovada.clone(),
+            step_index: cp.indice,
+            escopo_gatilho: cp.escopo_gatilho.clone(),
+            tool_id: cp.ferramenta.clone(),
+            arguments: cp.argumentos.clone(),
+            risk: cp.risco,
             summary: resumo_limpo,
             resumos: resumos_limpos,
-            remaining_steps: pendente.passos_restantes.clone(),
+            remaining_steps: passos_restantes,
         },
+    }
+}
+
+fn prepared_routine_step_specs_de(
+    loja: &Loja,
+    agora_ms: i64,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    loja.rotinas
+        .iter()
+        .filter_map(|r| {
+            let cp = r.checkpoint_ativo(agora_ms)?;
+            Some(construir_acao_passo_de_checkpoint(r, cp, agora_ms))
+        })
+        .collect()
+}
+
+/// Deriva especificações de cartões `RoutineStep` a partir dos checkpoints persistidos em
+/// `rotinas.json` ainda válidos e dentro do TTL de 24 h (sob demanda, sem timers).
+pub fn prepared_routine_step_specs(
+    agora_ms: i64,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    let l = loja();
+    prepared_routine_step_specs_de(&l, agora_ms)
+}
+
+fn dispensar_passo_pendente_na_loja(
+    loja: &mut Loja,
+    routine_id: &str,
+    step_index: usize,
+    agora_ms: i64,
+) -> bool {
+    let Some(r) = loja.achar_mut(routine_id) else {
+        return false;
+    };
+    let corresponde = r
+        .pendente
+        .as_ref()
+        .is_some_and(|cp| cp.indice == step_index);
+    if !corresponde {
+        return false;
+    }
+    r.pendente = None;
+    r.ultima = Some(UltimaExecucao {
+        em_ms: agora_ms,
+        fim: "cancelada".to_string(),
+        passo: None,
+        erro_categoria: None,
+    });
+    true
+}
+
+/// Limpa o checkpoint pendente de uma rotina quando o dono dispensa o cartão `RoutineStep`,
+/// marca a última execução como `cancelada` e avisa o Hub.
+pub(crate) fn dispensar_passo_pendente(routine_id: &str, step_index: usize, agora_ms: i64) {
+    let alterou = {
+        let mut l = loja();
+        let alterou = dispensar_passo_pendente_na_loja(&mut l, routine_id, step_index, agora_ms);
+        if alterou {
+            persistir(&l);
+        }
+        alterou
+    };
+    if alterou {
+        crate::log::line(frase_de_log("cancelada"));
+        avisar_hub();
     }
 }
 
@@ -722,27 +828,260 @@ fn validar_passo_preparado(
     Ok(())
 }
 
-/// Monta o recibo final de um passo de rotina confirmado em "Esperando você", informando
-/// explicitamente quais passos seguintes não rodaram automaticamente.
-fn recibo_passo_confirmado(
-    routine_name: &str,
+/// Mesma versão aprovada que começou a execução: só ela pode criar ponto, cartão ou `ultimo_dia`.
+fn mesma_versao_aprovada(rotina: &modelo::Rotina, impressao_inicial: &str) -> bool {
+    rotina.aprovada() && rotina.impressao() == impressao_inicial
+}
+
+fn validar_e_extrair_checkpoint(
+    pausado: bool,
+    rotina: Option<&modelo::Rotina>,
+    approved_fingerprint: &str,
     step_index: usize,
-    remaining_steps: &[String],
-) -> String {
-    let nome = crate::mochi::sanitize::sanitize_external_text(routine_name, 80);
-    let passo_num = step_index.saturating_add(1);
-    if remaining_steps.is_empty() {
-        format!("Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação.")
-    } else {
-        let restantes = remaining_steps.join(", ");
-        format!(
-            "Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação. Passos seguintes não rodaram automaticamente: {restantes}."
-        )
+    tool_id: &str,
+    escopo_gatilho: &str,
+    agora_ms: i64,
+) -> Result<(modelo::Rotina, CheckpointPendente), String> {
+    validar_passo_preparado(pausado, rotina, approved_fingerprint, step_index, tool_id)?;
+    let rotina = rotina.expect("validado acima");
+    let Some(cp) = rotina.checkpoint_ativo(agora_ms) else {
+        return Err(
+            "O ponto de retomada desta rotina não está mais ativo. Nada foi executado.".to_string(),
+        );
+    };
+    if cp.indice != step_index
+        || cp.impressao_aprovada != approved_fingerprint
+        || cp.ferramenta != tool_id
+        || cp.escopo_gatilho != escopo_gatilho
+    {
+        return Err("O passo preparado não corresponde mais ao ponto de retomada atual. Nada foi executado.".to_string());
+    }
+    Ok((rotina.clone(), cp.clone()))
+}
+
+fn relato_falha_passo(
+    rotina: &modelo::Rotina,
+    step_index: usize,
+    erro: &ToolError,
+    resumos_anteriores: Vec<String>,
+) -> Relato {
+    let mut passos: Vec<(String, executor::Estado)> = rotina
+        .passos
+        .iter()
+        .enumerate()
+        .map(|(idx, p)| {
+            let estado = if idx < step_index {
+                executor::Estado::Feito
+            } else {
+                executor::Estado::NaoRodou
+            };
+            (p.ferramenta.clone(), estado)
+        })
+        .collect();
+    let fim = match erro {
+        ToolError::Paused => executor::Fim::Pausada,
+        ToolError::Cancelled => executor::Fim::Cancelada,
+        _ => {
+            if let Some((_, estado)) = passos.get_mut(step_index) {
+                *estado = executor::Estado::Falhou(erro.to_string());
+            }
+            executor::Fim::Falhou(step_index.saturating_add(1))
+        }
+    };
+    Relato {
+        fim,
+        motivo: None,
+        passos,
+        resumos: resumos_anteriores,
+        pendente: None,
+    }
+}
+
+struct ResultadoRetomada {
+    card_state: crate::action_cards::CardState,
+    mensagem: String,
+    novo_cartao: Option<crate::prepared_actions::PreparedActionSpec>,
+    entrega: EntregaSegundoPlano,
+    log_codigo: &'static str,
+}
+
+enum ExecucaoPassoRetomada {
+    Retomada(Relato),
+    FalhaPasso { erro: ToolError, relato: Relato },
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn executar_passo_e_retomar_com_runtime(
+    runtime: &MochiRuntime,
+    tool_ctx: &ToolContext,
+    sink: &dyn crate::mochi::chat_bridge::RunStateSink,
+    rotina: &modelo::Rotina,
+    cp: &CheckpointPendente,
+    arguments: Value,
+    registro: &ToolRegistry,
+    prazo_total: std::time::Duration,
+) -> ExecucaoPassoRetomada {
+    let expected_tool = cp.ferramenta.clone();
+    let risk = cp.risco;
+    let res = executor::executar_passo_unico(
+        runtime,
+        tool_ctx,
+        move |_| {
+            Box::new(executor::ConfirmedCardApprovalRequester::new(
+                expected_tool,
+                risk,
+            ))
+        },
+        sink,
+        &cp.ferramenta,
+        arguments,
+        registro,
+        prazo_total,
+    )
+    .await;
+    if let Err(erro) = res {
+        let relato = relato_falha_passo(rotina, cp.indice, &erro, cp.resumos_anteriores.clone());
+        return ExecucaoPassoRetomada::FalhaPasso { erro, relato };
+    }
+    let relato = executor::retomar_desacompanhada(
+        runtime,
+        tool_ctx,
+        sink,
+        rotina,
+        registro,
+        prazo_total,
+        cp.indice.saturating_add(1),
+        cp.resumos_anteriores.clone(),
+    )
+    .await;
+    ExecucaoPassoRetomada::Retomada(relato)
+}
+
+fn aplicar_pos_retomada(
+    loja: &mut Loja,
+    routine_id: &str,
+    routine_name: &str,
+    cp: &CheckpointPendente,
+    execucao: ExecucaoPassoRetomada,
+    agora_ms: i64,
+) -> ResultadoRetomada {
+    use crate::action_cards::CardState;
+    use crate::mochi::sanitize::sanitize_external_text;
+
+    let nome_limpo = sanitize_external_text(routine_name, 80);
+    let passo_num = cp.indice.saturating_add(1);
+
+    match execucao {
+        ExecucaoPassoRetomada::FalhaPasso { erro, relato } => {
+            if let Some(r) = loja.achar_mut(routine_id) {
+                r.pendente = None;
+                r.ultima = Some(UltimaExecucao {
+                    em_ms: agora_ms,
+                    fim: relato.codigo().to_string(),
+                    passo: relato.passo_que_parou(),
+                    erro_categoria: relato.erro_categoria().map(String::from),
+                });
+            }
+            ResultadoRetomada {
+                card_state: CardState::Failed,
+                mensagem: format!("Não foi possível executar o passo {passo_num}: {erro}"),
+                novo_cartao: None,
+                entrega: entrega_segundo_plano(routine_name, &relato),
+                log_codigo: relato.codigo(),
+            }
+        }
+        ExecucaoPassoRetomada::Retomada(relato) => match relato.fim {
+            executor::Fim::Concluida => {
+                if let Some(r) = loja.achar_mut(routine_id) {
+                    let mesma = mesma_versao_aprovada(r, &cp.impressao_aprovada);
+                    r.pendente = None;
+                    r.ultima = Some(UltimaExecucao {
+                        em_ms: agora_ms,
+                        fim: relato.codigo().to_string(),
+                        passo: None,
+                        erro_categoria: None,
+                    });
+                    if cp.origem == crate::prepared_actions::ActionSource::ScheduledCheck && mesma {
+                        r.ultimo_dia = Some(cp.dia.clone());
+                    }
+                }
+                let total = relato.passos.len();
+                let mensagem = if cp.indice.saturating_add(1) < total {
+                    format!(
+                        "Passo {passo_num} da rotina \"{nome_limpo}\" confirmado e rotina concluída ({total} passo(s))."
+                    )
+                } else {
+                    format!("Passo {passo_num} da rotina \"{nome_limpo}\" executado após sua confirmação.")
+                };
+                ResultadoRetomada {
+                    card_state: CardState::Confirmed,
+                    mensagem,
+                    novo_cartao: None,
+                    entrega: entrega_segundo_plano(routine_name, &relato),
+                    log_codigo: relato.codigo(),
+                }
+            }
+            executor::Fim::AguardandoAprovacao(proximo_passo) => {
+                let mut novo_cartao = None;
+                if let Some(r) = loja.achar_mut(routine_id) {
+                    let mesma = mesma_versao_aprovada(r, &cp.impressao_aprovada);
+                    if let Some(novo_pendente) = relato.pendente.as_ref().filter(|_| mesma) {
+                        let novo_cp = construir_checkpoint(
+                            r,
+                            novo_pendente,
+                            &relato.resumos,
+                            cp.origem,
+                            &cp.escopo_gatilho,
+                            cp.dia.clone(),
+                            agora_ms,
+                        );
+                        novo_cartao =
+                            Some(construir_acao_passo_de_checkpoint(r, &novo_cp, agora_ms));
+                        r.pendente = Some(novo_cp);
+                    } else {
+                        r.pendente = None;
+                    }
+                    r.ultima = Some(UltimaExecucao {
+                        em_ms: agora_ms,
+                        fim: relato.codigo().to_string(),
+                        passo: relato.passo_que_parou(),
+                        erro_categoria: None,
+                    });
+                }
+                ResultadoRetomada {
+                    card_state: CardState::Confirmed,
+                    mensagem: format!(
+                        "Passo {passo_num} da rotina \"{nome_limpo}\" executado. Passo {proximo_passo} aguarda sua confirmação em Esperando você."
+                    ),
+                    novo_cartao,
+                    entrega: EntregaSegundoPlano::Nenhuma,
+                    log_codigo: relato.codigo(),
+                }
+            }
+            _ => {
+                if let Some(r) = loja.achar_mut(routine_id) {
+                    r.pendente = None;
+                    r.ultima = Some(UltimaExecucao {
+                        em_ms: agora_ms,
+                        fim: relato.codigo().to_string(),
+                        passo: relato.passo_que_parou(),
+                        erro_categoria: relato.erro_categoria().map(String::from),
+                    });
+                }
+                ResultadoRetomada {
+                    card_state: CardState::Failed,
+                    mensagem: relato.texto(routine_name),
+                    novo_cartao: None,
+                    entrega: entrega_segundo_plano(routine_name, &relato),
+                    log_codigo: relato.codigo(),
+                }
+            }
+        },
     }
 }
 
 /// Executa um passo de rotina confirmado pelo dono em "Esperando você" usando
-/// `executor::executar_passo_unico` e `PermissionEngine::authorize_with_guard`.
+/// `executor::executar_passo_unico` e retoma os passos seguintes (`i+1..N`) em modo desacompanhado.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn executar_passo_preparado(
     app: &AppHandle,
@@ -750,10 +1089,9 @@ pub(crate) async fn executar_passo_preparado(
     routine_name: String,
     approved_fingerprint: String,
     step_index: usize,
+    escopo_gatilho: String,
     tool_id: String,
     arguments: Value,
-    risk: RiskLevel,
-    remaining_steps: Vec<String>,
 ) -> (
     crate::action_cards::CardState,
     String,
@@ -763,19 +1101,23 @@ pub(crate) async fn executar_passo_preparado(
     use crate::action_cards::CardState;
 
     let pausado = crate::proativo::pausa_global_ativa();
+    let agora_inicio = now_ms();
     let validacao = {
         let l = loja();
-        validar_passo_preparado(
+        validar_e_extrair_checkpoint(
             pausado,
             l.achar(&routine_id),
             &approved_fingerprint,
             step_index,
             &tool_id,
+            &escopo_gatilho,
+            agora_inicio,
         )
     };
-    if let Err(msg) = validacao {
-        return (CardState::Failed, msg, Some(routine_id), None);
-    }
+    let (rotina, cp) = match validacao {
+        Ok(par) => par,
+        Err(msg) => return (CardState::Failed, msg, Some(routine_id), None),
+    };
     let Some(runtime) = app.try_state::<MochiRuntime>() else {
         return (
             CardState::Failed,
@@ -787,40 +1129,79 @@ pub(crate) async fn executar_passo_preparado(
     let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
         .await
         .with_routine_capabilities();
-    let expected_tool = tool_id.clone();
-    let res = executor::executar_passo_unico(
+    let execucao = executar_passo_e_retomar_com_runtime(
         &runtime,
         &tool_ctx,
-        move |_| {
-            Box::new(executor::ConfirmedCardApprovalRequester::new(
-                expected_tool,
-                risk,
-            ))
-        },
         app,
-        &tool_id,
+        &rotina,
+        &cp,
         arguments,
         &runtime.registry,
         PRAZO_TURNO,
     )
     .await;
-    match res {
-        Ok(()) => (
-            CardState::Confirmed,
-            recibo_passo_confirmado(&routine_name, step_index, &remaining_steps),
-            Some(routine_id),
-            None,
-        ),
-        Err(erro) => (
-            CardState::Failed,
-            format!(
-                "Não foi possível executar o passo {}: {erro}",
-                step_index.saturating_add(1)
-            ),
-            Some(routine_id),
-            None,
-        ),
+    let nome_real = if rotina.nome.is_empty() {
+        routine_name
+    } else {
+        rotina.nome.clone()
+    };
+    let resultado = {
+        let mut l = loja();
+        let res = aplicar_pos_retomada(&mut l, &routine_id, &nome_real, &cp, execucao, now_ms());
+        persistir(&l);
+        res
+    };
+    if let Some(spec) = resultado.novo_cartao {
+        if crate::prepared_actions::register(spec).is_some() {
+            crate::prepared_actions::emit_changed(app);
+        }
     }
+    crate::log::line(frase_de_log(resultado.log_codigo));
+    avisar_hub();
+    entregar_segundo_plano(app, resultado.entrega).await;
+    (
+        resultado.card_state,
+        resultado.mensagem,
+        Some(routine_id),
+        None,
+    )
+}
+
+fn aplicar_resultado_desacompanhada(
+    loja: &mut Loja,
+    id: &str,
+    relato: &Relato,
+    origem: crate::prepared_actions::ActionSource,
+    escopo_gatilho: &str,
+    impressao_inicial: &str,
+    agora_ms: i64,
+) -> Option<crate::prepared_actions::PreparedActionSpec> {
+    let r = loja.achar_mut(id)?;
+    r.ultima = Some(UltimaExecucao {
+        em_ms: agora_ms,
+        fim: relato.codigo().to_string(),
+        passo: relato.passo_que_parou(),
+        erro_categoria: relato.erro_categoria().map(String::from),
+    });
+    if matches!(relato.fim, executor::Fim::AguardandoAprovacao(_)) {
+        let mesma = mesma_versao_aprovada(r, impressao_inicial);
+        if let Some(pendente) = relato.pendente.as_ref().filter(|_| mesma) {
+            let cp = construir_checkpoint(
+                r,
+                pendente,
+                &relato.resumos,
+                origem,
+                escopo_gatilho,
+                modelo::dia_de(agora_ms),
+                agora_ms,
+            );
+            let spec = construir_acao_passo_de_checkpoint(r, &cp, agora_ms);
+            r.pendente = Some(cp);
+            return Some(spec);
+        }
+    }
+    r.pendente = None;
+    None
 }
 
 /// Roda uma rotina em modo desacompanhado (horário ou vigia): executa passos seguros e prepara
@@ -839,6 +1220,7 @@ pub async fn rodar_rotina_desacompanhada(
             Relato::nao_rodou("a rotina não existe mais.".into()),
         );
     };
+    let impressao_inicial = rotina.impressao();
     let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
         .await
         .with_routine_capabilities();
@@ -851,33 +1233,26 @@ pub async fn rodar_rotina_desacompanhada(
         PRAZO_TURNO,
     )
     .await;
-    if matches!(relato.fim, executor::Fim::AguardandoAprovacao(_)) {
-        if let Some(pendente) = &relato.pendente {
-            let spec = construir_acao_passo_rotina(
-                &rotina,
-                pendente,
-                &relato.resumos,
-                origem,
-                escopo_gatilho,
-            );
-            if crate::prepared_actions::register(spec).is_some() {
-                crate::prepared_actions::emit_changed(app);
-            }
+    let spec = {
+        let mut l = loja();
+        let spec = aplicar_resultado_desacompanhada(
+            &mut l,
+            id,
+            &relato,
+            origem,
+            escopo_gatilho,
+            &impressao_inicial,
+            now_ms(),
+        );
+        persistir(&l);
+        spec
+    };
+    if let Some(spec) = spec {
+        if crate::prepared_actions::register(spec).is_some() {
+            crate::prepared_actions::emit_changed(app);
         }
     }
     crate::log::line(frase_de_log(relato.codigo()));
-    {
-        let mut l = loja();
-        if let Some(r) = l.achar_mut(id) {
-            r.ultima = Some(UltimaExecucao {
-                em_ms: now_ms(),
-                fim: relato.codigo().to_string(),
-                passo: relato.passo_que_parou(),
-                erro_categoria: relato.erro_categoria().map(String::from),
-            });
-        }
-        persistir(&l);
-    }
     avisar_hub();
     (rotina.nome, relato)
 }
@@ -916,6 +1291,7 @@ pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> 
     {
         let mut l = loja();
         if let Some(r) = l.achar_mut(id) {
+            r.pendente = None;
             r.ultima = Some(UltimaExecucao {
                 em_ms: now_ms(),
                 fim: relato.codigo().to_string(),
@@ -1184,6 +1560,25 @@ mod tests {
     use super::*;
     use crate::mochi::registry::Availability;
 
+    /// Monta o recibo final de um passo de rotina confirmado em "Esperando você", informando
+    /// quais passos seguintes rodam em seguida, até o próximo que peça confirmação.
+    fn recibo_passo_confirmado(
+        routine_name: &str,
+        step_index: usize,
+        remaining_steps: &[String],
+    ) -> String {
+        let nome = crate::mochi::sanitize::sanitize_external_text(routine_name, 80);
+        let passo_num = step_index.saturating_add(1);
+        if remaining_steps.is_empty() {
+            format!("Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação.")
+        } else {
+            let restantes = remaining_steps.join(", ");
+            format!(
+                "Passo {passo_num} da rotina \"{nome}\" executado após sua confirmação. Passos seguintes rodam em seguida, até o próximo que peça confirmação: {restantes}."
+            )
+        }
+    }
+
     #[test]
     fn the_proposal_tool_is_hidden_outside_the_lumen_chat_and_never_saves() {
         let def = propor_tool();
@@ -1408,10 +1803,163 @@ mod tests {
         )
         .is_err());
 
-        // Recibo relata passos restantes que não rodaram automaticamente.
+        // Recibo relata os passos seguintes que rodam em seguida.
         let recibo = recibo_passo_confirmado("Manhã", 1, &["orbit_complete".into()]);
         assert!(recibo.contains("Passo 2"));
         assert!(recibo.contains("orbit_complete"));
+    }
+
+    fn rotina_de_tres_passos(nome: &str) -> Entrada {
+        Entrada {
+            id: None,
+            nome: nome.into(),
+            passos: vec![
+                Passo {
+                    ferramenta: "t_baixo".into(),
+                    argumentos: json!({ "etiqueta": "v-1" }),
+                },
+                Passo {
+                    ferramenta: "t_medio".into(),
+                    argumentos: json!({ "etiqueta": "v-2" }),
+                },
+                Passo {
+                    ferramenta: "t_baixo".into(),
+                    argumentos: json!({ "etiqueta": "v-3" }),
+                },
+            ],
+            horario: None,
+            vigia: None,
+        }
+    }
+
+    fn ponto_no_passo_dois(impressao: &str, escopo: &str, agora: i64) -> CheckpointPendente {
+        CheckpointPendente {
+            origem: crate::prepared_actions::ActionSource::ScheduledCheck,
+            escopo_gatilho: escopo.into(),
+            dia: escopo.into(),
+            impressao_aprovada: impressao.into(),
+            indice: 1,
+            ferramenta: "t_medio".into(),
+            argumentos: json!({ "etiqueta": "v-2" }),
+            risco: RiskLevel::Medium,
+            resumo_simulacao: "Ação de teste".into(),
+            resumos_anteriores: Vec::new(),
+            criado_em_ms: agora,
+            expira_em_ms: agora + crate::prepared_actions::DRAFT_TTL_MS,
+        }
+    }
+
+    #[test]
+    fn versao_editada_no_meio_do_passo_nao_cria_ponto_nem_marca_dia() {
+        let reg = modelo::testes::registro();
+        let mut l = Loja::default();
+        let t0 = 1_800_000_000_000;
+        let dia = modelo::dia_de(t0);
+        let id = l.salvar(rotina_de_tres_passos("Manhã"), &reg, t0).unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, t0).unwrap();
+        let cp = ponto_no_passo_dois(&imp, &dia, t0);
+        l.achar_mut(&id).unwrap().pendente = Some(cp.clone());
+        // O dono edita a rotina enquanto o passo 2 roda: a impressão muda e a aprovação some.
+        l.salvar(
+            Entrada {
+                id: Some(id.clone()),
+                ..rotina_de_tres_passos("Manhã editada")
+            },
+            &reg,
+            t0 + 500,
+        )
+        .unwrap();
+        assert!(!l.achar(&id).unwrap().aprovada());
+
+        // A execução da versão antiga pede o passo 3: não pode virar ponto nem cartão.
+        let pede_confirmacao = Relato {
+            fim: executor::Fim::AguardandoAprovacao(3),
+            motivo: None,
+            passos: Vec::new(),
+            resumos: Vec::new(),
+            pendente: Some(executor::PassoPendente {
+                indice: 2,
+                ferramenta: "t_baixo".into(),
+                argumentos: json!({ "etiqueta": "v-3" }),
+                risco: RiskLevel::Medium,
+                resumo_simulacao: "Ação de teste".into(),
+                passos_restantes: Vec::new(),
+            }),
+        };
+        let res = aplicar_pos_retomada(
+            &mut l,
+            &id,
+            "Manhã",
+            &cp,
+            ExecucaoPassoRetomada::Retomada(pede_confirmacao.clone()),
+            t0 + 1_000,
+        );
+        assert!(res.novo_cartao.is_none());
+        assert!(l.achar(&id).unwrap().pendente.is_none());
+
+        // Versão antiga concluída: não marca `ultimo_dia` da versão nova.
+        let concluida = Relato {
+            fim: executor::Fim::Concluida,
+            motivo: None,
+            passos: Vec::new(),
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        aplicar_pos_retomada(
+            &mut l,
+            &id,
+            "Manhã",
+            &cp,
+            ExecucaoPassoRetomada::Retomada(concluida),
+            t0 + 2_000,
+        );
+        assert!(l.achar(&id).unwrap().ultimo_dia.is_none());
+
+        // Caminho agendado: mesma regra ao gravar o novo ponto.
+        let spec = aplicar_resultado_desacompanhada(
+            &mut l,
+            &id,
+            &pede_confirmacao,
+            crate::prepared_actions::ActionSource::ScheduledCheck,
+            &dia,
+            &imp,
+            t0 + 3_000,
+        );
+        assert!(spec.is_none());
+        assert!(l.achar(&id).unwrap().pendente.is_none());
+    }
+
+    #[test]
+    fn cartao_de_outro_disparo_nao_executa_o_ponto_atual() {
+        let reg = modelo::testes::registro();
+        let mut l = Loja::default();
+        let t0 = 1_800_000_000_000;
+        let id = l.salvar(rotina_de_tres_passos("Manhã"), &reg, t0).unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, t0).unwrap();
+        l.achar_mut(&id).unwrap().pendente = Some(ponto_no_passo_dois(&imp, "2026-12-19", t0));
+        // Cartão de outro disparo (escopo diferente) não executa o ponto atual.
+        assert!(validar_e_extrair_checkpoint(
+            false,
+            l.achar(&id),
+            &imp,
+            1,
+            "t_medio",
+            "2026-12-20",
+            t0 + 1_000
+        )
+        .is_err());
+        assert!(validar_e_extrair_checkpoint(
+            false,
+            l.achar(&id),
+            &imp,
+            1,
+            "t_medio",
+            "2026-12-19",
+            t0 + 1_000
+        )
+        .is_ok());
     }
 
     #[test]
@@ -1673,6 +2221,487 @@ mod tests {
         loja.salvar(entrada, &reg, 1_800_000_000_000).unwrap();
         let persisted = serde_json::to_string(&loja).unwrap();
         assert!(!persisted.contains(reply));
+    }
+
+    fn test_runtime(tag: &str) -> (std::path::PathBuf, MochiRuntime, ToolRegistry) {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::Arc;
+        static SEQ: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-rotinas-mod-{tag}-{}-{}",
+            std::process::id(),
+            SEQ.fetch_add(1, Ordering::SeqCst)
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join(crate::mochi::permissions::PERMISSIONS_FILE_NAME),
+            "{\"version\":1,\"alwaysAllow\":[]}\n",
+        )
+        .unwrap();
+        let engine = Arc::new(crate::mochi::permissions::PermissionEngine::load_from(
+            dir.join(crate::mochi::permissions::PERMISSIONS_FILE_NAME),
+        ));
+        let reg = modelo::testes::registro();
+        let rt = MochiRuntime::new_with_parts(
+            Arc::new(modelo::testes::registro()),
+            engine,
+            Arc::new(crate::mochi::audit::AuditLog::new_in_memory()),
+        );
+        (dir, rt, reg)
+    }
+
+    #[test]
+    fn confirming_middle_gated_step_resumes_remaining_steps_and_updates_ultima_and_ultimo_dia() {
+        let (dir, rt, reg) = test_runtime("resume-3");
+        let mut l = Loja::default();
+        let t0 = 1_800_000_000_000;
+        let dia = modelo::dia_de(t0);
+        let id = l
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Manhã".into(),
+                    passos: vec![
+                        Passo {
+                            ferramenta: "t_baixo".into(),
+                            argumentos: json!({ "etiqueta": "m3-1" }),
+                        },
+                        Passo {
+                            ferramenta: "t_medio".into(),
+                            argumentos: json!({ "etiqueta": "m3-2" }),
+                        },
+                        Passo {
+                            ferramenta: "t_baixo".into(),
+                            argumentos: json!({ "etiqueta": "m3-3" }),
+                        },
+                    ],
+                    horario: Some(Horario {
+                        hora: 8,
+                        minuto: 0,
+                        ..Horario::default()
+                    }),
+                    vigia: None,
+                },
+                &reg,
+                t0,
+            )
+            .unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, t0).unwrap();
+
+        let sink = crate::mochi::chat_bridge::MemoryRunStateSink::default();
+        let tokio_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let rotina = l.achar(&id).unwrap().clone();
+        let relato_inicial = tokio_rt.block_on(executor::executar_desacompanhada(
+            &rt,
+            &ToolContext::new(),
+            &sink,
+            &rotina,
+            &reg,
+            PRAZO_TURNO,
+        ));
+        assert_eq!(relato_inicial.fim, executor::Fim::AguardandoAprovacao(2));
+
+        let spec = aplicar_resultado_desacompanhada(
+            &mut l,
+            &id,
+            &relato_inicial,
+            crate::prepared_actions::ActionSource::ScheduledCheck,
+            &dia,
+            &imp,
+            t0,
+        )
+        .expect("cartão preparado");
+        assert_eq!(spec.idempotency_key, format!("routine_step:{id}:{dia}:1"));
+        assert!(l.achar(&id).unwrap().pendente.is_some());
+        assert_eq!(
+            l.achar(&id)
+                .unwrap()
+                .ultima
+                .as_ref()
+                .map(|u| u.fim.as_str()),
+            Some("aguardando_aprovacao")
+        );
+
+        let (rotina_snap, cp) =
+            validar_e_extrair_checkpoint(false, l.achar(&id), &imp, 1, "t_medio", &dia, t0 + 5_000)
+                .expect("checkpoint válido");
+        let execucao = tokio_rt.block_on(executar_passo_e_retomar_com_runtime(
+            &rt,
+            &ToolContext::new(),
+            &sink,
+            &rotina_snap,
+            &cp,
+            cp.argumentos.clone(),
+            &reg,
+            PRAZO_TURNO,
+        ));
+        let res = aplicar_pos_retomada(&mut l, &id, "Manhã", &cp, execucao, t0 + 10_000);
+        assert_eq!(res.card_state, crate::action_cards::CardState::Confirmed);
+        assert!(res.novo_cartao.is_none());
+        assert_eq!(
+            modelo::testes::rodou("m3-"),
+            vec!["t_baixo:m3-1", "t_medio:m3-2", "t_baixo:m3-3"]
+        );
+
+        let r = l.achar(&id).unwrap();
+        assert!(r.pendente.is_none());
+        assert_eq!(r.ultimo_dia.as_deref(), Some(dia.as_str()));
+        assert_eq!(r.ultima.as_ref().map(|u| u.fim.as_str()), Some("concluida"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn two_gated_steps_advance_checkpoint_and_stage_second_card() {
+        let (dir, rt, reg) = test_runtime("resume-4");
+        let mut l = Loja::default();
+        let t0 = 1_800_000_000_000;
+        let dia = modelo::dia_de(t0);
+        let id = l
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Dupla".into(),
+                    passos: vec![
+                        Passo {
+                            ferramenta: "t_baixo".into(),
+                            argumentos: json!({ "etiqueta": "m4-1" }),
+                        },
+                        Passo {
+                            ferramenta: "t_medio".into(),
+                            argumentos: json!({ "etiqueta": "m4-2" }),
+                        },
+                        Passo {
+                            ferramenta: "t_baixo".into(),
+                            argumentos: json!({ "etiqueta": "m4-3" }),
+                        },
+                        Passo {
+                            ferramenta: "t_medio".into(),
+                            argumentos: json!({ "etiqueta": "m4-4" }),
+                        },
+                    ],
+                    horario: None,
+                    vigia: Some("ci".into()),
+                },
+                &reg,
+                t0,
+            )
+            .unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, t0).unwrap();
+
+        let sink = crate::mochi::chat_bridge::MemoryRunStateSink::default();
+        let tokio_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let rotina = l.achar(&id).unwrap().clone();
+        let r1 = tokio_rt.block_on(executor::executar_desacompanhada(
+            &rt,
+            &ToolContext::new(),
+            &sink,
+            &rotina,
+            &reg,
+            PRAZO_TURNO,
+        ));
+        let escopo = format!("vigia:ci:{dia}");
+        aplicar_resultado_desacompanhada(
+            &mut l,
+            &id,
+            &r1,
+            crate::prepared_actions::ActionSource::Watcher,
+            &escopo,
+            &imp,
+            t0,
+        )
+        .expect("cartão passo 2");
+
+        // Confirma passo 2: roda passo 2 e passo 3, avança checkpoint para passo 4.
+        let (snap, cp1) = validar_e_extrair_checkpoint(
+            false,
+            l.achar(&id),
+            &imp,
+            1,
+            "t_medio",
+            &escopo,
+            t0 + 1_000,
+        )
+        .unwrap();
+        let exec1 = tokio_rt.block_on(executar_passo_e_retomar_com_runtime(
+            &rt,
+            &ToolContext::new(),
+            &sink,
+            &snap,
+            &cp1,
+            cp1.argumentos.clone(),
+            &reg,
+            PRAZO_TURNO,
+        ));
+        let res1 = aplicar_pos_retomada(&mut l, &id, "Dupla", &cp1, exec1, t0 + 2_000);
+        assert_eq!(res1.card_state, crate::action_cards::CardState::Confirmed);
+        let card2 = res1.novo_cartao.expect("novo cartão para passo 4");
+        assert_eq!(
+            card2.idempotency_key,
+            format!("routine_step:{id}:{escopo}:3")
+        );
+        assert_eq!(
+            l.achar(&id).unwrap().pendente.as_ref().map(|p| p.indice),
+            Some(3)
+        );
+        assert_eq!(
+            l.achar(&id).unwrap().ultima.as_ref().and_then(|u| u.passo),
+            Some(4)
+        );
+        assert_eq!(
+            modelo::testes::rodou("m4-"),
+            vec!["t_baixo:m4-1", "t_medio:m4-2", "t_baixo:m4-3"]
+        );
+
+        // Confirma passo 4: conclui rotina e limpa checkpoint.
+        let (snap2, cp2) = validar_e_extrair_checkpoint(
+            false,
+            l.achar(&id),
+            &imp,
+            3,
+            "t_medio",
+            &escopo,
+            t0 + 3_000,
+        )
+        .unwrap();
+        let exec2 = tokio_rt.block_on(executar_passo_e_retomar_com_runtime(
+            &rt,
+            &ToolContext::new(),
+            &sink,
+            &snap2,
+            &cp2,
+            cp2.argumentos.clone(),
+            &reg,
+            PRAZO_TURNO,
+        ));
+        let res2 = aplicar_pos_retomada(&mut l, &id, "Dupla", &cp2, exec2, t0 + 4_000);
+        assert_eq!(res2.card_state, crate::action_cards::CardState::Confirmed);
+        assert!(res2.novo_cartao.is_none());
+        assert!(l.achar(&id).unwrap().pendente.is_none());
+        assert_eq!(
+            l.achar(&id)
+                .unwrap()
+                .ultima
+                .as_ref()
+                .map(|u| u.fim.as_str()),
+            Some("concluida")
+        );
+        assert_eq!(
+            modelo::testes::rodou("m4-"),
+            vec![
+                "t_baixo:m4-1",
+                "t_medio:m4-2",
+                "t_baixo:m4-3",
+                "t_medio:m4-4"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn restart_rehydrates_unexpired_card_and_dismiss_clears_checkpoint() {
+        let reg = modelo::testes::registro();
+        let mut l = Loja::default();
+        let t0 = 1_800_000_000_000;
+        let dia = modelo::dia_de(t0);
+        let id = l
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Reinicio".into(),
+                    passos: vec![
+                        Passo {
+                            ferramenta: "t_baixo".into(),
+                            argumentos: json!({ "etiqueta": "r-1" }),
+                        },
+                        Passo {
+                            ferramenta: "t_medio".into(),
+                            argumentos: json!({ "etiqueta": "r-2" }),
+                        },
+                    ],
+                    horario: Some(Horario {
+                        hora: 8,
+                        minuto: 0,
+                        ..Horario::default()
+                    }),
+                    vigia: None,
+                },
+                &reg,
+                t0,
+            )
+            .unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, t0).unwrap();
+
+        let relato_pausa = Relato {
+            fim: executor::Fim::AguardandoAprovacao(2),
+            motivo: None,
+            passos: vec![
+                ("t_baixo".into(), executor::Estado::Feito),
+                ("t_medio".into(), executor::Estado::AguardandoAprovacao),
+            ],
+            resumos: vec!["tarefas_buscar: 1 tarefa(s).".into()],
+            pendente: Some(executor::PassoPendente {
+                indice: 1,
+                ferramenta: "t_medio".into(),
+                argumentos: json!({ "etiqueta": "r-2" }),
+                risco: RiskLevel::Medium,
+                resumo_simulacao: "Ação de teste".into(),
+                passos_restantes: Vec::new(),
+            }),
+        };
+        let original_spec = aplicar_resultado_desacompanhada(
+            &mut l,
+            &id,
+            &relato_pausa,
+            crate::prepared_actions::ActionSource::ScheduledCheck,
+            &dia,
+            &imp,
+            t0,
+        )
+        .unwrap();
+
+        // Simula reinício: grava e recarrega `rotinas.json` e re-hidrata num `PreparedActionStore` vazio.
+        let dir = std::env::temp_dir().join(format!("lumen-rotinas-rehyd-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(modelo::gravar(&dir, &l));
+        let mut recarregada = modelo::carregar(&dir);
+
+        let t_restart = t0 + 3_600_000;
+        let specs = prepared_routine_step_specs_de(&recarregada, t_restart);
+        assert_eq!(specs.len(), 1);
+        assert_eq!(specs[0].idempotency_key, original_spec.idempotency_key);
+
+        let store = crate::prepared_actions::PreparedActionStore::new();
+        let restored = store.propose(specs[0].clone(), t_restart).unwrap();
+        assert_eq!(
+            restored.expires_at_ms,
+            Some(t0 + crate::prepared_actions::DRAFT_TTL_MS)
+        );
+        let tok = restored.decision_token.clone().expect("novo token");
+
+        // Expirado após 24h não re-hidrata.
+        assert!(prepared_routine_step_specs_de(
+            &recarregada,
+            t0 + crate::prepared_actions::DRAFT_TTL_MS
+        )
+        .is_empty());
+
+        // Dispensar limpa `pendente`, marca `ultima` como `cancelada` e impede reaparição.
+        let (_denied, info) = store
+            .dismiss_with_routine_info(&restored.id, &tok, t_restart + 1_000)
+            .unwrap();
+        let (rid, step_idx) = info.expect("routine info");
+        assert_eq!(rid, id);
+        assert_eq!(step_idx, 1);
+        assert!(dispensar_passo_pendente_na_loja(
+            &mut recarregada,
+            &rid,
+            step_idx,
+            t_restart + 1_000
+        ));
+        assert!(recarregada.achar(&id).unwrap().pendente.is_none());
+        assert_eq!(
+            recarregada
+                .achar(&id)
+                .unwrap()
+                .ultima
+                .as_ref()
+                .map(|u| u.fim.as_str()),
+            Some("cancelada")
+        );
+        assert!(prepared_routine_step_specs_de(&recarregada, t_restart + 2_000).is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn failure_during_resumed_step_clears_checkpoint_and_plans_failure_alert() {
+        let (dir, rt, reg) = test_runtime("resume-fail");
+        let mut l = Loja::default();
+        let t0 = 1_800_000_000_000;
+        let dia = modelo::dia_de(t0);
+        let id = l
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Falha".into(),
+                    passos: vec![
+                        Passo {
+                            ferramenta: "t_medio".into(),
+                            argumentos: json!({ "etiqueta": "rf-1" }),
+                        },
+                        Passo {
+                            ferramenta: "t_falha".into(),
+                            argumentos: json!({ "etiqueta": "rf-2" }),
+                        },
+                    ],
+                    horario: None,
+                    vigia: None,
+                },
+                &reg,
+                t0,
+            )
+            .unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, t0).unwrap();
+
+        let sink = crate::mochi::chat_bridge::MemoryRunStateSink::default();
+        let tokio_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let rotina = l.achar(&id).unwrap().clone();
+        let r1 = tokio_rt.block_on(executor::executar_desacompanhada(
+            &rt,
+            &ToolContext::new(),
+            &sink,
+            &rotina,
+            &reg,
+            PRAZO_TURNO,
+        ));
+        aplicar_resultado_desacompanhada(
+            &mut l,
+            &id,
+            &r1,
+            crate::prepared_actions::ActionSource::ScheduledCheck,
+            &dia,
+            &imp,
+            t0,
+        )
+        .unwrap();
+
+        let (snap, cp) =
+            validar_e_extrair_checkpoint(false, l.achar(&id), &imp, 0, "t_medio", &dia, t0 + 1_000)
+                .unwrap();
+        let exec = tokio_rt.block_on(executar_passo_e_retomar_com_runtime(
+            &rt,
+            &ToolContext::new(),
+            &sink,
+            &snap,
+            &cp,
+            cp.argumentos.clone(),
+            &reg,
+            PRAZO_TURNO,
+        ));
+        let res = aplicar_pos_retomada(&mut l, &id, "Falha", &cp, exec, t0 + 2_000);
+        assert_eq!(res.card_state, crate::action_cards::CardState::Failed);
+        assert!(matches!(res.entrega, EntregaSegundoPlano::Falha(_)));
+        let r = l.achar(&id).unwrap();
+        assert!(r.pendente.is_none());
+        assert_eq!(r.ultima.as_ref().map(|u| u.fim.as_str()), Some("falhou"));
+        assert_eq!(r.ultima.as_ref().and_then(|u| u.passo), Some(2));
+        assert!(r.ultimo_dia.is_none());
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
