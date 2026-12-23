@@ -2332,17 +2332,6 @@ fn hist_view(h: &Hist) -> HistView {
 }
 
 /// A visão toda. Pura: o estado, o último CI de cada vigia e os nomes das conversas (só para a tela).
-pub fn build_view_with_feed(
-    state: &State,
-    ci: &HashMap<String, CiInfo>,
-    names: &HashMap<String, String>,
-    feed: &BriefFeed,
-    own_chat: bool,
-    running: bool,
-) -> View {
-    build_view_full(state, ci, &HashMap::new(), names, feed, own_chat, running)
-}
-
 fn build_view_full(
     state: &State,
     ci: &HashMap<String, CiInfo>,
@@ -3138,7 +3127,15 @@ mod tests {
                 ..CiInfo::unknown()
             },
         );
-        let view = build_view_with_feed(&state, &ci, &names, &BriefFeed::default(), true, false);
+        let view = build_view_full(
+            &state,
+            &ci,
+            &HashMap::new(),
+            &names,
+            &BriefFeed::default(),
+            true,
+            false,
+        );
         assert_eq!(view.vigias.len(), 5);
         assert_eq!(view.vigias[0].target, "Ana Sintetica");
         assert_eq!(view.vigias[0].target_id, "0123456789abcdef");
@@ -3506,8 +3503,9 @@ mod tests {
         assert_eq!(feed.recent_befores.len(), MAX_BEFORE_BRIEFS);
         assert_eq!(feed.recent_befores[0].title, "Topic meeting 6");
 
-        let view = build_view_with_feed(
+        let view = build_view_full(
             &state,
+            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
             &feed,
@@ -3566,8 +3564,9 @@ mod tests {
         assert!(feed.recent_afters[0].summary.contains("1 ação extraída"));
         assert!(feed.recent_afters[0].summary.contains("Ana Sintética"));
 
-        let mut view = build_view_with_feed(
+        let mut view = build_view_full(
             &state,
+            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
             &feed,

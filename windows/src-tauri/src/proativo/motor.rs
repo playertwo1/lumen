@@ -585,7 +585,7 @@ fn promises_due(state: &State, env: &Env, out: &mut Vec<Pending>) {
 /// Constrói as duas ações preparadas de uma promessa aberta ou lembrada:
 /// 1) proposta de tarefa pré-preenchida (nunca salva sem clique; data ambígua fica `None`),
 /// 2) rascunho de resposta: no WhatsApp (`WhatsAppApprovalDraft`) ou no e-mail pessoal (`OpenMailDraft`),
-/// recebendo o assunto do e-mail (para `PromiseChannel::Email`).
+///    recebendo o assunto do e-mail (para `PromiseChannel::Email`).
 pub fn promise_prepared_actions_with_subject(
     p: &Promise,
     contact_name: &str,
