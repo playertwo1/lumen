@@ -54,7 +54,16 @@ import {
   semanaDoBalanco,
 } from "../core/balanco-semanal";
 import { VigiaBridge } from "../core/vigia";
-import { githubAttentionCount, githubConnection } from "../core/aba-github";
+import {
+  alternarFavorito,
+  FAVORITOS_KEY,
+  githubAttentionCount,
+  githubConnection,
+  lerFavoritos,
+  type GhView,
+  type ReposEstado,
+} from "../core/aba-github";
+import { GithubContaBridge } from "../core/github-conta";
 import type { HistorySession, HistoryState } from "../core/agent-usage";
 import {
   AjudantesBridge,
@@ -385,6 +394,10 @@ export interface PainelNavState {
 /** Payloads sensíveis e efêmeros do painel: sempre descartados em `setShown(false)`. */
 interface PainelPayloadState {
   board: AsyncPaneState<KanbanBoard>;
+  /** Aba GitHub: a vista (atividade ou repositórios), a lista de repositórios da conta e os favoritos já lidos. Some ao esconder o painel. */
+  githubView: GhView;
+  githubRepos: ReposEstado | undefined;
+  githubFavoritos: Set<string> | null;
   mailState: MailState | null;
   loadedOnce: boolean;
   /** Aba Quadro: "Mostrar concluídas", cartão destacado e o motivo de um "Mover" ou ação do Orbit que falhou. */
@@ -534,6 +547,9 @@ function initialPayloadState(): PainelPayloadState {
     mailState: null,
     loadedOnce: false,
     quadroDone: false,
+    githubView: "atividade",
+    githubRepos: undefined,
+    githubFavoritos: null,
     quadroHighlight: null,
     quadroActionError: "",
     orbit: {},
@@ -3905,6 +3921,59 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       retry: () => void Bridge.githubRefresh("pulse"),
       proposalDetail,
       copyLink: copyPrLink,
+      view: st.githubView,
+      onView: (view) => {
+        st.githubView = view;
+        if (view === "repositorios") loadGithubRepos();
+        draw();
+      },
+      repos: st.githubRepos,
+      favoritos:
+        st.githubView === "repositorios" ? githubFavoritos() : undefined,
+      onFavorito: (nome) => {
+        st.githubFavoritos = alternarFavorito(githubFavoritos(), nome);
+        gravarGithubFavoritos(st.githubFavoritos);
+        draw();
+      },
+      reloadRepos: loadGithubRepos,
+    });
+  }
+
+  /** Os favoritos de repositório (local), lidos do navegador uma vez por abertura do painel. */
+  function githubFavoritos(): Set<string> {
+    if (!st.githubFavoritos) {
+      let raw: string | null = null;
+      try {
+        raw = localStorage.getItem(FAVORITOS_KEY);
+      } catch {
+        // Armazenamento indisponível: a lista de favoritos fica só nesta abertura.
+      }
+      st.githubFavoritos = lerFavoritos(raw);
+    }
+    return st.githubFavoritos;
+  }
+
+  function gravarGithubFavoritos(favoritos: Set<string>) {
+    try {
+      localStorage.setItem(FAVORITOS_KEY, JSON.stringify([...favoritos]));
+    } catch {
+      // Sem armazenamento, o favorito vale até fechar o painel.
+    }
+  }
+
+  /**
+   * Lê a lista de repositórios da conta do `gh`. Zera antes: os dados da conta anterior não ficam à vista.
+   * O Rust só devolve a conta que está valendo, e o cache das outras já foi apagado.
+   */
+  function loadGithubRepos() {
+    st.githubRepos = { kind: "loading" };
+    draw();
+    void GithubContaBridge.inventario().then((r) => {
+      if (!shown) return;
+      st.githubRepos = r.ok
+        ? { kind: "ready", inv: r.value }
+        : { kind: "error", text: r.error };
+      draw();
     });
   }
 

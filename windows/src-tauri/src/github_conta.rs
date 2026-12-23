@@ -13,6 +13,11 @@ use tauri::{AppHandle, WebviewWindow};
 const ARQUIVO: &str = "github-conta.json";
 const HOST: &str = "github.com";
 const PRAZO_CURTO: Duration = Duration::from_secs(8);
+/// O inventário pagina: várias páginas de 100 repositórios podem levar mais que uma leitura curta.
+const PRAZO_INVENTARIO: Duration = Duration::from_secs(60);
+/// Teto de saída do `gh` na leitura comum, e no inventário (muitas páginas de repositórios).
+const TETO_PADRAO: usize = 64 * 1024;
+const TETO_INVENTARIO: usize = 4 * 1024 * 1024;
 const SO_HUB: &str = "Abra a página de Integrações do Lumen para usar esta ação.";
 
 pub const E_AUSENTE: &str = "O GitHub CLI não está instalado. Instale em https://cli.github.com e clique em Verificar de novo.";
@@ -20,6 +25,8 @@ pub const E_DESLOGADO: &str =
     "O GitHub CLI não está logado. Clique em Entrar no GitHub e depois em Verificar de novo.";
 pub const E_PRAZO: &str = "O GitHub CLI demorou demais para responder. Tente de novo.";
 pub const E_FALHA: &str = "Não foi possível falar com o GitHub CLI.";
+pub const E_LIMITE: &str =
+    "O GitHub limitou as consultas por agora (limite de API). Tente de novo mais tarde.";
 
 /// O que o processo devolveu. Nunca é registrado em log.
 pub struct Saida {
@@ -40,6 +47,11 @@ static GH_PATH_CACHE: Mutex<Option<PathBuf>> = Mutex::new(None);
 /// Roda um programa com prazo. Em produção é `Real`; nos testes, um fake sem processo.
 pub trait Executor: Sync {
     fn rodar(&self, exe: &Path, args: &[&str], prazo: Duration) -> Result<Saida, ErroExec>;
+
+    /// Como `rodar`, para a saída grande do inventário (várias páginas). Por padrão, o mesmo `rodar`.
+    fn rodar_grande(&self, exe: &Path, args: &[&str], prazo: Duration) -> Result<Saida, ErroExec> {
+        self.rodar(exe, args, prazo)
+    }
 
     fn cached_gh(&self) -> Option<PathBuf> {
         None
@@ -69,6 +81,30 @@ impl Executor for Real {
     }
 
     fn rodar(&self, exe: &Path, args: &[&str], prazo: Duration) -> Result<Saida, ErroExec> {
+        self.rodar_com_teto(exe, args, prazo, TETO_PADRAO)
+            .map(|(saida, _)| saida)
+    }
+
+    /// Saída cortada no teto não é lista completa: vira falha, para o inventário não mentir.
+    fn rodar_grande(&self, exe: &Path, args: &[&str], prazo: Duration) -> Result<Saida, ErroExec> {
+        let (saida, cortada) = self.rodar_com_teto(exe, args, prazo, TETO_INVENTARIO)?;
+        if cortada {
+            Err(ErroExec::Falha)
+        } else {
+            Ok(saida)
+        }
+    }
+}
+
+impl Real {
+    /// Roda o `gh` com teto de saída; devolve também se a saída foi cortada.
+    fn rodar_com_teto(
+        &self,
+        exe: &Path,
+        args: &[&str],
+        prazo: Duration,
+        teto: usize,
+    ) -> Result<(Saida, bool), ErroExec> {
         use crate::platform::subprocess::{RunOptions, SubprocessError};
 
         let mut cmd = Command::new(exe);
@@ -83,7 +119,7 @@ impl Executor for Real {
                 poll_interval: Duration::from_millis(25),
                 stdin: None,
                 capture_stderr: true,
-                max_output_bytes: Some(64 * 1024),
+                max_output_bytes: Some(teto),
                 adopt_job: false,
             },
         )
@@ -97,10 +133,14 @@ impl Executor for Real {
         let mut texto = String::from_utf8_lossy(&out.stdout).into_owned();
         texto.push('\n');
         texto.push_str(&String::from_utf8_lossy(&out.stderr));
-        Ok(Saida {
-            ok: out.status.success(),
-            texto,
-        })
+        let cortada = out.stdout_truncated;
+        Ok((
+            Saida {
+                ok: out.status.success(),
+                texto,
+            },
+            cortada,
+        ))
     }
 }
 
@@ -142,13 +182,31 @@ fn rodar_gh(
     args: &[&str],
     prazo: Duration,
 ) -> Result<Saida, ErroExec> {
+    rodar_gh_com(exec, candidatos, args, prazo, false)
+}
+
+/// `rodar_gh` com a escolha da saída: `grande` usa o teto do inventário.
+fn rodar_gh_com(
+    exec: &dyn Executor,
+    candidatos: &[PathBuf],
+    args: &[&str],
+    prazo: Duration,
+    grande: bool,
+) -> Result<Saida, ErroExec> {
+    let chamar = |exe: &Path| {
+        if grande {
+            exec.rodar_grande(exe, args, prazo)
+        } else {
+            exec.rodar(exe, args, prazo)
+        }
+    };
     let had_cache = exec.cached_gh().is_some();
     let exe = localizar(exec, candidatos).ok_or(ErroExec::NaoEncontrado)?;
-    match exec.rodar(&exe, args, prazo) {
+    match chamar(&exe) {
         Err(ErroExec::NaoEncontrado) if had_cache => {
             exec.invalidate_gh();
             let exe = localizar(exec, candidatos).ok_or(ErroExec::NaoEncontrado)?;
-            exec.rodar(&exe, args, prazo)
+            chamar(&exe)
         }
         other => other,
     }
@@ -251,6 +309,7 @@ pub fn usa_gh_em(dir: &Path) -> bool {
 pub fn definir_em(dir: &Path, usar: bool) -> Result<(), String> {
     if !usar {
         let _ = std::fs::remove_file(dir.join(ARQUIVO));
+        limpar_caches(dir, None);
         return Ok(());
     }
     let bytes = serde_json::to_vec(&Preferencia { usar_gh: true }).map_err(|e| e.to_string())?;
@@ -389,13 +448,15 @@ pub fn ativar(
     dir: &Path,
     colado: bool,
 ) -> Result<Conta, String> {
-    match estado_gh(exec, candidatos)? {
+    let login = match estado_gh(exec, candidatos)? {
         Gh::Ausente => return Err(E_AUSENTE.into()),
         Gh::Deslogado => return Err(E_DESLOGADO.into()),
-        Gh::Logado(_) => {}
-    }
+        Gh::Logado(l) => l,
+    };
     drop(token_do_gh(exec, candidatos)?);
     definir_em(dir, true)?;
+    // A conta nova: o cache da conta anterior some já, sem esperar a próxima leitura.
+    limpar_caches(dir, Some(&login));
     Ok(conta(exec, candidatos, dir, colado))
 }
 
@@ -439,53 +500,254 @@ pub async fn github_conta_desconectar(
     github_conta_estado(window).await
 }
 
-/// Linhas `dono/nome` válidas da saída do `gh repo list`, na ordem, sem repetir.
-pub fn repos_da_saida(texto: &str) -> Vec<String> {
-    let mut v: Vec<String> = Vec::new();
-    for linha in texto.lines().map(str::trim) {
-        let mut partes = linha.split('/');
-        let ok = matches!((partes.next(), partes.next(), partes.next()), (Some(a), Some(b), None)
-            if [a, b].iter().all(|p| !p.is_empty() && p.len() <= 100
-                && p.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))));
-        if ok && !v.iter().any(|r| r.eq_ignore_ascii_case(linha)) {
-            v.push(linha.to_string());
+// ── O inventário de repositórios (só leitura) ─────────────────────────────────
+
+/// Um repositório da conta: o ID do nó do GitHub (estável entre páginas), o `dono/nome`, o link e a
+/// última atualização em ISO 8601.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Repo {
+    pub id: String,
+    pub name_with_owner: String,
+    pub url: String,
+    pub updated_at: String,
+}
+
+/// Uma página de 100 repositórios; `--paginate` segue o cursor sozinho até o fim.
+const QUERY_REPOS: &str = "query($endCursor: String) { viewer { repositories(first: 100, after: $endCursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { id nameWithOwner url updatedAt } pageInfo { hasNextPage endCursor } } } }";
+/// Uma linha JSON por repositório: o `--jq` roda em cada página e as linhas saem em sequência.
+const JQ_REPOS: &str =
+    ".data.viewer.repositories.nodes[] | {id, nameWithOwner, url, updatedAt} | tojson";
+
+/// `dono/nome` válido: duas partes com letras, números, `_`, `.` ou `-`, até 100 caracteres cada.
+fn nome_valido(nome: &str) -> bool {
+    let mut partes = nome.split('/');
+    matches!((partes.next(), partes.next(), partes.next()), (Some(a), Some(b), None)
+        if [a, b].iter().all(|p| !p.is_empty() && p.len() <= 100
+            && p.chars().all(|c| c.is_ascii_alphanumeric() || "_.-".contains(c))))
+}
+
+/// Os repositórios de uma saída paginada, na ordem. Páginas sobrepostas repetem IDs: vale o primeiro.
+/// Linhas que não são um repositório válido são ignoradas.
+pub fn repos_das_paginas(texto: &str) -> Vec<Repo> {
+    let mut vistos = std::collections::HashSet::new();
+    let mut v = Vec::new();
+    for linha in texto.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        let Ok(repo) = serde_json::from_str::<Repo>(linha) else {
+            continue;
+        };
+        if repo.id.is_empty() || repo.updated_at.is_empty() || !nome_valido(&repo.name_with_owner) {
+            continue;
+        }
+        if vistos.insert(repo.id.clone()) {
+            v.push(repo);
         }
     }
     v
 }
 
-/// Os repositórios da conta do `gh` (os mais recentes primeiro), para escolher com um clique.
+/// Por que a API recusou a leitura: limite de uso, login ou outra falha. Nunca mostra o texto do `gh`.
+fn erro_da_api(texto: &str) -> &'static str {
+    let minusculo = texto.to_ascii_lowercase();
+    if minusculo.contains("rate limit") {
+        E_LIMITE
+    } else if minusculo.contains("401")
+        || minusculo.contains("bad credentials")
+        || minusculo.contains("not logged")
+    {
+        E_DESLOGADO
+    } else {
+        E_FALHA
+    }
+}
+
+/// Todos os repositórios da conta do `gh` (os mais recentes primeiro), página por página, sem repetir.
+fn repos_gh(exec: &dyn Executor, candidatos: &[PathBuf]) -> Result<Vec<Repo>, &'static str> {
+    let query = format!("query={QUERY_REPOS}");
+    let args = [
+        "api",
+        "graphql",
+        "--paginate",
+        "-f",
+        query.as_str(),
+        "--jq",
+        JQ_REPOS,
+    ];
+    let saida =
+        rodar_gh_com(exec, candidatos, &args, PRAZO_INVENTARIO, true).map_err(|e| match e {
+            ErroExec::NaoEncontrado => E_AUSENTE,
+            ErroExec::Prazo => E_PRAZO,
+            ErroExec::Falha => E_FALHA,
+        })?;
+    if !saida.ok {
+        return Err(erro_da_api(&saida.texto));
+    }
+    Ok(repos_das_paginas(&saida.texto))
+}
+
+/// Os nomes `dono/nome` da conta do `gh` (os mais recentes primeiro), para escolher com um clique.
 pub fn repos_do_gh(exec: &dyn Executor, candidatos: &[PathBuf]) -> Result<Vec<String>, String> {
-    let saida = rodar_gh(
+    repos_gh(exec, candidatos)
+        .map(|repos| repos.into_iter().map(|r| r.name_with_owner).collect())
+        .map_err(String::from)
+}
+
+/// O cache de UMA conta: os repositórios da última leitura que deu certo e a hora dela (Unix ms).
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CacheRepos {
+    login: String,
+    lido_em: u64,
+    repos: Vec<Repo>,
+}
+
+const PREFIXO_CACHE: &str = "github-repos-";
+
+fn nome_cache(login: &str) -> String {
+    format!("{PREFIXO_CACHE}{login}.json")
+}
+
+fn arquivo_cache(dir: &Path, login: &str) -> PathBuf {
+    dir.join(nome_cache(login))
+}
+
+fn ler_cache(dir: &Path, login: &str) -> Option<CacheRepos> {
+    std::fs::read(arquivo_cache(dir, login))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<CacheRepos>(&b).ok())
+        .filter(|c| c.login == login)
+}
+
+/// Escrita atômica, como o resto do projeto. Nada de token aqui: só nomes e datas.
+fn gravar_cache(dir: &Path, cache: &CacheRepos) -> Result<(), String> {
+    let bytes = serde_json::to_vec(cache).map_err(|e| e.to_string())?;
+    crate::tasks::store::write_atomic(&arquivo_cache(dir, &cache.login), &bytes)
+}
+
+/// Apaga os caches de todas as contas, menos o de `manter`. Erros são ignorados: é só cache.
+fn limpar_caches(dir: &Path, manter: Option<&str>) {
+    let Ok(entradas) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let guardado = manter.map(nome_cache);
+    for entrada in entradas.flatten() {
+        let nome = entrada.file_name().to_string_lossy().into_owned();
+        let e_cache = nome.starts_with(PREFIXO_CACHE) && nome.ends_with(".json");
+        if e_cache && guardado.as_deref() != Some(nome.as_str()) {
+            let _ = std::fs::remove_file(entrada.path());
+        }
+    }
+}
+
+/// O que a tela mostra: os repositórios de uma conta, a hora da leitura e, se a leitura de agora falhou,
+/// o aviso de que são dados antigos.
+#[derive(Serialize, Debug, PartialEq, Eq, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct Inventario {
+    /// A conta do `gh` que está valendo; `None` quando não há conta escolhida.
+    pub login: Option<String>,
+    pub repos: Vec<Repo>,
+    /// Unix ms da leitura que vale: a de agora, ou a do cache quando a de agora falhou.
+    pub lido_em: Option<u64>,
+    /// Verdadeiro quando os repositórios vêm do cache porque a leitura de agora falhou.
+    pub antigo: bool,
+    /// Por que a leitura de agora falhou, em português simples.
+    pub erro: Option<String>,
+}
+
+/// O inventário da conta escolhida no `gh`. Sem escolha, vazio. Com a conta, lê tudo; se a leitura
+/// falhar, devolve o cache DESTA conta marcado como antigo, ou o erro quando não há cache. O cache de
+/// outra conta é apagado aqui, e nunca é devolvido.
+pub fn inventario(
+    exec: &dyn Executor,
+    candidatos: &[PathBuf],
+    dir: &Path,
+    agora: u64,
+) -> Result<Inventario, String> {
+    if !usa_gh_em(dir) {
+        limpar_caches(dir, None);
+        return Ok(Inventario::default());
+    }
+    // A conta ativa vem da configuração local do `gh`: sem rede, o `gh auth status` diz "token inválido"
+    // e apagaria o cache justo quando ele é preciso.
+    let login = match rodar_gh(
         exec,
         candidatos,
-        &[
-            "repo",
-            "list",
-            "--limit",
-            "100",
-            "--json",
-            "nameWithOwner",
-            "--jq",
-            ".[].nameWithOwner",
-        ],
-        Duration::from_secs(20),
-    )
-    .map_err(|e| match e {
-        ErroExec::NaoEncontrado => E_AUSENTE,
-        ErroExec::Prazo => E_PRAZO,
-        ErroExec::Falha => E_FALHA,
-    })?;
-    if !saida.ok {
+        &["config", "get", "-h", HOST, "user"],
+        PRAZO_CURTO,
+    ) {
+        Ok(s) if s.ok => s
+            .texto
+            .lines()
+            .next()
+            .map(str::trim)
+            .filter(|l| login_valido(l))
+            .map(String::from),
+        Ok(_) => None,
+        Err(ErroExec::NaoEncontrado) => return Err(E_AUSENTE.into()),
+        Err(ErroExec::Prazo) => return Err(E_PRAZO.into()),
+        Err(ErroExec::Falha) => return Err(E_FALHA.into()),
+    };
+    let Some(login) = login else {
+        limpar_caches(dir, None);
         return Err(E_DESLOGADO.into());
+    };
+    limpar_caches(dir, Some(&login));
+    match repos_gh(exec, candidatos) {
+        Ok(repos) => {
+            let cache = CacheRepos {
+                login: login.clone(),
+                lido_em: agora,
+                repos,
+            };
+            let _ = gravar_cache(dir, &cache);
+            Ok(Inventario {
+                login: Some(login),
+                repos: cache.repos,
+                lido_em: Some(agora),
+                antigo: false,
+                erro: None,
+            })
+        }
+        // Autorização recusada: o que estava guardado não aparece mais.
+        Err(erro) if erro == E_DESLOGADO => {
+            limpar_caches(dir, None);
+            Err(erro.into())
+        }
+        Err(erro) => match ler_cache(dir, &login) {
+            Some(cache) => Ok(Inventario {
+                login: Some(login),
+                repos: cache.repos,
+                lido_em: Some(cache.lido_em),
+                antigo: true,
+                erro: Some(erro.into()),
+            }),
+            None => Err(erro.into()),
+        },
     }
-    Ok(repos_da_saida(&saida.texto))
+}
+
+fn agora_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| u64::try_from(d.as_millis()).ok())
+        .unwrap_or(0)
 }
 
 #[tauri::command]
 pub async fn github_conta_repos(window: WebviewWindow) -> Result<Vec<String>, String> {
     crate::window_guard::only_hub_with_error(&window, SO_HUB)?;
     tokio::task::spawn_blocking(|| repos_do_gh(&Real, &candidatos()))
+        .await
+        .map_err(|_| E_FALHA.to_string())?
+}
+
+/// O inventário da conta para a aba GitHub do painel (leitura; vale no hub e na ilha).
+#[tauri::command]
+pub async fn github_conta_inventario(window: WebviewWindow) -> Result<Inventario, String> {
+    hub_ou_ilha(&window)?;
+    tokio::task::spawn_blocking(|| inventario(&Real, &candidatos(), &dir(), agora_ms()))
         .await
         .map_err(|_| E_FALHA.to_string())?
 }
@@ -525,6 +787,7 @@ pub async fn github_conta_entrar(window: WebviewWindow) -> Result<&'static str, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::VecDeque;
     use std::sync::Mutex;
 
     const TOKEN: &str = "gho_SEGREDO0123456789abcdefghijklmnopqr";
@@ -672,12 +935,263 @@ mod tests {
         assert!(!e.contains("lixo"));
     }
 
+    /// Uma linha JSON como a do `--jq` (um repositório por linha).
+    fn linha(id: &str, nome: &str) -> String {
+        format!(
+            r#"{{"id":"{id}","nameWithOwner":"{nome}","url":"https://github.com/{nome}","updatedAt":"2026-12-20T10:00:00Z"}}"#
+        )
+    }
+
+    fn ok(texto: String) -> (bool, String) {
+        (true, texto)
+    }
+
+    /// gh falso para o inventário: login trocável e uma fila de respostas para a consulta paginada.
+    struct FakeInv {
+        login: Mutex<Option<String>>,
+        respostas: Mutex<VecDeque<(bool, String)>>,
+        chamadas: Mutex<Vec<String>>,
+    }
+
+    impl FakeInv {
+        fn novo(login: Option<&str>, respostas: Vec<(bool, String)>) -> Self {
+            FakeInv {
+                login: Mutex::new(login.map(str::to_string)),
+                respostas: Mutex::new(respostas.into()),
+                chamadas: Mutex::default(),
+            }
+        }
+    }
+
+    impl Executor for FakeInv {
+        fn rodar(&self, _exe: &Path, args: &[&str], _p: Duration) -> Result<Saida, ErroExec> {
+            self.chamadas.lock().unwrap().push(args.join(" "));
+            match args {
+                ["--version"] => Ok(Saida {
+                    ok: true,
+                    texto: "gh version 2.60.0".into(),
+                }),
+                ["auth", "status", ..] => match self.login.lock().unwrap().clone() {
+                    Some(l) => Ok(Saida {
+                        ok: true,
+                        texto: format!(
+                            "github.com\n  ✓ Logged in to github.com account {l} (keyring)\n"
+                        ),
+                    }),
+                    None => Ok(Saida {
+                        ok: false,
+                        texto: "You are not logged into any GitHub hosts.".into(),
+                    }),
+                },
+                ["config", "get", ..] => {
+                    let login = self.login.lock().unwrap().clone();
+                    Ok(Saida {
+                        ok: login.is_some(),
+                        texto: format!("{}\n", login.unwrap_or_default()),
+                    })
+                }
+                ["auth", "token", ..] => Ok(Saida {
+                    ok: true,
+                    texto: format!("{TOKEN}\n"),
+                }),
+                ["api", "graphql", ..] => match self.respostas.lock().unwrap().pop_front() {
+                    Some((ok, texto)) => Ok(Saida { ok, texto }),
+                    None => Err(ErroExec::Falha),
+                },
+                _ => Err(ErroExec::Falha),
+            }
+        }
+    }
+
+    fn cache_arquivos(d: &Path) -> usize {
+        std::fs::read_dir(d)
+            .map(|es| {
+                es.flatten()
+                    .filter(|e| e.file_name().to_string_lossy().starts_with(PREFIXO_CACHE))
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
     #[test]
-    fn lista_de_repos_so_aceita_dono_barra_nome() {
-        assert_eq!(
-            repos_da_saida("a/b\n\nruim\nx/y/z\nA/B\nc-d/e.f_g\n"),
-            vec!["a/b".to_string(), "c-d/e.f_g".to_string()]
+    fn linhas_invalidas_e_ids_repetidos_nao_entram() {
+        let texto = [
+            linha("A", "x/y"),
+            "lixo".to_string(),
+            linha("", "x/z"),
+            linha("B", "x/y/z"),
+            linha("C", "ok-1/rep.2"),
+            linha("A", "x/y"),
+        ]
+        .join("\n");
+        let ids: Vec<String> = repos_das_paginas(&texto)
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(ids, ["A", "C"]);
+    }
+
+    #[test]
+    fn inventario_junta_paginas_sobrepostas_sem_repetir() {
+        // A página 2 começa repetindo o último repositório da página 1 (cursor sobreposto).
+        let pagina1 = [linha("N1", "dono/a"), linha("N2", "dono/b")].join("\n");
+        let pagina2 = [linha("N2", "dono/b"), linha("N3", "dono/c")].join("\n");
+        let exec = FakeInv::novo(Some("octocat"), vec![ok(format!("{pagina1}\n{pagina2}\n"))]);
+        let d = pasta("inv-paginas");
+        definir_em(&d, true).unwrap();
+        let inv = inventario(&exec, &cands(), &d, 1000).unwrap();
+        let nomes: Vec<&str> = inv
+            .repos
+            .iter()
+            .map(|r| r.name_with_owner.as_str())
+            .collect();
+        assert_eq!(nomes, ["dono/a", "dono/b", "dono/c"]);
+        assert_eq!(inv.login.as_deref(), Some("octocat"));
+        assert_eq!(inv.lido_em, Some(1000));
+        assert!(!inv.antigo);
+        assert_eq!(inv.erro, None);
+        let consulta = exec
+            .chamadas
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|c| c.contains("graphql"))
+            .cloned()
+            .unwrap();
+        assert!(consulta.contains("--paginate") && consulta.contains("endCursor"));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn limite_de_api_mostra_o_cache_da_mesma_conta_marcado_como_antigo() {
+        let d = pasta("inv-limite");
+        definir_em(&d, true).unwrap();
+        let exec = FakeInv::novo(
+            Some("octocat"),
+            vec![
+                ok(format!("{}\n", linha("N1", "dono/a"))),
+                (false, "HTTP 403: API rate limit exceeded for user".into()),
+            ],
         );
+        let primeira = inventario(&exec, &cands(), &d, 1000).unwrap();
+        let depois = inventario(&exec, &cands(), &d, 5000).unwrap();
+        assert!(depois.antigo);
+        assert_eq!(
+            depois.lido_em,
+            Some(1000),
+            "a hora é a da leitura que deu certo"
+        );
+        assert_eq!(depois.repos, primeira.repos);
+        assert_eq!(depois.erro.as_deref(), Some(E_LIMITE));
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn limite_sem_cache_vira_erro_e_nao_mostra_lista_vazia() {
+        let d = pasta("inv-limite-sem-cache");
+        definir_em(&d, true).unwrap();
+        let exec = FakeInv::novo(
+            Some("octocat"),
+            vec![(false, "API rate limit exceeded".into())],
+        );
+        assert_eq!(
+            inventario(&exec, &cands(), &d, 1000),
+            Err(E_LIMITE.to_string())
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn troca_de_conta_apaga_o_cache_da_outra_e_nao_o_devolve() {
+        let d = pasta("inv-troca");
+        definir_em(&d, true).unwrap();
+        let exec = FakeInv::novo(
+            Some("alfa"),
+            vec![ok(format!("{}\n", linha("A1", "alfa/um")))],
+        );
+        inventario(&exec, &cands(), &d, 1000).unwrap();
+        assert_eq!(cache_arquivos(&d), 1);
+
+        // Trocar de conta (usar a nova) apaga já o cache da conta anterior.
+        *exec.login.lock().unwrap() = Some("beta".into());
+        ativar(&exec, &cands(), &d, false).unwrap();
+        assert_eq!(cache_arquivos(&d), 0);
+
+        // A nova conta, sem leitura que dê certo e sem cache próprio: erro, nunca os dados de "alfa".
+        *exec.respostas.lock().unwrap() =
+            VecDeque::from([(false, "API rate limit exceeded".into())]);
+        assert_eq!(
+            inventario(&exec, &cands(), &d, 2000),
+            Err(E_LIMITE.to_string())
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn sem_rede_mantem_o_cache_e_token_recusado_apaga() {
+        let d = pasta("inv-rede");
+        definir_em(&d, true).unwrap();
+        let exec = FakeInv::novo(
+            Some("octocat"),
+            vec![
+                ok(format!("{}\n", linha("N1", "dono/a"))),
+                (false, "error connecting to api.github.com".into()),
+                (false, "HTTP 401: Bad credentials".into()),
+            ],
+        );
+        inventario(&exec, &cands(), &d, 1000).unwrap();
+        let sem_rede = inventario(&exec, &cands(), &d, 2000).unwrap();
+        assert!(sem_rede.antigo);
+        assert_eq!(sem_rede.repos.len(), 1);
+        // O `gh auth status` mente sem rede: a conta vem da configuração local.
+        assert!(!exec
+            .chamadas
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|c| c.starts_with("auth status")));
+        assert_eq!(
+            inventario(&exec, &cands(), &d, 3000),
+            Err(E_DESLOGADO.to_string())
+        );
+        assert_eq!(cache_arquivos(&d), 0);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn desconectar_apaga_todos_os_caches() {
+        let d = pasta("inv-desconectar");
+        definir_em(&d, true).unwrap();
+        let exec = FakeInv::novo(
+            Some("alfa"),
+            vec![ok(format!("{}\n", linha("A1", "alfa/um")))],
+        );
+        inventario(&exec, &cands(), &d, 1000).unwrap();
+        assert_eq!(cache_arquivos(&d), 1);
+        definir_em(&d, false).unwrap();
+        assert_eq!(cache_arquivos(&d), 0);
+        // Sem conta escolhida, o inventário é vazio e não consulta o gh.
+        assert_eq!(
+            inventario(&exec, &cands(), &d, 2000),
+            Ok(Inventario::default())
+        );
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn o_cache_nao_guarda_token_e_fica_so_na_pasta_da_conta() {
+        let d = pasta("inv-sem-token");
+        definir_em(&d, true).unwrap();
+        let exec = FakeInv::novo(
+            Some("octocat"),
+            vec![ok(format!("{}\n", linha("N1", "dono/a")))],
+        );
+        inventario(&exec, &cands(), &d, 1000).unwrap();
+        for entrada in std::fs::read_dir(&d).unwrap() {
+            let texto = std::fs::read_to_string(entrada.unwrap().path()).unwrap();
+            assert!(!texto.contains("SEGREDO") && !texto.contains("gho_"));
+        }
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     #[test]
