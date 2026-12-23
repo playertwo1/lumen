@@ -1789,11 +1789,12 @@ mod tests {
         let now = 1_800_000_000_000_i64;
         s.record_snooze(AlertType::Instrucao, Some("inst-1"), 3_600_000, now);
 
-        let d1 = s.check_delivery(AlertType::Instrucao, Some("inst-1"), now + 1_000);
+        let d1 = s.check_delivery(AlertType::Instrucao, Some("inst-1"), now + 1_000, ZONE);
         assert!(!d1.allowed);
-        let d2 = s.check_delivery(AlertType::Instrucao, Some("inst-2"), now + 1_000);
+        let d2 = s.check_delivery(AlertType::Instrucao, Some("inst-2"), now + 1_000, ZONE);
         assert!(d2.allowed);
-        let d1_after = s.check_delivery(AlertType::Instrucao, Some("inst-1"), now + 3_600_001);
+        let d1_after =
+            s.check_delivery(AlertType::Instrucao, Some("inst-1"), now + 3_600_001, ZONE);
         assert!(d1_after.allowed);
 
         s.record(
@@ -1803,11 +1804,11 @@ mod tests {
             now + 4_000_000,
         );
         assert!(
-            !s.check_delivery(AlertType::Instrucao, Some("inst-1"), now + 4_001_000)
+            !s.check_delivery(AlertType::Instrucao, Some("inst-1"), now + 4_001_000, ZONE)
                 .allowed
         );
         assert!(
-            s.check_delivery(AlertType::Instrucao, Some("inst-2"), now + 4_001_000)
+            s.check_delivery(AlertType::Instrucao, Some("inst-2"), now + 4_001_000, ZONE)
                 .allowed
         );
     }

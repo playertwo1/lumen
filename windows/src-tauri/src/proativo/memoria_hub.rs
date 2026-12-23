@@ -2569,7 +2569,7 @@ mod tests {
     #[test]
     fn registrar_inferencia_persiste_contagem_rival_e_supera_habito_antigo() {
         let dir = pasta("rival-persiste");
-        let fonte = ChaveEmMemoria::com(Some(CHAVE_A));
+        let fonte = ChaveEmMemoria::com(Some([7u8; 32]));
         let consent = Consentimento {
             consulta: true,
             aprendizado: true,
@@ -2581,21 +2581,33 @@ mod tests {
         for d in 0..3_i64 {
             let s = sinal_horario_silencio(22 * 60, 7 * 60, t0 + d * dia);
             assert_eq!(
-                vivo.registrar_inferencia(|| abre(&dir, &fonte), &s, consent, false, t0 + d * dia),
+                vivo.registrar_inferencia(
+                    || cofre_em(&dir, &fonte),
+                    &s,
+                    consent,
+                    false,
+                    t0 + d * dia
+                ),
                 Resultado::Aprendeu
             );
         }
         // Confirma o hábito antigo (22:00-07:00)
-        let visao = vivo.listar(|| abre(&dir, &fonte));
+        let visao = vivo.visao(|| cofre_em(&dir, &fonte));
         let id_antigo = visao.itens[0].id.clone();
-        vivo.confirmar(|| abre(&dir, &fonte), &id_antigo, false)
+        vivo.confirmar(|| cofre_em(&dir, &fonte), &id_antigo, false)
             .unwrap();
 
         // Novo hábito (23:00-08:00) em 3 dias bloqueados por rival, depois 4º dia supera
         for d in 3..6_i64 {
             let s = sinal_horario_silencio(23 * 60, 8 * 60, t0 + d * dia);
             assert_eq!(
-                vivo.registrar_inferencia(|| abre(&dir, &fonte), &s, consent, false, t0 + d * dia),
+                vivo.registrar_inferencia(
+                    || cofre_em(&dir, &fonte),
+                    &s,
+                    consent,
+                    false,
+                    t0 + d * dia
+                ),
                 Resultado::Bloqueado(memoria::MOTIVO_CONFLITO_RIVAL.to_string())
             );
         }
@@ -2603,18 +2615,24 @@ mod tests {
         let mut vivo2 = Vivo::default();
         let s4 = sinal_horario_silencio(23 * 60, 8 * 60, t0 + 6 * dia);
         assert_eq!(
-            vivo2.registrar_inferencia(|| abre(&dir, &fonte), &s4, consent, false, t0 + 6 * dia),
+            vivo2.registrar_inferencia(
+                || cofre_em(&dir, &fonte),
+                &s4,
+                consent,
+                false,
+                t0 + 6 * dia
+            ),
             Resultado::Aprendeu
         );
         let pendentes =
-            vivo2.confirmacoes_pendentes(true, || abre(&dir, &fonte), false, t0 + 6 * dia);
+            vivo2.confirmacoes_pendentes(true, || cofre_em(&dir, &fonte), false, t0 + 6 * dia);
         assert_eq!(pendentes.len(), 1);
     }
 
     #[test]
     fn fila_de_confirmacoes_com_quatro_inferencias_rotaciona_com_ttl_de_14_dias() {
         let dir = pasta("fila-4-cards");
-        let fonte = ChaveEmMemoria::com(Some(CHAVE_A));
+        let fonte = ChaveEmMemoria::com(Some([7u8; 32]));
         let consent = Consentimento {
             consulta: true,
             aprendizado: true,
@@ -2634,7 +2652,7 @@ mod tests {
                 };
                 assert_eq!(
                     vivo.registrar_inferencia(
-                        || abre(&dir, &fonte),
+                        || cofre_em(&dir, &fonte),
                         &s,
                         consent,
                         false,
@@ -2646,22 +2664,26 @@ mod tests {
         }
         let t_rec = t0 + 2 * dia;
         // Dia 1: limite diário retorna no máximo 2 cartões
-        let lote1 = vivo.confirmacoes_pendentes(true, || abre(&dir, &fonte), false, t_rec);
+        let lote1 = vivo.confirmacoes_pendentes(true, || cofre_em(&dir, &fonte), false, t_rec);
         assert_eq!(lote1.len(), 2);
         // Confirma os 2 primeiros
         for spec in &lote1 {
-            let crate::prepared_actions::PreparedPayload::MemoryConfirm { memory_id } =
+            let crate::prepared_actions::PreparedPayload::ConfirmMemory { memory_id, .. } =
                 &spec.payload
             else {
                 panic!("payload inesperado");
             };
-            vivo.confirmar(|| abre(&dir, &fonte), memory_id, false)
+            vivo.confirmar(|| cofre_em(&dir, &fonte), memory_id, false)
                 .unwrap();
         }
         // 2 dias depois, após consolidação diária, os 2 restantes ainda estão vivos e aparecem!
-        let _ = vivo.consolidar(true, || abre(&dir, &fonte), t_rec + 2 * dia, super::ZONE);
+        let _ = vivo.consolidar(
+            || cofre_em(&dir, &fonte),
+            t_rec + 2 * dia,
+            (t_rec + 2 * dia) / dia,
+        );
         let lote2 =
-            vivo.confirmacoes_pendentes(true, || abre(&dir, &fonte), false, t_rec + 2 * dia);
+            vivo.confirmacoes_pendentes(true, || cofre_em(&dir, &fonte), false, t_rec + 2 * dia);
         assert_eq!(lote2.len(), 2);
     }
 }

@@ -292,32 +292,6 @@ impl Radar {
             .map(|r| r.id.clone())
     }
 
-    /// Avalia uma mudança de fonte contra os interesses persistidos e o estado do radar.
-    #[allow(clippy::too_many_arguments)]
-    pub fn avaliar_mudanca(
-        &mut self,
-        fonte_id: &str,
-        interesse_id: &str,
-        classe: ClasseFonte,
-        resultado: &Resultado,
-        modos: &Modos,
-        contexto: Contexto,
-        agora_ms: i64,
-        minuto_do_dia: u32,
-    ) -> Desfecho {
-        self.avaliar_mudanca_com_preferencia(
-            fonte_id,
-            interesse_id,
-            classe,
-            resultado,
-            modos,
-            contexto,
-            agora_ms,
-            minuto_do_dia,
-            None,
-        )
-    }
-
     /// Avalia uma mudança de fonte encaminhando a preferência inferida pela política local.
     #[allow(clippy::too_many_arguments)]
     pub fn avaliar_mudanca_com_preferencia(
@@ -352,30 +326,6 @@ impl Radar {
             resultado,
         };
         avaliar_radar(&mut self.estado, &m, &amb)
-    }
-
-    /// Drena a fila do radar respeitando silêncio e dose; devolve pares `(chave, assunto_id)` liberados.
-    #[allow(clippy::too_many_arguments)]
-    pub fn soltar_avisos(
-        &mut self,
-        doser: &mut Doser,
-        modos: &Modos,
-        contexto: Contexto,
-        agora_ms: i64,
-        minuto_do_dia: u32,
-        zone: &str,
-        quiet: Quiet,
-    ) -> Vec<(String, String)> {
-        self.soltar_avisos_com_preferencia(
-            doser,
-            modos,
-            contexto,
-            agora_ms,
-            minuto_do_dia,
-            zone,
-            quiet,
-            None,
-        )
     }
 
     /// Drena a fila do radar encaminhando a preferência inferida pela política local.

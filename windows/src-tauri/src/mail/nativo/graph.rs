@@ -422,6 +422,7 @@ pub fn mensagens_com_descadastro(
         .unwrap_or_default()
 }
 
+#[cfg(test)]
 pub fn mensagens(v: &Value, conta_id: &str, email: &str, offset_min: i64) -> Vec<Message> {
     v.get("value")
         .and_then(Value::as_array)

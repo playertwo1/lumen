@@ -174,12 +174,12 @@ describe("CI cargo cache and agent-desktop integrity guards", () => {
 
       for (const line of jobsBlock) {
         if (/^[A-Za-z0-9_-]+:/.test(line)) break;
-        const jobMatch = /^  ([A-Za-z0-9_-]+):\s*$/.exec(line);
+        const jobMatch = /^ {2}([A-Za-z0-9_-]+):\s*$/.exec(line);
         if (jobMatch) {
           checkJob();
           currentJob = jobMatch[1];
           hasTimeout = false;
-        } else if (currentJob && /^    timeout-minutes:\s*\d+\s*$/.test(line)) {
+        } else if (currentJob && /^ {4}timeout-minutes:\s*\d+\s*$/.test(line)) {
           hasTimeout = true;
         }
       }
@@ -201,7 +201,7 @@ describe("CI cargo cache and agent-desktop integrity guards", () => {
       join(repoRoot, ".github", "workflows", "phone-link.yml"),
       "utf8",
     );
-    const androidJobIdx = phoneLinkYml.search(/^  android:\s*$/m);
+    const androidJobIdx = phoneLinkYml.search(/^ {2}android:\s*$/m);
     assert.ok(androidJobIdx >= 0, "phone-link.yml must define android job");
     const androidJob = phoneLinkYml.slice(androidJobIdx);
     assert.match(

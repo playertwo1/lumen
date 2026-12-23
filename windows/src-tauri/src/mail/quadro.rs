@@ -928,6 +928,7 @@ mod tests {
                 SenderMessage {
                     message: Message {
                         entry_id: id.into(),
+                        store_id: "store-1".into(),
                         subject: "Novidades".into(),
                         sender_name: name.into(),
                         address: addr.into(),
@@ -935,9 +936,7 @@ mod tests {
                         date: 1_800_000_000_000,
                         unread,
                         flagged: false,
-                        preview: String::new(),
-                        categories: Vec::new(),
-                        has_attachments: false,
+                        local: String::new(),
                     },
                     unsubscribe: unsub,
                 }
@@ -947,11 +946,13 @@ mod tests {
             https_url: Some("https://news.example.com/unsub".into()),
             one_click: true,
             has_mailto: false,
+            has_header: true,
         };
         let mailto_only = ParsedUnsubscribe {
             https_url: None,
             one_click: false,
             has_mailto: true,
+            has_header: true,
         };
 
         let mut settings = Settings::default();

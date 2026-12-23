@@ -1647,6 +1647,7 @@ mod tests {
                             mensagens: vec![],
                             nao_lidas: 1,
                             total_reportado: 1,
+                            descadastros: Vec::new(),
                         })
                     }
                 }
@@ -1673,6 +1674,7 @@ mod tests {
                             mensagens: vec![],
                             nao_lidas: 2,
                             total_reportado: 2,
+                            descadastros: Vec::new(),
                         })
                     }
                 }
@@ -1735,6 +1737,7 @@ mod tests {
                         mensagens: msgs,
                         nao_lidas: 2,
                         total_reportado: 2,
+                        descadastros: Vec::new(),
                     })
                 }
             },
@@ -2503,6 +2506,7 @@ mod tests {
                         mensagens: vec![],
                         nao_lidas: 1,
                         total_reportado: 1,
+                        descadastros: Vec::new(),
                     })
                 }
             },
@@ -2565,6 +2569,7 @@ mod tests {
                     }],
                     nao_lidas,
                     total_reportado: 10,
+                    descadastros: Vec::new(),
                 })
             },
         )
@@ -2612,6 +2617,7 @@ mod tests {
                             mensagens: vec![],
                             nao_lidas: 1,
                             total_reportado: 1,
+                            descadastros: Vec::new(),
                         })
                     }
                     _ => {
@@ -2644,6 +2650,7 @@ mod tests {
                     mensagens: vec![],
                     nao_lidas: 0,
                     total_reportado: 0,
+                    descadastros: Vec::new(),
                 })
             },
         )

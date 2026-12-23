@@ -1019,6 +1019,7 @@ fn write_atomic_with(
 mod tests {
     use super::*;
     use crate::tasks::model::{TodoRepeatFrequency, TODO_TIME_ZONE};
+    use crate::tasks::utc_ms_from_local;
 
     fn temp_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
@@ -1445,13 +1446,13 @@ mod tests {
             .create(
                 CreateTaskInput {
                     text: "Enviar proposta".into(),
-                    due: String::new(),
+                    due: None,
                     due_date: Some("2026-12-10".into()),
                     due_time: Some("15:00".into()),
                     time_zone: None,
                     alert_minutes: None,
                     priority: None,
-                    subtasks: None,
+                    subtasks: Vec::new(),
                     recurrence: None,
                     source: None,
                 },

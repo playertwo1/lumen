@@ -3839,6 +3839,10 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
 
     #[test]
     fn apply_update_validates_radar_interest_and_allowlist_and_preserves_state_on_rejection() {
+        let expected_ref = super::estado::RadarRef {
+            hash: "ref-1".into(),
+            lido_em_ms: 1_000,
+        };
         let mut state = State::default();
         state.vigias.push(Vigia {
             id: "vg-radar".into(),
@@ -3846,7 +3850,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             target: "int-1|https://example.com/news".into(),
             seen: vec!["hash-old".into()],
             seeded: true,
-            radar_ref: Some("ref-1".into()),
+            radar_ref: Some(expected_ref.clone()),
             enabled: true,
             ..Vigia::default()
         });
@@ -3865,7 +3869,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         assert_eq!(state.vigias[0].target, "int-1|https://example.com/news");
         assert_eq!(state.vigias[0].seen, vec!["hash-old"]);
         assert!(state.vigias[0].seeded);
-        assert_eq!(state.vigias[0].radar_ref.as_deref(), Some("ref-1"));
+        assert_eq!(state.vigias[0].radar_ref.as_ref(), Some(&expected_ref));
 
         // Non-allowlisted host is rejected and preserves state.
         let err_host = apply_update_with_radar_validator(
@@ -3880,7 +3884,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         assert_eq!(state.vigias[0].target, "int-1|https://example.com/news");
         assert_eq!(state.vigias[0].seen, vec!["hash-old"]);
         assert!(state.vigias[0].seeded);
-        assert_eq!(state.vigias[0].radar_ref.as_deref(), Some("ref-1"));
+        assert_eq!(state.vigias[0].radar_ref.as_ref(), Some(&expected_ref));
 
         // Whitespace-only edit is a no-op (returns changed = false) and preserves baseline.
         let changed_noop = apply_update_with_radar_validator(
@@ -3893,7 +3897,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         .unwrap();
         assert!(!changed_noop);
         assert_eq!(state.vigias[0].seen, vec!["hash-old"]);
-        assert_eq!(state.vigias[0].radar_ref.as_deref(), Some("ref-1"));
+        assert_eq!(state.vigias[0].radar_ref.as_ref(), Some(&expected_ref));
 
         // Valid Radar edit updates target and resets baseline.
         let changed = apply_update_with_radar_validator(

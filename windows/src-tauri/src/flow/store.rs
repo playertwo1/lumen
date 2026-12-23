@@ -435,13 +435,8 @@ impl Store {
             .ok_or_else(|| "Identificador de ditado inválido.".to_string())
     }
 
-    /// Reads and unseals `Flow/audio/<id>.bin`, returning raw 16 kHz mono 16-bit PCM bytes.
-    pub fn read_audio_pcm(&self, id: &str) -> Result<Vec<u8>, String> {
-        let path = self.resolve_audio_path(id)?;
-        read_audio_pcm_at(&path)
-    }
-
     /// Reads and unseals `Flow/audio/<id>.bin` as normalized 16 kHz mono float samples.
+    #[cfg(test)]
     pub fn read_audio_samples(&self, id: &str) -> Result<Vec<f32>, String> {
         let path = self.resolve_audio_path(id)?;
         read_audio_samples_at(&path)
