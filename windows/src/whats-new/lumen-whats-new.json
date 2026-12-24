@@ -1,6 +1,47 @@
 {
   "releases": [
     {
+      "version": "0.9.7",
+      "items": [
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Aba GitHub legível"
+          },
+          "detail": {
+            "pt-BR": "Nomes de repositórios inteiros e data do último push."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Balanço com ações na linha"
+          },
+          "detail": {
+            "pt-BR": "Concluir, adiar ou remover ali mesmo, com desfazer."
+          }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "Rotinas mais seguras"
+          },
+          "detail": {
+            "pt-BR": "Confirmar um passo não corta a resposta do chat."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Mais acessível"
+          },
+          "detail": {
+            "pt-BR": "Contraste, alvos de clique e listas roláveis pelo teclado."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.6",
       "items": [
         {
