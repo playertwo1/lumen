@@ -250,3 +250,20 @@ test("uma resposta de mídia que chega depois de esconder o painel não cria URL
   await release();
   assert.equal(urls.made.length, 0);
 });
+
+test("um redesenho não puxa para o fim quem subiu para ler", async (t) => {
+  setup(t, [msg("m1", "", "oi")], () => null);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+  const thread = () => page.querySelector(".pn-messages");
+  const before = thread();
+  before.scrollHeight = 1000;
+  before.clientHeight = 200;
+  before.scrollTop = 100;
+  WhatsApp.view = { ...waView([]), sending: true };
+  painel.sync();
+  assert.notEqual(thread(), before, "a lista foi redesenhada");
+  assert.equal(thread().scrollTop, 100);
+});

@@ -288,6 +288,7 @@ import { ICONS } from "../views/icons";
 import { buildLaunch, type LaunchHost } from "../views/launch";
 import { renderMarkdown } from "../views/markdown";
 import { buildPill } from "../views/pills";
+import { type BottomPin, pinToBottom } from "../views/stick-to-bottom";
 import type { ViewActions, ViewHost } from "../views/views";
 import {
   cotasPane,
@@ -745,6 +746,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let proposalError: { id: string; text: string } | null = null;
   let busy = false;
   let shownAt = 0;
+  /** Prende a conversa aberta no fim; um por lista desenhada. */
+  let threadPin: BottomPin | null = null;
   /** A leitura de fundo mais recente: respostas de leituras antigas são descartadas. */
   let refreshSeq = 0;
   /** A leitura mais recente de `painel_board`: descarta respostas fora de ordem. */
@@ -1250,8 +1253,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.messagesKey = key;
       loadMedia(card, r.value);
       if (same) return;
-      // A conversa só rola para o fim quando chega mensagem nova.
-      st.scrollEnd = true;
       if (!typing()) draw();
     } else {
       const sameError =
@@ -1507,11 +1508,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.liveThread = r.value;
     st.liveKey = key;
     if (same) return;
-    // Só leva ao fim quando o dono já estava no fim (ou é a primeira leitura): quem subiu para ler não é puxado.
-    const thread = body.querySelector(".pn-messages") as HTMLElement | null;
-    st.scrollEnd =
-      !thread ||
-      thread.scrollHeight - thread.scrollTop - thread.clientHeight < 80;
     loadLiveMedia(chat, r.value);
     if (typing()) st.waDirty = true;
     else draw();
@@ -2603,6 +2599,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function pickCard(c: KanbanCard) {
     st.waSelected = c.id;
+    st.scrollEnd = true;
     st.waMessages = paneLoading();
     st.messagesKey = "";
     st.waDraft = "";
@@ -5548,9 +5545,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function draw(explicitFocusKey?: string) {
     st.waDirty = false;
     st.tabSignature = currentTabSignature();
-    const before =
-      (body.querySelector(".pn-messages") as HTMLElement | null)?.scrollTop ??
-      0;
+    // Quem está no fim (ou acabou de abrir a conversa) continua no fim; quem subiu fica onde estava.
+    const old = body.querySelector(".pn-messages") as HTMLElement | null;
+    const before = old?.scrollTop ?? 0;
+    const stick =
+      st.scrollEnd ||
+      !old ||
+      old.scrollHeight - old.scrollTop - old.clientHeight < 80;
     // O campo da nova sessão grande é reposto a cada desenho: quem digitava nele continua digitando.
     const active = document.activeElement as HTMLElement | null;
     const keepTabFocus = Boolean(active && tabs.contains(active));
@@ -5637,10 +5638,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         fallback: () => tabs.querySelector(".pn-tab.on") as HTMLElement | null,
       },
     );
-    // A conversa abre na mensagem mais recente; depois só rola quando chega mensagem nova.
+    threadPin?.destroy();
+    threadPin = null;
     const thread = body.querySelector(".pn-messages") as HTMLElement | null;
     if (thread) {
-      thread.scrollTop = st.scrollEnd ? thread.scrollHeight : before;
+      // O pin segue o fim enquanto fotos carregam e a ilha muda de tamanho.
+      if (stick) {
+        threadPin = pinToBottom(thread);
+        threadPin.stick();
+      } else thread.scrollTop = before;
       st.scrollEnd = false;
     }
     syncLiveTimer();
