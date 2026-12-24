@@ -91,6 +91,7 @@ mod smtc;
 mod sounds;
 mod speech;
 mod spotify;
+mod sync_contract;
 mod sync_ext;
 mod tasks;
 mod text_fold;
