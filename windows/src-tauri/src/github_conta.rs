@@ -514,13 +514,13 @@ pub struct Repo {
 }
 
 /// Uma página de 100 repositórios; `--paginate` segue o cursor sozinho até o fim.
-const QUERY_REPOS: &str = "query($endCursor: String) { viewer { repositories(first: 100, after: $endCursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { id nameWithOwner url updatedAt } pageInfo { hasNextPage endCursor } } } }";
+const QUERY_REPOS: &str = "query($endCursor: String) { viewer { repositories(first: 100, after: $endCursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) { nodes { id nameWithOwner url updatedAt pushedAt } pageInfo { hasNextPage endCursor } } } }";
 /// Consulta usada no fallback via token pessoal (também traz `viewer.login`).
-const QUERY_REPOS_COM_LOGIN: &str = "query($endCursor: String) { viewer { login repositories(first: 100, after: $endCursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { id nameWithOwner url updatedAt } pageInfo { hasNextPage endCursor } } } }";
+const QUERY_REPOS_COM_LOGIN: &str = "query($endCursor: String) { viewer { login repositories(first: 100, after: $endCursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) { nodes { id nameWithOwner url updatedAt pushedAt } pageInfo { hasNextPage endCursor } } } }";
 const MAX_PAGINAS_TOKEN: usize = 20;
 /// Uma linha JSON por repositório: o `--jq` roda em cada página e as linhas saem em sequência.
 const JQ_REPOS: &str =
-    ".data.viewer.repositories.nodes[] | {id, nameWithOwner, url, updatedAt} | tojson";
+    ".data.viewer.repositories.nodes[] | {id, nameWithOwner, url, updatedAt: (.pushedAt // .updatedAt)} | tojson";
 
 /// `dono/nome` válido: duas partes com letras, números, `_`, `.` ou `-`, até 100 caracteres cada.
 pub(crate) fn nome_valido(nome: &str) -> bool {
@@ -780,7 +780,14 @@ pub fn pagina_repos_graphql(root: &serde_json::Value) -> Result<PaginaReposGraph
         .and_then(serde_json::Value::as_array)
     {
         for node in nodes {
-            if let Ok(repo) = serde_json::from_value::<Repo>(node.clone()) {
+            if let Ok(mut repo) = serde_json::from_value::<Repo>(node.clone()) {
+                if let Some(pushed) = node
+                    .get("pushedAt")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    repo.updated_at = pushed.to_string();
+                }
                 if !repo.id.is_empty()
                     && !repo.updated_at.is_empty()
                     && nome_valido(&repo.name_with_owner)

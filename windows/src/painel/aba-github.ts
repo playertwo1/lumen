@@ -1067,7 +1067,7 @@ function reposTab(o: GitHubTabOptions): HTMLElement {
         ),
       );
       if (quick) out.push(quick);
-      out.push(h("div", { class: "pn-actions" }, updateListBtn));
+      out.push(h("div", { class: "pn-actions pn-gh-views" }, updateListBtn));
     } else {
       out.push(
         h("div", {
@@ -1076,7 +1076,7 @@ function reposTab(o: GitHubTabOptions): HTMLElement {
             count: String(estado.inv.repos.length),
           }),
         }),
-        h("div", { class: "pn-actions" }, updateListBtn),
+        h("div", { class: "pn-actions pn-gh-views" }, updateListBtn),
       );
     }
   }
