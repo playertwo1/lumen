@@ -8335,3 +8335,304 @@ test("painel/aba-dia: prepared-actions-changed adia redesenho enquanto editor in
     "redesenho adiado é aplicado assim que o dono termina a edição",
   );
 });
+
+test("GitHub Repositórios: abrir triagem sincroniza seleção, trocar de repositório fecha triagem (e descarta resposta atrasada) com único aria-current", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  let resolveTriagem;
+  const inventario = {
+    login: "sintetico",
+    repos: [
+      {
+        id: "R_alfa",
+        nameWithOwner: "sintetico/alfa",
+        url: "https://github.com/sintetico/alfa",
+        updatedAt: "2026-12-20T10:00:00Z",
+      },
+      {
+        id: "R_beta",
+        nameWithOwner: "sintetico/beta",
+        url: "https://github.com/sintetico/beta",
+        updatedAt: "2026-12-19T10:00:00Z",
+      },
+    ],
+    lidoEm: Date.UTC(2026, 11, 20, 10, 0),
+    antigo: false,
+    erro: null,
+  };
+  fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    on: {
+      github_conta_inventario: () => inventario,
+      github_triagem_ler: ({ repo }) =>
+        new Promise((resolve) => {
+          resolveTriagem = () =>
+            resolve({
+              repo,
+              prs: [],
+              prsTotal: 0,
+              issues: [],
+              issuesTotal: 0,
+              release: null,
+              lidoEm: Date.UTC(2026, 11, 20, 10, 5),
+            });
+        }),
+    },
+  });
+  State.integrations.integration_github = ghInfo();
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  painel.select("github");
+  await flush();
+
+  page.querySelector('[data-focus-key="gh:view:repositorios"]').fire("click");
+  await flush();
+
+  // Seleciona alfa primeiro, depois abre triagem de beta: apenas beta fica ativo.
+  page.querySelector('[data-focus-key="gh:repo:sintetico/alfa"]').fire("click");
+  await flush();
+  page
+    .querySelector('[data-focus-key="gh:triage:sintetico/beta"]')
+    .fire("click");
+  await flush();
+
+  const ativosNaTriagem = page
+    .find(".pn-repo-row")
+    .filter((row) => row.getAttribute("aria-current") === "true");
+  assert.equal(ativosNaTriagem.length, 1);
+  assert.equal(
+    ativosNaTriagem[0].getAttribute("data-focus-key"),
+    "gh:repo:sintetico/beta",
+  );
+  assert.match(page.querySelector(".pn-gh-detail").textContent, /Triagem/);
+
+  // Fechar a triagem mantém beta selecionado no detalhe.
+  page.querySelector('[data-focus-key="gh:triage:fechar"]').fire("click");
+  await flush();
+  assert.doesNotMatch(
+    page.querySelector(".pn-gh-detail").textContent,
+    /Fechar triagem/,
+  );
+  assert.match(
+    page.querySelector(".pn-gh-detail").textContent,
+    /sintetico\/beta/,
+  );
+
+  // Reabre triagem de beta (pendente) e clica em alfa antes da resposta chegar.
+  page
+    .querySelector('[data-focus-key="gh:triage:sintetico/beta"]')
+    .fire("click");
+  await flush();
+  const pendingResolve = resolveTriagem;
+  page.querySelector('[data-focus-key="gh:repo:sintetico/alfa"]').fire("click");
+  await flush();
+
+  const ativosDepois = page
+    .find(".pn-repo-row")
+    .filter((row) => row.getAttribute("aria-current") === "true");
+  assert.equal(ativosDepois.length, 1);
+  assert.equal(
+    ativosDepois[0].getAttribute("data-focus-key"),
+    "gh:repo:sintetico/alfa",
+  );
+  assert.match(
+    page.querySelector(".pn-gh-detail").textContent,
+    /sintetico\/alfa/,
+  );
+  assert.doesNotMatch(
+    page.querySelector(".pn-gh-detail").textContent,
+    /Fechar triagem/,
+  );
+
+  // A resposta atrasada da triagem de beta não pode reabrir a triagem.
+  pendingResolve();
+  await flush();
+  assert.doesNotMatch(
+    page.querySelector(".pn-gh-detail").textContent,
+    /Fechar triagem/,
+  );
+  assert.match(
+    page.querySelector(".pn-gh-detail").textContent,
+    /sintetico\/alfa/,
+  );
+});
+
+test("GitHub Repositórios: busca e filtro Somente favoritos persistem ao esconder e reabrir o painel e aparecem no banner", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const inventario = {
+    login: "sintetico",
+    repos: [
+      {
+        id: "R_alfa",
+        nameWithOwner: "sintetico/alfa",
+        url: "https://github.com/sintetico/alfa",
+        updatedAt: "2026-12-20T10:00:00Z",
+      },
+      {
+        id: "R_beta",
+        nameWithOwner: "sintetico/beta",
+        url: "https://github.com/sintetico/beta",
+        updatedAt: "2026-12-19T10:00:00Z",
+      },
+    ],
+    lidoEm: Date.UTC(2026, 11, 20, 10, 0),
+    antigo: false,
+    erro: null,
+  };
+  fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    on: {
+      github_conta_inventario: () => inventario,
+    },
+  });
+  State.integrations.integration_github = ghInfo();
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  painel.select("github");
+  await flush();
+
+  page.querySelector('[data-focus-key="gh:view:repositorios"]').fire("click");
+  await flush();
+
+  const search = page.querySelector(".pn-search");
+  search.value = "alfa";
+  search.fire("input");
+  page.querySelector('[data-focus-key="gh:repos:only-favs"]').fire("click");
+  await flush();
+
+  painel.setShown(false);
+  painel.setShown(true);
+  await flush();
+
+  assert.match(
+    page.querySelector(".pn-flash").textContent,
+    /Contexto restaurado em GitHub.*repositórios "alfa".*somente favoritos/,
+  );
+
+  page.querySelector('[data-focus-key="gh:view:repositorios"]').fire("click");
+  await flush();
+
+  assert.equal(page.querySelector(".pn-search").value, "alfa");
+  assert.equal(
+    page
+      .querySelector('[data-focus-key="gh:repos:only-favs"]')
+      .getAttribute("aria-pressed"),
+    "true",
+  );
+});
+
+test("GitHub Repositórios: copiar comando clone e link mostram aviso correto em sucesso e erro da área de transferência", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const prevNavigator = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "navigator",
+  );
+  t.after(() => {
+    if (prevNavigator) {
+      Object.defineProperty(globalThis, "navigator", prevNavigator);
+    } else {
+      delete globalThis.navigator;
+    }
+  });
+
+  const inventario = {
+    login: "sintetico",
+    repos: [
+      {
+        id: "R_alfa",
+        nameWithOwner: "sintetico/alfa",
+        url: "https://github.com/sintetico/alfa",
+        updatedAt: "2026-12-20T10:00:00Z",
+      },
+    ],
+    lidoEm: Date.UTC(2026, 11, 20, 10, 0),
+    antigo: false,
+    erro: null,
+  };
+  fakeRust({
+    board: { available: true, brain: "ok", cards: [] },
+    on: {
+      github_conta_inventario: () => inventario,
+    },
+  });
+  State.integrations.integration_github = ghInfo();
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  painel.select("github");
+  await flush();
+
+  page.querySelector('[data-focus-key="gh:view:repositorios"]').fire("click");
+  await flush();
+  page.querySelector('[data-focus-key="gh:repo:sintetico/alfa"]').fire("click");
+  await flush();
+
+  const written = [];
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      clipboard: {
+        writeText: (text) => {
+          written.push(text);
+          return Promise.resolve();
+        },
+      },
+    },
+  });
+
+  page
+    .querySelector('[data-focus-key="gh:detail:copy-clone:sintetico/alfa"]')
+    .fire("click");
+  await flush();
+  assert.equal(
+    written.at(-1),
+    "git clone https://github.com/sintetico/alfa.git",
+  );
+  assert.match(
+    page.querySelector(".pn-flash").textContent,
+    /Comando clone copiado/,
+  );
+
+  page
+    .querySelector('[data-focus-key="gh:detail:copy-link:sintetico/alfa"]')
+    .fire("click");
+  await flush();
+  assert.equal(written.at(-1), "https://github.com/sintetico/alfa");
+  assert.match(page.querySelector(".pn-flash").textContent, /Link copiado/);
+
+  // Rejeição da área de transferência mostra "Não foi possível copiar".
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {
+      clipboard: {
+        writeText: () => Promise.reject(new Error("denied")),
+      },
+    },
+  });
+  page
+    .querySelector('[data-focus-key="gh:detail:copy-clone:sintetico/alfa"]')
+    .fire("click");
+  await flush();
+  assert.match(
+    page.querySelector(".pn-flash").textContent,
+    /Não foi possível copiar/,
+  );
+
+  // Sem navigator.clipboard também mostra "Não foi possível copiar".
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {},
+  });
+  page
+    .querySelector('[data-focus-key="gh:detail:copy-link:sintetico/alfa"]')
+    .fire("click");
+  await flush();
+  assert.match(
+    page.querySelector(".pn-flash").textContent,
+    /Não foi possível copiar/,
+  );
+});

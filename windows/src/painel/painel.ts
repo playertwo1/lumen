@@ -64,6 +64,7 @@ import {
   githubAttentionCount,
   githubConnection,
   lerFavoritos,
+  repoInventoryKey,
   type GhView,
   type ReposEstado,
 } from "../core/aba-github";
@@ -723,6 +724,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     nav.mailFilter = st.mailFilter;
     nav.mailFrom = st.mailFrom;
     nav.githubQuery = st.githubQuery;
+    nav.githubReposQuery = st.githubReposQuery;
+    nav.githubReposOnlyFavorites = st.githubReposOnlyFavorites;
     nav.waSelected = st.waSelected;
     nav.mailSelected = st.mailSelected;
     nav.agentSelected = st.agentSelected;
@@ -741,6 +744,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     } else if (area === "github") {
       if (st.githubQuery.trim())
         details.push(`busca "${st.githubQuery.trim()}"`);
+      if (st.githubReposQuery.trim())
+        details.push(`repositórios "${st.githubReposQuery.trim()}"`);
+      if (st.githubReposOnlyFavorites) details.push("somente favoritos");
     }
     if (area === "dia" && details.length === 0) return "";
     const base = `Contexto restaurado em ${AREA_NAMES[area]()}`;
@@ -4126,6 +4132,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       proposals: st.proposals,
       selected: st.githubSelected,
       select: (key) => {
+        fecharTriagemSilenciosa();
         st.githubSelected = key;
         draw();
       },
@@ -4225,6 +4232,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
    */
   function abrirTriagem(repo: string, filtro: FiltroPr = "todas") {
     const seq = ++triagemSeq;
+    st.githubSelected = repoInventoryKey(repo);
     st.githubTriagem = { repo, filtro, estado: { kind: "loading" } };
     draw();
     void GithubTriagemBridge.ler(repo).then((r) => {
@@ -4279,14 +4287,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     });
   }
 
-  /** "Copiar link" do PR: o link vai para a área de transferência (a mesma API do Markdown) e o aviso diz que copiou. */
-  function copyPrLink(url: string) {
-    const copied = navigator.clipboard?.writeText(url);
-    if (copied)
-      void copied.then(
-        () => setFlash(t("Link copied")),
-        () => undefined,
-      );
+  /** "Copiar link" do PR ou comando de clone: copia para a área de transferência e mostra o aviso correspondente. */
+  function copyPrLink(url: string, successMessage = t("Link copied")) {
+    let copied: Promise<void> | undefined;
+    try {
+      copied = navigator.clipboard?.writeText(url);
+    } catch {
+      setFlash(t("Could not copy"));
+      return;
+    }
+    if (!copied) {
+      setFlash(t("Could not copy"));
+      return;
+    }
+    void copied.then(
+      () => setFlash(successMessage),
+      () => setFlash(t("Could not copy")),
+    );
   }
 
   /** A aba Meu dia: central operacional com Precisa de você, Em andamento, Nova tarefa e Tarefas (só o que já está em memória). */

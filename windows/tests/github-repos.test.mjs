@@ -397,3 +397,108 @@ test("wireMasterList move o foco nas linhas de repositório e reload fica desabi
   assert.equal(reloadBtn.disabled, true);
   assert.equal(reloadBtn.getAttribute("aria-busy"), "true");
 });
+
+test("com triagem aberta, somente a linha em triagem recebe aria-current='true' mesmo com outro selected", () => {
+  const view = githubTab(
+    base({
+      view: "repositorios",
+      onView: () => {},
+      repos: { kind: "ready", inv: inv() },
+      favoritos: new Set(),
+      selected: repoInventoryKey("sintetico/alfa"),
+      triagem: {
+        repo: "sintetico/beta",
+        filtro: "todas",
+        estado: { kind: "loading" },
+      },
+    }),
+  );
+
+  const activeRows = view
+    .querySelectorAll(".pn-repo-row")
+    .filter((row) => row.getAttribute("aria-current") === "true");
+  assert.equal(activeRows.length, 1);
+  assert.equal(
+    activeRows[0].find(".pn-row-title")[0].textContent,
+    "sintetico/beta",
+  );
+  assert.equal(view.querySelectorAll(".pn-repo-row.on").length, 1);
+});
+
+test("botão de copiar comando clone passa mensagem específica e rótulos da vista respeitam o idioma ativo", () => {
+  const calls = [];
+  const ptView = githubTab(
+    base({
+      view: "repositorios",
+      onView: () => {},
+      repos: { kind: "ready", inv: inv() },
+      favoritos: new Set(["sintetico/alfa"]),
+      selected: repoInventoryKey("sintetico/alfa"),
+      onlyFavorites: true,
+      copyLink: (text, msg) => calls.push([text, msg]),
+    }),
+  );
+
+  const ptButtons = ptView.querySelectorAll("button").map((b) => b.textContent);
+  assert.ok(ptButtons.includes("Somente favoritos"));
+  assert.ok(ptButtons.includes("Limpar filtros"));
+  assert.ok(ptButtons.includes("Copiar comando clone"));
+
+  ptView
+    .querySelectorAll("button")
+    .find(
+      (b) =>
+        b.getAttribute("data-focus-key") ===
+        "gh:detail:copy-clone:sintetico/alfa",
+    )
+    .fire("click");
+  ptView
+    .querySelectorAll("button")
+    .find(
+      (b) =>
+        b.getAttribute("data-focus-key") ===
+        "gh:detail:copy-link:sintetico/alfa",
+    )
+    .fire("click");
+
+  assert.deepEqual(calls, [
+    [
+      "git clone https://github.com/sintetico/alfa.git",
+      "Comando clone copiado",
+    ],
+    ["https://github.com/sintetico/alfa", undefined],
+  ]);
+
+  setLanguage("en");
+  const enCalls = [];
+  const enView = githubTab(
+    base({
+      view: "repositorios",
+      onView: () => {},
+      repos: { kind: "ready", inv: inv() },
+      favoritos: new Set(["sintetico/alfa"]),
+      selected: repoInventoryKey("sintetico/alfa"),
+      onlyFavorites: true,
+      copyLink: (text, msg) => enCalls.push([text, msg]),
+    }),
+  );
+  const enButtons = enView.querySelectorAll("button").map((b) => b.textContent);
+  assert.ok(enButtons.includes("Favorites only"));
+  assert.ok(enButtons.includes("Clear filters"));
+  assert.ok(enButtons.includes("Copy clone command"));
+  assert.ok(!enButtons.includes("Somente favoritos"));
+  assert.ok(!enButtons.includes("Limpar filtros"));
+  assert.ok(!enButtons.includes("Copiar comando clone"));
+
+  enView
+    .querySelectorAll("button")
+    .find(
+      (b) =>
+        b.getAttribute("data-focus-key") ===
+        "gh:detail:copy-clone:sintetico/alfa",
+    )
+    .fire("click");
+  assert.deepEqual(enCalls, [
+    ["git clone https://github.com/sintetico/alfa.git", "Clone command copied"],
+  ]);
+});

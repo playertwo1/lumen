@@ -15092,6 +15092,18 @@
       "tr": "Açık",
       "ko": "열림",
       "ja": "オープン"
+    },
+    "Favorites only": {
+      "pt-BR": "Somente favoritos"
+    },
+    "Copy clone command": {
+      "pt-BR": "Copiar comando clone"
+    },
+    "Clone command copied": {
+      "pt-BR": "Comando clone copiado"
+    },
+    "Ask an agent": {
+      "pt-BR": "Pedir a um agente"
     }
   }
 }

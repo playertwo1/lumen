@@ -484,3 +484,41 @@ test("triagem carregando desabilita Atualizar com aria-busy e triagem pronta rea
   assert.ok(!readyBtn.disabled);
   assert.equal(readyBtn.getAttribute("aria-busy"), null);
 });
+
+test("triagem ativa marca apenas o repositório em triagem com aria-current='true' e localiza Pedir a um agente", () => {
+  const ptView = githubTab(
+    base({
+      selected: "inv:sintetico/beta",
+      triagem: {
+        repo: REPO,
+        filtro: "todas",
+        estado: { kind: "ready", triagem: triagem() },
+      },
+    }),
+  );
+  const activeRows = ptView
+    .querySelectorAll(".pn-repo-row")
+    .filter((row) => row.getAttribute("aria-current") === "true");
+  assert.equal(activeRows.length, 1);
+  assert.equal(activeRows[0].find(".pn-row-title")[0].textContent, REPO);
+  assert.equal(
+    porChave(detalhe(ptView), "gh:triage:pr:1:agent")[0].textContent,
+    "Pedir a um agente",
+  );
+
+  setLanguage("en");
+  const enView = githubTab(
+    base({
+      selected: "inv:sintetico/beta",
+      triagem: {
+        repo: REPO,
+        filtro: "todas",
+        estado: { kind: "ready", triagem: triagem() },
+      },
+    }),
+  );
+  assert.equal(
+    porChave(detalhe(enView), "gh:triage:pr:1:agent")[0].textContent,
+    "Ask an agent",
+  );
+});
