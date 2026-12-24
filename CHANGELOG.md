@@ -1,5 +1,12 @@
 # Changelog
 
+## Windows 0.9.7 — 24 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Lista em [windows-v0.9.7-notes.md](docs/arquivadas/releases/windows-v0.9.7-notes.md).
+
+- **GitHub:** correção do layout de Repositórios e Triagem e data do último push, que ficaram fora da 0.9.6.
+- **Consolidação da PR #771:** pró-ativo, rotinas, limpeza de e-mail, triagem e acessibilidade.
+
 ## Windows 0.9.6 — 24 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Lista em [windows-v0.9.6-notes.md](docs/arquivadas/releases/windows-v0.9.6-notes.md).
