@@ -8397,6 +8397,54 @@ input.phone-mono-input {
   outline-offset: -2px;
 }
 
+.mail-triage-row.is-delete-armed {
+  background: color-mix(in srgb, var(--hub-card) 92%, var(--hub-danger-text));
+  box-shadow:
+    inset 3px 0 0 var(--hub-accent),
+    inset 0 0 0 1px color-mix(in srgb, var(--hub-danger-text) 38%, transparent);
+}
+
+.mail-triage-row.is-unread .mail-triage-sender,
+.mail-triage-row.is-unread .mail-triage-subject {
+  color: var(--hub-text);
+  font-weight: 600;
+}
+
+.mail-triage-row:not(.is-unread) .mail-triage-sender,
+.mail-triage-row:not(.is-unread) .mail-triage-subject {
+  color: var(--hub-secondary);
+  font-weight: 400;
+}
+
+.mail-triage-row.is-flagged {
+  background: color-mix(in srgb, var(--hub-card) 97%, var(--hub-accent));
+}
+
+.mail-triage-row.is-flagged:hover,
+.mail-triage-row.is-flagged:focus-within,
+.mail-triage-row.is-flagged.is-cursor {
+  background: var(--mail-row-hover);
+}
+
+.mail-triage-row.is-flagged.is-delete-armed {
+  background: color-mix(in srgb, var(--hub-card) 92%, var(--hub-danger-text));
+}
+
+.mail-triage-unread-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hub-accent);
+  flex: none;
+}
+
+.mail-triage-flag-badge {
+  flex: none;
+  color: var(--hub-accent);
+  font-size: 12px;
+  line-height: 1;
+}
+
 .mail-shortcut-hints {
   display: flex;
   flex-wrap: wrap;
