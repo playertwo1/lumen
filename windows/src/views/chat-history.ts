@@ -75,9 +75,16 @@ export function buildHistoryDrawer(
   let isOpen = false;
   let threads: ChatThreadSummary[] = [];
   let renamingId: string | null = null;
+  let confirmingDeleteId: string | null = null;
+  let pendingAction = false;
+  let actionSeq = 0;
   let searchSeq = 0;
   let loading = false;
   let searchTimer: number | undefined;
+
+  function isDrawerBusy(): boolean {
+    return opts.isBusy() || pendingAction;
+  }
 
   function cancelPendingSearch() {
     if (searchTimer !== undefined) {
@@ -180,11 +187,15 @@ export function buildHistoryDrawer(
   }
 
   function syncBusy() {
-    const busy = opts.isBusy();
+    const busy = isDrawerBusy();
     newBtn.disabled = busy;
+    if (pendingAction) newBtn.setAttribute("aria-busy", "true");
+    else newBtn.removeAttribute("aria-busy");
     for (const sel of [".chat-history-item-btn", ".chat-history-action-btn"]) {
       for (const btn of el.querySelectorAll<HTMLButtonElement>(sel)) {
         btn.disabled = busy;
+        if (pendingAction) btn.setAttribute("aria-busy", "true");
+        else btn.removeAttribute("aria-busy");
       }
     }
   }
@@ -234,10 +245,15 @@ export function buildHistoryDrawer(
   }
 
   async function selectThread(id: string) {
-    if (opts.isBusy()) return;
+    if (isDrawerBusy()) return;
+    confirmingDeleteId = null;
+    pendingAction = true;
+    const seq = ++actionSeq;
+    syncBusy();
     setError("");
     try {
       const loaded = await Bridge.chatThreadLoad(id);
+      if (seq !== actionSeq || !isOpen) return;
       State.droppedFile = null;
       State.droppedFileReady = false;
       State.promptContext = null;
@@ -246,19 +262,30 @@ export function buildHistoryDrawer(
       close(false);
       opts.onThreadChanged();
     } catch (err) {
+      if (seq !== actionSeq || !isOpen) return;
       setError(
         userErrorText(err, "Não foi possível abrir a conversa.", {
           context: "views.chat.history.load",
         }),
       );
+    } finally {
+      if (seq === actionSeq) {
+        pendingAction = false;
+        if (isOpen) syncBusy();
+      }
     }
   }
 
   async function createNewThread() {
-    if (opts.isBusy()) return;
+    if (isDrawerBusy()) return;
+    confirmingDeleteId = null;
+    pendingAction = true;
+    const seq = ++actionSeq;
+    syncBusy();
     setError("");
     try {
       const state = await Bridge.chatThreadCreate();
+      if (seq !== actionSeq || !isOpen) return;
       State.droppedFile = null;
       State.droppedFileReady = false;
       State.promptContext = null;
@@ -271,15 +298,22 @@ export function buildHistoryDrawer(
       close(false);
       opts.onThreadChanged();
     } catch (err) {
+      if (seq !== actionSeq || !isOpen) return;
       setError(
         userErrorText(err, "Não foi possível criar uma nova conversa.", {
           context: "views.chat.history.create",
         }),
       );
+    } finally {
+      if (seq === actionSeq) {
+        pendingAction = false;
+        if (isOpen) syncBusy();
+      }
     }
   }
 
   async function commitRename(id: string, rawTitle: string) {
+    if (isDrawerBusy()) return;
     const clean = rawTitle.trim();
     const restoreKey = `chat-history:${id}:rename`;
     if (!clean) {
@@ -287,29 +321,50 @@ export function buildHistoryDrawer(
       renderList(restoreKey);
       return;
     }
+    confirmingDeleteId = null;
+    pendingAction = true;
+    const seq = ++actionSeq;
+    syncBusy();
     setError("");
     try {
       const updated = await Bridge.chatThreadRename(id, clean);
+      if (seq !== actionSeq || !isOpen) return;
       renamingId = null;
       threads = threads.map((item) => (item.id === id ? updated : item));
+      pendingAction = false;
       renderList(restoreKey);
     } catch (err) {
+      if (seq !== actionSeq || !isOpen) return;
       setError(
         userErrorText(err, "Não foi possível renomear a conversa.", {
           context: "views.chat.history.rename",
         }),
       );
+    } finally {
+      if (seq === actionSeq) {
+        pendingAction = false;
+        if (isOpen) syncBusy();
+      }
     }
   }
 
   async function removeThread(id: string) {
-    if (opts.isBusy()) return;
+    if (isDrawerBusy()) return;
+    confirmingDeleteId = null;
+    pendingAction = true;
+    const seq = ++actionSeq;
+    syncBusy();
     setError("");
-    const removed = threads.find((item) => item.id === id);
+    const removedIdx = threads.findIndex((item) => item.id === id);
+    const removed = removedIdx >= 0 ? threads[removedIdx] : undefined;
     try {
       const res = await Bridge.chatThreadDelete(id);
+      if (seq !== actionSeq || !isOpen) return;
       if (renamingId === id) renamingId = null;
-      threads = threads.filter((item) => item.id !== id);
+      const remaining = threads.filter((item) => item.id !== id);
+      const nextThread =
+        remaining[removedIdx] ?? remaining[removedIdx - 1] ?? null;
+      threads = remaining;
       if (res.clearedActive || State.activeThreadId === id) {
         State.droppedFile = null;
         State.droppedFileReady = false;
@@ -317,7 +372,10 @@ export function buildHistoryDrawer(
         State.setChatThread(null, []);
         opts.onThreadChanged();
       }
-      renderList();
+      pendingAction = false;
+      renderList(
+        nextThread ? `chat-history:${nextThread.id}:delete` : undefined,
+      );
       announce(
         removed?.title
           ? `Conversa "${removed.title}" excluída.`
@@ -325,17 +383,23 @@ export function buildHistoryDrawer(
         { politeness: "polite" },
       );
     } catch (err) {
+      if (seq !== actionSeq || !isOpen) return;
       setError(
         userErrorText(err, "Não foi possível excluir a conversa.", {
           context: "views.chat.history.delete",
         }),
       );
+    } finally {
+      if (seq === actionSeq) {
+        pendingAction = false;
+        if (isOpen) syncBusy();
+      }
     }
   }
 
   function renderList(restoreFocusKey?: string) {
     syncNotice();
-    const busy = opts.isBusy();
+    const busy = isDrawerBusy();
     const active = document.activeElement as HTMLElement | null;
     const hadFocusInList = Boolean(active && listEl.contains(active));
 
@@ -464,54 +528,103 @@ export function buildHistoryDrawer(
           );
 
           const renameKey = `chat-history:${item.id}:rename`;
-          const renameBtn = h("button", {
-            type: "button",
-            class: "chat-history-action-btn chat-history-rename-btn",
-            disabled: busy,
-            title: "Renomear conversa",
-            "aria-label": `Renomear ${item.title}`,
-            "data-focus-key": renameKey,
-            text: "Renomear",
-            onclick: (e: Event) => {
-              e.stopPropagation();
-              renamingId = item.id;
-              renderList();
-            },
-          });
           const deleteKey = `chat-history:${item.id}:delete`;
-          const deleteBtn = h(
-            "button",
-            {
+          const confirmKey = `chat-history:${item.id}:delete-confirm`;
+          const cancelDeleteKey = `chat-history:${item.id}:delete-cancel`;
+
+          const actionsWrap = h("div", { class: "chat-history-item-actions" });
+          if (confirmingDeleteId === item.id) {
+            const onConfirmEsc = (e: Event) => {
+              if ((e as KeyboardEvent).key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                confirmingDeleteId = null;
+                renderList(deleteKey);
+              }
+            };
+            const confirmBtn = h("button", {
               type: "button",
-              class: "chat-history-action-btn chat-history-delete-btn",
+              class:
+                "chat-history-action-btn chat-history-delete-confirm-btn is-armed",
               disabled: busy,
-              title: "Excluir conversa",
-              "aria-label": `Excluir ${item.title}`,
-              "data-focus-key": deleteKey,
+              ...(pendingAction ? { "aria-busy": "true" } : {}),
+              title: "Confirmar exclusão da conversa",
+              "aria-label": `Confirmar exclusão de ${item.title}`,
+              "data-focus-key": confirmKey,
+              text: "Confirmar",
               onclick: (e: Event) => {
                 e.stopPropagation();
                 void removeThread(item.id);
               },
-            },
-            svg(ICONS.trash, 11, { stroke: 1.8 }),
-          );
+              onkeydown: onConfirmEsc,
+            });
+            const cancelDeleteBtn = h("button", {
+              type: "button",
+              class: "chat-history-action-btn chat-history-cancel-btn",
+              disabled: busy,
+              title: "Cancelar exclusão",
+              "aria-label": `Cancelar exclusão de ${item.title}`,
+              "data-focus-key": cancelDeleteKey,
+              text: "Cancelar",
+              onclick: (e: Event) => {
+                e.stopPropagation();
+                confirmingDeleteId = null;
+                renderList(deleteKey);
+              },
+              onkeydown: onConfirmEsc,
+            });
+            if (restoreFocusKey === confirmKey) restoreTarget = confirmBtn;
+            actionsWrap.append(confirmBtn, cancelDeleteBtn);
+          } else {
+            const renameBtn = h("button", {
+              type: "button",
+              class: "chat-history-action-btn chat-history-rename-btn",
+              disabled: busy,
+              ...(pendingAction ? { "aria-busy": "true" } : {}),
+              title: "Renomear conversa",
+              "aria-label": `Renomear ${item.title}`,
+              "data-focus-key": renameKey,
+              text: "Renomear",
+              onclick: (e: Event) => {
+                e.stopPropagation();
+                if (isDrawerBusy()) return;
+                confirmingDeleteId = null;
+                renamingId = item.id;
+                renderList();
+              },
+            });
+            const deleteBtn = h(
+              "button",
+              {
+                type: "button",
+                class: "chat-history-action-btn chat-history-delete-btn",
+                disabled: busy,
+                ...(pendingAction ? { "aria-busy": "true" } : {}),
+                title: "Excluir conversa",
+                "aria-label": `Excluir ${item.title}`,
+                "data-focus-key": deleteKey,
+                onclick: (e: Event) => {
+                  e.stopPropagation();
+                  if (isDrawerBusy()) return;
+                  renamingId = null;
+                  confirmingDeleteId = item.id;
+                  renderList(confirmKey);
+                },
+              },
+              svg(ICONS.trash, 11, { stroke: 1.8 }),
+            );
+            if (restoreFocusKey === renameKey) restoreTarget = renameBtn;
+            else if (restoreFocusKey === deleteKey) restoreTarget = deleteBtn;
+            actionsWrap.append(renameBtn, deleteBtn);
+          }
 
-          if (restoreFocusKey === renameKey) restoreTarget = renameBtn;
-          else if (restoreFocusKey === selectKey) restoreTarget = selectBtn;
+          if (restoreFocusKey === selectKey) restoreTarget = selectBtn;
 
-          row.append(
-            selectBtn,
-            h(
-              "div",
-              { class: "chat-history-item-actions" },
-              renameBtn,
-              deleteBtn,
-            ),
-          );
+          row.append(selectBtn, actionsWrap);
           listEl.append(row);
         }
 
-        if (hadFocusInList && restoreTarget) {
+        if ((hadFocusInList || restoreFocusKey) && restoreTarget) {
           restoreTarget.focus();
         }
       },
@@ -546,6 +659,8 @@ export function buildHistoryDrawer(
     el.hidden = false;
     el.classList.add("on");
     renamingId = null;
+    confirmingDeleteId = null;
+    pendingAction = false;
     syncNotice();
     syncBusy();
     opts.onToggle(true);
@@ -556,8 +671,11 @@ export function buildHistoryDrawer(
   function close(restoreFocus = false) {
     if (!isOpen) return;
     cancelPendingSearch();
+    actionSeq++;
+    pendingAction = false;
     isOpen = false;
     renamingId = null;
+    confirmingDeleteId = null;
     el.classList.remove("on");
     el.hidden = true;
     opts.onToggle(false);
@@ -566,6 +684,12 @@ export function buildHistoryDrawer(
 
   function handleEscape(): boolean {
     if (!isOpen) return false;
+    if (confirmingDeleteId !== null) {
+      const id = confirmingDeleteId;
+      confirmingDeleteId = null;
+      renderList(`chat-history:${id}:delete`);
+      return true;
+    }
     if (renamingId !== null) {
       const id = renamingId;
       renamingId = null;

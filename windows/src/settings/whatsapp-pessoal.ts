@@ -3,10 +3,10 @@
 // grupos que o dono ligar, com "não ler esta conversa" por conversa. O texto lido fica no
 // armazenamento cifrado do Rust; esta tela só vê códigos, nomes de conversa e contagens.
 
-import { Bridge, onEvent } from "../core/bridge";
+import { Bridge } from "../core/bridge";
 import { statusBanner } from "../core/live-region";
 import { userErrorBanner } from "../core/user-error";
-import { createInlineConfirmScope, errorState } from "../hub/ui";
+import { createInlineConfirmScope } from "../hub/ui";
 import {
   pessoalAudioLine,
   pessoalLinkColor,
@@ -27,9 +27,11 @@ import { chatProprioSection } from "./chat-proprio";
 import { clear, h } from "../views/dom";
 import { t, tl } from "../i18n/i18n";
 import {
+  bindSettingsSection,
   guardAsyncButton,
   labeledRow,
   setSwitch,
+  wireConnectionTest,
   wireDestructiveAction,
 } from "./parts";
 
@@ -103,12 +105,10 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   });
   const saveNote = h("div", {});
 
-  const switchState = setSwitch;
-
   async function save(change: Partial<{ enabled: boolean }> = {}) {
     const p = view?.prefs;
     if (!p) {
-      if (change.enabled !== undefined) switchState(enableSwitch, false);
+      if (change.enabled !== undefined) setSwitch(enableSwitch, false);
       return false;
     }
     const port = Number(portInput.value);
@@ -126,7 +126,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
       });
       return true;
     } catch (err) {
-      if (change.enabled !== undefined) switchState(enableSwitch, p.enabled);
+      if (change.enabled !== undefined) setSwitch(enableSwitch, p.enabled);
       saveNote.append(
         userErrorBanner(err, {
           fallback:
@@ -179,29 +179,22 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
       },
     });
   });
-  testBtn.addEventListener(
-    "click",
-    guardAsyncButton(testBtn as HTMLButtonElement, async () => {
-      testing = true;
+  wireConnectionTest(testBtn as HTMLButtonElement, {
+    test: () => Bridge.pessoalTest(),
+    errorHost: saveNote,
+    errorFallback: "Não foi possível testar a ponte do WhatsApp pessoal.",
+    errorContext: "settings.whatsappPessoal.test",
+    onReset: () => {
       testResult = null;
-      clear(saveNote);
+    },
+    onResult: (result) => {
+      testResult = result ?? null;
+    },
+    onTestingChange: (active) => {
+      testing = active;
       drawAdvanced();
-      try {
-        testResult = (await Bridge.pessoalTest()) ?? null;
-      } catch (err) {
-        testResult = null;
-        saveNote.append(
-          userErrorBanner(err, {
-            fallback: "Não foi possível testar a ponte do WhatsApp pessoal.",
-            context: "settings.whatsappPessoal.test",
-          }),
-        );
-      } finally {
-        testing = false;
-        drawAdvanced();
-      }
-    }),
-  );
+    },
+  });
 
   const pageHidden = () => document.visibilityState === "hidden";
 
@@ -386,7 +379,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     advanced.style.display = showAdvanced ? "" : "none";
     const v = view;
     if (!v) return;
-    switchState(autoStartSwitch, autoStart);
+    setSwitch(autoStartSwitch, autoStart);
     autoStartHint.style.display = autoStart ? "" : "none";
     autoStartHint.textContent = t(
       "Lumen starts it on this computer only (127.0.0.1), with its own data folder at {path}. A bridge you started yourself is never stopped by Lumen.",
@@ -412,7 +405,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
     const v = view;
     if (!v) return;
     if (!fieldsFilled) fillFields(v);
-    switchState(enableSwitch, v.prefs.enabled);
+    setSwitch(enableSwitch, v.prefs.enabled);
     body.style.display = v.prefs.enabled ? "" : "none";
 
     const parts: HTMLElement[] = [
@@ -534,56 +527,20 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
   body.style.display = "none";
   advanced.style.display = "none";
 
-  let loadingSettings = false;
-  const showLoadError = () => {
-    if (view) return;
-    enableRow.style.display = "none";
-    body.style.display = "none";
-    clear(stateBox);
-    stateBox.append(
-      errorState(
-        "Não foi possível carregar o WhatsApp pessoal",
-        "Não foi possível ler as configurações do WhatsApp pessoal agora. Tente novamente.",
-        () => void loadSettings(),
-        "Tentar de novo",
-      ),
-    );
-  };
-
-  const apply = (v: PessoalView | null) => {
-    if (!v) {
-      showLoadError();
-      return;
-    }
-    clear(stateBox);
-    enableRow.style.display = "";
-    view = v;
-    draw();
-  };
-
-  const loadSettings = async () => {
-    if (loadingSettings) return;
-    loadingSettings = true;
-    try {
-      const v = await Bridge.pessoalSettings();
-      apply(v);
-    } catch {
-      showLoadError();
-    } finally {
-      loadingSettings = false;
-    }
-  };
-  void loadSettings();
-  let off: (() => void) | null = null;
-  void onEvent<PessoalView>("whatsapp-pessoal", (v) => {
-    // Uma seção desenhada de novo (outra página, troca de idioma) deixa esta para trás.
-    if (!section.isConnected && view) {
-      off?.();
-      return;
-    }
-    apply(v);
-  }).then((unlisten) => {
-    off = unlisten;
+  bindSettingsSection<PessoalView>({
+    section,
+    stateBox,
+    enableRow,
+    body,
+    event: "whatsapp-pessoal",
+    load: () => Bridge.pessoalSettings(),
+    onView: (v) => {
+      view = v;
+      draw();
+    },
+    errorTitle: "Não foi possível carregar o WhatsApp pessoal",
+    errorDetail:
+      "Não foi possível ler as configurações do WhatsApp pessoal agora. Tente novamente.",
   });
   return section;
 }

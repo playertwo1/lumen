@@ -181,6 +181,36 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
   );
   assert.match(css, /\.np-pill-controls\s*\{[^}]*gap:\s*4px/s);
   assert.match(css, /\.ag-day-btn\s*\{[^}]*min-height:\s*var\(--target-min\)/s);
+  assert.match(
+    css,
+    /\.gh-row\s*\{[^}]*min-height:\s*var\(--target-min\)[^}]*height:\s*var\(--target-min\)/s,
+    ".gh-row must meet 24px minimum height via --target-min",
+  );
+  assert.match(
+    css,
+    /\.gh-list\s*\{[^}]*max-height:\s*calc\(3\s*\*\s*var\(--target-min\)\)/s,
+    ".gh-list must accommodate three 24px rows",
+  );
+  assert.match(
+    css,
+    /\.gh-stat\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+    ".gh-stat must meet 24px minimum height via --target-min",
+  );
+  assert.match(
+    css,
+    /\.ag-join\.small\s*\{[^}]*min-height:\s*var\(--target-min\)[^}]*min-width:\s*var\(--target-min\)/s,
+    ".ag-join.small must meet 24x24px minimum size via --target-min",
+  );
+  assert.match(
+    css,
+    /\.ag-row\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+    ".ag-row must meet 24px minimum height via --target-min",
+  );
+  assert.match(
+    css,
+    /\.mail-more-menu\s+button\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
+    ".mail-more-menu button must meet 24px minimum height via --target-min",
+  );
 });
 
 test("Hub controls expand via ::before and preserve ::after checkmarks", () => {

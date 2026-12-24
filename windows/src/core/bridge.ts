@@ -1733,8 +1733,6 @@ export const MochiBridge = {
     call<boolean>("mochi_remove_queued_message", { id }),
   interruptRun: (id?: number | null) =>
     call<MochiQueuedMessage | null>("mochi_interrupt_run", { id: id ?? null }),
-  listQueuedMessages: () =>
-    call<MochiQueuedMessage[]>("mochi_list_queued_messages"),
   mcpStatus: () => call<McpAgentStatus[]>("mochi_mcp_status"),
   mcpPreview: (agent: string, install: boolean) =>
     callOrThrow<AgentHookPlan>("mochi_mcp_preview", { agent, install }),

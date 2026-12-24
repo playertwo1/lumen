@@ -911,11 +911,11 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     summaryNote.textContent = summaryDescription(engine);
     const info = summaryAvailability(engine, backends);
     summaryStatus.textContent = info.text;
-    summaryStatus.style.color = info.ready
-      ? "var(--hub-green, #22c55e)"
-      : info.warn
-        ? "#f5a524"
-        : "";
+    summaryStatus.classList.toggle("is-ready", Boolean(info.ready));
+    summaryStatus.classList.toggle(
+      "is-warn",
+      !info.ready && Boolean(info.warn),
+    );
     summaryStatus.hidden = !info.text;
   };
   renderSummaryDetails(currentSummaryEngine, status.summaryBackends);

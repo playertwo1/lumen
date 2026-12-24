@@ -1757,3 +1757,363 @@ test("anchor navigation expands nested closed details from inner to outer and ke
   assert.equal(outerDrawer.open, false);
   assert.equal(siblingOuter.open, false);
 });
+
+test("overlapping async Flow renders run late onLeave immediately without clobbering the active page", async () => {
+  const root = dom.root();
+  const events = [];
+  let releaseAgenda = null;
+  let capturedAgendaCtx = null;
+  let capturedNotesCtx = null;
+
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: {
+      ...Object.fromEntries(
+        FLOW_PAGES.map((page) => [
+          page.id,
+          (container) => {
+            container.append(h("h1", { text: page.title() }));
+          },
+        ]),
+      ),
+      agenda: async (container, ctx) => {
+        capturedAgendaCtx = ctx;
+        await new Promise((resolve) => {
+          releaseAgenda = resolve;
+        });
+        ctx.onLeave = () => {
+          events.push("agenda:leave");
+        };
+        container.append(h("h1", { text: "Agenda" }));
+      },
+      notes: (container, ctx) => {
+        capturedNotesCtx = ctx;
+        ctx.onLeave = () => {
+          events.push("notes:leave");
+          throw new Error("notes cleanup boom");
+        };
+        container.append(h("h1", { text: "Notes" }));
+      },
+      vigia: (container) => {
+        container.append(h("h1", { text: "Vigia" }));
+      },
+    },
+    renderNotch: async () => {},
+  });
+
+  hub.navigate("agenda");
+  await settle();
+  assert.equal(hub.current(), "agenda");
+  assert.ok(releaseAgenda, "agenda renderer must be awaiting");
+
+  hub.navigate("notes");
+  await settle();
+  assert.equal(hub.current(), "notes");
+  assert.notEqual(capturedAgendaCtx, capturedNotesCtx);
+  assert.deepEqual(events, []);
+
+  // Late completion of superseded agenda render must run its cleanup immediately
+  // without touching notes's active cleanup.
+  releaseAgenda();
+  await settle();
+  assert.deepEqual(events, ["agenda:leave"]);
+  assert.equal(hub.current(), "notes");
+  assert.equal(root.find("H1")[0].textContent, "Notes");
+
+  // Leaving notes runs notes's cleanup (and swallows any cleanup error).
+  hub.navigate("vigia");
+  await settle();
+  assert.deepEqual(events, ["agenda:leave", "notes:leave"]);
+  assert.equal(hub.current(), "vigia");
+  assert.equal(root.find("H1")[0].textContent, "Vigia");
+});
+
+test("chained ctx.onLeave helpers isolate disposed navigations from active pages and avoid double cleanup", async () => {
+  const root = dom.root();
+  const events = [];
+  let releaseHelper = null;
+  let staleReadBeforeAssign = "not-checked";
+
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: {
+      ...Object.fromEntries(
+        FLOW_PAGES.map((page) => [
+          page.id,
+          (container) => {
+            container.append(h("h1", { text: page.title() }));
+          },
+        ]),
+      ),
+      computador: async (container, ctx) => {
+        ctx.onLeave = () => {
+          events.push("computador:initial");
+        };
+        await new Promise((resolve) => {
+          releaseHelper = resolve;
+        });
+        const anterior = ctx.onLeave;
+        staleReadBeforeAssign = anterior;
+        ctx.onLeave = () => {
+          anterior?.();
+          events.push("computador:observacao");
+        };
+        container.append(h("h1", { text: "Computador" }));
+      },
+      notes: (container, ctx) => {
+        ctx.onLeave = () => {
+          events.push("notes:leave");
+        };
+        container.append(h("h1", { text: "Notes" }));
+      },
+      vigia: (container) => {
+        container.append(h("h1", { text: "Vigia" }));
+      },
+    },
+    renderNotch: async () => {},
+  });
+
+  // 1. Superseded before chained helper finishes:
+  // initial cleanup runs once on switch; late getter returns undefined;
+  // late setter runs only the helper cleanup without touching notes.
+  hub.navigate("computador");
+  await settle();
+  hub.navigate("notes");
+  await settle();
+  assert.deepEqual(events, ["computador:initial"]);
+
+  releaseHelper();
+  await settle();
+  assert.equal(staleReadBeforeAssign, undefined);
+  assert.deepEqual(events, ["computador:initial", "computador:observacao"]);
+
+  // Notes cleanup is still intact and runs when leaving notes.
+  hub.navigate("vigia");
+  await settle();
+  assert.deepEqual(events, [
+    "computador:initial",
+    "computador:observacao",
+    "notes:leave",
+  ]);
+
+  // 2. Non-overlapping navigation still chains both cleanups normally.
+  events.length = 0;
+  releaseHelper = null;
+  staleReadBeforeAssign = "not-checked";
+  hub.navigate("computador");
+  await settle();
+  releaseHelper();
+  await settle();
+  assert.equal(typeof staleReadBeforeAssign, "function");
+  assert.deepEqual(events, []);
+
+  hub.navigate("vigia");
+  await settle();
+  assert.deepEqual(events, ["computador:initial", "computador:observacao"]);
+});
+
+test("stale renderNotch cleanup runs immediately upon resolution without overwriting active page cleanup", async () => {
+  const root = dom.root();
+  const events = [];
+  let releaseNotch = null;
+
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: {
+      ...Object.fromEntries(
+        FLOW_PAGES.map((page) => [
+          page.id,
+          (container) => {
+            container.append(h("h1", { text: page.title() }));
+          },
+        ]),
+      ),
+      vigia: (container, ctx) => {
+        ctx.onLeave = () => {
+          events.push("vigia:leave");
+        };
+        container.append(h("h1", { text: "Vigia" }));
+      },
+      notes: (container) => {
+        container.append(h("h1", { text: "Notes" }));
+      },
+    },
+    renderNotch: async (pageId) => {
+      if (pageId === "general") {
+        await new Promise((resolve) => {
+          releaseNotch = resolve;
+        });
+        return () => {
+          events.push("general:notch-leave");
+          throw new Error("stale notch cleanup error");
+        };
+      }
+      return undefined;
+    },
+  });
+
+  hub.navigate("general");
+  await settle();
+  assert.equal(hub.current(), "general");
+  assert.ok(releaseNotch, "renderNotch must be awaiting");
+
+  hub.navigate("vigia");
+  await settle();
+  assert.equal(hub.current(), "vigia");
+  assert.deepEqual(events, []);
+
+  // Resolving the stale Notch render runs its cleanup immediately and defensively.
+  releaseNotch();
+  await settle();
+  assert.deepEqual(events, ["general:notch-leave"]);
+  assert.equal(hub.current(), "vigia");
+
+  // Leaving vigia still invokes vigia's own cleanup.
+  hub.navigate("notes");
+  await settle();
+  assert.deepEqual(events, ["general:notch-leave", "vigia:leave"]);
+});
+
+test("failed async render disposes only its own cleanup and never affects a newer navigation", async () => {
+  const root = dom.root();
+  const events = [];
+  let rejectStale = null;
+
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: {
+      ...Object.fromEntries(
+        FLOW_PAGES.map((page) => [
+          page.id,
+          (container) => {
+            container.append(h("h1", { text: page.title() }));
+          },
+        ]),
+      ),
+      agenda: async (_container, ctx) => {
+        ctx.onLeave = () => {
+          events.push("agenda:failed-leave");
+        };
+        throw new Error("agenda fetch failed");
+      },
+      clima: async (_container, ctx) => {
+        ctx.onLeave = () => {
+          events.push("clima:stale-leave");
+        };
+        await new Promise((_resolve, reject) => {
+          rejectStale = reject;
+        });
+      },
+      notes: (container, ctx) => {
+        ctx.onLeave = () => {
+          events.push("notes:leave");
+        };
+        container.append(h("h1", { text: "Notes" }));
+      },
+      vigia: (container) => {
+        container.append(h("h1", { text: "Vigia" }));
+      },
+    },
+    renderNotch: async () => {},
+  });
+
+  // 1. Active failing render disposes its own registered cleanup once and shows error state.
+  hub.navigate("agenda");
+  await settle();
+  assert.deepEqual(events, ["agenda:failed-leave"]);
+  assert.ok(
+    root.textContent.includes(t("Could not open this page")),
+    "error card should be displayed for failed active render",
+  );
+
+  // Navigating away does not re-run the failed render's cleanup.
+  hub.navigate("vigia");
+  await settle();
+  assert.deepEqual(events, ["agenda:failed-leave"]);
+
+  // 2. Superseded render that later throws must not disturb the newer navigation.
+  events.length = 0;
+  hub.navigate("clima");
+  await settle();
+  hub.navigate("notes");
+  await settle();
+  assert.deepEqual(events, ["clima:stale-leave"]);
+  assert.equal(hub.current(), "notes");
+
+  rejectStale(new Error("clima late failure"));
+  await settle();
+  assert.deepEqual(events, ["clima:stale-leave"]);
+  assert.equal(hub.current(), "notes");
+  assert.equal(root.find("H1")[0].textContent, "Notes");
+
+  hub.navigate("vigia");
+  await settle();
+  assert.deepEqual(events, ["clima:stale-leave", "notes:leave"]);
+});
+
+test("HubContext additive cleanup runs in reverse order, isolates errors, ignores stale navigate, and runs onMount after append", async () => {
+  const root = dom.root();
+  const events = [];
+  let staleCtx = null;
+
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: {
+      ...Object.fromEntries(
+        FLOW_PAGES.map((page) => [
+          page.id,
+          (container) => {
+            container.append(h("h1", { text: page.title() }));
+          },
+        ]),
+      ),
+      notes: (container, ctx) => {
+        staleCtx = ctx;
+        const marker = h("h1", { text: "Notes" });
+        container.append(marker);
+        ctx.onLeave = () => {
+          events.push("notes:first-leave");
+        };
+        ctx.onLeave = () => {
+          events.push("notes:throwing-leave");
+          throw new Error("boom");
+        };
+        ctx.addCleanup?.(() => {
+          events.push("notes:last-leave");
+        });
+        ctx.onMount = () => {
+          events.push(`notes:mount:inRoot=${root.find("H1").includes(marker)}`);
+        };
+      },
+      vigia: (container) => {
+        container.append(h("h1", { text: "Vigia" }));
+      },
+    },
+    renderNotch: async () => {},
+  });
+
+  hub.navigate("notes");
+  await settle();
+  assert.deepEqual(events, ["notes:mount:inRoot=true"]);
+
+  hub.navigate("vigia");
+  await settle();
+  assert.deepEqual(events, [
+    "notes:mount:inRoot=true",
+    "notes:last-leave",
+    "notes:throwing-leave",
+    "notes:first-leave",
+  ]);
+  assert.equal(hub.current(), "vigia");
+
+  // Stale navigate from disposed context must be a safe no-op.
+  staleCtx.navigate("notes");
+  await settle();
+  assert.equal(hub.current(), "vigia");
+
+  // Late cleanup registered on disposed context runs immediately.
+  staleCtx.addCleanup?.(() => {
+    events.push("notes:late-cleanup");
+  });
+  assert.equal(events.at(-1), "notes:late-cleanup");
+});

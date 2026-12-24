@@ -2872,6 +2872,7 @@ mod tests {
             time_zone: TODO_TIME_ZONE.into(),
             alert_minutes: 15,
             priority: TodoPriority::Normal,
+            tags: Vec::new(),
             subtasks: Vec::new(),
             recurrence: None,
             series_id: None,

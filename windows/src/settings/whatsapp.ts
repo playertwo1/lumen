@@ -3,7 +3,7 @@
 // releases on that click only; the QR to link WhatsApp shows right here. The gateway's address and
 // credential go to the credential store through Rust, which never hands the credential back.
 
-import { Bridge, onEvent } from "../core/bridge";
+import { Bridge } from "../core/bridge";
 import { userErrorBanner } from "../core/user-error";
 import {
   DEFAULT_PORT,
@@ -23,16 +23,17 @@ import {
   type WaPrefs,
   type WaSettingsView,
 } from "../core/whatsapp";
-import { clear, h } from "../views/dom";
-import { errorState } from "../hub/ui";
+import { h } from "../views/dom";
 import { alertBanner } from "../core/live-region";
 import { t, tl } from "../i18n/i18n";
 import {
+  bindSettingsSection,
   guardAsyncButton,
   labeledRow,
   selectField,
   setSwitch,
   textField,
+  wireConnectionTest,
   wireDestructiveAction,
 } from "./parts";
 
@@ -185,8 +186,6 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   const testNote = h("div", { class: "hint" });
   const saveNote = h("div", {});
 
-  const switchState = setSwitch;
-
   async function setOptions(
     change: Partial<{
       enabled: boolean;
@@ -298,32 +297,26 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
       await saveGateway("");
     },
   });
-  testBtn.addEventListener(
-    "click",
-    guardAsyncButton(testBtn as HTMLButtonElement, async () => {
+  wireConnectionTest(testBtn as HTMLButtonElement, {
+    beforeTest: () => {
       const typed = credentialInput.value.trim();
-      if (!(await saveGateway(typed ? typed : null))) return;
-      testing = true;
+      return saveGateway(typed ? typed : null);
+    },
+    test: () => Bridge.whatsappTest(),
+    errorHost: saveNote,
+    errorFallback: "Não foi possível testar a conexão do WhatsApp.",
+    errorContext: "settings.whatsapp.test",
+    onReset: () => {
       testResult = "";
+    },
+    onResult: (result) => {
+      testResult = result ? testResultLabel(result, selectedGateway()) : "";
+    },
+    onTestingChange: (active) => {
+      testing = active;
       drawAdvanced();
-      try {
-        const result = await Bridge.whatsappTest();
-        testResult = result ? testResultLabel(result, selectedGateway()) : "";
-      } catch (err) {
-        testResult = "";
-        clear(saveNote);
-        saveNote.append(
-          userErrorBanner(err, {
-            fallback: "Não foi possível testar a conexão do WhatsApp.",
-            context: "settings.whatsapp.test",
-          }),
-        );
-      } finally {
-        testing = false;
-        drawAdvanced();
-      }
-    }),
-  );
+    },
+  });
 
   // ── Drawn from each report ──
 
@@ -341,7 +334,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     credentialRemove.style.display = v.hasCredential ? "" : "none";
     credentialRow.style.display = kind === "orbit" ? "none" : "";
     orbitHint.style.display = kind === "orbit" ? "" : "none";
-    switchState(autoStartSwitch, autoStart);
+    setSwitch(autoStartSwitch, autoStart);
     autoStartBlock.replaceChildren();
     if (kind === "gowa") {
       autoStartBlock.append(
@@ -471,7 +464,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
             }),
             h("button", {
               text: "Atualizar QR",
-              onclick: () => void loadSettings(),
+              onclick: () => void reloadSettings(),
             }),
           ),
         );
@@ -488,9 +481,9 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     if (!fieldsFilled || (install !== lastInstall && v.install.step === "done"))
       fillFields(v);
     lastInstall = install;
-    switchState(enableSwitch, v.prefs.enabled);
-    switchState(muteSwitch, v.prefs.muteGroups);
-    switchState(readSwitch, v.prefs.markReadOnOpen);
+    setSwitch(enableSwitch, v.prefs.enabled);
+    setSwitch(muteSwitch, v.prefs.muteGroups);
+    setSwitch(readSwitch, v.prefs.markReadOnOpen);
     body.style.display = v.prefs.enabled ? "" : "none";
     const silenced = silenceLabel(v.prefs.silencedUntil, Date.now());
     silenceNote.textContent = silenced ?? "";
@@ -601,58 +594,20 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   body.style.display = "none";
   advanced.style.display = "none";
 
-  let loadingSettings = false;
-
-  const showLoadError = () => {
-    if (view) return;
-    enableRow.style.display = "none";
-    body.style.display = "none";
-    clear(stateBox);
-    stateBox.append(
-      errorState(
-        "Não foi possível carregar o WhatsApp",
-        "Não foi possível ler as configurações do WhatsApp agora. Tente novamente.",
-        () => void loadSettings(),
-        "Tentar de novo",
-      ),
-    );
-  };
-
-  const apply = (v: WaSettingsView | null) => {
-    if (!v) {
-      showLoadError();
-      return;
-    }
-    clear(stateBox);
-    enableRow.style.display = "";
-    view = v;
-    draw();
-  };
-
-  const loadSettings = async () => {
-    if (loadingSettings) return;
-    loadingSettings = true;
-    try {
-      const v = await Bridge.whatsappSettings();
-      apply(v);
-    } catch {
-      showLoadError();
-    } finally {
-      loadingSettings = false;
-    }
-  };
-
-  void loadSettings();
-  let off: (() => void) | null = null;
-  void onEvent<WaSettingsView>("whatsapp-settings", (v) => {
-    // A section drawn again (another page, a language change) leaves this one behind.
-    if (!section.isConnected && view) {
-      off?.();
-      return;
-    }
-    apply(v);
-  }).then((unlisten) => {
-    off = unlisten;
+  const reloadSettings = bindSettingsSection<WaSettingsView>({
+    section,
+    stateBox,
+    enableRow,
+    body,
+    event: "whatsapp-settings",
+    load: () => Bridge.whatsappSettings(),
+    onView: (v) => {
+      view = v;
+      draw();
+    },
+    errorTitle: "Não foi possível carregar o WhatsApp",
+    errorDetail:
+      "Não foi possível ler as configurações do WhatsApp agora. Tente novamente.",
   });
   return section;
 }

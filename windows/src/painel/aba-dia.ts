@@ -6,7 +6,12 @@
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
 // gravado daqui: cada clique chama o que o painel passa (os comandos ficam em painel.ts).
 
-import { h, labeledField, scrollableRegion } from "../views/dom";
+import {
+  armedActionButton,
+  h,
+  labeledField,
+  scrollableRegion,
+} from "../views/dom";
 import { itemActionLabel, paneHead } from "./acessibilidade";
 import {
   alertBanner,
@@ -20,8 +25,13 @@ import { createProposalEditor } from "../views/tasks";
 import { Bridge } from "../core/bridge";
 import type { HistorySession } from "../core/agent-usage";
 import { IlhaBridge, eventTime, type IslandEvent } from "../core/ilha-info";
-import type { AgingPromiseItem, BalancoSemanal } from "../core/balanco-semanal";
-import type { KanbanCard } from "../core/kanban";
+import {
+  formatarDataOriginalBalanco,
+  formatarDiaSugeridoBalanco,
+  type AgingPromiseItem,
+  type BalancoSemanal,
+} from "../core/balanco-semanal";
+import type { KanbanCard, KanbanColumn } from "../core/kanban";
 import type { AgentRow } from "../core/painel";
 import type {
   TodoItem,
@@ -112,6 +122,8 @@ export interface DiaTabOptions {
   openPauta?: (item: ItemPautaDia) => void;
   /** "Cobrar" de um item aguardando resposta: cria rascunho no WhatsApp ou no e-mail pessoal, sem enviar. */
   cobrarPauta?: (item: ItemPautaDia) => void;
+  /** Itens da pauta com cobrança em andamento (desabilita o botão para evitar duplo clique). */
+  pautaCobrarBusy?: ReadonlySet<string>;
   /** As sessões de agentes em execução ou recém-concluídas, exibidas em "Em andamento". */
   agentes: AgenteEmAndamento[];
   openPrecisa(item: ItemPrecisa): void;
@@ -131,9 +143,17 @@ export interface DiaTabOptions {
   openAgentsToday?: () => void;
   /** Cartão determinístico "Balanço da semana" (sexta à tarde ou segunda de manhã). */
   balancoSemanal?: BalancoSemanal | null;
-  onBalancoReschedule?: (taskId: string, dueDate: string) => void;
+  onBalancoReschedule?: (
+    taskId: string,
+    dueDate: string,
+    previousDueDate?: string | null,
+  ) => void;
   onBalancoDropTask?: (taskId: string) => void;
-  onBalancoResolvePromise?: (promise: AgingPromiseItem) => void;
+  onBalancoResolvePromise?: (
+    promise: AgingPromiseItem,
+    previousColumn?: KanbanColumn,
+  ) => void;
+  onBalancoDismiss?: (weekKey: string) => void;
 }
 
 /** O que a proposta de tarefa precisa para aparecer: o relógio, o estado do modelo, e as ações do cartão. */
@@ -888,13 +908,16 @@ function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
     buttons.push(btn);
   }
   if (cobrar !== null) {
-    const label = t("Follow up");
+    const busy = Boolean(o.pautaCobrarBusy?.has(item.id));
+    const label = busy ? "Preparando…" : t("Follow up");
     const btn = button(
       label,
       () => o.cobrarPauta?.(item),
       "plain",
-      itemActionLabel(label, item.titulo, sub),
+      itemActionLabel(t("Follow up"), item.titulo, sub),
     );
+    btn.disabled = busy;
+    if (busy) btn.setAttribute("aria-busy", "true");
     btn.title =
       cobrar.fonte === "email"
         ? t("Saves a follow-up draft in your personal account, without sending")
@@ -1175,13 +1198,24 @@ export function propostaBloco(o: PropostaOpts): HTMLElement[] {
   return out;
 }
 
-/** Cartão determinístico "Balanço da semana" com ações confirmadas pelo usuário. */
+/** Cartão determinístico "Balanço da semana" com ações inline e desfazer. */
 function balancoSemanalPane(o: DiaTabOptions): HTMLElement | null {
   const b = o.balancoSemanal;
   if (!b?.hasSignals) return null;
   const out = pane("Balanço da semana", ICONS.clipboardList);
   out.classList.add("pn-dia-balanco");
   out.setAttribute("data-balanco-semanal", b.weekKey);
+  const head = out.querySelector(".pn-pane-head");
+  if (o.onBalancoDismiss && head) {
+    const dismissBtn = button(
+      "Concluir balanço",
+      () => o.onBalancoDismiss?.(b.weekKey),
+      "plain",
+    );
+    dismissBtn.classList.add("pn-pane-head-act");
+    dismissBtn.setAttribute("data-balanco-dismiss", b.weekKey);
+    head.append(dismissBtn);
+  }
 
   const resumoPartes: string[] = [];
   if (b.completedCount > 0) {
@@ -1220,6 +1254,8 @@ function balancoSemanalPane(o: DiaTabOptions): HTMLElement | null {
     }),
   );
 
+  const nowDate = new Date(o.now);
+  const suggestedDayLabel = formatarDiaSugeridoBalanco(b.suggestedLightDay);
   const rows: HTMLElement[] = [];
   for (const task of b.slippingTasks.slice(0, 5)) {
     const vezes = task.rollover_count ?? 3;
@@ -1227,29 +1263,38 @@ function balancoSemanalPane(o: DiaTabOptions): HTMLElement | null {
     if (o.onBalancoReschedule) {
       actions.push(
         button(
-          `Mover para ${b.suggestedLightDay}`,
+          `Mover para ${suggestedDayLabel}`,
           () => {
-            if (
-              window.confirm(
-                `Mover "${task.text}" para ${b.suggestedLightDay}?`,
-              )
-            ) {
-              o.onBalancoReschedule?.(task.id, b.suggestedLightDay);
-            }
+            o.onBalancoReschedule?.(
+              task.id,
+              b.suggestedLightDay,
+              task.due_date ?? null,
+            );
           },
           "primary",
         ),
       );
     }
     if (o.onBalancoDropTask) {
-      actions.push(
-        button("Remover", () => {
-          if (window.confirm(`Remover a tarefa "${task.text}"?`)) {
-            o.onBalancoDropTask?.(task.id);
-          }
-        }),
-      );
+      const removeBtn = armedActionButton({
+        idleText: "Remover",
+        armedText: "Confirmar remoção",
+        manageBusy: false,
+        attrs: {
+          class: "pn-btn plain pn-balanco-remove",
+          "data-balanco-remove": task.id,
+        },
+        description: `Remover a tarefa ${task.text}`,
+        onConfirm: () => {
+          o.onBalancoDropTask?.(task.id);
+        },
+      });
+      actions.push(removeBtn.el);
+      if (removeBtn.description) actions.push(removeBtn.description);
     }
+    const originalDueLabel = task.original_due_date
+      ? formatarDataOriginalBalanco(task.original_due_date, nowDate)
+      : "";
     rows.push(
       h(
         "div",
@@ -1260,7 +1305,7 @@ function balancoSemanalPane(o: DiaTabOptions): HTMLElement | null {
           h("div", { class: "pn-row-title", text: task.text }),
           h("div", {
             class: "pn-row-sub",
-            text: `Adiada ${vezes} vezes${task.original_due_date ? ` (desde ${task.original_due_date})` : ""}`,
+            text: `Adiada ${vezes} vezes${originalDueLabel ? ` (desde ${originalDueLabel})` : ""}`,
           }),
         ),
         actions.length > 0
@@ -1291,13 +1336,7 @@ function balancoSemanalPane(o: DiaTabOptions): HTMLElement | null {
               button(
                 "Marcar resolvida",
                 () => {
-                  if (
-                    window.confirm(
-                      `Marcar a promessa "${prom.title}" como resolvida?`,
-                    )
-                  ) {
-                    o.onBalancoResolvePromise?.(prom);
-                  }
+                  o.onBalancoResolvePromise?.(prom, prom.column);
                 },
                 "primary",
               ),

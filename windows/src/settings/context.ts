@@ -10,6 +10,7 @@ import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import type { PageId } from "../hub/shell";
 import { resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
 import { h } from "../views/dom";
+import { closeColorPalette } from "./colors";
 import { setSwitch } from "./parts";
 
 /** Where secrets.rs keeps the keys on this OS. */
@@ -84,6 +85,7 @@ export function mountSaveErrorBanner(container: HTMLElement) {
 }
 
 export function runPageCleanups() {
+  closeColorPalette();
   for (const cleanup of settingsState.pageCleanups.splice(0)) cleanup();
 }
 

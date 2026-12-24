@@ -6,7 +6,7 @@
 // cut page by page, each page given to its recipient. Rust tells the card as it goes
 // (`mail-plan` events).
 
-import { h, clear } from "./dom";
+import { h, clear, scrollableRegion } from "./dom";
 import { onEvent } from "../core/bridge";
 import { fileName } from "../core/diff";
 import {
@@ -17,7 +17,7 @@ import {
   senderName,
   type PlanRun,
 } from "../core/mail";
-import { t } from "../i18n/i18n";
+import { t, tl } from "../i18n/i18n";
 
 const runs = new Map<string, PlanRun>();
 const cards = new Map<string, Set<() => void>>();
@@ -125,7 +125,10 @@ function draw(el: HTMLElement, id: string, summary: string) {
         }),
       ),
     );
-    const rows = h("div", { class: "plan-rows" });
+    const rows = scrollableRegion(
+      h("div", { class: "plan-rows" }),
+      tl("Mail plan"),
+    );
     for (const m of run.mails) {
       const r = h(
         "div",

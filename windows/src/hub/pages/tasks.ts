@@ -33,6 +33,7 @@ import {
   RECURRENCE_OPTIONS,
   buildRecurrence,
   buildUnambiguousConfirmInput,
+  collectTagCounts,
   dateForShortcut,
   formatCalendarButtonLabel,
   formatClockButtonLabel,
@@ -42,6 +43,8 @@ import {
   formatTimeMinutes,
   groupTasks,
   isUnambiguousProposal,
+  MAX_TODO_TAGS,
+  normalizeTags,
   recurrenceLabel,
   runVoiceToggle,
   searchTodos,
@@ -234,6 +237,7 @@ interface ScheduleFieldValues {
   priority: TodoPriority;
   alertMinutes: number;
   recurrenceFreq: string;
+  tags: string[];
 }
 
 function baselineForItem(item: TodoItem): ScheduleFieldValues {
@@ -244,6 +248,7 @@ function baselineForItem(item: TodoItem): ScheduleFieldValues {
     priority: item.priority,
     alertMinutes: item.alert_minutes,
     recurrenceFreq: item.recurrence?.frequency ?? "",
+    tags: normalizeTags(item.tags),
   };
 }
 
@@ -251,13 +256,18 @@ function isScheduleDirty(
   a: ScheduleFieldValues,
   b: ScheduleFieldValues,
 ): boolean {
+  const aTags = normalizeTags(a.tags);
+  const bTags = normalizeTags(b.tags);
+  const tagsChanged =
+    aTags.length !== bTags.length || aTags.some((t, i) => t !== bTags[i]);
   return (
     a.title !== b.title ||
     a.dueDate !== b.dueDate ||
     a.dueTime !== b.dueTime ||
     a.priority !== b.priority ||
     a.alertMinutes !== b.alertMinutes ||
-    a.recurrenceFreq !== b.recurrenceFreq
+    a.recurrenceFreq !== b.recurrenceFreq ||
+    tagsChanged
   );
 }
 
@@ -294,6 +304,7 @@ function createScheduleFields(
     onChange?: (values: ScheduleFieldValues) => void;
     onSavePreset?: (minutes: number) => Promise<TodoShortcutSettings>;
     onRemovePreset?: (minutes: number) => Promise<TodoShortcutSettings>;
+    getSuggestedTags?: () => string[];
   },
 ): ScheduleFieldsHandle {
   let shortcuts = initialShortcuts;
@@ -303,6 +314,7 @@ function createScheduleFields(
   let priority = initial.priority;
   let alertMinutes = initial.alertMinutes;
   let recurrenceFreq = initial.recurrenceFreq;
+  let tags = normalizeTags(initial.tags);
   let activePicker: "calendar" | "time" | "preset" | null = null;
   let lastTriggerBtn: HTMLButtonElement | null = null;
 
@@ -415,6 +427,7 @@ function createScheduleFields(
       priority,
       alertMinutes,
       recurrenceFreq,
+      tags: [...tags],
     };
   }
 
@@ -668,8 +681,92 @@ function createScheduleFields(
     emitChange();
   });
 
+  const tagChipsRow = h("div", { class: "tasks-tag-chips" });
+  const tagListId = `tasks-tag-suggestions-${Math.random().toString(36).slice(2, 8)}`;
+  const tagDatalist = h("datalist", { id: tagListId });
+  const tagInput = h("input", {
+    type: "text",
+    class: "hub-input tasks-tag-input",
+    placeholder: "Adicionar #tag (Enter)",
+    "aria-label": "Adicionar tag",
+    list: tagListId,
+    spellcheck: "false",
+    autocomplete: "off",
+  }) as HTMLInputElement;
+
+  function renderTagChips() {
+    clear(tagChipsRow);
+    for (const tag of tags) {
+      const chipBtn = h(
+        "button",
+        {
+          type: "button",
+          class: "tasks-tag-removable",
+          "aria-label": `Remover tag #${tag}`,
+          onclick: () => {
+            tags = tags.filter((t) => t !== tag);
+            renderTagChips();
+            emitChange();
+          },
+        },
+        h("span", { text: `#${tag}` }),
+        h("span", {
+          class: "tasks-tag-remove-x",
+          "aria-hidden": "true",
+          text: "×",
+        }),
+      );
+      tagChipsRow.append(chipBtn);
+    }
+    clear(tagDatalist);
+    for (const sug of opts.getSuggestedTags?.() ?? []) {
+      if (!tags.includes(sug)) {
+        tagDatalist.append(h("option", { value: `#${sug}` }));
+      }
+    }
+    tagInput.disabled = tags.length >= MAX_TODO_TAGS;
+  }
+
+  function addRawTags(raw: string) {
+    const parts = raw.split(/[\s,]+/).filter(Boolean);
+    if (parts.length === 0) return;
+    const next = normalizeTags([...tags, ...parts]);
+    if (next.length !== tags.length || next.some((t, i) => t !== tags[i])) {
+      tags = next;
+      renderTagChips();
+      emitChange();
+    }
+  }
+
+  tagInput.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" || e.key === ",") {
+      const raw = tagInput.value.trim();
+      if (raw) {
+        e.preventDefault();
+        addRawTags(raw);
+        tagInput.value = "";
+      }
+    } else if (e.key === "Backspace" && !tagInput.value && tags.length > 0) {
+      tags = tags.slice(0, -1);
+      renderTagChips();
+      emitChange();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      opts.onCancelShortcut();
+    }
+  });
+  tagInput.addEventListener("blur", () => {
+    const raw = tagInput.value.trim();
+    if (raw) {
+      addRawTags(raw);
+      tagInput.value = "";
+    }
+  });
+
   rebuildDateChips();
   rebuildTimeChips();
+  renderTagChips();
   syncUI();
 
   const el = h(
@@ -728,6 +825,14 @@ function createScheduleFields(
       h("span", { class: "tasks-field-label", text: "Repetição" }),
       recSelect,
     ),
+    h(
+      "div",
+      { class: "tasks-field-stack tasks-tag-editor" },
+      h("span", { class: "tasks-field-label", text: "Tags" }),
+      tagChipsRow,
+      tagInput,
+      tagDatalist,
+    ),
   );
 
   return {
@@ -759,6 +864,8 @@ export async function tasksPage(
     filter: FilterKind;
     query: string;
     editingId: string | null;
+    tagFilter?: string[];
+    untaggedOnly?: boolean;
   }
 
   const navTarget = _ctx?.consumeNavigationTarget?.() ?? null;
@@ -782,6 +889,9 @@ export async function tasksPage(
   }
   let filter: FilterKind = savedState?.filter ?? "all";
   let query = savedState?.query ?? "";
+  let tagFilter: string[] = normalizeTags(savedState?.tagFilter);
+  let untaggedOnly =
+    Boolean(savedState?.untaggedOnly) && tagFilter.length === 0;
   let draftProposal: TodoProposal | null = null;
   let editingId: string | null =
     !navTarget?.taskId &&
@@ -795,7 +905,13 @@ export async function tasksPage(
       filter,
       query,
       editingId,
+      tagFilter,
+      untaggedOnly,
     });
+  }
+
+  function allKnownTags(): string[] {
+    return collectTagCounts(snap.items).map((entry) => entry.tag);
   }
   let focusTaskId: string | null = navTarget?.taskId ?? null;
   let activeTaskId: string | null = navTarget?.taskId ?? null;
@@ -1697,6 +1813,7 @@ export async function tasksPage(
             priority: proposal.priority ?? "normal",
             alertMinutes: snap.shortcuts.default_alert_minutes,
             recurrenceFreq: "",
+            tags: normalizeTags(proposal.tags),
           };
     draftTargetKey = key;
     activeDraft = { ...initialValues };
@@ -1711,6 +1828,7 @@ export async function tasksPage(
       },
       onSavePreset: saveTimePreset,
       onRemovePreset: removeTimePreset,
+      getSuggestedTags: allKnownTags,
     });
     activeFieldsHandle = fields;
     activeSubmit = () => void submitProposal();
@@ -1728,6 +1846,7 @@ export async function tasksPage(
           due_time: vals.dueTime,
           alert_minutes: vals.alertMinutes,
           priority: vals.priority,
+          tags: vals.tags,
           recurrence: buildRecurrence(vals.recurrenceFreq, vals.dueDate),
         });
         Sound.play("approve");
@@ -1876,6 +1995,7 @@ export async function tasksPage(
       },
       onSavePreset: saveTimePreset,
       onRemovePreset: removeTimePreset,
+      getSuggestedTags: allKnownTags,
     });
     activeFieldsHandle = fields;
     activeSubmit = () => void submitEdit();
@@ -1894,6 +2014,7 @@ export async function tasksPage(
           due_time: vals.dueTime,
           alert_minutes: vals.alertMinutes,
           priority: vals.priority,
+          tags: vals.tags,
           recurrence: buildRecurrence(vals.recurrenceFreq, vals.dueDate),
           clear_snooze: true,
         });
@@ -2289,9 +2410,17 @@ export async function tasksPage(
     const subDone = item.subtasks.filter((s) => s.done).length;
     const subSummary = subCount > 0 ? `${subDone}/${subCount} subtarefas` : "";
 
+    const tagPills = normalizeTags(item.tags).map((tag) =>
+      h("span", {
+        class: "tasks-chip-pill tasks-tag-chip",
+        text: `#${tag}`,
+      }),
+    );
+
     const metaParts: (HTMLElement | null)[] = [
       dueText ? h("span", { text: dueText }) : null,
       subSummary ? h("span", { text: subSummary }) : null,
+      ...tagPills,
       recText ? h("span", { class: "tasks-chip-pill", text: recText }) : null,
       item.snoozed_until
         ? h("span", { class: "tasks-chip-pill snoozed", text: "Adiada" })
@@ -2468,9 +2597,20 @@ export async function tasksPage(
     return row;
   }
 
+  function applyTagFilter(items: TodoItem[]): TodoItem[] {
+    if (untaggedOnly) {
+      return items.filter((item) => normalizeTags(item.tags).length === 0);
+    }
+    if (tagFilter.length === 0) return items;
+    return items.filter((item) => {
+      const itemTags = normalizeTags(item.tags);
+      return tagFilter.every((t) => itemTags.includes(t));
+    });
+  }
+
   function renderList() {
     clear(listSlot);
-    const filtered = searchTodos(snap.items, query);
+    const filtered = applyTagFilter(searchTodos(snap.items, query));
     const grouped = groupTasks(filtered);
 
     const sections: { key: TodoBucket; title: string; items: TodoItem[] }[] = [
@@ -2739,6 +2879,72 @@ export async function tasksPage(
         },
       ),
     );
+
+    const tagCounts = collectTagCounts(snap.items);
+    const hasTagFilter = tagFilter.length > 0 || untaggedOnly;
+    if (tagCounts.length > 0 || hasTagFilter) {
+      const bar = h("div", {
+        class: "tasks-tag-bar",
+        role: "group",
+        "aria-label": "Filtrar por tag",
+      });
+      for (const { tag, count } of tagCounts) {
+        const active = tagFilter.includes(tag);
+        bar.append(
+          h(
+            "button",
+            {
+              type: "button",
+              class: active ? "tasks-tag-filter on" : "tasks-tag-filter",
+              "aria-pressed": String(active),
+              onclick: () => {
+                untaggedOnly = false;
+                tagFilter = active
+                  ? tagFilter.filter((t) => t !== tag)
+                  : [...tagFilter, tag];
+                persistState();
+                renderFilters();
+                renderList();
+              },
+            },
+            h("span", { text: `#${tag}` }),
+            h("span", { class: "tasks-tag-count", text: String(count) }),
+          ),
+        );
+      }
+      bar.append(
+        h("button", {
+          type: "button",
+          class: untaggedOnly ? "tasks-tag-filter on" : "tasks-tag-filter",
+          "aria-pressed": String(untaggedOnly),
+          text: "Sem tag",
+          onclick: () => {
+            untaggedOnly = !untaggedOnly;
+            if (untaggedOnly) tagFilter = [];
+            persistState();
+            renderFilters();
+            renderList();
+          },
+        }),
+      );
+      if (hasTagFilter) {
+        bar.append(
+          h("button", {
+            type: "button",
+            class: "tasks-tag-clear",
+            text: "Limpar",
+            onclick: () => {
+              tagFilter = [];
+              untaggedOnly = false;
+              persistState();
+              renderFilters();
+              renderList();
+            },
+          }),
+        );
+      }
+      filterSlot.append(bar);
+    }
   }
 
   function applySnapshot(fresh: TasksSnapshot | null | undefined) {
@@ -2759,6 +2965,7 @@ export async function tasksPage(
     renderBanners();
     updateCaptureButtons();
     renderInspector();
+    renderFilters();
     renderUndo();
     renderBulkBar();
     renderList();

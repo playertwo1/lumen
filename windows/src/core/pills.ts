@@ -25,10 +25,9 @@ export const PILL_CATEGORIES: { id: PillCategory; title: string }[] = [
  * Whether the pill does anything on this build:
  * - `yes`: works on Windows;
  * - `windows`: Windows only;
- * - `soon`: can be declared, shows "Coming soon" (macOS has it, this build not yet);
  * - `no`: macOS only, never offered here.
  */
-export type PillSupport = "yes" | "windows" | "soon" | "no";
+export type PillSupport = "yes" | "windows" | "no";
 
 /** What makes the pill connected. */
 export type PillConnect =
@@ -365,16 +364,6 @@ export const PILL_CATALOG: readonly PillDefinition[] = [
     support: "yes",
     connect: key("stripe-api-key"),
   },
-  {
-    id: "integration_music",
-    name: "Apple Music",
-    color: "#FA2D48",
-    category: "service",
-    subtitle: N_("Integration"),
-    source: "n8n",
-    support: "no",
-    connect: none,
-  },
   // Spotify through MPRIS on Linux and the system media controls on Windows
   // (src-tauri/src/spotify.rs).
   {
@@ -481,16 +470,12 @@ export function pillDefinition(id: string): PillDefinition | undefined {
 }
 
 function offeredOn(def: PillDefinition, os: HostOs): boolean {
-  return def.support === "yes" || def.support === "soon" || def.support === os;
+  return def.support === "yes" || def.support === os;
 }
 
 /** The pills this build offers, in catalog order. */
 export function availablePills(os: HostOs = HOST_OS): PillDefinition[] {
   return PILL_CATALOG.filter((p) => offeredOn(p, os));
-}
-
-export function isComingSoon(id: string): boolean {
-  return pillDefinition(id)?.support === "soon";
 }
 
 /** True for pills whose sessions arrive as hook events (Mac #183). */

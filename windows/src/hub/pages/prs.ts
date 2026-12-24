@@ -80,6 +80,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     extra: string;
     /** `undefined` enquanto procura. */
     pasta: string | null | undefined;
+    escolhendo: boolean;
     abrindo: boolean;
   } | null = null;
 
@@ -115,6 +116,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
       agente: "auto" as AgentePr,
       extra: "",
       pasta: undefined as string | null | undefined,
+      escolhendo: false,
       abrindo: false,
     };
     aberta = pedido;
@@ -129,17 +131,27 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
 
   async function escolherPasta() {
     const pedido = aberta;
-    if (!pedido) return;
-    const r = await AjudantesBridge.escolherPasta();
-    if (r.ok && !r.value) return;
-    const salva = r.ok
-      ? await AjudantesBridge.associar(pedido.pr.repo, r.value)
-      : r;
-    if (saiu) return;
-    if (!salva.ok) return erro.show(salva.error, { force: true });
-    erro.clear();
-    if (r.ok) pedido.pasta = r.value;
+    if (!pedido || pedido.pasta === undefined || pedido.escolhendo) return;
+    pedido.escolhendo = true;
     desenhar();
+    try {
+      const r = await AjudantesBridge.escolherPasta();
+      if (saiu || aberta !== pedido) return;
+      if (r.ok && !r.value) return;
+      const salva = r.ok
+        ? await AjudantesBridge.associar(pedido.pr.repo, r.value)
+        : r;
+      if (saiu || aberta !== pedido) return;
+      if (!salva.ok) {
+        erro.show(salva.error, { force: true });
+        return;
+      }
+      erro.clear();
+      if (r.ok) pedido.pasta = r.value;
+    } finally {
+      pedido.escolhendo = false;
+      if (!saiu) desenhar();
+    }
   }
 
   async function abrirAgente() {
@@ -231,7 +243,8 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
       true,
     );
     trocar.setAttribute("data-focus-key", `pr-${pr.id}-pasta`);
-    if (pedido.pasta === undefined) {
+    if (pedido.pasta === undefined || pedido.escolhendo) {
+      trocar.disabled = true;
       trocar.setAttribute("aria-disabled", "true");
       trocar.setAttribute("aria-busy", "true");
     }
@@ -322,14 +335,15 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
       pr.review === "approved" ? "aprovada" : "",
       pr.review === "changesRequested" ? "pediram mudanças" : "",
     ].filter(Boolean);
-    const github = button(
+    const github = contextualButton(
       "Abrir no GitHub",
+      `PR #${pr.number}`,
       () => link && void Bridge.openUrl(link),
       "",
       true,
     );
     github.setAttribute("data-focus-key", `pr-${pr.id}-github`);
-    github.setAttribute("aria-label", `Abrir a PR #${pr.number} no GitHub`);
+    github.disabled = !link;
     const pedir = contextualButton(
       pedindo ? "Fechar" : "Pedir a um agente",
       `PR #${pr.number}`,
@@ -463,10 +477,12 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
       }
       corpo.append(filtros(dados.prs));
       const lista = filtrarPrs(dados.prs, filtro, repo);
-      if (!lista.length)
+      if (!lista.length) {
         corpo.append(
           h("p", { class: "hub-note", text: "Nenhuma PR nesta situação." }),
         );
+        return;
+      }
       const ul = h("ul", { class: "pr-list" });
       for (const pr of lista.slice(0, mostrar)) ul.append(linha(pr));
       corpo.append(ul);

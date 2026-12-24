@@ -186,8 +186,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   recordMeeting.title = "Microfone e áudio do sistema";
   recordMeeting.prepend(
     h("span", {
-      class: "hub-rec",
-      style: "background:#170c04;box-shadow:none;margin-inline-end:8px",
+      class: "hub-rec on-accent",
     }),
   );
   const recordIdea = button("Ditar ideia", () => startCapture("idea"));
@@ -1194,10 +1193,9 @@ function numbers(stats: FlowStats | null): HTMLElement {
 function promo(ctx: HubContext): HTMLElement {
   return glowCard(
     "#FB923C",
-    h("div", { style: "font:700 15px var(--font)", text: t("The Notetaker") }),
+    h("div", { class: "hub-promo-title", text: t("The Notetaker") }),
     h("div", {
-      class: "hub-note",
-      style: "color:#b7bbc2",
+      class: "hub-note hub-promo-note",
       text: "Grave reuniões (microfone e áudio do sistema) ou dite ideias (só microfone), com resumo por modelo e ações locais.",
     }),
     h("button", {
