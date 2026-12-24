@@ -20,7 +20,7 @@ import { createProposalEditor } from "../views/tasks";
 import { Bridge } from "../core/bridge";
 import type { HistorySession } from "../core/agent-usage";
 import { IlhaBridge, eventTime, type IslandEvent } from "../core/ilha-info";
-import type { BalancoSemanal } from "../core/balanco-semanal";
+import type { AgingPromiseItem, BalancoSemanal } from "../core/balanco-semanal";
 import type { KanbanCard } from "../core/kanban";
 import type { AgentRow } from "../core/painel";
 import type {
@@ -133,7 +133,7 @@ export interface DiaTabOptions {
   balancoSemanal?: BalancoSemanal | null;
   onBalancoReschedule?: (taskId: string, dueDate: string) => void;
   onBalancoDropTask?: (taskId: string) => void;
-  onBalancoResolvePromise?: (card: KanbanCard) => void;
+  onBalancoResolvePromise?: (promise: AgingPromiseItem) => void;
 }
 
 /** O que a proposta de tarefa precisa para aparecer: o relógio, o estado do modelo, e as ações do cartão. */

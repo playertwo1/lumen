@@ -22,6 +22,7 @@ import type {
 } from "./esperando-voce";
 import type { NoteSummary } from "./flow";
 import type { KanbanCard } from "./kanban";
+import type { OpenPromiseSummary } from "./bridge";
 import {
   analisarAgendaDia,
   tarefasDeHoje,
@@ -186,8 +187,8 @@ export interface BomDiaEntrada {
   waiting: KanbanCard[] | null;
   /** Os cartões de conversa na coluna "esperando" (aguardando retorno do outro). */
   waitingOther?: KanbanCard[] | null;
-  /** Os cartões de promessa em aberto no quadro. */
-  promises?: KanbanCard[] | null;
+  /** As promessas em aberto (resumo do `proativo` ou cartões legados). */
+  promises?: readonly (KanbanCard | OpenPromiseSummary)[] | null;
   unreadMail: number | null;
   /** "Mostrar nomes nas falas": sem ele, a fala diz só quantas conversas esperam. */
   showNames: boolean;
@@ -269,7 +270,7 @@ function linhaConversas(
 }
 
 function linhaPromessas(
-  promises: KanbanCard[] | null | undefined,
+  promises: readonly (KanbanCard | OpenPromiseSummary)[] | null | undefined,
 ): string | null {
   const n = promises?.length ?? 0;
   if (!promises || n === 0) return null;
@@ -479,7 +480,7 @@ export function planoDeAdiar(tasks: TodoItem[], now: Date): Adiamento[] {
 
 /** Contexto extra opcional do fechar o dia: promessas, conversas e agenda cedo de amanhã. */
 export interface FecharDiaContexto {
-  promises?: KanbanCard[] | null;
+  promises?: readonly (KanbanCard | OpenPromiseSummary)[] | null;
   waiting?: KanbanCard[] | null;
   waitingOther?: KanbanCard[] | null;
   /** Eventos da agenda (filtrados para compromissos com hora de amanhã antes das 10h). */
@@ -844,7 +845,7 @@ export interface RetratoEntrada {
   tasks: TodoItem[] | null;
   waiting: KanbanCard[] | null;
   waitingOther?: KanbanCard[] | null;
-  promises?: KanbanCard[] | null;
+  promises?: readonly (KanbanCard | OpenPromiseSummary)[] | null;
   mails: { senderName: string; subject: string }[] | null;
   notes?: NoteSummary[] | null;
   semLeitura?: { nome: string; pagina: string }[];
@@ -956,8 +957,16 @@ export function retratoDoDia(e: RetratoEntrada): string {
             : e.promises
                 .slice(0, MAX_PROMESSAS)
                 .map((c) => {
-                  const titulo = curto(c.title.trim(), 40);
-                  const resumo = c.summary?.trim();
+                  const titulo = curto(
+                    ("label" in c ? c.label : c.title).trim(),
+                    40,
+                  );
+                  const resumo =
+                    "summary" in c
+                      ? c.summary?.trim()
+                      : c.date
+                        ? `até ${c.date}`
+                        : undefined;
                   return resumo ? `${titulo} (${curto(resumo, 120)})` : titulo;
                 })
                 .join("; ")

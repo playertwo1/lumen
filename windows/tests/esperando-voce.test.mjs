@@ -132,10 +132,18 @@ test("agrega todas as 6 origens na fila Esperando você com rótulos em pt-BR", 
         distinctDays: 3,
       },
     }),
+    makeItem({
+      id: "int1",
+      source: "integration",
+      kind: "inspect_target",
+      quotaState: "deterministic",
+      expiresAtMs: null,
+      actionLabel: "Ver integração",
+    }),
   ];
 
   const summary = buildQueueSummary(items, NOW);
-  assert.equal(summary.totalPending, 8);
+  assert.equal(summary.totalPending, 9);
   for (const src of ALL_SOURCES) {
     assert.equal(summary.bySource[src], 1);
     assert.ok(sourceLabel(src).length > 0);
@@ -145,6 +153,7 @@ test("agrega todas as 6 origens na fila Esperando você com rótulos em pt-BR", 
   assert.equal(sourceLabel("scheduled_check"), "Checagem agendada");
   assert.equal(sourceLabel("daily_briefing"), "Resumo do dia");
   assert.equal(sourceLabel("memory"), "Memória");
+  assert.equal(sourceLabel("integration"), "Integração");
 
   const grouped = groupBySource(items);
   assert.equal(grouped.watcher.length, 1);

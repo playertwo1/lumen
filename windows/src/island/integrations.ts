@@ -89,6 +89,39 @@ const activeIntegrationAlerts = new Set<string>();
 export function resetMailAlertState() {
   mailAlertActive = false;
   activeIntegrationAlerts.clear();
+  for (const timer of clearTimers.values()) {
+    window.clearTimeout(timer);
+  }
+  clearTimers.clear();
+}
+
+/** Indica se há um alerta ativo de integração aguardando atenção na ilha. */
+export function isIntegrationAlertActive(id: string): boolean {
+  return activeIntegrationAlerts.has(id);
+}
+
+/** Registra dispensa ou silêncio de um alerta de integração na ilha e limpa o badge/estado local. */
+export function recordIntegrationAlertAction(
+  id: string,
+  outcome: "dispensou" | "calou",
+) {
+  const existing = clearTimers.get(id);
+  if (existing != null) {
+    window.clearTimeout(existing);
+    clearTimers.delete(id);
+  }
+  activeIntegrationAlerts.delete(id);
+  const task = State.tasks.find((x) => x.id === id);
+  if (task) {
+    if (task.state === "finished" || task.state === "error") {
+      task.state = "idle";
+      task.steps = [];
+      task.stepIndex = 0;
+    }
+    task.pillBadge = null;
+  }
+  void Bridge.proativoRegistrar("integracao", outcome, id);
+  State.notify();
 }
 
 /** Registra uma ação explícita do usuário na pílula de e-mail pessoal (`clicou`, `dispensou` ou `calou`). */
@@ -294,6 +327,7 @@ function popEvent(island: Island, update: IntegrationUpdate) {
         update.id,
         window.setTimeout(() => {
           clearTimers.delete(update.id);
+          activeIntegrationAlerts.delete(update.id);
           const t = State.tasks.find((x) => x.id === update.id);
           if (!t || (t.state !== "finished" && t.state !== "error")) return;
           t.state = "idle";

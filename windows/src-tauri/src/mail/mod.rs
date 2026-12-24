@@ -2246,12 +2246,19 @@ pub async fn mail_unsubscribe_undo(
     let mut restored_ids = Vec::new();
     let mut failed = 0usize;
     let mut first_error = None;
-    for e in &entries {
-        match session.restore_archived(&e.entry_id, &e.account).await {
-            Ok(()) => restored_ids.push(e.id.clone()),
-            Err(err) => {
-                failed += 1;
-                first_error.get_or_insert(err);
+    for chunk in entries.chunks(limpeza::CLEANUP_CHUNK_SIZE) {
+        let targets: Vec<(&str, &str)> = chunk
+            .iter()
+            .map(|e| (e.entry_id.as_str(), e.account.as_str()))
+            .collect();
+        let results = session.restore_archived_batch(&targets).await;
+        for (e, res) in chunk.iter().zip(results) {
+            match res {
+                Ok(()) => restored_ids.push(e.id.clone()),
+                Err(err) => {
+                    failed += 1;
+                    first_error.get_or_insert(err);
+                }
             }
         }
     }

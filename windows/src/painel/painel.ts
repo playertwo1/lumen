@@ -101,12 +101,14 @@ import {
   MochiBridge,
   onEvent,
   TasksBridge,
+  type OpenPromiseSummary,
 } from "../core/bridge";
 import {
   countdown,
   eventTime,
   IlhaBridge,
   IlhaInfo,
+  type IslandEvent,
   nextEvent,
   nothingConnected,
   weatherLine,
@@ -484,6 +486,11 @@ interface PainelPayloadState {
   /** Meu dia: filtro de categoria ativo e expansão em "Precisa de você" (preservados entre redesenhos). */
   diaNeedsFilter: FiltroPrecisa;
   diaNeedsExpanded: boolean;
+  /** Dados carregados sob demanda para o cartão "Balanço da semana" (janela passada + promessas abertas). */
+  balancoWeekKeyLoaded: string | null;
+  balancoPastEvents: IslandEvent[] | null;
+  balancoOpenPromises: OpenPromiseSummary[] | null;
+  balancoLoading: boolean;
   /** Perguntas estacionadas do assistente aguardando resposta em "Precisa de você". */
   pendingQuestions: PerguntaPendente[];
   /** Perguntas cujo envio de resposta está em andamento (evita duplo clique). */
@@ -609,6 +616,10 @@ function initialPayloadState(): PainelPayloadState {
     diaError: "",
     diaNeedsFilter: "all",
     diaNeedsExpanded: false,
+    balancoWeekKeyLoaded: null,
+    balancoPastEvents: null,
+    balancoOpenPromises: null,
+    balancoLoading: false,
     pendingQuestions: [],
     questionBusy: new Set<string>(),
     questionReply: null,
@@ -4094,12 +4105,43 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ? tarefasData.atrasadas.length + tarefasData.hoje.length
         : null;
     const nowDate = new Date(now);
+    const balancoWeek = semanaDoBalanco(
+      nowDate,
+      State.settings.falaFecharDiaHora,
+    );
+    if (
+      balancoWeek !== null &&
+      st.balancoWeekKeyLoaded !== balancoWeek &&
+      !st.balancoLoading
+    ) {
+      st.balancoLoading = true;
+      void Promise.all([
+        IlhaInfo.pastWeekEvents(nowDate).catch(() => null),
+        Bridge.proativoOpenPromisesSummary(true).catch(() => null),
+      ]).then(([pastEvents, openPromises]) => {
+        st.balancoLoading = false;
+        st.balancoWeekKeyLoaded = balancoWeek;
+        st.balancoPastEvents = pastEvents;
+        st.balancoOpenPromises = openPromises;
+        draw();
+      });
+    }
+    const balancoEvents =
+      st.balancoWeekKeyLoaded === balancoWeek && st.balancoPastEvents != null
+        ? st.balancoPastEvents
+        : agendaSemFalha
+          ? IlhaInfo.events
+          : null;
     const balancoSemanal =
-      semanaDoBalanco(nowDate, State.settings.falaFecharDiaHora) !== null
+      balancoWeek !== null
         ? calcularBalancoSemanal({
             tasks: paneData(st.tasks) ?? [],
             cards: currentBoard()?.cards ?? [],
-            events: agendaSemFalha ? IlhaInfo.events : null,
+            promises:
+              st.balancoWeekKeyLoaded === balancoWeek
+                ? (st.balancoOpenPromises ?? [])
+                : undefined,
+            events: balancoEvents,
             now: nowDate,
           })
         : null;
@@ -4130,11 +4172,28 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             setFlash(userErrorText(e, "Não deu para remover a tarefa.")),
           );
       },
-      onBalancoResolvePromise: (card) => {
-        void PainelBridge.move(card, "feito")
-          .then(() => {
+      onBalancoResolvePromise: (promise) => {
+        void AvisosBridge.closePromise(promise.id, true)
+          .then((res) => {
+            if (!res.ok) {
+              setFlash(
+                userErrorText(res.error, "Não deu para atualizar a promessa."),
+              );
+              return;
+            }
             setFlash("Promessa marcada como resolvida.");
-            void loadBoard();
+            st.balancoOpenPromises = (st.balancoOpenPromises ?? []).filter(
+              (p) => p.id !== promise.id,
+            );
+            draw();
+            void Bridge.proativoOpenPromisesSummary(true)
+              .then((fresh) => {
+                if (fresh) {
+                  st.balancoOpenPromises = fresh;
+                  draw();
+                }
+              })
+              .catch(() => {});
           })
           .catch((e) =>
             setFlash(userErrorText(e, "Não deu para atualizar a promessa.")),

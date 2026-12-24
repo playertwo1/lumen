@@ -58,6 +58,7 @@ import {
   contagemDe,
   corChecks,
   filtrarPrs,
+  prTriagemActionsLink,
   rotuloChecks,
   rotuloConflito,
   rotuloEstadoPr,
@@ -509,8 +510,12 @@ function keyedButton(
 }
 
 /** Uma PR da triagem: título, número e autor, o estado escrito, o CI, a revisão, o conflito e a data. */
-function prTriagemRow(p: PrTriagem): HTMLElement {
+function prTriagemRow(
+  p: PrTriagem,
+  copyLink: (url: string) => void,
+): HTMLElement {
   const link = safeGitHubUrl(p.url);
+  const actionsLink = p.checks === "vermelho" ? prTriagemActionsLink(p) : null;
   const chips: HTMLElement[] = [
     chip(rotuloEstadoPr(p.estado), "draft"),
     chip(rotuloChecks(p.checks), "ci", corChecks(p.checks)),
@@ -539,11 +544,33 @@ function prTriagemRow(p: PrTriagem): HTMLElement {
         open(link),
       ),
     );
+  if (actionsLink)
+    row.append(
+      keyedButton(t("See Actions"), `gh:triage:pr:${p.number}:actions`, () =>
+        open(actionsLink),
+      ),
+    );
+  row.append(
+    keyedButton(
+      "Pedir a um agente",
+      `gh:triage:pr:${p.number}:agent`,
+      () => void Bridge.openSettingsWindow("ajudantes"),
+    ),
+  );
+  if (link)
+    row.append(
+      keyedButton(t("Copy link"), `gh:triage:pr:${p.number}:copy`, () =>
+        copyLink(link),
+      ),
+    );
   return row;
 }
 
 /** Uma issue aberta da triagem: título, número, autor e a data de criação. */
-function issueTriagemRow(i: IssueTriagem): HTMLElement {
+function issueTriagemRow(
+  i: IssueTriagem,
+  copyLink: (url: string) => void,
+): HTMLElement {
   const link = safeGitHubUrl(i.url);
   const row = h(
     "div",
@@ -563,12 +590,16 @@ function issueTriagemRow(i: IssueTriagem): HTMLElement {
       ),
     ),
   );
-  if (link)
+  if (link) {
     row.append(
       keyedButton(t("Open on GitHub"), `gh:triage:issue:${i.number}`, () =>
         open(link),
       ),
+      keyedButton(t("Copy link"), `gh:triage:issue:${i.number}:copy`, () =>
+        copyLink(link),
+      ),
     );
+  }
   return row;
 }
 
@@ -597,7 +628,11 @@ function releaseTriagem(r: ReleaseTriagem | null): HTMLElement[] {
 }
 
 /** O corpo da triagem com a leitura pronta: a origem e a hora, as PRs (filtradas) com "N de M", as issues e a release. */
-function triagemCorpo(tr: Triagem, filtro: FiltroPr): HTMLElement[] {
+function triagemCorpo(
+  tr: Triagem,
+  filtro: FiltroPr,
+  copyLink: (url: string) => void,
+): HTMLElement[] {
   const out: HTMLElement[] = [
     h("div", {
       class: "pn-small",
@@ -624,7 +659,7 @@ function triagemCorpo(tr: Triagem, filtro: FiltroPr): HTMLElement[] {
         text: t("No pull request matches this filter."),
       }),
     );
-  else out.push(...prs.map(prTriagemRow));
+  else out.push(...prs.map((p) => prTriagemRow(p, copyLink)));
   out.push(
     sectionHeading(
       `${t("Open issues")} · ${contagemDe(tr.issues.length, tr.issuesTotal)}`,
@@ -634,7 +669,7 @@ function triagemCorpo(tr: Triagem, filtro: FiltroPr): HTMLElement[] {
     out.push(
       h("div", { class: "pn-small pn-group-empty", text: t("No open issue.") }),
     );
-  else out.push(...tr.issues.map(issueTriagemRow));
+  else out.push(...tr.issues.map((i) => issueTriagemRow(i, copyLink)));
   out.push(sectionHeading(t("Latest release")), ...releaseTriagem(tr.release));
   return out;
 }
@@ -696,7 +731,7 @@ function triagemDetail(a: TriagemAberta, o: GitHubTabOptions): HTMLElement[] {
       }),
     );
   } else {
-    out.push(...triagemCorpo(e.triagem, a.filtro));
+    out.push(...triagemCorpo(e.triagem, a.filtro, o.copyLink));
   }
   return out;
 }
