@@ -1464,7 +1464,8 @@ impl PreparedActionStore {
         Ok(view)
     }
 
-    /// Diz se o cartão é de rotina (passo ou recuperação): a confirmação em pausa é recusada antes do claim.
+    /// Diz se o cartão é de rotina (passo ou recuperação): a confirmação em pausa ou durante
+    /// resposta do chat em andamento é recusada antes do claim.
     pub fn e_passo_de_rotina(&self, id: &str) -> bool {
         self.lock().items.get(id).is_some_and(|r| {
             matches!(
@@ -1472,15 +1473,6 @@ impl PreparedActionStore {
                 PreparedPayload::RoutineStep { .. } | PreparedPayload::RoutineRecovery { .. }
             )
         })
-    }
-
-    /// Diz se o cartão é uma recuperação de rotina (roda uma execução inteira, então não pode
-    /// atropelar um chat em andamento).
-    pub fn e_recuperacao_de_rotina(&self, id: &str) -> bool {
-        self.lock()
-            .items
-            .get(id)
-            .is_some_and(|r| matches!(r.payload, PreparedPayload::RoutineRecovery { .. }))
     }
 
     /// Obtém o `mail_card_id` de um cartão `OpenMailDraft` aguardando ou expirado para repreparar o rascunho.
@@ -1895,9 +1887,9 @@ pub async fn prepared_actions_execute(
     if crate::proativo::pausa_global_ativa() && global_store().e_passo_de_rotina(&id) {
         return Err("O Lumen está em pausa. Nada foi executado.".into());
     }
-    // Recuperação de rotina roda uma execução inteira e cancelaria a resposta do chat em andamento
-    // (`begin_run`). Recusa antes do claim, como o agendador faz; o cartão segue em "Esperando você".
-    if global_store().e_recuperacao_de_rotina(&id)
+    // Cartões de rotina (passo ou recuperação) chamam `begin_run` e cancelariam a resposta do chat
+    // em andamento. Recusa antes do claim, como o agendador faz; o cartão segue em "Esperando você".
+    if global_store().e_passo_de_rotina(&id)
         && app
             .try_state::<crate::mochi::MochiRuntime>()
             .is_some_and(|rt| rt.has_active_run())
@@ -4089,7 +4081,8 @@ mod tests {
     #[test]
     fn cartao_de_recuperacao_e_tratado_como_rotina_na_pausa_e_no_chat() {
         let store = PreparedActionStore::new();
-        let spec = PreparedActionSpec {
+        let t0 = 1_700_000_000_000;
+        let recovery_spec = PreparedActionSpec {
             idempotency_key: "routine_recovery:rt-x:2026-12-20:missed".to_string(),
             source: ActionSource::ScheduledCheck,
             kind: PreparedActionKind::RoutineRecovery,
@@ -4107,9 +4100,65 @@ mod tests {
                 error_category: None,
             },
         };
-        let view = store.propose(spec, 1_700_000_000_000).expect("propose");
-        assert!(store.e_passo_de_rotina(&view.id));
-        assert!(store.e_recuperacao_de_rotina(&view.id));
+        let recovery_view = store.propose(recovery_spec, t0).expect("propose recovery");
+        assert!(store.e_passo_de_rotina(&recovery_view.id));
+
+        let step_view = store
+            .propose(
+                spec_passo_de_rotina("routine_step:rt-x:2026-12-20:1", "2026-12-20"),
+                t0 + 1_000,
+            )
+            .expect("propose step");
+        assert!(store.e_passo_de_rotina(&step_view.id));
+
+        let memory_spec = PreparedActionSpec {
+            idempotency_key: "confirm_memory:mem-1".to_string(),
+            source: ActionSource::Memory,
+            kind: PreparedActionKind::ConfirmMemory,
+            title: "Confirmar preferência".to_string(),
+            context: "Lembrar preferência.".to_string(),
+            action_label: "Confirmar".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::ConfirmMemory {
+                memory_id: "mem-1".to_string(),
+                subject: "Resumo".to_string(),
+                value: "Prefere resumo curto".to_string(),
+                category: "preferencia".to_string(),
+                distinct_days: 3,
+            },
+        };
+        let memory_view = store
+            .propose(memory_spec, t0 + 2_000)
+            .expect("propose memory");
+        assert!(!store.e_passo_de_rotina(&memory_view.id));
+    }
+
+    #[test]
+    fn cartao_de_rotina_bloqueia_execucao_durante_chat_ativo_antes_do_claim() {
+        let codigo = include_str!("prepared_actions.rs");
+        let prod = codigo.split("mod tests {").next().unwrap_or(codigo);
+        assert!(
+            !prod.contains("e_recuperacao_de_rotina"),
+            "helper estreito e_recuperacao_de_rotina não deve mais existir em produção"
+        );
+        let execute_fn = prod
+            .split("pub async fn prepared_actions_execute(")
+            .nth(1)
+            .expect("prepared_actions_execute presente");
+        let antes_do_claim = execute_fn
+            .split(".claim_for_execution_with_draft(")
+            .next()
+            .expect("claim_for_execution_with_draft presente em prepared_actions_execute");
+        let guarda_chat = antes_do_claim
+            .split("pausa_global_ativa()")
+            .nth(1)
+            .expect("guarda de pausa presente antes do claim");
+        assert!(
+            guarda_chat.contains("global_store().e_passo_de_rotina(&id)")
+                && guarda_chat.contains("has_active_run()"),
+            "prepared_actions_execute deve proteger has_active_run() com e_passo_de_rotina(&id) antes do claim"
+        );
     }
 
     #[test]
