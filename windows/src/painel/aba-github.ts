@@ -656,7 +656,7 @@ function triagemDetail(a: TriagemAberta, o: GitHubTabOptions): HTMLElement[] {
     h("div", { class: "pn-sub", text: a.repo }),
     h(
       "div",
-      { class: "pn-actions" },
+      { class: "pn-actions pn-gh-views" },
       keyedButton(
         t("Update"),
         "gh:triage:atualizar",
@@ -806,7 +806,7 @@ function reposTab(o: GitHubTabOptions): HTMLElement {
       }),
       h(
         "div",
-        { class: "pn-actions" },
+        { class: "pn-actions pn-gh-views" },
         button(t("Update list"), () => o.reloadRepos?.()),
       ),
     );

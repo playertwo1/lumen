@@ -3823,3 +3823,27 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   color: var(--hub-text);
 }
 
+/* Repositórios e Triagem: os botões ficam no alto (o .pn-actions comum vai para o rodapé) e o nome
+   do repositório tem a própria linha na coluna estreita. */
+.pn-actions.pn-gh-views {
+  margin-top: 0;
+  padding-top: 0;
+  justify-content: flex-start;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.pn-row.pn-repo-row {
+  flex: none;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 8px 6px;
+}
+
+.pn-repo-row > .pn-row-text {
+  flex: 1 1 calc(100% - 64px);
+}
+
+.pn-repo-row > .pn-btn {
+  padding: 5px 8px;
+}
