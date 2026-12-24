@@ -1568,6 +1568,10 @@ mod tests {
             "Restore default tool permissions? Permanent allowances will be cleared.",
             "Stop reading {name} and erase its local copy?",
             "Remove the saved WhatsApp gateway credential?",
+            "Favorites only",
+            "Copy clone command",
+            "Clone command copied",
+            "Ask an agent",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {
