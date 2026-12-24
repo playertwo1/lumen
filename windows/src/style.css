@@ -1502,6 +1502,14 @@ body {
   user-select: text;
 }
 
+.code.full {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow-y: auto;
+  max-height: 46px;
+  flex-shrink: 0;
+}
+
 .stack {
   position: relative;
   z-index: 1;

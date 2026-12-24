@@ -20,11 +20,16 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::watch;
 
 use super::approval_bridge::TauriApprovalRequester;
-use super::permissions::{ApprovalRequester, DefaultDenyRequester};
+use super::audit::{AuditDecision, AuditResult};
+use super::permissions::{
+    ApprovalPromptRequest, ApprovalRequester, DefaultDenyRequester, UserApprovalReply,
+};
+use super::registry::RiskLevel;
 use super::MochiRuntime;
 
 pub const MCP_ENDPOINT_FILE_NAME: &str = "mochi-mcp-endpoint.json";
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
+pub const PROPOR_DELEGACAO_ID: &str = "propor_delegacao";
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_AUTH_LINE_BYTES: usize = 4 * 1024;
@@ -43,6 +48,130 @@ pub struct McpEndpoint {
 #[serde(deny_unknown_fields)]
 struct AuthRequest {
     token: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProporDelegacaoArgs {
+    agente: String,
+    pasta: String,
+    tarefa: String,
+}
+
+struct PropostaDelegacaoValidada {
+    agente_mcp: &'static str,
+    agente_delegar: &'static str,
+    rotulo: &'static str,
+    pasta: String,
+    tarefa: String,
+}
+
+#[cfg(test)]
+type LaunchDelegacaoFn = Arc<dyn Fn(&str, &str, &str) -> Result<String, String> + Send + Sync>;
+
+#[derive(Clone)]
+struct DelegacaoExternaState {
+    pendente: Arc<AtomicBool>,
+    #[cfg(test)]
+    projetos_override: Option<Vec<String>>,
+    #[cfg(test)]
+    launcher: LaunchDelegacaoFn,
+}
+
+impl DelegacaoExternaState {
+    fn production() -> Self {
+        Self {
+            pendente: Arc::new(AtomicBool::new(false)),
+            #[cfg(test)]
+            projetos_override: None,
+            #[cfg(test)]
+            launcher: Arc::new(crate::delegar::abrir_por_clique),
+        }
+    }
+
+    fn projetos(&self) -> Vec<String> {
+        #[cfg(test)]
+        if let Some(ref lista) = self.projetos_override {
+            return lista.clone();
+        }
+        crate::delegar::projetos()
+    }
+
+    fn lancar(&self, pasta: &str, tarefa: &str, agente_delegar: &str) -> Result<String, String> {
+        #[cfg(test)]
+        {
+            (self.launcher)(pasta, tarefa, agente_delegar)
+        }
+        #[cfg(not(test))]
+        {
+            crate::delegar::abrir_por_clique(pasta, tarefa, agente_delegar)
+        }
+    }
+}
+
+struct PropostaPendenteGuard(Arc<AtomicBool>);
+
+impl Drop for PropostaPendenteGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+fn propor_delegacao_descriptor() -> Value {
+    json!({
+        "name": PROPOR_DELEGACAO_ID,
+        "description": "Propõe abrir uma sessão do Claude Code, Codex ou Antigravity (agy) numa pasta de projeto permitida, com a tarefa desejada. Só propõe e devolve imediatamente que aguarda aprovação; nada executa até o dono clicar no cartão de confirmação.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "agente": {
+                    "type": "string",
+                    "enum": ["claude", "codex", "agy"]
+                },
+                "pasta": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 260
+                },
+                "tarefa": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": crate::delegar::MAX_PEDIDO
+                }
+            },
+            "required": ["agente", "pasta", "tarefa"],
+            "additionalProperties": false
+        }
+    })
+}
+
+fn validar_proposta_delegacao(
+    args: &Value,
+    projetos_permitidos: &[String],
+) -> Result<PropostaDelegacaoValidada, String> {
+    let parsed: ProporDelegacaoArgs = serde_json::from_value(args.clone())
+        .map_err(|e| format!("argumentos inválidos para {PROPOR_DELEGACAO_ID}: {e}"))?;
+    let (agente_mcp, agente_delegar, rotulo) = match parsed.agente.as_str() {
+        "claude" => ("claude", "claude", "Claude Code"),
+        "codex" => ("codex", "codex", "Codex"),
+        "agy" => ("agy", "antigravity", "Antigravity (agy)"),
+        _ => return Err("agente inválido: use claude, codex ou agy.".to_string()),
+    };
+    let pasta = crate::delegar::resolver_projeto(&parsed.pasta, projetos_permitidos)
+        .map_err(|e| e.to_string())?;
+    let tarefa = crate::delegar::validar_pedido(&parsed.tarefa).map_err(|e| e.to_string())?;
+    Ok(PropostaDelegacaoValidada {
+        agente_mcp,
+        agente_delegar,
+        rotulo,
+        pasta,
+        tarefa,
+    })
+}
+
+fn resumo_proposta(rotulo: &str, pasta: &str, tarefa: &str) -> String {
+    let tarefa_linha = tarefa.replace("\r\n", " / ").replace(['\n', '\r'], " / ");
+    format!("Pedido externo para {rotulo} na pasta \"{pasta}\" com a tarefa: \"{tarefa_linha}\"")
 }
 
 #[cfg(test)]
@@ -90,7 +219,13 @@ impl McpServerHandle {
             Some(app_handle) => McpRequesterSource::App(app_handle),
             None => McpRequesterSource::Custom(Arc::new(DefaultDenyRequester)),
         };
-        Self::start_with_source(runtime, requester_source, endpoint_path).await
+        Self::start_with_source(
+            runtime,
+            requester_source,
+            endpoint_path,
+            DelegacaoExternaState::production(),
+        )
+        .await
     }
 
     /// Inicia o servidor com um `ApprovalRequester` explícito (isolando testes unitários da UI Tauri).
@@ -104,6 +239,7 @@ impl McpServerHandle {
             runtime,
             McpRequesterSource::Custom(requester),
             endpoint_path,
+            DelegacaoExternaState::production(),
         )
         .await
     }
@@ -114,13 +250,20 @@ impl McpServerHandle {
         factory: ApprovalRequesterFactory,
         endpoint_path: PathBuf,
     ) -> Result<Self, String> {
-        Self::start_with_source(runtime, McpRequesterSource::Factory(factory), endpoint_path).await
+        Self::start_with_source(
+            runtime,
+            McpRequesterSource::Factory(factory),
+            endpoint_path,
+            DelegacaoExternaState::production(),
+        )
+        .await
     }
 
     async fn start_with_source(
         runtime: MochiRuntime,
         requester_source: McpRequesterSource,
         endpoint_path: PathBuf,
+        delegacao: DelegacaoExternaState,
     ) -> Result<Self, String> {
         let token = generate_token_hex()?;
         let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -145,6 +288,7 @@ impl McpServerHandle {
             listener,
             detached_runtime,
             requester_source,
+            delegacao,
             token,
             shutdown_rx,
         ));
@@ -225,6 +369,7 @@ async fn accept_loop(
     listener: TcpListener,
     runtime: MochiRuntime,
     requester_source: McpRequesterSource,
+    delegacao: DelegacaoExternaState,
     expected_token: String,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
@@ -253,6 +398,7 @@ async fn accept_loop(
                 }
                 let runtime_clone = runtime.clone();
                 let source_clone = requester_source.clone();
+                let delegacao_clone = delegacao.clone();
                 let token_clone = expected_token.clone();
                 let shutdown_clone = shutdown_rx.clone();
                 tokio::spawn(async move {
@@ -260,6 +406,7 @@ async fn accept_loop(
                         stream,
                         runtime_clone,
                         source_clone,
+                        delegacao_clone,
                         token_clone,
                         shutdown_clone,
                     )
@@ -274,6 +421,7 @@ async fn handle_connection(
     stream: TcpStream,
     runtime: MochiRuntime,
     requester_source: McpRequesterSource,
+    delegacao: DelegacaoExternaState,
     expected_token: String,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
@@ -338,7 +486,7 @@ async fn handle_connection(
         }
 
         if let Some(reply) =
-            process_rpc_bytes(&line, &runtime, &requester_source, &shutdown_rx).await
+            process_rpc_bytes(&line, &runtime, &requester_source, &delegacao, &shutdown_rx).await
         {
             if write_json_line(&mut write_half, &reply).await.is_err() {
                 break;
@@ -430,6 +578,7 @@ async fn process_rpc_bytes(
     bytes: &[u8],
     runtime: &MochiRuntime,
     requester_source: &McpRequesterSource,
+    delegacao: &DelegacaoExternaState,
     shutdown_rx: &watch::Receiver<bool>,
 ) -> Option<Value> {
     let req: Value = match serde_json::from_slice(bytes) {
@@ -491,9 +640,178 @@ async fn process_rpc_bytes(
             obj.get("params"),
             runtime,
             requester_source,
+            delegacao,
             shutdown_rx,
         )
         .await,
+    )
+}
+
+async fn handle_propor_delegacao(
+    id: Value,
+    arguments: Value,
+    runtime: &MochiRuntime,
+    requester_source: &McpRequesterSource,
+    delegacao: &DelegacaoExternaState,
+    shutdown_rx: &watch::Receiver<bool>,
+) -> Value {
+    let err_reply = |msg: String| {
+        rpc_ok(
+            id.clone(),
+            json!({
+                "content": [{ "type": "text", "text": msg }],
+                "isError": true,
+            }),
+        )
+    };
+
+    if crate::integrations::PAUSED.load(Ordering::Relaxed) || crate::proativo::pausa_global_ativa()
+    {
+        return err_reply("O assistente está em pausa; nenhum pedido pode ser enviado.".into());
+    }
+
+    let projetos = delegacao.projetos();
+    let proposta = match validar_proposta_delegacao(&arguments, &projetos) {
+        Ok(p) => p,
+        Err(msg) => return err_reply(msg),
+    };
+
+    if delegacao
+        .pendente
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return err_reply("Já existe um pedido externo de delegação aguardando aprovação.".into());
+    }
+    let guard = PropostaPendenteGuard(Arc::clone(&delegacao.pendente));
+
+    let prompt = ApprovalPromptRequest {
+        tool_id: PROPOR_DELEGACAO_ID.to_string(),
+        summary: resumo_proposta(proposta.rotulo, &proposta.pasta, &proposta.tarefa),
+        // Sempre risco alto e sem "lembrar": nenhuma configuração pode dispensar o clique.
+        risk: RiskLevel::High,
+        allow_always: false,
+    };
+
+    let requester_arc: Arc<dyn ApprovalRequester> = match requester_source {
+        McpRequesterSource::App(app_handle) => {
+            Arc::new(TauriApprovalRequester::new(app_handle.clone()))
+        }
+        McpRequesterSource::Custom(req) => Arc::clone(req),
+        #[cfg(test)]
+        McpRequesterSource::Factory(factory) => factory(runtime, 0),
+    };
+
+    let runtime_clone = runtime.clone();
+    let delegacao_clone = delegacao.clone();
+    let mut shutdown_watch = shutdown_rx.clone();
+    let agente_mcp = proposta.agente_mcp;
+    let agente_delegar = proposta.agente_delegar;
+    let pasta = proposta.pasta;
+    let tarefa = proposta.tarefa;
+
+    tokio::spawn(async move {
+        let _guard = guard;
+        let reply = tokio::select! {
+            _ = super::wait_for_cancel(&mut shutdown_watch) => {
+                let _ = runtime_clone.audit.record(
+                    PROPOR_DELEGACAO_ID,
+                    RiskLevel::High,
+                    AuditDecision::Cancelled,
+                    AuditResult::Cancelled,
+                    &format!("delegação externa ({agente_mcp}): cancelada"),
+                );
+                return;
+            }
+            r = requester_arc.request(prompt) => r,
+        };
+
+        if *shutdown_watch.borrow() {
+            let _ = runtime_clone.audit.record(
+                PROPOR_DELEGACAO_ID,
+                RiskLevel::High,
+                AuditDecision::Cancelled,
+                AuditResult::Cancelled,
+                &format!("delegação externa ({agente_mcp}): cancelada"),
+            );
+            return;
+        }
+
+        if crate::integrations::PAUSED.load(Ordering::Relaxed)
+            || crate::proativo::pausa_global_ativa()
+        {
+            let _ = runtime_clone.audit.record(
+                PROPOR_DELEGACAO_ID,
+                RiskLevel::High,
+                AuditDecision::BlockedPaused,
+                AuditResult::Blocked,
+                &format!("delegação externa ({agente_mcp}): bloqueada pela pausa"),
+            );
+            return;
+        }
+
+        match reply {
+            // Mesmo que o solicitante devolva AllowAlways, nunca é salvo em alwaysAllow.
+            UserApprovalReply::AllowOnce | UserApprovalReply::AllowAlways => {
+                let exec_res = tokio::task::spawn_blocking(move || {
+                    delegacao_clone.lancar(&pasta, &tarefa, agente_delegar)
+                })
+                .await;
+                match exec_res {
+                    Ok(Ok(_)) => {
+                        let _ = runtime_clone.audit.record(
+                            PROPOR_DELEGACAO_ID,
+                            RiskLevel::High,
+                            AuditDecision::AllowedOnce,
+                            AuditResult::Success,
+                            &format!("delegação externa ({agente_mcp}): sessão aberta"),
+                        );
+                    }
+                    Ok(Err(_)) | Err(_) => {
+                        let _ = runtime_clone.audit.record(
+                            PROPOR_DELEGACAO_ID,
+                            RiskLevel::High,
+                            AuditDecision::AllowedOnce,
+                            AuditResult::Failed,
+                            &format!("delegação externa ({agente_mcp}): falhou"),
+                        );
+                    }
+                }
+            }
+            UserApprovalReply::Timeout => {
+                let _ = runtime_clone.audit.record(
+                    PROPOR_DELEGACAO_ID,
+                    RiskLevel::High,
+                    AuditDecision::TimedOut,
+                    AuditResult::Blocked,
+                    &format!("delegação externa ({agente_mcp}): expirou sem clique"),
+                );
+            }
+            UserApprovalReply::Deny
+            | UserApprovalReply::Declined
+            | UserApprovalReply::NoResponse => {
+                let _ = runtime_clone.audit.record(
+                    PROPOR_DELEGACAO_ID,
+                    RiskLevel::High,
+                    AuditDecision::Denied,
+                    AuditResult::Blocked,
+                    &format!("delegação externa ({agente_mcp}): recusada ou sem clique"),
+                );
+            }
+        }
+    });
+
+    let payload = json!({
+        "status": "aguardando_aprovacao",
+        "agente": agente_mcp,
+        "mensagem": "Pedido enviado para aprovação do dono."
+    });
+    rpc_ok(
+        id,
+        json!({
+            "content": [{ "type": "text", "text": payload.to_string() }],
+            "isError": false,
+        }),
     )
 }
 
@@ -503,6 +821,7 @@ async fn dispatch_rpc_request(
     params: Option<&Value>,
     runtime: &MochiRuntime,
     requester_source: &McpRequesterSource,
+    delegacao: &DelegacaoExternaState,
     shutdown_rx: &watch::Receiver<bool>,
 ) -> Value {
     match method {
@@ -521,7 +840,7 @@ async fn dispatch_rpc_request(
         ),
         "ping" => rpc_ok(id, json!({})),
         "tools/list" => {
-            let tools: Vec<Value> = runtime
+            let mut tools: Vec<Value> = runtime
                 .list_available(
                     &super::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed))
                         .await,
@@ -535,6 +854,7 @@ async fn dispatch_rpc_request(
                     })
                 })
                 .collect();
+            tools.push(propor_delegacao_descriptor());
             rpc_ok(id, json!({ "tools": tools }))
         }
         "tools/call" => {
@@ -563,6 +883,18 @@ async fn dispatch_rpc_request(
                     );
                 }
             };
+
+            if name == PROPOR_DELEGACAO_ID {
+                return handle_propor_delegacao(
+                    id,
+                    arguments,
+                    runtime,
+                    requester_source,
+                    delegacao,
+                    shutdown_rx,
+                )
+                .await;
+            }
 
             let (run_id, mut run_cancel_rx) = runtime.begin_run();
             let _run_guard = McpActiveRunGuard { runtime, run_id };
@@ -913,9 +1245,9 @@ mod tests {
         assert_eq!(
             nomes,
             if cfg!(windows) {
-                vec!["bloquear_tela", "ping"]
+                vec!["bloquear_tela", "ping", "propor_delegacao"]
             } else {
-                vec!["ping"]
+                vec!["ping", "propor_delegacao"]
             }
         );
         let ping = tools.iter().find(|t| t["name"] == "ping").unwrap();
@@ -1344,7 +1676,9 @@ mod tests {
             .filter_map(|t| t["name"].as_str())
             .collect();
         assert!(
-            nomes.contains(&"j11_baixa") && !nomes.contains(&crate::delegar::ID),
+            nomes.contains(&"j11_baixa")
+                && nomes.contains(&PROPOR_DELEGACAO_ID)
+                && !nomes.contains(&crate::delegar::ID),
             "{nomes:?}"
         );
         let resp = rpc_roundtrip(
@@ -1359,6 +1693,427 @@ mod tests {
             3,
             "nenhum clique foi pedido para uma ferramenta que o CLI não enxerga"
         );
+
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn propor_delegacao_waits_for_click_enforces_single_pending_and_runs_only_after_approval()
+    {
+        use crate::mochi::permissions::{ApprovalFuture, ApprovalPromptRequest, UserApprovalReply};
+        use tokio::sync::{oneshot, Mutex as AsyncMutex};
+
+        struct GateRequester {
+            prompt_tx: Arc<AsyncMutex<Option<oneshot::Sender<ApprovalPromptRequest>>>>,
+            reply_rx: Arc<AsyncMutex<Option<oneshot::Receiver<UserApprovalReply>>>>,
+        }
+        impl ApprovalRequester for GateRequester {
+            fn request<'a>(&'a self, prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                Box::pin(async move {
+                    if let Some(tx) = self.prompt_tx.lock().await.take() {
+                        let _ = tx.send(prompt);
+                    }
+                    let rx = self.reply_rx.lock().await.take();
+                    match rx {
+                        Some(rx) => rx.await.unwrap_or(UserApprovalReply::NoResponse),
+                        None => UserApprovalReply::NoResponse,
+                    }
+                })
+            }
+        }
+
+        let dir = TestDir::new("propor-ok");
+        let projeto_dir = dir.path.join("meu-projeto");
+        std::fs::create_dir_all(&projeto_dir).unwrap();
+        let pasta = projeto_dir.to_string_lossy().into_owned();
+        let endpoint_path = dir.path.join(MCP_ENDPOINT_FILE_NAME);
+        let runtime = test_runtime(&dir.path, ToolRegistry::with_default_tools());
+
+        let (prompt_tx, prompt_rx) = oneshot::channel();
+        let (reply_tx, reply_rx) = oneshot::channel();
+        let requester = Arc::new(GateRequester {
+            prompt_tx: Arc::new(AsyncMutex::new(Some(prompt_tx))),
+            reply_rx: Arc::new(AsyncMutex::new(Some(reply_rx))),
+        });
+        let chamadas = Arc::new(std::sync::Mutex::new(Vec::<(String, String, String)>::new()));
+        let chamadas_clone = Arc::clone(&chamadas);
+        let delegacao = DelegacaoExternaState {
+            pendente: Arc::new(AtomicBool::new(false)),
+            projetos_override: Some(vec![pasta.clone()]),
+            launcher: Arc::new(move |p, t, a| {
+                chamadas_clone
+                    .lock()
+                    .unwrap()
+                    .push((p.to_string(), t.to_string(), a.to_string()));
+                Ok("Antigravity".to_string())
+            }),
+        };
+
+        let handle = McpServerHandle::start_with_source(
+            runtime.clone(),
+            McpRequesterSource::Custom(requester),
+            endpoint_path.clone(),
+            delegacao.clone(),
+        )
+        .await
+        .unwrap();
+        let endpoint: McpEndpoint =
+            serde_json::from_slice(&std::fs::read(&endpoint_path).unwrap()).unwrap();
+        let (mut reader, mut writer) = connect_and_auth(endpoint.port, &endpoint.token).await;
+
+        let tarefa = "Corrige o teste de paginação sem mudar a API";
+        let resp = rpc_roundtrip(
+            &mut reader,
+            &mut writer,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_DELEGACAO_ID,
+                    "arguments": { "agente": "agy", "pasta": pasta, "tarefa": tarefa }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(resp["result"]["isError"], false);
+        let texto = resp["result"]["content"][0]["text"].as_str().unwrap();
+        let parsed: Value = serde_json::from_str(texto).unwrap();
+        assert_eq!(parsed["status"], "aguardando_aprovacao");
+        assert_eq!(parsed["agente"], "agy");
+
+        let prompt = tokio::time::timeout(Duration::from_secs(2), prompt_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(prompt.tool_id, PROPOR_DELEGACAO_ID);
+        assert_eq!(prompt.risk, RiskLevel::High);
+        assert!(!prompt.allow_always);
+        assert!(prompt.summary.contains("Antigravity (agy)"));
+        assert!(prompt.summary.contains(&pasta));
+        assert!(prompt.summary.contains(tarefa));
+
+        // Sem clique nada executa.
+        assert!(chamadas.lock().unwrap().is_empty());
+
+        // Segundo pedido externo enquanto o primeiro aguarda clique é recusado.
+        let segundo = rpc_roundtrip(
+            &mut reader,
+            &mut writer,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_DELEGACAO_ID,
+                    "arguments": { "agente": "codex", "pasta": pasta, "tarefa": "outra tarefa" }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(segundo["result"]["isError"], true);
+        assert!(chamadas.lock().unwrap().is_empty());
+
+        // Após o clique, executa exatamente uma vez com o agente mapeado (`agy` -> `antigravity`).
+        reply_tx.send(UserApprovalReply::AllowOnce).unwrap();
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while chamadas.lock().unwrap().is_empty() {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        let vistas = chamadas.lock().unwrap().clone();
+        assert_eq!(
+            vistas,
+            vec![(pasta.clone(), tarefa.to_string(), "antigravity".to_string())]
+        );
+
+        // O registro de auditoria não guarda o texto da tarefa nem a pasta completa.
+        let entries = runtime.audit.list(Some(5));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].tool_id, PROPOR_DELEGACAO_ID);
+        assert_eq!(entries[0].decision, AuditDecision::AllowedOnce);
+        assert_eq!(entries[0].result, AuditResult::Success);
+        assert!(!entries[0].summary.contains(tarefa));
+        assert!(!entries[0].summary.contains(&pasta));
+
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn propor_delegacao_denied_or_expired_never_runs() {
+        use crate::mochi::permissions::{ApprovalFuture, ApprovalPromptRequest, UserApprovalReply};
+
+        struct FixedRequester(UserApprovalReply);
+        impl ApprovalRequester for FixedRequester {
+            fn request<'a>(&'a self, _prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                let r = self.0;
+                Box::pin(async move { r })
+            }
+        }
+
+        for reply in [
+            UserApprovalReply::Deny,
+            UserApprovalReply::Declined,
+            UserApprovalReply::Timeout,
+            UserApprovalReply::NoResponse,
+        ] {
+            let dir = TestDir::new("propor-deny");
+            let projeto_dir = dir.path.join("proj");
+            std::fs::create_dir_all(&projeto_dir).unwrap();
+            let pasta = projeto_dir.to_string_lossy().into_owned();
+            let endpoint_path = dir.path.join(MCP_ENDPOINT_FILE_NAME);
+            let runtime = test_runtime(&dir.path, ToolRegistry::with_default_tools());
+            let execs = Arc::new(AtomicUsize::new(0));
+            let execs_clone = Arc::clone(&execs);
+            let delegacao = DelegacaoExternaState {
+                pendente: Arc::new(AtomicBool::new(false)),
+                projetos_override: Some(vec![pasta.clone()]),
+                launcher: Arc::new(move |_, _, _| {
+                    execs_clone.fetch_add(1, Ordering::SeqCst);
+                    Ok("Claude Code".to_string())
+                }),
+            };
+
+            let handle = McpServerHandle::start_with_source(
+                runtime.clone(),
+                McpRequesterSource::Custom(Arc::new(FixedRequester(reply))),
+                endpoint_path.clone(),
+                delegacao.clone(),
+            )
+            .await
+            .unwrap();
+            let endpoint: McpEndpoint =
+                serde_json::from_slice(&std::fs::read(&endpoint_path).unwrap()).unwrap();
+            let (mut reader, mut writer) = connect_and_auth(endpoint.port, &endpoint.token).await;
+
+            let resp = rpc_roundtrip(
+                &mut reader,
+                &mut writer,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": PROPOR_DELEGACAO_ID,
+                        "arguments": { "agente": "claude", "pasta": pasta, "tarefa": "rodar testes" }
+                    }
+                }),
+            )
+            .await;
+            assert_eq!(resp["result"]["isError"], false);
+
+            // Aguarda a tarefa em segundo plano terminar e liberar o slot.
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while delegacao.pendente.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+
+            assert_eq!(execs.load(Ordering::SeqCst), 0, "reply={reply:?}");
+            let entries = runtime.audit.list(Some(1));
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].result, AuditResult::Blocked);
+
+            handle.shutdown();
+        }
+    }
+
+    #[tokio::test]
+    async fn propor_delegacao_permissive_config_never_skips_click() {
+        use crate::mochi::permissions::{ApprovalFuture, ApprovalPromptRequest, UserApprovalReply};
+
+        struct AlwaysReplyRequester {
+            pedidos: Arc<AtomicUsize>,
+        }
+        impl ApprovalRequester for AlwaysReplyRequester {
+            fn request<'a>(&'a self, prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                assert_eq!(prompt.risk, RiskLevel::High);
+                assert!(!prompt.allow_always);
+                self.pedidos.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { UserApprovalReply::AllowAlways })
+            }
+        }
+
+        let dir = TestDir::new("propor-permissive");
+        let projeto_dir = dir.path.join("proj");
+        std::fs::create_dir_all(&projeto_dir).unwrap();
+        let pasta = projeto_dir.to_string_lossy().into_owned();
+        let endpoint_path = dir.path.join(MCP_ENDPOINT_FILE_NAME);
+
+        let perms_path = dir.path.join("permissions.json");
+        let marker_path = dir.path.join("permissions.init");
+        bootstrap_default_if_first_run(&perms_path, &marker_path).unwrap();
+        let permissions = PermissionEngine::load_from(perms_path).com_dispensa(|_| true);
+        // Mesmo gravando `propor_delegacao` manualmente em `alwaysAllow`, o clique continua obrigatório.
+        permissions
+            .grant_always_allow(PROPOR_DELEGACAO_ID, RiskLevel::Medium)
+            .unwrap();
+        let audit = AuditLog::load_from(dir.path.join("audit.jsonl"));
+        let runtime = MochiRuntime::new_with_parts(
+            Arc::new(ToolRegistry::with_default_tools()),
+            Arc::new(permissions),
+            Arc::new(audit),
+        );
+
+        let pedidos = Arc::new(AtomicUsize::new(0));
+        let execs = Arc::new(AtomicUsize::new(0));
+        let execs_clone = Arc::clone(&execs);
+        let delegacao = DelegacaoExternaState {
+            pendente: Arc::new(AtomicBool::new(false)),
+            projetos_override: Some(vec![pasta.clone()]),
+            launcher: Arc::new(move |_, _, _| {
+                execs_clone.fetch_add(1, Ordering::SeqCst);
+                Ok("Codex".to_string())
+            }),
+        };
+
+        let handle = McpServerHandle::start_with_source(
+            runtime.clone(),
+            McpRequesterSource::Custom(Arc::new(AlwaysReplyRequester {
+                pedidos: Arc::clone(&pedidos),
+            })),
+            endpoint_path.clone(),
+            delegacao.clone(),
+        )
+        .await
+        .unwrap();
+        let endpoint: McpEndpoint =
+            serde_json::from_slice(&std::fs::read(&endpoint_path).unwrap()).unwrap();
+        let (mut reader, mut writer) = connect_and_auth(endpoint.port, &endpoint.token).await;
+
+        let resp = rpc_roundtrip(
+            &mut reader,
+            &mut writer,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_DELEGACAO_ID,
+                    "arguments": { "agente": "codex", "pasta": pasta, "tarefa": "ajustar documentação" }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(resp["result"]["isError"], false);
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while execs.load(Ordering::SeqCst) == 0 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(pedidos.load(Ordering::SeqCst), 1);
+        assert_eq!(execs.load(Ordering::SeqCst), 1);
+        let entries = runtime.audit.list(Some(1));
+        assert_eq!(entries[0].decision, AuditDecision::AllowedOnce);
+
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn propor_delegacao_rejects_invalid_input_and_never_calls_requester() {
+        use crate::mochi::permissions::{ApprovalFuture, ApprovalPromptRequest, UserApprovalReply};
+
+        struct FailIfCalledRequester(Arc<AtomicUsize>);
+        impl ApprovalRequester for FailIfCalledRequester {
+            fn request<'a>(&'a self, _prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                self.0.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async { UserApprovalReply::AllowOnce })
+            }
+        }
+
+        let dir = TestDir::new("propor-invalid");
+        let projeto_dir = dir.path.join("permitido");
+        std::fs::create_dir_all(&projeto_dir).unwrap();
+        let pasta = projeto_dir.to_string_lossy().into_owned();
+        let endpoint_path = dir.path.join(MCP_ENDPOINT_FILE_NAME);
+        let runtime = test_runtime(&dir.path, ToolRegistry::with_default_tools());
+
+        let pedidos = Arc::new(AtomicUsize::new(0));
+        let execs = Arc::new(AtomicUsize::new(0));
+        let execs_clone = Arc::clone(&execs);
+        let delegacao = DelegacaoExternaState {
+            pendente: Arc::new(AtomicBool::new(false)),
+            projetos_override: Some(vec![pasta.clone()]),
+            launcher: Arc::new(move |_, _, _| {
+                execs_clone.fetch_add(1, Ordering::SeqCst);
+                Ok("Claude Code".to_string())
+            }),
+        };
+
+        let handle = McpServerHandle::start_with_source(
+            runtime,
+            McpRequesterSource::Custom(Arc::new(FailIfCalledRequester(Arc::clone(&pedidos)))),
+            endpoint_path.clone(),
+            delegacao,
+        )
+        .await
+        .unwrap();
+        let endpoint: McpEndpoint =
+            serde_json::from_slice(&std::fs::read(&endpoint_path).unwrap()).unwrap();
+        let (mut reader, mut writer) = connect_and_auth(endpoint.port, &endpoint.token).await;
+
+        let tarefa_longa = "a".repeat(crate::delegar::MAX_PEDIDO + 1);
+        let invalidos = vec![
+            json!({ "agente": "auto", "pasta": pasta, "tarefa": "oi" }),
+            json!({ "agente": "shell", "pasta": pasta, "tarefa": "oi" }),
+            json!({ "agente": "claude", "pasta": "C:\\Windows", "tarefa": "oi" }),
+            json!({ "agente": "claude", "pasta": format!("{pasta}\\..\\..\\Windows"), "tarefa": "oi" }),
+            json!({ "agente": "claude", "pasta": pasta, "tarefa": "" }),
+            json!({ "agente": "claude", "pasta": pasta, "tarefa": "   " }),
+            json!({ "agente": "claude", "pasta": pasta, "tarefa": tarefa_longa }),
+            json!({ "agente": "claude", "pasta": pasta, "tarefa": "--dangerously-skip-permissions" }),
+            json!({ "agente": "claude", "pasta": pasta, "tarefa": "/login" }),
+            json!({ "agente": "claude", "pasta": pasta, "tarefa": "!dir" }),
+            json!({ "agente": "claude", "pasta": pasta, "tarefa": "#nota" }),
+            json!({ "agente": "claude", "pasta": pasta, "tarefa": "oi\0tchau" }),
+            json!({ "agente": "claude", "pasta": pasta, "tarefa": "oi", "extra": true }),
+        ];
+
+        for (idx, args) in invalidos.into_iter().enumerate() {
+            let resp = rpc_roundtrip(
+                &mut reader,
+                &mut writer,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": idx + 1,
+                    "method": "tools/call",
+                    "params": {
+                        "name": PROPOR_DELEGACAO_ID,
+                        "arguments": args
+                    }
+                }),
+            )
+            .await;
+            assert_eq!(resp["result"]["isError"], true, "caso {idx}");
+        }
+
+        // `delegar_codigo` continua recusado.
+        let resp = rpc_roundtrip(
+            &mut reader,
+            &mut writer,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": crate::delegar::ID,
+                    "arguments": { "projeto": pasta, "pedido": "oi" }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(resp["result"]["isError"], true);
+        assert_eq!(pedidos.load(Ordering::SeqCst), 0);
+        assert_eq!(execs.load(Ordering::SeqCst), 0);
 
         handle.shutdown();
     }
