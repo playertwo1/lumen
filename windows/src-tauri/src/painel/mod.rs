@@ -432,6 +432,26 @@ pub async fn painel_wa_live_media(
     Err("Mensagem não encontrada.".into())
 }
 
+/// A foto de perfil de uma conversa da lista; `None` quando não há (ficam as iniciais).
+#[tauri::command]
+pub async fn painel_wa_avatar(
+    window: WebviewWindow,
+    chat: String,
+) -> Result<Option<MediaData>, String> {
+    use base64::Engine;
+    only_island(&window)?;
+    if chat.len() > 200 {
+        return Err("pedido inválido".into());
+    }
+    Ok(whatsapp::panel_avatar(&chat).await.and_then(|bytes| {
+        let mime = sniff_mime(&bytes).filter(|m| m.starts_with("image/"))?;
+        Some(MediaData {
+            mime: mime.into(),
+            base64: base64::engine::general_purpose::STANDARD.encode(bytes.as_slice()),
+        })
+    }))
+}
+
 /// "Salvar como" de um documento recebido (só no clique do dono): baixa pela ponte, pergunta onde
 /// gravar e grava lá. O chat e o nome vêm do Rust, nunca da página. `false` quando o dono cancela.
 #[tauri::command]

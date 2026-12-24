@@ -140,6 +140,21 @@ pub fn path_component(s: &str) -> String {
     out
 }
 
+/// Teto da foto de perfil (a prévia tem poucos KB).
+const MAX_AVATAR: usize = 512 * 1024;
+
+/// O endereço de foto que o GOWA devolve só vale se for `https://*.whatsapp.net`, sem porta nem
+/// usuário: o Lumen não vai a nenhum outro lugar por causa dele.
+fn avatar_url(raw: &str) -> Option<Url> {
+    let url = Url::parse(raw).ok()?;
+    (url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.host_str().is_some_and(|h| h.ends_with(".whatsapp.net")))
+    .then_some(url)
+}
+
 /// The gateway's address as typed: http(s), a host, no `user:pass@`, nothing after the path.
 pub fn parse_base(raw: &str) -> Option<Url> {
     let url = Url::parse(raw.trim()).ok()?;
@@ -979,6 +994,35 @@ impl Provider {
 
     /// As conversas do gateway (jid, nome, última mensagem em ms), até `limit` (GOWA aceita 100,
     /// a ponte 200), sem filtro de idade. OpenWA não tem a lista.
+    /// A foto de perfil (prévia) de uma conversa, só pelo GOWA: ele devolve o endereço no CDN do
+    /// WhatsApp, e o arquivo é baixado de lá sem seguir redirecionamento. `None` sem foto.
+    pub async fn avatar(&self, chat: &str) -> Option<Vec<u8>> {
+        let Provider::Gowa { http, device } = self else {
+            return None;
+        };
+        let data = Self::gowa_scoped(
+            http,
+            device,
+            Method::GET,
+            "/user/avatar",
+            &[("phone", chat.to_string()), ("is_preview", "true".into())],
+            None,
+        )
+        .await
+        .ok()?;
+        let url = avatar_url(gowa::results(&data)?.get("url")?.as_str()?)?;
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(15))
+            .build()
+            .ok()?;
+        let response = client.get(url).send().await.ok()?;
+        if response.status().as_u16() != 200 {
+            return None;
+        }
+        crate::net::read_capped(response, MAX_AVATAR).await.ok()
+    }
+
     pub async fn chat_list(&self, limit: usize) -> Result<Vec<(String, String, i64)>, WaError> {
         match self {
             Provider::Gowa { http, device } => {
@@ -1328,6 +1372,24 @@ pub(crate) mod test_support {
 mod tests {
     use super::test_support::{concurrent_fake_bridge, MockReply};
     use super::*;
+
+    #[test]
+    fn the_avatar_is_only_fetched_from_whatsapp_over_https() {
+        assert!(avatar_url("https://pps.whatsapp.net/v/x.jpg?oh=1").is_some());
+        for bad in [
+            "http://pps.whatsapp.net/x",
+            "https://whatsapp.net.example.com/x",
+            "https://evilwhatsapp.net/x",
+            "https://pps.whatsapp.net:8443/x",
+            "https://127.0.0.1/x",
+            "file:///c:/x",
+        ] {
+            assert!(avatar_url(bad).is_none(), "{bad}");
+        }
+        let mut with_user = Url::parse("https://pps.whatsapp.net/x").unwrap();
+        with_user.set_username("u").unwrap();
+        assert!(avatar_url(with_user.as_str()).is_none());
+    }
 
     #[test]
     fn addresses_stay_on_the_gateway() {

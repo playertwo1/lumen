@@ -2173,6 +2173,7 @@ pub fn run() {
             painel::painel_wa_media,
             painel::painel_wa_live_media,
             painel::painel_wa_save_document,
+            painel::painel_wa_avatar,
             painel::painel_wa_chats,
             painel::painel_wa_conversation,
             painel::painel_wa_generate,

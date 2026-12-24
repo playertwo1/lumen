@@ -3957,3 +3957,10 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
 .pn-repo-row > .pn-btn {
   padding: 5px 8px;
 }
+
+.pn-avatar > img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+}

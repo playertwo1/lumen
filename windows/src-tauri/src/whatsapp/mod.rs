@@ -651,6 +651,7 @@ fn stop(forget: bool) {
     c.last_webhook = None;
     c.naming.clear();
     *panel_cache() = PanelCache::default();
+    avatars().clear();
     c.failures = 0;
     c.down = false;
     c.sending = false;
@@ -2032,6 +2033,47 @@ pub async fn panel_conversation(chat: &str) -> Result<ConversationView, String> 
     drop(c);
     kick_voice();
     view
+}
+
+/// As fotos de perfil já pedidas (`None`: sem foto ou falhou, não se pede de novo). Só em memória.
+type Avatars = std::collections::HashMap<String, Option<Arc<Vec<u8>>>>;
+
+static AVATARS: LazyLock<Mutex<Avatars>> = LazyLock::new(Mutex::default);
+/// No máximo 2 fotos sendo buscadas ao mesmo tempo.
+static AVATAR_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+const MAX_AVATARS: usize = 300;
+
+fn avatars() -> MutexGuard<'static, Avatars> {
+    AVATARS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A foto de perfil de uma conversa que o painel já lista (nunca um número qualquer da página).
+pub async fn panel_avatar(chat: &str) -> Option<Arc<Vec<u8>>> {
+    let key = model::normalized(chat);
+    let _slot = AVATAR_SLOTS.acquire().await.ok()?;
+    if let Some(known) = avatars().get(&key) {
+        return known.clone();
+    }
+    let provider = {
+        let c = ctl();
+        let listed = c.inbox.conversations.contains_key(&key)
+            || panel_cache()
+                .chats
+                .iter()
+                .any(|(jid, _, _)| model::normalized(jid) == key);
+        // Desconectado não conta como falha: pede de novo quando voltar.
+        if !listed || c.link != LinkState::Connected {
+            return None;
+        }
+        c.provider.clone()?
+    };
+    let photo = provider.avatar(&key).await.map(Arc::new);
+    let mut cache = avatars();
+    if cache.len() >= MAX_AVATARS {
+        cache.clear();
+    }
+    cache.insert(key, photo.clone());
+    photo
 }
 
 /// As últimas `last` mensagens da conversa na caixa, as mais antigas primeiro.

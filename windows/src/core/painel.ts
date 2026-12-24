@@ -1109,6 +1109,9 @@ export const PainelBridge = {
   /** A foto ou o áudio de uma mensagem da conversa ao vivo (só leitura); o chat e o tipo vêm da caixa do Rust. */
   waLiveMedia: (chat: string, messageId: string) =>
     ask<PanelMedia>("painel_wa_live_media", { chat, messageId }),
+  /** A foto de perfil de uma conversa da lista, ou null. */
+  waAvatar: (chat: string) =>
+    ask<PanelMedia | null>("painel_wa_avatar", { chat }),
   /** "Salvar como" de um documento (só no clique): false quando o dono cancela. */
   waSaveDocument: (from: { chat?: string; card?: string }, messageId: string) =>
     ask<boolean>("painel_wa_save_document", { ...from, messageId }),

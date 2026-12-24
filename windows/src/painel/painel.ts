@@ -2594,12 +2594,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Uma linha da lista de conversas ao vivo: iniciais, nome, hora, prévia e a bolinha de não lidas. */
   function chatRow(r: PanelChatRow): HTMLElement {
     const on = LIVE_PREFIX + r.id === st.waSelected;
-    const avatar = h("span", {
-      class: r.isGroup ? "pn-avatar group" : "pn-avatar",
-      text: initials(r.name),
-      "aria-hidden": "true",
-    });
-    avatar.style.setProperty("--h", String(authorHue(r.id)));
+    const avatar = avatarOf(r.name, r.id, r.isGroup, r.id);
     const line = r.last ? preview(r.last, r.isGroup) : "";
     return h(
       "button",
@@ -2659,23 +2654,60 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return sectionHeading(title, count);
   }
 
+  /** A foto de perfil por cima das iniciais; pedida uma vez, e sem foto elas ficam. */
+  function paintAvatar(el: HTMLElement, chat: string) {
+    const key = `avatar:${chat}`;
+    const entry = st.media.get(key);
+    if (entry?.state === "ok") {
+      clear(el);
+      el.append(h("img", { src: entry.url, alt: "" }));
+    }
+    if (entry) return;
+    st.media.set(key, { state: "loading", url: "", el: null });
+    const mine = st;
+    void PainelBridge.waAvatar(chat).then((r) => {
+      if (!shown || st !== mine) return;
+      if (!r.ok || !r.value?.base64) {
+        mine.media.set(key, { state: "fail", url: "", el: null });
+        return;
+      }
+      mine.media.set(key, { state: "ok", url: mediaUrl(r.value), el: null });
+      for (const node of body.querySelectorAll<HTMLElement>(".pn-avatar"))
+        if (node.getAttribute("data-avatar") === chat) paintAvatar(node, chat);
+    });
+  }
+
   /** O avatar de uma pessoa: as iniciais na cor de quem é (a mesma cor em toda a ilha). */
-  function avatarOf(name: string, key: string, group = false): HTMLElement {
+  function avatarOf(
+    name: string,
+    key: string,
+    group = false,
+    chat?: string,
+  ): HTMLElement {
     const avatar = h("span", {
       class: group ? "pn-avatar group" : "pn-avatar",
       text: initials(name),
       "aria-hidden": "true",
     });
     avatar.style.setProperty("--h", String(authorHue(key)));
+    if (chat) {
+      avatar.setAttribute("data-avatar", chat);
+      paintAvatar(avatar, chat);
+    }
     return avatar;
   }
 
   /** O cabeçalho da conversa aberta: o avatar, o nome e a hora da última mensagem. */
-  function chatHead(name: string, key: string, last: number): HTMLElement {
+  function chatHead(
+    name: string,
+    key: string,
+    last: number,
+    chat?: string,
+  ): HTMLElement {
     return h(
       "div",
       { class: "pn-chat-head" },
-      avatarOf(name, key),
+      avatarOf(name, key, false, chat),
       h(
         "div",
         { class: "pn-chat-head-text" },
@@ -3168,6 +3200,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           conv.name,
           conv.id,
           conv.messages[conv.messages.length - 1]?.date ?? 0,
+          conv.id,
         ),
         liveSilenceView(conv),
         liveMessagesView(conv),

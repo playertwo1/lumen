@@ -430,3 +430,42 @@ test("a transcrição de um áudio recebido aparece no balão junto do player", 
   assert.equal(page.find("audio").length, 1);
   assert.match(page.textContent, /frase sintética/);
 });
+
+test("a foto do contato entra na lista e no cabeçalho com um pedido só; sem foto ficam as iniciais", async (t) => {
+  const { urls } = setup(t, [], () => null);
+  const ids = ["5500000000009@s.whatsapp.net", "5500000000008@s.whatsapp.net"];
+  const asked = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_wa_chats")
+      return ids.map((id, i) => ({
+        id,
+        name: i ? "Elis Sintetica" : "Dora Sintetica",
+        isGroup: false,
+        lastActivity: 2 - i,
+        unread: 0,
+        last: null,
+      }));
+    if (cmd === "painel_wa_conversation")
+      return {
+        id: args.chat,
+        name: "Dora Sintetica",
+        isGroup: false,
+        messages: [],
+      };
+    if (cmd === "painel_wa_avatar") {
+      asked.push(args.chat);
+      return args.chat === ids[0] ? { mime: "image/png", base64: PNG } : null;
+    }
+    return undefined;
+  };
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 8; i++) await flush();
+  assert.deepEqual(asked.sort(), [...ids].sort(), "um pedido por conversa");
+  assert.equal(urls.made.length, 1);
+  assert.equal(page.find("img").length, 2, "na linha e no cabeçalho");
+  assert.match(page.textContent, /ES/, "sem foto, as iniciais");
+});
