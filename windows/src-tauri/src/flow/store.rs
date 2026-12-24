@@ -725,6 +725,15 @@ impl Store {
         style.custom_id().and_then(|id| self.mode_by_id(id))
     }
 
+    /// Resets `prefs.default_style` to `Style::Natural` if it references a missing custom mode.
+    pub fn sanitize_default_style(&self, prefs: &mut Prefs) {
+        if let Some(mode_id) = prefs.default_style.custom_id() {
+            if self.mode_by_id(mode_id).is_none() {
+                prefs.default_style = Style::Natural;
+            }
+        }
+    }
+
     fn save_history(&self) {
         if let Err(err) = self.write_history(&self.history) {
             crate::log::line(format!("flow: could not save history.json: {err}"));
@@ -1791,6 +1800,46 @@ mod tests {
             read_audio_samples_at(&valid_path).unwrap_err(),
             "Arquivo de áudio inválido ou corrompido."
         );
+
+        let _ = std::fs::remove_dir_all(&path);
+    }
+
+    #[test]
+    fn sanitize_default_style_resets_missing_custom_mode_to_natural() {
+        let (mut store, path) = temp_store();
+        let saved = store
+            .upsert_mode(DictationMode {
+                id: "formal-mail".into(),
+                name: "Email formal".into(),
+                prompt: "Reescreva como e-mail formal.".into(),
+                translate_to: None,
+                shortcut: None,
+            })
+            .unwrap();
+
+        let mut prefs = Prefs {
+            default_style: Style::Custom(saved.id.clone()),
+            ..Prefs::default()
+        };
+        store.sanitize_default_style(&mut prefs);
+        assert_eq!(prefs.default_style, Style::Custom("formal-mail".into()));
+
+        // Delete mode and verify stale prefs payload resets to Natural.
+        store.delete_mode(&saved.id).unwrap();
+        let mut stale_prefs = Prefs {
+            default_style: Style::Custom(saved.id),
+            ..Prefs::default()
+        };
+        store.sanitize_default_style(&mut stale_prefs);
+        assert_eq!(stale_prefs.default_style, Style::Natural);
+
+        // Built-in styles remain untouched.
+        let mut polished = Prefs {
+            default_style: Style::Polished,
+            ..Prefs::default()
+        };
+        store.sanitize_default_style(&mut polished);
+        assert_eq!(polished.default_style, Style::Polished);
 
         let _ = std::fs::remove_dir_all(&path);
     }

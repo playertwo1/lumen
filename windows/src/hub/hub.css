@@ -2122,6 +2122,13 @@ input.hub-input:disabled,
   border-color: rgba(255, 90, 78, 0.35);
 }
 
+.hub-import-summary {
+  margin: 0;
+  color: var(--hub-muted);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
 .hub-import-issues {
   margin: 0;
   padding-left: 18px;
@@ -2130,6 +2137,10 @@ input.hub-input:disabled,
   display: flex;
   flex-direction: column;
   gap: 2px;
+}
+
+.hub-row .detail.styles-default-reset-note {
+  color: var(--hub-accent);
 }
 
 .hub-import-footer {

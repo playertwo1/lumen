@@ -133,7 +133,12 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
     subtitle:
       "A IA escolhida limpa o que você fala, no estilo do app em que você escreve ou em um modo personalizado.",
     onImported: async () => {
+      defaultResetNote.clear();
+      await ctx.refresh();
       styles = (await FlowBridge.styles()) ?? [];
+      modes = (await FlowBridge.modesList()) ?? [];
+      drawModes();
+      drawDefaultStyle();
       drawApps();
       void fillAdd();
     },
@@ -150,6 +155,11 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
 
   const perApp = h("div", {});
   const defaultSelectWrap = h("div", { class: "styles-default-select-wrap" });
+  const defaultResetNote = liveBannerSlot({
+    class: "detail styles-default-reset-note",
+    hideWhenEmpty: true,
+    politeness: "polite",
+  });
 
   const drawDefaultStyle = () => {
     clear(defaultSelectWrap);
@@ -157,7 +167,10 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
       select(
         styleOptions(modes),
         ctx.status.prefs.defaultStyle,
-        (style) => void ctx.setPrefs((p) => (p.defaultStyle = style)),
+        (style) => {
+          defaultResetNote.clear();
+          void ctx.setPrefs((p) => (p.defaultStyle = style));
+        },
         { labelledByRow: true },
       ),
     );
@@ -244,6 +257,7 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
   drawEngine(engine);
   drawDefaultStyle();
   const defaultRow = row(t("Other apps"), null, defaultSelectWrap);
+  defaultRow.children[0]?.append(defaultResetNote.el);
   const stylesCard = card(
     row(
       "Limpar o texto ditado",
@@ -325,10 +339,7 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
     "Gravar atalho",
     () => {
       recordingShortcut = !recordingShortcut;
-      shortcutRecordBtn.textContent = recordingShortcut
-        ? "Pressione o atalho… (Esc cancela)"
-        : "Gravar atalho";
-      shortcutRecordBtn.setAttribute("aria-pressed", String(recordingShortcut));
+      syncShortcutUi();
       if (recordingShortcut) shortcutRecordBtn.focus();
     },
     "",
@@ -352,6 +363,11 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
     shortcutRecordBtn.setAttribute("aria-pressed", String(recordingShortcut));
     shortcutClearBtn.style.display = draftShortcut ? "" : "none";
   };
+  shortcutRecordBtn.addEventListener("blur", () => {
+    if (!recordingShortcut) return;
+    recordingShortcut = false;
+    syncShortcutUi();
+  });
   shortcutRecordBtn.addEventListener("keydown", (e: KeyboardEvent) => {
     if (!recordingShortcut) return;
     e.preventDefault();
@@ -574,13 +590,22 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
             cancelLabel: "Cancelar",
             onConfirm: async () => {
               try {
+                const wasDefault =
+                  ctx.status.prefs.defaultStyle === `mode:${mode.id}`;
                 await FlowBridge.modeDelete(mode.id);
+                await ctx.refresh();
                 modes = modes.filter((m) => m.id !== mode.id);
                 styles = (await FlowBridge.styles()) ?? styles;
                 if (editingId === mode.id) resetForm();
                 drawModes();
                 drawDefaultStyle();
                 drawApps();
+                if (wasDefault && ctx.status.prefs.defaultStyle === "natural") {
+                  defaultResetNote.show("Modo padrão restaurado para Natural", {
+                    politeness: "polite",
+                    force: true,
+                  });
+                }
                 showModeOk(`Modo «${mode.name}» removido.`);
               } catch (err) {
                 modesNotice.show(

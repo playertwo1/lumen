@@ -201,6 +201,8 @@ export interface FlowImportPreview {
   collisions: number;
   invalid: number;
   issues: string[];
+  modesAdded?: number;
+  stylesAdded?: number;
 }
 
 export interface FlowImportApplied {
