@@ -19,6 +19,8 @@ import {
   type Replacement,
   type Snippet,
 } from "../core/flow";
+import { safeGitHubUrl } from "../core/github";
+import { GithubContaBridge, type RepoGithub } from "../core/github-conta";
 import {
   ACTIVE_COLUMNS,
   columnTitle,
@@ -65,6 +67,7 @@ export type PaletteItemKind =
   | "clipboard"
   | "board-card"
   | "session"
+  | "github-repo"
   | "page"
   | "setting"
   | "dictionary";
@@ -98,6 +101,7 @@ export interface PaletteItem {
   captureText?: string;
   snippetText?: string;
   clipboardId?: number;
+  url?: string;
   thumb?: string;
   keywords?: string[];
   score?: number;
@@ -120,6 +124,7 @@ export interface PaletteLocalData {
   boardCards?: KanbanCard[];
   sessions?: HistorySession[];
   clipboardItems?: ClipboardItem[];
+  githubRepos?: RepoGithub[];
 }
 
 export interface ParsedPaletteQuery {
@@ -242,6 +247,12 @@ interface IndexedClipboardItem {
   norm: string;
 }
 
+interface IndexedGithubRepo {
+  repo: RepoGithub;
+  url: string;
+  norm: string;
+}
+
 interface IndexedLocalData {
   tasks: IndexedTask[];
   notes: IndexedNote[];
@@ -251,6 +262,7 @@ interface IndexedLocalData {
   boardCards: IndexedBoardCard[];
   sessions: IndexedSession[];
   clipboard: IndexedClipboardItem[];
+  githubRepos: IndexedGithubRepo[];
 }
 
 const ACTIVE_COLUMN_SET = new Set(ACTIVE_COLUMNS);
@@ -265,6 +277,7 @@ function emptyIndexedData(): IndexedLocalData {
     boardCards: [],
     sessions: [],
     clipboard: [],
+    githubRepos: [],
   };
 }
 
@@ -299,9 +312,12 @@ function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
     tasks: sortedTasks.map((task) => ({
       task,
       norm: normalize(
-        [task.text, task.due ?? "", ...task.subtasks.map((s) => s.text)].join(
-          " ",
-        ),
+        [
+          task.text,
+          task.due ?? "",
+          ...(task.tags ?? []).flatMap((tag) => [tag, `#${tag}`]),
+          ...task.subtasks.map((s) => s.text),
+        ].join(" "),
       ),
     })),
     notes: data.notes.map((note) => ({
@@ -380,6 +396,26 @@ function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
         ),
       };
     }),
+    githubRepos: (data.githubRepos ?? []).flatMap((repo) => {
+      const url = safeGitHubUrl(repo.url);
+      if (!url) return [];
+      return [
+        {
+          repo,
+          url,
+          norm: normalize(
+            [
+              repo.nameWithOwner,
+              "github",
+              "repositorio",
+              "repositorios",
+              "repository",
+              "repo",
+            ].join(" "),
+          ),
+        },
+      ];
+    }),
   };
 }
 
@@ -392,6 +428,7 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
     boardRes,
     usageRes,
     clipboardRes,
+    githubReposRes,
   ] = await Promise.allSettled([
     TasksBridge.state(),
     FlowBridge.notesList(),
@@ -400,6 +437,7 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
     KanbanBridge.board(),
     Bridge.agentUsageRead(),
     ClipboardBridge.search({ query: "", kind: "all", pinnedOnly: false }),
+    GithubContaBridge.inventario(),
   ]);
 
   const tasksSnap = tasksRes.status === "fulfilled" ? tasksRes.value : null;
@@ -408,12 +446,18 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
     snippetsRes.status === "fulfilled" ? snippetsRes.value : null;
   const wordsData = wordsRes.status === "fulfilled" ? wordsRes.value : null;
   const boardSnap =
-    boardRes.status === "fulfilled" && boardRes.value.ok
+    boardRes.status === "fulfilled" && boardRes.value?.ok
       ? boardRes.value.value
       : null;
   const usageSnap = usageRes.status === "fulfilled" ? usageRes.value : null;
   const clipboardSnap =
     clipboardRes.status === "fulfilled" ? clipboardRes.value : null;
+  const githubInv =
+    githubReposRes.status === "fulfilled" &&
+    githubReposRes.value?.ok &&
+    githubReposRes.value.value?.login
+      ? githubReposRes.value.value
+      : null;
 
   return {
     tasks: Array.isArray(tasksSnap?.items)
@@ -432,6 +476,7 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
     clipboardItems: Array.isArray(clipboardSnap?.items)
       ? clipboardSnap.items
       : [],
+    githubRepos: Array.isArray(githubInv?.repos) ? githubInv.repos : [],
   };
 }
 
@@ -462,6 +507,7 @@ function sanitizeStoredItem(item: PaletteItem): PaletteItem {
     taskDone: item.taskDone,
     actionId: item.actionId,
     snippetText: item.snippetText,
+    url: item.url,
   };
 }
 
@@ -606,11 +652,17 @@ function formatNoteSubtitle(note: NoteSummary): string {
 
 function formatTaskSubtitle(task: TodoItem): string {
   const tasksLabel = t("Tasks");
+  const tagsSuffix =
+    task.tags && task.tags.length > 0
+      ? ` · ${task.tags.map((tag) => `#${tag}`).join(" ")}`
+      : "";
   if (task.done) {
-    return `${t("Task completed")} · ${tasksLabel}`;
+    return `${t("Task completed")} · ${tasksLabel}${tagsSuffix}`;
   }
   const dueLabel = formatDueLabel(task);
-  return dueLabel ? `${dueLabel} · ${tasksLabel}` : tasksLabel;
+  return dueLabel
+    ? `${dueLabel} · ${tasksLabel}${tagsSuffix}`
+    : `${tasksLabel}${tagsSuffix}`;
 }
 
 function scoreNormalized(qWords: string[], norm: string): number | null {
@@ -1152,6 +1204,34 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
     return scored;
   }
 
+  function matchGithubRepos(qWords: string[], nowMs: number): ScoredItem[] {
+    if (qWords.length === 0) return [];
+    const scored: ScoredItem[] = [];
+    for (let idx = 0; idx < indexedData.githubRepos.length; idx++) {
+      const entry = indexedData.githubRepos[idx];
+      const mScore = scoreNormalized(qWords, entry.norm);
+      if (mScore === null) continue;
+      const { repo, url } = entry;
+      const id = `github-repo.${repo.nameWithOwner}`;
+      const boost = frecencyBoost(id, nowMs);
+      scored.push({
+        item: {
+          id,
+          kind: "github-repo",
+          itemId: repo.id,
+          title: repo.nameWithOwner,
+          subtitle: t("Open on GitHub"),
+          icon: "link",
+          url,
+        },
+        matchScore: mScore,
+        totalScore: mScore + boost,
+        tieBreak: idx,
+      });
+    }
+    return scored;
+  }
+
   function matchDictionary(qWords: string[], nowMs: number): ScoredItem[] {
     if (qWords.length === 0) return [];
     const scored: ScoredItem[] = [];
@@ -1356,6 +1436,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       const actionsScored = matchActions(qWords, term, nowMs);
       const boardScored = matchBoardCards(qWords, nowMs);
       const sessionsScored = matchSessions(qWords, nowMs);
+      const githubReposScored = matchGithubRepos(qWords, nowMs);
       const tasksScored = matchTasks(qWords, nowMs);
       const notesScored = matchNotes(qWords, nowMs);
       const snippetsScored = matchSnippets(qWords, nowMs);
@@ -1379,6 +1460,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       collectTop(actionsScored);
       collectTop(boardScored);
       collectTop(sessionsScored);
+      collectTop(githubReposScored);
       collectTop(tasksScored);
       collectTop(notesScored);
       collectTop(snippetsScored);
@@ -1413,6 +1495,11 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         "sessions",
         t("Recent sessions"),
         rankScored(sessionsScored, qWords),
+      );
+      pushGroup(
+        "github-repos",
+        t("Repositories"),
+        rankScored(githubReposScored, qWords),
       );
       pushGroup("tasks", t("Tasks"), rankScored(tasksScored, qWords));
       pushGroup("notes", t("Annotations"), rankScored(notesScored, qWords));

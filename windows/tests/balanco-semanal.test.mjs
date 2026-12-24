@@ -166,6 +166,44 @@ test("calcularBalancoSemanal agrega concluídas, adiadas >= 3x, promessas > 7d e
   assert.ok(fala.lines.some((l) => l.includes("1 dia pesado")));
 });
 
+test("balanco semanal aceita OpenPromiseSummary de e-mail e conta dias sobrecarregados na segunda-feira", () => {
+  // Segunda-feira 2026-12-14 09:00 -> janela retroativa inclui 2026-12-11 (sexta)
+  const monday = new Date(2026, 11, 14, 9, 0);
+  const fridayStart = new Date(2026, 11, 11, 9, 0).getTime();
+  const events = [
+    {
+      id: "ev-fri",
+      title: "Bloco longo sexta",
+      startMs: fridayStart,
+      endMs: fridayStart + 320 * 60_000,
+      allDay: false,
+    },
+  ];
+  const promises = [
+    {
+      id: "email-old",
+      channel: "email",
+      label: "Ana — Enviar contrato",
+      why: "Enviar contrato",
+      date: "2026-12-01",
+      atMs: monday.getTime() - 10 * 24 * 60 * 60 * 1000,
+      reminded: false,
+    },
+  ];
+  const resumo = calcularBalancoSemanal({
+    tasks: [],
+    cards: [],
+    promises,
+    events,
+    now: monday,
+  });
+  assert.equal(resumo.overloadedDays, 1);
+  assert.deepEqual(
+    resumo.agingPromises.map((p) => p.id),
+    ["email-old"],
+  );
+});
+
 function collectNodes(node, pred, out = []) {
   if (!node) return out;
   if (pred(node)) out.push(node);

@@ -4,7 +4,6 @@ import { Bridge } from "../core/bridge";
 import {
   availablePills,
   chooseMainPill,
-  isComingSoon,
   mainPillChoices,
   PILL_CATEGORIES,
   type PillDefinition,
@@ -15,7 +14,7 @@ import { anchor } from "../hub/ui";
 import { t } from "../i18n/i18n";
 import { redrawPreservingFocus } from "../views/a11y";
 import { h } from "../views/dom";
-import { colorDot } from "./colors";
+import { closeColorPalette, colorDot } from "./colors";
 import {
   declaredChanged,
   MAX_ACTIVE,
@@ -46,7 +45,6 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
 
   /** Why a pill would show nothing yet, as on the Mac's row. */
   function hint(def: PillDefinition): string | null {
-    if (isComingSoon(def.id)) return t("Coming soon");
     if (def.connect.kind === "hooks" && !connected[def.id])
       return t("Hooks not installed");
     if (requiredKeys(def.connect).length > 0 && !connected[def.id])
@@ -114,6 +112,7 @@ function activePillsSection(connected: Record<string, boolean>): HTMLElement {
   }
 
   function draw() {
+    closeColorPalette();
     const used = settingsState.settings.activeIntegrations.length;
     slots.textContent = t(
       "{used}/{max} slots in use — the main tool doesn't take one.",

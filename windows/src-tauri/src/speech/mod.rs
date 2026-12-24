@@ -6,9 +6,7 @@
 // their SHA-256 and kept in %LOCALAPPDATA%\Coucou\Models (Windows) or
 // ~/.local/share/coucou/Models (Linux). From then on everything runs offline.
 
-pub mod accel;
 pub mod audio;
-pub mod catalog;
 mod fetch;
 
 use std::path::PathBuf;

@@ -514,10 +514,13 @@ pub struct Repo {
 }
 
 /// Uma página de 100 repositórios; `--paginate` segue o cursor sozinho até o fim.
-const QUERY_REPOS: &str = "query($endCursor: String) { viewer { repositories(first: 100, after: $endCursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: UPDATED_AT, direction: DESC}) { nodes { id nameWithOwner url updatedAt } pageInfo { hasNextPage endCursor } } } }";
+const QUERY_REPOS: &str = "query($endCursor: String) { viewer { repositories(first: 100, after: $endCursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) { nodes { id nameWithOwner url updatedAt pushedAt } pageInfo { hasNextPage endCursor } } } }";
+/// Consulta usada no fallback via token pessoal (também traz `viewer.login`).
+const QUERY_REPOS_COM_LOGIN: &str = "query($endCursor: String) { viewer { login repositories(first: 100, after: $endCursor, affiliations: [OWNER, COLLABORATOR, ORGANIZATION_MEMBER], orderBy: {field: PUSHED_AT, direction: DESC}) { nodes { id nameWithOwner url updatedAt pushedAt } pageInfo { hasNextPage endCursor } } } }";
+const MAX_PAGINAS_TOKEN: usize = 20;
 /// Uma linha JSON por repositório: o `--jq` roda em cada página e as linhas saem em sequência.
 const JQ_REPOS: &str =
-    ".data.viewer.repositories.nodes[] | {id, nameWithOwner, url, updatedAt} | tojson";
+    ".data.viewer.repositories.nodes[] | {id, nameWithOwner, url, updatedAt: (.pushedAt // .updatedAt)} | tojson";
 
 /// `dono/nome` válido: duas partes com letras, números, `_`, `.` ou `-`, até 100 caracteres cada.
 pub(crate) fn nome_valido(nome: &str) -> bool {
@@ -743,13 +746,182 @@ pub async fn github_conta_repos(window: WebviewWindow) -> Result<Vec<String>, St
         .map_err(|_| E_FALHA.to_string())?
 }
 
+/// Página decodificada da consulta GraphQL de repositórios com login e cursor.
+pub struct PaginaReposGraphql {
+    pub login: Option<String>,
+    pub repos: Vec<Repo>,
+    pub next_cursor: Option<String>,
+}
+
+/// Lê uma página de repositórios + login + cursor da resposta GraphQL HTTP do fallback por token.
+pub fn pagina_repos_graphql(root: &serde_json::Value) -> Result<PaginaReposGraphql, &'static str> {
+    if root.pointer("/data/viewer").is_none() {
+        if let Some(errors) = root.get("errors").and_then(serde_json::Value::as_array) {
+            let joined: String = errors
+                .iter()
+                .filter_map(|e| e.get("message").and_then(serde_json::Value::as_str))
+                .collect::<Vec<_>>()
+                .join(" ");
+            if !joined.is_empty() {
+                return Err(erro_da_api(&joined));
+            }
+        }
+        return Err(E_FALHA);
+    }
+    let login = root
+        .pointer("/data/viewer/login")
+        .and_then(serde_json::Value::as_str)
+        .map(str::trim)
+        .filter(|l| login_valido(l))
+        .map(String::from);
+    let mut repos = Vec::new();
+    if let Some(nodes) = root
+        .pointer("/data/viewer/repositories/nodes")
+        .and_then(serde_json::Value::as_array)
+    {
+        for node in nodes {
+            if let Ok(mut repo) = serde_json::from_value::<Repo>(node.clone()) {
+                if let Some(pushed) = node
+                    .get("pushedAt")
+                    .and_then(serde_json::Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    repo.updated_at = pushed.to_string();
+                }
+                if !repo.id.is_empty()
+                    && !repo.updated_at.is_empty()
+                    && nome_valido(&repo.name_with_owner)
+                {
+                    repos.push(repo);
+                }
+            }
+        }
+    }
+    let has_next = root
+        .pointer("/data/viewer/repositories/pageInfo/hasNextPage")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false);
+    let next_cursor = if has_next {
+        root.pointer("/data/viewer/repositories/pageInfo/endCursor")
+            .and_then(serde_json::Value::as_str)
+            .filter(|c| !c.is_empty())
+            .map(String::from)
+    } else {
+        None
+    };
+    Ok(PaginaReposGraphql {
+        login,
+        repos,
+        next_cursor,
+    })
+}
+
+async fn inventario_com_token(token: &str, dir: &Path, agora: u64) -> Result<Inventario, String> {
+    let client = reqwest::Client::builder()
+        .timeout(PRAZO_INVENTARIO)
+        .build()
+        .map_err(|_| E_FALHA.to_string())?;
+    let mut cursor: Option<String> = None;
+    let mut login: Option<String> = None;
+    let mut vistos = std::collections::HashSet::new();
+    let mut repos = Vec::new();
+    for _ in 0..MAX_PAGINAS_TOKEN {
+        let resp = client
+            .post("https://api.github.com/graphql")
+            .header("Authorization", format!("Bearer {token}"))
+            .header("Content-Type", "application/json")
+            .header("User-Agent", "Coucou")
+            .json(&serde_json::json!({
+                "query": QUERY_REPOS_COM_LOGIN,
+                "variables": { "endCursor": cursor }
+            }))
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    E_PRAZO.to_string()
+                } else {
+                    E_FALHA.to_string()
+                }
+            })?;
+        let status = resp.status();
+        if status.as_u16() == 401 {
+            limpar_caches(dir, None);
+            return Err(E_DESLOGADO.into());
+        }
+        if status.as_u16() == 403 || status.as_u16() == 429 {
+            let rate_zero = resp
+                .headers()
+                .get("x-ratelimit-remaining")
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v == "0");
+            if rate_zero || status.as_u16() == 429 {
+                return Err(E_LIMITE.into());
+            }
+        }
+        if !status.is_success() {
+            return Err(E_FALHA.into());
+        }
+        let root: serde_json::Value = resp.json().await.map_err(|_| E_FALHA.to_string())?;
+        let pagina = pagina_repos_graphql(&root).map_err(String::from)?;
+        if login.is_none() {
+            login = pagina.login;
+        }
+        for repo in pagina.repos {
+            if vistos.insert(repo.id.clone()) {
+                repos.push(repo);
+            }
+        }
+        cursor = pagina.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    let Some(login) = login else {
+        limpar_caches(dir, None);
+        return Err(E_DESLOGADO.into());
+    };
+    limpar_caches(dir, Some(&login));
+    let cache = CacheRepos {
+        login: login.clone(),
+        lido_em: agora,
+        repos,
+    };
+    let _ = gravar_cache(dir, &cache);
+    Ok(Inventario {
+        login: Some(login),
+        repos: cache.repos,
+        lido_em: Some(agora),
+        antigo: false,
+        erro: None,
+    })
+}
+
 /// O inventário da conta para a aba GitHub do painel (leitura; vale no hub e na ilha).
 #[tauri::command]
 pub async fn github_conta_inventario(window: WebviewWindow) -> Result<Inventario, String> {
     hub_ou_ilha(&window)?;
-    tokio::task::spawn_blocking(|| inventario(&Real, &candidatos(), &dir(), agora_ms()))
+    let d = dir();
+    if usa_gh_em(&d) {
+        return tokio::task::spawn_blocking(move || {
+            inventario(&Real, &candidatos(), &d, agora_ms())
+        })
         .await
-        .map_err(|_| E_FALHA.to_string())?
+        .map_err(|_| E_FALHA.to_string())?;
+    }
+    let token = token_leitura_resultado_com(
+        &Real,
+        &candidatos(),
+        &d,
+        crate::secrets::get("github-token"),
+    )?;
+    match token {
+        Some(t) => inventario_com_token(&t, &d, agora_ms()).await,
+        None => {
+            limpar_caches(&d, None);
+            Ok(Inventario::default())
+        }
+    }
 }
 
 /// "Entrar no GitHub": abre um terminal com `gh auth login --web`; sem o `gh`, abre a página de instalação.
@@ -1511,5 +1683,36 @@ mod tests {
                 "{nome}.rs chama token_leitura síncrono"
             );
         }
+    }
+
+    #[test]
+    fn pagina_repos_graphql_extrai_login_repos_e_cursor() {
+        let root = serde_json::json!({
+            "data": {
+                "viewer": {
+                    "login": "playertwo1",
+                    "repositories": {
+                        "pageInfo": { "hasNextPage": true, "endCursor": "cursor-2" },
+                        "nodes": [
+                            {
+                                "id": "R_1",
+                                "nameWithOwner": "playertwo1/lumen",
+                                "description": "App",
+                                "url": "https://github.com/playertwo1/lumen",
+                                "isPrivate": false,
+                                "isArchived": false,
+                                "updatedAt": "2026-12-20T10:00:00Z",
+                                "primaryLanguage": { "name": "Rust" }
+                            }
+                        ]
+                    }
+                }
+            }
+        });
+        let pagina = pagina_repos_graphql(&root).expect("pagina valida");
+        assert_eq!(pagina.login.as_deref(), Some("playertwo1"));
+        assert_eq!(pagina.repos.len(), 1);
+        assert_eq!(pagina.repos[0].name_with_owner, "playertwo1/lumen");
+        assert_eq!(pagina.next_cursor.as_deref(), Some("cursor-2"));
     }
 }

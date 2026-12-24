@@ -11,6 +11,7 @@ import {
   filterActions,
   formatPreparedActionPrompt,
   isActionExpired,
+  isActionFailed,
   isActionPending,
   MAX_DRAFT_CHARS,
   quotaBadgeText,
@@ -20,6 +21,7 @@ import {
   type PreparedActionView,
   type SourceFilter,
 } from "../core/esperando-voce";
+import { Bridge } from "../core/bridge";
 import { alertBanner, fieldErrorSlot, statusBanner } from "../core/live-region";
 import { nomeFerramenta } from "../core/rotinas-construtor";
 import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../core/snooze";
@@ -513,6 +515,27 @@ function buildActionCard(
       actionsRow.append(snoozeBtn);
     }
 
+    if (item.source === "integration") {
+      const muteBtn = h("button", {
+        type: "button",
+        class: compact ? "pn-btn plain" : "hub-btn",
+        text: "Silenciar",
+        "data-focus-key": `ev-mute-${item.id}`,
+        ...(busy ? { "aria-disabled": "true" } : {}),
+        onclick: () => {
+          if (busy) return;
+          void Bridge.proativoRegistrar(
+            "integracao",
+            "calou",
+            item.draftPreview ?? item.id,
+          );
+          opts.onDismiss(item);
+        },
+      }) as HTMLButtonElement;
+      setContextualLabel(muteBtn, "Silenciar", item.title);
+      actionsRow.append(muteBtn);
+    }
+
     actionsRow.append(dismissBtn);
     if (busy) {
       actionsRow.append(
@@ -520,7 +543,11 @@ function buildActionCard(
       );
     }
     card.append(actionsRow, draftSlot, snoozeSlot, formSlot);
-  } else if (expired && item.state !== "confirmed" && item.state !== "denied") {
+  } else if (
+    (expired || isActionFailed(item)) &&
+    item.state !== "confirmed" &&
+    item.state !== "denied"
+  ) {
     const actionsRow = h("div", {
       class: compact ? "pn-dia-acts" : "av-actions",
     });

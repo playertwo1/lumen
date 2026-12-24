@@ -393,3 +393,78 @@ test("Personagens invokes unlisten immediately if hub-visible resolves after ctx
     internals.invoke = origInvoke;
   }
 });
+
+test("Personagens starts animation loop on ctx.onMount when rendered into a detached container", () => {
+  const container = document.createElement("div");
+  const ctx = makeCtx();
+  personagensPage(container, ctx);
+
+  const page = container.children[0];
+  assert.ok(page, "expected rendered page element");
+  // Simulate detached WebView2 container before shell mounts it.
+  page.isConnected = false;
+  rafQueue.clear();
+
+  // Re-render into detached container where isConnected is explicitly false from the start.
+  const detached = document.createElement("div");
+  Object.defineProperty(detached, "append", {
+    value: detached.append.bind(detached),
+  });
+  const origReplace = detached.replaceChildren.bind(detached);
+  detached.replaceChildren = (...nodes) => {
+    for (const n of nodes) {
+      if (n && typeof n === "object") n.isConnected = false;
+    }
+    return origReplace(...nodes);
+  };
+
+  const ctx2 = makeCtx();
+  personagensPage(detached, ctx2);
+  assert.equal(
+    rafQueue.size,
+    0,
+    "detached container must not schedule rAF before mount",
+  );
+  assert.equal(typeof ctx2.onMount, "function", "expected ctx.onMount hook");
+
+  // Simulate shell mounting the page into the live DOM and invoking ctx.onMount.
+  detached.children[0].isConnected = true;
+  ctx2.onMount();
+  assert.equal(
+    rafQueue.size,
+    1,
+    "ctx.onMount must start rAF once page is connected",
+  );
+
+  // Leaving before mount must prevent onMount from starting rAF.
+  ctx2.onLeave?.();
+  assert.equal(rafQueue.size, 0);
+  ctx2.onMount();
+  assert.equal(
+    rafQueue.size,
+    0,
+    "onMount after onLeave must not restart animation loop",
+  );
+
+  // Reduced motion stays silent on mount.
+  setReducedMotion(true);
+  const ctx3 = makeCtx();
+  const detached2 = document.createElement("div");
+  const origReplace2 = detached2.replaceChildren.bind(detached2);
+  detached2.replaceChildren = (...nodes) => {
+    for (const n of nodes) {
+      if (n && typeof n === "object") n.isConnected = false;
+    }
+    return origReplace2(...nodes);
+  };
+  personagensPage(detached2, ctx3);
+  detached2.children[0].isConnected = true;
+  ctx3.onMount?.();
+  assert.equal(
+    rafQueue.size,
+    0,
+    "reduced motion must not schedule rAF on mount",
+  );
+  ctx3.onLeave?.();
+  ctx.onLeave?.();
+});

@@ -6,8 +6,9 @@ use std::future::Future;
 use serde::Deserialize;
 
 use super::model::{
-    civil_from_days, days_from_civil, fold_pt, is_valid_date, is_valid_time, local_parts_at,
-    TodoPriority, TodoProposal, TodoProposalDateState, TodoProposalTimeState, TODO_TIME_ZONE,
+    civil_from_days, days_from_civil, extract_inline_tags, fold_pt, is_valid_date, is_valid_time,
+    local_parts_at, normalize_tags, TodoPriority, TodoProposal, TodoProposalDateState,
+    TodoProposalTimeState, TODO_TIME_ZONE,
 };
 
 #[derive(Debug, Deserialize)]
@@ -28,6 +29,8 @@ struct RawProposalJson {
     time_phrase: Option<String>,
     #[serde(default)]
     priority: Option<String>,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 pub fn build_proposal_prompt(input: &str, now_ms: i64, time_zone: &str) -> (String, String) {
@@ -53,17 +56,20 @@ pub fn parse_llm_proposal(raw: &str, original_input: &str) -> Result<TodoProposa
         extract_json_object(raw).ok_or_else(|| "Resposta sem JSON de proposta.".to_string())?;
     let parsed: RawProposalJson =
         serde_json::from_str(json_slice).map_err(|e| format!("JSON inválido na proposta: {e}"))?;
-    let title = {
+    let (cleaned_input, input_tags) = extract_inline_tags(original_input);
+    let raw_title = {
         let t = parsed.title.trim();
         if t.is_empty() {
-            original_input.trim().to_string()
+            cleaned_input
         } else {
             t.to_string()
         }
     };
+    let (title, title_tags) = extract_inline_tags(&raw_title);
     if title.is_empty() {
         return Err("Descreva a tarefa antes de continuar.".into());
     }
+    let tags = normalize_tags(parsed.tags.into_iter().chain(title_tags).chain(input_tags));
 
     let mut date_state = match parsed.date_state.as_deref() {
         Some("explicit") => TodoProposalDateState::Explicit,
@@ -127,6 +133,7 @@ pub fn parse_llm_proposal(raw: &str, original_input: &str) -> Result<TodoProposa
         due_time,
         time_phrase: clean_phrase(parsed.time_phrase),
         priority,
+        tags,
     };
     proposal.validate()?;
     Ok(proposal)
@@ -144,7 +151,8 @@ pub fn fallback_proposal(
     if trimmed.is_empty() {
         return Err("Descreva a tarefa antes de continuar.".into());
     }
-    let folded = fold_pt(trimmed);
+    let (without_tags, tags) = extract_inline_tags(trimmed);
+    let folded = fold_pt(&without_tags);
     let (y, m, d, _, _) = local_parts_at(now_ms, time_zone);
     let today_days = days_from_civil(y, m, d);
 
@@ -213,7 +221,7 @@ pub fn fallback_proposal(
     };
 
     let title = strip_explicit_tokens(
-        trimmed,
+        &without_tags,
         explicit_date_token.as_deref(),
         time_state == TodoProposalTimeState::Explicit,
         priority == TodoPriority::Urgent,
@@ -229,6 +237,7 @@ pub fn fallback_proposal(
         due_time,
         time_phrase,
         priority,
+        tags,
     };
     proposal.validate()?;
     Ok(proposal)

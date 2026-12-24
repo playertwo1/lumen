@@ -18,9 +18,12 @@ const internals = {
 };
 globalThis.window.__TAURI_INTERNALS__ = internals;
 
-const { guardAsyncButton, wireDestructiveAction } = await import(
-  "../src/settings/parts.ts"
-);
+const {
+  bindSettingsSection,
+  guardAsyncButton,
+  wireConnectionTest,
+  wireDestructiveAction,
+} = await import("../src/settings/parts.ts");
 const { backupRows } = await import("../src/settings/backup.ts");
 const { avisosWindowsSection } = await import(
   "../src/settings/avisos-windows.ts"
@@ -306,4 +309,202 @@ test("whatsappPessoalSection shows errorState on initial load failure and retrie
   await flush();
   assert.equal(attempts, 2, "retry button re-invokes pessoal_settings");
   section.remove();
+});
+
+test("bindSettingsSection retries failed initial load, applies views, and guards reload", async () => {
+  const stateBox = h("div", {});
+  const enableRow = h("div", {});
+  const body = h("div", {});
+  const section = h("section", {}, stateBox, enableRow, body);
+  document.body.append(section);
+
+  let loadCalls = 0;
+  const views = [];
+  const pending = deferred();
+  const reload = bindSettingsSection({
+    section,
+    stateBox,
+    enableRow,
+    body,
+    event: "test-settings",
+    subscribe: async () => () => {},
+    load: async () => {
+      loadCalls += 1;
+      if (loadCalls === 1) throw new Error("offline");
+      if (loadCalls === 2) return null;
+      if (loadCalls === 3) return { ok: true, rev: 1 };
+      return pending.promise;
+    },
+    onView: (v) => views.push(v),
+    errorTitle: "Falha ao carregar",
+    errorDetail: "Tente novamente.",
+  });
+
+  await flush();
+  assert.equal(loadCalls, 1);
+  assert.equal(enableRow.style.display, "none");
+  assert.equal(body.style.display, "none");
+  const retryBtn1 = stateBox
+    .find("button")
+    .find((b) => b.textContent === "Tentar de novo");
+  assert.ok(retryBtn1, "renders retry button on rejected load");
+
+  // Retry returns null -> stays in errorState
+  retryBtn1.fire("click");
+  await flush();
+  assert.equal(loadCalls, 2);
+  const retryBtn2 = stateBox
+    .find("button")
+    .find((b) => b.textContent === "Tentar de novo");
+  assert.ok(retryBtn2, "keeps errorState on null payload");
+
+  // Retry succeeds -> clears errorState, shows enableRow, calls onView
+  retryBtn2.fire("click");
+  await flush();
+  assert.equal(loadCalls, 3);
+  assert.equal(stateBox.children.length, 0);
+  assert.equal(enableRow.style.display, "");
+  assert.deepEqual(views, [{ ok: true, rev: 1 }]);
+
+  // Overlapping reload calls are guarded
+  const p1 = reload();
+  const p2 = reload();
+  await p2;
+  assert.equal(loadCalls, 4, "ignores overlapping reload");
+  pending.resolve({ ok: true, rev: 2 });
+  await p1;
+  assert.deepEqual(views, [
+    { ok: true, rev: 1 },
+    { ok: true, rev: 2 },
+  ]);
+  section.remove();
+});
+
+test("bindSettingsSection keeps listener before first view and unlistens when disconnected after view", async () => {
+  const stateBox = h("div", {});
+  const enableRow = h("div", {});
+  const body = h("div", {});
+  const section = h("section", {}, stateBox, enableRow, body);
+  // Intentionally NOT mounted yet (section.isConnected === false)
+
+  let emitEvent = null;
+  let unlistened = 0;
+  const views = [];
+  bindSettingsSection({
+    section,
+    stateBox,
+    enableRow,
+    body,
+    event: "test-disconnect",
+    subscribe: async (_event, handler) => {
+      emitEvent = handler;
+      return () => {
+        unlistened += 1;
+      };
+    },
+    load: async () => null,
+    onView: (v) => views.push(v),
+    errorTitle: "Erro",
+    errorDetail: "Detalhe",
+  });
+
+  await flush();
+  assert.equal(unlistened, 0);
+  assert.ok(emitEvent);
+
+  // First valid view arrives while section is still unmounted -> must NOT unlisten
+  emitEvent({ rev: 1 });
+  assert.equal(unlistened, 0, "does not unlisten before first valid view");
+  assert.deepEqual(views, [{ rev: 1 }]);
+
+  // Next event while still disconnected after a valid view -> unlistens and ignores payload
+  emitEvent({ rev: 2 });
+  assert.equal(unlistened, 1, "unlistens once disconnected after first view");
+  assert.deepEqual(views, [{ rev: 1 }]);
+});
+
+test("wireConnectionTest handles success, error banner, and beforeTest abort preserving errorHost", async () => {
+  const btn = h("button", { text: "Testar" });
+  const errorHost = h("div", {});
+  document.body.append(btn, errorHost);
+
+  const states = [];
+  let result = "";
+  let shouldProceed = true;
+  let shouldFail = false;
+  let testCalls = 0;
+
+  wireConnectionTest(btn, {
+    beforeTest: async () => {
+      if (!shouldProceed) {
+        errorHost.replaceChildren(
+          h("div", { class: "save-err", text: "Erro ao salvar" }),
+        );
+        return false;
+      }
+      return true;
+    },
+    test: async () => {
+      testCalls += 1;
+      if (shouldFail) throw new Error("sem resposta");
+      return "conectado";
+    },
+    errorHost,
+    errorFallback: "Não foi possível testar.",
+    errorContext: "test.connection",
+    onReset: () => {
+      result = "";
+    },
+    onResult: (value) => {
+      result = value;
+    },
+    onTestingChange: (active) => {
+      states.push(active);
+    },
+  });
+
+  // 1. beforeTest returning false aborts and preserves errorHost content
+  shouldProceed = false;
+  btn.fire("click");
+  await flush();
+  assert.equal(
+    testCalls,
+    0,
+    "does not invoke test when beforeTest returns false",
+  );
+  assert.deepEqual(
+    states,
+    [],
+    "does not toggle testing state on beforeTest abort",
+  );
+  assert.match(errorHost.textContent, /Erro ao salvar/);
+  assert.equal(btn.disabled, false);
+
+  // 2. test rejection clears previous errorHost, renders userErrorBanner, resets result
+  shouldProceed = true;
+  shouldFail = true;
+  result = "stale";
+  btn.fire("click");
+  await flush();
+  assert.equal(testCalls, 1);
+  assert.deepEqual(states, [true, false]);
+  assert.equal(result, "");
+  assert.ok(
+    errorHost.querySelector('[role="alert"]'),
+    "renders userErrorBanner on error",
+  );
+  assert.equal(btn.disabled, false);
+
+  // 3. subsequent success clears errorHost and delivers result
+  shouldFail = false;
+  btn.fire("click");
+  await flush();
+  assert.equal(testCalls, 2);
+  assert.deepEqual(states, [true, false, true, false]);
+  assert.equal(result, "conectado");
+  assert.equal(errorHost.children.length, 0, "clears errorHost on next test");
+  assert.equal(btn.disabled, false);
+
+  btn.remove();
+  errorHost.remove();
 });

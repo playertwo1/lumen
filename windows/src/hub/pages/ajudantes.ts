@@ -13,7 +13,8 @@ import {
 import { formatUserError } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { redrawPreservingFocus } from "../../views/a11y";
-import { clear, h, setExpanded } from "../../views/dom";
+import { clear, h, scrollableRegion, setExpanded } from "../../views/dom";
+import { tl } from "../../i18n/i18n";
 import {
   AJUDANTES,
   AjudantesBridge,
@@ -359,10 +360,6 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
       }
     });
     header.className = "aj-repo-header";
-    header.setAttribute(
-      "aria-label",
-      `${isExpanded ? "Recolher" : "Expandir"} ${c.repo}`,
-    );
     header.setAttribute("data-focus-key", `ajudante-${key}-expand`);
     const indicators: string[] = AJUDANTES.filter((a) => c[a.id]).map((a) =>
       a.id === "revisor" ? "PR" : a.id === "triagem" ? "Issue" : "CI",
@@ -375,11 +372,14 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
         "aria-hidden": "true",
       }),
       h("strong", { class: "aj-repo-name", text: c.repo }),
+      " ",
       h("span", {
         class: "aj-repo-indicators",
         text: indicators.join(" · ") || "Sem ajudantes",
       }),
+      " ",
       h("span", { class: "aj-repo-summary", text: activitySummary(c.repo) }),
+      " ",
       h("span", {
         class: "aj-repo-folder",
         title: path,
@@ -493,7 +493,10 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
   /** Os repositórios da conta do `gh`: `null` enquanto lê; a lista vira botões de um clique. */
   let myRepos: string[] | null = null;
   let myReposError = "";
-  const repoChips = h("div", { class: "aj-repo-chips" });
+  const repoChips = scrollableRegion(
+    h("div", { class: "aj-repo-chips" }),
+    tl("Repositories"),
+  );
 
   const REPO_FILTER_THROTTLE_MS = 400;
 

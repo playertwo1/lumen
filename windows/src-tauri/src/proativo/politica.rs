@@ -264,6 +264,8 @@ pub struct DeliveryDecision {
     pub allowed: bool,
     /// `true` uma única vez quando a pausa automática dispara e pede confirmação para religar.
     pub resume_notice: bool,
+    /// `true` quando bloqueado por silêncio/supressão (ex.: "Menos disso" ou pausa), não só adiamento temporário.
+    pub muted: bool,
 }
 
 /// Contadores numéricos locais por tipo de resultado (zero PII).
@@ -647,6 +649,36 @@ impl PolicyState {
             .retain(|date, _| date.as_str() >= cutoff_day.as_str());
     }
 
+    /// Registra apenas a telemetria (`entries` e `daily_rollups`) de um resultado opaco sem sintetizar
+    /// uma regra extra — usado por silêncios escopados (`mute_chat`, `mute_suggestion`) que já gravaram
+    /// sua própria regra dedicada.
+    pub fn record_outcome_only(
+        &mut self,
+        alert_type: AlertType,
+        target_hash: Option<&str>,
+        outcome: Outcome,
+        now_ms: i64,
+    ) {
+        self.prune_expired(now_ms);
+        self.record_daily_rollup(alert_type, outcome, now_ms);
+        if outcome == Outcome::Pulou {
+            let count = self.skip_counts.entry(alert_type).or_insert(0);
+            *count = count.saturating_add(1);
+            return;
+        }
+        let target = opaque_target(target_hash);
+        self.entries.push(OutcomeEntry {
+            alert_type,
+            target_hash: target,
+            at_ms: now_ms,
+            outcome,
+        });
+        if self.entries.len() > MAX_LEDGER_ENTRIES {
+            let drop = self.entries.len() - MAX_LEDGER_ENTRIES;
+            self.entries.drain(..drop);
+        }
+    }
+
     /// Registra `Outcome::Adiou` e agenda um adiamento local limitado (`RuleKind::Snooze`).
     pub fn record_snooze(
         &mut self,
@@ -728,10 +760,15 @@ impl PolicyState {
                         until_ms: None,
                         level: None,
                     });
-                } else if let Some(tg) = target
-                    .as_ref()
-                    .filter(|_| alert_type == AlertType::Instrucao)
-                {
+                } else if let Some(tg) = target.as_ref().filter(|_| {
+                    matches!(
+                        alert_type,
+                        AlertType::Instrucao
+                            | AlertType::Integracao
+                            | AlertType::Promise
+                            | AlertType::Suggestion
+                    )
+                }) {
                     let id = format!("mute:{}:{tg}", alert_type.key());
                     self.upsert_rule(Rule {
                         id,
@@ -1073,10 +1110,13 @@ impl PolicyState {
         zone: &str,
     ) -> DeliveryDecision {
         let resume_notice = self.evaluate_auto_pause(now_ms, zone);
-        let allowed = !self.is_blocked(alert_type, target_hash, now_ms);
+        let block = self.block_kind(alert_type, target_hash, now_ms);
+        let allowed = block == BlockKind::None;
+        let muted = block == BlockKind::Suppressed;
         DeliveryDecision {
             allowed,
             resume_notice,
+            muted,
         }
     }
 }
@@ -1816,5 +1856,25 @@ mod tests {
             s.check_delivery(AlertType::Instrucao, Some("inst-2"), now + 4_001_000, ZONE)
                 .allowed
         );
+    }
+
+    #[test]
+    fn record_outcome_only_and_scoped_calou_do_not_trigger_category_wide_mute() {
+        let mut s = PolicyState::default();
+        let now = 1_700_000_000_000i64;
+        // Scoped calou on int-1 must mute int-1 (muted=true) without blocking int-2 or category-level.
+        s.record(AlertType::Integracao, Some("int-1"), Outcome::Calou, now);
+        let d1 = s.check_delivery(AlertType::Integracao, Some("int-1"), now + 1_000, ZONE);
+        assert!(!d1.allowed);
+        assert!(d1.muted);
+        let d2 = s.check_delivery(AlertType::Integracao, Some("int-2"), now + 1_000, ZONE);
+        assert!(d2.allowed);
+        assert!(!d2.muted);
+
+        // record_outcome_only never sets a category-wide mute.
+        s.record_outcome_only(AlertType::Instrucao, None, Outcome::Calou, now + 2_000);
+        let d3 = s.check_delivery(AlertType::Instrucao, Some("inst-x"), now + 3_000, ZONE);
+        assert!(d3.allowed);
+        assert!(!d3.muted);
     }
 }

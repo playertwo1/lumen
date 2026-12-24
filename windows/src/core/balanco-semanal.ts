@@ -2,14 +2,25 @@
 // (tarefas concluídas, tarefas adiadas >= 3 vezes, promessas abertas há > 7 dias e dias pesados).
 
 import { dayKey } from "./calendar";
+import type { OpenPromiseSummary } from "./bridge";
 import { eventsOnDay, type IslandEvent } from "./ilha-info";
-import type { KanbanCard } from "./kanban";
+import type { KanbanCard, KanbanColumn } from "./kanban";
 import { OPEN_COLUMNS } from "./painel";
 import { formatDueLabel, isValidIsoDate, type TodoItem } from "./tasks";
 import { analisarAgendaDia, horaDoFecharDia } from "./falas";
 
 const DAY_MS = 86_400_000;
 const SEVEN_DAYS_MS = 7 * DAY_MS;
+
+export interface AgingPromiseItem {
+  id: string;
+  title: string;
+  channel?: "whatsapp" | "email";
+  atMs?: number;
+  date?: string | null;
+  why?: string | null;
+  column?: KanbanColumn;
+}
 
 /** Chave em localStorage da semana cujo cartão "Balanço da semana" foi concluído no Meu dia. */
 export const BALANCO_CARD_DISMISSED_KEY =
@@ -56,7 +67,7 @@ export interface BalancoSemanal {
   /** Tarefas abertas não recorrentes adiadas 3 ou mais vezes. */
   slippingTasks: TodoItem[];
   /** Promessas em aberto há mais de 7 dias. */
-  agingPromises: KanbanCard[];
+  agingPromises: AgingPromiseItem[];
   /** Quantos dias nos últimos 7 dias tiveram agenda pesada/sobrecarregada. */
   overloadedDays: number;
   /** Sugestão determinística de próximo dia útil mais leve (YYYY-MM-DD) para reagendar tarefas. */
@@ -147,6 +158,7 @@ export function escolherDiaMaisLeve(
 export function calcularBalancoSemanal(opts: {
   tasks: TodoItem[];
   cards: KanbanCard[];
+  promises?: readonly OpenPromiseSummary[] | null;
   events?: IslandEvent[] | null;
   now?: Date;
 }): BalancoSemanal {
@@ -170,17 +182,46 @@ export function calcularBalancoSemanal(opts: {
     )
     .sort((a, b) => (b.rollover_count ?? 0) - (a.rollover_count ?? 0));
 
-  const agingPromises = opts.cards.filter((c) => {
-    if (c.kind !== "promessa" || !OPEN_COLUMNS.includes(c.column)) return false;
-    if (typeof c.lastTs === "number" && c.lastTs > 0) {
-      return nowMs - c.lastTs > SEVEN_DAYS_MS;
-    }
-    return false;
-  });
+  const agingPromises: AgingPromiseItem[] =
+    opts.promises != null
+      ? opts.promises
+          .filter(
+            (p) =>
+              typeof p.atMs === "number" &&
+              p.atMs > 0 &&
+              nowMs - p.atMs > SEVEN_DAYS_MS,
+          )
+          .map((p) => ({
+            id: p.id,
+            title: p.label,
+            channel: p.channel,
+            atMs: p.atMs,
+            date: p.date,
+            why: p.why,
+          }))
+      : opts.cards
+          .filter((c) => {
+            if (c.kind !== "promessa" || !OPEN_COLUMNS.includes(c.column))
+              return false;
+            if (typeof c.lastTs === "number" && c.lastTs > 0) {
+              return nowMs - c.lastTs > SEVEN_DAYS_MS;
+            }
+            return false;
+          })
+          .map((c) => ({
+            id: c.id,
+            title: c.title,
+            atMs: c.lastTs,
+            column: c.column,
+          }));
 
   let overloadedDays = 0;
   if (opts.events && opts.events.length > 0) {
-    for (let offset = 0; offset < 7; offset += 1) {
+    // Segunda de manhã (catch-up): avalia a semana anterior inteira (segunda a domingo, offsets 1..7).
+    const isMondayCatchup = now.getDay() === 1 && now.getHours() < 12;
+    const startOffset = isMondayCatchup ? 1 : 0;
+    const endOffset = startOffset + 7;
+    for (let offset = startOffset; offset < endOffset; offset += 1) {
       const dia = new Date(
         now.getFullYear(),
         now.getMonth(),

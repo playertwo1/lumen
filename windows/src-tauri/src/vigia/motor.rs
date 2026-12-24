@@ -30,13 +30,17 @@ pub const EVENTS_WINDOW_MS: i64 = 2 * 3_600_000;
 /// O agendador acorda no máximo a cada 60 s.
 pub const MAX_SLEEP_MS: i64 = 60_000;
 
-/// Um compromisso da agenda. O título só vive em memória (nunca vai ao arquivo).
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Um compromisso da agenda. Título e metadados de participantes só vivem em memória (nunca vão ao arquivo).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Evento {
     pub key: String,
     pub start_ms: i64,
     pub end_ms: i64,
     pub title: String,
+    pub attendees: Vec<String>,
+    pub attendee_emails: Vec<String>,
+    pub organizer: Option<String>,
+    pub description: Option<String>,
 }
 
 /// Resultado de uma leitura de fonte do radar (sem texto de página nem URL).
@@ -606,6 +610,7 @@ mod tests {
             start_ms: start,
             end_ms: start + 30 * MIN_MS,
             title: "Reunião sintética".into(),
+            ..Evento::default()
         });
         // 14h00: faltam 45 min, nada.
         assert!(tick(&mut state, &mut doser, &env(&clock), &fake)
@@ -643,6 +648,7 @@ mod tests {
             start_ms: clock.now_ms() + 30 * MIN_MS,
             end_ms: clock.now_ms() + 60 * MIN_MS,
             title: "x".into(),
+            ..Evento::default()
         });
         assert!(tick(&mut state, &mut doser, &env(&clock), &fake)
             .released
@@ -665,6 +671,7 @@ mod tests {
             start_ms: late.now_ms() + 10 * MIN_MS,
             end_ms: late.now_ms() + 40 * MIN_MS,
             title: "y".into(),
+            ..Evento::default()
         });
         tick(&mut state, &mut Doser::default(), &env(&late), &fake);
         assert_eq!(state.pending.len(), 1);
@@ -710,6 +717,7 @@ mod tests {
             start_ms: clock.now_ms() + 20 * MIN_MS,
             end_ms: clock.now_ms() + 50 * MIN_MS,
             title: "z".into(),
+            ..Evento::default()
         });
         clock.advance_min(1);
         let out = tick(&mut state, &mut doser, &env(&clock), &fake);
@@ -971,6 +979,7 @@ mod tests {
             start_ms: start,
             end_ms: end,
             title: "Alinhamento sintético".into(),
+            ..Evento::default()
         });
         // Evento ainda em andamento não dispara `After`.
         fake.events.borrow_mut().push(Evento {
@@ -978,6 +987,7 @@ mod tests {
             start_ms: clock.now_ms() - 10 * MIN_MS,
             end_ms: clock.now_ms() + 20 * MIN_MS,
             title: "Em andamento".into(),
+            ..Evento::default()
         });
         // Evento encerrado fora da janela (há mais de AFTER_WINDOW_MS) não dispara.
         fake.events.borrow_mut().push(Evento {
@@ -985,6 +995,7 @@ mod tests {
             start_ms: clock.now_ms() - 120 * MIN_MS,
             end_ms: clock.now_ms() - 90 * MIN_MS,
             title: "Antigo".into(),
+            ..Evento::default()
         });
 
         let out = tick(&mut state, &mut doser, &env(&clock), &fake);
@@ -1012,6 +1023,7 @@ mod tests {
             start_ms: quiet_clock.now_ms() - 35 * MIN_MS,
             end_ms: quiet_clock.now_ms() - 5 * MIN_MS,
             title: "Reunião noturna".into(),
+            ..Evento::default()
         });
         let quiet_out = tick(
             &mut quiet_state,
@@ -1053,6 +1065,7 @@ mod tests {
             start_ms: start,
             end_ms: end,
             title: "Reunião gravada".into(),
+            ..Evento::default()
         });
         fake.in_flight_notes
             .borrow_mut()
@@ -1091,6 +1104,7 @@ mod tests {
             start_ms: stall_end - 30 * MIN_MS,
             end_ms: stall_end,
             title: "Reunião travada".into(),
+            ..Evento::default()
         });
         stall_fake
             .in_flight_notes

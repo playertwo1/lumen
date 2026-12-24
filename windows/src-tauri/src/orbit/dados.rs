@@ -239,6 +239,9 @@ pub fn agenda_event(item: &Item) -> Option<AgendaEvent> {
         all_day,
         tz: Some(TODO_TIME_ZONE.to_string()),
         link: None,
+        attendees: Vec::new(),
+        organizer: None,
+        description: None,
     })
 }
 

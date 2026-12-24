@@ -297,6 +297,24 @@ test("hub.css restores global [hidden] hiding and removes #settings-root-only [h
   );
 });
 
+test("style.css defines global [hidden] reset and omits redundant per-selector [hidden] rules", () => {
+  const styleCss = readFileSync(
+    new URL("../src/style.css", import.meta.url),
+    "utf8",
+  );
+  const clean = stripComments(styleCss);
+  assert.match(
+    clean,
+    /(?:^|\n)\[hidden\]\s*\{\s*display\s*:\s*none\s*!important\s*;\s*\}/,
+    "expected global [hidden] { display: none !important; } in style.css",
+  );
+  assert.doesNotMatch(
+    clean,
+    /\.[a-z0-9_-]+\[hidden\]\s*\{\s*display\s*:\s*none\s*;\s*\}/i,
+    "expected redundant per-selector [hidden] { display: none; } rules to be removed from style.css",
+  );
+});
+
 test("hub.css aligns embedded settings toggles to the right and colors .switch.on with --hub-accent", () => {
   const clean = stripComments(hubCss);
   const switchOnMatch = clean.match(
