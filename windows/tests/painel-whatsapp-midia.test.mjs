@@ -293,3 +293,92 @@ test("com o não perturbe, o Meu dia mostra a não lida que o Rust aponta", asyn
   await flush();
   assert.match(page.textContent, /Dora Sintetica/);
 });
+
+test("vídeo, documento e foto antiga só carregam quando pedidos, e a falha oferece tentar de novo", async (t) => {
+  const seen = [];
+  globalThis.IntersectionObserver = class {
+    constructor(fn) {
+      this.fn = fn;
+    }
+    observe(el) {
+      seen.push(() => this.fn([{ isIntersecting: true, target: el }]));
+    }
+    unobserve() {}
+    disconnect() {}
+  };
+  t.after(() => delete globalThis.IntersectionObserver);
+  setup(t, [], () => null);
+  const calls = [];
+  const chat = "5500000000009@s.whatsapp.net";
+  const live = (id, media) => ({
+    id,
+    chat,
+    sender: chat,
+    senderName: "Dora Sintetica",
+    text: "",
+    media,
+    date: 1_700_000_000_000 + Number(id.slice(1)),
+    fromMe: false,
+    mentionsMe: false,
+  });
+  const messages = [
+    live("m0", { kind: "image" }),
+    live("m1", { kind: "video" }),
+    live("m2", { kind: "document", name: "nota.pdf" }),
+    ...Array.from({ length: 12 }, (_, i) =>
+      live(`m${i + 3}`, { kind: "image" }),
+    ),
+  ];
+  let videoFails = true;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_wa_chats")
+      return [
+        {
+          id: chat,
+          name: "Dora Sintetica",
+          isGroup: false,
+          lastActivity: 1,
+          unread: 0,
+          last: null,
+        },
+      ];
+    if (cmd === "painel_wa_conversation")
+      return { id: chat, name: "Dora Sintetica", isGroup: false, messages };
+    if (cmd === "painel_wa_save_document") {
+      calls.push(`doc:${args.messageId}`);
+      return true;
+    }
+    if (cmd === "painel_wa_live_media") {
+      calls.push(args.messageId);
+      if (args.messageId === "m1" && videoFails) throw new Error("expirou");
+      return args.messageId === "m1"
+        ? { mime: "video/mp4", base64: "AAAA" }
+        : { mime: "image/png", base64: PNG };
+    }
+    return undefined;
+  };
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 8; i++) await flush();
+  assert.equal(calls.length, 12, "só as 12 fotos mais recentes de saída");
+  assert.ok(!calls.includes("m0") && !calls.includes("m1"));
+  const button = (text) =>
+    page.find("button").find((b) => b.textContent === text);
+  for (const run of seen.splice(0)) run();
+  await flush();
+  assert.ok(calls.includes("m0"), "a foto antiga carrega ao aparecer");
+  button("Carregar vídeo").fire("click");
+  await flush();
+  assert.ok(button("Tentar de novo"), "a falha fica à vista no balão");
+  videoFails = false;
+  button("Tentar de novo").fire("click");
+  await flush();
+  assert.equal(page.find("video").length, 1);
+  button("Salvar como").fire("click");
+  await flush();
+  assert.ok(calls.includes("doc:m2"));
+  assert.match(page.textContent, /Salvo\./);
+});

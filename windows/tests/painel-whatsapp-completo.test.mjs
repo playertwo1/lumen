@@ -229,8 +229,12 @@ test("em grupo o nome de quem escreve aparece quando muda o autor; em conversa a
   );
   assert.equal(
     core.liveMediaKind(msg("v", 1, { media: { kind: "video" } })),
+    "video",
+  );
+  assert.equal(
+    core.liveMediaKind(msg("l", 1, { media: { kind: "location" } })),
     null,
-    "vídeo continua como rótulo",
+    "localização continua como rótulo",
   );
 });
 

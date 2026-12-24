@@ -322,8 +322,15 @@ export const REFRESH_MS = 20_000;
 export const CLICK_GUARD_MS = 600;
 /** Quantas mensagens a triagem e o resumo leem. */
 const INBOX_LIMIT = 50;
-/** Quantas fotos e áudios da conversa ao vivo são baixados (os mais recentes). */
+/** Quantas fotos e áudios da conversa ao vivo são baixados de saída (os mais recentes). */
 const MAX_LIVE_MEDIA = 12;
+const LOAD_LABELS: Record<string, string> = {
+  image: "Carregar foto",
+  sticker: "Carregar figurinha",
+  audio: "Carregar áudio",
+  voice: "Carregar áudio",
+  video: "Carregar vídeo",
+};
 const GITHUB_ID = "integration_github";
 const MEDIA_PILL_IDS = new Set([
   "integration_spotify",
@@ -748,6 +755,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let shownAt = 0;
   /** Prende a conversa aberta no fim; um por lista desenhada. */
   let threadPin: BottomPin | null = null;
+  /** Como redesenhar o balão de cada mídia, e o que pedir quando ele aparece. */
+  const mediaSlots = new WeakMap<Element, () => void>();
+  const visibleRuns = new WeakMap<Element, () => void>();
+  let mediaObserver: IntersectionObserver | null = null;
   /** A leitura de fundo mais recente: respostas de leituras antigas são descartadas. */
   let refreshSeq = 0;
   /** A leitura mais recente de `painel_board`: descarta respostas fora de ordem. */
@@ -1275,24 +1286,34 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** Baixa, no máximo 2 por vez, a foto e o áudio das mensagens abertas que ainda não estão no cache. */
   function loadMedia(card: KanbanCard, view: PanelMessages) {
     for (const m of view.messages) {
-      if (m.media)
-        queueMedia(`${card.id}/${m.id}`, card.id, () =>
+      if (autoMedia(m.media))
+        queueMedia(`${card.id}/${m.id}`, () =>
           PainelBridge.waMedia(card, m.id),
         );
     }
     pumpMedia();
   }
 
-  /** As fotos, figurinhas e áudios mais recentes da conversa ao vivo (os mais antigos ficam como rótulo). */
+  /** As fotos, figurinhas e áudios mais recentes da conversa ao vivo; os mais antigos, quando aparecem. */
   function loadLiveMedia(chat: string, conv: PanelConversation) {
     const wanted = conv.messages
-      .filter((m) => liveMediaKind(m) !== null)
+      .filter((m) => autoMedia(liveMediaKind(m)))
       .slice(-MAX_LIVE_MEDIA);
     for (const m of wanted)
-      queueMedia(liveMediaKey(chat, m.id), LIVE_PREFIX + chat, () =>
+      queueMedia(liveMediaKey(chat, m.id), () =>
         PainelBridge.waLiveMedia(chat, m.id),
       );
     pumpMedia();
+  }
+
+  /** O que carrega sozinho; vídeo e documento só com o clique. */
+  function autoMedia(kind: string | null): boolean {
+    return (
+      kind === "image" ||
+      kind === "sticker" ||
+      kind === "audio" ||
+      kind === "voice"
+    );
   }
 
   function liveMediaKey(chat: string, messageId: string): string {
@@ -1301,12 +1322,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function queueMedia(
     key: string,
-    owner: string,
-    load: () => Promise<AskResult<PanelMedia>>,
+    load: () => Promise<AskResult<PanelMedia | boolean>>,
   ) {
     if (st.media.has(key)) return;
     st.media.set(key, { state: "loading", url: "", el: null });
-    st.mediaQueue.push(() => void fetchMedia(owner, key, load));
+    st.mediaQueue.push(() => void fetchMedia(key, load));
   }
 
   function pumpMedia() {
@@ -1319,9 +1339,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   async function fetchMedia(
-    owner: string,
     key: string,
-    load: () => Promise<AskResult<PanelMedia>>,
+    load: () => Promise<AskResult<PanelMedia | boolean>>,
   ) {
     const mine = st;
     const r = await load();
@@ -1329,17 +1348,105 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown || st !== mine || mine.media.get(key)?.state !== "loading")
       return;
     mine.mediaActive--;
-    let entry: MediaEntry = { state: "fail", url: "", el: null };
-    if (r.ok) {
+    let entry: MediaEntry = {
+      state: "fail",
+      url: "",
+      el: null,
+      error: r.ok ? undefined : r.error,
+    };
+    if (r.ok && r.value === true) {
+      entry = { state: "ok", url: "", el: null }; // documento salvo
+    } else if (r.ok && typeof r.value === "object") {
       try {
         entry = { state: "ok", url: mediaUrl(r.value), el: null };
       } catch {
-        entry = { state: "fail", url: "", el: null };
+        // continua "fail"
       }
     }
-    mine.media.set(key, entry);
+    // "Salvar como" cancelado: volta ao botão.
+    if (r.ok && r.value === false) mine.media.delete(key);
+    else mine.media.set(key, entry);
     pumpMedia();
-    if (st.waSelected === owner && !typing()) draw();
+    // Só o balão da mídia muda: a rolagem e o que se digita ficam como estão.
+    repaintMedia(key);
+  }
+
+  function repaintMedia(key: string) {
+    for (const slot of body.querySelectorAll<HTMLElement>(".pn-media-slot"))
+      if (slot.getAttribute("data-media-key") === key) mediaSlots.get(slot)?.();
+  }
+
+  /**
+   * A mídia dentro do balão, sempre com alguma coisa à vista: a mídia pronta, ou o rótulo com o
+   * estado (carregar, carregando, falhou e tentar de novo). Foto, figurinha e áudio carregam ao
+   * aparecer na tela; vídeo e documento, só com o clique.
+   */
+  function mediaSlot(o: {
+    key: string;
+    kind: string;
+    label: string;
+    caption: string;
+    load: () => Promise<AskResult<PanelMedia | boolean>>;
+  }): HTMLElement {
+    const slot = h("div", { class: "pn-media-slot", "data-media-key": o.key });
+    const doc = o.kind === "document";
+    const request = () => {
+      if (st.media.get(o.key)?.state !== "loading") st.media.delete(o.key);
+      queueMedia(o.key, o.load);
+      paint();
+      pumpMedia();
+    };
+    const button = (text: string) =>
+      actionButton(text, request, "plain", undefined, false);
+    const status = (text: string) =>
+      h("div", { class: "pn-media-status", text });
+    const paint = () => {
+      clear(slot);
+      const entry = st.media.get(o.key);
+      if (entry?.state === "ok" && !doc) {
+        const node = mediaNode(o.key, o.kind);
+        if (node) slot.append(node);
+        if (o.caption)
+          slot.append(h("div", { class: "pn-caption", text: o.caption }));
+        return;
+      }
+      if (o.label) slot.append(h("div", { class: "pn-wtext", text: o.label }));
+      if (entry?.state === "loading")
+        slot.append(status(doc ? "Salvando…" : "Carregando…"));
+      else if (entry?.state === "fail")
+        slot.append(
+          status(
+            entry.error ??
+              "Não consegui carregar. A mídia pode ter expirado no WhatsApp.",
+          ),
+          button("Tentar de novo"),
+        );
+      else if (doc) {
+        if (entry) slot.append(status("Salvo."));
+        slot.append(button("Salvar como"));
+      } else {
+        slot.append(button(LOAD_LABELS[o.kind] ?? "Carregar"));
+        if (autoMedia(o.kind)) whenVisible(slot, request);
+      }
+    };
+    mediaSlots.set(slot, paint);
+    paint();
+    return slot;
+  }
+
+  /** Pede a mídia quando o balão aparece na tela (sem IntersectionObserver, fica o botão). */
+  function whenVisible(el: HTMLElement, run: () => void) {
+    const Observer = globalThis.IntersectionObserver;
+    if (!Observer) return;
+    mediaObserver ??= new Observer((entries) => {
+      for (const e of entries) {
+        if (!e.isIntersecting || e.target.isConnected === false) continue;
+        mediaObserver?.unobserve(e.target);
+        visibleRuns.get(e.target)?.();
+      }
+    });
+    visibleRuns.set(el, run);
+    mediaObserver.observe(el);
   }
 
   /** Todas as conversas do WhatsApp (até 100): lidas ao abrir a aba Conversas e a cada leitura de fundo nela. */
@@ -2076,13 +2183,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         const card = whatsappCards(currentBoard()).find(
           (c) => c.id === st.waSelected,
         );
-        const media =
-          card && m.media ? mediaNode(`${card.id}/${m.id}`, m.media) : null;
-        // Sem a mídia (carregando, falha ou outro provedor) fica o rótulo de texto de sempre.
+        // O rótulo "[imagem]" sozinho não repete o que já se vê.
         const bubble =
-          media === null
-            ? h("div", { class: "pn-bubble", text: m.text })
-            : mediaBubble(media, m.text);
+          card && m.media
+            ? h(
+                "div",
+                { class: "pn-bubble pn-media-bubble" },
+                mediaSlot({
+                  key: `${card.id}/${m.id}`,
+                  kind: m.media,
+                  label: m.text,
+                  caption: /^\[[^\]]+\]$/.test(m.text) ? "" : m.text,
+                  load: () =>
+                    m.media === "document"
+                      ? PainelBridge.waSaveDocument({ card: card.id }, m.id)
+                      : PainelBridge.waMedia(card, m.id),
+                }),
+              )
+            : h("div", { class: "pn-bubble", text: m.text });
         list.append(
           h(
             "div",
@@ -2101,7 +2219,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const entry = st.media.get(key);
     if (entry?.state !== "ok") return null;
     if (!entry.el) {
-      if (kind === "audio" || kind === "voice") {
+      if (kind === "video") {
+        entry.el = h("video", {
+          class: "pn-video",
+          controls: true,
+          preload: "metadata",
+          src: entry.url,
+          "aria-label": "Vídeo",
+        });
+      } else if (kind === "audio" || kind === "voice") {
         entry.el = h("audio", {
           class: "pn-audio",
           controls: true,
@@ -2134,14 +2260,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       }
     }
     return entry.el;
-  }
-
-  function mediaBubble(media: HTMLElement, text: string): HTMLElement {
-    const bubble = h("div", { class: "pn-bubble pn-media-bubble" }, media);
-    // A legenda continua embaixo; o rótulo "[imagem]" sozinho não repete o que já se vê.
-    if (!/^\[[^\]]+\]$/.test(text))
-      bubble.append(h("div", { class: "pn-caption", text }));
-    return bubble;
   }
 
   function finishZoomClose(restoreFocus: boolean) {
@@ -2208,10 +2326,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   zoomDialog.addEventListener("click", () => closeZoom(true));
   zoomDialog.addEventListener("close", () => finishZoomClose(true));
 
-  /** O texto de uma mensagem ao vivo quando a mídia não aparece (ou a legenda quando aparece). */
-  function liveText(m: WaMessage, withMedia: boolean): string {
+  /** O texto de uma mensagem ao vivo quando a mídia não aparece: o rótulo e o que o acompanha. */
+  function liveText(m: WaMessage): string {
     const { label, value } = previewParts(m);
-    if (withMedia) return m.text;
     return label === null ? value : value ? `${t(label)} · ${value}` : t(label);
   }
 
@@ -2234,12 +2351,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       for (const m of group.messages) {
         const author = showsAuthor(messages, index++, conv.isGroup);
         const kind = liveMediaKind(m);
-        const media = kind
-          ? mediaNode(liveMediaKey(conv.id, m.id), kind)
-          : null;
-        const text = liveText(m, media !== null);
         const bubble = h("div", {
-          class: media ? "pn-wbubble pn-media-bubble" : "pn-wbubble",
+          class: kind ? "pn-wbubble pn-media-bubble" : "pn-wbubble",
         });
         if (author) {
           const name = h("div", {
@@ -2249,11 +2362,21 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           name.style.setProperty("--h", String(authorHue(m.sender)));
           bubble.append(name);
         }
-        if (media) bubble.append(media);
-        if (text)
+        const text = liveText(m);
+        if (kind)
           bubble.append(
-            h("div", { class: media ? "pn-caption" : "pn-wtext", text }),
+            mediaSlot({
+              key: liveMediaKey(conv.id, m.id),
+              kind,
+              label: text,
+              caption: m.text,
+              load: () =>
+                kind === "document"
+                  ? PainelBridge.waSaveDocument({ chat: conv.id }, m.id)
+                  : PainelBridge.waLiveMedia(conv.id, m.id),
+            }),
           );
+        else if (text) bubble.append(h("div", { class: "pn-wtext", text }));
         bubble.append(h("div", { class: "pn-wtime", text: clock(m.date) }));
         list.append(
           h(
@@ -5580,6 +5703,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     drawToday();
     drawPills();
     drawFlash();
+    mediaObserver?.disconnect();
     preserveFocusAroundRedraw(
       body,
       () => {

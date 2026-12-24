@@ -78,7 +78,7 @@ export interface PanelMessage {
   from: string;
   text: string;
   ts: number;
-  /** "image", "sticker", "audio" ou "voice" quando há mídia para mostrar; vazio senão. */
+  /** "image", "sticker", "audio", "voice", "video" ou "document" quando há mídia; vazio senão. */
   media: string;
 }
 
@@ -100,6 +100,8 @@ export interface MediaEntry {
   state: "loading" | "ok" | "fail";
   url: string;
   el: HTMLElement | null;
+  /** Por que falhou, nas palavras do Rust. */
+  error?: string;
 }
 
 /** Revoga todos os object URLs e esvazia o cache (o painel escondido não guarda mídia). */
@@ -366,12 +368,17 @@ export function authorHue(sender: string): number {
   return h % 360;
 }
 
-/** A foto e o áudio de uma mensagem ao vivo sabem ser mostrados; o resto fica como rótulo. */
+/** Foto, figurinha, áudio, vídeo e documento aparecem na conversa; o resto fica como rótulo. */
 export function liveMediaKind(
   m: WaMessage,
-): "image" | "sticker" | "audio" | "voice" | null {
+): "image" | "sticker" | "audio" | "voice" | "video" | "document" | null {
   const k = m.media.kind;
-  return k === "image" || k === "sticker" || k === "audio" || k === "voice"
+  return k === "image" ||
+    k === "sticker" ||
+    k === "audio" ||
+    k === "voice" ||
+    k === "video" ||
+    k === "document"
     ? k
     : null;
 }
@@ -1102,6 +1109,9 @@ export const PainelBridge = {
   /** A foto ou o áudio de uma mensagem da conversa ao vivo (só leitura); o chat e o tipo vêm da caixa do Rust. */
   waLiveMedia: (chat: string, messageId: string) =>
     ask<PanelMedia>("painel_wa_live_media", { chat, messageId }),
+  /** "Salvar como" de um documento (só no clique): false quando o dono cancela. */
+  waSaveDocument: (from: { chat?: string; card?: string }, messageId: string) =>
+    ask<boolean>("painel_wa_save_document", { ...from, messageId }),
   /** "Gerar resposta": só o texto sugerido; nada é enviado. */
   waGenerate: (chat: string) => ask<string>("painel_wa_generate", { chat }),
   /** O mesmo "Aprovar" do Hub: cria o rascunho na ponte e abre o Approval Gate. Nada é enviado daqui. */

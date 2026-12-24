@@ -950,15 +950,18 @@ impl Provider {
             Provider::Pessoal { .. } => self.bridge_media(chat, message_id, max_bytes).await,
             Provider::Gowa { http, device } => {
                 let path = format!("/message/{}/download", path_component(message_id));
-                let data = Self::gowa_scoped(
-                    http,
-                    device,
-                    Method::GET,
-                    &path,
-                    &[("phone", chat.to_string())],
-                    None,
-                )
-                .await?;
+                // Não é o `gowa_scoped`: um vídeo leva mais que os 10 s dele para o GOWA baixar.
+                let id = Self::gowa_id(http, device).await?;
+                let (data, code) = http
+                    .call(
+                        Method::GET,
+                        &path,
+                        &[("phone", chat.to_string()), ("device_id", id)],
+                        None,
+                        Duration::from_secs(60),
+                    )
+                    .await?;
+                Self::gowa_check(&data, code)?;
                 let file = gowa::media_path(&data)
                     .ok_or_else(|| WaError::Refused("sem arquivo de mídia".into()))?;
                 let cap = usize::try_from(max_bytes).unwrap_or(usize::MAX).max(4096);

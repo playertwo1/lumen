@@ -15,6 +15,7 @@
 pub mod aprovar;
 pub mod archive;
 pub mod citacao;
+pub mod documento;
 pub mod gateway;
 pub mod install;
 pub mod kanban;
@@ -1937,13 +1938,25 @@ pub fn panel_thread(chat: &str, last: usize) -> Vec<Message> {
     conv.messages[skip..].to_vec()
 }
 
-/// O tipo de mídia da página ("image", "sticker", "audio", "voice") para a mídia de uma mensagem.
+/// O tipo de mídia da página ("image", "sticker", "audio", "voice", "video", "document").
 pub fn panel_media_kind(media: &model::Media) -> Option<&'static str> {
     match media {
         model::Media::Image => Some("image"),
         model::Media::Sticker => Some("sticker"),
         model::Media::Voice { .. } => Some("voice"),
         model::Media::Audio { .. } => Some("audio"),
+        model::Media::Video => Some("video"),
+        model::Media::Document { .. } => Some("document"),
+        _ => None,
+    }
+}
+
+/// O nome que o remetente deu ao documento de uma mensagem da caixa.
+pub fn panel_document_name(chat: &str, message_id: &str) -> Option<String> {
+    let c = ctl();
+    let conv = c.inbox.conversations.get(&model::normalized(chat))?;
+    match &conv.messages.iter().find(|m| m.id == message_id)?.media {
+        model::Media::Document { name } => name.clone(),
         _ => None,
     }
 }

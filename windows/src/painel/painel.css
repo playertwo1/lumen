@@ -1399,6 +1399,30 @@
   height: 36px;
 }
 
+.pn-video {
+  display: block;
+  max-width: 280px;
+  max-height: 320px;
+  border-radius: var(--radius-lg);
+}
+
+.pn-media-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.pn-media-slot > .pn-wtext,
+.pn-media-status {
+  padding: 2px 6px;
+}
+
+.pn-media-status {
+  font-size: 13px;
+  opacity: 0.75;
+}
+
 .pn-caption {
   padding: 2px 12px 4px;
   white-space: pre-wrap;

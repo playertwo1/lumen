@@ -288,13 +288,15 @@ pub(super) fn media_label(media: &Media) -> &'static str {
     }
 }
 
-/// O tipo de mídia que o painel sabe mostrar (foto, figurinha, áudio, voz); vazio nos outros.
+/// O tipo de mídia que o painel sabe mostrar; vazio nos outros.
 fn media_kind(media: &Media) -> &'static str {
     match media {
         Media::Image => "image",
         Media::Sticker => "sticker",
         Media::Audio { .. } => "audio",
         Media::Voice { .. } => "voice",
+        Media::Video => "video",
+        Media::Document { .. } => "document",
         _ => "",
     }
 }
