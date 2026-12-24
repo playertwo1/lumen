@@ -333,7 +333,7 @@ pub fn sniff_mime(b: &[u8]) -> Option<&'static str> {
 }
 
 /// Lê (só leitura) a mídia pelo GOWA ou pela ponte pessoal. Qualquer outro provedor, ou nenhum,
-/// recusa; o Lumen não grava nada em disco.
+/// recusa; o Lumen não grava nada em disco (o que o GOWA grava para atender o pedido é apagado).
 pub async fn media_data(
     provider: Option<&crate::whatsapp::provider::Provider>,
     chat: &str,

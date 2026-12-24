@@ -2,7 +2,8 @@
 // goes to the URL set in Settings (127.0.0.1 by default) and nowhere else: no redirect, no proxy,
 // no cookie, every answer read with a ceiling. Nothing of a message is logged.
 
-use std::time::Duration;
+use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use reqwest::{Method, Url};
 use serde_json::{json, Value};
@@ -138,6 +139,23 @@ pub fn path_component(s: &str) -> String {
         }
     }
     out
+}
+
+/// O GOWA grava em claro o que baixa sob demanda. Apaga o arquivo que este pedido acabou de criar:
+/// só dentro de `statics/media` da pasta dele, e só se for de agora (os antigos ficam).
+fn drop_downloaded(root: &Path, file: &str, since: SystemTime) {
+    let (Ok(media), Ok(path)) = (
+        root.join("statics").join("media").canonicalize(),
+        root.join(file).canonicalize(),
+    ) else {
+        return;
+    };
+    let fresh = std::fs::metadata(&path)
+        .and_then(|m| m.modified())
+        .is_ok_and(|t| t + Duration::from_secs(2) >= since);
+    if fresh && path.starts_with(&media) {
+        let _ = std::fs::remove_file(&path);
+    }
 }
 
 /// Teto da foto de perfil (a prévia tem poucos KB).
@@ -967,6 +985,7 @@ impl Provider {
                 let path = format!("/message/{}/download", path_component(message_id));
                 // Não é o `gowa_scoped`: um vídeo leva mais que os 10 s dele para o GOWA baixar.
                 let id = Self::gowa_id(http, device).await?;
+                let since = SystemTime::now();
                 let (data, code) = http
                     .call(
                         Method::GET,
@@ -980,9 +999,14 @@ impl Provider {
                 let file = gowa::media_path(&data)
                     .ok_or_else(|| WaError::Refused("sem arquivo de mídia".into()))?;
                 let cap = usize::try_from(max_bytes).unwrap_or(usize::MAX).max(4096);
-                let (bytes, code) = http
+                let read = http
                     .call_capped(Method::GET, &file, &[], None, Duration::from_secs(60), cap)
-                    .await?;
+                    .await;
+                let saved = gowa::results(&data)
+                    .and_then(|r| Some(r.get("file_path")?.as_str()?.replace('\\', "/")))
+                    .unwrap_or_else(|| file.trim_start_matches('/').to_string());
+                drop_downloaded(&super::process::working_dir(), &saved, since);
+                let (bytes, code) = read?;
                 if code != 200 {
                     return Err(WaError::Refused(format!("HTTP {code}")));
                 }
@@ -1389,6 +1413,33 @@ mod tests {
         let mut with_user = Url::parse("https://pps.whatsapp.net/x").unwrap();
         with_user.set_username("u").unwrap();
         assert!(avatar_url(with_user.as_str()).is_none());
+    }
+
+    #[test]
+    fn only_the_file_just_downloaded_inside_statics_media_is_deleted() {
+        let root = std::env::temp_dir().join(format!("lumen-gowa-drop-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("statics/media/x")).unwrap();
+        let file = |p: &str| {
+            std::fs::write(root.join(p), b"sintetico").unwrap();
+            root.join(p)
+        };
+        let fresh = file("statics/media/x/novo.jpg");
+        let old = file("statics/media/x/antigo.jpg");
+        let outside = file("statics/fora.jpg");
+        let since = SystemTime::now() - Duration::from_secs(1);
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(since - Duration::from_secs(3600))
+            .unwrap();
+        drop_downloaded(&root, "statics/media/x/novo.jpg", since);
+        drop_downloaded(&root, "statics/media/x/antigo.jpg", since);
+        drop_downloaded(&root, "statics/media/../fora.jpg", since);
+        assert!(!fresh.exists());
+        assert!(old.exists() && outside.exists());
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
