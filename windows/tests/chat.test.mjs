@@ -571,15 +571,27 @@ test("edit and resend supports Escape cancel, ignores empty edits, and rewinds o
   view.sync();
 
   // Open editor on first user prompt and cancel with Escape: history stays intact.
+  const firstRowActions = view.el.find(".chat-actions")[0];
+  assert.equal(Boolean(firstRowActions.hidden), false);
   const editButtons = view.el.find(".chat-action-edit");
   assert.equal(editButtons.length, 2);
   editButtons[0].fire("click");
   let editor = $(".chat-edit-input");
   assert.ok(editor);
+  assert.equal(
+    firstRowActions.hidden,
+    true,
+    "chat actions hidden while editing",
+  );
   assert.equal(editor.value, "first prompt");
   editor.value = "discarded draft";
   editor.fire("keydown", { key: "Escape" });
   assert.equal($(".chat-edit-input"), null);
+  assert.equal(
+    firstRowActions.hidden,
+    false,
+    "chat actions restored after closing editor",
+  );
   assert.equal(State.chatHistory.length, 4);
   assert.deepEqual(sent("chat_rewind"), []);
 

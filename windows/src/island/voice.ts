@@ -34,7 +34,7 @@ const norm = (s: string) =>
 export function findPill(name: string): string | null {
   const wanted = norm(name);
   if (!wanted) return null;
-  const pills = availablePills(State.os).filter((p) => p.support !== "soon");
+  const pills = availablePills(State.os);
   const hit =
     pills.find(
       (p) =>
@@ -51,9 +51,7 @@ export function findPill(name: string): string | null {
 function describe(): string {
   const d = sanitizeDeclared(State.settings, State.os);
   const name = (id: string) => pillDefinition(id)?.name ?? id;
-  const all = availablePills(State.os)
-    .filter((p) => p.support !== "soon")
-    .map((p) => p.name);
+  const all = availablePills(State.os).map((p) => p.name);
   return JSON.stringify({
     main: name(d.mainPill),
     shown: d.activeIntegrations.map(name),

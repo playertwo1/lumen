@@ -439,3 +439,31 @@ test("sem triagem aberta, o detalhe volta ao resumo dos repositórios", () => {
   const view = githubTab(base({ triagem: null }));
   assert.match(detalhe(view).textContent, /Repositórios encontrados: 2/);
 });
+
+test("triagem carregando desabilita Atualizar com aria-busy e triagem pronta reabilita", () => {
+  const loadingView = githubTab(
+    base({
+      triagem: { repo: REPO, filtro: "todas", estado: { kind: "loading" } },
+      reloadTriagem: () => {},
+    }),
+  );
+  const reloadBtn = porChave(detalhe(loadingView), "gh:triage:atualizar")[0];
+  assert.ok(reloadBtn);
+  assert.equal(reloadBtn.disabled, true);
+  assert.equal(reloadBtn.getAttribute("aria-busy"), "true");
+
+  const readyView = githubTab(
+    base({
+      triagem: {
+        repo: REPO,
+        filtro: "todas",
+        estado: { kind: "ready", triagem: triagem() },
+      },
+      reloadTriagem: () => {},
+    }),
+  );
+  const readyBtn = porChave(detalhe(readyView), "gh:triage:atualizar")[0];
+  assert.ok(readyBtn);
+  assert.ok(!readyBtn.disabled);
+  assert.equal(readyBtn.getAttribute("aria-busy"), null);
+});

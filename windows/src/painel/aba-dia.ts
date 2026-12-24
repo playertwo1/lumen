@@ -121,6 +121,8 @@ export interface DiaTabOptions {
   openPauta?: (item: ItemPautaDia) => void;
   /** "Cobrar" de um item aguardando resposta: cria rascunho no WhatsApp ou no e-mail pessoal, sem enviar. */
   cobrarPauta?: (item: ItemPautaDia) => void;
+  /** Itens da pauta com cobrança em andamento (desabilita o botão para evitar duplo clique). */
+  pautaCobrarBusy?: ReadonlySet<string>;
   /** As sessões de agentes em execução ou recém-concluídas, exibidas em "Em andamento". */
   agentes: AgenteEmAndamento[];
   openPrecisa(item: ItemPrecisa): void;
@@ -905,13 +907,16 @@ function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
     buttons.push(btn);
   }
   if (cobrar !== null) {
-    const label = t("Follow up");
+    const busy = Boolean(o.pautaCobrarBusy?.has(item.id));
+    const label = busy ? "Preparando…" : t("Follow up");
     const btn = button(
       label,
       () => o.cobrarPauta?.(item),
       "plain",
-      itemActionLabel(label, item.titulo, sub),
+      itemActionLabel(t("Follow up"), item.titulo, sub),
     );
+    btn.disabled = busy;
+    if (busy) btn.setAttribute("aria-busy", "true");
     btn.title =
       cobrar.fonte === "email"
         ? t("Saves a follow-up draft in your personal account, without sending")

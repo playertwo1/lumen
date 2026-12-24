@@ -7,6 +7,65 @@ pub const TODO_SCHEMA_VERSION: u32 = 2;
 pub const TODO_TIME_ZONE: &str = "America/Sao_Paulo";
 pub const TODO_DEFAULT_ALERT_MINUTES: i32 = 20;
 pub const TODO_ALARM_SNOOZE_MINUTES: i64 = 10;
+pub const MAX_TODO_TAGS: usize = 8;
+
+/// Normaliza uma lista de tags: remove espaços e `#` iniciais, converte para minúsculas,
+/// elimina duplicadas mantendo a ordem e limita a `MAX_TODO_TAGS`.
+pub fn normalize_tags<I, S>(raw: I) -> Vec<String>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<str>,
+{
+    let mut out = Vec::new();
+    for entry in raw {
+        let cleaned = entry
+            .as_ref()
+            .trim()
+            .trim_start_matches('#')
+            .trim()
+            .to_lowercase();
+        if cleaned.is_empty() || cleaned.chars().any(char::is_whitespace) {
+            continue;
+        }
+        if !out.contains(&cleaned) {
+            out.push(cleaned);
+            if out.len() >= MAX_TODO_TAGS {
+                break;
+            }
+        }
+    }
+    out
+}
+
+/// Extrai tokens `#tag` inline do texto e devolve `(texto_limpo, tags_normalizadas)`.
+pub fn extract_inline_tags(input: &str) -> (String, Vec<String>) {
+    let mut kept = Vec::new();
+    let mut raw_tags = Vec::new();
+    for token in input.split_whitespace() {
+        if let Some(rest) = token.strip_prefix('#') {
+            let trimmed =
+                rest.trim_end_matches(|c: char| matches!(c, ',' | '.' | ';' | ':' | '!' | '?'));
+            if !trimmed.is_empty()
+                && trimmed
+                    .chars()
+                    .all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+                && trimmed.chars().any(char::is_alphanumeric)
+            {
+                raw_tags.push(trimmed.to_string());
+                continue;
+            }
+        }
+        kept.push(token);
+    }
+    let tags = normalize_tags(raw_tags);
+    let cleaned = kept.join(" ").trim().to_string();
+    let final_text = if cleaned.is_empty() {
+        input.trim().to_string()
+    } else {
+        cleaned
+    };
+    (final_text, tags)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
@@ -113,6 +172,8 @@ pub struct TodoItem {
     pub alert_minutes: i32,
     #[serde(default)]
     pub priority: TodoPriority,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     #[serde(default)]
     pub subtasks: Vec<TodoSubtask>,
     #[serde(default)]
@@ -184,6 +245,7 @@ impl TodoItem {
             time_zone,
             alert_minutes,
             priority,
+            tags,
             subtasks,
             recurrence,
             series_id,
@@ -207,6 +269,7 @@ impl TodoItem {
             && time_zone == &other.time_zone
             && alert_minutes == &other.alert_minutes
             && priority == &other.priority
+            && tags == &other.tags
             && subtasks == &other.subtasks
             && recurrence == &other.recurrence
             && series_id == &other.series_id
@@ -230,6 +293,7 @@ impl TodoItem {
         if self.version == 0 {
             self.version = 1;
         }
+        self.tags = normalize_tags(&self.tags);
         if self.due_date.as_deref().is_some_and(|d| !is_valid_date(d)) {
             self.due_date = None;
             self.due_time = None;
@@ -336,6 +400,8 @@ pub struct TodoProposal {
     pub time_phrase: Option<String>,
     #[serde(default)]
     pub priority: TodoPriority,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
 }
 
 impl TodoProposal {
@@ -724,6 +790,7 @@ mod tests {
             time_zone: TODO_TIME_ZONE.into(),
             alert_minutes: 20,
             priority: TodoPriority::Normal,
+            tags: Vec::new(),
             subtasks: Vec::new(),
             recurrence: None,
             series_id: None,
@@ -922,6 +989,7 @@ mod tests {
             due_time: None,
             time_phrase: None,
             priority: TodoPriority::Normal,
+            tags: Vec::new(),
         };
         assert!(bad.validate().is_err());
     }
@@ -1051,5 +1119,42 @@ mod tests {
                 "{zona} não pode virar São Paulo"
             );
         }
+    }
+
+    #[test]
+    fn normalize_and_extract_inline_tags_work() {
+        assert_eq!(
+            normalize_tags([
+                "  #Trabalho ",
+                "trabalho",
+                "#CLIENTE",
+                "",
+                "a b",
+                "#1",
+                "#2",
+                "#3",
+                "#4",
+                "#5",
+                "#6",
+                "#7"
+            ]),
+            vec!["trabalho", "cliente", "1", "2", "3", "4", "5", "6"]
+        );
+        let (clean, tags) =
+            extract_inline_tags("Revisar proposta hoje #Trabalho #cliente, urgente");
+        assert_eq!(clean, "Revisar proposta hoje urgente");
+        assert_eq!(tags, vec!["trabalho", "cliente"]);
+    }
+
+    #[test]
+    fn todo_item_deserializes_without_tags_and_omits_empty_tags() {
+        let json = r#"{"id":"t1","text":"Tarefa legada","created_at":"2026-12-01T10:00:00Z"}"#;
+        let item: TodoItem = serde_json::from_str(json).unwrap();
+        assert!(item.tags.is_empty());
+        let encoded = serde_json::to_string(&item).unwrap();
+        assert!(
+            !encoded.contains("\"tags\""),
+            "empty tags must be omitted: {encoded}"
+        );
     }
 }

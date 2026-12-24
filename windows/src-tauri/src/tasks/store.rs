@@ -7,9 +7,9 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use super::model::{
-    is_valid_date, is_valid_time, known_time_zone, next_upcoming_occurrence_date, now_utc_ms,
-    TodoItem, TodoPriority, TodoRecurrence, TodoShortcutSettings, TodoSource, TodoSubtask,
-    TODO_ALARM_SNOOZE_MINUTES, TODO_DEFAULT_ALERT_MINUTES, TODO_SCHEMA_VERSION,
+    is_valid_date, is_valid_time, known_time_zone, next_upcoming_occurrence_date, normalize_tags,
+    now_utc_ms, TodoItem, TodoPriority, TodoRecurrence, TodoShortcutSettings, TodoSource,
+    TodoSubtask, TODO_ALARM_SNOOZE_MINUTES, TODO_DEFAULT_ALERT_MINUTES, TODO_SCHEMA_VERSION,
 };
 use crate::whatsapp::gateway::iso_utc;
 
@@ -46,6 +46,8 @@ pub struct CreateTaskInput {
     pub alert_minutes: Option<i32>,
     #[serde(default)]
     pub priority: Option<TodoPriority>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     #[serde(default)]
     pub subtasks: Vec<String>,
     #[serde(default)]
@@ -99,6 +101,8 @@ pub struct UpdateTaskInput {
     pub alert_minutes: Option<i32>,
     #[serde(default)]
     pub priority: Option<TodoPriority>,
+    #[serde(default)]
+    pub tags: Option<Vec<String>>,
     #[serde(default)]
     pub recurrence: Option<Option<TodoRecurrence>>,
     #[serde(default)]
@@ -343,6 +347,7 @@ impl TaskStore {
             .map(str::to_string)
             .unwrap_or_else(|| format_due_label(due_date.as_deref(), due_time.as_deref()));
 
+        let tags = normalize_tags(input.tags);
         let item = TodoItem {
             id,
             text,
@@ -352,6 +357,7 @@ impl TaskStore {
             time_zone,
             alert_minutes,
             priority: input.priority.unwrap_or(TodoPriority::Normal),
+            tags,
             subtasks,
             recurrence,
             series_id,
@@ -418,6 +424,9 @@ impl TaskStore {
         }
         if let Some(priority) = input.priority {
             next.priority = priority;
+        }
+        if let Some(tags) = input.tags {
+            next.tags = normalize_tags(tags);
         }
         if let Some(recurrence) = input.recurrence {
             next.recurrence = match recurrence {
@@ -518,6 +527,7 @@ impl TaskStore {
                             time_zone: current.time_zone.clone(),
                             alert_minutes: current.alert_minutes,
                             priority: current.priority,
+                            tags: current.tags.clone(),
                             subtasks: current
                                 .subtasks
                                 .iter()
@@ -1047,6 +1057,7 @@ mod tests {
                     time_zone: None,
                     alert_minutes: None,
                     priority: Some(TodoPriority::High),
+                    tags: Vec::new(),
                     subtasks: vec!["Revisar números".into()],
                     recurrence: None,
                     source: None,
@@ -1089,6 +1100,7 @@ mod tests {
                     time_zone: None,
                     alert_minutes: Some(20),
                     priority: None,
+                    tags: Vec::new(),
                     subtasks: vec!["Copo cheio".into()],
                     recurrence: Some(TodoRecurrence {
                         frequency: TodoRepeatFrequency::Daily,
@@ -1200,6 +1212,7 @@ mod tests {
             time_zone: None,
             alert_minutes: None,
             priority: None,
+            tags: Vec::new(),
             subtasks: vec![],
             recurrence,
             source: None,
@@ -1252,6 +1265,7 @@ mod tests {
             time_zone: TODO_TIME_ZONE.into(),
             alert_minutes: 20,
             priority: TodoPriority::Normal,
+            tags: Vec::new(),
             subtasks: Vec::new(),
             recurrence: None,
             series_id: None,
@@ -1350,6 +1364,7 @@ mod tests {
                     time_zone: None,
                     alert_minutes: None,
                     priority: None,
+                    tags: Vec::new(),
                     subtasks: vec![],
                     recurrence: None,
                     source: None,
@@ -1367,6 +1382,7 @@ mod tests {
                     time_zone: None,
                     alert_minutes: None,
                     priority: None,
+                    tags: Vec::new(),
                     subtasks: vec![],
                     recurrence: Some(TodoRecurrence {
                         frequency: TodoRepeatFrequency::Daily,
@@ -1452,6 +1468,7 @@ mod tests {
                     time_zone: None,
                     alert_minutes: None,
                     priority: None,
+                    tags: Vec::new(),
                     subtasks: Vec::new(),
                     recurrence: None,
                     source: None,
@@ -1472,6 +1489,7 @@ mod tests {
                 time_zone: None,
                 alert_minutes: None,
                 priority: None,
+                tags: None,
                 recurrence: None,
                 clear_snooze: true,
                 restore_rollover: None,
@@ -1491,6 +1509,7 @@ mod tests {
                 time_zone: None,
                 alert_minutes: None,
                 priority: None,
+                tags: None,
                 recurrence: None,
                 clear_snooze: false,
                 restore_rollover: Some(RolloverSnapshot {

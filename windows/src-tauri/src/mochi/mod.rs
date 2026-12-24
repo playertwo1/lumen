@@ -437,6 +437,7 @@ impl MochiRuntime {
     }
 
     /// Lista as mensagens atualmente na fila do turno ativo.
+    #[cfg(test)]
     pub fn list_queued_messages(&self) -> Vec<QueuedMessage> {
         self.active_run
             .lock()
@@ -1407,11 +1408,6 @@ pub fn mochi_interrupt_run(
     id: Option<u64>,
 ) -> Option<QueuedMessage> {
     runtime.interrupt_run(Some(&app), id)
-}
-
-#[tauri::command]
-pub fn mochi_list_queued_messages(runtime: tauri::State<'_, MochiRuntime>) -> Vec<QueuedMessage> {
-    runtime.list_queued_messages()
 }
 
 #[tauri::command]

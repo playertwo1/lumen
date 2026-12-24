@@ -144,9 +144,15 @@ export function buildMailCard(host: MailCardHost): MailCard {
   let pendingFocusKey: string | null = null;
   let refreshed = 0;
   /** O resumo, a triagem ou o rascunho estão no lugar da lista: uma leitura nova da caixa não os apaga. */
+  type OverlayKind = "none" | "draft" | "summary" | "triage" | "error";
   let overlay = false;
+  let overlayKind: OverlayKind = "none";
   /** Indica se o formulário de rascunho está com o foco de teclado ativo na ilha. */
   let draftKeyboard = false;
+  /** Estado de LLM no nível do cartão para sobreviver a redraws da barra e evitar duplicatas. */
+  let llmBusy: "summary" | "triage" | null = null;
+  let llmActiveSeq = 0;
+  let llmUiSeq = 0;
   /** Abrir o MailCraft pelo cartão: em andamento, o erro, e se é o caso de reiniciá-lo com o controle. */
   let mcBusy = false;
   let mcError = "";
@@ -156,21 +162,41 @@ export function buildMailCard(host: MailCardHost): MailCard {
   /** Cada abertura do rascunho ganha um número: um salvamento antigo que volta depois não mexe no atual. */
   let draftSeq = 0;
 
+  function isMailCardActive(): boolean {
+    return (
+      State.mode === "expanded" &&
+      State.view === "overview" &&
+      State.focusTask?.id === MAIL_ID
+    );
+  }
+
+  function invalidateLlmUi() {
+    llmUiSeq++;
+  }
+
   function releaseDraftKeyboard() {
     if (!draftKeyboard) return;
     draftKeyboard = false;
     if (!searchOpen) host.keyboard(false);
   }
 
-  function setOverlay(on: boolean) {
+  function setOverlay(on: boolean, kind: OverlayKind = "none") {
+    const nextKind: OverlayKind = on ? kind : "none";
+    if (overlayKind === "draft" && nextKind !== "draft") {
+      releaseDraftKeyboard();
+    }
     overlay = on;
+    overlayKind = nextKind;
     // Os filtros e as ações saem da frente: o que foi pedido fica com a altura toda.
     listView.classList.toggle("overlay-open", on);
     if (!on) releaseDraftKeyboard();
   }
 
-  function showOverlay(...content: HTMLElement[]) {
-    setOverlay(true);
+  function showOverlay(
+    kind: Exclude<OverlayKind, "none">,
+    ...content: HTMLElement[]
+  ) {
+    setOverlay(true, kind);
     clear(listBody);
     listBody.append(...content);
   }
@@ -263,7 +289,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
         }),
       );
     }
-    showOverlay(box);
+    showOverlay("triage", box);
   }
 
   const displayed = (): MailMessage[] => results ?? data().messages;
@@ -293,6 +319,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
   }
 
   function setSearch(on: boolean, opts?: { restoreFocus?: boolean }) {
+    if (on) invalidateLlmUi();
     searchOpen = on;
     setOverlay(false);
     if (on) {
@@ -330,6 +357,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
   });
 
   function openMessage(m: MailMessage) {
+    invalidateLlmUi();
     open = m;
     loadPreview(m);
     sync();
@@ -452,6 +480,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
       d.error ?? "",
       mcBusy,
       mcError,
+      llmBusy ?? "",
       searchOpen,
       filter,
       searching,
@@ -529,18 +558,37 @@ export function buildMailCard(host: MailCardHost): MailCard {
               )
             : null;
         const summarizeBtn = h("button", {
+          type: "button",
           class: "link-btn accent",
           title: "Resumir caixa de entrada sem enviar nada",
           "data-focus-key": "mail:summarize",
-          text: "Resumir",
+          ...(llmBusy === "summary" ? { "aria-busy": "true" } : {}),
+          text: llmBusy === "summary" ? "Resumindo…" : "Resumir",
           onclick: () => {
-            summarizeBtn.disabled = true;
-            summarizeBtn.textContent = "Resumindo…";
+            if (llmBusy !== null) return;
+            const startedActive = isMailCardActive();
+            llmBusy = "summary";
+            const reqSeq = ++llmActiveSeq;
+            const uiSeq = ++llmUiSeq;
+            listKey = "";
+            syncList("mail:summarize");
             void MailBridge.summarizeInbox(10)
               .then((res) => {
-                summarizeBtn.textContent = "Resumir";
-                summarizeBtn.disabled = false;
+                if (reqSeq === llmActiveSeq) llmBusy = null;
+                if (
+                  uiSeq !== llmUiSeq ||
+                  (startedActive && !isMailCardActive()) ||
+                  searchOpen ||
+                  open
+                ) {
+                  if (!overlay) {
+                    listKey = "";
+                    syncList();
+                  }
+                  return;
+                }
                 showOverlay(
+                  "summary",
                   h(
                     "div",
                     { class: "mail-summary-box" },
@@ -559,9 +607,21 @@ export function buildMailCard(host: MailCardHost): MailCard {
                 );
               })
               .catch((err) => {
-                summarizeBtn.textContent = "Resumir";
-                summarizeBtn.disabled = false;
+                if (reqSeq === llmActiveSeq) llmBusy = null;
+                if (
+                  uiSeq !== llmUiSeq ||
+                  (startedActive && !isMailCardActive()) ||
+                  searchOpen ||
+                  open
+                ) {
+                  if (!overlay) {
+                    listKey = "";
+                    syncList();
+                  }
+                  return;
+                }
                 showOverlay(
+                  "error",
                   h("div", {
                     class: "mail-empty",
                     text: userErrorText(
@@ -577,19 +637,55 @@ export function buildMailCard(host: MailCardHost): MailCard {
               });
           },
         }) as HTMLButtonElement;
+        summarizeBtn.disabled = llmBusy !== null;
         const triageBtn = h("button", {
           type: "button",
           class: "link-btn accent",
           title: "Separar a caixa por assunto. Nada é apagado.",
           "data-focus-key": "mail:triage",
-          text: "Triagem",
+          ...(llmBusy === "triage" ? { "aria-busy": "true" } : {}),
+          text: llmBusy === "triage" ? "Separando…" : "Triagem",
           onclick: () => {
-            triageBtn.disabled = true;
-            triageBtn.textContent = "Separando…";
+            if (llmBusy !== null) return;
+            const startedActive = isMailCardActive();
+            llmBusy = "triage";
+            const reqSeq = ++llmActiveSeq;
+            const uiSeq = ++llmUiSeq;
+            listKey = "";
+            syncList("mail:triage");
             void MailBridge.classify(50)
-              .then((res) => triageView(res.items, res.note))
-              .catch((err) =>
+              .then((res) => {
+                if (reqSeq === llmActiveSeq) llmBusy = null;
+                if (
+                  uiSeq !== llmUiSeq ||
+                  (startedActive && !isMailCardActive()) ||
+                  searchOpen ||
+                  open
+                ) {
+                  if (!overlay) {
+                    listKey = "";
+                    syncList();
+                  }
+                  return;
+                }
+                triageView(res.items, res.note);
+              })
+              .catch((err) => {
+                if (reqSeq === llmActiveSeq) llmBusy = null;
+                if (
+                  uiSeq !== llmUiSeq ||
+                  (startedActive && !isMailCardActive()) ||
+                  searchOpen ||
+                  open
+                ) {
+                  if (!overlay) {
+                    listKey = "";
+                    syncList();
+                  }
+                  return;
+                }
                 showOverlay(
+                  "error",
                   h("div", {
                     class: "mail-empty",
                     text: userErrorText(
@@ -599,14 +695,11 @@ export function buildMailCard(host: MailCardHost): MailCard {
                     ),
                   }),
                   backToList("mail:triage"),
-                ),
-              )
-              .finally(() => {
-                triageBtn.disabled = false;
-                triageBtn.textContent = "Triagem";
+                );
               });
           },
         }) as HTMLButtonElement;
+        triageBtn.disabled = llmBusy !== null;
         const draftBtn = h("button", {
           class: "link-btn",
           title: "Preparar rascunho sem enviar",
@@ -781,9 +874,10 @@ export function buildMailCard(host: MailCardHost): MailCard {
                 closeOverlay("mail:draft");
               }
             });
+            invalidateLlmUi();
             draftKeyboard = true;
             host.keyboard(true);
-            showOverlay(draftBox);
+            showOverlay("draft", draftBox);
             toInput.focus();
           },
         }) as HTMLButtonElement;
@@ -1144,7 +1238,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
     );
     // Um código de verificação na prévia do e-mail: um clique copia.
     const copiar = preview
-      ? botaoCopiarCodigo(preview.text, m.subject || "")
+      ? botaoCopiarCodigo(preview.text, m.subject || "", body)
       : null;
     if (copiar) body.append(copiar);
     if (preview === undefined) {
@@ -1202,14 +1296,10 @@ export function buildMailCard(host: MailCardHost): MailCard {
     }
   }
 
-  // Leaving the card gives the keyboard back and clears active overlays.
+  // Leaving the card gives the keyboard back, invalidates pending LLM transitions, and clears active overlays.
   State.subscribe(() => {
-    if (!searchOpen && !overlay) return;
-    if (
-      State.mode !== "expanded" ||
-      State.view !== "overview" ||
-      State.focusTask?.id !== MAIL_ID
-    ) {
+    if (!isMailCardActive()) {
+      invalidateLlmUi();
       if (searchOpen) setSearch(false, { restoreFocus: false });
       else if (overlay) closeOverlay(undefined, { restoreFocus: false });
     }

@@ -64,7 +64,7 @@
 }
 
 .control-bordered:hover:not(:disabled) {
-  border-color: var(--ink-muted);
+  border-color: var(--control-border-hover);
 }
 
 .control-bordered:active:not(:disabled) {

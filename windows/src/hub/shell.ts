@@ -382,6 +382,10 @@ export interface HubContext {
   ): HTMLElement;
   /** Set by a page: called when the page is left. */
   onLeave?: () => void;
+  /** Registers an additive cleanup callback for the current page render. */
+  addCleanup?: (fn: () => void) => void;
+  /** Set by a page: called right after the page container is mounted into the live DOM. */
+  onMount?: () => void;
   /** Reads transient in-memory view state saved for a Hub page during this window's lifetime. */
   getPageState?<T>(page: PageId): T | undefined;
   /** Saves transient in-memory view state for a Hub page during this window's lifetime. */
@@ -624,12 +628,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   interface NavigationScope {
     ctx: HubContext;
+    mount(): void;
     dispose(): void;
   }
 
   let activeNavigation: NavigationScope | null = null;
 
-  const sharedCtx: Omit<HubContext, "onLeave"> = {
+  const sharedCtx: Omit<HubContext, "onLeave" | "addCleanup" | "onMount"> = {
     get status() {
       return status;
     },
@@ -663,22 +668,56 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   function createNavigationScope(): NavigationScope {
     let disposed = false;
-    let onLeave: (() => void) | undefined;
+    let mounted = false;
+    const cleanups: (() => void)[] = [];
+    const mounts: (() => void)[] = [];
 
-    const runCleanup = (fn: (() => void) | undefined) => {
+    const runSafely = (fn: (() => void) | undefined) => {
       if (typeof fn !== "function") return;
       try {
         fn();
       } catch {
-        // Ignora falhas de limpeza para não travar a próxima navegação.
+        // Ignora falhas de ciclo de vida para não travar a próxima navegação.
       }
+    };
+
+    const wrapOnce = (fn: () => void) => {
+      let ran = false;
+      return () => {
+        if (ran) return;
+        ran = true;
+        runSafely(fn);
+      };
+    };
+
+    const addCleanup = (fn: (() => void) | undefined) => {
+      if (typeof fn !== "function") return;
+      const safeFn = wrapOnce(fn);
+      if (disposed) {
+        safeFn();
+        return;
+      }
+      cleanups.push(safeFn);
+    };
+
+    const addMount = (fn: (() => void) | undefined) => {
+      if (typeof fn !== "function" || disposed) return;
+      const safeFn = wrapOnce(fn);
+      if (mounted) {
+        safeFn();
+        return;
+      }
+      mounts.push(safeFn);
     };
 
     const navCtx: HubContext = {
       get status() {
         return sharedCtx.status;
       },
-      navigate: sharedCtx.navigate,
+      navigate: (page, target) => {
+        if (disposed) return;
+        sharedCtx.navigate(page, target);
+      },
       consumeNavigationTarget: sharedCtx.consumeNavigationTarget,
       refresh: sharedCtx.refresh,
       setPrefs: sharedCtx.setPrefs,
@@ -686,27 +725,45 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       getPageState: sharedCtx.getPageState,
       setPageState: sharedCtx.setPageState,
       refreshCounters: sharedCtx.refreshCounters,
+      addCleanup,
       get onLeave() {
-        return disposed ? undefined : onLeave;
+        return disposed || cleanups.length === 0
+          ? undefined
+          : cleanups[cleanups.length - 1];
       },
       set onLeave(fn: (() => void) | undefined) {
-        if (disposed) {
-          runCleanup(fn);
-          return;
-        }
-        onLeave = fn;
+        addCleanup(fn);
       },
+      get onMount() {
+        return disposed || mounts.length === 0
+          ? undefined
+          : mounts[mounts.length - 1];
+      },
+      set onMount(fn: (() => void) | undefined) {
+        addMount(fn);
+      },
+    };
+
+    const mount = () => {
+      if (disposed || mounted) return;
+      mounted = true;
+      const pending = mounts.splice(0, mounts.length);
+      for (const fn of pending) {
+        fn();
+      }
     };
 
     const dispose = () => {
       if (disposed) return;
       disposed = true;
-      const leave = onLeave;
-      onLeave = undefined;
-      runCleanup(leave);
+      mounts.length = 0;
+      const pending = cleanups.splice(0, cleanups.length);
+      for (let i = pending.length - 1; i >= 0; i--) {
+        pending[i]();
+      }
     };
 
-    return { ctx: navCtx, dispose };
+    return { ctx: navCtx, mount, dispose };
   }
 
   async function activateStatus() {
@@ -751,25 +808,25 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   function drawStatus() {
     clear(statusLine);
     const models = dictationModel(status).state;
-    let color = "#6b7079";
+    let tone: "is-off" | "is-warn" | "is-ready" = "is-off";
     let text: string;
     let title: string;
     if (!status.prefs.enabled) {
       text = t("Dictation is off");
       title = "Abrir configuração de ditado";
     } else if (models !== "ready") {
-      color = "#f7b32b";
+      tone = "is-warn";
       text =
         models === "downloading"
           ? t("Downloading the voice model…")
           : t("Download the voice model to dictate");
       title = "Abrir configuração de ditado";
     } else if (status.keys !== "ok") {
-      color = "#f7b32b";
+      tone = "is-warn";
       text = t("Use the pill's microphone to dictate");
       title = "Abrir ajustes de microfone e atalho";
     } else {
-      color = "#34d399";
+      tone = "is-ready";
       text = t("Ready · hold {0}", {
         0: keyLabel(flowKeyId(status.prefs), status.platform),
       });
@@ -780,8 +837,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     chevron.classList.add("hub-status-chevron");
     statusLine.append(
       h("i", {
-        class: "dot",
-        style: `background:${color}`,
+        class: `dot ${tone}`,
         "aria-hidden": "true",
       }),
       h("span", {
@@ -907,6 +963,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     clear(scroll);
     scroll.append(page_);
     hasMountedPage = true;
+    if (!failed) {
+      navigation.mount();
+    }
     let focusTarget: HTMLElement = mainPanel;
     if (targetAnchor) {
       const el = page_.querySelector(

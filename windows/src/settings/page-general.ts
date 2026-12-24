@@ -1188,15 +1188,18 @@ function caladasRow(
             ? (h("button", {
                 type: "button",
                 text: "Reativar",
-                "aria-label": `Reativar ${label}`,
                 "data-focus-key": `proativo-summary-action-${alertType}`,
               }) as HTMLButtonElement)
             : (h("button", {
                 type: "button",
                 text: "Silenciar 7 dias",
-                "aria-label": `Silenciar ${label} por 7 dias`,
                 "data-focus-key": `proativo-summary-action-${alertType}`,
               }) as HTMLButtonElement);
+          setContextualLabel(
+            actionBtn,
+            activeRule ? "Reativar" : "Silenciar 7 dias",
+            label,
+          );
           actionBtn.addEventListener("click", async () => {
             if (actionBtn.getAttribute("aria-disabled") === "true") return;
             actionBtn.setAttribute("aria-disabled", "true");

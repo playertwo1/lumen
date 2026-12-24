@@ -4104,6 +4104,7 @@ mod tests {
             time_zone: crate::tasks::model::TODO_TIME_ZONE.into(),
             alert_minutes: 20,
             priority: TodoPriority::Normal,
+            tags: Vec::new(),
             subtasks: Vec::new(),
             recurrence: None,
             series_id: None,

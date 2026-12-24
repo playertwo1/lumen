@@ -187,10 +187,9 @@ export function calendarDetail(
         const key = dayKey(date),
           count = onDay(date).length;
         const button = h("button", {
-          class: "link-btn cal-day",
+          class: count ? "link-btn cal-day has-events" : "link-btn cal-day",
           "data-day": key,
           "aria-label": `${dateText(date)} · ${count}`,
-          style: count ? "background:#C9956A25;color:#C9956A" : undefined,
           text: `${date.getDate()}${count ? " •" : ""}`,
           onclick: () => {
             selectedDay = date;

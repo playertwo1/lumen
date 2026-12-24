@@ -700,3 +700,52 @@ test("CommandIndex - query latency stays below 16ms on 1,000 local items", async
     globalThis.localStorage = prevStorage;
   }
 });
+
+test("CommandIndex - indexes valid GitHub repositories and skips unsafe URLs", async () => {
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = makeStorage().storage;
+  try {
+    setLanguage("pt-BR");
+    const index = createTestIndex({
+      loadLocalData: async () => ({
+        tasks: [],
+        notes: [],
+        snippets: [],
+        words: [],
+        replacements: [],
+        githubRepos: [
+          {
+            id: "R_1",
+            nameWithOwner: "sintetico/lumen-demo",
+            url: "https://github.com/sintetico/lumen-demo",
+            updatedAt: "2026-12-20T10:00:00Z",
+          },
+          {
+            id: "R_bad",
+            nameWithOwner: "sintetico/inseguro",
+            url: "javascript:alert(1)",
+            updatedAt: "2026-12-20T10:00:00Z",
+          },
+        ],
+      }),
+    });
+    await index.ensureLoaded();
+
+    const groups = index.query("lumen-demo", "all");
+    const allItems = groups.flatMap((g) => g.items);
+    const repoItem = allItems.find((i) => i.kind === "github-repo");
+    assert.ok(repoItem, "valid GitHub repository must be indexed");
+    assert.equal(repoItem.title, "sintetico/lumen-demo");
+    assert.equal(repoItem.url, "https://github.com/sintetico/lumen-demo");
+
+    const badGroups = index.query("inseguro", "all");
+    assert.equal(
+      badGroups.flatMap((g) => g.items).some((i) => i.kind === "github-repo"),
+      false,
+      "unsafe repository URLs must not be indexed",
+    );
+  } finally {
+    setLanguage("en");
+    globalThis.localStorage = prevStorage;
+  }
+});

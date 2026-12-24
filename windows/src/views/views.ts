@@ -1819,8 +1819,7 @@ function buildQuestion(
         }
         row.append(
           h("button", {
-            class: "link-btn",
-            style: "color:#8e939c",
+            class: "link-btn muted",
             text: tl("Answer in terminal"),
             onclick: () => actions.answerInTerminal(),
           }),

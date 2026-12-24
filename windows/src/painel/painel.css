@@ -3,6 +3,7 @@
 @import "../tokens.css";
 @import "../user-error.css";
 @import "../core/targets.css";
+@import "../core/controls.css";
 
 /* O painel grande, dentro da própria ilha: o personagem no canto de cima à esquerda (desenhado pela
    ilha), a frase do Esc e as abas no meio, as pílulas à direita e, embaixo, duas colunas: a lista e o
@@ -36,6 +37,10 @@
   outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: var(--focus-ring-offset);
   box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-separator);
+}
+
+.pn [role="region"][tabindex="0"]:focus-visible {
+  outline-offset: -2px;
 }
 
 /* ── Topo ── */
@@ -679,6 +684,71 @@
   gap: 12px;
   margin-top: auto;
   padding-top: 6px;
+}
+
+.pn-gh-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  margin-top: 0;
+  padding-top: 0;
+}
+
+.pn-gh-views {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  margin-top: 0;
+}
+
+.pn-repo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.pn-repo-row > .pn-row-text {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+
+.pn-repo-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.pn-gh-triage-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 8px 10px;
+}
+
+.pn-gh-triage-row > .pn-row-text {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.pn-stale {
+  padding: 8px 10px;
+  border-radius: var(--radius-md);
+  background: var(--hub-chip-pending-bg);
+  color: var(--hub-chip-pending-fg);
+  border: 1px solid var(--hub-line);
+}
+
+.pn-gh-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
 }
 
 /* ── Conversas ── */
@@ -3285,7 +3355,7 @@ button.pn-q-open:focus-visible {
   max-width: 100%;
   padding: 3px 8px;
   border-radius: var(--radius-pill);
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  border: 1px solid var(--control-border);
   background: var(--hub-card);
   color: var(--hub-body);
   font: 500 12px var(--hub-font);
@@ -3334,7 +3404,6 @@ button.pn-q-open:focus-visible {
   min-width: 0;
   padding: 9px 14px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--hub-line-strong);
   background: var(--hub-field);
   color: var(--hub-text);
   font: 400 13.5px/1.35 var(--hub-font);
