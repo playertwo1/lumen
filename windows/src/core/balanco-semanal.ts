@@ -5,11 +5,48 @@ import { dayKey } from "./calendar";
 import { eventsOnDay, type IslandEvent } from "./ilha-info";
 import type { KanbanCard } from "./kanban";
 import { OPEN_COLUMNS } from "./painel";
-import type { TodoItem } from "./tasks";
+import { formatDueLabel, isValidIsoDate, type TodoItem } from "./tasks";
 import { analisarAgendaDia, horaDoFecharDia } from "./falas";
 
 const DAY_MS = 86_400_000;
 const SEVEN_DAYS_MS = 7 * DAY_MS;
+
+/** Chave em localStorage da semana cujo cartão "Balanço da semana" foi concluído no Meu dia. */
+export const BALANCO_CARD_DISMISSED_KEY =
+  "lumen.painel.balancoSemanal.concluidoSemana";
+
+/** Chave em localStorage usada por `bom-dia.ts` para não repetir a bolha do balanço na mesma semana. */
+export const LAST_BALANCO_BUBBLE_KEY =
+  "lumen.falas.balancoSemanal.ultimaSemana";
+
+const BALANCO_SUGGESTED_DAY_FMT = new Intl.DateTimeFormat("pt-BR", {
+  weekday: "short",
+  day: "2-digit",
+  month: "2-digit",
+});
+
+/** Formata `suggestedLightDay` (YYYY-MM-DD) em pt-BR curto (ex.: "seg., 14/12"), com fallback seguro. */
+export function formatarDiaSugeridoBalanco(
+  isoDate: string | null | undefined,
+): string {
+  const raw = typeof isoDate === "string" ? isoDate.trim() : "";
+  if (!isValidIsoDate(raw)) {
+    return raw || "Sem data";
+  }
+  const [y, m, d] = raw.split("-").map(Number);
+  return BALANCO_SUGGESTED_DAY_FMT.format(new Date(y, m - 1, d));
+}
+
+/** Formata `original_due_date` (YYYY-MM-DD) em pt-BR via `formatDueLabel`, com fallback "Sem data". */
+export function formatarDataOriginalBalanco(
+  isoDate: string | null | undefined,
+  now = new Date(),
+): string {
+  return formatDueLabel(
+    { due_date: isoDate ?? null, due_time: null, alert_minutes: 0 },
+    now,
+  );
+}
 
 export interface BalancoSemanal {
   /** Chave ISO da semana avaliada (ex.: "2026-W50"). */

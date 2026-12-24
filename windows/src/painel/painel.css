@@ -625,6 +625,22 @@
   color: var(--hub-red);
 }
 
+.pn-btn.is-armed,
+.pn-btn.plain.is-armed {
+  background: rgba(244, 80, 94, 0.2);
+  border-color: rgba(244, 80, 94, 0.55);
+  color: var(--hub-red);
+}
+
+.pn-btn.is-armed:hover,
+.pn-btn.is-armed:focus-visible,
+.pn-btn.plain.is-armed:hover,
+.pn-btn.plain.is-armed:focus-visible {
+  background: rgba(244, 80, 94, 0.3);
+  border-color: rgba(244, 80, 94, 0.7);
+  color: var(--hub-red);
+}
+
 .pn-btn.on {
   background: var(--hub-accent-soft);
   border-color: var(--hub-accent);
@@ -2143,6 +2159,7 @@ button.pn-hoje-row.pn-hoje-btn:focus-visible {
 
 .pn-dia .pn-col > .pn-dia-needs,
 .pn-dia .pn-col > .ev-queue,
+.pn-dia .pn-col > .pn-dia-balanco,
 .pn-dia .pn-col > .pn-dia-pauta,
 .pn-dia .pn-col > .pn-dia-progress {
   flex: 0 0 auto;

@@ -50,8 +50,11 @@ import {
 } from "../core/aba-dia";
 import { AvisosBridge } from "../core/avisos";
 import {
+  BALANCO_CARD_DISMISSED_KEY,
+  balancoSemanalDevido,
   calcularBalancoSemanal,
-  semanaDoBalanco,
+  formatarDiaSugeridoBalanco,
+  LAST_BALANCO_BUBBLE_KEY,
 } from "../core/balanco-semanal";
 import { VigiaBridge } from "../core/vigia";
 import {
@@ -405,6 +408,7 @@ interface PainelPayloadState {
   githubView: GhView;
   githubRepos: ReposEstado | undefined;
   githubFavoritos: Set<string> | null;
+  balancoDismissedWeek: string | null;
   /** A triagem aberta na vista Repositórios (um repositório, o filtro e a leitura). Some ao esconder o painel. */
   githubTriagem: TriagemAberta | null;
   mailState: MailState | null;
@@ -559,6 +563,7 @@ function initialPayloadState(): PainelPayloadState {
     githubView: "atividade",
     githubRepos: undefined,
     githubFavoritos: null,
+    balancoDismissedWeek: null,
     githubTriagem: null,
     quadroHighlight: null,
     quadroActionError: "",
@@ -3982,6 +3987,28 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
   }
 
+  function balancoConcluidoSemana(): string {
+    if (st.balancoDismissedWeek !== null) return st.balancoDismissedWeek;
+    try {
+      const saved = localStorage.getItem(BALANCO_CARD_DISMISSED_KEY) ?? "";
+      st.balancoDismissedWeek = saved;
+      return saved;
+    } catch {
+      return "";
+    }
+  }
+
+  function concluirBalancoSemana(weekKey: string) {
+    st.balancoDismissedWeek = weekKey;
+    try {
+      localStorage.setItem(BALANCO_CARD_DISMISSED_KEY, weekKey);
+      localStorage.setItem(LAST_BALANCO_BUBBLE_KEY, weekKey);
+    } catch {
+      // Sem armazenamento, a dispensa vale durante esta abertura do painel.
+    }
+    draw();
+  }
+
   /**
    * Lê a triagem de um repositório (PRs, issues e release) pela conta do `gh`. Sem cache: cada leitura vai ao
    * GitHub. Zera antes, para os dados de outro repositório não ficarem à vista, e só a última leitura pedida
@@ -4094,26 +4121,49 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ? tarefasData.atrasadas.length + tarefasData.hoje.length
         : null;
     const nowDate = new Date(now);
-    const balancoSemanal =
-      semanaDoBalanco(nowDate, State.settings.falaFecharDiaHora) !== null
-        ? calcularBalancoSemanal({
-            tasks: paneData(st.tasks) ?? [],
-            cards: currentBoard()?.cards ?? [],
-            events: agendaSemFalha ? IlhaInfo.events : null,
-            now: nowDate,
-          })
-        : null;
+    const balancoSemanal = balancoSemanalDevido(
+      nowDate,
+      balancoConcluidoSemana(),
+      State.settings.falaFecharDiaHora,
+    )
+      ? calcularBalancoSemanal({
+          tasks: paneData(st.tasks) ?? [],
+          cards: currentBoard()?.cards ?? [],
+          events: agendaSemFalha ? IlhaInfo.events : null,
+          now: nowDate,
+        })
+      : null;
     return diaTab({
       now,
       balancoSemanal,
-      onBalancoReschedule: (taskId, dueDate) => {
+      onBalancoDismiss: (weekKey) => concluirBalancoSemana(weekKey),
+      onBalancoReschedule: (taskId, dueDate, previousDueDate = null) => {
+        const dueLabel = formatarDiaSugeridoBalanco(dueDate);
         void TasksBridge.update({
           id: taskId,
           due_date: dueDate,
           clear_snooze: true,
         })
           .then(() => {
-            setFlash(`Tarefa movida para ${dueDate}.`);
+            setFlash(
+              `Tarefa movida para ${dueLabel}.`,
+              () => {
+                void TasksBridge.update({
+                  id: taskId,
+                  due_date: previousDueDate,
+                })
+                  .then(() => {
+                    setFlash("Prazo da tarefa restaurado.");
+                    void loadTasks();
+                  })
+                  .catch((e) =>
+                    setFlash(
+                      userErrorText(e, "Não deu para desfazer a mudança."),
+                    ),
+                  );
+              },
+              "Desfazer",
+            );
             void loadTasks();
           })
           .catch((e) =>
@@ -4123,18 +4173,67 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       onBalancoDropTask: (taskId) => {
         void TasksBridge.delete(taskId)
           .then(() => {
-            setFlash("Tarefa removida.");
+            setFlash(
+              "Tarefa removida.",
+              () => {
+                void TasksBridge.restore(taskId)
+                  .then(() => {
+                    setFlash("Tarefa restaurada.");
+                    void loadTasks();
+                  })
+                  .catch((e) =>
+                    setFlash(
+                      userErrorText(e, "Não deu para restaurar a tarefa."),
+                    ),
+                  );
+              },
+              "Restaurar",
+            );
             void loadTasks();
           })
           .catch((e) =>
             setFlash(userErrorText(e, "Não deu para remover a tarefa.")),
           );
       },
-      onBalancoResolvePromise: (card) => {
+      onBalancoResolvePromise: (card, previousColumn) => {
+        const priorColumn = previousColumn ?? card.column;
         void PainelBridge.move(card, "feito")
-          .then(() => {
-            setFlash("Promessa marcada como resolvida.");
-            void loadBoard();
+          .then((r) => {
+            if (!r.ok) {
+              setFlash(failureText(r.error));
+              void loadBoard();
+              return;
+            }
+            st.board = paneReady(r.value);
+            setFlash(
+              "Promessa marcada como resolvida.",
+              () => {
+                const refreshed = currentBoard()?.cards.find(
+                  (c) => c.id === card.id,
+                );
+                if (!refreshed) return;
+                void PainelBridge.move(refreshed, priorColumn)
+                  .then((ur) => {
+                    if (!ur.ok) {
+                      setFlash(failureText(ur.error));
+                      void loadBoard();
+                      return;
+                    }
+                    st.board = paneReady(ur.value);
+                    setFlash("Promessa reaberta.");
+                    drawToday();
+                    draw();
+                  })
+                  .catch((e) =>
+                    setFlash(
+                      userErrorText(e, "Não deu para reabrir a promessa."),
+                    ),
+                  );
+              },
+              "Desfazer",
+            );
+            drawToday();
+            draw();
           })
           .catch((e) =>
             setFlash(userErrorText(e, "Não deu para atualizar a promessa.")),
