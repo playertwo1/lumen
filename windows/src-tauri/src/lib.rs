@@ -1372,15 +1372,11 @@ async fn refresh_integration(app: AppHandle, id: String) {
 
 /// The GitHub card was opened: refetch its `section` ("pulse" or "activity")
 /// if it is stale. The background loops still decline while the pill is off
-/// or paused; the GitHub tab of the big panel reads the pulse on its own when
+/// or paused; the GitHub tab of the big panel reads both on its own when
 /// an account is connected (`github_refresh_for_panel`).
 #[tauri::command]
 fn github_refresh(app: tauri::AppHandle, section: String) {
-    if section == "pulse" {
-        integrations::github_refresh_for_panel(app);
-    } else {
-        integrations::github_refresh_if_stale(&section);
-    }
+    integrations::github_refresh_for_panel(app, &section);
 }
 
 /// Lets the island write to the same log as the Rust side.

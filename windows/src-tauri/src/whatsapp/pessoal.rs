@@ -2297,7 +2297,7 @@ mod tests {
             ["[áudio]", "[áudio]", "[áudio]", "[imagem]", "so texto"]
         );
 
-        // A fila: o curto de 12 s e o de 8 s antes do de 400 s.
+        // A fila: os curtos (o mais novo primeiro) antes do de 400 s.
         let mut queue = voz::Queue::default();
         for job in jobs {
             assert!(queue.push(job));
@@ -2318,7 +2318,7 @@ mod tests {
                 Err(code) => codes.push((job.id.clone(), code)),
             }
         }
-        assert_eq!(order, ["V1", "V3", "V2"]);
+        assert_eq!(order, ["V3", "V1", "V2"]);
         // V3 a ponte não tem mais: fica "[áudio]" e o motivo é só um código.
         assert_eq!(codes, [("V3".to_string(), voz::Code::NotAvailable)]);
         let texts: Vec<String> = store

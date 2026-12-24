@@ -79,7 +79,8 @@ impl Job {
     }
 }
 
-/// Os áudios por transcrever: os curtos na frente, os longos atrás, um por vez (`pop`).
+/// Os áudios por transcrever, um por vez (`pop`): os curtos na frente dos longos e, em cada fila, o
+/// que chegou por último primeiro (é o que o dono está esperando ler).
 #[derive(Debug, Default)]
 pub struct Queue {
     short: VecDeque<Job>,
@@ -109,7 +110,7 @@ impl Queue {
     }
 
     pub fn pop(&mut self) -> Option<Job> {
-        self.short.pop_front().or_else(|| self.long.pop_front())
+        self.short.pop_back().or_else(|| self.long.pop_back())
     }
 
     pub fn len(&self) -> usize {
@@ -499,7 +500,7 @@ pub(super) mod tests {
         assert!(!q.push(job("curto1", Some(SHORT_SECS))));
         assert_eq!(q.len(), 4);
         let order: Vec<String> = std::iter::from_fn(|| q.pop()).map(|j| j.id).collect();
-        assert_eq!(order, ["curto1", "curto2", "longo", "sem-duracao"]);
+        assert_eq!(order, ["curto2", "curto1", "sem-duracao", "longo"]);
         assert!(q.is_empty());
         assert!(
             !q.push(job("longo", Some(SHORT_SECS + 1))),

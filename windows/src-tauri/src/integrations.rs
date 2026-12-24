@@ -1650,16 +1650,29 @@ fn conta_github_conectada() -> bool {
     crate::github_conta::usa_gh() || crate::secrets::get("github-token").is_some()
 }
 
-/// A aba GitHub do painel abriu: lê o pulso se ele tiver mais de 1 min, mesmo com a integração desligada
+/// A aba GitHub do painel abriu: lê a seção pedida se estiver velha (pulso 1 min, atividade 5 min), mesmo com a integração desligada
 /// na ilha (abrir a aba é o pedido). Sem conta, não lê e a aba mostra "Conectar". Com a integração ligada
 /// o laço de fundo cuida disso, como antes.
-pub fn github_refresh_for_panel(app: AppHandle) {
+pub fn github_refresh_for_panel(app: AppHandle, section: &str) {
     let ligado = enabled(&app, GITHUB_ID);
     if !pode_ler_pulso(PAUSED.load(Ordering::Relaxed), ligado, true) {
         return;
     }
     if ligado {
-        github_refresh_if_stale("pulse");
+        github_refresh_if_stale(section);
+        return;
+    }
+    if section == "activity" {
+        let fresco = {
+            let cache = GITHUB.cache.lock().unwrap();
+            let fetched = cache.activity.as_ref().map(|a| a.fetched_at);
+            !github::is_stale(fetched, now_ms(), 300)
+        };
+        if !fresco && !GITHUB.activity_busy.load(Ordering::SeqCst) && conta_github_conectada() {
+            tauri::async_runtime::spawn(async move {
+                run_github_activity_com(&app, true).await;
+            });
+        }
         return;
     }
     let fresco = {
@@ -1738,7 +1751,15 @@ async fn run_github_pulse_com(app: &AppHandle, pediu_painel: bool) -> bool {
 }
 
 async fn run_github_activity(app: &AppHandle) {
-    if PAUSED.load(Ordering::Relaxed) || !enabled(app, GITHUB_ID) {
+    run_github_activity_com(app, false).await
+}
+
+async fn run_github_activity_com(app: &AppHandle, pediu_painel: bool) {
+    if !pode_ler_pulso(
+        PAUSED.load(Ordering::Relaxed),
+        enabled(app, GITHUB_ID),
+        pediu_painel,
+    ) {
         return;
     }
     let token = match crate::github_conta::token_leitura_resultado_async().await {
