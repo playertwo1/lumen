@@ -696,24 +696,28 @@
   padding-top: 0;
 }
 
-.pn-gh-views {
+.pn-gh-views,
+.pn-actions.pn-gh-views {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: flex-start;
   gap: 6px;
   margin-top: 0;
+  padding-top: 0;
 }
 
 .pn-repo-row {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px 8px;
+  gap: 4px 8px;
+  padding: 8px 6px;
 }
 
 .pn-repo-row > .pn-row-text {
-  flex: 1 1 140px;
+  flex: 1 1 calc(100% - 64px);
   min-width: 0;
 }
 
@@ -3908,4 +3912,3 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   font: 400 13px/1.4 var(--hub-font);
   color: var(--hub-text);
 }
-
