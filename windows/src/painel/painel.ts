@@ -4140,7 +4140,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.githubReposOnlyFavorites = next;
       },
       connect: () => void Bridge.openSettingsWindow("integrations"),
-      retry: () => void Bridge.githubRefresh("pulse"),
+      retry: refreshGithub,
       proposalDetail,
       copyLink: copyPrLink,
       view: st.githubView,
@@ -5823,6 +5823,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   // ── Ações ──
 
+  /** O pulso e "Sua atividade": o Rust só busca o que está velho ou nunca veio. */
+  function refreshGithub() {
+    void Bridge.githubRefresh("pulse");
+    void Bridge.githubRefresh("activity");
+  }
+
   function select(next: PainelArea) {
     area = next;
     nav.area = next;
@@ -5855,7 +5861,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (next === "github") {
       if (!st.githubAsked) {
         st.githubAsked = true;
-        void Bridge.githubRefresh("pulse");
+        refreshGithub();
       }
       void loadProposals();
     }
@@ -6730,7 +6736,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       if (area === "whatsapp") void loadIgnored();
       if (area === "github" && !st.githubAsked) {
         st.githubAsked = true;
-        void Bridge.githubRefresh("pulse");
+        refreshGithub();
       }
       return;
     }

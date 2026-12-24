@@ -469,3 +469,17 @@ test("a foto do contato entra na lista e no cabeçalho com um pedido só; sem fo
   assert.equal(page.find("img").length, 2, "na linha e no cabeçalho");
   assert.match(page.textContent, /ES/, "sem foto, as iniciais");
 });
+
+test("abrir a aba GitHub pede o pulso e a sua atividade", async (t) => {
+  setup(t, [], () => null);
+  const sections = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "github_refresh") sections.push(args.section);
+    return undefined;
+  };
+  const { painel } = mount();
+  painel.setShown(true);
+  painel.select("github");
+  await flush();
+  assert.deepEqual(sections.sort(), ["activity", "pulse"]);
+});

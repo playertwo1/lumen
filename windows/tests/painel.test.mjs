@@ -2007,7 +2007,10 @@ test("a aba GitHub: seções com contagem, o detalhe do PR com Abrir no GitHub e
   assert.match(text, /Mudanças pedidas/);
   assert.match(text, /Rascunho/);
   // A leitura do GitHub pede uma vez por abertura da aba, e a atividade aparece sem item escolhido.
-  assert.equal(sent.filter(([c]) => c === "github_refresh").length, 1);
+  assert.deepEqual(
+    sent.filter(([c]) => c === "github_refresh").map(([, a]) => a.section),
+    ["pulse", "activity"],
+  );
   assert.match(text, /Sua atividade/);
   assert.equal(page.find(".pn-grid-cell").length, 21, "3 semanas de 7 dias");
   // O PR com CI vermelho: o detalhe leva ao PR e às Actions do repositório.
