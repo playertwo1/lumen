@@ -1,8 +1,8 @@
 # R21 — nanobot nos agentes
 
 **Estado:** Não iniciada. **Checkpoint:** CP-R21. **Índice:** [Roadmap](../ROADMAP.md).
-**Resultado:** na aba **Agentes** do painel, o dono conversa com o [nanobot](https://github.com/HKUDS/nanobot) e, dali mesmo, põe o Claude Code, o Codex e o Antigravity (`agy`) para trabalhar, acompanhando tudo na lista de Sessões.
-**Pré-requisito:** NB0 e a decisão do dono. NB2 depende do [MC07](../superpowers/plans/mission-control/MC07.md).
+**Resultado:** o [nanobot](https://github.com/HKUDS/nanobot) é o centro da aba **Agentes**: é com ele que o dono conversa, e é ele que põe o Claude Code, o Codex e o Antigravity (`agy`) para trabalhar. O que cada um está fazendo aparece num canto, só para saber.
+**Pré-requisito:** NB0 e a decisão do dono. NB3 depende do [MC07](../superpowers/plans/mission-control/MC07.md).
 
 ## O que a pesquisa de 24/12/2026 mostrou
 
@@ -17,6 +17,12 @@ Leitura do repositório, sem instalar nem executar nada.
 
 Quem já delega para Claude Code, Codex e `agy` é o próprio Lumen (J11). Por isso o caminho é o nanobot **pedir ao Lumen**, e o Lumen delegar com o cartão de sempre.
 
+## A tela
+
+- **Área principal:** a conversa com o nanobot, sempre aberta. É o foco da aba.
+- **Canto lateral, compacto:** o que cada agente está fazendo (nome, tarefa e estado), só para acompanhar.
+- **Interação:** tudo passa pelo nanobot, inclusive responder a um agente, pedir o resultado e encerrar.
+
 ## Regras da fase
 
 - Nada é instalado pelo Lumen sem clique, e nenhum segredo vai para o repositório.
@@ -26,22 +32,22 @@ Quem já delega para Claude Code, Codex e `agy` é o próprio Lumen (J11). Por i
 
 ## Checklist
 
-Tudo acontece na aba Agentes, sem janela ou terminal à parte.
-
-- [ ] **NB0 · Prova e decisão (P):** em ambiente isolado, confirmar como manter aberta e retomar uma sessão de cada agente (Claude Code, Codex e `agy`), e confirmar no Windows o `nanobot acp`, a shell desligada, onde grava memória e segredos e qual provedor usar (com os termos lidos). `código + decisão`
-- [ ] **NB1 · Conversa com o nanobot na aba Agentes (M):** "nanobot" na lista de Sessões; escrever, ver a resposta chegando e parar, por `nanobot acp`, sem processo órfão. Sem nanobot instalado, o item explica como instalar e não instala nada. `código`
-- [ ] **NB2 · Pedir trabalho a Claude, Codex ou `agy` pela conversa (G):** o nanobot **propõe** pelo MCP local; o cartão (agente, pasta e texto) aparece na própria conversa e nada roda sem clique. Reusa a delegação da J11. Hoje o `delegar_codigo` é escondido dos programas externos de propósito: liberar é decisão do dono. `código + decisão`
-- [ ] **NB3 · A sessão fica aberta ali (G):** a sessão do Claude Code, do Codex ou do `agy` roda dentro do Lumen, não num terminal à parte. Na aba Agentes dá para ler a resposta, mandar a próxima mensagem, aprovar o que ela pedir e encerrar. Fechar o painel não a derruba, e depois de reiniciar o Lumen ela pode ser retomada quando o agente permitir. O resultado volta para o nanobot. `código`
-- [ ] **NB4 · Piloto de uma semana (P):** pedidos reais nos três agentes, e o dono decide se o nanobot fica. `dono`
+- [ ] **NB0 · Prova e decisão (P):** em ambiente isolado, confirmar no Windows o `nanobot acp`, a shell desligada, onde grava memória e segredos, qual provedor usar (com os termos lidos) e como manter aberta e retomar uma sessão de cada agente. `código + decisão`
+- [ ] **NB1 · nanobot no centro da aba Agentes (G):** a aba abre na conversa com ele; escrever, ver a resposta chegando, parar e continuar depois de fechar o painel ou reiniciar o Lumen. Sem processo órfão. Sem nanobot instalado, a área explica como instalar e não instala nada. `código`
+- [ ] **NB2 · Canto de acompanhamento (P):** as sessões de hoje, compactas, com agente, tarefa e estado. Só informa. `código`
+- [ ] **NB3 · Pedir trabalho a Claude, Codex ou `agy` pela conversa (G):** o nanobot **propõe** pelo MCP local; o cartão (agente, pasta e texto) aparece na conversa e nada roda sem clique. Reusa a delegação da J11. Hoje o `delegar_codigo` é escondido dos programas externos de propósito: liberar é decisão do dono. `código + decisão`
+- [ ] **NB4 · Seguir a sessão pelo nanobot (G):** a sessão fica aberta dentro do Lumen; pela conversa, o dono manda a próxima instrução (com clique), recebe o resultado e encerra. `código`
+- [ ] **NB5 · Piloto de uma semana (P):** pedidos reais nos três agentes, e o dono decide se o nanobot fica. `dono`
 
 ## Checkpoint CP-R21
 
 | Critério | Resultado | Evidência (versão, data) |
 |---|---|---|
 | NB0: prova no Windows e decisão do dono registradas | PENDENTE | |
-| NB1: conversa com o nanobot na aba Agentes | PENDENTE | |
-| NB2: pedido vira cartão e só roda com clique, nos três agentes | PENDENTE | |
-| NB3: sessão aberta na aba, com nova mensagem, aprovação e retomada, nos três agentes | PENDENTE | |
-| NB4: piloto avaliado pelo dono | PENDENTE | |
+| NB1: conversa com o nanobot como centro da aba, e continua aberta | PENDENTE | |
+| NB2: canto mostra o que cada agente está fazendo | PENDENTE | |
+| NB3: pedido vira cartão e só roda com clique, nos três agentes | PENDENTE | |
+| NB4: sessão seguida pelo nanobot, da instrução ao resultado | PENDENTE | |
+| NB5: piloto avaliado pelo dono | PENDENTE | |
 
 **PASS:** todos os critérios em PASS. **FAIL:** qualquer um em FAIL; o item volta ao checklist com o que falhou e a fatia não fecha.
