@@ -250,3 +250,236 @@ test("uma resposta de mídia que chega depois de esconder o painel não cria URL
   await release();
   assert.equal(urls.made.length, 0);
 });
+
+test("um redesenho não puxa para o fim quem subiu para ler", async (t) => {
+  setup(t, [msg("m1", "", "oi")], () => null);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+  const thread = () => page.querySelector(".pn-messages");
+  const before = thread();
+  before.scrollHeight = 1000;
+  before.clientHeight = 200;
+  before.scrollTop = 100;
+  WhatsApp.view = { ...waView([]), sending: true };
+  painel.sync();
+  assert.notEqual(thread(), before, "a lista foi redesenhada");
+  assert.equal(thread().scrollTop, 100);
+});
+
+test("com o não perturbe, o Meu dia mostra a não lida que o Rust aponta", async (t) => {
+  setup(t, [], () => null);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("dia");
+  await flush();
+  assert.doesNotMatch(page.textContent, /Dora Sintetica/);
+  WhatsApp.view = {
+    ...waView([]),
+    unread: 0,
+    silencedUntil: 253402300799000,
+    pending: [
+      {
+        id: "5500000000009@s.whatsapp.net",
+        name: "Dora Sintetica",
+        isGroup: false,
+        unread: 1,
+        lastActivity: 1_700_000_000_000,
+      },
+    ],
+  };
+  painel.sync();
+  await flush();
+  assert.match(page.textContent, /Dora Sintetica/);
+});
+
+test("vídeo, documento e foto antiga só carregam quando pedidos, e a falha oferece tentar de novo", async (t) => {
+  const seen = [];
+  globalThis.IntersectionObserver = class {
+    constructor(fn) {
+      this.fn = fn;
+    }
+    observe(el) {
+      seen.push(() => this.fn([{ isIntersecting: true, target: el }]));
+    }
+    unobserve() {}
+    disconnect() {}
+  };
+  t.after(() => delete globalThis.IntersectionObserver);
+  setup(t, [], () => null);
+  const calls = [];
+  const chat = "5500000000009@s.whatsapp.net";
+  const live = (id, media) => ({
+    id,
+    chat,
+    sender: chat,
+    senderName: "Dora Sintetica",
+    text: "",
+    media,
+    date: 1_700_000_000_000 + Number(id.slice(1)),
+    fromMe: false,
+    mentionsMe: false,
+  });
+  const messages = [
+    live("m0", { kind: "image" }),
+    live("m1", { kind: "video" }),
+    live("m2", { kind: "document", name: "nota.pdf" }),
+    ...Array.from({ length: 12 }, (_, i) =>
+      live(`m${i + 3}`, { kind: "image" }),
+    ),
+  ];
+  let videoFails = true;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_wa_chats")
+      return [
+        {
+          id: chat,
+          name: "Dora Sintetica",
+          isGroup: false,
+          lastActivity: 1,
+          unread: 0,
+          last: null,
+        },
+      ];
+    if (cmd === "painel_wa_conversation")
+      return { id: chat, name: "Dora Sintetica", isGroup: false, messages };
+    if (cmd === "painel_wa_save_document") {
+      calls.push(`doc:${args.messageId}`);
+      return true;
+    }
+    if (cmd === "painel_wa_live_media") {
+      calls.push(args.messageId);
+      if (args.messageId === "m1" && videoFails) throw new Error("expirou");
+      return args.messageId === "m1"
+        ? { mime: "video/mp4", base64: "AAAA" }
+        : { mime: "image/png", base64: PNG };
+    }
+    return undefined;
+  };
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 8; i++) await flush();
+  assert.equal(calls.length, 12, "só as 12 fotos mais recentes de saída");
+  assert.ok(!calls.includes("m0") && !calls.includes("m1"));
+  const button = (text) =>
+    page.find("button").find((b) => b.textContent === text);
+  for (const run of seen.splice(0)) run();
+  await flush();
+  assert.ok(calls.includes("m0"), "a foto antiga carrega ao aparecer");
+  button("Carregar vídeo").fire("click");
+  await flush();
+  assert.ok(button("Tentar de novo"), "a falha fica à vista no balão");
+  videoFails = false;
+  button("Tentar de novo").fire("click");
+  await flush();
+  assert.equal(page.find("video").length, 1);
+  button("Salvar como").fire("click");
+  await flush();
+  assert.ok(calls.includes("doc:m2"));
+  assert.match(page.textContent, /Salvo\./);
+});
+
+test("a transcrição de um áudio recebido aparece no balão junto do player", async (t) => {
+  setup(t, [], () => null);
+  const chat = "5500000000009@s.whatsapp.net";
+  internals.invoke = async (cmd) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_wa_conversation")
+      return {
+        id: chat,
+        name: "Dora Sintetica",
+        isGroup: false,
+        messages: [
+          {
+            id: "m1",
+            chat,
+            sender: chat,
+            senderName: "Dora Sintetica",
+            text: "[áudio] frase sintética",
+            media: { kind: "voice", seconds: null },
+            date: 1_700_000_000_000,
+            fromMe: false,
+            mentionsMe: false,
+          },
+        ],
+      };
+    if (cmd === "painel_wa_chats")
+      return [
+        {
+          id: chat,
+          name: "Dora Sintetica",
+          isGroup: false,
+          lastActivity: 1,
+          unread: 0,
+          last: null,
+        },
+      ];
+    if (cmd === "painel_wa_live_media")
+      return { mime: "audio/ogg", base64: "T2dnUw==" };
+    return undefined;
+  };
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 6; i++) await flush();
+  assert.equal(page.find("audio").length, 1);
+  assert.match(page.textContent, /frase sintética/);
+});
+
+test("a foto do contato entra na lista e no cabeçalho com um pedido só; sem foto ficam as iniciais", async (t) => {
+  const { urls } = setup(t, [], () => null);
+  const ids = ["5500000000009@s.whatsapp.net", "5500000000008@s.whatsapp.net"];
+  const asked = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_wa_chats")
+      return ids.map((id, i) => ({
+        id,
+        name: i ? "Elis Sintetica" : "Dora Sintetica",
+        isGroup: false,
+        lastActivity: 2 - i,
+        unread: 0,
+        last: null,
+      }));
+    if (cmd === "painel_wa_conversation")
+      return {
+        id: args.chat,
+        name: "Dora Sintetica",
+        isGroup: false,
+        messages: [],
+      };
+    if (cmd === "painel_wa_avatar") {
+      asked.push(args.chat);
+      return args.chat === ids[0] ? { mime: "image/png", base64: PNG } : null;
+    }
+    return undefined;
+  };
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 8; i++) await flush();
+  assert.deepEqual(asked.sort(), [...ids].sort(), "um pedido por conversa");
+  assert.equal(urls.made.length, 1);
+  assert.equal(page.find("img").length, 2, "na linha e no cabeçalho");
+  assert.match(page.textContent, /ES/, "sem foto, as iniciais");
+});
+
+test("abrir a aba GitHub pede o pulso e a sua atividade", async (t) => {
+  setup(t, [], () => null);
+  const sections = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "github_refresh") sections.push(args.section);
+    return undefined;
+  };
+  const { painel } = mount();
+  painel.setShown(true);
+  painel.select("github");
+  await flush();
+  assert.deepEqual(sections.sort(), ["activity", "pulse"]);
+});

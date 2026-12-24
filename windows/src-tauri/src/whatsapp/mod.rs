@@ -15,6 +15,7 @@
 pub mod aprovar;
 pub mod archive;
 pub mod citacao;
+pub mod documento;
 pub mod gateway;
 pub mod install;
 pub mod kanban;
@@ -130,6 +131,19 @@ pub struct IslandView {
     pub down: bool,
     /// WhatsApp silenced until this moment (ms Unix): 0 when it isn't.
     pub silenced_until: i64,
+    /// Não lidas para o "Precisa de você" do Meu dia: valem mesmo com o silêncio ligado (que só cala
+    /// a ilha); ignoradas e grupos silenciados ficam de fora.
+    pub pending: Vec<PendingChat>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingChat {
+    pub id: String,
+    pub name: String,
+    pub is_group: bool,
+    pub unread: u32,
+    pub last_activity: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -214,6 +228,10 @@ struct Ctl {
     sending: bool,
     send_error: Option<SendError>,
     install: Step,
+    /// Áudios recebidos à espera de transcrição; o texto fica só na caixa, em memória.
+    voice: voz::Queue,
+    /// A geração do trabalhador dos áudios, quando há um.
+    voice_worker: Option<u64>,
 }
 
 static CTL: LazyLock<Mutex<Ctl>> = LazyLock::new(|| {
@@ -246,6 +264,8 @@ static CTL: LazyLock<Mutex<Ctl>> = LazyLock::new(|| {
         sending: false,
         send_error: None,
         install: Step::Idle,
+        voice: voz::Queue::default(),
+        voice_worker: None,
     })
 });
 
@@ -326,7 +346,23 @@ impl Ctl {
                 });
             }
         }
+        let audible = Filters {
+            silenced: false,
+            ..filters.clone()
+        };
+        let pending = sorted
+            .iter()
+            .filter(|c| c.unread > 0 && Inbox::is_visible(c, &audible))
+            .map(|c| PendingChat {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                is_group: c.is_group,
+                unread: c.unread,
+                last_activity: c.last_activity,
+            })
+            .collect();
         IslandView {
+            pending,
             on: self.should_run() && self.provider.is_some(),
             link: self.link.clone(),
             conversations,
@@ -615,6 +651,7 @@ fn stop(forget: bool) {
     c.last_webhook = None;
     c.naming.clear();
     *panel_cache() = PanelCache::default();
+    avatars().clear();
     c.failures = 0;
     c.down = false;
     c.sending = false;
@@ -626,6 +663,7 @@ fn stop(forget: bool) {
     if forget {
         c.open_chat = None;
         c.inbox.clear();
+        c.voice.clear();
         drop(c);
         pill(PillEvent::Reset);
     }
@@ -1026,7 +1064,11 @@ fn ingest(c: &mut Ctl, messages: Vec<Message>) -> (Option<String>, Vec<String>) 
     for message in messages {
         let key = model::normalized(&message.chat);
         let from_me = message.from_me;
+        let heard = message.clone();
         let outcome = c.inbox.add(message, &filters, None, false);
+        if !matches!(outcome, Outcome::Duplicate | Outcome::Ignored) {
+            queue_voice(c, &filters, &key, heard);
+        }
         if let Some(g) = needs_name(c, &key) {
             groups.push(g);
         }
@@ -1058,6 +1100,88 @@ fn after_ingest(gen: u64, fresh: Option<String>, groups: Vec<String>) {
         name_groups(provider, gen, groups);
     }
     changed();
+    kick_voice();
+}
+
+// ── Os áudios recebidos ───────────────────────────────────────────────────────
+
+/// Enfileira o áudio recebido e sem texto (nunca o do dono, nem o de grupo silenciado). A fila
+/// lembra o que já viu: o que falhou não é tentado de novo.
+fn queue_voice(c: &mut Ctl, filters: &Filters, chat: &str, mut message: Message) {
+    let muted = model::is_group(chat) && filters.mute_groups && !message.mentions_me;
+    if message.from_me || muted || filters.ignored.contains(chat) {
+        return;
+    }
+    message.chat = chat.to_string();
+    for job in voz::jobs_from(std::slice::from_ref(&message)) {
+        c.voice.push(job);
+    }
+}
+
+/// Liga o trabalhador dos áudios, se há o que fazer e nenhum desta geração.
+fn kick_voice() {
+    let gen = {
+        let mut c = ctl();
+        if c.voice.is_empty() || c.voice_worker == Some(c.generation) {
+            return;
+        }
+        c.voice_worker = Some(c.generation);
+        c.generation
+    };
+    spawn(async move {
+        loop {
+            let (provider, job) = {
+                let mut c = ctl();
+                if c.generation != gen {
+                    break;
+                }
+                let provider = c.provider.clone();
+                let next = provider.and_then(|p| c.voice.pop().map(|j| (p, j)));
+                let Some(next) = next else {
+                    c.voice_worker = None;
+                    break;
+                };
+                next
+            };
+            let profile = voz::dictation_profile(APP.get());
+            // Sem modelo de ditado nada é baixado: o áudio fica só com o player.
+            let Some(transcribe) = voz::dictation_transcriber(profile) else {
+                continue;
+            };
+            let env = voz::Env {
+                tmp_dir: crate::platform::local_dir().join("voz-tmp"),
+                ffmpeg: "ffmpeg".into(),
+                transcribe,
+            };
+            let result = {
+                let _one = voz::ONE_AT_A_TIME.lock().await;
+                voz::process(&provider, &job, &env).await
+            };
+            let Ok(text) = result else { continue };
+            let applied = {
+                let mut c = ctl();
+                c.generation == gen && set_transcript(&mut c.inbox, &job.chat, &job.id, &text)
+            };
+            if applied {
+                changed();
+            }
+        }
+    });
+}
+
+/// O texto transcrito entra na própria mensagem da caixa (só em memória).
+fn set_transcript(inbox: &mut Inbox, chat: &str, id: &str, text: &str) -> bool {
+    let message = inbox
+        .conversations
+        .get_mut(chat)
+        .and_then(|c| c.messages.iter_mut().find(|m| m.id == id));
+    match message {
+        Some(m) if m.text.trim().is_empty() => {
+            m.text = voz::label(text);
+            true
+        }
+        _ => false,
+    }
 }
 
 /// Groups arrive under their id (GOWA's webhook carries no group name): asked once.
@@ -1886,7 +2010,17 @@ pub async fn panel_conversation(chat: &str) -> Result<ConversationView, String> 
             c.inbox.rename(&key, n);
         }
     }
-    match c.inbox.conversations.get(&key) {
+    // Os áudios recebidos da conversa aberta também viram texto (um por vez).
+    let audios: Vec<Message> = c
+        .inbox
+        .conversations
+        .get(&key)
+        .map(|conv| conv.messages.clone())
+        .unwrap_or_default();
+    for message in audios {
+        queue_voice(&mut c, &filters, &key, message);
+    }
+    let view = match c.inbox.conversations.get(&key) {
         Some(conv) => Ok(ConversationView {
             id: conv.id.clone(),
             name: conv.name.clone(),
@@ -1895,7 +2029,51 @@ pub async fn panel_conversation(chat: &str) -> Result<ConversationView, String> 
         }),
         None if fetched.is_err() => Err("Não consegui ler esta conversa agora.".into()),
         None => Err("Conversa não encontrada.".into()),
+    };
+    drop(c);
+    kick_voice();
+    view
+}
+
+/// As fotos de perfil já pedidas (`None`: sem foto ou falhou, não se pede de novo). Só em memória.
+type Avatars = std::collections::HashMap<String, Option<Arc<Vec<u8>>>>;
+
+static AVATARS: LazyLock<Mutex<Avatars>> = LazyLock::new(Mutex::default);
+/// No máximo 2 fotos sendo buscadas ao mesmo tempo.
+static AVATAR_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+const MAX_AVATARS: usize = 300;
+
+fn avatars() -> MutexGuard<'static, Avatars> {
+    AVATARS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A foto de perfil de uma conversa que o painel já lista (nunca um número qualquer da página).
+pub async fn panel_avatar(chat: &str) -> Option<Arc<Vec<u8>>> {
+    let key = model::normalized(chat);
+    let _slot = AVATAR_SLOTS.acquire().await.ok()?;
+    if let Some(known) = avatars().get(&key) {
+        return known.clone();
     }
+    let provider = {
+        let c = ctl();
+        let listed = c.inbox.conversations.contains_key(&key)
+            || panel_cache()
+                .chats
+                .iter()
+                .any(|(jid, _, _)| model::normalized(jid) == key);
+        // Desconectado não conta como falha: pede de novo quando voltar.
+        if !listed || c.link != LinkState::Connected {
+            return None;
+        }
+        c.provider.clone()?
+    };
+    let photo = provider.avatar(&key).await.map(Arc::new);
+    let mut cache = avatars();
+    if cache.len() >= MAX_AVATARS {
+        cache.clear();
+    }
+    cache.insert(key, photo.clone());
+    photo
 }
 
 /// As últimas `last` mensagens da conversa na caixa, as mais antigas primeiro.
@@ -1908,13 +2086,25 @@ pub fn panel_thread(chat: &str, last: usize) -> Vec<Message> {
     conv.messages[skip..].to_vec()
 }
 
-/// O tipo de mídia da página ("image", "sticker", "audio", "voice") para a mídia de uma mensagem.
+/// O tipo de mídia da página ("image", "sticker", "audio", "voice", "video", "document").
 pub fn panel_media_kind(media: &model::Media) -> Option<&'static str> {
     match media {
         model::Media::Image => Some("image"),
         model::Media::Sticker => Some("sticker"),
         model::Media::Voice { .. } => Some("voice"),
         model::Media::Audio { .. } => Some("audio"),
+        model::Media::Video => Some("video"),
+        model::Media::Document { .. } => Some("document"),
+        _ => None,
+    }
+}
+
+/// O nome que o remetente deu ao documento de uma mensagem da caixa.
+pub fn panel_document_name(chat: &str, message_id: &str) -> Option<String> {
+    let c = ctl();
+    let conv = c.inbox.conversations.get(&model::normalized(chat))?;
+    match &conv.messages.iter().find(|m| m.id == message_id)?.media {
+        model::Media::Document { name } => name.clone(),
         _ => None,
     }
 }
@@ -2067,6 +2257,8 @@ mod tests {
             sending: false,
             send_error: None,
             install: Step::Idle,
+            voice: voz::Queue::default(),
+            voice_worker: None,
         }
     }
 
@@ -2117,6 +2309,31 @@ mod tests {
         let (fresh, _) = ingest(&mut c, vec![msg("5", "33612345678@s.whatsapp.net", "x")]);
         assert_eq!(fresh, None);
         assert!(c.island_view().conversations.is_empty());
+    }
+
+    #[test]
+    fn received_voice_notes_are_queued_once_and_the_transcript_stays_on_the_message() {
+        let mut c = fresh_ctl();
+        let voice = |id: &str, chat: &str, from_me: bool| {
+            let mut m = msg(id, chat, "");
+            m.media = model::Media::Voice { seconds: None };
+            m.from_me = from_me;
+            m
+        };
+        let person = "5500000000001@s.whatsapp.net";
+        let batch = vec![
+            voice("v1", person, false),
+            voice("v2", person, true),
+            voice("v3", "120363000000000001@g.us", false),
+        ];
+        ingest(&mut c, batch);
+        assert_eq!(c.voice.len(), 1, "nem o do dono nem o de grupo silenciado");
+        let filters = c.filters();
+        queue_voice(&mut c, &filters, person, voice("v1", person, false));
+        assert_eq!(c.voice.len(), 1, "não entra duas vezes");
+        assert!(set_transcript(&mut c.inbox, person, "v1", " oi "));
+        assert_eq!(c.inbox.conversations[person].messages[0].text, "[áudio] oi");
+        assert!(!set_transcript(&mut c.inbox, person, "v1", "outro"));
     }
 
     #[test]
@@ -2172,6 +2389,9 @@ mod tests {
             c.island_view().conversations.is_empty(),
             "silenced: the island shows nothing"
         );
+        // O silêncio cala a ilha, não o "Precisa de você": a não lida continua contada.
+        let pending = c.island_view().pending;
+        assert!(!pending.is_empty() && pending.iter().all(|p| p.unread > 0));
         assert_eq!(c.island_view().silenced_until, prefs::SILENCE_FOREVER);
         assert_eq!(
             c.settings_view().recent.len(),
@@ -3052,6 +3272,7 @@ mod tests {
                     send_error: c.send_error.clone(),
                     down: c.down,
                     silenced_until: c.prefs.silenced_until,
+                    pending: vec![],
                 }
             };
 

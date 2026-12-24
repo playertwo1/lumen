@@ -13,6 +13,8 @@ export interface BottomPin {
   /** Vai ao fim só se ainda estiver presa (depois de redesenhar as mensagens). */
   follow(): void;
   isStuck(): boolean;
+  /** Desliga os observers (a lista foi trocada por outra). */
+  destroy(): void;
 }
 
 /** Distância do fim, em px, que ainda conta como "no fim". */
@@ -98,8 +100,9 @@ export function pinToBottom(el: HTMLElement): BottomPin {
 
   // Filhos adicionados/removidos: acompanha o tamanho dos novos e volta ao fim se presa.
   const Mutation = globalThis.MutationObserver;
+  let mutationObserver: MutationObserver | null = null;
   if (Mutation) {
-    new Mutation((records) => {
+    mutationObserver = new Mutation((records) => {
       if (resizeObserver) {
         for (const record of records) {
           for (const node of Array.from(record.removedNodes)) {
@@ -115,7 +118,8 @@ export function pinToBottom(el: HTMLElement): BottomPin {
         }
       }
       if (stuck) toEnd();
-    }).observe(el, { childList: true });
+    });
+    mutationObserver.observe(el, { childList: true });
   }
 
   return {
@@ -128,5 +132,11 @@ export function pinToBottom(el: HTMLElement): BottomPin {
       if (stuck) toEnd();
     },
     isStuck: () => stuck,
+    destroy() {
+      stuck = false;
+      cancelFrame();
+      resizeObserver?.disconnect?.();
+      mutationObserver?.disconnect?.();
+    },
   };
 }

@@ -330,6 +330,25 @@ pub fn decode(bytes: &[u8], ffmpeg: &Path, tmp_dir: &Path) -> Result<Vec<f32>, C
     }
 }
 
+/// Um áudio por vez em todo o app (ponte pessoal e conversas ao vivo).
+pub static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// O modelo que o dono escolheu para o ditado (a mesma escolha do Anotador e do ditado).
+pub fn dictation_profile(app: Option<&tauri::AppHandle>) -> DictationProfile {
+    app.and_then(crate::flow::get)
+        .map(|flow| {
+            DictationProfile::from_pref(
+                &flow
+                    .store
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .prefs
+                    .speech_model,
+            )
+        })
+        .unwrap_or(DictationProfile::Whisper)
+}
+
 // ── Um áudio, da ponte ao texto ───────────────────────────────────────────────
 
 /// O que um áudio precisa: onde pôr o temporário, o `ffmpeg` e o modelo.
@@ -360,7 +379,7 @@ pub async fn process(provider: &Provider, job: &Job, env: &Env) -> Result<String
         return Err(Code::TooLong);
     }
     let bytes = provider
-        .bridge_media(&job.chat, &job.id, MAX_BYTES)
+        .media(&job.chat, &job.id, MAX_BYTES)
         .await
         .map_err(|e| code_of(&e))?;
     let env = env.clone();

@@ -882,7 +882,8 @@ export function precisaDeVoce(input: PrecisaEntrada): PrecisaResultado {
       sub: `${t("Conversation")} · ${t("Unread: {n}", { n: chat.unread })}`,
       actionLabel: t("Open"),
       target: { area: "whatsapp", id: liveId },
-      priority: 42,
+      // Mensagem não lida é o que acabou de chegar: fica acima de e-mail, proposta e quadro.
+      priority: 22,
       ts: chat.lastActivity,
     });
   }

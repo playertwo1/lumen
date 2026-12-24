@@ -46,6 +46,7 @@ Como usar:
 | [R17 · Voz, Arara e DeskDive](roadmap/R17-voz-arara-deskdive.md) | Voz homologada no Windows instalado, por capacidade | dono | PENDENTE | Em andamento |
 | [R18 · Mission Control](roadmap/R18-mission-control.md) | Triagem de PRs e issues e delegação com aceite, num piloto | código + dono | PENDENTE | Não iniciada |
 | [R19 · Assistente pessoal proativo](roadmap/R19-assistente-pessoal.md) | Pauta, pesquisa, ajuda contextual e rotina no piloto integrado | código + dono | PENDENTE | Em andamento |
+| [R21 · nanobot nos agentes](roadmap/R21-nanobot.md) | Na aba Agentes, o dono conversa com o nanobot e mantém sessões do Claude Code, Codex e Antigravity | código + dono | PENDENTE | Não iniciada |
 
 ## Guardado
 

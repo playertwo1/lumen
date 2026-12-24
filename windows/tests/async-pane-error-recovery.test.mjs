@@ -517,8 +517,10 @@ test("GitHub no painel: Retry dispara github_refresh(pulse) e Settings abre inte
   await flush();
 
   const refreshes = calls.filter(([cmd]) => cmd === "github_refresh");
-  assert.equal(refreshes.length, beforeRetry + 1);
-  assert.deepEqual(refreshes.at(-1)[1], { section: "pulse" });
+  assert.deepEqual(
+    refreshes.slice(beforeRetry).map(([, args]) => args.section),
+    ["pulse", "activity"],
+  );
 
   const settingsCalls = calls.filter(([cmd]) => cmd === "open_settings_window");
   assert.ok(settingsCalls.some(([, args]) => args?.page === "integrations"));

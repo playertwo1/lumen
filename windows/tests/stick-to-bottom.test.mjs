@@ -246,3 +246,12 @@ test("trocar de conversa (novo stick) volta a prender no fim", () => {
   assert.equal(pin.isStuck(), true);
   assert.equal(gap(el), 0);
 });
+
+test("destroy solta a lista: o que carrega depois não a puxa mais", () => {
+  resetEnv();
+  const el = list(1000, 200);
+  const pin = pinToBottom(el);
+  pin.stick();
+  pin.destroy();
+  assert.equal(pin.isStuck(), false);
+});

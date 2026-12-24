@@ -227,7 +227,7 @@ pub struct MessageView {
     pub from: String,
     pub text: String,
     pub ts: i64,
-    /// "image", "sticker", "audio" ou "voice" quando há mídia para mostrar; vazio senão.
+    /// "image", "sticker", "audio", "voice", "video" ou "document" quando há mídia; vazio senão.
     pub media: String,
 }
 
@@ -287,9 +287,11 @@ pub fn painel_messages(window: WebviewWindow, id: String) -> Result<MessagesView
         .ok_or_else(|| "Conversa não encontrada. Ela pode ter saído do quadro.".to_string())
 }
 
-/// Teto de uma foto ou figurinha, e de um áudio, lidos da ponte para mostrar no painel.
+/// Tetos do que se lê da ponte: foto ou figurinha, áudio, vídeo e documento.
 const MAX_IMAGE_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_AUDIO_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_VIDEO_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES: u64 = 64 * 1024 * 1024;
 
 /// A mídia de uma mensagem, pronta para a página: o tipo (pelo cabeçalho dos bytes) e o conteúdo.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -298,7 +300,7 @@ pub struct MediaData {
     pub base64: String,
 }
 
-/// O tipo de uma imagem ou áudio pelos primeiros bytes; `None` quando não é um formato conhecido.
+/// O tipo de uma imagem, áudio ou vídeo pelos primeiros bytes; `None` quando não é um formato conhecido.
 pub fn sniff_mime(b: &[u8]) -> Option<&'static str> {
     let at = |n: usize, s: &[u8]| b.len() >= n + s.len() && &b[n..n + s.len()] == s;
     if at(0, &[0xFF, 0xD8, 0xFF]) {
@@ -314,14 +316,24 @@ pub fn sniff_mime(b: &[u8]) -> Option<&'static str> {
     } else if at(0, b"ID3") || (b.len() >= 2 && b[0] == 0xFF && b[1] & 0xE0 == 0xE0) {
         Some("audio/mpeg")
     } else if at(4, b"ftyp") {
-        Some("audio/mp4")
+        Some(if at(8, b"M4A ") || at(8, b"M4B ") {
+            "audio/mp4"
+        } else if at(8, b"qt  ") {
+            "video/quicktime"
+        } else if at(8, b"3g") {
+            "video/3gpp"
+        } else {
+            "video/mp4"
+        })
+    } else if at(0, &[0x1A, 0x45, 0xDF, 0xA3]) {
+        Some("video/webm")
     } else {
         None
     }
 }
 
 /// Lê (só leitura) a mídia pelo GOWA ou pela ponte pessoal. Qualquer outro provedor, ou nenhum,
-/// recusa; o Lumen não grava nada em disco.
+/// recusa; o Lumen não grava nada em disco (o que o GOWA grava para atender o pedido é apagado).
 pub async fn media_data(
     provider: Option<&crate::whatsapp::provider::Provider>,
     chat: &str,
@@ -332,23 +344,29 @@ pub async fn media_data(
     use base64::Engine;
     let Some(provider @ (Provider::Pessoal { .. } | Provider::Gowa { .. })) = provider else {
         return Err(
-            "Foto e áudio só aparecem com a ligação do WhatsApp (GOWA) ou a ponte pessoal.".into(),
+            "A mídia só aparece com a ligação do WhatsApp (GOWA) ou a ponte pessoal.".into(),
         );
     };
-    let (max, want_audio) = match kind {
-        "image" | "sticker" => (MAX_IMAGE_BYTES, false),
-        "audio" | "voice" => (MAX_AUDIO_BYTES, true),
+    let (max, want) = match kind {
+        "image" | "sticker" => (MAX_IMAGE_BYTES, "image/"),
+        "audio" | "voice" => (MAX_AUDIO_BYTES, "audio/"),
+        "video" => (MAX_VIDEO_BYTES, "video/"),
         _ => return Err("Este tipo de mídia não aparece no painel.".into()),
     };
-    let bytes = provider
-        .media(chat, message_id, max)
-        .await
-        .map_err(|_| "Não consegui carregar a mídia agora.".to_string())?;
+    let bytes = provider.media(chat, message_id, max).await.map_err(|_| {
+        "Não consegui carregar. A mídia pode ter expirado no WhatsApp ou ser grande demais."
+            .to_string()
+    })?;
     if bytes.len() as u64 > max {
         return Err("A mídia é grande demais para o painel.".into());
     }
     let mime = sniff_mime(&bytes)
-        .filter(|m| m.starts_with("audio/") == want_audio)
+        // Um áudio em MP4 genérico (marca "isom") só se distingue do vídeo pelo tipo da mensagem.
+        .map(|m| match m {
+            "video/mp4" if want == "audio/" => "audio/mp4",
+            m => m,
+        })
+        .filter(|m| m.starts_with(want))
         .ok_or_else(|| "Formato de mídia não reconhecido.".to_string())?;
     Ok(MediaData {
         mime: mime.into(),
@@ -412,6 +430,80 @@ pub async fn painel_wa_live_media(
         return media_data(bridge.as_deref(), &key, &message_id, kind).await;
     }
     Err("Mensagem não encontrada.".into())
+}
+
+/// A foto de perfil de uma conversa da lista; `None` quando não há (ficam as iniciais).
+#[tauri::command]
+pub async fn painel_wa_avatar(
+    window: WebviewWindow,
+    chat: String,
+) -> Result<Option<MediaData>, String> {
+    use base64::Engine;
+    only_island(&window)?;
+    if chat.len() > 200 {
+        return Err("pedido inválido".into());
+    }
+    Ok(whatsapp::panel_avatar(&chat).await.and_then(|bytes| {
+        let mime = sniff_mime(&bytes).filter(|m| m.starts_with("image/"))?;
+        Some(MediaData {
+            mime: mime.into(),
+            base64: base64::engine::general_purpose::STANDARD.encode(bytes.as_slice()),
+        })
+    }))
+}
+
+/// "Salvar como" de um documento recebido (só no clique do dono): baixa pela ponte, pergunta onde
+/// gravar e grava lá. O chat e o nome vêm do Rust, nunca da página. `false` quando o dono cancela.
+#[tauri::command]
+pub async fn painel_wa_save_document(
+    window: WebviewWindow,
+    chat: Option<String>,
+    card: Option<String>,
+    message_id: String,
+) -> Result<bool, String> {
+    only_island(&window)?;
+    if message_id.len() > 200 {
+        return Err("pedido inválido".into());
+    }
+    let (provider, chat, name) = match (chat, card) {
+        (Some(chat), None) if chat.len() <= 200 => {
+            let (provider, key, kind) = whatsapp::panel_media_target(&chat, &message_id)
+                .ok_or("Mensagem não encontrada.")?;
+            if kind != "document" {
+                return Err("Só documentos podem ser salvos.".into());
+            }
+            let name = whatsapp::panel_document_name(&key, &message_id);
+            (Some(provider), key, name)
+        }
+        (None, Some(card)) if card.len() <= 64 => {
+            let chat = pessoal::with_store(|store| {
+                let chat = store
+                    .chat_ids()
+                    .into_iter()
+                    .find(|c| kanban::card_id(c) == card)?;
+                let m = store
+                    .chat(&chat)?
+                    .messages
+                    .iter()
+                    .find(|m| m.id == message_id && m.media == "document")?;
+                Some((chat, m.id.clone()))
+            })
+            .flatten()
+            .ok_or("Mensagem não encontrada.")?
+            .0;
+            (pessoal::provider(), chat, None)
+        }
+        _ => return Err("pedido inválido".into()),
+    };
+    let provider = provider.ok_or("O WhatsApp não está ligado.")?;
+    let bytes = provider
+        .media(&chat, &message_id, MAX_DOCUMENT_BYTES)
+        .await
+        .map_err(|_| {
+            "Não consegui baixar. O documento pode ter expirado no WhatsApp ou passar de 64 MB."
+                .to_string()
+        })?;
+    crate::whatsapp::documento::save_as(&window, name.as_deref(), bytes).await
 }
 
 /// Todas as conversas do WhatsApp (até 100), da ligação ao vivo, com a última mensagem e as não lidas.
@@ -666,6 +758,9 @@ mod tests {
         assert_eq!(sniff_mime(b"ID3\x04\0\0"), Some("audio/mpeg"));
         assert_eq!(sniff_mime(&[0xFF, 0xFB, 0x90, 0x00]), Some("audio/mpeg"));
         assert_eq!(sniff_mime(b"\0\0\0\x20ftypM4A "), Some("audio/mp4"));
+        assert_eq!(sniff_mime(b"\0\0\0\x20ftypisom"), Some("video/mp4"));
+        assert_eq!(sniff_mime(b"\0\0\0\x14ftypqt  "), Some("video/quicktime"));
+        assert_eq!(sniff_mime(b"\0\0\0\x14ftyp3gp4"), Some("video/3gpp"));
         assert_eq!(sniff_mime(b"<html>"), None);
         assert_eq!(sniff_mime(&[]), None);
         assert_eq!(sniff_mime(&[0xFF]), None);
@@ -687,7 +782,7 @@ mod tests {
             None,
         )
         .unwrap();
-        let kind = block_on(media_data(Some(&pessoal), A, "m1", "video")).unwrap_err();
+        let kind = block_on(media_data(Some(&pessoal), A, "m1", "location")).unwrap_err();
         assert!(kind.contains("não aparece"), "{kind}");
     }
 
@@ -741,8 +836,9 @@ mod tests {
         assert_eq!(ok.mime, "audio/ogg");
         assert!(!ok.base64.is_empty());
         // Vídeo e documento continuam como rótulo: nem chega ao gateway.
-        let video = block_on(media_data(Some(&gowa), A, "m1", "video")).unwrap_err();
-        assert!(video.contains("não aparece"), "{video}");
+        // Documento não vira mídia da página: é "Salvar como".
+        let doc = block_on(media_data(Some(&gowa), A, "m1", "document")).unwrap_err();
+        assert!(doc.contains("não aparece"), "{doc}");
     }
 
     #[test]
@@ -763,7 +859,7 @@ mod tests {
     }
 
     #[test]
-    fn the_live_media_kind_comes_from_the_message_type_and_video_has_none() {
+    fn the_live_media_kind_comes_from_the_message_type() {
         use crate::whatsapp::model::Media;
         assert_eq!(whatsapp::panel_media_kind(&Media::Image), Some("image"));
         assert_eq!(whatsapp::panel_media_kind(&Media::Sticker), Some("sticker"));
@@ -775,14 +871,12 @@ mod tests {
             whatsapp::panel_media_kind(&Media::Audio { seconds: Some(3) }),
             Some("audio")
         );
-        for other in [
-            Media::None,
-            Media::Video,
-            Media::Document { name: None },
-            Media::Location,
-            Media::Contact,
-            Media::Other,
-        ] {
+        assert_eq!(whatsapp::panel_media_kind(&Media::Video), Some("video"));
+        assert_eq!(
+            whatsapp::panel_media_kind(&Media::Document { name: None }),
+            Some("document")
+        );
+        for other in [Media::None, Media::Location, Media::Contact, Media::Other] {
             assert_eq!(whatsapp::panel_media_kind(&other), None);
         }
         // Sem a ligação ao vivo no teste, o chat e a mensagem não existem: nada a ler.
