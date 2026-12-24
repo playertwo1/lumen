@@ -6,8 +6,12 @@ import { h, svg, clear, dot, iconButton, scrollableRegion } from "./dom";
 import { ICONS } from "./icons";
 import { State, type AgentTask } from "../core/state";
 import { Bridge, type GitStatus } from "../core/bridge";
-import { isComingSoon, pillDefinition } from "../core/pills";
-import { refreshHookPills } from "../island/integrations";
+import { pillDefinition } from "../core/pills";
+import {
+  isIntegrationAlertActive,
+  recordIntegrationAlertAction,
+  refreshHookPills,
+} from "../island/integrations";
 import { readActivity, readPulse, readStats } from "../core/github";
 import { githubDetail, githubPulseCard, type ForgeCardOptions } from "./github";
 import { githubDraftButton } from "./github-draft";
@@ -78,7 +82,6 @@ export function idleStatus(
   info: { configured: boolean; error: string | null } | undefined,
   chatModel: string,
 ): { label: string; color: string } {
-  if (isComingSoon(id)) return { label: t("Coming soon"), color: "#6B7079" };
   if (info?.error) return { label: info.error, color: "#F4505E" };
   const configured = info?.configured ?? false;
   const def = pillDefinition(id);
@@ -155,11 +158,8 @@ function idleCard(task: AgentTask, openSettings: () => void): HTMLElement {
     );
   }
   const hookPill = def?.connect.kind === "hooks";
-  const quiet =
-    def?.connect.kind === "none" &&
-    def.source === "agent" &&
-    !isComingSoon(task.id);
-  if (isComingSoon(task.id) || def?.connect.kind === "none") {
+  const quiet = def?.connect.kind === "none" && def.source === "agent";
+  if (def?.connect.kind === "none") {
     // Nothing to set up, and nothing to refresh.
   } else if (configured && (hookPill || def?.category !== "ai")) {
     actions.append(
@@ -762,6 +762,34 @@ function gitCard(task: AgentTask, hooks: IntegrationCardHooks): HTMLElement {
 }
 
 export function renderIntegrationCard(
+  task: AgentTask,
+  hooks: IntegrationCardHooks,
+): HTMLElement {
+  const card = renderIntegrationCardBody(task, hooks);
+  if (isIntegrationAlertActive(task.id)) {
+    card.append(
+      h(
+        "div",
+        { class: "int-actions", "data-integration-feedback": task.id },
+        h("button", {
+          type: "button",
+          class: "link-btn muted",
+          text: "Dispensar",
+          onclick: () => recordIntegrationAlertAction(task.id, "dispensou"),
+        }),
+        h("button", {
+          type: "button",
+          class: "link-btn muted",
+          text: "Silenciar",
+          onclick: () => recordIntegrationAlertAction(task.id, "calou"),
+        }),
+      ),
+    );
+  }
+  return card;
+}
+
+function renderIntegrationCardBody(
   task: AgentTask,
   hooks: IntegrationCardHooks,
 ): HTMLElement {

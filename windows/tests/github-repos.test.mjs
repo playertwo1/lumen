@@ -9,8 +9,16 @@ installFakeDom();
 document.addEventListener = () => {};
 document.documentElement = { lang: "pt-BR" };
 
-const { alternarFavorito, filtrarRepos, lerFavoritos, ordenarRepos, quando } =
-  await import("../src/core/aba-github.ts");
+const {
+  alternarFavorito,
+  filtrarRepos,
+  lerFavoritos,
+  ordenarRepos,
+  quando,
+  repoCloneCommand,
+  repoInventoryKey,
+  repoSubPageLink,
+} = await import("../src/core/aba-github.ts");
 const { setLanguage, t } = await import("../src/i18n/i18n.ts");
 const { githubTab } = await import("../src/painel/aba-github.ts");
 
@@ -234,4 +242,158 @@ test("o seletor de vista aparece nas duas telas e marca a vista atual", () => {
   assert.ok(atividade && repositorios);
   assert.equal(atividade.getAttribute("aria-pressed"), "true");
   assert.equal(repositorios.getAttribute("aria-pressed"), "false");
+});
+
+test("repoSubPageLink, repoCloneCommand e repoInventoryKey derivam links seguros e rejeitam URLs inválidas", () => {
+  assert.equal(
+    repoSubPageLink(ALFA.url, "pulls"),
+    "https://github.com/sintetico/alfa/pulls",
+  );
+  assert.equal(
+    repoSubPageLink(ALFA.url, "issues"),
+    "https://github.com/sintetico/alfa/issues",
+  );
+  assert.equal(
+    repoSubPageLink(ALFA.url, "actions"),
+    "https://github.com/sintetico/alfa/actions",
+  );
+  assert.equal(
+    repoSubPageLink(ALFA.url, "releases"),
+    "https://github.com/sintetico/alfa/releases",
+  );
+  assert.equal(repoSubPageLink("javascript:alert(1)", "pulls"), null);
+  assert.equal(repoSubPageLink("https://evil.example/a/b", "issues"), null);
+
+  assert.equal(
+    repoCloneCommand(ALFA.url),
+    "git clone https://github.com/sintetico/alfa.git",
+  );
+  assert.equal(
+    repoCloneCommand("https://github.com/sintetico/alfa.git"),
+    "git clone https://github.com/sintetico/alfa.git",
+  );
+  assert.equal(repoCloneCommand("javascript:alert(1)"), null);
+  assert.equal(repoInventoryKey("sintetico/alfa"), "inv:sintetico/alfa");
+});
+
+test("filtrarRepos suporta somente favoritos e a barra de filtros permite alternar e limpar", () => {
+  const favs = new Set(["sintetico/beta"]);
+  assert.deepEqual(
+    filtrarRepos([ALFA, BETA, GAMA], "", {
+      onlyFavorites: true,
+      favoritos: favs,
+    }).map((r) => r.nameWithOwner),
+    ["sintetico/beta"],
+  );
+
+  let toggledOnlyFavs = null;
+  let lastQuery = null;
+  const view = githubTab(
+    base({
+      view: "repositorios",
+      onView: () => {},
+      repos: { kind: "ready", inv: inv() },
+      favoritos: favs,
+      onlyFavorites: true,
+      onOnlyFavorites: (next) => {
+        toggledOnlyFavs = next;
+      },
+      query: "beta",
+      onQuery: (q) => {
+        lastQuery = q;
+      },
+    }),
+  );
+  assert.equal(view.querySelectorAll(".pn-repo-row").length, 1);
+  const favBtn = view
+    .querySelectorAll("button")
+    .find((b) => b.getAttribute("data-focus-key") === "gh:repos:only-favs");
+  assert.ok(favBtn);
+  assert.equal(favBtn.getAttribute("aria-pressed"), "true");
+  favBtn.fire("click");
+  assert.equal(toggledOnlyFavs, false);
+
+  const clearBtn = view
+    .querySelectorAll("button")
+    .find((b) => b.getAttribute("data-focus-key") === "gh:repos:clear-filters");
+  assert.ok(clearBtn, "Limpar filtros aparece quando há filtro ativo");
+  clearBtn.fire("click");
+  assert.equal(lastQuery, "");
+  assert.equal(toggledOnlyFavs, false);
+});
+
+test("selecionar um repositório marca a linha ativa e mostra ações rápidas no detalhe", () => {
+  const copied = [];
+  const view = githubTab(
+    base({
+      view: "repositorios",
+      onView: () => {},
+      repos: { kind: "ready", inv: inv() },
+      favoritos: new Set(["sintetico/alfa"]),
+      selected: repoInventoryKey("sintetico/alfa"),
+      copyLink: (text) => copied.push(text),
+    }),
+  );
+
+  const activeRow = view.querySelector(".pn-repo-row.on");
+  assert.ok(activeRow, "linha selecionada recebe classe .on");
+  assert.equal(activeRow.getAttribute("aria-current"), "true");
+
+  const detail = view.querySelector(".pn-gh-detail");
+  assert.ok(detail);
+  const labels = detail.querySelectorAll("button").map((b) => b.textContent);
+  assert.ok(labels.includes(t("Open on GitHub")));
+  assert.ok(labels.includes("Pull Requests"));
+  assert.ok(labels.includes("Issues"));
+  assert.ok(labels.includes("Actions"));
+  assert.ok(labels.includes("Releases"));
+  assert.ok(labels.includes("Copiar link"));
+  assert.ok(labels.includes("Copiar comando clone"));
+
+  detail
+    .querySelectorAll("button")
+    .find((b) => b.textContent === "Copiar link")
+    .fire("click");
+  detail
+    .querySelectorAll("button")
+    .find((b) => b.textContent === "Copiar comando clone")
+    .fire("click");
+  assert.deepEqual(copied, [
+    "https://github.com/sintetico/alfa",
+    "git clone https://github.com/sintetico/alfa.git",
+  ]);
+});
+
+test("wireMasterList move o foco nas linhas de repositório e reload fica desabilitado ao carregar", () => {
+  const view = githubTab(
+    base({
+      view: "repositorios",
+      onView: () => {},
+      repos: { kind: "ready", inv: inv() },
+      favoritos: new Set(),
+    }),
+  );
+  const rows = view.querySelectorAll(".pn-repo-row");
+  assert.equal(rows[0].getAttribute("tabindex"), "0");
+  assert.equal(rows[1].getAttribute("tabindex"), "-1");
+  rows[0].focus();
+  rows[0].parentElement.fire("keydown", { key: "ArrowDown" });
+  assert.equal(document.activeElement, rows[1]);
+  assert.equal(rows[1].getAttribute("tabindex"), "0");
+
+  const loadingView = githubTab(
+    base({
+      view: "repositorios",
+      onView: () => {},
+      repos: { kind: "loading" },
+      favoritos: new Set(),
+      reloadRepos: () => {},
+    }),
+  );
+  const reloadBtn = loadingView
+    .querySelectorAll("button")
+    .find((b) => b.getAttribute("data-focus-key") === "gh:repos:reload");
+  assert.ok(reloadBtn);
+  assert.equal(reloadBtn.disabled, true);
+  assert.equal(reloadBtn.getAttribute("aria-busy"), "true");
 });

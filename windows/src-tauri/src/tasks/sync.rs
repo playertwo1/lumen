@@ -12,7 +12,7 @@ use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::model::{TodoItem, TodoSubtask, TODO_TIME_ZONE};
+use super::model::{normalize_tags, TodoItem, TodoSubtask, TODO_TIME_ZONE};
 use super::store::{write_atomic, TaskStore};
 use crate::phone_link::relay_client::{
     self, Credentials, MailboxAckResponse, MailboxEnvelopeItem, MailboxHttpError,
@@ -35,6 +35,7 @@ const KNOWN_TASK_KEYS: &[&str] = &[
     "time_zone",
     "alert_minutes",
     "priority",
+    "tags",
     "subtasks",
     "recurrence",
     "series_id",
@@ -1366,6 +1367,36 @@ pub struct ReconcileResult {
     pub conflicts: Vec<TaskTextConflict>,
 }
 
+/// Reconcilia listas de tags em 3 vias: preserva adições de ambos os lados e aplica remoções
+/// explícitas em relação à base, normalizando e limitando a `MAX_TODO_TAGS`.
+fn merge_tags(base: Option<&[String]>, local: &[String], remote: &[String]) -> Vec<String> {
+    let base_norm = normalize_tags(base.unwrap_or(&[]));
+    let local_norm = normalize_tags(local);
+    let remote_norm = normalize_tags(remote);
+    if local_norm == remote_norm {
+        return local_norm;
+    }
+    if local_norm == base_norm {
+        return remote_norm;
+    }
+    if remote_norm == base_norm {
+        return local_norm;
+    }
+    let base_set: HashSet<&str> = base_norm.iter().map(String::as_str).collect();
+    let local_set: HashSet<&str> = local_norm.iter().map(String::as_str).collect();
+    let remote_set: HashSet<&str> = remote_norm.iter().map(String::as_str).collect();
+    let mut merged = Vec::new();
+    for tag in local_norm.iter().chain(remote_norm.iter()) {
+        let t = tag.as_str();
+        let removed_locally = base_set.contains(t) && !local_set.contains(t);
+        let removed_remotely = base_set.contains(t) && !remote_set.contains(t);
+        if !removed_locally && !removed_remotely {
+            merged.push(tag.clone());
+        }
+    }
+    normalize_tags(merged)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn reconcile_three_way(
     base: Option<&TodoItem>,
@@ -1419,6 +1450,7 @@ pub fn reconcile_three_way(
         remote_wins,
         &mut conflicts,
     );
+    let tags = merge_tags(base.map(|b| b.tags.as_slice()), &local.tags, &remote.tags);
 
     let merged_item = TodoItem {
         id: local.id.clone(),
@@ -1454,6 +1486,7 @@ pub fn reconcile_three_way(
             &remote.priority,
             remote_wins,
         ),
+        tags,
         subtasks,
         recurrence: merge_field_lww(
             base.map(|b| &b.recurrence),
@@ -2011,6 +2044,7 @@ mod tests {
             time_zone: TODO_TIME_ZONE.into(),
             alert_minutes: 20,
             priority: TodoPriority::Normal,
+            tags: Vec::new(),
             subtasks: Vec::new(),
             recurrence: None,
             series_id: None,
@@ -2234,6 +2268,7 @@ mod tests {
                     time_zone: None,
                     alert_minutes: None,
                     priority: None,
+                    tags: Vec::new(),
                     subtasks: Vec::new(),
                     recurrence: None,
                     source: None,
@@ -2254,6 +2289,7 @@ mod tests {
                 time_zone: None,
                 alert_minutes: None,
                 priority: Some(TodoPriority::High),
+                tags: None,
                 recurrence: None,
                 clear_snooze: false,
                 restore_rollover: None,
@@ -2532,6 +2568,7 @@ mod tests {
                 time_zone: None,
                 alert_minutes: None,
                 priority: None,
+                tags: None,
                 recurrence: None,
                 clear_snooze: false,
                 restore_rollover: None,
@@ -2557,6 +2594,7 @@ mod tests {
             time_zone: TODO_TIME_ZONE.into(),
             alert_minutes: 20,
             priority: TodoPriority::Normal,
+            tags: Vec::new(),
             subtasks: vec![
                 TodoSubtask {
                     id: "s1".into(),
@@ -2717,6 +2755,7 @@ mod tests {
                     time_zone: None,
                     alert_minutes: None,
                     priority: None,
+                    tags: Vec::new(),
                     subtasks: Vec::new(),
                     recurrence: None,
                     source: None,
@@ -2756,6 +2795,7 @@ mod tests {
                 time_zone: None,
                 alert_minutes: None,
                 priority: None,
+                tags: None,
                 recurrence: None,
                 clear_snooze: false,
                 restore_rollover: None,
@@ -2849,6 +2889,7 @@ mod tests {
                     time_zone: None,
                     alert_minutes: None,
                     priority: None,
+                    tags: Vec::new(),
                     subtasks: Vec::new(),
                     recurrence: None,
                     source: None,
@@ -2972,6 +3013,7 @@ mod tests {
             time_zone: Some(TODO_TIME_ZONE.into()),
             alert_minutes: Some(20),
             priority: None,
+            tags: Vec::new(),
             subtasks: Vec::new(),
             recurrence: None,
             source: None,
@@ -3119,6 +3161,7 @@ mod tests {
                 time_zone: None,
                 alert_minutes: None,
                 priority: Some(TodoPriority::Urgent),
+                tags: None,
                 recurrence: None,
                 clear_snooze: false,
                 restore_rollover: None,
@@ -3806,6 +3849,7 @@ mod tests {
                             time_zone: None,
                             alert_minutes: None,
                             priority: None,
+                            tags: Vec::new(),
                             subtasks: Vec::new(),
                             recurrence: None,
                             source: None,
@@ -3949,6 +3993,7 @@ mod tests {
                         time_zone: None,
                         alert_minutes: None,
                         priority: None,
+                        tags: Vec::new(),
                         subtasks: Vec::new(),
                         recurrence: None,
                         source: None,
@@ -3997,6 +4042,7 @@ mod tests {
                         time_zone: None,
                         alert_minutes: None,
                         priority: None,
+                        tags: Vec::new(),
                         subtasks: Vec::new(),
                         recurrence: None,
                         source: None,
@@ -4030,5 +4076,36 @@ mod tests {
         assert_eq!(reloaded_fail.outbox()[0].attempts, 1);
         assert_eq!(reloaded_fail.state.base_copies.len(), 10);
         let _ = fs::remove_dir_all(dir_fail);
+    }
+
+    #[test]
+    fn reconcile_three_way_merges_tags_additions_and_removals() {
+        let mut base = sample_item("t-tags", "Revisar proposta", 1);
+        base.tags = vec!["trabalho".into(), "antiga".into()];
+        let mut local = base.clone();
+        local.tags = vec!["trabalho".into(), "cliente".into()];
+        let mut remote = base.clone();
+        remote.tags = vec!["trabalho".into(), "antiga".into(), "urgente".into()];
+
+        let res = reconcile_three_way(
+            Some(&base),
+            &local,
+            None,
+            "2026-12-01T10:00:00Z",
+            "pc-1",
+            &remote,
+            &BTreeMap::new(),
+            "2026-12-01T10:01:00Z",
+            "phone-1",
+            2,
+        );
+        assert_eq!(
+            res.item.tags,
+            vec![
+                "trabalho".to_string(),
+                "cliente".to_string(),
+                "urgente".to_string()
+            ]
+        );
     }
 }

@@ -1433,3 +1433,154 @@ test("integration cards use AA-verified semantic tokens instead of brand-alpha i
     }
   }
 });
+
+test("shared control-border primitive, hover border token, and emptied mail count meet WCAG 2.2 AA", () => {
+  const tokens = parseTokens(tokensCss);
+  const hoverBorder = resolveColor(tokens, "var(--control-border-hover)");
+  assert.ok(hoverBorder, "tokens.css must define --control-border-hover");
+  for (const surface of ["#0e0f11", "#141518", "#18191c"]) {
+    assert.ok(
+      contrastRatio(hexToRgb(hoverBorder), hexToRgb(surface)) >= 3.0,
+      `--control-border-hover on ${surface} must meet >= 3.0:1`,
+    );
+  }
+
+  const painelCss = readFileSync(
+    new URL("../src/painel/painel.css", import.meta.url),
+    "utf8",
+  );
+  const evCss = readFileSync(
+    new URL("../src/views/esperando-voce.css", import.meta.url),
+    "utf8",
+  );
+  const controlsCss = readFileSync(
+    new URL("../src/core/controls.css", import.meta.url),
+    "utf8",
+  );
+
+  assert.match(styleCss, /@import\s+["']\.\/core\/controls\.css["'];/);
+  assert.match(painelCss, /@import\s+["']\.\.\/core\/controls\.css["'];/);
+  assert.match(
+    stripComments(controlsCss),
+    /\.control-bordered:hover:not\(:disabled\)\s*\{[^}]*border-color:\s*var\(--control-border-hover\)/s,
+  );
+
+  const cleanHub = stripComments(hubCss);
+  const cleanPainel = stripComments(painelCss);
+  const cleanStyle = stripComments(styleCss);
+  const cleanEv = stripComments(evCss);
+
+  // 8 directly upgraded controls
+  const upgradedChecks = [
+    [cleanHub, /button\.hub-btn\s*\{([^}]*)\}/, "button.hub-btn"],
+    [
+      cleanHub,
+      /button\.hub-btn\.tasks-picker-btn\s*\{([^}]*)\}/,
+      "button.hub-btn.tasks-picker-btn",
+    ],
+    [
+      cleanHub,
+      /\.hub-page\s+#settings-root\s+button:where\([^\{]*\)\s*\{([^}]*)\}/,
+      ".hub-page #settings-root button",
+    ],
+    [
+      cleanHub,
+      /\.hub-palette-input-wrap\s*\{([^}]*)\}/,
+      ".hub-palette-input-wrap",
+    ],
+    [cleanHub, /\.kb-task-input\s*\{([^}]*)\}/, ".kb-task-input"],
+    [cleanPainel, /\.pn-q-move\s*\{([^}]*)\}/, ".pn-q-move"],
+    [cleanStyle, /\.chat-edit-input\s*\{([^}]*)\}/, ".chat-edit-input"],
+    [
+      cleanStyle,
+      /\.chat-history-search,\s*\.chat-history-rename-input\s*\{([^}]*)\}/,
+      ".chat-history-search, .chat-history-rename-input",
+    ],
+  ];
+  for (const [cssText, re, label] of upgradedChecks) {
+    const m = cssText.match(re);
+    assert.ok(m, `expected ${label} rule`);
+    assert.match(
+      m[1],
+      /border:\s*1px solid var\(--control-border\)/,
+      `${label} must use var(--control-border)`,
+    );
+  }
+
+  // 2 cascade-inherited inputs must not reintroduce translucent border overrides
+  const pnTaskInput = cleanPainel.match(/\.pn-q-task-input\s*\{([^}]*)\}/);
+  assert.ok(pnTaskInput);
+  assert.doesNotMatch(
+    pnTaskInput[1],
+    /border(?:-color)?:\s*[^;]*(?:--hub-line|rgba\()/,
+    ".pn-q-task-input must inherit --control-border without translucent override",
+  );
+  const evDraftInput = cleanEv.match(/\.ev-draft-input\s*\{([^}]*)\}/);
+  assert.ok(evDraftInput);
+  assert.doesNotMatch(
+    evDraftInput[1],
+    /border(?:-color)?:\s*[^;]*(?:--hub-line|rgba\()/,
+    ".ev-draft-input must inherit --control-border without translucent override",
+  );
+
+  // 3 upgraded hover border rules
+  for (const [re, label] of [
+    [
+      /button\.hub-btn:hover:not\(:disabled\):not\(\[aria-disabled="true"\]\)\s*\{([^}]*)\}/,
+      "button.hub-btn:hover",
+    ],
+    [
+      /button\.hub-btn\.tasks-picker-btn:hover:not\(:disabled\)\s*\{([^}]*)\}/,
+      "button.hub-btn.tasks-picker-btn:hover",
+    ],
+    [
+      /\.hub-page\s+#settings-root\s+button:where\([^\{]*\):hover:not\(:disabled\)\s*\{([^}]*)\}/,
+      ".hub-page #settings-root button:hover",
+    ],
+  ]) {
+    const m = cleanHub.match(re);
+    assert.ok(m, `expected ${label}`);
+    assert.match(
+      m[1],
+      /border-color:\s*var\(--control-border-hover\)/,
+      `${label} must use var(--control-border-hover)`,
+    );
+  }
+
+  // Emptied mail triage group count must not use sub-threshold opacity
+  const emptiedCount = cleanHub.match(
+    /\.mail-triage-group\.is-emptied\s+\.mail-chips-count\s*\{([^}]*)\}/,
+  );
+  assert.ok(emptiedCount);
+  assert.doesNotMatch(emptiedCount[1], /opacity:\s*0\.[0-8]/);
+  assert.match(emptiedCount[1], /color:\s*var\(--hub-muted\)/);
+});
+
+test("migrated Hub and Island view modules contain no raw hex inline styles or negative-margin inline overrides", () => {
+  const migratedFiles = [
+    "../src/hub/shell.ts",
+    "../src/hub/pages/dictation.ts",
+    "../src/hub/pages/flowsettings.ts",
+    "../src/hub/pages/words.ts",
+    "../src/views/calendar.ts",
+    "../src/views/views.ts",
+  ];
+  for (const rel of migratedFiles) {
+    const src = readFileSync(new URL(rel, import.meta.url), "utf8");
+    assert.doesNotMatch(
+      src,
+      /\bstyle\s*:\s*["'`][^"'`]*#[0-9a-fA-F]{3,8}/,
+      `${rel} must not use raw hex colors in inline style attributes`,
+    );
+    assert.doesNotMatch(
+      src,
+      /\.style\.(?:color|background(?:Color)?)\s*=\s*["'`][^"'`]*#[0-9a-fA-F]{3,8}/,
+      `${rel} must not assign raw hex colors to .style.color or .style.background`,
+    );
+    assert.doesNotMatch(
+      src,
+      /\bstyle\s*:\s*["'`][^"'`]*margin-top\s*:\s*-/,
+      `${rel} must not use negative-margin inline style overrides`,
+    );
+  }
+});

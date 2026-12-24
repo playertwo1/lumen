@@ -799,6 +799,63 @@ test("Meu dia no painel: 'Cobrar' no WhatsApp atualiza o quadro (loadBoard) e mo
   );
 });
 
+test("Meu dia no painel: duplo clique em Cobrar bloqueia reentrada e fechar/reabrir descarta resposta tardia", async (t) => {
+  cleanup(t);
+  let resolveFollowup;
+  const original = originalInvoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "vigia_pauta_do_dia") {
+      calls.push([cmd, args]);
+      return { itens: [ITENS.conversa], indisponiveis: [] };
+    }
+    if (cmd === "proativo_followup_draft") {
+      calls.push([cmd, args]);
+      return new Promise((resolve) => {
+        resolveFollowup = resolve;
+      });
+    }
+    if (cmd === "painel_board") {
+      calls.push([cmd, args]);
+      return { available: true, brain: "ok", cards: [] };
+    }
+    return original(cmd, args);
+  };
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("dia");
+  await flush();
+
+  const btn = () =>
+    linhaDe(page, "Conversa")
+      .find("button")
+      .find((b) => b.getAttribute("data-pauta-cobrar") === "conversa");
+
+  btn().fire("click");
+  await flush();
+  assert.equal(btn().disabled, true);
+  assert.equal(btn().getAttribute("aria-busy"), "true");
+
+  // Segundo clique enquanto pendente não dispara segunda chamada
+  btn().fire("click");
+  await flush();
+  assert.equal(sent("proativo_followup_draft").length, 1);
+
+  // Fechar e reabrir o painel invalida a época anterior
+  painel.setShown(false);
+  painel.setShown(true);
+  await flush();
+
+  resolveFollowup({});
+  await flush();
+
+  assert.equal(
+    page.textContent.includes("Rascunho de cobrança"),
+    false,
+    "resposta tardia de sessão anterior não deve exibir flash na nova sessão",
+  );
+});
+
 test("Pauta de hoje: trocar o idioma atualiza rótulos de fonte, dicas, botões e contador de omitidos via t()", (t) => {
   t.after(() => setLanguage("en"));
   const notaItem = item({

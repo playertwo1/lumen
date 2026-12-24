@@ -2,8 +2,13 @@
 // com resumo pelo provedor ativo e comentários das personas configuradas.
 
 import { redrawPreservingFocus, wireListbox } from "../../views/a11y";
-import { disclosureButton, h, setExpanded } from "../../views/dom";
-import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
+import {
+  disclosureButton,
+  h,
+  scrollableRegion,
+  setExpanded,
+} from "../../views/dom";
+import { t, tl, LUMEN_WINDOWS } from "../../i18n/i18n";
 import { IS_TAURI, onEvent } from "../../core/bridge";
 import { userErrorText } from "../../core/user-error";
 import {
@@ -1053,7 +1058,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     class: "hub-error",
     politeness: "assertive",
   });
-  const itemsWrap = h("div", { class: "notes-items" });
+  const itemsWrap = scrollableRegion(
+    h("div", { class: "notes-items" }),
+    tl("Notes"),
+  );
   const railFootEl = h("div", {
     class: "notes-rail-foot",
     text: "Tudo fica salvo localmente. Reuniões gravam microfone e áudio do sistema; ideias usam só o microfone.",
@@ -4515,7 +4523,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     currentRecordBtn.replaceWith(next);
     currentRecordBtn = next;
   }, 1000);
-  ctx.onLeave = () => {
+  const prevLeave = ctx.onLeave;
+  const leaveNotes = () => {
     persistState();
     left = true;
     personaDeleteConfirm.close(false);
@@ -4531,5 +4540,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     unlistenPersonas();
     unlistenTemplates();
     window.clearInterval(timer);
+    prevLeave?.();
   };
+  if (ctx.addCleanup) {
+    ctx.addCleanup(leaveNotes);
+  } else {
+    ctx.onLeave = leaveNotes;
+  }
 }

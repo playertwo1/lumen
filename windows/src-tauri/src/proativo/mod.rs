@@ -67,11 +67,14 @@ struct Runtime {
 
 static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
     let mut state = estado::load_from(&estado::dir());
-    let caladas = crate::settings::load().fala_caladas;
+    let mut settings = crate::settings::load();
     let now = SystemClock.now_ms();
     let (mut state_changed, _) = politica::with_policy_mut(|policy| {
-        migrate_legacy_estado(&mut state, policy, &caladas, now)
+        migrate_legacy_estado(&mut state, policy, &settings.fala_caladas, now)
     });
+    if clear_migrated_instrucao_caladas(&mut settings.fala_caladas) {
+        let _ = crate::settings::save(&settings);
+    }
     if silencio::migrar_horario_legado_no_app(&mut state) {
         state_changed = true;
     }
@@ -324,11 +327,44 @@ pub(crate) fn is_quiet_now() -> bool {
     silencio::em_horario_no_app(SystemClock.now_ms())
 }
 
-/// J9.4: quantas promessas em aberto há com estas conversas (ids de cartão).
-pub(crate) fn open_promises_of(chat_ids: &[String]) -> usize {
-    open_promises_in(&runtime().state, chat_ids)
+/// Detalhe estruturado em memória de uma promessa em aberto para briefings de reunião (zero PII em log/disco).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct MeetingPromiseDetail {
+    pub channel: estado::PromiseChannel,
+    pub date: Option<String>,
+    pub why: Option<String>,
+    pub reminded: bool,
 }
 
+/// Lista detalhes estruturados das promessas em aberto (`Open` ou `Reminded`) ligadas aos ids
+/// informados (conversas do WhatsApp e threads de e-mail pessoal).
+pub(crate) fn open_promise_details_of(target_ids: &[String]) -> Vec<MeetingPromiseDetail> {
+    if target_ids.is_empty() {
+        return Vec::new();
+    }
+    open_promise_details_in(&runtime().state, target_ids)
+}
+
+pub(crate) fn open_promise_details_in(
+    state: &State,
+    target_ids: &[String],
+) -> Vec<MeetingPromiseDetail> {
+    state
+        .promises
+        .iter()
+        .filter(|p| {
+            matches!(p.state, PState::Open | PState::Reminded) && target_ids.contains(&p.chat_id)
+        })
+        .map(|p| MeetingPromiseDetail {
+            channel: p.channel,
+            date: p.date.clone(),
+            why: p.why.clone(),
+            reminded: p.state == PState::Reminded,
+        })
+        .collect()
+}
+
+#[cfg(test)]
 fn open_promises_in(state: &State, chat_ids: &[String]) -> usize {
     state
         .promises
@@ -387,6 +423,16 @@ pub(crate) fn migrate_legacy_estado(
         policy_changed = true;
     }
     (state_changed, policy_changed)
+}
+
+/// Remove chaves legadas `"instrucao:<id>"` de `settings.fala_caladas` depois que
+/// `migrate_legacy_estado` já as incorporou em `PolicyState`, evitando recriação após exclusão.
+pub(crate) fn clear_migrated_instrucao_caladas(
+    caladas: &mut std::collections::BTreeMap<String, i64>,
+) -> bool {
+    let before = caladas.len();
+    caladas.retain(|key, _| !key.starts_with("instrucao:"));
+    caladas.len() != before
 }
 
 /// Coleta os pares `(AlertType, target)` elegíveis para `Outcome::Mostrou` de acordo com o plano
@@ -1356,6 +1402,84 @@ pub(crate) fn sidebar_pending_count() -> usize {
 pub fn proativo_view(window: WebviewWindow) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
     Ok(current_view())
+}
+
+/// Resumo seguro de uma promessa em aberto (sem corpo de mensagem) para a ilha e o painel do Hub.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenPromiseSummary {
+    pub id: String,
+    pub channel: estado::PromiseChannel,
+    pub at_ms: i64,
+    pub date: Option<String>,
+    pub why: Option<String>,
+    pub label: String,
+}
+
+/// Monta a lista ordenada de promessas em aberto (`Open` ou `Reminded`) sem expor trechos de conversa.
+pub(crate) fn open_promises_summary_from(
+    state: &State,
+    store: Option<&Store>,
+    show_names: bool,
+) -> Vec<OpenPromiseSummary> {
+    let mut out: Vec<OpenPromiseSummary> = state
+        .promises
+        .iter()
+        .filter(|p| matches!(p.state, PState::Open | PState::Reminded))
+        .map(|p| {
+            let label = match p.channel {
+                estado::PromiseChannel::Whatsapp => {
+                    if show_names {
+                        store
+                            .and_then(|s| {
+                                s.chat_ids()
+                                    .into_iter()
+                                    .find(|id| kanban::card_id(id) == p.chat_id)
+                                    .and_then(|id| s.chat(&id))
+                            })
+                            .map(|c| c.name.trim().to_string())
+                            .filter(|name| !name.is_empty())
+                            .map(|name| format!("Promessa para {name}"))
+                            .unwrap_or_else(|| "Promessa no WhatsApp".to_string())
+                    } else {
+                        "Promessa no WhatsApp".to_string()
+                    }
+                }
+                estado::PromiseChannel::Email => "Promessa em e-mail".to_string(),
+            };
+            OpenPromiseSummary {
+                id: p.id.clone(),
+                channel: p.channel,
+                at_ms: p.at_ms,
+                date: p.date.clone(),
+                why: p.why.clone(),
+                label,
+            }
+        })
+        .collect();
+    out.sort_by_key(|p| p.at_ms);
+    out
+}
+
+/// Comando somente leitura acessível pela ilha e pelo Hub com o resumo das promessas em aberto
+/// (sem trechos de conversa). Mantém `proativo_view` restrito ao Hub.
+#[tauri::command]
+pub fn proativo_open_promises_summary(
+    window: WebviewWindow,
+    show_names: Option<bool>,
+) -> Result<Vec<OpenPromiseSummary>, String> {
+    crate::window_guard::only_any(&window, &[crate::island::WINDOW_LABEL, crate::HUB_LABEL])?;
+    let allow_names = show_names.unwrap_or(false);
+    // Ordem de travamento obrigatória: `pessoal::with_store` antes de `runtime()`.
+    let out = crate::whatsapp::pessoal::with_store(|store| {
+        let rt = runtime();
+        open_promises_summary_from(&rt.state, Some(store), allow_names)
+    })
+    .unwrap_or_else(|| {
+        let rt = runtime();
+        open_promises_summary_from(&rt.state, None, allow_names)
+    });
+    Ok(out)
 }
 
 /// Lumen (bom dia): a ilha pergunta se o silêncio do dono vale agora (22h às 7h, ou o que ele escolheu).
@@ -2417,20 +2541,17 @@ pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<Vie
         )
     })?;
     crate::rotinas::propor_em_memoria(entrada)?;
-    let res = change(|state| dismiss_aviso_in(state, &id));
-    if res.is_ok() {
-        let now = SystemClock.now_ms();
-        politica::with_policy_mut(|policy| {
-            record_action_outcome(
-                policy,
-                politica::AlertType::Suggestion,
-                &aviso.chat_id,
-                politica::Outcome::Clicou,
-                now,
-            );
-        });
-    }
-    res
+    let now = SystemClock.now_ms();
+    politica::with_policy_mut(|policy| {
+        record_action_outcome(
+            policy,
+            politica::AlertType::Suggestion,
+            &aviso.chat_id,
+            politica::Outcome::Clicou,
+            now,
+        );
+    });
+    Ok(current_view())
 }
 
 /// O limite de "esperando resposta do outro", em dias (1 a 30; padrão 3).
@@ -2526,7 +2647,12 @@ pub(crate) fn apply_feedback_with_policy(
             if let Some(policy) = policy {
                 policy.mute_chat(&chat_id, now_ms);
                 if let Some(alert_type) = politica::AlertType::from_kind(kind) {
-                    policy.record(alert_type, Some(&chat_id), politica::Outcome::Calou, now_ms);
+                    policy.record_outcome_only(
+                        alert_type,
+                        Some(&chat_id),
+                        politica::Outcome::Calou,
+                        now_ms,
+                    );
                 }
             } else {
                 state.push_rule(SuppressionRule {
@@ -2562,7 +2688,7 @@ pub(crate) fn apply_feedback_with_policy(
             state.avisos[pos].state = AState::Dismissed;
             if let Some(policy) = policy {
                 policy.mute_suggestion(sub, now_ms);
-                policy.record(
+                policy.record_outcome_only(
                     politica::AlertType::Suggestion,
                     Some(&format!("sug:{sub}")),
                     politica::Outcome::Calou,
@@ -3020,7 +3146,7 @@ mod tests {
         assert!(!serialized.contains(reply));
         assert!(entrada.horario.is_some());
         let id = crate::rotinas::propor_em_memoria(entrada).unwrap();
-        assert!(id.starts_with("pr-"));
+        assert!(id.starts_with("prop-"));
     }
 
     #[test]
@@ -4104,6 +4230,7 @@ mod tests {
             time_zone: crate::tasks::model::TODO_TIME_ZONE.into(),
             alert_minutes: 20,
             priority: TodoPriority::Normal,
+            tags: Vec::new(),
             subtasks: Vec::new(),
             recurrence: None,
             series_id: None,
@@ -4241,7 +4368,7 @@ mod tests {
             assert!(!serialized.contains("carla@sintetico.test"));
             assert!(!serialized.contains("Corpo privado"));
             let prop_id = crate::rotinas::propor_em_memoria(entrada).unwrap();
-            assert!(prop_id.starts_with("pr-"));
+            assert!(prop_id.starts_with("prop-"));
         }
     }
 }

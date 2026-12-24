@@ -562,6 +562,18 @@ button.hub-icon:focus-visible,
   height: 7px;
 }
 
+.hub-status .dot.is-off {
+  background: var(--control-border);
+}
+
+.hub-status .dot.is-warn {
+  background: var(--amber);
+}
+
+.hub-status .dot.is-ready {
+  background: var(--hub-green);
+}
+
 .hub-status-text {
   flex: 1 1 auto;
   min-width: 0;
@@ -663,6 +675,7 @@ button.hub-icon:focus-visible,
 
 .hub-hero {
   position: relative;
+  container-type: inline-size;
   /* Largura da faixa dos personagens: hero.ts põe o valor de cada página aqui. */
   --troupe-w: 340px;
   /* Altura mínima, não fixa: texto longo crescia para fora e escondia os botões do topo. */
@@ -702,6 +715,24 @@ button.hub-icon:focus-visible,
   padding: 16px 20px;
 }
 
+@container (max-width: 1020px) {
+  .hub-hero .copy {
+    max-width: calc(100% - clamp(260px, 36cqi, var(--troupe-w)) - 24px);
+  }
+}
+
+@container (max-width: 860px) {
+  .hub-hero .copy {
+    max-width: 100%;
+    padding-bottom: 72px;
+  }
+
+  .hub-hero.compact .copy {
+    padding: 18px 20px 54px;
+    max-width: 100%;
+  }
+}
+
 .hub-hero .copy > * {
   pointer-events: auto;
 }
@@ -725,6 +756,7 @@ button.hub-icon:focus-visible,
 .hub-hero .actions {
   margin-top: auto;
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
   align-items: center;
 }
@@ -738,6 +770,38 @@ button.hub-icon:focus-visible,
   text-transform: uppercase;
   color: var(--hub-muted);
   padding: 4px 2px 0;
+}
+
+.hub-label + .hub-note {
+  margin-top: -10px;
+}
+
+.hub-note.is-ready {
+  color: var(--hub-green);
+}
+
+.hub-note.is-warn {
+  color: var(--amber);
+}
+
+.hub-promo-title {
+  font: 700 15px var(--font);
+}
+
+.hub-promo-note {
+  color: var(--ink-muted);
+}
+
+.hub-snippet-form-title {
+  font: 700 14px var(--font);
+}
+
+.hub-snippet-trigger-input {
+  flex: 1;
+}
+
+.hub-snippet-trigger {
+  font: 600 13.5px var(--font);
 }
 
 .hub-card {
@@ -813,7 +877,7 @@ button.hub-btn {
   border-radius: 10px;
   padding: 8px 14px;
   min-height: 34px;
-  border: 1px solid var(--hub-line-strong);
+  border: 1px solid var(--control-border);
   font: 500 13px/1.2 var(--font);
   background: rgba(243, 238, 230, 0.08);
   color: var(--hub-text);
@@ -822,7 +886,7 @@ button.hub-btn {
 
 button.hub-btn:hover:not(:disabled):not([aria-disabled="true"]) {
   background: rgba(243, 238, 230, 0.13);
-  border-color: rgba(243, 238, 230, 0.22);
+  border-color: var(--control-border-hover);
 }
 
 button.hub-btn:active:not(:disabled):not([aria-disabled="true"]) {
@@ -6250,6 +6314,96 @@ input.hub-input.tasks-search-input {
   color: var(--amber-text);
 }
 
+.tasks-tag-chip {
+  background: var(--hub-surface-2);
+  border: 1px solid var(--hub-line);
+  color: var(--hub-muted);
+}
+
+.tasks-tag-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.tasks-tag-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 26px;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--control-border);
+  background: var(--hub-surface);
+  color: var(--hub-muted);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.tasks-tag-filter:hover {
+  border-color: var(--control-border-hover);
+  color: var(--hub-text);
+}
+
+.tasks-tag-filter.on {
+  border-color: var(--hub-accent);
+  background: var(--hub-accent-soft);
+  color: var(--amber-text);
+}
+
+.tasks-tag-count {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.78;
+}
+
+.tasks-tag-clear {
+  min-height: 26px;
+  padding: 2px 8px;
+  border: none;
+  background: transparent;
+  color: var(--hub-muted);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tasks-tag-clear:hover {
+  color: var(--hub-text);
+}
+
+.tasks-tag-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.tasks-tag-removable {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 24px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--control-border);
+  background: var(--hub-surface-2);
+  color: var(--hub-body);
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.tasks-tag-removable:hover {
+  border-color: var(--control-border-hover);
+  color: var(--hub-text);
+}
+
+.tasks-tag-remove-x {
+  font-size: 13px;
+  line-height: 1;
+  color: var(--hub-muted);
+}
+
 .tasks-item-actions {
   display: flex;
   flex-wrap: nowrap;
@@ -6491,7 +6645,7 @@ button.hub-btn.tasks-picker-btn {
   font-weight: 500;
   border-radius: var(--radius-md);
   background: var(--hub-field);
-  border: 1px solid var(--hub-line-strong);
+  border: 1px solid var(--control-border);
   color: var(--hub-body);
 }
 
@@ -6508,7 +6662,7 @@ button.hub-btn.tasks-preset-add svg {
 }
 
 button.hub-btn.tasks-picker-btn:hover:not(:disabled) {
-  border-color: rgba(243, 238, 230, 0.28);
+  border-color: var(--control-border-hover);
   color: var(--hub-text);
 }
 
@@ -7472,7 +7626,7 @@ button.hub-icon.tasks-cal-close {
   min-height: 34px;
   padding: 7px 14px;
   border-radius: 10px;
-  border: 1px solid var(--hub-line-strong);
+  border: 1px solid var(--control-border);
   background: rgba(243, 238, 230, 0.08);
   color: var(--hub-text);
   font: 500 13px/1.2 var(--font);
@@ -7481,7 +7635,7 @@ button.hub-icon.tasks-cal-close {
 
 .hub-page #settings-root button:where(:not(.user-error-retry, .user-error-toggle, .user-error-copy-btn)):hover:not(:disabled) {
   background: rgba(243, 238, 230, 0.13);
-  border-color: rgba(243, 238, 230, 0.22);
+  border-color: var(--control-border-hover);
 }
 
 .hub-page #settings-root button:active:not(:disabled) {
@@ -8397,6 +8551,54 @@ input.phone-mono-input {
   outline-offset: -2px;
 }
 
+.mail-triage-row.is-delete-armed {
+  background: color-mix(in srgb, var(--hub-card) 92%, var(--hub-danger-text));
+  box-shadow:
+    inset 3px 0 0 var(--hub-accent),
+    inset 0 0 0 1px color-mix(in srgb, var(--hub-danger-text) 38%, transparent);
+}
+
+.mail-triage-row.is-unread .mail-triage-sender,
+.mail-triage-row.is-unread .mail-triage-subject {
+  color: var(--hub-text);
+  font-weight: 600;
+}
+
+.mail-triage-row:not(.is-unread) .mail-triage-sender,
+.mail-triage-row:not(.is-unread) .mail-triage-subject {
+  color: var(--hub-secondary);
+  font-weight: 400;
+}
+
+.mail-triage-row.is-flagged {
+  background: color-mix(in srgb, var(--hub-card) 97%, var(--hub-accent));
+}
+
+.mail-triage-row.is-flagged:hover,
+.mail-triage-row.is-flagged:focus-within,
+.mail-triage-row.is-flagged.is-cursor {
+  background: var(--mail-row-hover);
+}
+
+.mail-triage-row.is-flagged.is-delete-armed {
+  background: color-mix(in srgb, var(--hub-card) 92%, var(--hub-danger-text));
+}
+
+.mail-triage-unread-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--hub-accent);
+  flex: none;
+}
+
+.mail-triage-flag-badge {
+  flex: none;
+  color: var(--hub-accent);
+  font-size: 12px;
+  line-height: 1;
+}
+
 .mail-shortcut-hints {
   display: flex;
   flex-wrap: wrap;
@@ -8725,7 +8927,8 @@ input.phone-mono-input {
 }
 
 .mail-triage-group.is-emptied .mail-chips-count {
-  opacity: 0.5;
+  color: var(--hub-muted);
+  font-weight: 400;
 }
 
 /* ── Newsletters e descadastro em lote (RFC 8058) ─────────────────────────── */
@@ -10185,7 +10388,7 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   gap: 10px;
   padding: 8px 14px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--hub-line-strong);
+  border: 1px solid var(--control-border);
   background: var(--hub-field);
   transition: border-color 120ms ease, box-shadow 120ms ease;
 }
@@ -10902,7 +11105,7 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .pr-ask-folder { color: var(--hub-secondary); font-size: 12px; }
 .pr-ask .hub-note { margin: 0; }
 @media (max-width: 820px) {
-  .pr-line { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .pr-line { grid-template-columns: minmax(0, 1fr) auto auto; }
   .pr-text { grid-column: 1 / -1; grid-row: 1; }
 }
 
@@ -11169,7 +11372,7 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   min-width: 0;
   padding: 9px 12px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--hub-line-strong);
+  border: 1px solid var(--control-border);
   background: var(--hub-field);
   color: var(--hub-text);
   font: 400 13.5px/1.35 var(--hub-font);

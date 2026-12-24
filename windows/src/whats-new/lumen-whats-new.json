@@ -1,6 +1,47 @@
 {
   "releases": [
     {
+      "version": "0.9.6",
+      "items": [
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Seus repositórios na aba GitHub"
+          },
+          "detail": {
+            "pt-BR": "Lista com busca, favoritos e cache por conta. Só leitura."
+          }
+        },
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Triagem de PRs e issues"
+          },
+          "detail": {
+            "pt-BR": "Por repositório, com origem e hora. O CI só vale no commit da cabeça da PR."
+          }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "Pausa dos vigias à vista"
+          },
+          "detail": {
+            "pt-BR": "A pausa automática aparece com Religar, e resumo que não saiu fica como pulado."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Licenças no instalador"
+          },
+          "detail": {
+            "pt-BR": "Lista de terceiros incluída e sem a biblioteca espeak-ng (GPL-3.0)."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.5",
       "items": [
         {

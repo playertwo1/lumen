@@ -446,7 +446,6 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     label(t("Replacements")),
     h("div", {
       class: "hub-note",
-      style: "margin-top:-10px",
       text: t(
         "When Coucou hears the words on the left, it writes the ones on the right.",
       ),
@@ -768,11 +767,10 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
   };
 
   let editing: Snippet | null = null;
-  const formTitle = h("div", { style: "font:700 14px var(--font)" });
+  const formTitle = h("div", { class: "hub-snippet-form-title" });
   const trigger = h("input", {
-    class: "hub-input",
+    class: "hub-input hub-snippet-trigger-input",
     placeholder: tl("What you say, e.g. my signature"),
-    style: "flex:1",
   }) as HTMLInputElement;
   const textField = textArea(tl("The text Coucou pastes"), {
     placeholder: tl("The text Coucou pastes"),
@@ -1013,7 +1011,7 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
                 "div",
                 { class: "grow" },
                 h("div", {
-                  style: "font:600 13.5px var(--font)",
+                  class: "hub-snippet-trigger",
                   text: `« ${s.trigger} »${s.mode === "exact" ? " · só a frase inteira" : ""}`,
                 }),
                 h("div", { class: "hub-snippet-text", text: s.text }),

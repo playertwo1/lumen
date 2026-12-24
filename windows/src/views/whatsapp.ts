@@ -72,7 +72,8 @@ function bubble(m: WaMessage, isGroup: boolean): HTMLElement {
   if (label) box.append(h("div", { class: "wa-media", text: t(label) }));
   if (value) box.append(h("div", { class: "wa-text", text: value }));
   // Um código de verificação numa mensagem recebida: um clique copia (nunca nas minhas).
-  const copiar = !m.fromMe && m.text ? botaoCopiarCodigo(m.text) : null;
+  const copiar =
+    !m.fromMe && m.text ? botaoCopiarCodigo(m.text, "", box) : null;
   if (copiar) box.append(copiar);
   return h("div", { class: m.fromMe ? "wa-line mine" : "wa-line" }, box);
 }

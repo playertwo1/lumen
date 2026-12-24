@@ -2050,3 +2050,70 @@ test("failed async render disposes only its own cleanup and never affects a newe
   await settle();
   assert.deepEqual(events, ["clima:stale-leave", "notes:leave"]);
 });
+
+test("HubContext additive cleanup runs in reverse order, isolates errors, ignores stale navigate, and runs onMount after append", async () => {
+  const root = dom.root();
+  const events = [];
+  let staleCtx = null;
+
+  const hub = await startHub(root, {
+    version: "test",
+    flowPages: {
+      ...Object.fromEntries(
+        FLOW_PAGES.map((page) => [
+          page.id,
+          (container) => {
+            container.append(h("h1", { text: page.title() }));
+          },
+        ]),
+      ),
+      notes: (container, ctx) => {
+        staleCtx = ctx;
+        const marker = h("h1", { text: "Notes" });
+        container.append(marker);
+        ctx.onLeave = () => {
+          events.push("notes:first-leave");
+        };
+        ctx.onLeave = () => {
+          events.push("notes:throwing-leave");
+          throw new Error("boom");
+        };
+        ctx.addCleanup?.(() => {
+          events.push("notes:last-leave");
+        });
+        ctx.onMount = () => {
+          events.push(`notes:mount:inRoot=${root.find("H1").includes(marker)}`);
+        };
+      },
+      vigia: (container) => {
+        container.append(h("h1", { text: "Vigia" }));
+      },
+    },
+    renderNotch: async () => {},
+  });
+
+  hub.navigate("notes");
+  await settle();
+  assert.deepEqual(events, ["notes:mount:inRoot=true"]);
+
+  hub.navigate("vigia");
+  await settle();
+  assert.deepEqual(events, [
+    "notes:mount:inRoot=true",
+    "notes:last-leave",
+    "notes:throwing-leave",
+    "notes:first-leave",
+  ]);
+  assert.equal(hub.current(), "vigia");
+
+  // Stale navigate from disposed context must be a safe no-op.
+  staleCtx.navigate("notes");
+  await settle();
+  assert.equal(hub.current(), "vigia");
+
+  // Late cleanup registered on disposed context runs immediately.
+  staleCtx.addCleanup?.(() => {
+    events.push("notes:late-cleanup");
+  });
+  assert.equal(events.at(-1), "notes:late-cleanup");
+});

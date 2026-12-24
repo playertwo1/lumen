@@ -334,6 +334,15 @@ pub struct NoteCtx {
     pub open_todos: usize,
 }
 
+/// Uma promessa em aberto ligada ao compromisso (só metadados estruturais; nunca texto cru).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PromiseCtx {
+    pub channel: String,
+    pub date: Option<String>,
+    pub status: String,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Context {
     pub title: String,
@@ -342,7 +351,7 @@ pub struct Context {
     pub tasks: Vec<String>,
     pub mails: Vec<MailCtx>,
     pub notes: Vec<NoteCtx>,
-    pub promises: usize,
+    pub promises: Vec<PromiseCtx>,
     pub memoria_bloco: Option<String>,
 }
 
@@ -365,7 +374,7 @@ pub struct AfterContext {
     pub chats: Vec<ChatCtx>,
     pub mails: Vec<MailCtx>,
     pub todos: Vec<AfterTodo>,
-    pub promises: usize,
+    pub promises: Vec<PromiseCtx>,
 }
 
 const STOP: &[&str] = &[
@@ -480,12 +489,29 @@ pub fn before_text(c: &Context) -> String {
             }
         }
     }
-    if c.promises > 0 {
+    if !c.promises.is_empty() {
         any = true;
         out.push_str(&format!(
-            "\nPromessas em aberto com essa pessoa: {}",
-            c.promises
+            "\nPromessas em aberto com essa pessoa ({}):",
+            c.promises.len()
         ));
+        for p in c.promises.iter().take(MAX_TASKS) {
+            let channel = if p.channel == "email" {
+                "E-mail"
+            } else {
+                "WhatsApp"
+            };
+            let date_part = match p.date.as_deref() {
+                Some(d) if !d.is_empty() => format!(" · prazo {d}"),
+                _ => String::new(),
+            };
+            let status_part = if p.status == "reminded" {
+                " (já cobrada)"
+            } else {
+                ""
+            };
+            out.push_str(&format!("\n- {channel}{date_part}{status_part}"));
+        }
     }
     if let Some(bloco) = c
         .memoria_bloco
@@ -820,12 +846,12 @@ pub fn prepared_actions_for_before_with_after(
         });
     }
 
-    if c.promises > 0 {
+    if !c.promises.is_empty() {
         out.push(PreparedActionSpec {
             idempotency_key: format!("before:promise-task:{title_short}"),
             source: ActionSource::PreMeeting,
             kind: PreparedActionKind::CreateTaskProposal,
-            title: format!("Promessas em aberto ({}) — {title_short}", c.promises),
+            title: format!("Promessas em aberto ({}) — {title_short}", c.promises.len()),
             context: format!("Reunião em {mins} min. Crie uma tarefa para acompanhar o retorno."),
             action_label: "Criar tarefa".to_string(),
             quota_state: DraftQuotaState::Deterministic,
@@ -896,7 +922,30 @@ pub fn after_text(c: &AfterContext) -> String {
             c.mails.len().min(MAX_MAILS)
         ));
     }
-    if c.todos.is_empty() && c.chats.is_empty() && c.mails.is_empty() {
+    if !c.promises.is_empty() {
+        lines.push(format!(
+            "- {} promessa(s) em aberto ligada(s) a este encontro:",
+            c.promises.len()
+        ));
+        for p in c.promises.iter().take(MAX_TASKS) {
+            let channel = if p.channel == "email" {
+                "E-mail"
+            } else {
+                "WhatsApp"
+            };
+            let date_part = match p.date.as_deref() {
+                Some(d) if !d.is_empty() => format!(" · prazo {d}"),
+                _ => String::new(),
+            };
+            let status_part = if p.status == "reminded" {
+                " (já cobrada)"
+            } else {
+                ""
+            };
+            lines.push(format!("  - {channel}{date_part}{status_part}"));
+        }
+    }
+    if c.todos.is_empty() && c.chats.is_empty() && c.mails.is_empty() && c.promises.is_empty() {
         lines.push(
             "- Tarefa de acompanhamento preparada em Esperando você para registrar os próximos passos."
                 .to_string(),
@@ -1711,7 +1760,11 @@ mod tests {
                 subject: "Contrato atualizado".into(),
             }],
             notes: vec![],
-            promises: 1,
+            promises: vec![PromiseCtx {
+                channel: "whatsapp".into(),
+                date: Some("2026-12-10".into()),
+                status: "open".into(),
+            }],
             memoria_bloco: None,
         };
         let text = before_text(&ctx);
@@ -1721,7 +1774,8 @@ mod tests {
         assert!(text.contains("- Você: m2") && text.contains("- Você: m4"));
         assert!(text.contains("Tarefas ligadas:\n- Enviar o contrato à Ana"));
         assert!(text.contains("E-mails relacionados:\n- Ana Sintética · Contrato atualizado"));
-        assert!(text.contains("Promessas em aberto com essa pessoa: 1"));
+        assert!(text.contains("Promessas em aberto com essa pessoa (1):"));
+        assert!(text.contains("- WhatsApp · prazo 2026-12-10"));
         assert!(text.lines().all(|l| l.chars().count() < 160));
     }
 
@@ -1857,7 +1911,11 @@ mod tests {
                 subject: "Contrato".into(),
             }],
             notes: vec![],
-            promises: 1,
+            promises: vec![PromiseCtx {
+                channel: "whatsapp".into(),
+                date: None,
+                status: "open".into(),
+            }],
             memoria_bloco: None,
         };
         let before_actions = prepared_actions_for_before_with_after(
@@ -2023,7 +2081,7 @@ mod tests {
                     due: Some("2026-12-22".into()),
                 },
             ],
-            promises: 0,
+            promises: Vec::new(),
         };
 
         let specs = prepared_actions_for_after(&ctx, &["c-1".into()], &["m-1".into()]);
@@ -2320,5 +2378,35 @@ mod tests {
                 "vigia must not call LLM: {forbidden}"
             );
         }
+    }
+
+    #[test]
+    fn before_and_after_text_render_structured_promise_details() {
+        let promise = PromiseCtx {
+            channel: "email".to_string(),
+            date: Some("2026-12-25".to_string()),
+            status: "aberta".to_string(),
+        };
+        let ctx = Context {
+            title: "Alinhamento Q1".to_string(),
+            minutes: 10,
+            promises: vec![promise.clone()],
+            ..Context::default()
+        };
+        let before = before_text(&ctx);
+        assert!(before.contains("E-mail"), "before={before}");
+        assert!(before.contains("2026-12-25"), "before={before}");
+
+        let after_ctx = AfterContext {
+            event_key: "ev-1".to_string(),
+            title: "Alinhamento Q1".to_string(),
+            chats: Vec::new(),
+            mails: Vec::new(),
+            todos: Vec::new(),
+            promises: vec![promise],
+        };
+        let after = after_text(&after_ctx);
+        assert!(after.contains("E-mail"), "after={after}");
+        assert!(after.contains("2026-12-25"), "after={after}");
     }
 }

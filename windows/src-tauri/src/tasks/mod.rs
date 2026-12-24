@@ -85,6 +85,8 @@ pub struct ConfirmProposalInput {
     #[serde(default)]
     pub priority: Option<TodoPriority>,
     #[serde(default)]
+    pub tags: Vec<String>,
+    #[serde(default)]
     pub subtasks: Vec<String>,
     #[serde(default)]
     pub recurrence: Option<TodoRecurrence>,
@@ -1066,6 +1068,7 @@ fn plain_task_input(text: String) -> CreateTaskInput {
         time_zone: None,
         alert_minutes: None,
         priority: None,
+        tags: Vec::new(),
         subtasks: Vec::new(),
         recurrence: None,
         source: None,
@@ -1248,6 +1251,7 @@ pub fn confirm_proposal_with_manager(
             time_zone: input.time_zone,
             alert_minutes: input.alert_minutes,
             priority: input.priority,
+            tags: input.tags,
             subtasks: input.subtasks,
             recurrence: input.recurrence,
             source: None,
@@ -1630,6 +1634,7 @@ mod tests {
             time_zone: TODO_TIME_ZONE.into(),
             alert_minutes,
             priority: TodoPriority::Normal,
+            tags: Vec::new(),
             subtasks: Vec::new(),
             recurrence: None,
             series_id: None,
@@ -1841,6 +1846,7 @@ mod tests {
                     time_zone: None,
                     alert_minutes: Some(15),
                     priority: None,
+                    tags: Vec::new(),
                     subtasks: Vec::new(),
                     recurrence: Some(TodoRecurrence {
                         frequency: TodoRepeatFrequency::Daily,
@@ -1867,6 +1873,7 @@ mod tests {
                     time_zone: None,
                     alert_minutes: None,
                     priority: Some(TodoPriority::High),
+                    tags: None,
                     recurrence: None,
                     clear_snooze: false,
                     restore_rollover: None,
@@ -2008,6 +2015,7 @@ mod tests {
                     time_zone: None,
                     alert_minutes: None,
                     priority: None,
+                    tags: Vec::new(),
                     subtasks: Vec::new(),
                     recurrence: None,
                     source: None,
@@ -2040,6 +2048,7 @@ mod tests {
                     time_zone: None,
                     alert_minutes: None,
                     priority: None,
+                    tags: None,
                     recurrence: None,
                     clear_snooze: false,
                     restore_rollover: None,
