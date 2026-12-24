@@ -17837,6 +17837,18 @@
       "tr": "İncele ve başlat",
       "ko": "검토 및 실행",
       "ja": "確認して起動"
+    },
+    "Favorites only": {
+      "pt-BR": "Somente favoritos"
+    },
+    "Copy clone command": {
+      "pt-BR": "Copiar comando clone"
+    },
+    "Clone command copied": {
+      "pt-BR": "Comando clone copiado"
+    },
+    "Ask an agent": {
+      "pt-BR": "Pedir a um agente"
     }
   }
 }

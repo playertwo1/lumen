@@ -96,8 +96,8 @@ export interface GitHubTabOptions {
   retry(): void;
   /** O cartão de uma proposta, o mesmo de antes (texto, Publicar, Abrir PR em rascunho, Descartar). */
   proposalDetail(p: Proposta): HTMLElement[];
-  /** "Copiar link" de um PR: o link vai para a área de transferência e avisa. */
-  copyLink(url: string): void;
+  /** "Copiar link" de um PR ou comando de clone: vai para a área de transferência e avisa. */
+  copyLink(url: string, successMessage?: string): void;
   /** A vista da aba: a atividade (padrão) ou os repositórios da conta do `gh`. */
   view?: GhView;
   onView?(view: GhView): void;
@@ -391,7 +391,7 @@ function prDetail(
   // O quadro do Hub tem todas as PRs (também as de bots) e o pedido ao agente.
   buttons.push(
     button(
-      "Pedir a um agente",
+      t("Ask an agent"),
       () => void Bridge.openSettingsWindow("ajudantes"),
     ),
     button(t("Copy link"), () => {
@@ -458,7 +458,9 @@ function repoRow(
 ): HTMLElement {
   const link = safeGitHubUrl(r.url);
   const key = repoInventoryKey(r.nameWithOwner);
-  const active = o.triagem?.repo === r.nameWithOwner || o.selected === key;
+  const active = o.triagem
+    ? o.triagem.repo === r.nameWithOwner
+    : o.selected === key;
   const starBtn = h("button", {
     type: "button",
     class: "pn-btn plain",
@@ -575,9 +577,9 @@ function repoQuickActions(
   if (cloneCmd) {
     bar.append(
       keyedButton(
-        "Copiar comando clone",
+        t("Copy clone command"),
         `gh:detail:copy-clone:${r.nameWithOwner}`,
-        () => o.copyLink(cloneCmd),
+        () => o.copyLink(cloneCmd, t("Clone command copied")),
       ),
     );
   }
@@ -656,7 +658,7 @@ function prTriagemRow(
     );
   row.append(
     keyedButton(
-      "Pedir a um agente",
+      t("Ask an agent"),
       `gh:triage:pr:${p.number}:agent`,
       () => void Bridge.openSettingsWindow("ajudantes"),
     ),
@@ -897,13 +899,13 @@ function reposTab(o: GitHubTabOptions): HTMLElement {
     class: onlyFavorites ? "pn-btn primary" : "pn-btn plain",
     "aria-pressed": String(onlyFavorites),
     "data-focus-key": "gh:repos:only-favs",
-    text: "Somente favoritos",
+    text: t("Favorites only"),
   }) as HTMLButtonElement;
   const clearBtn = h("button", {
     type: "button",
     class: "pn-clear-filters",
     "data-focus-key": "gh:repos:clear-filters",
-    text: "Limpar filtros",
+    text: t("Clear filters"),
   }) as HTMLButtonElement;
   const filtersBar = h(
     "div",
