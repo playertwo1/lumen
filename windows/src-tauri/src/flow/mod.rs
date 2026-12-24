@@ -2339,6 +2339,7 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
     prefs.cancel_key = effective_cancel_key(&prefs);
     let before = {
         let mut store = flow.store.lock_or_recover();
+        store.sanitize_default_style(&mut prefs);
         let before = store.prefs.clone();
         store.prefs = prefs.clone();
         store.save_prefs();
@@ -2809,6 +2810,7 @@ pub async fn flow_preview_import(
 #[tauri::command]
 pub fn flow_apply_import(
     window: tauri::WebviewWindow,
+    app: AppHandle,
     flow: State<Arc<Flow>>,
     kind: transfer::FlowAssetKind,
     resolution: transfer::ConflictResolution,
@@ -2831,6 +2833,15 @@ pub fn flow_apply_import(
         transfer::apply_import(&pending, resolution, &mut store)?
     };
     *PENDING_IMPORT.lock_or_recover() = None;
+    if kind == transfer::FlowAssetKind::Styles {
+        let shortcuts_stored = app
+            .state::<crate::Shared>()
+            .settings
+            .lock_or_recover()
+            .shortcuts
+            .clone();
+        crate::shortcuts::apply(&app, &shortcuts_stored);
+    }
     Ok(applied)
 }
 

@@ -9,7 +9,7 @@ use std::path::Path;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::store::{AppStyle, Store, Style, Words};
+use super::store::{AppStyle, DictationMode, Store, Style, Words};
 use super::text::{self, new_id, Replacement, Snippet, SnippetMode};
 
 /// Maximum allowed size for an imported CSV or JSON file (matches `backup::MAX_FILE`: 2 MB).
@@ -77,6 +77,10 @@ pub struct FlowImportPreview {
     pub collisions: usize,
     pub invalid: usize,
     pub issues: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modes_added: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub styles_added: Option<usize>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -95,7 +99,10 @@ pub enum ParsedAssets {
         replacements: Vec<Replacement>,
     },
     Snippets(Vec<Snippet>),
-    Styles(Vec<AppStyle>),
+    Styles {
+        styles: Vec<AppStyle>,
+        modes: Vec<DictationMode>,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -201,8 +208,18 @@ pub fn serialize_export(
             Ok((out.into_bytes(), store.app_styles.len()))
         }
         (FlowAssetKind::Styles, _) => {
-            let bytes = serde_json::to_vec_pretty(&store.app_styles).map_err(|e| e.to_string())?;
-            Ok((bytes, store.app_styles.len()))
+            #[derive(Serialize)]
+            struct StylesExport<'a> {
+                styles: &'a [AppStyle],
+                modes: &'a [DictationMode],
+            }
+            let payload = StylesExport {
+                styles: &store.app_styles,
+                modes: &store.modes,
+            };
+            let bytes = serde_json::to_vec_pretty(&payload).map_err(|e| e.to_string())?;
+            let count = store.app_styles.len() + store.modes.len();
+            Ok((bytes, count))
         }
     }
 }
@@ -837,26 +854,103 @@ fn parse_snippets_csv(input: &str) -> Result<(Vec<Snippet>, usize, Vec<String>),
     Ok((snippets, invalid, issues))
 }
 
-fn parse_styles_json(bytes: &[u8]) -> Result<(Vec<AppStyle>, usize, Vec<String>), String> {
+type ParsedStyles = (Vec<AppStyle>, Vec<DictationMode>, usize, Vec<String>);
+
+fn parse_styles_json(
+    bytes: &[u8],
+    existing_modes: &[DictationMode],
+) -> Result<ParsedStyles, String> {
     let value: Value =
         serde_json::from_slice(bytes).map_err(|_| "JSON inválido no arquivo de estilos.")?;
-    let list = match value {
-        Value::Array(arr) => arr,
+    let (style_list, mode_list) = match value {
+        Value::Array(arr) => (arr, Vec::new()),
         Value::Object(mut map) => {
-            if let Some(Value::Array(arr)) = map.remove("styles") {
-                arr
-            } else {
-                return Err("JSON de estilos precisa ser uma lista ou conter «styles».".into());
+            let has_styles = map.contains_key("styles");
+            let has_modes = map.contains_key("modes");
+            if !has_styles && !has_modes {
+                return Err(
+                    "JSON de estilos precisa ser uma lista ou conter «styles» ou «modes».".into(),
+                );
             }
+            let styles = match map.remove("styles") {
+                Some(Value::Array(arr)) => arr,
+                Some(Value::Null) | None => Vec::new(),
+                Some(_) => return Err("Campo «styles» precisa ser uma lista.".into()),
+            };
+            let modes = match map.remove("modes") {
+                Some(Value::Array(arr)) => arr,
+                Some(Value::Null) | None => Vec::new(),
+                Some(_) => return Err("Campo «modes» precisa ser uma lista.".into()),
+            };
+            (styles, modes)
         }
-        _ => return Err("JSON de estilos precisa ser uma lista.".into()),
+        _ => return Err("JSON de estilos precisa ser uma lista ou objeto.".into()),
     };
 
+    let mut modes = Vec::new();
     let mut styles = Vec::new();
     let mut invalid = 0usize;
     let mut issues = Vec::new();
 
-    for (i, item) in list.iter().enumerate() {
+    for (i, item) in mode_list.iter().enumerate() {
+        let Some(obj) = item.as_object() else {
+            invalid += 1;
+            push_issue(
+                &mut issues,
+                format!("Modo #{} tem formato inválido.", i + 1),
+            );
+            continue;
+        };
+        let id = obj_str(obj, &["id"])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(new_id);
+        let name = obj_str(obj, &["name", "nome"]).map(str::trim).unwrap_or("");
+        let prompt = obj_str(obj, &["prompt", "instructions", "instrucoes"])
+            .map(str::trim)
+            .unwrap_or("");
+        let translate_to = obj_str(obj, &["translateTo", "translate_to"])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+        let shortcut = obj_str(obj, &["shortcut", "atalho"])
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string);
+
+        if name.is_empty() {
+            invalid += 1;
+            push_issue(
+                &mut issues,
+                format!("Modo #{}: informe um nome para o modo.", i + 1),
+            );
+            continue;
+        }
+        if prompt.is_empty() && translate_to.is_none() {
+            invalid += 1;
+            push_issue(
+                &mut issues,
+                format!("Modo #{}: informe instruções ou idioma de tradução.", i + 1),
+            );
+            continue;
+        }
+        modes.push(DictationMode {
+            id,
+            name: name.to_string(),
+            prompt: prompt.to_string(),
+            translate_to,
+            shortcut,
+        });
+    }
+
+    let known_mode_ids: HashSet<&str> = existing_modes
+        .iter()
+        .map(|m| m.id.as_str())
+        .chain(modes.iter().map(|m| m.id.as_str()))
+        .collect();
+
+    for (i, item) in style_list.iter().enumerate() {
         let Some(obj) = item.as_object() else {
             invalid += 1;
             push_issue(
@@ -893,6 +987,19 @@ fn parse_styles_json(bytes: &[u8]) -> Result<(Vec<AppStyle>, usize, Vec<String>)
             );
             continue;
         }
+        if let Some(mode_id) = style.custom_id() {
+            if !known_mode_ids.contains(mode_id) {
+                invalid += 1;
+                push_issue(
+                    &mut issues,
+                    format!(
+                        "Estilo #{}: modo personalizado «{mode_id}» não encontrado.",
+                        i + 1
+                    ),
+                );
+                continue;
+            }
+        }
         styles.push(AppStyle {
             id: id.to_string(),
             name: name.to_string(),
@@ -900,10 +1007,13 @@ fn parse_styles_json(bytes: &[u8]) -> Result<(Vec<AppStyle>, usize, Vec<String>)
         });
     }
 
-    Ok((styles, invalid, issues))
+    Ok((styles, modes, invalid, issues))
 }
 
-fn parse_styles_csv(input: &str) -> Result<(Vec<AppStyle>, usize, Vec<String>), String> {
+fn parse_styles_csv(
+    input: &str,
+    existing_modes: &[DictationMode],
+) -> Result<(Vec<AppStyle>, usize, Vec<String>), String> {
     let rows = parse_csv(input)?;
     if rows.is_empty() {
         return Ok((Vec::new(), 0, Vec::new()));
@@ -914,6 +1024,7 @@ fn parse_styles_csv(input: &str) -> Result<(Vec<AppStyle>, usize, Vec<String>), 
     let style_col = find_col(&first, &["style", "tone", "mode", "estilo"]);
     let has_header = id_col.is_some() && style_col.is_some();
 
+    let known_mode_ids: HashSet<&str> = existing_modes.iter().map(|m| m.id.as_str()).collect();
     let mut styles = Vec::new();
     let mut invalid = 0usize;
     let mut issues = Vec::new();
@@ -949,6 +1060,16 @@ fn parse_styles_csv(input: &str) -> Result<(Vec<AppStyle>, usize, Vec<String>), 
                 format!("Linha {line_no}: identificador do app vazio."),
             );
             continue;
+        }
+        if let Some(mode_id) = style.custom_id() {
+            if !known_mode_ids.contains(mode_id) {
+                invalid += 1;
+                push_issue(
+                    &mut issues,
+                    format!("Linha {line_no}: modo personalizado «{mode_id}» não encontrado."),
+                );
+                continue;
+            }
         }
         let name = if name_raw.is_empty() { id } else { name_raw };
         styles.push(AppStyle {
@@ -1015,16 +1136,23 @@ pub fn preview_import_bytes(
             (ParsedAssets::Snippets(snippets), invalid, issues)
         }
         (FlowAssetKind::Styles, "json") => {
-            let (styles, invalid, issues) = parse_styles_json(bytes)?;
-            (ParsedAssets::Styles(styles), invalid, issues)
+            let (styles, modes, invalid, issues) = parse_styles_json(bytes, &store.modes)?;
+            (ParsedAssets::Styles { styles, modes }, invalid, issues)
         }
         (FlowAssetKind::Styles, _) => {
-            let (styles, invalid, issues) = parse_styles_csv(text)?;
-            (ParsedAssets::Styles(styles), invalid, issues)
+            let (styles, invalid, issues) = parse_styles_csv(text, &store.modes)?;
+            (
+                ParsedAssets::Styles {
+                    styles,
+                    modes: Vec::new(),
+                },
+                invalid,
+                issues,
+            )
         }
     };
 
-    let (added, duplicates, collisions) = count_diff(&parsed, store);
+    let (added, duplicates, collisions, modes_added, styles_added) = count_diff(&parsed, store);
     let preview_id = new_id();
     let preview = FlowImportPreview {
         preview_id: preview_id.clone(),
@@ -1036,6 +1164,8 @@ pub fn preview_import_bytes(
         collisions,
         invalid,
         issues,
+        modes_added,
+        styles_added,
     };
     let pending = PendingImport {
         preview_id,
@@ -1046,10 +1176,15 @@ pub fn preview_import_bytes(
     Ok((preview, pending))
 }
 
-fn count_diff(parsed: &ParsedAssets, store: &Store) -> (usize, usize, usize) {
+fn count_diff(
+    parsed: &ParsedAssets,
+    store: &Store,
+) -> (usize, usize, usize, Option<usize>, Option<usize>) {
     let mut added = 0usize;
     let mut duplicates = 0usize;
     let mut collisions = 0usize;
+    let mut modes_added: Option<usize> = None;
+    let mut styles_added: Option<usize> = None;
 
     match parsed {
         ParsedAssets::Dictionary {
@@ -1111,18 +1246,42 @@ fn count_diff(parsed: &ParsedAssets, store: &Store) -> (usize, usize, usize) {
                 }
             }
         }
-        ParsedAssets::Styles(incoming) => {
+        ParsedAssets::Styles { styles, modes } => {
+            let mut m_added = 0usize;
+            let mut seen_modes: HashMap<String, DictationMode> = store
+                .modes
+                .iter()
+                .map(|m| (m.id.clone(), m.clone()))
+                .collect();
+            for m in modes {
+                match seen_modes.get(&m.id) {
+                    None => {
+                        seen_modes.insert(m.id.clone(), m.clone());
+                        added += 1;
+                        m_added += 1;
+                    }
+                    Some(existing) if existing == m => {
+                        duplicates += 1;
+                    }
+                    Some(_) => {
+                        collisions += 1;
+                    }
+                }
+            }
+
+            let mut s_added = 0usize;
             let mut seen: HashMap<String, (String, Style)> = store
                 .app_styles
                 .iter()
                 .map(|s| (s.id.to_lowercase(), (s.name.clone(), s.style.clone())))
                 .collect();
-            for s in incoming {
+            for s in styles {
                 let key = s.id.to_lowercase();
                 match seen.get(&key) {
                     None => {
                         seen.insert(key, (s.name.clone(), s.style.clone()));
                         added += 1;
+                        s_added += 1;
                     }
                     Some((name, style)) if name == &s.name && *style == s.style => {
                         duplicates += 1;
@@ -1132,10 +1291,14 @@ fn count_diff(parsed: &ParsedAssets, store: &Store) -> (usize, usize, usize) {
                     }
                 }
             }
+            if !modes.is_empty() {
+                modes_added = Some(m_added);
+                styles_added = Some(s_added);
+            }
         }
     }
 
-    (added, duplicates, collisions)
+    (added, duplicates, collisions, modes_added, styles_added)
 }
 
 pub fn apply_import(
@@ -1146,6 +1309,7 @@ pub fn apply_import(
     let mut added = 0usize;
     let mut overwritten = 0usize;
     let mut skipped = 0usize;
+    let mut extra_invalid = 0usize;
 
     match &pending.parsed {
         ParsedAssets::Dictionary {
@@ -1221,9 +1385,35 @@ pub fn apply_import(
             text::validate_snippets(&next)?;
             store.set_snippets(next)?;
         }
-        ParsedAssets::Styles(incoming) => {
+        ParsedAssets::Styles { styles, modes } => {
+            if !modes.is_empty() {
+                let mut next_modes = store.modes.clone();
+                for m in modes {
+                    if let Some(pos) = next_modes.iter().position(|x| x.id == m.id) {
+                        if next_modes[pos] == *m {
+                            skipped += 1;
+                        } else if resolution == ConflictResolution::Overwrite {
+                            next_modes[pos] = m.clone();
+                            overwritten += 1;
+                        } else {
+                            skipped += 1;
+                        }
+                    } else {
+                        next_modes.push(m.clone());
+                        added += 1;
+                    }
+                }
+                store.set_modes(next_modes)?;
+            }
+
             let mut next = store.app_styles.clone();
-            for s in incoming {
+            for s in styles {
+                if let Some(mode_id) = s.style.custom_id() {
+                    if store.mode_by_id(mode_id).is_none() {
+                        extra_invalid += 1;
+                        continue;
+                    }
+                }
                 let key = s.id.to_lowercase();
                 if let Some(pos) = next.iter().position(|x| x.id.to_lowercase() == key) {
                     if next[pos].name == s.name && next[pos].style == s.style {
@@ -1248,7 +1438,7 @@ pub fn apply_import(
         added,
         overwritten,
         skipped,
-        invalid: pending.invalid,
+        invalid: pending.invalid + extra_invalid,
     })
 }
 
@@ -1423,6 +1613,157 @@ replacement,only-left,
         assert_eq!(store.app_styles.len(), 2);
         assert_eq!(store.app_styles[0].style, Style::Polished);
         assert_eq!(store.app_styles[1].id, "notion");
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn styles_json_bundles_custom_modes_and_restores_into_clean_store() {
+        let (mut src, src_dir) = temp_store("styles-json-src");
+        src.set_modes(vec![
+            DictationMode {
+                id: "formal".into(),
+                name: "Email formal".into(),
+                prompt: "Reescreva como e-mail formal.".into(),
+                translate_to: None,
+                shortcut: Some("Ctrl+Shift+E".into()),
+            },
+            DictationMode {
+                id: "en".into(),
+                name: "Traduzir para inglês".into(),
+                prompt: "Tom natural.".into(),
+                translate_to: Some("Inglês".into()),
+                shortcut: None,
+            },
+        ])
+        .unwrap();
+        src.set_styles(vec![
+            AppStyle {
+                id: "outlook".into(),
+                name: "Outlook".into(),
+                style: Style::Custom("formal".into()),
+            },
+            AppStyle {
+                id: "slack".into(),
+                name: "Slack".into(),
+                style: Style::Natural,
+            },
+        ])
+        .unwrap();
+
+        let (exported, count) = serialize_export(FlowAssetKind::Styles, "json", &src).unwrap();
+        assert_eq!(count, 4);
+        let parsed_val: Value = serde_json::from_slice(&exported).unwrap();
+        assert!(parsed_val.get("styles").and_then(Value::as_array).is_some());
+        assert!(parsed_val.get("modes").and_then(Value::as_array).is_some());
+
+        // Import into a clean store (empty styles and modes).
+        let (mut dst, dst_dir) = temp_store("styles-json-dst");
+        dst.set_styles(Vec::new()).unwrap();
+        dst.set_modes(Vec::new()).unwrap();
+
+        let (preview, pending) =
+            preview_import_bytes(FlowAssetKind::Styles, "estilos.json", &exported, &dst).unwrap();
+        assert_eq!(preview.added, 4);
+        assert_eq!(preview.modes_added, Some(2));
+        assert_eq!(preview.styles_added, Some(2));
+        assert_eq!(preview.collisions, 0);
+        assert_eq!(preview.invalid, 0);
+
+        let applied = apply_import(&pending, ConflictResolution::Skip, &mut dst).unwrap();
+        assert_eq!(applied.added, 4);
+        assert_eq!(applied.invalid, 0);
+        assert_eq!(dst.modes.len(), 2);
+        assert_eq!(dst.app_styles.len(), 2);
+        assert_eq!(dst.app_styles[0].style, Style::Custom("formal".into()));
+
+        // Re-importing with a modified mode checks Skip vs Overwrite.
+        let modified = r#"{
+            "modes": [
+                { "id": "formal", "name": "Email formal", "prompt": "Novo prompt formal" }
+            ],
+            "styles": [
+                { "id": "outlook", "name": "Outlook", "style": "mode:formal" }
+            ]
+        }"#;
+        let (p2, pending2) = preview_import_bytes(
+            FlowAssetKind::Styles,
+            "estilos.json",
+            modified.as_bytes(),
+            &dst,
+        )
+        .unwrap();
+        assert_eq!(p2.collisions, 1);
+        assert_eq!(p2.duplicates, 1);
+        apply_import(&pending2, ConflictResolution::Skip, &mut dst).unwrap();
+        assert_eq!(dst.modes[0].prompt, "Reescreva como e-mail formal.");
+
+        apply_import(&pending2, ConflictResolution::Overwrite, &mut dst).unwrap();
+        assert_eq!(dst.modes[0].prompt, "Novo prompt formal");
+
+        let _ = std::fs::remove_dir_all(src_dir);
+        let _ = std::fs::remove_dir_all(dst_dir);
+    }
+
+    #[test]
+    fn styles_import_preserves_legacy_json_array_and_rejects_dangling_mode_refs() {
+        let (mut store, dir) = temp_store("styles-dangling");
+        store.set_styles(Vec::new()).unwrap();
+        store.set_modes(Vec::new()).unwrap();
+
+        // Legacy JSON array with valid built-in + dangling mode ref.
+        let legacy_json = r#"[
+            { "id": "notion", "name": "Notion", "style": "natural" },
+            { "id": "outlook", "name": "Outlook", "style": "mode:missing-id" }
+        ]"#;
+        let (preview, pending) = preview_import_bytes(
+            FlowAssetKind::Styles,
+            "legacy.json",
+            legacy_json.as_bytes(),
+            &store,
+        )
+        .unwrap();
+        assert_eq!(preview.added, 1);
+        assert_eq!(preview.invalid, 1);
+        assert!(preview.modes_added.is_none());
+        assert!(preview.issues.iter().any(|msg| msg.contains("missing-id")));
+
+        let applied = apply_import(&pending, ConflictResolution::Skip, &mut store).unwrap();
+        assert_eq!(applied.added, 1);
+        assert_eq!(applied.invalid, 1);
+        assert_eq!(store.app_styles.len(), 1);
+        assert_eq!(store.app_styles[0].id, "notion");
+
+        // CSV with unknown mode:<id> is flagged and never saved.
+        let csv = "id,name,style\ncode,VS Code,verbatim\nmail,Mail,mode:ghost\n";
+        let (csv_preview, csv_pending) =
+            preview_import_bytes(FlowAssetKind::Styles, "styles.csv", csv.as_bytes(), &store)
+                .unwrap();
+        assert_eq!(csv_preview.added, 1);
+        assert_eq!(csv_preview.invalid, 1);
+        assert!(csv_preview.issues.iter().any(|msg| msg.contains("ghost")));
+        apply_import(&csv_pending, ConflictResolution::Skip, &mut store).unwrap();
+        assert!(store.app_styles.iter().all(|s| s.id != "mail"));
+
+        // Direct apply_import defense-in-depth: if mode disappeared between preview and apply.
+        let stale_pending = PendingImport {
+            preview_id: "stale".into(),
+            kind: FlowAssetKind::Styles,
+            invalid: 0,
+            parsed: ParsedAssets::Styles {
+                styles: vec![AppStyle {
+                    id: "slack".into(),
+                    name: "Slack".into(),
+                    style: Style::Custom("deleted-after-preview".into()),
+                }],
+                modes: Vec::new(),
+            },
+        };
+        let stale_applied =
+            apply_import(&stale_pending, ConflictResolution::Overwrite, &mut store).unwrap();
+        assert_eq!(stale_applied.added, 0);
+        assert_eq!(stale_applied.invalid, 1);
+        assert!(store.app_styles.iter().all(|s| s.id != "slack"));
 
         let _ = std::fs::remove_dir_all(dir);
     }
