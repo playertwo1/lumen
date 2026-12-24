@@ -622,7 +622,14 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     return countersInFlight;
   }
 
-  const ctx: HubContext = {
+  interface NavigationScope {
+    ctx: HubContext;
+    dispose(): void;
+  }
+
+  let activeNavigation: NavigationScope | null = null;
+
+  const sharedCtx: Omit<HubContext, "onLeave"> = {
     get status() {
       return status;
     },
@@ -653,6 +660,54 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     },
     refreshCounters,
   };
+
+  function createNavigationScope(): NavigationScope {
+    let disposed = false;
+    let onLeave: (() => void) | undefined;
+
+    const runCleanup = (fn: (() => void) | undefined) => {
+      if (typeof fn !== "function") return;
+      try {
+        fn();
+      } catch {
+        // Ignora falhas de limpeza para não travar a próxima navegação.
+      }
+    };
+
+    const navCtx: HubContext = {
+      get status() {
+        return sharedCtx.status;
+      },
+      navigate: sharedCtx.navigate,
+      consumeNavigationTarget: sharedCtx.consumeNavigationTarget,
+      refresh: sharedCtx.refresh,
+      setPrefs: sharedCtx.setPrefs,
+      hero: sharedCtx.hero,
+      getPageState: sharedCtx.getPageState,
+      setPageState: sharedCtx.setPageState,
+      refreshCounters: sharedCtx.refreshCounters,
+      get onLeave() {
+        return disposed ? undefined : onLeave;
+      },
+      set onLeave(fn: (() => void) | undefined) {
+        if (disposed) {
+          runCleanup(fn);
+          return;
+        }
+        onLeave = fn;
+      },
+    };
+
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      const leave = onLeave;
+      onLeave = undefined;
+      runCleanup(leave);
+    };
+
+    return { ctx: navCtx, dispose };
+  }
 
   async function activateStatus() {
     const models = dictationModel(status).state;
@@ -770,8 +825,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (hasMountedPage) {
       pageScrollTop.set(current, scroll.scrollTop ?? 0);
     }
-    ctx.onLeave?.();
-    ctx.onLeave = undefined;
+    const previousNavigation = activeNavigation;
+    activeNavigation = null;
+    previousNavigation?.dispose();
+    const navigation = createNavigationScope();
+    activeNavigation = navigation;
     pendingTarget = options.target ?? null;
     current = def.id;
     topbarTitle.textContent = def.title();
@@ -806,28 +864,33 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     let failed = false;
     try {
       if (renderer) {
-        await renderer(page_, ctx);
+        await renderer(page_, navigation.ctx);
       } else {
         page_.append(hero(def.id, def.title(), def.subtitle?.() ?? null));
         const container = h("div", { id: "settings-root" });
         page_.append(container);
         const cleanup = await opts.renderNotch(def.id, container);
-        if (typeof cleanup === "function") ctx.onLeave = cleanup;
+        if (typeof cleanup === "function") {
+          if (token !== rendering) {
+            navigation.dispose();
+          }
+          navigation.ctx.onLeave = cleanup;
+        }
       }
     } catch {
       failed = true;
     } finally {
       clearTimeout(loading);
     }
-    if (token !== rendering) return;
+    if (token !== rendering) {
+      navigation.dispose();
+      return;
+    }
     if (failed) {
-      const leave = ctx.onLeave as (() => void) | undefined;
-      try {
-        leave?.();
-      } catch {
-        // Ignore cleanup failures from a broken page render.
+      navigation.dispose();
+      if (activeNavigation === navigation) {
+        activeNavigation = null;
       }
-      ctx.onLeave = undefined;
       clear(page_);
       page_.append(
         hero(def.id, def.title(), def.subtitle?.() ?? null, [], true),
@@ -1165,7 +1228,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         closeDrawer(false);
         void show(page, anchor, { userInitiated: true, target });
       },
-      setPrefs: (change) => ctx.setPrefs(change),
+      setPrefs: (change) => sharedCtx.setPrefs(change),
       getDictationEnabled: () => status.prefs.enabled,
       getShortcutBindings: opts.getShortcutBindings,
     });
@@ -1307,7 +1370,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   void onEvent<FlowPrefs>("flow-prefs", (prefs) => {
     status = { ...status, prefs };
     drawStatus();
-  }).then(() => ctx.refresh());
+  }).then(() => sharedCtx.refresh());
   void onEvent<ModelsStatus>("speech-models", (models) => {
     status = { ...status, models };
     drawStatus();
