@@ -29,3 +29,7 @@ Entra o que foi para a `main` depois da tag `windows-v0.9.5`.
 
 - O defeito do Shift direito foi apenas investigado (causa não confirmada). **Não há correção nesta versão.**
 - Voz, celular e uso por vários dias seguem pendentes de validação real.
+
+## Não testado em hardware
+
+- Instalação no PC real, voz, celular e conta GitHub real: não testados.
