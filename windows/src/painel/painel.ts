@@ -1411,6 +1411,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         return;
       }
       if (o.label) slot.append(h("div", { class: "pn-wtext", text: o.label }));
+      // A transcrição de um áudio aparece mesmo antes de o player carregar.
+      const heard = o.kind === "audio" || o.kind === "voice" ? o.caption : "";
+      if (heard && heard !== o.label)
+        slot.append(h("div", { class: "pn-caption", text: heard }));
       if (entry?.state === "loading")
         slot.append(status(doc ? "Salvando…" : "Carregando…"));
       else if (entry?.state === "fail")

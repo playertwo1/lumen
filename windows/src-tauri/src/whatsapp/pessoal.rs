@@ -28,7 +28,6 @@ use super::model::{self, Media, Message};
 use super::provider::{self, Provider, WaError};
 use super::store::{self, More, Store, StoreError, StoreSnapshot, StoredMessage};
 use super::voz;
-use crate::speech;
 
 pub const DEFAULT_PORT: u16 = 8092;
 pub const DEFAULT_APPROVAL_PORT: u16 = 8093;
@@ -1266,26 +1265,6 @@ fn voz_tmp_dir() -> PathBuf {
     crate::platform::local_dir().join("voz-tmp")
 }
 
-/// Um áudio por vez em todo o app, mesmo que dois trabalhadores se sobreponham numa troca de geração.
-static ONE_AT_A_TIME: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-
-/// O modelo que o dono escolheu para o ditado (a mesma escolha do Anotador e do ditado).
-fn dictation_profile() -> speech::DictationProfile {
-    APP.get()
-        .and_then(crate::flow::get)
-        .map(|flow| {
-            speech::DictationProfile::from_pref(
-                &flow
-                    .store
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .prefs
-                    .speech_model,
-            )
-        })
-        .unwrap_or(speech::DictationProfile::Whisper)
-}
-
 /// Liga o trabalhador dos áudios, se há o que fazer e nenhum trabalhador desta geração.
 fn kick_worker(gen: u64) {
     {
@@ -1326,7 +1305,7 @@ async fn transcribe_one(gen: u64, job: voz::Job) {
         s.provider.clone()
     };
     let Some(provider) = provider else { return };
-    let Some(transcribe) = voz::dictation_transcriber(dictation_profile()) else {
+    let Some(transcribe) = voz::dictation_transcriber(voz::dictation_profile(APP.get())) else {
         audit(voz::Code::NoModel.audit_word(), Some(&job.chat), 0);
         return;
     };
@@ -1336,7 +1315,7 @@ async fn transcribe_one(gen: u64, job: voz::Job) {
         transcribe,
     };
     let result = {
-        let _one = ONE_AT_A_TIME.lock().await;
+        let _one = voz::ONE_AT_A_TIME.lock().await;
         voz::process(&provider, &job, &env).await
     };
     match result {

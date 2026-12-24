@@ -382,3 +382,51 @@ test("vídeo, documento e foto antiga só carregam quando pedidos, e a falha ofe
   assert.ok(calls.includes("doc:m2"));
   assert.match(page.textContent, /Salvo\./);
 });
+
+test("a transcrição de um áudio recebido aparece no balão junto do player", async (t) => {
+  setup(t, [], () => null);
+  const chat = "5500000000009@s.whatsapp.net";
+  internals.invoke = async (cmd) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_wa_conversation")
+      return {
+        id: chat,
+        name: "Dora Sintetica",
+        isGroup: false,
+        messages: [
+          {
+            id: "m1",
+            chat,
+            sender: chat,
+            senderName: "Dora Sintetica",
+            text: "[áudio] frase sintética",
+            media: { kind: "voice", seconds: null },
+            date: 1_700_000_000_000,
+            fromMe: false,
+            mentionsMe: false,
+          },
+        ],
+      };
+    if (cmd === "painel_wa_chats")
+      return [
+        {
+          id: chat,
+          name: "Dora Sintetica",
+          isGroup: false,
+          lastActivity: 1,
+          unread: 0,
+          last: null,
+        },
+      ];
+    if (cmd === "painel_wa_live_media")
+      return { mime: "audio/ogg", base64: "T2dnUw==" };
+    return undefined;
+  };
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 6; i++) await flush();
+  assert.equal(page.find("audio").length, 1);
+  assert.match(page.textContent, /frase sintética/);
+});
