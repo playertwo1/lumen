@@ -1000,9 +1000,23 @@ function caladasRow(
   settingsState.pageCleanups.push(dispose);
 
   const clearLegacyMute = (alertType?: string) => {
-    if (!alertType || !settingsState.settings.falaCaladas?.[alertType]) return;
-    const next = { ...(settingsState.settings.falaCaladas ?? {}) };
-    delete next[alertType];
+    const current = settingsState.settings.falaCaladas;
+    if (!alertType || !current) return;
+    let changed = false;
+    const next = { ...current };
+    if (next[alertType] !== undefined) {
+      delete next[alertType];
+      changed = true;
+    }
+    if (alertType === "instrucao") {
+      for (const k of Object.keys(next)) {
+        if (k.startsWith(INSTRUCAO_PREFIX)) {
+          delete next[k];
+          changed = true;
+        }
+      }
+    }
+    if (!changed) return;
     settingsState.settings.falaCaladas = next;
     void save();
   };
@@ -1057,6 +1071,7 @@ function caladasRow(
           if (typeof ate !== "number" || ate <= now || cobertos.has(kind))
             continue;
           if (kind.startsWith(INSTRUCAO_PREFIX)) {
+            if (cobertos.has("instrucao")) continue;
             const id = kind.slice(INSTRUCAO_PREFIX.length);
             const inst = instrucoes.find((i) => i.id === id);
             if (!inst) continue;
@@ -1188,15 +1203,18 @@ function caladasRow(
             ? (h("button", {
                 type: "button",
                 text: "Reativar",
-                "aria-label": `Reativar ${label}`,
                 "data-focus-key": `proativo-summary-action-${alertType}`,
               }) as HTMLButtonElement)
             : (h("button", {
                 type: "button",
                 text: "Silenciar 7 dias",
-                "aria-label": `Silenciar ${label} por 7 dias`,
                 "data-focus-key": `proativo-summary-action-${alertType}`,
               }) as HTMLButtonElement);
+          setContextualLabel(
+            actionBtn,
+            activeRule ? "Reativar" : "Silenciar 7 dias",
+            label,
+          );
           actionBtn.addEventListener("click", async () => {
             if (actionBtn.getAttribute("aria-disabled") === "true") return;
             actionBtn.setAttribute("aria-disabled", "true");

@@ -2023,6 +2023,143 @@ impl BatchSession {
         }
     }
 
+    /// Arquiva um lote de mensagens `(id, account)` preservando a ordem dos resultados.
+    /// IDs nativos rodam em paralelo limitado (até 10); IDs numéricos do MailCraft usam
+    /// `execute_batch` com comandos `mail.move` de ID único em pipeline.
+    pub async fn archive_batch(&mut self, items: &[(&str, &str)]) -> Vec<Result<(), String>> {
+        self.move_batch(items, Pasta::Arquivo, false).await
+    }
+
+    /// Devolve um lote de mensagens `(id, account)` à Entrada preservando a ordem dos resultados.
+    pub async fn restore_archived_batch(
+        &mut self,
+        items: &[(&str, &str)],
+    ) -> Vec<Result<(), String>> {
+        self.move_batch(items, Pasta::Entrada, true).await
+    }
+
+    async fn move_batch(
+        &mut self,
+        items: &[(&str, &str)],
+        pasta: Pasta,
+        allow_reconnect: bool,
+    ) -> Vec<Result<(), String>> {
+        if items.is_empty() {
+            return Vec::new();
+        }
+        let mut results: Vec<Option<Result<(), String>>> = (0..items.len()).map(|_| None).collect();
+        let mut native_slots: Vec<(usize, String)> = Vec::new();
+        let mut mc_slots: Vec<(usize, u64, &str)> = Vec::new();
+
+        for (idx, &(id, account)) in items.iter().enumerate() {
+            if nativo::e_nativo(id) {
+                native_slots.push((idx, id.to_string()));
+            } else {
+                match id.trim().parse::<u64>() {
+                    Ok(num) => mc_slots.push((idx, num, account)),
+                    Err(_) => {
+                        results[idx] =
+                            Some(Err(format!("ID de mensagem MailCraft inválido: `{id}`")));
+                    }
+                }
+            }
+        }
+
+        if !native_slots.is_empty() {
+            let sem = std::sync::Arc::new(tokio::sync::Semaphore::new(
+                super::limpeza::CLEANUP_CHUNK_SIZE,
+            ));
+            let mut set = tokio::task::JoinSet::new();
+            for (idx, id) in native_slots {
+                let sem = std::sync::Arc::clone(&sem);
+                set.spawn(async move {
+                    let _permit = match sem.acquire_owned().await {
+                        Ok(p) => p,
+                        Err(_) => return (idx, Err("Semáforo de lote encerrado.".to_string())),
+                    };
+                    (idx, nativo::mover(&id, pasta).await)
+                });
+            }
+            while let Some(joined) = set.join_next().await {
+                if let Ok((idx, res)) = joined {
+                    results[idx] = Some(res);
+                }
+            }
+        }
+
+        if !mc_slots.is_empty() {
+            if let Err(err) = self.ensure_ready(allow_reconnect).await {
+                for (idx, _, _) in mc_slots {
+                    results[idx] = Some(Err(err.clone()));
+                }
+            } else {
+                let folders = self.folders.as_ref().expect("folder.list em cache");
+                let inboxes = if matches!(pasta, Pasta::Entrada) {
+                    Some(extract_inbox_folders(folders))
+                } else {
+                    None
+                };
+                let mut cmd_slots: Vec<usize> = Vec::with_capacity(mc_slots.len());
+                let mut cmds: Vec<(&str, Value)> = Vec::with_capacity(mc_slots.len());
+                for (idx, num, account) in mc_slots {
+                    let target_folder = match pasta {
+                        Pasta::Arquivo => archive_folder_for(folders, account).ok_or_else(|| {
+                            "Não encontrei a pasta Arquivo desta conta no MailCraft. Nada foi movido.".to_string()
+                        }),
+                        Pasta::Entrada => inboxes
+                            .as_ref()
+                            .and_then(|list| {
+                                list.iter()
+                                    .find(|(_, email)| {
+                                        !account.trim().is_empty()
+                                            && email.eq_ignore_ascii_case(account.trim())
+                                    })
+                                    .map(|(f, _)| *f)
+                            })
+                            .ok_or_else(|| {
+                                "Não encontrei a Entrada no MailCraft para devolver a mensagem.".to_string()
+                            }),
+                        _ => Err("Pasta não suportada para movimento em lote.".to_string()),
+                    };
+                    match target_folder {
+                        Ok(folder) => {
+                            cmd_slots.push(idx);
+                            cmds.push(("mail.move", json!({ "folder": folder, "ids": [num] })));
+                        }
+                        Err(e) => {
+                            results[idx] = Some(Err(e));
+                        }
+                    }
+                }
+                if !cmds.is_empty() {
+                    let outcome = self
+                        .transport
+                        .as_mut()
+                        .expect("transport conectado")
+                        .execute_batch(&cmds)
+                        .await;
+                    if outcome.transport_broken {
+                        let first_err = outcome
+                            .results
+                            .iter()
+                            .find_map(|r| r.as_ref().err())
+                            .cloned()
+                            .unwrap_or_else(|| "Conexão com o MailCraft interrompida.".to_string());
+                        self.drop_broken_transport(&first_err).await;
+                    }
+                    for (idx, res) in cmd_slots.into_iter().zip(outcome.results) {
+                        results[idx] = Some(res.map(|_| ()));
+                    }
+                }
+            }
+        }
+
+        results
+            .into_iter()
+            .map(|r| r.unwrap_or_else(|| Err("Falha interna no lote de e-mails.".to_string())))
+            .collect()
+    }
+
     pub async fn close(mut self) {
         if let Some(tr) = self.transport.take() {
             tr.close().await;

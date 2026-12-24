@@ -45,16 +45,24 @@ class PreCommitCheckTests(unittest.TestCase):
             recorded.append(list(cmd))
             return mock.Mock(returncode=0)
 
-        with (
-            mock.patch.object(mod, "resolve_local_bin", return_value="/fake/biome"),
-            mock.patch.object(mod.subprocess, "run", side_effect=fake_run),
-        ):
-            errors = mod.run_scoped_biome_checks(
-                False,
-                ["windows/firefox-extension/fundo.js"],
-                ["windows/firefox-extension/fundo.js"],
-                ["windows"],
-            )
+        with tempfile.TemporaryDirectory() as td:
+            tmp_root = Path(td)
+            (tmp_root / "windows" / "node_modules").mkdir(parents=True)
+            target = tmp_root / "windows" / "firefox-extension" / "fundo.js"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text("// stub\n", encoding="utf-8")
+
+            with (
+                mock.patch.object(mod, "ROOT", tmp_root),
+                mock.patch.object(mod, "resolve_local_bin", return_value="/fake/biome"),
+                mock.patch.object(mod.subprocess, "run", side_effect=fake_run),
+            ):
+                errors = mod.run_scoped_biome_checks(
+                    False,
+                    ["windows/firefox-extension/fundo.js"],
+                    ["windows/firefox-extension/fundo.js"],
+                    ["windows"],
+                )
 
         self.assertEqual(errors, [])
         self.assertEqual(len(recorded), 2)

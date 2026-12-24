@@ -523,12 +523,8 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
     "pn-dia-right",
     "hub-groups",
     "hub-side",
-    "notes-items",
-    "kb-clean-rows",
     "hub-palette-tabs",
     "hub-palette-results",
-    // Chips de repositório da página de ajudantes: cada um é um botão (já focável).
-    "aj-repo-chips",
   ]);
 
   const entryStylesheets = [
@@ -571,6 +567,47 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
     [],
     `Read-only scrollable containers missing scrollableRegion():\n  - ${missing.join("\n  - ")}`,
   );
-  assert.ok(scrollableRegionClasses.has("pn-cotas"));
-  assert.ok(scrollableRegionClasses.has("cb-preview-body"));
+  for (const cls of [
+    "pn-cotas",
+    "cb-preview-body",
+    "plan-rows",
+    "pn-rows",
+    "notes-items",
+    "kb-clean-rows",
+    "aj-repo-chips",
+  ]) {
+    assert.ok(
+      scrollableRegionClasses.has(cls),
+      `expected .${cls} to be wrapped with scrollableRegion()`,
+    );
+  }
+
+  // Per-call-site guard: bounded scrollable lists must not have unwrapped h("div", { class: ... }) sites.
+  const perSiteChecked = [
+    { rel: "views/mailplan.ts", cls: "plan-rows" },
+    { rel: "painel/aba-github.ts", cls: "pn-rows" },
+    { rel: "hub/pages/notes.ts", cls: "notes-items" },
+    { rel: "hub/pages/kanban.ts", cls: "kb-clean-rows" },
+    { rel: "hub/pages/ajudantes.ts", cls: "aj-repo-chips" },
+  ];
+  for (const { rel, cls } of perSiteChecked) {
+    const src = readFileSync(resolve(srcDir, rel), "utf8");
+    const creationRe = new RegExp(
+      `\\bh\\(\\s*["']div["']\\s*,\\s*\\{[^}]*\\bclass\\s*:\\s*["'\`][^"'\`]*\\b${cls}\\b[^"'\`]*["'\`]`,
+      "g",
+    );
+    const sites = [...src.matchAll(creationRe)];
+    assert.ok(
+      sites.length > 0,
+      `expected at least one .${cls} creation in ${rel}`,
+    );
+    for (const m of sites) {
+      const before = src.slice(Math.max(0, m.index - 40), m.index);
+      assert.match(
+        before,
+        /scrollableRegion\s*\(\s*$/,
+        `unwrapped .${cls} creation in ${rel} must be passed to scrollableRegion()`,
+      );
+    }
+  }
 });

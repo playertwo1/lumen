@@ -22,6 +22,9 @@ const GROUPS: &[(&str, &str)] = &[("promocao", "promocoes"), ("notificacao", "av
 /// Grupo com menos mensagens que isto não é proposto.
 pub const MIN_GROUP: usize = 2;
 
+/// Tamanho do lote de arquivamento/desfazer em paralelo limitado.
+pub const CLEANUP_CHUNK_SIZE: usize = 10;
+
 /// O nome da pasta do Outlook clássico no diário (o MailCraft usa a pasta Arquivo da conta).
 const JOURNAL_FOLDER: &str = "Arquivo";
 const JOURNAL_SUBJECT: &str = "Arquivado em lote";
@@ -64,6 +67,25 @@ pub trait Mailbox {
     ) -> Result<(), String>;
     /// Devolve a mensagem à Entrada da conta dela.
     async fn restore(&self, entry_id: &str, account: &str) -> Result<(), String>;
+
+    /// Arquiva um lote de mensagens `(entry_id, account)` na ordem recebida.
+    /// Implementações com suporte a concorrência limitada ou pipeline sobrescrevem este método.
+    async fn archive_batch(&self, items: &[(&str, &str)]) -> Vec<Result<(), String>> {
+        let mut results = Vec::with_capacity(items.len());
+        for &(entry_id, account) in items {
+            results.push(self.archive(entry_id, account, || Ok(())).await);
+        }
+        results
+    }
+
+    /// Devolve um lote de mensagens `(entry_id, account)` à Entrada na ordem recebida.
+    async fn restore_batch(&self, items: &[(&str, &str)]) -> Vec<Result<(), String>> {
+        let mut results = Vec::with_capacity(items.len());
+        for &(entry_id, account) in items {
+            results.push(self.restore(entry_id, account).await);
+        }
+        results
+    }
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -78,15 +100,17 @@ pub struct Archived {
 
 /// Arquiva, uma por vez, as mensagens do grupo cujos ids o dono deixou marcados. Ids que não estão
 /// no grupo são ignorados. Para no primeiro erro (o que já foi arquivado fica em `done`).
+#[cfg(test)]
 pub async fn archive_chosen<M: Mailbox>(
     mailbox: &M,
     group: &Group,
     chosen: &[String],
     mut record: impl FnMut(usize, &Message) -> Result<(), String> + Send,
 ) -> Archived {
+    let chosen_set: std::collections::HashSet<&str> = chosen.iter().map(String::as_str).collect();
     let mut out = Archived::default();
     for (index, m) in group.messages.iter().enumerate() {
-        if !chosen.contains(&card_id(m)) {
+        if !chosen_set.contains(card_id(m).as_str()) {
             continue;
         }
         let result = mailbox
@@ -102,6 +126,52 @@ pub async fn archive_chosen<M: Mailbox>(
                 out.failed = Some(e);
                 break;
             }
+        }
+    }
+    out
+}
+
+/// Arquiva em blocos de até `CLEANUP_CHUNK_SIZE` mensagens com uma única persistência de diário
+/// por bloco antes dos movimentos remotos. Para no primeiro bloco que tiver erro (sem iniciar os
+/// blocos seguintes), preservando todas as tentativas gravadas para o Desfazer.
+pub async fn archive_chosen_batched<M: Mailbox>(
+    mailbox: &M,
+    group: &Group,
+    chosen: &[String],
+    mut record_chunk: impl FnMut(usize, &[&Message]) -> Result<(), String> + Send,
+) -> Archived {
+    let chosen_set: std::collections::HashSet<&str> = chosen.iter().map(String::as_str).collect();
+    let selected: Vec<&Message> = group
+        .messages
+        .iter()
+        .filter(|m| chosen_set.contains(card_id(m).as_str()))
+        .collect();
+    let mut out = Archived::default();
+    let mut seq = 0usize;
+    for chunk in selected.chunks(CLEANUP_CHUNK_SIZE) {
+        if let Err(e) = record_chunk(seq, chunk) {
+            out.failed = Some(e);
+            break;
+        }
+        out.recoverable = true;
+        seq += chunk.len();
+        let targets: Vec<(&str, &str)> = chunk
+            .iter()
+            .map(|m| (m.entry_id.as_str(), m.account.as_str()))
+            .collect();
+        let results = mailbox.archive_batch(&targets).await;
+        let mut chunk_failed = false;
+        for (m, res) in chunk.iter().zip(results) {
+            match res {
+                Ok(()) => out.done.push((*m).clone()),
+                Err(e) => {
+                    chunk_failed = true;
+                    out.failed.get_or_insert(e);
+                }
+            }
+        }
+        if chunk_failed {
+            break;
         }
     }
     out
@@ -184,15 +254,22 @@ pub struct Undone {
     pub first_error: Option<String>,
 }
 
-/// Devolve todas as entradas à Entrada. Uma falha não impede as outras.
+/// Devolve todas as entradas à Entrada em blocos de até `CLEANUP_CHUNK_SIZE`. Uma falha não impede as outras.
 pub async fn undo_batch<M: Mailbox>(mailbox: &M, entries: &[JournalEntry]) -> Undone {
     let mut out = Undone::default();
-    for e in entries {
-        match mailbox.restore(&e.entry_id, &e.account).await {
-            Ok(()) => out.restored.push(e.id.clone()),
-            Err(err) => {
-                out.failed += 1;
-                out.first_error.get_or_insert(err);
+    for chunk in entries.chunks(CLEANUP_CHUNK_SIZE) {
+        let targets: Vec<(&str, &str)> = chunk
+            .iter()
+            .map(|e| (e.entry_id.as_str(), e.account.as_str()))
+            .collect();
+        let results = mailbox.restore_batch(&targets).await;
+        for (e, res) in chunk.iter().zip(results) {
+            match res {
+                Ok(()) => out.restored.push(e.id.clone()),
+                Err(err) => {
+                    out.failed += 1;
+                    out.first_error.get_or_insert(err);
+                }
             }
         }
     }
@@ -597,5 +674,64 @@ mod tests {
         ] {
             assert!(!code.contains(forbidden), "{forbidden}");
         }
+    }
+
+    #[test]
+    fn archive_chosen_batched_chunks_and_stops_on_chunk_error() {
+        struct BatchFake {
+            fail_on_chunk: usize,
+            calls: std::sync::atomic::AtomicUsize,
+        }
+        impl Mailbox for BatchFake {
+            async fn archive(
+                &self,
+                _entry_id: &str,
+                _account: &str,
+                before_move: impl FnOnce() -> Result<(), String> + Send,
+            ) -> Result<(), String> {
+                before_move()
+            }
+            async fn restore(&self, _entry_id: &str, _account: &str) -> Result<(), String> {
+                Ok(())
+            }
+            async fn archive_batch(&self, items: &[(&str, &str)]) -> Vec<Result<(), String>> {
+                let n = self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+                if n == self.fail_on_chunk {
+                    return items
+                        .iter()
+                        .map(|_| Err("falha de rede".to_string()))
+                        .collect();
+                }
+                items.iter().map(|_| Ok(())).collect()
+            }
+        }
+
+        let items: Vec<_> = (0..25)
+            .map(|i| item(i, P, "promocao", "apagar", ""))
+            .collect();
+        let groups = propose(&items, &km());
+        let group = groups[0].clone();
+        let chosen = ids(&group);
+        let fake = BatchFake {
+            fail_on_chunk: 2,
+            calls: std::sync::atomic::AtomicUsize::new(0),
+        };
+        let mut recorded_chunks = 0usize;
+        let out = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(archive_chosen_batched(&fake, &group, &chosen, |_, _| {
+                recorded_chunks += 1;
+                Ok(())
+            }));
+        assert_eq!(
+            fake.calls.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "para no segundo bloco que falhou"
+        );
+        assert_eq!(recorded_chunks, 2, "grava 1 vez por bloco");
+        assert_eq!(out.done.len(), 10, "primeiro bloco de 10 arquivado");
+        assert!(out.failed.is_some());
     }
 }

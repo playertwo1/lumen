@@ -13,7 +13,14 @@ import { h } from "../views/dom";
 import { t } from "../i18n/i18n";
 
 /** The palette on screen, if any: there is never more than one. */
-let closeOpen: (() => void) | null = null;
+let closeOpen: ((restoreFocus?: boolean) => void) | null = null;
+/** The dot trigger that owns the currently open palette, if any. */
+let openOwner: HTMLElement | null = null;
+
+/** Closes any open pill color palette without restoring focus (used by settings lifecycle). */
+export function closeColorPalette(): void {
+  closeOpen?.(false);
+}
 
 /**
  * `colors` reads the preference as it is now, `pick` is given the next one.
@@ -38,7 +45,7 @@ export function colorDot(
   });
 
   const open = () => {
-    closeOpen?.();
+    closeOpen?.(false);
     const palette = h("div", {
       class: "palette",
       role: "dialog",
@@ -57,11 +64,18 @@ export function colorDot(
       document.removeEventListener?.("mousedown", outside, true);
       window.removeEventListener?.("resize", onResize);
       window.removeEventListener?.("scroll", onScroll, true);
-      if (closeOpen === closeWithoutRestore) closeOpen = null;
-      releaseTrap?.({ restoreFocus });
+      if (closeOpen === close) {
+        closeOpen = null;
+        openOwner = null;
+      }
+      const canRestore =
+        restoreFocus &&
+        (typeof dot.isConnected === "boolean"
+          ? dot.isConnected
+          : dot.parentNode !== null);
+      releaseTrap?.({ restoreFocus: canRestore });
       releaseTrap = null;
     };
-    const closeWithoutRestore = () => close(false);
     const outside = (e: Event) => {
       const at = e.target as Node;
       if (!palette.contains(at) && at !== dot) close(false);
@@ -121,7 +135,8 @@ export function colorDot(
     document.addEventListener("mousedown", outside, true);
     window.addEventListener("resize", onResize);
     window.addEventListener("scroll", onScroll, true);
-    closeOpen = closeWithoutRestore;
+    closeOpen = close;
+    openOwner = dot;
     releaseTrap = trapFocus(palette, {
       initialFocus,
       onEscape: () => close(true),
@@ -131,12 +146,20 @@ export function colorDot(
     });
   };
 
-  dot.addEventListener("click", () => (closeOpen ? closeOpen() : open()));
+  const toggle = (restoreFocusOnClose: boolean) => {
+    if (openOwner === dot && closeOpen) {
+      closeOpen(restoreFocusOnClose);
+      return;
+    }
+    open();
+  };
+
+  dot.addEventListener("click", () => toggle(false));
   dot.addEventListener("keydown", (e) => {
     const key = (e as KeyboardEvent).key;
     if (key !== "Enter" && key !== " ") return;
     e.preventDefault();
-    open();
+    toggle(true);
   });
   return dot;
 }

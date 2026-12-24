@@ -1,10 +1,12 @@
 // Small pieces every settings section draws with.
 
+import { onEvent } from "../core/bridge";
 import { alertBanner, statusBanner } from "../core/live-region";
 import { userErrorBanner, userErrorText } from "../core/user-error";
 import {
   anchor,
   createInlineConfirmScope,
+  errorState,
   type InlineConfirmScope,
 } from "../hub/ui";
 import {
@@ -118,6 +120,135 @@ export function wireDestructiveAction(
 export function setSwitch(el: HTMLElement, on: boolean) {
   el.classList.toggle("on", on);
   el.setAttribute("aria-checked", String(on));
+}
+
+export interface BindSettingsSectionOptions<T> {
+  section: HTMLElement;
+  stateBox: HTMLElement;
+  enableRow: HTMLElement;
+  body: HTMLElement;
+  event: string;
+  load: () => Promise<T | null>;
+  onView: (view: T) => void;
+  errorTitle: string;
+  errorDetail: string;
+  retryLabel?: string;
+  subscribe?: (
+    event: string,
+    handler: (payload: T) => void,
+  ) => Promise<() => void>;
+}
+
+/**
+ * Manages a settings section's initial load, guarded retry/reload, errorState
+ * fallback before the first valid view, and onEvent teardown once the section
+ * is disconnected from the DOM.
+ */
+export function bindSettingsSection<T>(
+  opts: BindSettingsSectionOptions<T>,
+): () => Promise<void> {
+  let hasView = false;
+  let loading = false;
+
+  const showLoadError = () => {
+    if (hasView) return;
+    opts.enableRow.style.display = "none";
+    opts.body.style.display = "none";
+    clear(opts.stateBox);
+    opts.stateBox.append(
+      errorState(
+        opts.errorTitle,
+        opts.errorDetail,
+        () => void reload(),
+        opts.retryLabel ?? "Tentar de novo",
+      ),
+    );
+  };
+
+  const apply = (v: T | null) => {
+    if (!v) {
+      showLoadError();
+      return;
+    }
+    clear(opts.stateBox);
+    opts.enableRow.style.display = "";
+    hasView = true;
+    opts.onView(v);
+  };
+
+  const reload = async () => {
+    if (loading) return;
+    loading = true;
+    try {
+      const v = await opts.load();
+      apply(v);
+    } catch {
+      showLoadError();
+    } finally {
+      loading = false;
+    }
+  };
+
+  void reload();
+  let off: (() => void) | null = null;
+  const subscribe = opts.subscribe ?? onEvent;
+  void subscribe(opts.event, (v) => {
+    if (!opts.section.isConnected && hasView) {
+      off?.();
+      return;
+    }
+    apply(v);
+  }).then((unlisten) => {
+    off = unlisten;
+  });
+
+  return reload;
+}
+
+export interface WireConnectionTestOptions<T> {
+  beforeTest?: () => Promise<boolean>;
+  test: () => Promise<T>;
+  onTestingChange: (testing: boolean) => void;
+  onResult: (result: T) => void;
+  onReset?: () => void;
+  errorHost: HTMLElement;
+  errorFallback: string;
+  errorContext: string;
+}
+
+/**
+ * Wires a connection-test button on top of `guardAsyncButton`, supporting an
+ * optional pre-test hook (aborting without clearing `errorHost` if it returns
+ * false), testing-state updates, and `userErrorBanner` error output.
+ */
+export function wireConnectionTest<T>(
+  btn: HTMLButtonElement,
+  opts: WireConnectionTestOptions<T>,
+): void {
+  btn.addEventListener(
+    "click",
+    guardAsyncButton(btn, async () => {
+      if (opts.beforeTest && !(await opts.beforeTest())) return;
+      clear(opts.errorHost);
+      opts.onReset?.();
+      opts.onTestingChange(true);
+      try {
+        const result = await opts.test();
+        opts.onResult(result);
+      } catch (err) {
+        opts.onReset?.();
+        clear(opts.errorHost);
+        opts.errorHost.append(
+          userErrorBanner(err, {
+            fallback: opts.errorFallback,
+            context: opts.errorContext,
+          }),
+        );
+      } finally {
+        opts.onTestingChange(false);
+      }
+    }),
+  );
 }
 
 /**

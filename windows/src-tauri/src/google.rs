@@ -244,6 +244,21 @@ pub struct GoogleCalendarEvent {
     /// Link de videochamada (Meet, Zoom ou Teams) do evento, se houver.
     #[serde(default)]
     pub meeting_link: Option<String>,
+    /// Participantes do evento (somente em memória; nunca gravados em disco ou log).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub attendees: Vec<GoogleCalendarAttendee>,
+    /// Organizador do evento, quando informado pela API.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub organizer: Option<GoogleCalendarAttendee>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GoogleCalendarAttendee {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub email: Option<String>,
 }
 
 /// Leitura da agenda principal. Não carrega token, e os estados não se misturam com o Cal.com.
@@ -2106,6 +2121,22 @@ struct CalendarEventDateTime {
 }
 
 #[derive(Deserialize)]
+struct CalendarAttendeeRaw {
+    email: Option<String>,
+    #[serde(rename = "displayName")]
+    display_name: Option<String>,
+    #[serde(rename = "self")]
+    is_self: Option<bool>,
+}
+
+#[derive(Deserialize)]
+struct CalendarOrganizerRaw {
+    email: Option<String>,
+    #[serde(rename = "displayName")]
+    display_name: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct CalendarEventRaw {
     id: Option<String>,
     summary: Option<String>,
@@ -2120,6 +2151,9 @@ struct CalendarEventRaw {
     hangout_link: Option<String>,
     #[serde(rename = "conferenceData")]
     conference_data: Option<CalendarConferenceData>,
+    #[serde(default)]
+    attendees: Vec<CalendarAttendeeRaw>,
+    organizer: Option<CalendarOrganizerRaw>,
 }
 
 #[derive(Deserialize)]
@@ -2173,6 +2207,41 @@ fn map_calendar_event(raw: CalendarEventRaw) -> Option<GoogleCalendarEvent> {
             }))
             .chain([raw.location.as_deref(), raw.description.as_deref()]),
     );
+    let attendees: Vec<GoogleCalendarAttendee> = raw
+        .attendees
+        .into_iter()
+        .filter(|a| a.is_self != Some(true))
+        .filter_map(|a| {
+            let name = a
+                .display_name
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            let email = a
+                .email
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty());
+            if name.is_none() && email.is_none() {
+                None
+            } else {
+                Some(GoogleCalendarAttendee { name, email })
+            }
+        })
+        .collect();
+    let organizer = raw.organizer.and_then(|o| {
+        let name = o
+            .display_name
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        let email = o
+            .email
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        if name.is_none() && email.is_none() {
+            None
+        } else {
+            Some(GoogleCalendarAttendee { name, email })
+        }
+    });
     Some(GoogleCalendarEvent {
         id,
         summary: raw
@@ -2188,6 +2257,8 @@ fn map_calendar_event(raw: CalendarEventRaw) -> Option<GoogleCalendarEvent> {
         status: raw.status,
         time_zone,
         meeting_link,
+        attendees,
+        organizer,
     })
 }
 
@@ -2801,6 +2872,7 @@ mod tests {
             time_zone: TODO_TIME_ZONE.into(),
             alert_minutes: 15,
             priority: TodoPriority::Normal,
+            tags: Vec::new(),
             subtasks: Vec::new(),
             recurrence: None,
             series_id: None,

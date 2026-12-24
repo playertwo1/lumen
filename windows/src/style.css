@@ -3,6 +3,7 @@
 @import "./tokens.css";
 @import "./user-error.css";
 @import "./core/targets.css";
+@import "./core/controls.css";
 @import "./views/companion-popover.css";
 
 /* Coucou for Windows — same palette, sizes and type scale as the macOS island.
@@ -25,6 +26,10 @@ body {
   -webkit-font-smoothing: antialiased;
   user-select: none;
   cursor: default;
+}
+
+[hidden] {
+  display: none !important;
 }
 
 #root {
@@ -223,7 +228,6 @@ body {
   cursor: pointer;
 }
 
-.island-status-pill[hidden] { display: none; }
 .island-status-pill .dot { width: 6px; height: 6px; border-radius: 50%; }
 
 /* AP03: indicador da observação, no mesmo estilo da linha de sinais; desloca para baixo quando
@@ -834,10 +838,6 @@ body {
   box-sizing: border-box;
 }
 
-.header-mais-menu[hidden] {
-  display: none;
-}
-
 .header-mais-item {
   width: 100%;
   min-height: 25px;
@@ -1032,6 +1032,10 @@ body {
   background: transparent;
   font: 500 11px var(--font);
   cursor: default;
+}
+
+.link-btn.muted {
+  color: var(--dim-3);
 }
 
 .icon-btn {
@@ -1753,7 +1757,7 @@ input[type="range"]::-webkit-slider-thumb {
   resize: vertical;
   min-height: 44px;
   padding: 6px 10px;
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid var(--control-border);
   border-radius: var(--radius-lg);
   background: rgba(255, 255, 255, 0.09);
   font: 400 12px var(--font);
@@ -2143,7 +2147,7 @@ input[type="range"]::-webkit-slider-thumb {
   box-sizing: border-box;
   padding: 6px 9px;
   border-radius: var(--radius-sm);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+  border: 1px solid var(--control-border);
   background: rgba(255, 255, 255, 0.06);
   color: var(--ink-2);
   font: 400 12px var(--font);
@@ -2174,11 +2178,6 @@ input[type="range"]::-webkit-slider-thumb {
   display: flex;
   flex-direction: column;
   gap: 4px;
-}
-
-.chat-history-list[hidden],
-.chat-history-empty[hidden] {
-  display: none;
 }
 
 .chat-history-empty {
@@ -2633,10 +2632,6 @@ input[type="range"]::-webkit-slider-thumb {
 .launch-configure:focus-visible {
   background: rgba(255, 255, 255, 0.14);
   border-color: rgba(255, 255, 255, 0.28);
-}
-
-.launch-configure[hidden] {
-  display: none;
 }
 
 .launch-menu {
@@ -3784,11 +3779,14 @@ input[type="range"]::-webkit-slider-thumb {
 }
 
 .int-stats.gh-rows {
-  gap: 4px;
-  padding-top: 6px;
+  gap: 2px;
+  padding-top: 4px;
 }
 
 .gh-stat {
+  display: flex;
+  align-items: center;
+  min-height: var(--target-min);
   border: 0;
   padding: 0;
   background: transparent;
@@ -3835,7 +3833,7 @@ input[type="range"]::-webkit-slider-thumb {
 .gh-list {
   display: flex;
   flex-direction: column;
-  max-height: 60px; /* three 20 px rows; the rest scrolls */
+  max-height: calc(3 * var(--target-min)); /* three 24 px rows; the rest scrolls */
   overflow-y: auto;
   margin-top: 4px;
   scrollbar-width: none;
@@ -3854,8 +3852,9 @@ input[type="range"]::-webkit-slider-thumb {
   display: flex;
   align-items: center;
   gap: 5px;
-  height: 20px;
-  flex: 0 0 20px;
+  min-height: var(--target-min);
+  height: var(--target-min);
+  flex: 0 0 var(--target-min);
   padding: 0 4px 0 0;
   border: 0;
   border-radius: 4px;
@@ -4879,6 +4878,11 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   border-radius: var(--radius-sm);
 }
 
+.cal-day.has-events {
+  background: var(--hub-accent-soft);
+  color: var(--hub-accent);
+}
+
 
 /* ── Mail (classic Outlook) — MailViews.swift ─────────────────────────────── */
 .mail-card {
@@ -4961,8 +4965,7 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   flex: 0 0 auto;
 }
 
-.mail-toolbar:empty,
-.mail-toolbar[hidden] {
+.mail-toolbar:empty {
   display: none;
 }
 
@@ -5449,6 +5452,9 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 }
 
 .mail-more-menu button {
+  display: flex;
+  align-items: center;
+  min-height: var(--target-min);
   border: 0;
   background: transparent;
   text-align: start;
@@ -5716,10 +5722,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   cursor: default;
 }
 
-.dictate-btn[hidden] {
-  display: none;
-}
-
 .dictate-btn.on {
   background: var(--hub-red);
   color: var(--on-bright-accent);
@@ -5776,10 +5778,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   display: flex;
   align-items: center;
   gap: 7px;
-}
-
-.task-capture-status-slot[hidden] {
-  display: none;
 }
 
 .task-capture-status {
@@ -6207,10 +6205,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   border: 1px solid rgba(243, 238, 230, 0.14);
 }
 
-.chat-attach-menu[hidden] {
-  display: none;
-}
-
 .chat-attach-search {
   border: 0;
   border-radius: 8px;
@@ -6348,10 +6342,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   color: var(--hub-text);
 }
 
-.mochi-run-error[hidden] {
-  display: none;
-}
-
 .mochi-run-error > span:first-child {
   grid-column: 2;
   grid-row: 1;
@@ -6442,10 +6432,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   color: var(--hub-text);
 }
 
-.mochi-deferred-outcome[hidden] {
-  display: none;
-}
-
 .mochi-deferred-outcome[data-tone="ok"] {
   border-left-color: var(--hub-green);
 }
@@ -6496,10 +6482,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   border-radius: 10px;
   background: var(--hub-card);
   border: 1px solid var(--hub-line-strong);
-}
-
-.mochi-queue-strip[hidden] {
-  display: none;
 }
 
 .mochi-queue-head {
@@ -7548,13 +7530,21 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
   background: var(--hub-accent); color: var(--hub-on-accent); cursor: default; flex: 0 0 auto;
 }
 .ag-join:hover { filter: brightness(1.1); }
-.ag-join.small { padding: 0 8px; font-size: 11px; }
+.ag-join.small {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--target-min);
+  min-width: var(--target-min);
+  padding: 0 8px;
+  font-size: 11px;
+}
 .ag-body { display: flex; gap: 14px; flex: 1 1 auto; min-height: 0; }
 .ag-main { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
 .ag-list { flex: 1 1 0; min-width: 0; min-height: 0; overflow-y: auto; scrollbar-width: none; user-select: text; }
 .ag-list::-webkit-scrollbar { display: none; }
 .ag-day { display: flex; justify-content: space-between; align-items: center; font: 600 12px var(--font); color: var(--dim-3); padding: 3px 2px 1px; }
-.ag-row { display: flex; align-items: center; gap: 6px; padding: 2px 4px; border-radius: var(--radius-sm); min-width: 0; }
+.ag-row { display: flex; align-items: center; gap: 6px; min-height: var(--target-min); padding: 2px 4px; border-radius: var(--radius-sm); min-width: 0; }
 .ag-row:hover { background: rgba(255, 255, 255, 0.04); }
 .ag-title { color: var(--ink-muted); flex: 1 1 auto; }
 .ag-when { font: 500 11px var(--font); font-variant-numeric: tabular-nums; color: var(--amber); flex: 0 0 auto; }
@@ -7768,10 +7758,6 @@ input[type="range"]:focus-visible,
   transition: background 120ms ease, color 120ms ease;
 }
 
-.gh-draft-close[hidden] {
-  display: none;
-}
-
 .gh-draft-close:hover {
   background: var(--hub-field);
   color: var(--ink);
@@ -7961,11 +7947,6 @@ input[type="range"]:focus-visible,
 
 .gh-draft-status[role="alert"] {
   color: var(--red-text);
-}
-
-.gh-draft-status[hidden],
-.gh-draft-more[hidden] {
-  display: none;
 }
 
 .gh-draft-more {

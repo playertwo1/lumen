@@ -274,7 +274,8 @@ pub fn propor_tool() -> ToolDefinition {
     }
 }
 
-/// Guarda uma proposta de rotina só em memória (nunca grava em disco nem aprova).
+/// Guarda uma proposta de rotina só em memória em `PROPOSTAS` (nunca grava em disco nem aprova),
+/// preservando todos os passos, argumentos e horários validados até o clique explícito no Hub.
 pub(crate) fn propor_em_memoria(mut entrada: Entrada) -> Result<String, String> {
     entrada.id = None;
     entrada.vigia = None;
@@ -289,7 +290,30 @@ pub(crate) fn propor_em_memoria(mut entrada: Entrada) -> Result<String, String> 
     )?;
     entrada.passos = passos;
     entrada.nome = entrada.nome.trim().to_string();
-    let id = crate::proativo::proposta_hub::propor_de_entrada(&entrada)?;
+    let id = {
+        let mut lista = propostas();
+        if let Some(existente) = lista
+            .iter_mut()
+            .find(|p| p.entrada.nome.trim().eq_ignore_ascii_case(&entrada.nome))
+        {
+            existente.entrada = entrada;
+            existente.id.clone()
+        } else {
+            if lista.len() >= MAX_PROPOSTAS {
+                lista.remove(0);
+            }
+            let seq = GERACAO.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+            let id = crate::proativo::estado::hash_id(
+                "prop",
+                &format!("{}:{}:{}", entrada.nome, now_ms(), seq),
+            );
+            lista.push(Proposta {
+                id: id.clone(),
+                entrada,
+            });
+            id
+        }
+    };
     avisar_hub();
     Ok(id)
 }
@@ -1317,6 +1341,19 @@ fn aplicar_pos_retomada(
 
     match execucao {
         ExecucaoPassoRetomada::FalhaPasso { erro, relato } => {
+            let novo_cartao = if e_falha_transitoria(&relato) {
+                loja.achar(routine_id).map(|r| {
+                    construir_acao_recuperacao_rotina(
+                        r,
+                        crate::prepared_actions::RoutineRecoveryReason::TransientFailure,
+                        &cp.dia,
+                        relato.erro_categoria(),
+                        cp.indice,
+                    )
+                })
+            } else {
+                None
+            };
             if let Some(r) = loja.achar_mut(routine_id) {
                 r.pendente = None;
                 r.ultima = Some(UltimaExecucao {
@@ -1329,7 +1366,7 @@ fn aplicar_pos_retomada(
             ResultadoRetomada {
                 card_state: CardState::Failed,
                 mensagem: format!("Não foi possível executar o passo {passo_num}: {erro}"),
-                novo_cartao: None,
+                novo_cartao,
                 entrega: entrega_segundo_plano(routine_name, &relato),
                 log_codigo: relato.codigo(),
             }
@@ -1981,16 +2018,12 @@ mod tests {
         // Passo inválido: recusado, nada fica.
         let ruim = json!({ "nome": "x-teste-ruim", "passos": [{ "ferramenta": "nao_existe", "argumentos": {} }] });
         assert!(guardar_proposta(ruim).is_err());
-        assert!(crate::proativo::proposta_hub::listar_no_app()
-            .iter()
-            .all(|p| p.simulacao.gatilho != "x-teste-ruim"));
-        // Passo válido do registro padrão: vira proposta em memória no editor AP05c, sem tocar o arquivo das rotinas.
+        assert!(propostas().iter().all(|p| p.entrada.nome != "x-teste-ruim"));
+        // Passo válido do registro padrão: vira proposta em memória em rotinas::PROPOSTAS, sem tocar o arquivo das rotinas.
         let boa = json!({ "nome": "x-teste-boa", "passos": [{ "ferramenta": "ping", "argumentos": {} }] });
         let saida = guardar_proposta(boa).unwrap();
         assert_eq!(saida["ok"], json!(true));
-        assert!(crate::proativo::proposta_hub::listar_no_app()
-            .iter()
-            .any(|p| p.simulacao.gatilho == "x-teste-boa"));
+        assert!(propostas().iter().any(|p| p.entrada.nome == "x-teste-boa"));
         // Passo proibido: ferramentas exclusivas do chat interativo ou de clique em cartão.
         for proibida in [
             "propor_rotina",

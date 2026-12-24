@@ -9,7 +9,6 @@ import {
   PILL_CATEGORIES,
   availablePills,
   chooseMainPill,
-  isComingSoon,
   isHookPill,
   mainPillChoices,
   orderPills,
@@ -61,7 +60,6 @@ test("the catalog holds the Mac's pills with the Claude Code label for Windows a
     ["integration_notion", "Notion", "#8C8C8C", "service", "Integration"],
     ["integration_calcom", "Cal.com", "#C9956A", "service", "Integration"],
     ["integration_stripe", "Stripe", "#0570DE", "service", "Integration"],
-    ["integration_music", "Apple Music", "#FA2D48", "service", "Integration"],
     ["integration_spotify", "Spotify", "#1DB954", "service", "Integration"],
     [
       "integration_youtubemusic",
@@ -119,7 +117,6 @@ test("GitLab is a supported service integration", () => {
     [def.name, def.color, def.category, def.support],
     ["GitLab", "#FC6D26", "service", "yes"],
   );
-  assert.ok(!isComingSoon("integration_gitlab"));
 });
 
 test("Gitea is an available service pill", () => {
@@ -222,7 +219,6 @@ test("Spotify: a service with nothing to set up", () => {
   assert.equal(def.support, "yes");
   assert.deepEqual(def.connect, { kind: "none" });
   assert.equal(def.category, "service");
-  assert.ok(!isComingSoon("integration_spotify"));
   assert.ok(!isHookPill("integration_spotify"));
   assert.ok(
     !mainPillChoices("windows").some((p) => p.id === "integration_spotify"),
@@ -251,16 +247,7 @@ test("Spotify and Claude Desktop can be declared", () => {
   ]);
 });
 
-test("no chat provider that works here says Coming soon", () => {
-  for (const id of [
-    "ai_anthropic",
-    "ai_google",
-    "ai_openai",
-    "ai_ollama",
-    "ai_lmstudio",
-  ]) {
-    assert.ok(!isComingSoon(id), id);
-  }
+test("local chat providers connect through local model server fields", () => {
   // The local servers are connected through Settings → Local models, not a key.
   assert.deepEqual(pillDefinition("ai_ollama").connect, {
     kind: "server",

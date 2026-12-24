@@ -74,7 +74,7 @@ Estes arquivos só tomam a ideia de outro programa. O cabeçalho de cada um cred
 
 ## 4. Fora do instalador
 
-- Modelos de voz (Whisper, sherpa-onnx): baixados da origem indicada no catálogo (`windows/src-tauri/src/speech/catalog.rs`), com licença "Apache-2.0 / MIT". Não são empacotados.
+- Modelos de voz (Whisper, sherpa-onnx): baixados da origem indicada no catálogo (`windows/src-tauri/src/speech/mod.rs`), com licença "Apache-2.0 / MIT". Não são empacotados.
 
 ## 5. Outros autores no mesmo repositório
 

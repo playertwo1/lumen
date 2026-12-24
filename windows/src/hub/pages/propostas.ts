@@ -207,7 +207,7 @@ export function propostasSecao(
       h("div", {
         class: "hub-note",
         text: f.aprovada
-          ? t("Approved this version. Nothing was run or activated.")
+          ? "Versão aprovada no histórico. Propostas de rotina são salvas e agendadas em Rotinas."
           : t("Not approved yet. Nothing runs without your approval."),
       }),
     );

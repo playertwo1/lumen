@@ -401,3 +401,46 @@ test("cabeçalho nativo mostra Caixa de entrada uma única vez, sem duplicar sub
     "Caixa de entrada",
   );
 });
+
+test("estado ocupado de Resumir/Triagem sobrevive a syncList e não sobrescreve rascunho aberto", async () => {
+  State.integrations[MAIL_ID] = caixa();
+  let resolveSummary;
+  const { card, botao, calls } = montar({
+    mail_summarize_inbox: () =>
+      new Promise((resolve) => {
+        resolveSummary = resolve;
+      }),
+  });
+
+  // Clica Resumir e simula um refresh da caixa enquanto a IA ainda responde
+  botao("Resumir").fire("click");
+  State.integrations[MAIL_ID] = caixa({
+    unread: 5,
+    messages: [mensagem(1), mensagem(2)],
+  });
+  card.sync();
+
+  const busyBtn = botao("Resumindo…");
+  assert.ok(busyBtn, "rótulo ocupado deve persistir após sync da lista");
+  assert.equal(busyBtn.disabled, true);
+  assert.equal(busyBtn.getAttribute("aria-busy"), "true");
+  assert.equal(botao("Triagem").disabled, true);
+
+  // Segundo clique enquanto ocupado não dispara chamada duplicada
+  busyBtn.fire("click");
+  assert.equal(calls.filter(([c]) => c === "mail_summarize_inbox").length, 1);
+
+  // Abrir rascunho enquanto Resumir está pendente protege o rascunho da resolução tardia
+  botao("Rascunho").fire("click");
+  assert.equal(card.el.find(".mail-draft-box").length, 1);
+
+  resolveSummary({ count: 2, unread: 1, summary: "Resumo tardio" });
+  await flush();
+
+  assert.equal(
+    card.el.find(".mail-draft-box").length,
+    1,
+    "rascunho aberto não deve ser substituído pelo resumo tardio",
+  );
+  assert.equal(card.el.find(".mail-summary-box").length, 0);
+});

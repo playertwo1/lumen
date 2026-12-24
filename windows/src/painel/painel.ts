@@ -50,7 +50,11 @@ import {
 } from "../core/aba-dia";
 import { AvisosBridge } from "../core/avisos";
 import {
+  BALANCO_CARD_DISMISSED_KEY,
+  balancoSemanalDevido,
   calcularBalancoSemanal,
+  formatarDiaSugeridoBalanco,
+  LAST_BALANCO_BUBBLE_KEY,
   semanaDoBalanco,
 } from "../core/balanco-semanal";
 import { VigiaBridge } from "../core/vigia";
@@ -101,12 +105,14 @@ import {
   MochiBridge,
   onEvent,
   TasksBridge,
+  type OpenPromiseSummary,
 } from "../core/bridge";
 import {
   countdown,
   eventTime,
   IlhaBridge,
   IlhaInfo,
+  type IslandEvent,
   nextEvent,
   nothingConnected,
   weatherLine,
@@ -321,7 +327,6 @@ const GITHUB_ID = "integration_github";
 const MEDIA_PILL_IDS = new Set([
   "integration_spotify",
   "integration_youtubemusic",
-  "integration_music",
   "integration_player",
 ]);
 
@@ -392,6 +397,8 @@ export interface PainelNavState {
   mailFilter: MailFilter;
   mailFrom: string | null;
   githubQuery: string;
+  githubReposQuery: string;
+  githubReposOnlyFavorites: boolean;
   waSelected: string | null;
   mailSelected: string | null;
   agentSelected: string | null;
@@ -405,6 +412,7 @@ interface PainelPayloadState {
   githubView: GhView;
   githubRepos: ReposEstado | undefined;
   githubFavoritos: Set<string> | null;
+  balancoDismissedWeek: string | null;
   /** A triagem aberta na vista Repositórios (um repositório, o filtro e a leitura). Some ao esconder o painel. */
   githubTriagem: TriagemAberta | null;
   mailState: MailState | null;
@@ -484,10 +492,17 @@ interface PainelPayloadState {
   /** Meu dia: filtro de categoria ativo e expansão em "Precisa de você" (preservados entre redesenhos). */
   diaNeedsFilter: FiltroPrecisa;
   diaNeedsExpanded: boolean;
+  /** Dados carregados sob demanda para o cartão "Balanço da semana" (janela passada + promessas abertas). */
+  balancoWeekKeyLoaded: string | null;
+  balancoPastEvents: IslandEvent[] | null;
+  balancoOpenPromises: OpenPromiseSummary[] | null;
+  balancoLoading: boolean;
   /** Perguntas estacionadas do assistente aguardando resposta em "Precisa de você". */
   pendingQuestions: PerguntaPendente[];
   /** Perguntas cujo envio de resposta está em andamento (evita duplo clique). */
   questionBusy: Set<string>;
+  /** Itens da pauta cujo rascunho de cobrança está em andamento (evita duplo clique). */
+  pautaCobrarBusy: Set<string>;
   /** Última resposta do assistente retornada por uma pergunta respondida no Meu dia. */
   questionReply: { question: string; text: string } | null;
   /** Meu dia: tarefa atualmente em edição inline no cartão Tarefas. */
@@ -543,6 +558,8 @@ function initialNavState(): PainelNavState {
     mailFilter: "todas",
     mailFrom: null,
     githubQuery: "",
+    githubReposQuery: "",
+    githubReposOnlyFavorites: false,
     waSelected: null,
     mailSelected: null,
     agentSelected: null,
@@ -559,6 +576,7 @@ function initialPayloadState(): PainelPayloadState {
     githubView: "atividade",
     githubRepos: undefined,
     githubFavoritos: null,
+    balancoDismissedWeek: null,
     githubTriagem: null,
     quadroHighlight: null,
     quadroActionError: "",
@@ -609,8 +627,13 @@ function initialPayloadState(): PainelPayloadState {
     diaError: "",
     diaNeedsFilter: "all",
     diaNeedsExpanded: false,
+    balancoWeekKeyLoaded: null,
+    balancoPastEvents: null,
+    balancoOpenPromises: null,
+    balancoLoading: false,
     pendingQuestions: [],
     questionBusy: new Set<string>(),
+    pautaCobrarBusy: new Set<string>(),
     questionReply: null,
     editingTaskId: null,
     editingTaskSaving: false,
@@ -649,6 +672,8 @@ function createPainelState(nav: PainelNavState): PainelState {
     mailFilter: nav.mailFilter,
     mailFrom: nav.mailFrom,
     githubQuery: nav.githubQuery,
+    githubReposQuery: nav.githubReposQuery,
+    githubReposOnlyFavorites: nav.githubReposOnlyFavorites,
     waSelected: nav.waSelected,
     mailSelected: nav.mailSelected,
     agentSelected: nav.agentSelected,
@@ -660,8 +685,22 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   const nav: PainelNavState = initialNavState();
   let area: PainelArea = nav.area;
   let shown = false;
+  let sessionEpoch = 0;
   /** Número da última leitura de triagem pedida: a resposta de uma leitura anterior é descartada. */
   let triagemSeq = 0;
+  let reposSeq = 0;
+
+  function captureSessionGuard(expectedArea?: PainelArea): {
+    isCurrent: () => boolean;
+  } {
+    const epoch = sessionEpoch;
+    return {
+      isCurrent: () =>
+        shown &&
+        sessionEpoch === epoch &&
+        (expectedArea === undefined || area === expectedArea),
+    };
+  }
   let hasClosedOnce = false;
   let timer: number | null = null;
   /** O timer curto da conversa ao vivo aberta: só existe com o painel à mostra nela (nunca com a ilha escondida). */
@@ -3925,9 +3964,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.githubSelected = key;
         draw();
       },
-      query: st.githubQuery,
+      query:
+        st.githubView === "repositorios" ? st.githubReposQuery : st.githubQuery,
       onQuery: (query) => {
-        st.githubQuery = query;
+        if (st.githubView === "repositorios") st.githubReposQuery = query;
+        else st.githubQuery = query;
+      },
+      onlyFavorites: st.githubReposOnlyFavorites,
+      onOnlyFavorites: (next) => {
+        st.githubReposOnlyFavorites = next;
       },
       connect: () => void Bridge.openSettingsWindow("integrations"),
       retry: () => void Bridge.githubRefresh("pulse"),
@@ -3935,9 +3980,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       copyLink: copyPrLink,
       view: st.githubView,
       onView: (view) => {
+        if (view === st.githubView) return;
         st.githubView = view;
-        if (view === "repositorios") loadGithubRepos();
-        else fecharTriagemSilenciosa();
+        if (view === "repositorios") {
+          loadGithubRepos();
+          return;
+        }
+        fecharTriagemSilenciosa();
         draw();
       },
       repos: st.githubRepos,
@@ -3980,6 +4029,28 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     } catch {
       // Sem armazenamento, o favorito vale até fechar o painel.
     }
+  }
+
+  function balancoConcluidoSemana(): string {
+    if (st.balancoDismissedWeek !== null) return st.balancoDismissedWeek;
+    try {
+      const saved = localStorage.getItem(BALANCO_CARD_DISMISSED_KEY) ?? "";
+      st.balancoDismissedWeek = saved;
+      return saved;
+    } catch {
+      return "";
+    }
+  }
+
+  function concluirBalancoSemana(weekKey: string) {
+    st.balancoDismissedWeek = weekKey;
+    try {
+      localStorage.setItem(BALANCO_CARD_DISMISSED_KEY, weekKey);
+      localStorage.setItem(LAST_BALANCO_BUBBLE_KEY, weekKey);
+    } catch {
+      // Sem armazenamento, a dispensa vale durante esta abertura do painel.
+    }
+    draw();
   }
 
   /**
@@ -4031,10 +4102,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
    * O Rust só devolve a conta que está valendo, e o cache das outras já foi apagado.
    */
   function loadGithubRepos() {
+    const seq = ++reposSeq;
     st.githubRepos = { kind: "loading" };
     draw();
     void GithubContaBridge.inventario().then((r) => {
-      if (!shown) return;
+      if (!shown || seq !== reposSeq) return;
       st.githubRepos = r.ok
         ? { kind: "ready", inv: r.value }
         : { kind: "error", text: r.error };
@@ -4094,26 +4166,81 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ? tarefasData.atrasadas.length + tarefasData.hoje.length
         : null;
     const nowDate = new Date(now);
+    const balancoDevido = balancoSemanalDevido(
+      nowDate,
+      balancoConcluidoSemana(),
+      State.settings.falaFecharDiaHora,
+    );
+    const balancoWeek = balancoDevido
+      ? semanaDoBalanco(nowDate, State.settings.falaFecharDiaHora)
+      : null;
+    if (
+      balancoWeek !== null &&
+      st.balancoWeekKeyLoaded !== balancoWeek &&
+      !st.balancoLoading
+    ) {
+      st.balancoLoading = true;
+      void Promise.all([
+        IlhaInfo.pastWeekEvents(nowDate).catch(() => null),
+        Bridge.proativoOpenPromisesSummary(true).catch(() => null),
+      ]).then(([pastEvents, openPromises]) => {
+        st.balancoLoading = false;
+        st.balancoWeekKeyLoaded = balancoWeek;
+        st.balancoPastEvents = pastEvents;
+        st.balancoOpenPromises = openPromises;
+        draw();
+      });
+    }
+    const balancoEvents =
+      st.balancoWeekKeyLoaded === balancoWeek && st.balancoPastEvents != null
+        ? st.balancoPastEvents
+        : agendaSemFalha
+          ? IlhaInfo.events
+          : null;
     const balancoSemanal =
-      semanaDoBalanco(nowDate, State.settings.falaFecharDiaHora) !== null
+      balancoWeek !== null
         ? calcularBalancoSemanal({
             tasks: paneData(st.tasks) ?? [],
             cards: currentBoard()?.cards ?? [],
-            events: agendaSemFalha ? IlhaInfo.events : null,
+            promises:
+              st.balancoWeekKeyLoaded === balancoWeek
+                ? (st.balancoOpenPromises ?? [])
+                : undefined,
+            events: balancoEvents,
             now: nowDate,
           })
         : null;
     return diaTab({
       now,
       balancoSemanal,
-      onBalancoReschedule: (taskId, dueDate) => {
+      onBalancoDismiss: (weekKey) => concluirBalancoSemana(weekKey),
+      onBalancoReschedule: (taskId, dueDate, previousDueDate = null) => {
+        const dueLabel = formatarDiaSugeridoBalanco(dueDate);
         void TasksBridge.update({
           id: taskId,
           due_date: dueDate,
           clear_snooze: true,
         })
           .then(() => {
-            setFlash(`Tarefa movida para ${dueDate}.`);
+            setFlash(
+              `Tarefa movida para ${dueLabel}.`,
+              () => {
+                void TasksBridge.update({
+                  id: taskId,
+                  due_date: previousDueDate,
+                })
+                  .then(() => {
+                    setFlash("Prazo da tarefa restaurado.");
+                    void loadTasks();
+                  })
+                  .catch((e) =>
+                    setFlash(
+                      userErrorText(e, "Não deu para desfazer a mudança."),
+                    ),
+                  );
+              },
+              "Desfazer",
+            );
             void loadTasks();
           })
           .catch((e) =>
@@ -4123,18 +4250,99 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       onBalancoDropTask: (taskId) => {
         void TasksBridge.delete(taskId)
           .then(() => {
-            setFlash("Tarefa removida.");
+            setFlash(
+              "Tarefa removida.",
+              () => {
+                void TasksBridge.restore(taskId)
+                  .then(() => {
+                    setFlash("Tarefa restaurada.");
+                    void loadTasks();
+                  })
+                  .catch((e) =>
+                    setFlash(
+                      userErrorText(e, "Não deu para restaurar a tarefa."),
+                    ),
+                  );
+              },
+              "Restaurar",
+            );
             void loadTasks();
           })
           .catch((e) =>
             setFlash(userErrorText(e, "Não deu para remover a tarefa.")),
           );
       },
-      onBalancoResolvePromise: (card) => {
-        void PainelBridge.move(card, "feito")
-          .then(() => {
+      onBalancoResolvePromise: (promise, previousColumn) => {
+        const boardCard =
+          promise.channel == null
+            ? currentBoard()?.cards.find((c) => c.id === promise.id)
+            : undefined;
+        if (boardCard) {
+          const priorColumn = previousColumn ?? boardCard.column;
+          void PainelBridge.move(boardCard, "feito")
+            .then((r) => {
+              if (!r.ok) {
+                setFlash(failureText(r.error));
+                void loadBoard();
+                return;
+              }
+              st.board = paneReady(r.value);
+              setFlash(
+                "Promessa marcada como resolvida.",
+                () => {
+                  const refreshed = currentBoard()?.cards.find(
+                    (c) => c.id === boardCard.id,
+                  );
+                  if (!refreshed) return;
+                  void PainelBridge.move(refreshed, priorColumn)
+                    .then((ur) => {
+                      if (!ur.ok) {
+                        setFlash(failureText(ur.error));
+                        void loadBoard();
+                        return;
+                      }
+                      st.board = paneReady(ur.value);
+                      setFlash("Promessa reaberta.");
+                      drawToday();
+                      draw();
+                    })
+                    .catch((e) =>
+                      setFlash(
+                        userErrorText(e, "Não deu para reabrir a promessa."),
+                      ),
+                    );
+                },
+                "Desfazer",
+              );
+              drawToday();
+              draw();
+            })
+            .catch((e) =>
+              setFlash(userErrorText(e, "Não deu para atualizar a promessa.")),
+            );
+          return;
+        }
+        void AvisosBridge.closePromise(promise.id, true)
+          .then((res) => {
+            if (!res.ok) {
+              setFlash(
+                userErrorText(res.error, "Não deu para atualizar a promessa."),
+              );
+              return;
+            }
             setFlash("Promessa marcada como resolvida.");
-            void loadBoard();
+            st.balancoOpenPromises = (st.balancoOpenPromises ?? []).filter(
+              (p) => p.id !== promise.id,
+            );
+            draw();
+            void Bridge.proativoOpenPromisesSummary(true)
+              .then((fresh) => {
+                if (fresh) {
+                  st.balancoOpenPromises = fresh;
+                  draw();
+                }
+              })
+              .catch(() => {});
           })
           .catch((e) =>
             setFlash(userErrorText(e, "Não deu para atualizar a promessa.")),
@@ -4323,6 +4531,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       retryPauta,
       openPauta: openPautaItem,
       cobrarPauta: (item) => void cobrarPautaItem(item),
+      pautaCobrarBusy: st.pautaCobrarBusy,
       openPrecisa: (item) => {
         const target = item.target;
         if (target.area === "whatsapp") {
@@ -5611,6 +5820,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   async function summarizeInbox() {
     if (st.mailBusy) return;
+    const guard = captureSessionGuard();
     st.mailMode = "summary";
     st.mailBusy = "summary";
     st.summaryError = "";
@@ -5629,9 +5839,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         },
       );
     }
+    // Escondido ou sessão reaberta: nada é guardado nem limpa o busy da nova sessão.
+    if (!guard.isCurrent()) return;
     st.mailBusy = null;
-    // Escondido: nada é guardado (o painel esqueceu o conteúdo por privacidade).
-    if (!shown) return;
     st.summary = result;
     st.summaryError = failure;
     if (failure) setFlash(failure);
@@ -5640,6 +5850,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   async function runTriage() {
     if (st.mailBusy) return;
+    const guard = captureSessionGuard();
     st.mailMode = "triage";
     st.mailBusy = "triage";
     st.triageError = "";
@@ -5658,8 +5869,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         },
       );
     }
+    if (!guard.isCurrent()) return;
     st.mailBusy = null;
-    if (!shown) return;
     st.triage = result;
     st.triageError = failure;
     if (failure) setFlash(failure);
@@ -5866,31 +6077,46 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   async function cobrarPautaItem(item: ItemPautaDia) {
     const cobrar = cobrarDaPauta(item);
     if (!cobrar) return;
-    if (cobrar.fonte === "conversa") {
-      const r = await VigiaBridge.cobrarConversa(cobrar.cartaoId);
-      if (!shown) return;
+    const busyKey = item.id;
+    if (st.pautaCobrarBusy.has(busyKey)) return;
+    const guard = captureSessionGuard();
+    st.pautaCobrarBusy.add(busyKey);
+    draw();
+    try {
+      if (cobrar.fonte === "conversa") {
+        const r = await VigiaBridge.cobrarConversa(cobrar.cartaoId);
+        if (!guard.isCurrent()) return;
+        if (!r.ok) {
+          setFlash(r.error);
+          return;
+        }
+        setFlash(
+          t("Follow-up draft prepared in the conversation. Nothing was sent."),
+        );
+        void loadBoard();
+        return;
+      }
+      const r = await VigiaBridge.cobrarEmail(cobrar.emailId);
+      if (!guard.isCurrent()) return;
       if (!r.ok) {
         setFlash(r.error);
         return;
       }
       setFlash(
-        t("Follow-up draft prepared in the conversation. Nothing was sent."),
+        r.value?.note ||
+          t(
+            "Draft saved in your personal account for you to review. Nothing was sent.",
+          ),
       );
-      void loadBoard();
-      return;
+    } catch (err) {
+      if (!guard.isCurrent()) return;
+      setFlash(failureText(err));
+    } finally {
+      if (guard.isCurrent()) {
+        st.pautaCobrarBusy.delete(busyKey);
+        draw();
+      }
     }
-    const r = await VigiaBridge.cobrarEmail(cobrar.emailId);
-    if (!shown) return;
-    if (!r.ok) {
-      setFlash(r.error);
-      return;
-    }
-    setFlash(
-      r.value?.note ||
-        t(
-          "Draft saved in your personal account for you to review. Nothing was sent.",
-        ),
-    );
   }
 
   /** Uma falha do comando normalizada em pt-BR simples. */
@@ -6336,8 +6562,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // Escondido: nenhum timer e nenhum texto de conversa, e-mail ou mídia fica em memória ou no DOM;
     // apenas o estado de navegação da sessão (aba, buscas, filtros e IDs selecionados) é preservado.
     saveNavState();
-    // A triagem em andamento não pode voltar depois de fechar o painel.
+    // A triagem, a lista de repositórios e qualquer ação assíncrona desta sessão não podem voltar depois de fechar o painel.
+    sessionEpoch++;
     triagemSeq++;
+    reposSeq++;
     hasClosedOnce = true;
     closeZoom(false);
     closeChat(false);

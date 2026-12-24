@@ -41,6 +41,66 @@ export interface RolloverSnapshot {
   last_rollover_at: string | null;
 }
 
+export const MAX_TODO_TAGS = 8;
+
+export function normalizeTags(raw?: readonly string[] | null): string[] {
+  if (!Array.isArray(raw)) return [];
+  const out: string[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== "string") continue;
+    const cleaned = entry.trim().replace(/^#+/, "").trim().toLowerCase();
+    if (!cleaned || /\s/.test(cleaned)) continue;
+    if (!out.includes(cleaned)) {
+      out.push(cleaned);
+      if (out.length >= MAX_TODO_TAGS) break;
+    }
+  }
+  return out;
+}
+
+export function extractInlineTags(input: string): {
+  text: string;
+  tags: string[];
+} {
+  const kept: string[] = [];
+  const rawTags: string[] = [];
+  for (const token of input.trim().split(/\s+/).filter(Boolean)) {
+    if (token.startsWith("#")) {
+      const rest = token.slice(1).replace(/[,.;:!?]+$/, "");
+      if (
+        rest &&
+        /^[\p{L}\p{N}_-]+$/u.test(rest) &&
+        /[\p{L}\p{N}]/u.test(rest)
+      ) {
+        rawTags.push(rest);
+        continue;
+      }
+    }
+    kept.push(token);
+  }
+  const tags = normalizeTags(rawTags);
+  const cleaned = kept.join(" ").trim();
+  return {
+    text: cleaned || input.trim(),
+    tags,
+  };
+}
+
+export function collectTagCounts(
+  items: readonly TodoItem[],
+): { tag: string; count: number }[] {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    if (item.deleted_at) continue;
+    for (const tag of normalizeTags(item.tags)) {
+      counts.set(tag, (counts.get(tag) ?? 0) + 1);
+    }
+  }
+  return [...counts.entries()]
+    .map(([tag, count]) => ({ tag, count }))
+    .sort((a, b) => b.count - a.count || a.tag.localeCompare(b.tag, "pt-BR"));
+}
+
 export interface TodoItem {
   id: string;
   text: string;
@@ -50,6 +110,7 @@ export interface TodoItem {
   time_zone: string;
   alert_minutes: number;
   priority: TodoPriority;
+  tags?: string[];
   subtasks: TodoSubtask[];
   recurrence: TodoRecurrence | null;
   series_id: string | null;
@@ -82,6 +143,7 @@ export interface TodoProposal {
   due_time: string | null;
   time_phrase: string | null;
   priority: TodoPriority;
+  tags?: string[];
 }
 
 export type TaskSyncState =
@@ -147,6 +209,7 @@ export interface ConfirmProposalInput {
   time_zone?: string;
   alert_minutes?: number;
   priority?: TodoPriority;
+  tags?: string[];
   subtasks?: string[];
   recurrence?: TodoRecurrence | null;
 }
@@ -165,6 +228,7 @@ export interface UpdateTaskInput {
   time_zone?: string;
   alert_minutes?: number;
   priority?: TodoPriority;
+  tags?: string[];
   recurrence?: TodoRecurrence | null;
   clear_snooze?: boolean;
   restore_rollover?: RolloverSnapshot | null;
@@ -550,6 +614,7 @@ export function searchTodos(items: TodoItem[], query: string): TodoItem[] {
         item.due_date ?? "",
         item.due_time ?? "",
         PRIORITY_LABELS[item.priority] ?? item.priority,
+        ...(item.tags ?? []).flatMap((tag) => [tag, `#${tag}`]),
         ...item.subtasks.map((s) => s.text),
       ].join(" "),
     );
@@ -627,10 +692,17 @@ export function isUnambiguousProposal(
 export function buildUnambiguousConfirmInput(
   proposal: Pick<
     TodoProposal,
-    "title" | "date_state" | "due_date" | "time_state" | "due_time" | "priority"
+    | "title"
+    | "date_state"
+    | "due_date"
+    | "time_state"
+    | "due_time"
+    | "priority"
+    | "tags"
   >,
   defaultAlertMinutes = DEFAULT_SHORTCUT_SETTINGS.default_alert_minutes,
 ): ConfirmProposalInput {
+  const tags = normalizeTags(proposal.tags);
   return {
     text: proposal.title,
     due_date: proposal.date_state === "explicit" ? proposal.due_date : null,
@@ -638,6 +710,7 @@ export function buildUnambiguousConfirmInput(
     alert_minutes:
       defaultAlertMinutes ?? DEFAULT_SHORTCUT_SETTINGS.default_alert_minutes,
     priority: proposal.priority ?? "normal",
+    ...(tags.length > 0 ? { tags } : {}),
     recurrence: null,
   };
 }

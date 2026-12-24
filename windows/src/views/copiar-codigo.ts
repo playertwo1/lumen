@@ -1,7 +1,7 @@
 // O botão "Copiar código" das mensagens do WhatsApp e das prévias de e-mail: só aparece quando o texto
 // traz um código de verificação (core/codigo-verificacao.ts) e só copia no clique do dono.
 
-import { h, svg } from "./dom";
+import { describeControl, h, svg } from "./dom";
 import { ICONS } from "./icons";
 import { Bridge } from "../core/bridge";
 import { codigoDoTexto } from "../core/codigo-verificacao";
@@ -10,6 +10,7 @@ import { codigoDoTexto } from "../core/codigo-verificacao";
 export function botaoCopiarCodigo(
   texto: string,
   titulo = "",
+  container?: Element | null,
 ): HTMLElement | null {
   const code = codigoDoTexto(titulo, texto);
   if (!code) return null;
@@ -17,9 +18,9 @@ export function botaoCopiarCodigo(
   const botao = h(
     "button",
     {
+      type: "button",
       class: "link-btn av-code-btn",
       title: "Copiar o código de verificação",
-      "aria-label": "Copiar o código de verificação",
       onclick: async (event: Event) => {
         event.stopPropagation();
         const ok = await Bridge.avisosWindowsCopy(code);
@@ -32,5 +33,8 @@ export function botaoCopiarCodigo(
     svg(ICONS.copy, 11),
     rotulo,
   );
+  if (container) {
+    describeControl(botao, "Código de verificação", container, "code-copy");
+  }
   return botao;
 }

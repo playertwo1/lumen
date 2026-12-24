@@ -12,7 +12,8 @@ export type ActionSource =
   | "post_meeting"
   | "scheduled_check"
   | "daily_briefing"
-  | "memory";
+  | "memory"
+  | "integration";
 
 export type PreparedActionKind =
   | "open_mail_draft"
@@ -154,6 +155,7 @@ export const ALL_SOURCES: readonly ActionSource[] = [
   "post_meeting",
   "scheduled_check",
   "memory",
+  "integration",
 ];
 
 export const EsperandoVoceBridge = {
@@ -227,6 +229,8 @@ export function sourceLabel(source: ActionSource): string {
       return "Resumo do dia";
     case "memory":
       return "Memória";
+    case "integration":
+      return "Integração";
   }
 }
 
@@ -265,6 +269,10 @@ export function isActionExpired(
   }
   if (item.state === "expired" || item.quotaState === "expired") return true;
   return item.expiresAtMs !== null && nowMs >= item.expiresAtMs;
+}
+
+export function isActionFailed(item: PreparedActionView): boolean {
+  return item.state === "failed";
 }
 
 export function isActionPending(
@@ -400,6 +408,7 @@ export function groupBySource(
     scheduled_check: [],
     daily_briefing: [],
     memory: [],
+    integration: [],
   };
   for (const item of items) {
     out[item.source].push(item);
@@ -428,6 +437,7 @@ export function buildQueueSummary(
     scheduled_check: 0,
     daily_briefing: 0,
     memory: 0,
+    integration: 0,
   };
   let totalPending = 0;
   let expiredCount = 0;

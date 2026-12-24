@@ -384,10 +384,15 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     return hasActive;
   };
 
-  const isPageConnected = () =>
-    typeof page.isConnected === "boolean"
-      ? page.isConnected
-      : page.parentNode !== null;
+  let hasConnected = false;
+  const isPageConnected = () => {
+    const connected =
+      typeof page.isConnected === "boolean"
+        ? page.isConnected
+        : page.parentNode !== null;
+    if (connected) hasConnected = true;
+    return connected;
+  };
 
   let inLoop = false;
   const loop = (now: number) => {
@@ -491,7 +496,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
   page.append(prefsCard, galleryCard);
   container.replaceChildren(page);
   unsubscribePrefs = subscribeMascotPreferences((next) => {
-    if (left || !isPageConnected()) {
+    if (left || (hasConnected && !isPageConnected())) {
       unsubscribePrefs?.();
       unsubscribePrefs = null;
       stopLoop();
@@ -499,5 +504,12 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     }
     syncControls(next);
   });
+  const prevMount = ctx.onMount;
+  ctx.onMount = () => {
+    prevMount?.();
+    if (left) return;
+    startMs = performance.now();
+    syncLoop();
+  };
   syncLoop();
 }

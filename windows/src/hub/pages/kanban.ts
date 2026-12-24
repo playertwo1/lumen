@@ -117,9 +117,9 @@ import {
   orbitNote,
   overdueLabel,
 } from "../../core/orbit";
-import { t } from "../../i18n/i18n";
+import { t, tl } from "../../i18n/i18n";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
-import { clear, h, labeledField } from "../../views/dom";
+import { clear, h, labeledField, scrollableRegion } from "../../views/dom";
 import { orbitConnector } from "../conectar";
 import {
   ONBOARDING_DISMISSED_KEY,
@@ -2656,7 +2656,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       archive.disabled = n === 0;
       archive.setAttribute("aria-disabled", String(n === 0));
     };
-    const list = h("div", { class: "kb-clean-rows" });
+    const list = scrollableRegion(
+      h("div", { class: "kb-clean-rows" }),
+      tl("Proposed cleanup"),
+    );
     for (const item of group.items) {
       const box = h("input", {
         type: "checkbox",

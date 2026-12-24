@@ -30,6 +30,15 @@ import type {
 } from "./tasks";
 import { syntheticAgentUsage, type AgentUsageSnapshot } from "./agent-usage";
 
+export interface OpenPromiseSummary {
+  id: string;
+  channel: "whatsapp" | "email";
+  atMs: number;
+  date: string | null;
+  why: string | null;
+  label: string;
+}
+
 export const IS_TAURI =
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 const IS_SYNTHETIC =
@@ -934,12 +943,20 @@ export const Bridge = {
       targetHash: targetHash ?? null,
       ...(snoozeMs != null ? { snoozeMs } : {}),
     }),
+  /** Lista promessas em aberto (WhatsApp e e-mail) sem trechos de conversa, acessível à ilha e ao Hub. */
+  proativoOpenPromisesSummary: (showNames = false) =>
+    call<OpenPromiseSummary[]>("proativo_open_promises_summary", {
+      showNames,
+    }),
   /** Confere a política adaptativa antes de abrir uma fala e se há aviso único de pausa automática. */
   proativoPodeAvisar: (alertType: string, targetHash?: string | null) =>
-    call<{ allowed: boolean; resumeNotice: boolean }>("proativo_pode_avisar", {
-      alertType,
-      ...(targetHash != null ? { targetHash } : {}),
-    }),
+    call<{ allowed: boolean; resumeNotice: boolean; muted?: boolean }>(
+      "proativo_pode_avisar",
+      {
+        alertType,
+        ...(targetHash != null ? { targetHash } : {}),
+      },
+    ),
   /** Lista regras ativas (manuais e aprendidas) para Ajustes → Ilha. */
   proativoRegras: () =>
     call<
@@ -1716,8 +1733,6 @@ export const MochiBridge = {
     call<boolean>("mochi_remove_queued_message", { id }),
   interruptRun: (id?: number | null) =>
     call<MochiQueuedMessage | null>("mochi_interrupt_run", { id: id ?? null }),
-  listQueuedMessages: () =>
-    call<MochiQueuedMessage[]>("mochi_list_queued_messages"),
   mcpStatus: () => call<McpAgentStatus[]>("mochi_mcp_status"),
   mcpPreview: (agent: string, install: boolean) =>
     callOrThrow<AgentHookPlan>("mochi_mcp_preview", { agent, install }),
