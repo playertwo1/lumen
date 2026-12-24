@@ -1465,6 +1465,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
+  /** As não lidas do Meu dia: as que o Rust aponta (valem com o "não perturbe"), senão as da lista. */
+  function diaChats(): PanelChatRow[] {
+    const view = WhatsApp.view;
+    return view.on && view.pending
+      ? view.pending.map((c) => ({ ...c, last: null }))
+      : liveRows();
+  }
+
   /** A conversa ao vivo aberta: o que o gateway devolveu juntado com o que o cartão pequeno já recebeu (o webhook chega antes da próxima leitura). */
   function liveConv(): PanelConversation | null {
     const chat = selectedLiveChat();
@@ -4138,7 +4146,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pendingApproval: State.pendingApproval,
       pendingQuestions: st.pendingQuestions,
       waCards: whatsappCards(currentBoard()),
-      liveChats: liveRows(),
+      liveChats: diaChats(),
       mailCards: mailCards(currentBoard()),
       liveMails: liveMail(),
       proposals: st.proposals,
@@ -6787,6 +6795,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         wa.sending,
         wa.sendError,
         wa.silencedUntil,
+        wa.pending?.map((c) => [c.id, c.unread, c.lastActivity]),
         wa.conversations.map((c) => {
           const last = c.messages[c.messages.length - 1];
           return [

@@ -78,6 +78,14 @@ export interface WaIslandView {
   down: boolean;
   /** Unix ms until which the whole WhatsApp is silenced; 0 when it isn't. */
   silencedUntil: number;
+  /** Não lidas para o Meu dia, mesmo com o silêncio ligado (sem ignoradas nem grupos silenciados). */
+  pending?: {
+    id: string;
+    name: string;
+    isGroup: boolean;
+    unread: number;
+    lastActivity: number;
+  }[];
 }
 
 export const IDLE_WHATSAPP: WaIslandView = {

@@ -4693,11 +4693,11 @@ test("Meu dia operacional, a parte pura: ordenação por urgência, sem duplicat
     [
       "agente:agent_q",
       "wa:wa-1",
+      "wa:live:5511888@s.whatsapp.net",
       "mail:em-1",
       "prop:aj-1",
       "quadro:p-1",
       "wa:wa-2",
-      "wa:live:5511888@s.whatsapp.net",
       "mail:em-2",
       "mail:live:mailcraft/m-novo",
     ],

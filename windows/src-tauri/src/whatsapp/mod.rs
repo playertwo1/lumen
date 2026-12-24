@@ -130,6 +130,19 @@ pub struct IslandView {
     pub down: bool,
     /// WhatsApp silenced until this moment (ms Unix): 0 when it isn't.
     pub silenced_until: i64,
+    /// Não lidas para o "Precisa de você" do Meu dia: valem mesmo com o silêncio ligado (que só cala
+    /// a ilha); ignoradas e grupos silenciados ficam de fora.
+    pub pending: Vec<PendingChat>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PendingChat {
+    pub id: String,
+    pub name: String,
+    pub is_group: bool,
+    pub unread: u32,
+    pub last_activity: i64,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -326,7 +339,23 @@ impl Ctl {
                 });
             }
         }
+        let audible = Filters {
+            silenced: false,
+            ..filters.clone()
+        };
+        let pending = sorted
+            .iter()
+            .filter(|c| c.unread > 0 && Inbox::is_visible(c, &audible))
+            .map(|c| PendingChat {
+                id: c.id.clone(),
+                name: c.name.clone(),
+                is_group: c.is_group,
+                unread: c.unread,
+                last_activity: c.last_activity,
+            })
+            .collect();
         IslandView {
+            pending,
             on: self.should_run() && self.provider.is_some(),
             link: self.link.clone(),
             conversations,
@@ -2172,6 +2201,9 @@ mod tests {
             c.island_view().conversations.is_empty(),
             "silenced: the island shows nothing"
         );
+        // O silêncio cala a ilha, não o "Precisa de você": a não lida continua contada.
+        let pending = c.island_view().pending;
+        assert!(!pending.is_empty() && pending.iter().all(|p| p.unread > 0));
         assert_eq!(c.island_view().silenced_until, prefs::SILENCE_FOREVER);
         assert_eq!(
             c.settings_view().recent.len(),
@@ -3052,6 +3084,7 @@ mod tests {
                     send_error: c.send_error.clone(),
                     down: c.down,
                     silenced_until: c.prefs.silenced_until,
+                    pending: vec![],
                 }
             };
 

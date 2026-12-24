@@ -267,3 +267,29 @@ test("um redesenho não puxa para o fim quem subiu para ler", async (t) => {
   assert.notEqual(thread(), before, "a lista foi redesenhada");
   assert.equal(thread().scrollTop, 100);
 });
+
+test("com o não perturbe, o Meu dia mostra a não lida que o Rust aponta", async (t) => {
+  setup(t, [], () => null);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("dia");
+  await flush();
+  assert.doesNotMatch(page.textContent, /Dora Sintetica/);
+  WhatsApp.view = {
+    ...waView([]),
+    unread: 0,
+    silencedUntil: 253402300799000,
+    pending: [
+      {
+        id: "5500000000009@s.whatsapp.net",
+        name: "Dora Sintetica",
+        isGroup: false,
+        unread: 1,
+        lastActivity: 1_700_000_000_000,
+      },
+    ],
+  };
+  painel.sync();
+  await flush();
+  assert.match(page.textContent, /Dora Sintetica/);
+});
