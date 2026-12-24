@@ -9,7 +9,7 @@ import assert from "node:assert/strict";
 import { calls, internals, sent } from "./tauri.mjs";
 
 const { Falas } = await import("../src/core/bom-dia.ts");
-const { CALAR_MS, chaveCaladaInstrucao } = await import("../src/core/falas.ts");
+const { chaveCaladaInstrucao } = await import("../src/core/falas.ts");
 const { State } = await import("../src/core/state.ts");
 const { IlhaInfo } = await import("../src/core/ilha-info.ts");
 
@@ -37,6 +37,7 @@ Object.defineProperty(globalThis, "localStorage", {
 const original = internals.invoke;
 let respostas;
 let silencio;
+let mutedTargets;
 const host = { alert: () => true };
 
 beforeEach(() => {
@@ -45,11 +46,34 @@ beforeEach(() => {
   store.clear();
   respostas = [];
   silencio = false;
+  mutedTargets = new Set();
   Falas.current = null;
   internals.invoke = async (cmd, args) => {
     if (cmd === "proativo_em_silencio") {
       if (silencio instanceof Error) throw silencio;
       return silencio;
+    }
+    if (cmd === "proativo_pode_avisar") {
+      const target = args?.targetHash ?? null;
+      if (
+        args?.alertType === "instrucao" &&
+        target &&
+        mutedTargets.has(target)
+      ) {
+        return { allowed: false, resumeNotice: false, muted: true };
+      }
+      return { allowed: true, resumeNotice: false, muted: false };
+    }
+    if (cmd === "proativo_registrar") {
+      calls.push([cmd, args]);
+      if (
+        args?.alertType === "instrucao" &&
+        args?.outcome === "calou" &&
+        args?.targetHash
+      ) {
+        mutedTargets.add(args.targetHash);
+      }
+      return null;
     }
     if (cmd === "falas_instrucao_rodar") {
       calls.push([cmd, args]);
@@ -165,12 +189,17 @@ test("checagem avisada traz Abrir no chat e Menos disso, que cala só ela por 7 
 
   Falas.menosDisso();
   const keyA = chaveCaladaInstrucao("a");
-  assert.equal(State.settings.falaCaladas[keyA], NOW.getTime() + CALAR_MS);
-  const salvas = sent("save_settings");
-  assert.equal(salvas.length, 1);
-  assert.equal(salvas[0].settings.falaCaladas[keyA], NOW.getTime() + CALAR_MS);
+  assert.equal(
+    State.settings.falaCaladas[keyA],
+    undefined,
+    "PolicyState é a fonte única de verdade; falaCaladas não recebe chave legada",
+  );
+  assert.deepEqual(
+    sent("proativo_registrar").filter((x) => x.outcome === "calou"),
+    [{ alertType: "instrucao", outcome: "calou", targetHash: "a" }],
+  );
 
-  // No dia seguinte, "a" continua calada (nenhuma chamada ao modelo para ela); só "b" roda.
+  // No dia seguinte, "a" continua calada na política (nenhuma chamada ao modelo para ela); só "b" roda.
   const amanha = new Date(2026, 11, 11, 9, 5);
   State.settings.falaInstrucoes = [instrucao("a")];
   calls.length = 0;
@@ -190,7 +219,8 @@ test("checagem avisada traz Abrir no chat e Menos disso, que cala só ela por 7 
     ["b"],
   );
 
-  // Depois de 7 dias, "a" volta a chamar o modelo.
+  // Depois de 7 dias, a política expira o silêncio e "a" volta a chamar o modelo.
+  mutedTargets.delete("a");
   const depoisDe7Dias = new Date(2026, 11, 17, 9, 5);
   State.settings.falaInstrucoes = [instrucao("a")];
   calls.length = 0;
@@ -326,10 +356,8 @@ test("fala pendente calada antes de abrir não registra Mostrou e libera checage
   assert.equal(Falas.current, null);
   assert.deepEqual(sent("proativo_registrar"), []);
 
-  // Usuário cala "a" enquanto a fala estava pendente e volta ao estado tranquilo.
-  State.settings.falaCaladas = {
-    [chaveCaladaInstrucao("a")]: NOW.getTime() + CALAR_MS,
-  };
+  // Usuário cala "a" na política enquanto a fala estava pendente e volta ao estado tranquilo.
+  mutedTargets.add("a");
   State.mode = "hidden";
   State.view = "overview";
   await Falas.checkInstrucoes(host, NOW);

@@ -276,8 +276,15 @@ test("history drawer renames and deletes threads, clearing active view when open
     "Projeto Lumen",
   );
 
-  // Excluir a conversa aberta limpa o estado ativo e o log
+  // Excluir a conversa aberta pede confirmação inline em dois passos e depois limpa o estado ativo e o log
   view.el.find(".chat-history-delete-btn")[0].fire("click");
+  await flush();
+  assert.deepEqual(
+    sent("chat_thread_delete"),
+    [],
+    "primeiro clique apenas arma a confirmação inline",
+  );
+  $(".chat-history-delete-confirm-btn").fire("click");
   await flush();
   view.sync();
 
@@ -693,11 +700,16 @@ test("deleting active or last thread preserves focus inside drawer and emits pol
   search.fire("input");
   await flush();
 
-  // Excluir a conversa ativa (THREAD_A) mantém o foco dentro da gaveta na conversa adjacente (THREAD_B),
+  // Excluir a conversa ativa (THREAD_A) pede confirmação inline e mantém o foco dentro da gaveta na conversa adjacente (THREAD_B),
   // nunca puxando o foco para .chat-input enquanto a gaveta está aberta.
   const firstDeleteBtn = view.el.find(".chat-history-delete-btn")[0];
   firstDeleteBtn.focus();
   firstDeleteBtn.fire("click");
+  await flush();
+  const confirmFirst = $(".chat-history-delete-confirm-btn");
+  assert.ok(confirmFirst, "deve exibir botão de confirmação inline");
+  confirmFirst.focus();
+  confirmFirst.fire("click");
   await flush();
   await wait(80);
 
@@ -718,6 +730,14 @@ test("deleting active or last thread preserves focus inside drawer and emits pol
   lastDeleteBtn.focus();
   lastDeleteBtn.fire("click");
   await flush();
+  const confirmLast = $(".chat-history-delete-confirm-btn");
+  assert.ok(
+    confirmLast,
+    "deve exibir confirmação inline para a última conversa",
+  );
+  confirmLast.focus();
+  confirmLast.fire("click");
+  await flush();
   await wait(80);
 
   assert.equal(
@@ -727,4 +747,73 @@ test("deleting active or last thread preserves focus inside drawer and emits pol
   );
   assert.match(polite.textContent, /Lista de compras.*excluída/);
   view.el.remove();
+});
+
+test("inline delete confirmation cancels on Cancel click or Escape without closing drawer", async () => {
+  answers.chat_threads_list = [THREAD_A, THREAD_B];
+  answers.chat_thread_delete = () => ({ deleted: true, clearedActive: false });
+
+  $(".chat-history-btn").fire("click");
+  await flush();
+
+  // Primeiro clique arma a confirmação; Cancelar desarma sem excluir
+  view.el.find(".chat-history-delete-btn")[0].fire("click");
+  assert.ok($(".chat-history-delete-confirm-btn"));
+  assert.deepEqual(sent("chat_thread_delete"), []);
+  $(".chat-history-cancel-btn").fire("click");
+  assert.equal($(".chat-history-delete-confirm-btn"), null);
+  assert.deepEqual(sent("chat_thread_delete"), []);
+  assert.ok($(".chat-body").classList.contains("history-open"));
+
+  // Escape desarma a confirmação antes de fechar a gaveta
+  view.el.find(".chat-history-delete-btn")[0].fire("click");
+  assert.ok($(".chat-history-delete-confirm-btn"));
+  view.command("closeHistory");
+  assert.equal($(".chat-history-delete-confirm-btn"), null);
+  assert.ok(
+    $(".chat-body").classList.contains("history-open"),
+    "primeiro Escape desarma confirmação sem fechar a gaveta",
+  );
+  assert.deepEqual(sent("chat_thread_delete"), []);
+});
+
+test("drawer serializes concurrent thread actions and ignores stale load after close", async () => {
+  let resolveLoad;
+  answers.chat_threads_list = [THREAD_A, THREAD_B];
+  answers.chat_thread_load = () =>
+    new Promise((resolve) => {
+      resolveLoad = resolve;
+    });
+  answers.chat_thread_create = () => ({ id: "cccccccccccccccccccccccc" });
+
+  $(".chat-history-btn").fire("click");
+  await flush();
+
+  // Inicia carregamento lento de THREAD_B
+  view.el.find(".chat-history-item-btn")[1].fire("click");
+  // Enquanto pendente, outros controles da gaveta ficam bloqueados
+  assert.equal($(".chat-history-new").disabled, true);
+  assert.equal(view.el.find(".chat-history-item-btn")[0].disabled, true);
+  $(".chat-history-new").fire("click");
+  await flush();
+  assert.deepEqual(
+    sent("chat_thread_create"),
+    [],
+    "ação concorrente é ignorada enquanto outra ação da gaveta pende",
+  );
+
+  // Fechar a gaveta antes de o carregamento resolver descarta o resultado tardio
+  $(".chat-history-close").fire("click");
+  resolveLoad({
+    id: THREAD_B.id,
+    title: THREAD_B.title,
+    lastProvider: THREAD_B.lastProvider,
+    turns: [{ role: "user", content: "Tardio" }],
+  });
+  await flush();
+  assert.notEqual(
+    State.activeThreadId,
+    THREAD_B.id,
+    "resposta tardia após fechar a gaveta não deve sobrescrever a conversa ativa",
+  );
 });

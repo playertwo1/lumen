@@ -448,6 +448,7 @@ export const IlhaInfo = {
   /** Agenda mudou no Rust (conta conectada/desconectada ou evento criado): limpa cache e relê agora. */
   async onAgendaChanged(): Promise<void> {
     this.months.clear();
+    this.pastWeekCache = null;
     await this.refresh(true);
   },
 
@@ -485,6 +486,43 @@ export const IlhaInfo = {
     };
     this.months.set(key, entry);
     return entry;
+  },
+
+  pastWeekCache: null as {
+    key: string;
+    at: number;
+    events: IslandEvent[];
+  } | null,
+
+  /**
+   * Janela sob demanda dos últimos 7 dias até a meia-noite de amanhã, mesclada sem duplicatas com
+   * `this.events` para o Balanço da semana. Mantém `IlhaInfo.refresh` estritamente para frente.
+   */
+  async pastWeekEvents(now: Date = new Date()): Promise<IslandEvent[] | null> {
+    const key = dayKey(now);
+    const hit = this.pastWeekCache;
+    if (hit && hit.key === key && Date.now() - hit.at < REFRESH_MS) {
+      return dedupeEvents([...hit.events, ...this.events]);
+    }
+    const from = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() - 7,
+    ).getTime();
+    const to = new Date(
+      now.getFullYear(),
+      now.getMonth(),
+      now.getDate() + 1,
+    ).getTime();
+    const result = await IlhaBridge.agenda(from, to);
+    if (result.ok && result.value && Array.isArray(result.value.events)) {
+      const past = dedupeEvents(result.value.events);
+      this.pastWeekCache = { key, at: Date.now(), events: past };
+      return dedupeEvents([...past, ...this.events]);
+    }
+    return this.loaded && this.sources.some((s) => s.state === "ok")
+      ? this.events
+      : null;
   },
 
   /** A ilha ficou visível (ou escondida): liga ou desliga o relógio do rótulo. */

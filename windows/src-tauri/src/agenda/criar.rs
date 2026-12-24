@@ -757,6 +757,9 @@ mod tests {
             all_day: false,
             tz: None,
             link: None,
+            attendees: Vec::new(),
+            organizer: None,
+            description: None,
         };
         // Em cima de um evento, no silêncio e com a agenda incompleta: nada é criado.
         for (blocks, complete) in [

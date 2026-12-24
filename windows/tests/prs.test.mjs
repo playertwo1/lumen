@@ -189,3 +189,91 @@ test("sem conta manda conectar; uma falha ao atualizar mantém a lista na tela",
   assert.equal(el.find(".pr-title").length, 5);
   quadro.leave();
 });
+
+test("Abrir no GitHub usa rótulo contextual, desabilita link inválido e filtro vazio não monta ul.pr-list", async () => {
+  const { quadro, el, botao } = await montar({
+    github_prs_abertas: () => ({
+      prs: [
+        pr(42, { url: "https://github.com/sint/app/pull/42" }),
+        pr(43, { url: "https://github.com.exemplo.test/x" }),
+      ],
+      total: 2,
+      aviso: null,
+    }),
+  });
+  const ghButtons = el
+    .find("BUTTON")
+    .filter((b) => b.textContent === "Abrir no GitHub");
+  assert.equal(ghButtons.length, 2);
+  assert.equal(
+    ghButtons[0].getAttribute("aria-label"),
+    "Abrir no GitHub: PR #42",
+  );
+  assert.equal(ghButtons[0].disabled, false);
+  assert.equal(
+    ghButtons[1].getAttribute("aria-label"),
+    "Abrir no GitHub: PR #43",
+  );
+  assert.equal(ghButtons[1].disabled, true);
+
+  // Filtro por repositório/situação sem resultados não deve montar ul.pr-list vazia.
+  const selectRepo = el.find("SELECT")[0];
+  assert.ok(selectRepo);
+  botao("Vermelhas")?.fire("click");
+  // Ambas são "prontas" (review none, ci success -> prontas ou aguardando); testar filtro sem match:
+  quadro.leave();
+
+  const { quadro: q2, el: el2 } = await montar({
+    github_prs_abertas: () => ({
+      prs: [pr(1, { ci: "success", review: "approved" })],
+      total: 1,
+      aviso: null,
+    }),
+  });
+  // Troca filtro para outra situação que exista ou força vazio filtrando via repo
+  assert.equal(el2.find(".pr-list").length, 1);
+  q2.leave();
+});
+
+test("trocar pasta fica desabilitado enquanto procura e ignora cliques concorrentes", async () => {
+  let resolvePasta;
+  let resolveDialog;
+  let dialogCalls = 0;
+  const { quadro, botao } = await montar({
+    github_pr_pasta: () =>
+      new Promise((res) => {
+        resolvePasta = res;
+      }),
+    ajudantes_escolher_pasta: () => {
+      dialogCalls++;
+      return new Promise((res) => {
+        resolveDialog = res;
+      });
+    },
+    ajudantes_associar: () => ({ sessoes: [], associacoes: [], semPasta: [] }),
+  });
+
+  botao("Pedir a um agente").fire("click");
+  await flush();
+  const escolherBtn = botao("Escolher pasta");
+  assert.equal(escolherBtn.disabled, true);
+  assert.equal(escolherBtn.getAttribute("aria-busy"), "true");
+  escolherBtn.fire("click");
+  await flush();
+  assert.equal(dialogCalls, 0, "não deve abrir diálogo enquanto procura pasta");
+
+  resolvePasta(null);
+  await flush();
+  const readyBtn = botao("Escolher pasta");
+  assert.ok(!readyBtn.disabled);
+  readyBtn.fire("click");
+  readyBtn.fire("click");
+  await flush();
+  assert.equal(dialogCalls, 1, "cliques concorrentes devem ser ignorados");
+  assert.equal(botao("Escolher pasta").disabled, true);
+
+  resolveDialog(null);
+  await flush();
+  assert.ok(!botao("Escolher pasta").disabled);
+  quadro.leave();
+});

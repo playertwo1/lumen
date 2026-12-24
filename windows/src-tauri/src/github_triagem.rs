@@ -14,18 +14,23 @@ use tauri::WebviewWindow;
 
 use crate::github::{nodes, str_at, CiState, ReviewState};
 use crate::github_conta::{
-    erro_da_api, nome_valido, rodar_gh_com, usa_gh_em, ErroExec, Executor, Real, Saida, E_AUSENTE,
-    E_DESLOGADO, E_FALHA, E_PRAZO,
+    erro_da_api, nome_valido, rodar_gh_com, token_leitura_resultado_com, usa_gh_em, ErroExec,
+    Executor, Real, Saida, E_AUSENTE, E_DESLOGADO, E_FALHA, E_LIMITE, E_PRAZO,
 };
 
 /// Uma consulta só; um repositório grande com muitas checks pode levar mais que uma leitura curta.
 const PRAZO_TRIAGEM: Duration = Duration::from_secs(30);
-const E_NAO_ACHADO: &str = "O GitHub não achou este repositório com a conta do GitHub CLI.";
+const E_NAO_ACHADO: &str = "O GitHub não achou este repositório com a conta conectada.";
 const E_REPO_INVALIDO: &str = "Este repositório não tem um nome válido.";
 
 /// Dono e nome vão como variáveis (`-f dono=…`): o texto da consulta é fixo e nunca recebe o nome.
+/// PRs abertas e fechadas/integradas vêm em conexões separadas para que PRs abertas antigas não
+/// sejam ocultadas por 50 PRs fechadas/integradas recentes.
 const CONSULTA: &str = "query($dono: String!, $nome: String!) { repository(owner: $dono, name: $nome) { \
-pullRequests(first: 50, states: [OPEN, CLOSED, MERGED], orderBy: {field: UPDATED_AT, direction: DESC}) { \
+openPrs: pullRequests(first: 50, states: [OPEN], orderBy: {field: UPDATED_AT, direction: DESC}) { \
+totalCount nodes { number title url state isDraft mergeable reviewDecision createdAt headRefOid \
+author { login } commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } } } \
+closedPrs: pullRequests(first: 50, states: [CLOSED, MERGED], orderBy: {field: UPDATED_AT, direction: DESC}) { \
 totalCount nodes { number title url state isDraft mergeable reviewDecision createdAt headRefOid \
 author { login } commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } } } \
 issues(first: 50, states: OPEN, orderBy: {field: CREATED_AT, direction: DESC}) { totalCount \
@@ -211,9 +216,28 @@ pub fn triagem_de(repo: &Value, nome: &str, agora: u64) -> Result<Triagem, Strin
     if !repo.is_object() {
         return Err(E_NAO_ACHADO.into());
     }
-    let conexao_prs = repo.get("pullRequests");
-    let prs: Vec<PrTriagem> = nodes(conexao_prs).iter().filter_map(ler_pr).collect();
-    let prs_total = total_de(conexao_prs, prs.len());
+    let (prs, prs_total) = if repo.get("openPrs").is_some() || repo.get("closedPrs").is_some() {
+        let open_conn = repo.get("openPrs");
+        let closed_conn = repo.get("closedPrs");
+        let open_list: Vec<PrTriagem> = nodes(open_conn).iter().filter_map(ler_pr).collect();
+        let closed_list: Vec<PrTriagem> = nodes(closed_conn).iter().filter_map(ler_pr).collect();
+        let open_total = total_de(open_conn, open_list.len());
+        let closed_total = total_de(closed_conn, closed_list.len());
+        let mut seen = std::collections::HashSet::new();
+        let mut merged = Vec::with_capacity(open_list.len() + closed_list.len());
+        for pr in open_list.into_iter().chain(closed_list) {
+            if seen.insert(pr.number) {
+                merged.push(pr);
+            }
+        }
+        let total = open_total.saturating_add(closed_total).max(merged.len());
+        (merged, total)
+    } else {
+        let conexao_prs = repo.get("pullRequests");
+        let prs: Vec<PrTriagem> = nodes(conexao_prs).iter().filter_map(ler_pr).collect();
+        let prs_total = total_de(conexao_prs, prs.len());
+        (prs, prs_total)
+    };
     let conexao_issues = repo.get("issues");
     let issues: Vec<IssueTriagem> = nodes(conexao_issues).iter().filter_map(ler_issue).collect();
     let issues_total = total_de(conexao_issues, issues.len());
@@ -230,6 +254,28 @@ pub fn triagem_de(repo: &Value, nome: &str, agora: u64) -> Result<Triagem, Strin
         release,
         lido_em: agora,
     })
+}
+
+/// Interpreta o envelope completo da resposta GraphQL HTTP (`{"data":{"repository":...},"errors":...}`).
+pub fn triagem_de_resposta_graphql(
+    root: &Value,
+    nome: &str,
+    agora: u64,
+) -> Result<Triagem, String> {
+    if let Some(repo) = root.pointer("/data/repository").filter(|v| v.is_object()) {
+        return triagem_de(repo, nome, agora);
+    }
+    if let Some(errors) = root.get("errors").and_then(Value::as_array) {
+        let joined: String = errors
+            .iter()
+            .filter_map(|e| e.get("message").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(" ");
+        if !joined.is_empty() {
+            return Err(erro_da_consulta(&joined));
+        }
+    }
+    Err(E_NAO_ACHADO.into())
 }
 
 /// `dono/nome` já validado, separado. Nada além disso chega à consulta.
@@ -304,20 +350,78 @@ pub fn ler(
     triagem_de(&root, repo, agora)
 }
 
+async fn ler_com_token(token: &str, agora: u64, repo: &str) -> Result<Triagem, String> {
+    let (dono, nome) = separar(repo)?;
+    let client = reqwest::Client::builder()
+        .timeout(PRAZO_TRIAGEM)
+        .build()
+        .map_err(|_| E_FALHA.to_string())?;
+    let resp = client
+        .post("https://api.github.com/graphql")
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .header("User-Agent", "Coucou")
+        .json(&serde_json::json!({
+            "query": CONSULTA,
+            "variables": { "dono": dono, "nome": nome }
+        }))
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                E_PRAZO.to_string()
+            } else {
+                E_FALHA.to_string()
+            }
+        })?;
+    let status = resp.status();
+    if status.as_u16() == 401 {
+        return Err(E_DESLOGADO.into());
+    }
+    if status.as_u16() == 403 || status.as_u16() == 429 {
+        let rate_zero = resp
+            .headers()
+            .get("x-ratelimit-remaining")
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v == "0");
+        if rate_zero || status.as_u16() == 429 {
+            return Err(E_LIMITE.into());
+        }
+    }
+    if !status.is_success() {
+        return Err(E_FALHA.into());
+    }
+    let root: Value = resp.json().await.map_err(|_| E_FALHA.to_string())?;
+    triagem_de_resposta_graphql(&root, repo, agora)
+}
+
 #[tauri::command]
 pub async fn github_triagem_ler(window: WebviewWindow, repo: String) -> Result<Triagem, String> {
     crate::github_conta::hub_ou_ilha(&window)?;
-    tokio::task::spawn_blocking(move || {
-        ler(
-            &Real,
-            &crate::github_conta::candidatos(),
-            &crate::github_conta::dir(),
-            crate::github_conta::agora_ms(),
-            &repo,
-        )
-    })
-    .await
-    .map_err(|_| E_FALHA.to_string())?
+    let dir = crate::github_conta::dir();
+    if usa_gh_em(&dir) {
+        return tokio::task::spawn_blocking(move || {
+            ler(
+                &Real,
+                &crate::github_conta::candidatos(),
+                &dir,
+                crate::github_conta::agora_ms(),
+                &repo,
+            )
+        })
+        .await
+        .map_err(|_| E_FALHA.to_string())?;
+    }
+    let token = token_leitura_resultado_com(
+        &Real,
+        &crate::github_conta::candidatos(),
+        &dir,
+        crate::secrets::get("github-token"),
+    )?;
+    let Some(token) = token else {
+        return Err(E_DESLOGADO.into());
+    };
+    ler_com_token(&token, crate::github_conta::agora_ms(), &repo).await
 }
 
 #[cfg(test)]
@@ -643,5 +747,46 @@ mod tests {
         let t = r.unwrap();
         assert!(t.prs.is_empty() && t.issues.is_empty() && t.release.is_none());
         assert_eq!((t.prs_total, t.issues_total), (0, 0));
+    }
+
+    #[test]
+    fn triagem_separa_prs_abertos_e_fechados_sem_perder_pr_aberto_antigo() {
+        let open_pr = json!({
+            "number": 10,
+            "title": "PR aberto antigo",
+            "url": "https://github.com/sint/app/pull/10",
+            "state": "OPEN",
+            "isDraft": false,
+            "reviewDecision": "REVIEW_REQUIRED",
+            "updatedAt": "2026-01-01T00:00:00Z",
+            "author": { "login": "alice" }
+        });
+        let closed_pr = json!({
+            "number": 99,
+            "title": "PR fechado recente",
+            "url": "https://github.com/sint/app/pull/99",
+            "state": "MERGED",
+            "isDraft": false,
+            "reviewDecision": "APPROVED",
+            "updatedAt": "2026-12-20T00:00:00Z",
+            "author": { "login": "bob" }
+        });
+        let root = json!({
+            "data": {
+                "repository": {
+                    "openPrs": { "totalCount": 1, "nodes": [open_pr] },
+                    "closedPrs": { "totalCount": 1, "nodes": [closed_pr, open_pr] },
+                    "issues": { "totalCount": 0, "nodes": [] },
+                    "latestRelease": null
+                }
+            }
+        });
+        let t =
+            triagem_de_resposta_graphql(&root, "sint/app", 1_700_000_000).expect("graphql parse");
+        assert!(t.prs_total >= 2);
+        assert_eq!(t.prs.len(), 2, "deduplica PR #10 mantendo aberto e fechado");
+        assert_eq!(t.prs[0].number, 10);
+        assert_eq!(t.prs[0].estado, EstadoPr::Aberta);
+        assert_eq!(t.prs[1].number, 99);
     }
 }

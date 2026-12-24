@@ -32,3 +32,6 @@ jobs:
 
       - name: Run repository guardrails
         run: python3 scripts/pre-commit-check.py --all-files --only-privacy-and-versions
+
+      - name: Run pre-commit guardrail unit tests
+        run: python3 -m unittest scripts/test-pre-commit-check.py -v

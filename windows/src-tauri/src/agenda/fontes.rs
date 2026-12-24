@@ -21,6 +21,13 @@ pub const SOURCE_GOOGLE: &str = "google";
 pub const SOURCE_CALCOM: &str = "calcom";
 pub const SOURCE_ORBIT: &str = "orbit";
 
+/// Participante de um compromisso (somente em memória; nunca serializado em disco nem em IPC).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AgendaAttendee {
+    pub name: Option<String>,
+    pub email: Option<String>,
+}
+
 /// Um compromisso de qualquer fonte. `tz` é o fuso do próprio evento (IANA ou deslocamento); `None`
 /// quando a fonte não diz.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -36,6 +43,26 @@ pub struct AgendaEvent {
     /// O link de videochamada (Meet, Zoom, Teams), quando o evento traz um. Só abre com o clique em "Entrar".
     #[serde(skip_serializing_if = "Option::is_none")]
     pub link: Option<String>,
+    /// Participantes do evento em memória para correlação de briefings (nunca serializados).
+    #[serde(skip)]
+    pub attendees: Vec<AgendaAttendee>,
+    /// Organizador do evento em memória (nunca serializado).
+    #[serde(skip)]
+    pub organizer: Option<AgendaAttendee>,
+    /// Trecho curto da descrição/notas em memória para correlação de briefings (nunca serializado).
+    #[serde(skip)]
+    pub description: Option<String>,
+}
+
+fn short_description(raw: Option<&str>) -> Option<String> {
+    let cleaned: String = raw?
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(240)
+        .collect();
+    (!cleaned.is_empty()).then_some(cleaned)
 }
 
 /// O que uma fonte devolveu: o estado dela ("ok", "not_connected", "reconnect" ou "offline") e os
@@ -234,6 +261,19 @@ fn google_event(e: &crate::google::GoogleCalendarEvent) -> Option<AgendaEvent> {
             e.time_zone.clone().or(start_tz)
         },
         link: e.meeting_link.clone(),
+        attendees: e
+            .attendees
+            .iter()
+            .map(|a| AgendaAttendee {
+                name: a.name.clone(),
+                email: a.email.clone(),
+            })
+            .collect(),
+        organizer: e.organizer.as_ref().map(|o| AgendaAttendee {
+            name: o.name.clone(),
+            email: o.email.clone(),
+        }),
+        description: short_description(e.description.as_deref()),
     })
 }
 
@@ -289,6 +329,24 @@ pub fn calcom_report(bookings: &[Value]) -> SourceReport {
                 .filter(|t| !t.is_empty())
                 .or_else(|| b["attendeeName"].as_str())
                 .unwrap_or("Reserva");
+            let attendee_name = b["attendeeName"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let attendee_email = b["attendeeEmail"]
+                .as_str()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string);
+            let attendees = if attendee_name.is_some() || attendee_email.is_some() {
+                vec![AgendaAttendee {
+                    name: attendee_name,
+                    email: attendee_email,
+                }]
+            } else {
+                Vec::new()
+            };
             Some(AgendaEvent {
                 id: format!("calcom:{}", b["id"].as_str()?),
                 source: SOURCE_CALCOM,
@@ -309,6 +367,9 @@ pub fn calcom_report(bookings: &[Value]) -> SourceReport {
                     b["location"].as_str(),
                     b["attendeeNotes"].as_str(),
                 ]),
+                attendees,
+                organizer: None,
+                description: short_description(b["attendeeNotes"].as_str()),
             })
         })
         .collect();
@@ -357,6 +418,9 @@ mod tests {
             all_day: false,
             tz: None,
             link: None,
+            attendees: Vec::new(),
+            organizer: None,
+            description: None,
         }
     }
 
@@ -444,6 +508,8 @@ mod tests {
                     status: None,
                     time_zone: Some("Europe/Lisbon".into()),
                     meeting_link: None,
+                    attendees: Vec::new(),
+                    organizer: None,
                 },
                 crate::google::GoogleCalendarEvent {
                     id: "g2".into(),
@@ -457,6 +523,8 @@ mod tests {
                     status: None,
                     time_zone: None,
                     meeting_link: None,
+                    attendees: Vec::new(),
+                    organizer: None,
                 },
             ],
             message: None,

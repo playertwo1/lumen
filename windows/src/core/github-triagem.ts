@@ -6,7 +6,7 @@
 import { ask, type AskResult } from "./ask";
 import { t } from "../i18n/i18n";
 import { ciLine } from "./aba-github";
-import type { CIState, ReviewState } from "./github";
+import { safeGitHubUrl, type CIState, type ReviewState } from "./github";
 
 /** O estado da PR, escrito em texto na tela (nunca só pela cor). */
 export type EstadoPr = "aberta" | "rascunho" | "fechada" | "integrada";
@@ -175,6 +175,14 @@ export function triagemAindaValida(
     ultimaLeitura === leitura &&
     repoDaLeitura.length > 0
   );
+}
+
+/** Link para a aba Checks/Actions de uma PR da triagem, validado contra github.com. */
+export function prTriagemActionsLink(p: Pick<PrTriagem, "url">): string | null {
+  const base = safeGitHubUrl(p.url);
+  if (!base) return null;
+  const clean = base.replace(/\/+$/, "");
+  return safeGitHubUrl(`${clean}/checks`);
 }
 
 export const GithubTriagemBridge = {

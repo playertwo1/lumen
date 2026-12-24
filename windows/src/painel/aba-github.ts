@@ -45,6 +45,9 @@ import {
   quando,
   repoActionsLink,
   repoByName,
+  repoCloneCommand,
+  repoInventoryKey,
+  repoSubPageLink,
   reviewWord,
   type GhConnection,
   type GhItem,
@@ -58,6 +61,7 @@ import {
   contagemDe,
   corChecks,
   filtrarPrs,
+  prTriagemActionsLink,
   rotuloChecks,
   rotuloConflito,
   rotuloEstadoPr,
@@ -69,7 +73,7 @@ import {
   type Triagem,
   type TriagemAberta,
 } from "../core/github-triagem";
-import { t } from "../i18n/i18n";
+import { t, tl } from "../i18n/i18n";
 import { paneErrorView } from "./pane-error";
 
 const SEARCH_PATH =
@@ -101,6 +105,9 @@ export interface GitHubTabOptions {
   repos?: ReposEstado;
   favoritos?: ReadonlySet<string>;
   onFavorito?(nome: string): void;
+  /** Quando verdadeiro na vista Repositórios, mostra apenas os favoritos. */
+  onlyFavorites?: boolean;
+  onOnlyFavorites?(next: boolean): void;
   /** Lê os repositórios de novo (botão Atualizar da vista e da falha). */
   reloadRepos?(): void;
   /** A triagem aberta do repositório escolhido na vista (o painel lê ao apertar "Triagem"). */
@@ -437,63 +444,155 @@ function viewToggle(o: GitHubTabOptions): HTMLElement | null {
     });
   return h(
     "div",
-    { class: "pn-actions pn-gh-views" },
+    { class: "pn-gh-toolbar pn-gh-views" },
     opcao("atividade", t("Activity")),
     opcao("repositorios", t("Repositories")),
   );
 }
 
-/** Uma linha de repositório: favoritar (botão de apertar), o nome, a hora da atualização e Abrir no GitHub. */
+/** Uma linha de repositório: selecionável, com estrela de favorito, nome, atualização e ações compactas. */
 function repoRow(
   r: RepoGithub,
   fav: boolean,
   o: GitHubTabOptions,
 ): HTMLElement {
   const link = safeGitHubUrl(r.url);
-  const row = h(
-    "div",
-    { class: "pn-row pn-repo-row" },
-    h("button", {
-      type: "button",
-      class: "pn-btn plain",
-      "aria-pressed": String(fav),
-      "aria-label": `${fav ? t("Unfavorite") : t("Favorite")}: ${r.nameWithOwner}`,
-      "data-focus-key": `gh:fav:${r.nameWithOwner}`,
-      text: fav ? "★" : "☆",
-      onclick: () => o.onFavorito?.(r.nameWithOwner),
-    }),
-    h(
-      "div",
-      { class: "pn-row-text" },
-      h("div", { class: "pn-row-title", text: r.nameWithOwner }),
-      h("div", {
-        class: "pn-row-sub",
-        text: t("Updated {when}", { when: quando(r.updatedAt) }),
-      }),
-    ),
-  );
+  const key = repoInventoryKey(r.nameWithOwner);
+  const active = o.triagem?.repo === r.nameWithOwner || o.selected === key;
+  const starBtn = h("button", {
+    type: "button",
+    class: "pn-btn plain",
+    "aria-pressed": String(fav),
+    "aria-label": `${fav ? t("Unfavorite") : t("Favorite")}: ${r.nameWithOwner}`,
+    "data-focus-key": `gh:fav:${r.nameWithOwner}`,
+    text: fav ? "★" : "☆",
+    onclick: (e: Event) => {
+      e.stopPropagation();
+      o.onFavorito?.(r.nameWithOwner);
+    },
+  });
+  const actions = h("div", { class: "pn-repo-actions" }, starBtn);
   if (o.onTriagem)
-    row.append(
+    actions.append(
       h("button", {
         type: "button",
         class: "pn-btn plain",
         "aria-label": `${t("Triage")}: ${r.nameWithOwner}`,
         "data-focus-key": `gh:triage:${r.nameWithOwner}`,
         text: t("Triage"),
-        onclick: () => o.onTriagem?.(r.nameWithOwner),
+        onclick: (e: Event) => {
+          e.stopPropagation();
+          o.onTriagem?.(r.nameWithOwner);
+        },
       }),
     );
   if (link)
-    row.append(
+    actions.append(
       h("button", {
         type: "button",
         class: "pn-btn plain",
+        "aria-label": `${t("Open on GitHub")}: ${r.nameWithOwner}`,
         "data-focus-key": `gh:open:${r.nameWithOwner}`,
         text: t("Open on GitHub"),
-        onclick: () => open(link),
+        onclick: (e: Event) => {
+          e.stopPropagation();
+          open(link);
+        },
       }),
     );
+  const row = h(
+    "div",
+    {
+      class: active ? "pn-row pn-repo-row on" : "pn-row pn-repo-row",
+      tabindex: "0",
+      "data-focus-key": `gh:repo:${r.nameWithOwner}`,
+      ...(active ? { "aria-current": "true" } : {}),
+      onclick: () => o.select(key),
+      onkeydown: (e: Event) => {
+        const k = (e as KeyboardEvent).key;
+        if (k === "Enter" || k === " ") {
+          if (e.target !== row) return;
+          e.preventDefault();
+          o.select(key);
+        }
+      },
+    },
+    h(
+      "div",
+      { class: "pn-row-text" },
+      h("div", {
+        class: "pn-row-title",
+        title: r.nameWithOwner,
+        text: r.nameWithOwner,
+      }),
+      h("div", {
+        class: "pn-row-sub",
+        text: t("Updated {when}", { when: quando(r.updatedAt) }),
+      }),
+    ),
+    actions,
+  );
   return row;
+}
+
+/** Ações rápidas de um repositório (Abrir, subpáginas, copiar link/clone) para o painel de detalhe. */
+function repoQuickActions(
+  r: RepoGithub,
+  o: GitHubTabOptions,
+): HTMLElement | null {
+  const link = safeGitHubUrl(r.url);
+  if (!link) return null;
+  const cloneCmd = repoCloneCommand(r.url);
+  const subPages: readonly [
+    "pulls" | "issues" | "actions" | "releases",
+    string,
+  ][] = [
+    ["pulls", "Pull Requests"],
+    ["issues", "Issues"],
+    ["actions", "Actions"],
+    ["releases", "Releases"],
+  ];
+  const bar = h(
+    "div",
+    { class: "pn-gh-quick-actions" },
+    keyedButton(
+      t("Open on GitHub"),
+      `gh:detail:open:${r.nameWithOwner}`,
+      () => open(link),
+      "primary",
+    ),
+  );
+  const openBtn = bar.children[0] as HTMLElement | undefined;
+  openBtn?.setAttribute(
+    "aria-label",
+    `${t("Open on GitHub")}: ${r.nameWithOwner}`,
+  );
+  bar.append(
+    keyedButton(t("Copy link"), `gh:detail:copy-link:${r.nameWithOwner}`, () =>
+      o.copyLink(link),
+    ),
+  );
+  if (cloneCmd) {
+    bar.append(
+      keyedButton(
+        "Copiar comando clone",
+        `gh:detail:copy-clone:${r.nameWithOwner}`,
+        () => o.copyLink(cloneCmd),
+      ),
+    );
+  }
+  for (const [section, label] of subPages) {
+    const subLink = repoSubPageLink(r.url, section);
+    if (!subLink) continue;
+    const btn = keyedButton(
+      label,
+      `gh:detail:${section}:${r.nameWithOwner}`,
+      () => open(subLink),
+    );
+    btn.setAttribute("aria-label", `${label}: ${r.nameWithOwner}`);
+    bar.append(btn);
+  }
+  return bar;
 }
 
 /** Um botão com chave de foco: a tela o acha de novo depois de desenhar, e o foco fica onde estava. */
@@ -502,15 +601,19 @@ function keyedButton(
   key: string,
   run: () => void,
   kind: "primary" | "plain" = "plain",
-): HTMLElement {
-  const el = button(label, run, kind);
+): HTMLButtonElement {
+  const el = button(label, run, kind) as HTMLButtonElement;
   el.setAttribute("data-focus-key", key);
   return el;
 }
 
 /** Uma PR da triagem: título, número e autor, o estado escrito, o CI, a revisão, o conflito e a data. */
-function prTriagemRow(p: PrTriagem): HTMLElement {
+function prTriagemRow(
+  p: PrTriagem,
+  copyLink: (url: string) => void,
+): HTMLElement {
   const link = safeGitHubUrl(p.url);
+  const actionsLink = p.checks === "vermelho" ? prTriagemActionsLink(p) : null;
   const chips: HTMLElement[] = [
     chip(rotuloEstadoPr(p.estado), "draft"),
     chip(rotuloChecks(p.checks), "ci", corChecks(p.checks)),
@@ -521,11 +624,11 @@ function prTriagemRow(p: PrTriagem): HTMLElement {
   chips.push(chip(t("Created {when}", { when: quando(p.criadaEm) }), "draft"));
   const row = h(
     "div",
-    { class: "pn-row pn-repo-row" },
+    { class: "pn-row pn-gh-triage-row" },
     h(
       "div",
       { class: "pn-row-text" },
-      h("div", { class: "pn-row-title", text: p.title }),
+      h("div", { class: "pn-row-title", title: p.title, text: p.title }),
       h("div", {
         class: "pn-row-sub",
         text: [`#${p.number}`, p.autor].filter(Boolean).join(" · "),
@@ -533,25 +636,53 @@ function prTriagemRow(p: PrTriagem): HTMLElement {
       h("div", { class: "pn-gh-chips" }, ...chips),
     ),
   );
+  if (link) {
+    const openBtn = keyedButton(
+      t("Open on GitHub"),
+      `gh:triage:pr:${p.number}`,
+      () => open(link),
+    );
+    openBtn.setAttribute(
+      "aria-label",
+      `${t("Open on GitHub")}: PR #${p.number}`,
+    );
+    row.append(openBtn);
+  }
+  if (actionsLink)
+    row.append(
+      keyedButton(t("See Actions"), `gh:triage:pr:${p.number}:actions`, () =>
+        open(actionsLink),
+      ),
+    );
+  row.append(
+    keyedButton(
+      "Pedir a um agente",
+      `gh:triage:pr:${p.number}:agent`,
+      () => void Bridge.openSettingsWindow("ajudantes"),
+    ),
+  );
   if (link)
     row.append(
-      keyedButton(t("Open on GitHub"), `gh:triage:pr:${p.number}`, () =>
-        open(link),
+      keyedButton(t("Copy link"), `gh:triage:pr:${p.number}:copy`, () =>
+        copyLink(link),
       ),
     );
   return row;
 }
 
 /** Uma issue aberta da triagem: título, número, autor e a data de criação. */
-function issueTriagemRow(i: IssueTriagem): HTMLElement {
+function issueTriagemRow(
+  i: IssueTriagem,
+  copyLink: (url: string) => void,
+): HTMLElement {
   const link = safeGitHubUrl(i.url);
   const row = h(
     "div",
-    { class: "pn-row pn-repo-row" },
+    { class: "pn-row pn-gh-triage-row" },
     h(
       "div",
       { class: "pn-row-text" },
-      h("div", { class: "pn-row-title", text: i.title }),
+      h("div", { class: "pn-row-title", title: i.title, text: i.title }),
       h("div", {
         class: "pn-row-sub",
         text: [`#${i.number}`, i.autor].filter(Boolean).join(" · "),
@@ -563,12 +694,23 @@ function issueTriagemRow(i: IssueTriagem): HTMLElement {
       ),
     ),
   );
-  if (link)
+  if (link) {
+    const openBtn = keyedButton(
+      t("Open on GitHub"),
+      `gh:triage:issue:${i.number}`,
+      () => open(link),
+    );
+    openBtn.setAttribute(
+      "aria-label",
+      `${t("Open on GitHub")}: Issue #${i.number}`,
+    );
     row.append(
-      keyedButton(t("Open on GitHub"), `gh:triage:issue:${i.number}`, () =>
-        open(link),
+      openBtn,
+      keyedButton(t("Copy link"), `gh:triage:issue:${i.number}:copy`, () =>
+        copyLink(link),
       ),
     );
+  }
   return row;
 }
 
@@ -578,26 +720,33 @@ function releaseTriagem(r: ReleaseTriagem | null): HTMLElement[] {
   const link = safeGitHubUrl(r.url);
   const row = h(
     "div",
-    { class: "pn-row pn-repo-row" },
+    { class: "pn-row pn-gh-triage-row" },
     h(
       "div",
       { class: "pn-row-text" },
-      h("div", { class: "pn-row-title", text: r.nome }),
+      h("div", { class: "pn-row-title", title: r.nome, text: r.nome }),
       h("div", {
         class: "pn-row-sub",
         text: t("Published {when}", { when: quando(r.publicadaEm) }),
       }),
     ),
   );
-  if (link)
-    row.append(
-      keyedButton(t("Open on GitHub"), "gh:triage:release", () => open(link)),
+  if (link) {
+    const openBtn = keyedButton(t("Open on GitHub"), "gh:triage:release", () =>
+      open(link),
     );
+    openBtn.setAttribute("aria-label", `${t("Open on GitHub")}: ${r.nome}`);
+    row.append(openBtn);
+  }
   return [row];
 }
 
 /** O corpo da triagem com a leitura pronta: a origem e a hora, as PRs (filtradas) com "N de M", as issues e a release. */
-function triagemCorpo(tr: Triagem, filtro: FiltroPr): HTMLElement[] {
+function triagemCorpo(
+  tr: Triagem,
+  filtro: FiltroPr,
+  copyLink: (url: string) => void,
+): HTMLElement[] {
   const out: HTMLElement[] = [
     h("div", {
       class: "pn-small",
@@ -624,7 +773,7 @@ function triagemCorpo(tr: Triagem, filtro: FiltroPr): HTMLElement[] {
         text: t("No pull request matches this filter."),
       }),
     );
-  else out.push(...prs.map(prTriagemRow));
+  else out.push(...prs.map((p) => prTriagemRow(p, copyLink)));
   out.push(
     sectionHeading(
       `${t("Open issues")} · ${contagemDe(tr.issues.length, tr.issuesTotal)}`,
@@ -634,7 +783,7 @@ function triagemCorpo(tr: Triagem, filtro: FiltroPr): HTMLElement[] {
     out.push(
       h("div", { class: "pn-small pn-group-empty", text: t("No open issue.") }),
     );
-  else out.push(...tr.issues.map(issueTriagemRow));
+  else out.push(...tr.issues.map((i) => issueTriagemRow(i, copyLink)));
   out.push(sectionHeading(t("Latest release")), ...releaseTriagem(tr.release));
   return out;
 }
@@ -644,6 +793,21 @@ function triagemCorpo(tr: Triagem, filtro: FiltroPr): HTMLElement[] {
  * de foco, para o foco não se perder ao atualizar; só o corpo muda: carregando, erro, ou a triagem.
  */
 function triagemDetail(a: TriagemAberta, o: GitHubTabOptions): HTMLElement[] {
+  const isLoading = a.estado.kind === "loading";
+  if (a.estado.kind !== "error") {
+    resetBannerDedupe("painel-github-triagem-err", "assertive");
+  }
+  const updateBtn = keyedButton(
+    t("Update"),
+    "gh:triage:atualizar",
+    () => o.reloadTriagem?.(),
+    "primary",
+  );
+  if (isLoading) {
+    updateBtn.disabled = true;
+    updateBtn.setAttribute("aria-disabled", "true");
+    updateBtn.setAttribute("aria-busy", "true");
+  }
   const out: HTMLElement[] = [
     h(
       "div",
@@ -654,20 +818,11 @@ function triagemDetail(a: TriagemAberta, o: GitHubTabOptions): HTMLElement[] {
       ),
     ),
     h("div", { class: "pn-sub", text: a.repo }),
-    h(
-      "div",
-      { class: "pn-actions pn-gh-views" },
-      keyedButton(
-        t("Update"),
-        "gh:triage:atualizar",
-        () => o.reloadTriagem?.(),
-        "primary",
-      ),
-    ),
+    h("div", { class: "pn-gh-toolbar" }, updateBtn),
     h(
       "div",
       {
-        class: "pn-actions pn-gh-views",
+        class: "pn-gh-toolbar pn-gh-views",
         role: "group",
         "aria-label": t("Filter pull requests by state"),
       },
@@ -696,19 +851,27 @@ function triagemDetail(a: TriagemAberta, o: GitHubTabOptions): HTMLElement[] {
       }),
     );
   } else {
-    out.push(...triagemCorpo(e.triagem, a.filtro));
+    out.push(...triagemCorpo(e.triagem, a.filtro, o.copyLink));
   }
   return out;
 }
 
 /**
- * A vista "Repositórios": a lista da conta do `gh` com busca, favoritos no topo, a hora da atualização e
- * Abrir no GitHub. Sem conta escolhida, leva a Conectar; com dados antigos (leitura que falhou), avisa a hora.
+ * A vista "Repositórios": a lista da conta do `gh` com busca, filtro de favoritos, atalho Ctrl+F,
+ * navegação por teclado e ações rápidas no painel de detalhe.
  */
 function reposTab(o: GitHubTabOptions): HTMLElement {
   const estado: ReposEstado = o.repos ?? { kind: "loading" };
   const favoritos = o.favoritos ?? new Set<string>();
-  const rows = h("div", { class: "pn-rows" });
+  if (estado.kind !== "error") {
+    resetBannerDedupe("painel-github-repos-err", "assertive");
+  }
+  let onlyFavorites = Boolean(o.onlyFavorites);
+  const rows = scrollableRegion(
+    h("div", { class: "pn-rows" }),
+    tl("Repositories"),
+  );
+  const masterList = wireMasterList({ list: rows });
   const search = h("input", {
     type: "search",
     class: "pn-search",
@@ -718,14 +881,52 @@ function reposTab(o: GitHubTabOptions): HTMLElement {
     autocomplete: "off",
   }) as HTMLInputElement;
   search.value = o.query ?? "";
+  const searchBox = h(
+    "div",
+    { class: "pn-search-wrap" },
+    svg(SEARCH_PATH, 16, { stroke: 1.8 }),
+    search,
+    h("kbd", {
+      class: "pn-search-kbd",
+      "aria-hidden": "true",
+      text: "Ctrl+F",
+    }),
+  );
+  const favToggleBtn = h("button", {
+    type: "button",
+    class: onlyFavorites ? "pn-btn primary" : "pn-btn plain",
+    "aria-pressed": String(onlyFavorites),
+    "data-focus-key": "gh:repos:only-favs",
+    text: "Somente favoritos",
+  }) as HTMLButtonElement;
+  const clearBtn = h("button", {
+    type: "button",
+    class: "pn-clear-filters",
+    "data-focus-key": "gh:repos:clear-filters",
+    text: "Limpar filtros",
+  }) as HTMLButtonElement;
+  const filtersBar = h(
+    "div",
+    { class: "pn-filters-bar pn-filters-bar-end" },
+    favToggleBtn,
+    clearBtn,
+  );
+  const syncFilters = () => {
+    favToggleBtn.className = onlyFavorites ? "pn-btn primary" : "pn-btn plain";
+    favToggleBtn.setAttribute("aria-pressed", String(onlyFavorites));
+    const hasActive = search.value.trim().length > 0 || onlyFavorites;
+    clearBtn.hidden = !hasActive;
+    clearBtn.style.display = hasActive ? "" : "none";
+  };
+  let visiveisAtual: RepoGithub[] = [];
   const pintar = (inv: InventarioGithub) => {
     clear(rows);
-    const visiveis = ordenarRepos(
-      filtrarRepos(inv.repos, search.value),
+    visiveisAtual = ordenarRepos(
+      filtrarRepos(inv.repos, search.value, { onlyFavorites, favoritos }),
       favoritos,
     );
     if (inv.repos.length === 0) rows.append(empty(t("No repository found.")));
-    else if (visiveis.length === 0)
+    else if (visiveisAtual.length === 0)
       rows.append(
         h("div", {
           class: "pn-small pn-nomatch",
@@ -734,16 +935,37 @@ function reposTab(o: GitHubTabOptions): HTMLElement {
       );
     else
       rows.append(
-        ...visiveis.map((r) => repoRow(r, favoritos.has(r.nameWithOwner), o)),
+        ...visiveisAtual.map((r) =>
+          repoRow(r, favoritos.has(r.nameWithOwner), o),
+        ),
       );
+    masterList.sync();
   };
-  search.addEventListener("input", () => {
-    o.onQuery?.(search.value);
+  favToggleBtn.addEventListener("click", () => {
+    onlyFavorites = !onlyFavorites;
+    o.onOnlyFavorites?.(onlyFavorites);
+    syncFilters();
     if (estado.kind === "ready") pintar(estado.inv);
   });
+  clearBtn.addEventListener("click", () => {
+    search.value = "";
+    onlyFavorites = false;
+    o.onQuery?.("");
+    o.onOnlyFavorites?.(false);
+    syncFilters();
+    if (estado.kind === "ready") pintar(estado.inv);
+    search.focus();
+  });
+  search.addEventListener("input", () => {
+    o.onQuery?.(search.value);
+    syncFilters();
+    if (estado.kind === "ready") pintar(estado.inv);
+  });
+  syncFilters();
   if (estado.kind === "ready") pintar(estado.inv);
 
   const semConta = estado.kind === "ready" && !estado.inv.login;
+  const prontoComConta = estado.kind === "ready" && !semConta;
   const antigo = estado.kind === "ready" && estado.inv.antigo;
   if (!antigo) resetBannerDedupe("painel-github-repos-antigo", "assertive");
   const lista = pane(
@@ -760,22 +982,33 @@ function reposTab(o: GitHubTabOptions): HTMLElement {
           dedupeKey: "painel-github-repos-antigo",
         })
       : null,
-    semConta
-      ? null
-      : h(
-          "div",
-          { class: "pn-search-wrap" },
-          svg(SEARCH_PATH, 16, { stroke: 1.8 }),
-          search,
-        ),
-    semConta ? null : rows,
+    estado.kind === "loading"
+      ? empty(GH_STRINGS.loading)
+      : estado.kind === "error"
+        ? h("div", { class: "pn-small pn-nomatch", text: estado.text })
+        : null,
+    prontoComConta ? searchBox : null,
+    prontoComConta ? filtersBar : null,
+    prontoComConta ? rows : null,
   );
+
+  const updateListBtn = keyedButton(t("Update list"), "gh:repos:reload", () =>
+    o.reloadRepos?.(),
+  );
+  if (estado.kind === "loading") {
+    updateListBtn.disabled = true;
+    updateListBtn.setAttribute("aria-disabled", "true");
+    updateListBtn.setAttribute("aria-busy", "true");
+  }
 
   const out: HTMLElement[] = [
     h("h2", { class: "pn-title", text: t("Repositories") }),
   ];
   if (estado.kind === "loading") {
-    out.push(empty(GH_STRINGS.loading));
+    out.push(
+      empty(GH_STRINGS.loading),
+      h("div", { class: "pn-actions" }, updateListBtn),
+    );
   } else if (estado.kind === "error") {
     out.push(
       paneErrorView({
@@ -797,19 +1030,55 @@ function reposTab(o: GitHubTabOptions): HTMLElement {
       ),
     );
   } else if (estado.kind === "ready") {
-    out.push(
-      h("div", {
-        class: "pn-summary",
-        text: t("Repositories found: {count}", {
-          count: String(estado.inv.repos.length),
+    const selectedRepo = o.selected
+      ? (visiveisAtual.find(
+          (r) => repoInventoryKey(r.nameWithOwner) === o.selected,
+        ) ?? null)
+      : null;
+    if (selectedRepo) {
+      const isFav = favoritos.has(selectedRepo.nameWithOwner);
+      const favBtn = h("button", {
+        type: "button",
+        class: isFav ? "pn-btn primary" : "pn-btn plain",
+        "aria-pressed": String(isFav),
+        "aria-label": `${isFav ? t("Unfavorite") : t("Favorite")}: ${selectedRepo.nameWithOwner}`,
+        "data-focus-key": `gh:detail:fav:${selectedRepo.nameWithOwner}`,
+        text: isFav ? `★ ${t("Unfavorite")}` : `☆ ${t("Favorite")}`,
+        onclick: () => o.onFavorito?.(selectedRepo.nameWithOwner),
+      });
+      const quick = repoQuickActions(selectedRepo, o);
+      out.push(
+        h("div", { class: "pn-sub", text: selectedRepo.nameWithOwner }),
+        h("div", {
+          class: "pn-small",
+          text: t("Updated {when}", { when: quando(selectedRepo.updatedAt) }),
         }),
-      }),
-      h(
-        "div",
-        { class: "pn-actions pn-gh-views" },
-        button(t("Update list"), () => o.reloadRepos?.()),
-      ),
-    );
+        h(
+          "div",
+          { class: "pn-gh-toolbar" },
+          favBtn,
+          o.onTriagem
+            ? keyedButton(
+                t("Triage"),
+                `gh:detail:triage:${selectedRepo.nameWithOwner}`,
+                () => o.onTriagem?.(selectedRepo.nameWithOwner),
+              )
+            : null,
+        ),
+      );
+      if (quick) out.push(quick);
+      out.push(h("div", { class: "pn-actions pn-gh-views" }, updateListBtn));
+    } else {
+      out.push(
+        h("div", {
+          class: "pn-summary",
+          text: t("Repositories found: {count}", {
+            count: String(estado.inv.repos.length),
+          }),
+        }),
+        h("div", { class: "pn-actions pn-gh-views" }, updateListBtn),
+      );
+    }
   }
   const detail = scrollableRegion(
     h(
@@ -817,7 +1086,7 @@ function reposTab(o: GitHubTabOptions): HTMLElement {
       { class: "pn-pane pn-detail pn-detail-scroll pn-gh-detail" },
       ...(o.triagem ? triagemDetail(o.triagem, o) : out),
     ),
-    o.triagem ? t("Triage") : t("Repositories"),
+    o.triagem ? tl("Triage") : tl("Repositories"),
   );
   return h("div", { class: "pn-split" }, lista, detail);
 }

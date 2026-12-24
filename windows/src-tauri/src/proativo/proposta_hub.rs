@@ -277,6 +277,7 @@ impl Propostas {
 
     /// Converte uma `rotinas::modelo::Entrada` (vinda de aviso de rotina ou da ferramenta
     /// `propor_rotina`) em rascunho AP05c, sem guardar valores literais de argumentos.
+    #[cfg(test)]
     pub fn adicionar_de_entrada(
         &mut self,
         entrada: &crate::rotinas::modelo::Entrada,
@@ -424,6 +425,7 @@ impl Propostas {
 }
 
 /// Gera um id estável (`[a-z0-9][a-z0-9._:-]*`, até 128 bytes) a partir do id da ferramenta.
+#[cfg(test)]
 fn id_estavel_de(ferramenta: &str, indice: usize) -> String {
     let limpo: String = ferramenta
         .trim()
@@ -443,13 +445,6 @@ fn id_estavel_de(ferramenta: &str, indice: usize) -> String {
     } else {
         format!("passo_{}", indice + 1)
     }
-}
-
-/// Adiciona uma proposta de rotina ao store AP05c do app (em memória, nunca salva nem executa).
-pub(crate) fn propor_de_entrada(
-    entrada: &crate::rotinas::modelo::Entrada,
-) -> Result<String, String> {
-    trancar().adicionar_de_entrada(entrada)
 }
 
 #[cfg(test)]

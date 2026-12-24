@@ -474,23 +474,32 @@ export function troupe(
     draw(dt, t) {
       const { w: cw, h: ch, ctx } = fit(canvas);
       if (!ctx || cw === 0) return;
-      const left = Math.max(0, cw - width - 18);
-      const right = cw - 18;
+      const isStacked = cw <= 860;
+      const laneWidth = isStacked
+        ? Math.max(0, cw - 36)
+        : cw <= 1020
+          ? Math.min(width, Math.max(260, Math.round(cw * 0.36)))
+          : width;
+      const left = isStacked ? 18 : Math.max(0, cw - laneWidth - 18);
+      const right = Math.max(left, cw - 18);
       if (!placed) {
         placed = true;
         for (const w of walkers) {
           w.x =
             left +
             w.spec.size / 2 +
-            (right - left - w.spec.size) * w.spec.start;
+            Math.max(0, right - left - w.spec.size) * w.spec.start;
           w.target = w.x;
         }
       }
       ctx.clearRect(0, 0, cw, ch);
       for (const w of walkers) {
         const s = w.spec.size;
-        const lo = left + s / 2;
-        const hi = right - s / 2;
+        const mid = (left + right) / 2;
+        const lo = Math.min(mid, left + s / 2);
+        const hi = Math.max(mid, right - s / 2);
+        w.x = Math.min(hi, Math.max(lo, w.x));
+        w.target = Math.min(hi, Math.max(lo, w.target));
         if (w.spec.roams !== false) {
           if (Math.abs(w.target - w.x) < 1) {
             w.pause -= dt;

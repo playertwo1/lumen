@@ -19,13 +19,7 @@ import type { IslandViewName } from "./layout";
 import { State } from "./state";
 import { IlhaInfo } from "./ilha-info";
 import { MAIL_ID, type MailCardData } from "./mail";
-import {
-  OPEN_COLUMNS,
-  PainelBridge,
-  mailCards,
-  unreadMails,
-  whatsappCards,
-} from "./painel";
+import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
 import { dayKey } from "./calendar";
 import {
   adiadas,
@@ -34,7 +28,6 @@ import {
   bomDiaDevido,
   calada,
   calar,
-  chaveCaladaInstrucao,
   contarCutucada,
   cutucadaCompromisso,
   cutucadaConversa,
@@ -330,18 +323,11 @@ class FalasController {
 
     const entryValid = (
       kind: FalaSilenciavel,
-      targetHash: string | null,
+      _targetHash: string | null,
       day: string,
     ): boolean => {
       if (day < hoje) return false;
       if (calada(caladas, kind, nowMs)) return false;
-      if (
-        kind === "instrucao" &&
-        targetHash &&
-        calada(caladas, chaveCaladaInstrucao(targetHash), nowMs)
-      ) {
-        return false;
-      }
       return true;
     };
 
@@ -613,61 +599,59 @@ class FalasController {
     if (this.pendente) {
       const { fala, day } = this.pendente;
       const caladas = State.settings.falaCaladas;
-      const silenciada =
-        calada(caladas, "instrucao", nowMs) ||
-        (fala.instrucaoId != null &&
-          calada(caladas, chaveCaladaInstrucao(fala.instrucaoId), nowMs));
+      const silenciada = calada(caladas, "instrucao", nowMs);
       if (day !== hoje || silenciada) {
         this.pendente = null;
       } else {
         if (!this.quiet() || this.checking || !IS_TAURI) return;
+        let pendingCleared = false;
         this.checking = true;
         try {
           if (await this.emSilencio("instrucao")) return;
           if (await this.emSilencioOs()) return;
-          if (
-            !(await this.permitidoPelaPolitica(
-              host,
-              "instrucao",
-              fala.instrucaoId,
-            ))
-          )
-            return;
-          const atual = this.pendente;
-          if (!atual || !this.quiet()) return;
-          const caladasAgora = State.settings.falaCaladas;
-          const silenciadaAgora =
-            calada(caladasAgora, "instrucao", nowMs) ||
-            (atual.fala.instrucaoId != null &&
-              calada(
-                caladasAgora,
-                chaveCaladaInstrucao(atual.fala.instrucaoId),
-                nowMs,
-              ));
-          if (atual.day !== hoje || silenciadaAgora) {
-            this.pendente = null;
+          const decision = await Bridge.proativoPodeAvisar(
+            "instrucao",
+            fala.instrucaoId,
+          );
+          if (decision?.resumeNotice) {
+            this.show(host, falaAutoPausa());
             return;
           }
-          this.pendente = null;
-          this.show(host, atual.fala);
+          if (decision && !decision.allowed) {
+            if (decision.muted) {
+              this.pendente = null;
+              pendingCleared = true;
+            }
+          } else {
+            const atual = this.pendente;
+            if (!atual || !this.quiet()) return;
+            const caladasAgora = State.settings.falaCaladas;
+            const silenciadaAgora = calada(caladasAgora, "instrucao", nowMs);
+            if (atual.day !== hoje || silenciadaAgora) {
+              this.pendente = null;
+              pendingCleared = true;
+            } else {
+              this.pendente = null;
+              this.show(host, atual.fala);
+            }
+          }
         } finally {
           this.checking = false;
         }
-        return;
+        if (!pendingCleared) return;
       }
     }
     const tentativas = tentativasInstrucoes();
-    const devida = instrucoesDevidas(
+    const devidas = instrucoesDevidas(
       State.settings.falaInstrucoes,
       now,
       ultimasInstrucoes(),
       tentativas,
-      State.settings.falaCaladas,
-    )[0];
+    );
     if (
       this.checking ||
       !IS_TAURI ||
-      !devida ||
+      devidas.length === 0 ||
       calada(State.settings.falaCaladas, "instrucao", nowMs)
     )
       return;
@@ -675,8 +659,14 @@ class FalasController {
     try {
       if (await this.emSilencio("instrucao")) return;
       if (await this.emSilencioOs()) return;
-      if (!(await this.permitidoPelaPolitica(host, "instrucao", devida.id)))
-        return;
+      let devida: (typeof devidas)[number] | undefined;
+      for (const cand of devidas) {
+        if (await this.permitidoPelaPolitica(host, "instrucao", cand.id)) {
+          devida = cand;
+          break;
+        }
+      }
+      if (!devida) return;
       // Uma volta seguinte no mesmo minuto não repete a chamada: `checking` segura enquanto esta roda, e o
       // dia só é marcado quando o Rust diz um fim que encerra (L-MB3); falha ou ocupado tenta aos 15 e 30 min.
       let r: FalaInstrucaoResultado | null = null;
@@ -761,11 +751,15 @@ class FalasController {
       waitingOther: cards
         ? whatsappCards(cards).filter((c) => c.column === "esperando")
         : null,
-      promises: cards
-        ? cards.cards.filter(
-            (c) => c.kind === "promessa" && OPEN_COLUMNS.includes(c.column),
-          )
-        : null,
+      promises:
+        (await Bridge.proativoOpenPromisesSummary(
+          State.settings.falaNomes ?? false,
+        )) ??
+        (cards
+          ? cards.cards.filter(
+              (c) => c.kind === "promessa" && c.column !== "feito",
+            )
+          : null),
       mails: mail ? unreadMails(mail, mailCards(cards)) : null,
       notes: notesList ? (notesList.notes ?? []) : null,
       memoriaNotas: pautaRes?.ok ? (pautaRes.value?.memoriaNotas ?? []) : null,
@@ -790,14 +784,15 @@ class FalasController {
     ctx: FecharDiaContexto;
   } | null> {
     if (!IlhaInfo.loaded) await IlhaInfo.refresh().catch(() => {});
-    const [snap, board] = await Promise.all([
+    const [snap, board, openPromises] = await Promise.all([
       TasksBridge.state(),
       PainelBridge.board(),
+      Bridge.proativoOpenPromisesSummary(State.settings.falaNomes ?? false),
     ]);
     const cards = board.ok ? board.value : null;
     const hasEvents =
       IlhaInfo.loaded && IlhaInfo.sources.some((src) => src.state === "ok");
-    if (!snap && !cards && !hasEvents) return null;
+    if (!snap && !cards && !hasEvents && !openPromises) return null;
     return {
       tasks: snap ? (snap.items ?? []) : [],
       ctx: {
@@ -807,11 +802,13 @@ class FalasController {
         waitingOther: cards
           ? whatsappCards(cards).filter((c) => c.column === "esperando")
           : null,
-        promises: cards
-          ? cards.cards.filter(
-              (c) => c.kind === "promessa" && OPEN_COLUMNS.includes(c.column),
-            )
-          : null,
+        promises:
+          openPromises ??
+          (cards
+            ? cards.cards.filter(
+                (c) => c.kind === "promessa" && c.column !== "feito",
+              )
+            : null),
         tomorrowEvents: hasEvents ? IlhaInfo.events : null,
         showNames: State.settings.falaNomes ?? false,
       },
@@ -981,18 +978,22 @@ class FalasController {
       if (await this.emSilencioOs()) return;
       if (!(await this.permitidoPelaPolitica(host, "balancoSemanal"))) return;
       if (!IlhaInfo.loaded) await IlhaInfo.refresh().catch(() => {});
-      const [snap, board] = await Promise.all([
+      const [snap, board, openPromises, weekEvents] = await Promise.all([
         TasksBridge.state(),
         PainelBridge.board(),
-      ]);
-      if (!snap && !board.ok) return;
-      const resumo = calcularBalancoSemanal({
-        tasks: snap?.items ?? [],
-        cards: board.ok ? board.value.cards : [],
-        events:
+        Bridge.proativoOpenPromisesSummary(State.settings.falaNomes ?? false),
+        IlhaInfo.pastWeekEvents(now).catch(() =>
           IlhaInfo.loaded && IlhaInfo.sources.some((src) => src.state === "ok")
             ? IlhaInfo.events
             : null,
+        ),
+      ]);
+      if (!snap && !board.ok && !openPromises) return;
+      const resumo = calcularBalancoSemanal({
+        tasks: snap?.items ?? [],
+        cards: board.ok ? board.value.cards : [],
+        promises: openPromises ?? [],
+        events: weekEvents,
         now,
       });
       const fala = falaBalancoSemanal(resumo);
@@ -1178,13 +1179,14 @@ class FalasController {
   menosDisso() {
     const current = this.current;
     if (!current || !isFalaSilenciavel(current.kind)) return;
-    const key =
-      current.kind === "instrucao" && current.instrucaoId
-        ? chaveCaladaInstrucao(current.instrucaoId)
-        : current.kind;
+    if (current.kind === "instrucao" && current.instrucaoId) {
+      // Checagens agendadas com IA usam PolicyState como fonte única de verdade.
+      this.registrarResultado("calou");
+      return;
+    }
     State.settings.falaCaladas = calar(
       State.settings.falaCaladas,
-      key,
+      current.kind,
       Date.now(),
     );
     void Bridge.saveSettings(State.settings);

@@ -256,6 +256,9 @@ mod tests {
             all_day: false,
             tz: None,
             link: None,
+            attendees: Vec::new(),
+            organizer: None,
+            description: None,
         }
     }
 

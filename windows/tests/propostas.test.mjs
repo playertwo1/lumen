@@ -409,7 +409,7 @@ test("depois de aprovada, a tela diz que nada rodou e não oferece aprovar de no
   const { host } = await montar([ficha({ aprovada: true })]);
   assert.match(
     host.textContent,
-    /Versão aprovada\. Nada foi rodado nem ativado\./,
+    /Versão aprovada no histórico\. Propostas de rotina são salvas e agendadas em Rotinas\./,
   );
   assert.equal(botao(host, "Aprovar esta versão"), undefined);
 });

@@ -375,6 +375,26 @@ export function createCommandPalette(
           await copyPlainText(item.title);
         },
       });
+    } else if (item.kind === "github-repo") {
+      actions.push({
+        id: "open-github-repo",
+        label: t("Open on GitHub"),
+        icon: "link",
+        shortcut: "Enter",
+        run: () => executeItem(item),
+      });
+      if (item.url) {
+        const repoUrl = item.url;
+        actions.push({
+          id: "copy-repo-url",
+          label: "Copiar link",
+          icon: "copy",
+          run: async () => {
+            close();
+            await copyPlainText(repoUrl);
+          },
+        });
+      }
     } else if (item.kind === "action") {
       actions.push({
         id: "run-action",
@@ -620,6 +640,13 @@ export function createCommandPalette(
 
     if (item.kind === "session") {
       opts.navigate("insights");
+      return;
+    }
+
+    if (item.kind === "github-repo") {
+      if (item.url) {
+        void Bridge.openUrl(item.url);
+      }
       return;
     }
 

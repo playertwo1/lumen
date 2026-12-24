@@ -60,6 +60,7 @@
   /* Non-text UI control boundaries (WCAG 2.2 SC 1.4.11 >= 3.0:1) */
   --control-track-off: #666b75; /* 3.41:1 on #141518, 3.29:1 on #18191c, 5.35:1 vs #fff thumb */
   --control-border: #787d87;    /* 4.25:1 on #18191c, 3.94:1 on #1f2024 */
+  --control-border-hover: var(--dim-2); /* 7.04:1 on #141518, 6.77:1 on #18191c */
 
   /* Hub palette */
   --hub-void: #000000;

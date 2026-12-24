@@ -51,6 +51,7 @@ pub enum ActionSource {
     ScheduledCheck,
     DailyBriefing,
     Memory,
+    Integration,
 }
 
 /// Tipo seguro (allowlist) da próxima ação preparada. Nenhuma ação executa envio automático.
@@ -346,6 +347,7 @@ pub fn policy_alert_type(source: ActionSource, kind: PreparedActionKind) -> Aler
         (ActionSource::ScheduledCheck, _) => AlertType::Instrucao,
         (ActionSource::DailyBriefing, _) => AlertType::Resumo,
         (ActionSource::Memory, _) => AlertType::Suggestion,
+        (ActionSource::Integration, _) => AlertType::Integracao,
     }
 }
 
@@ -367,6 +369,11 @@ pub fn policy_target_hash(idempotency_key: &str, payload: &PreparedPayload) -> S
         } if !mail_id.trim().is_empty() => hash_id("tg", mail_id),
         PreparedPayload::OpenMailDraft { mail_card_id, .. } if !mail_card_id.trim().is_empty() => {
             hash_id("tg", mail_card_id)
+        }
+        PreparedPayload::InspectTarget { target, route }
+            if route == "integration" && !target.trim().is_empty() =>
+        {
+            politica::opaque_target(Some(target)).unwrap_or_else(|| hash_id("tg", idempotency_key))
         }
         PreparedPayload::InspectTarget { target, route } if !target.trim().is_empty() => {
             hash_id("tg", &format!("{route}:{target}"))
@@ -1044,7 +1051,9 @@ impl PreparedActionStore {
                             .is_some_and(|&until_ms| until_ms > now_ms)
                     }
                     CardState::Confirmed => true,
-                    CardState::Expired => is_within_expired_window(&rec.view, now_ms),
+                    CardState::Expired | CardState::Failed => {
+                        is_within_expired_window(&rec.view, now_ms)
+                    }
                     _ => false,
                 })
                 .map(|rec| (rec.view.clone(), rec.policy_target()))
@@ -1227,6 +1236,7 @@ impl PreparedActionStore {
 
     /// Fecha uma ação em `Executing` com recibo (`Confirmed` ou `Failed`) e registra `Outcome::Clicou`
     /// apenas quando a execução é confirmada (`CardState::Confirmed`).
+    #[cfg(test)]
     pub fn finish_execution(
         &self,
         id: &str,
@@ -1235,19 +1245,76 @@ impl PreparedActionStore {
         target_ref: Option<String>,
         now_ms: i64,
     ) -> Result<PreparedActionView, PreparedActionError> {
+        self.finish_execution_with_rollback(id, outcome, message, target_ref, false, now_ms)
+    }
+
+    /// Variante de `finish_execution` que, em falha transitória (`outcome == CardState::Failed` e
+    /// `transient_failure == true`), remove a chave de idempotência de `executed_keys` para permitir
+    /// nova proposta e retentativa explícita sem bloquear por 30 dias.
+    pub fn finish_execution_with_rollback(
+        &self,
+        id: &str,
+        outcome: CardState,
+        message: String,
+        target_ref: Option<String>,
+        transient_failure: bool,
+        now_ms: i64,
+    ) -> Result<PreparedActionView, PreparedActionError> {
         let (view, target) = {
             let mut inner = self.lock();
             let rec = inner
                 .items
                 .get_mut(id)
                 .ok_or(PreparedActionError::NotFound)?;
+            let kh = decision_key_hash(&rec.idempotency_key);
             rec.close(outcome, message, target_ref, now_ms);
-            (rec.view.clone(), rec.policy_target())
+            let view = rec.view.clone();
+            let target = rec.policy_target();
+            if outcome == CardState::Failed
+                && transient_failure
+                && inner.persisted.executed_keys.remove(&kh).is_some()
+            {
+                self.persist_locked(&inner);
+            }
+            (view, target)
         };
         if outcome == CardState::Confirmed {
             self.policy.record(&target, Outcome::Clicou, now_ms);
         }
         Ok(view)
+    }
+
+    /// Registra uma ação de integração respeitando um limite máximo de cartões ativos de integração
+    /// para evitar enchente na fila "Esperando você".
+    pub fn propose_integration_capped(
+        &self,
+        spec: PreparedActionSpec,
+        max_active_total: usize,
+        now_ms: i64,
+    ) -> Result<PreparedActionView, PreparedActionError> {
+        {
+            let inner = self.lock();
+            if inner
+                .items
+                .values()
+                .any(|r| r.idempotency_key == spec.idempotency_key)
+            {
+                // Já existe item para este incidente: deixa `propose` devolver o existente.
+            } else {
+                let active_count = inner
+                    .items
+                    .values()
+                    .filter(|r| {
+                        r.view.source == ActionSource::Integration
+                            && r.view.state == CardState::Awaiting
+                    })
+                    .count();
+                if active_count >= max_active_total {
+                    return Err(PreparedActionError::AlreadyDecided);
+                }
+            }
+        }
+        self.propose(spec, now_ms)
     }
 
     /// Dispensa uma ação aguardando ou expirada (`Awaiting`/`Expired` -> `Denied`), persiste a
@@ -1314,7 +1381,7 @@ impl PreparedActionStore {
                             now_ms,
                         );
                     }
-                    CardState::Expired => {
+                    CardState::Expired | CardState::Failed => {
                         rec.view.state = CardState::Denied;
                         rec.token = None;
                         rec.view.decision_token = None;
@@ -1397,7 +1464,8 @@ impl PreparedActionStore {
         Ok(view)
     }
 
-    /// Diz se o cartão é de rotina (passo ou recuperação): a confirmação em pausa é recusada antes do claim.
+    /// Diz se o cartão é de rotina (passo ou recuperação): a confirmação em pausa ou durante
+    /// resposta do chat em andamento é recusada antes do claim.
     pub fn e_passo_de_rotina(&self, id: &str) -> bool {
         self.lock().items.get(id).is_some_and(|r| {
             matches!(
@@ -1405,15 +1473,6 @@ impl PreparedActionStore {
                 PreparedPayload::RoutineStep { .. } | PreparedPayload::RoutineRecovery { .. }
             )
         })
-    }
-
-    /// Diz se o cartão é uma recuperação de rotina (roda uma execução inteira, então não pode
-    /// atropelar um chat em andamento).
-    pub fn e_recuperacao_de_rotina(&self, id: &str) -> bool {
-        self.lock()
-            .items
-            .get(id)
-            .is_some_and(|r| matches!(r.payload, PreparedPayload::RoutineRecovery { .. }))
     }
 
     /// Obtém o `mail_card_id` de um cartão `OpenMailDraft` aguardando ou expirado para repreparar o rascunho.
@@ -1828,9 +1887,9 @@ pub async fn prepared_actions_execute(
     if crate::proativo::pausa_global_ativa() && global_store().e_passo_de_rotina(&id) {
         return Err("O Lumen está em pausa. Nada foi executado.".into());
     }
-    // Recuperação de rotina roda uma execução inteira e cancelaria a resposta do chat em andamento
-    // (`begin_run`). Recusa antes do claim, como o agendador faz; o cartão segue em "Esperando você".
-    if global_store().e_recuperacao_de_rotina(&id)
+    // Cartões de rotina (passo ou recuperação) chamam `begin_run` e cancelariam a resposta do chat
+    // em andamento. Recusa antes do claim, como o agendador faz; o cartão segue em "Esperando você".
+    if global_store().e_passo_de_rotina(&id)
         && app
             .try_state::<crate::mochi::MochiRuntime>()
             .is_some_and(|rt| rt.has_active_run())
@@ -2100,11 +2159,35 @@ pub async fn prepared_actions_execute(
         }
     };
 
+    let transient_failure = outcome == CardState::Failed
+        && !message.contains("fora da lista permitida")
+        && !message.contains("já foi executada")
+        && !message.contains("Destino do rascunho não encontrado");
     let card = global_store()
-        .finish_execution(&id, outcome, message, target_ref, now_ms())
+        .finish_execution_with_rollback(
+            &id,
+            outcome,
+            message,
+            target_ref,
+            transient_failure,
+            now_ms(),
+        )
         .map_err(|e| e.to_string())?;
     emit_changed(&app);
     Ok(ExecuteOutcome { card, next_route })
+}
+
+/// Registra uma ação preparada de integração na fila global respeitando o teto ativo e avisa a UI.
+pub fn register_integration_action(app: &AppHandle, spec: PreparedActionSpec) -> bool {
+    const MAX_ACTIVE_INTEGRATION_ACTIONS: usize = 8;
+    match global_store().propose_integration_capped(spec, MAX_ACTIVE_INTEGRATION_ACTIONS, now_ms())
+    {
+        Ok(_) => {
+            emit_changed(app);
+            true
+        }
+        Err(_) => false,
+    }
 }
 
 /// Dispensa uma ação preparada da fila "Esperando você" usando o token de uso único (ou diretamente se expirada).
@@ -3998,7 +4081,8 @@ mod tests {
     #[test]
     fn cartao_de_recuperacao_e_tratado_como_rotina_na_pausa_e_no_chat() {
         let store = PreparedActionStore::new();
-        let spec = PreparedActionSpec {
+        let t0 = 1_700_000_000_000;
+        let recovery_spec = PreparedActionSpec {
             idempotency_key: "routine_recovery:rt-x:2026-12-20:missed".to_string(),
             source: ActionSource::ScheduledCheck,
             kind: PreparedActionKind::RoutineRecovery,
@@ -4016,8 +4100,137 @@ mod tests {
                 error_category: None,
             },
         };
-        let view = store.propose(spec, 1_700_000_000_000).expect("propose");
-        assert!(store.e_passo_de_rotina(&view.id));
-        assert!(store.e_recuperacao_de_rotina(&view.id));
+        let recovery_view = store.propose(recovery_spec, t0).expect("propose recovery");
+        assert!(store.e_passo_de_rotina(&recovery_view.id));
+
+        let step_view = store
+            .propose(
+                spec_passo_de_rotina("routine_step:rt-x:2026-12-20:1", "2026-12-20"),
+                t0 + 1_000,
+            )
+            .expect("propose step");
+        assert!(store.e_passo_de_rotina(&step_view.id));
+
+        let memory_spec = PreparedActionSpec {
+            idempotency_key: "confirm_memory:mem-1".to_string(),
+            source: ActionSource::Memory,
+            kind: PreparedActionKind::ConfirmMemory,
+            title: "Confirmar preferência".to_string(),
+            context: "Lembrar preferência.".to_string(),
+            action_label: "Confirmar".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::ConfirmMemory {
+                memory_id: "mem-1".to_string(),
+                subject: "Resumo".to_string(),
+                value: "Prefere resumo curto".to_string(),
+                category: "preferencia".to_string(),
+                distinct_days: 3,
+            },
+        };
+        let memory_view = store
+            .propose(memory_spec, t0 + 2_000)
+            .expect("propose memory");
+        assert!(!store.e_passo_de_rotina(&memory_view.id));
+    }
+
+    #[test]
+    fn cartao_de_rotina_bloqueia_execucao_durante_chat_ativo_antes_do_claim() {
+        let codigo = include_str!("prepared_actions.rs");
+        let prod = codigo.split("mod tests {").next().unwrap_or(codigo);
+        assert!(
+            !prod.contains("e_recuperacao_de_rotina"),
+            "helper estreito e_recuperacao_de_rotina não deve mais existir em produção"
+        );
+        let execute_fn = prod
+            .split("pub async fn prepared_actions_execute(")
+            .nth(1)
+            .expect("prepared_actions_execute presente");
+        let antes_do_claim = execute_fn
+            .split(".claim_for_execution_with_draft(")
+            .next()
+            .expect("claim_for_execution_with_draft presente em prepared_actions_execute");
+        let guarda_chat = antes_do_claim
+            .split("pausa_global_ativa()")
+            .nth(1)
+            .expect("guarda de pausa presente antes do claim");
+        assert!(
+            guarda_chat.contains("global_store().e_passo_de_rotina(&id)")
+                && guarda_chat.contains("has_active_run()"),
+            "prepared_actions_execute deve proteger has_active_run() com e_passo_de_rotina(&id) antes do claim"
+        );
+    }
+
+    #[test]
+    fn transient_failure_rolls_back_idempotency_and_keeps_failed_card_dismissible() {
+        let store = PreparedActionStore::new();
+        let spec = PreparedActionSpec {
+            idempotency_key: "routine:step:transient".to_string(),
+            source: ActionSource::ScheduledCheck,
+            kind: PreparedActionKind::RoutineRecovery,
+            title: "Rotina atrasada".to_string(),
+            context: "Falhou por rede.".to_string(),
+            action_label: "Executar agora".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::RoutineRecovery {
+                routine_id: "rt-1".to_string(),
+                routine_name: "Manhã".to_string(),
+                approved_fingerprint: "fp-1".to_string(),
+                reason: RoutineRecoveryReason::Missed,
+                label: "Executar sob demanda".to_string(),
+                error_category: None,
+            },
+        };
+        let view = store.propose(spec.clone(), 1_700_000_000_000).unwrap();
+        let token = view.decision_token.clone().expect("decision token");
+        store
+            .claim_for_execution(&view.id, &token, 1_700_000_001_000)
+            .expect("claim_for_execution");
+        let failed = store
+            .finish_execution_with_rollback(
+                &view.id,
+                CardState::Failed,
+                "Falha de rede temporária".to_string(),
+                None,
+                true,
+                1_700_000_002_000,
+            )
+            .expect("finish_execution_with_rollback");
+        assert_eq!(failed.state, CardState::Failed);
+        let active = store.list(1_700_000_003_000);
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].state, CardState::Failed);
+        // Transient rollback removes idempotency_key from executed_keys so a new proposal is not blocked
+        assert!(store.lock().persisted.executed_keys.is_empty());
+        assert!(store.dismiss(&view.id, &token, 1_700_000_004_000).is_ok());
+        assert!(store.list(1_700_000_005_000).is_empty());
+    }
+
+    #[test]
+    fn propose_integration_capped_enforces_cap() {
+        let store = PreparedActionStore::new();
+        for i in 0..5 {
+            let spec = PreparedActionSpec {
+                idempotency_key: format!("integ:test:{i}"),
+                source: ActionSource::Integration,
+                kind: PreparedActionKind::InspectTarget,
+                title: format!("Integração {i}"),
+                context: "Falha de conexão".to_string(),
+                action_label: "Reconectar".to_string(),
+                quota_state: DraftQuotaState::Deterministic,
+                ttl_ms: Some(DRAFT_TTL_MS),
+                payload: PreparedPayload::InspectTarget {
+                    target: format!("int-{i}"),
+                    route: "integrations".to_string(),
+                },
+            };
+            let res = store.propose_integration_capped(spec, 3, 1_700_000_000_000 + i as i64);
+            if i < 3 {
+                assert!(res.is_ok(), "card {i} should be accepted");
+            } else {
+                assert!(res.is_err(), "card {i} should hit cap");
+            }
+        }
     }
 }

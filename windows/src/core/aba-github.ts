@@ -331,13 +331,41 @@ export function ordenarRepos(
   ];
 }
 
-/** Filtra pelo nome `dono/nome`, como a busca da aba. */
+/** Chave de seleção de um repositório na vista Repositórios (sem colidir com `repo:` do CI). */
+export function repoInventoryKey(nameWithOwner: string): string {
+  return `inv:${nameWithOwner}`;
+}
+
+/** Subpágina segura (`pulls`, `issues`, `actions`, `releases`) de um repositório no GitHub. */
+export function repoSubPageLink(
+  url: string,
+  section: "pulls" | "issues" | "actions" | "releases",
+): string | null {
+  const base = safeGitHubUrl(url);
+  if (!base) return null;
+  return safeGitHubUrl(`${base.replace(/\/+$/, "")}/${section}`);
+}
+
+/** Comando `git clone` seguro a partir de uma URL de repositório do GitHub. */
+export function repoCloneCommand(url: string): string | null {
+  const base = safeGitHubUrl(url);
+  if (!base) return null;
+  const clean = base.replace(/\/+$/, "").replace(/\.git$/i, "");
+  return `git clone ${clean}.git`;
+}
+
+/** Filtra pelo nome `dono/nome`, como a busca da aba, e opcionalmente apenas favoritos. */
 export function filtrarRepos(
   repos: readonly RepoGithub[],
   query: string,
+  options?: { onlyFavorites?: boolean; favoritos?: ReadonlySet<string> },
 ): RepoGithub[] {
-  if (!query.trim()) return [...repos];
-  return repos.filter((r) => matchesSearch(query, [r.nameWithOwner]));
+  const base =
+    options?.onlyFavorites && options.favoritos
+      ? repos.filter((r) => options.favoritos?.has(r.nameWithOwner))
+      : [...repos];
+  if (!query.trim()) return base;
+  return base.filter((r) => matchesSearch(query, [r.nameWithOwner]));
 }
 
 /** Data e hora curtas de um instante (ISO ou Unix ms), no idioma da interface; vazio se não for data. */

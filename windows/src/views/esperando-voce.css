@@ -168,7 +168,6 @@
   min-width: 0;
   box-sizing: border-box;
   padding: 6px 10px;
-  border: 1px solid var(--hub-line);
   border-radius: var(--radius-sm);
   background: var(--hub-field);
   color: var(--hub-text);
