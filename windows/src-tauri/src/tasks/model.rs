@@ -43,8 +43,7 @@ pub fn extract_inline_tags(input: &str) -> (String, Vec<String>) {
     let mut raw_tags = Vec::new();
     for token in input.split_whitespace() {
         if let Some(rest) = token.strip_prefix('#') {
-            let trimmed =
-                rest.trim_end_matches(|c: char| matches!(c, ',' | '.' | ';' | ':' | '!' | '?'));
+            let trimmed = rest.trim_end_matches([',', '.', ';', ':', '!', '?']);
             if !trimmed.is_empty()
                 && trimmed
                     .chars()
