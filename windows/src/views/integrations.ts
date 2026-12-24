@@ -7,7 +7,11 @@ import { ICONS } from "./icons";
 import { State, type AgentTask } from "../core/state";
 import { Bridge, type GitStatus } from "../core/bridge";
 import { pillDefinition } from "../core/pills";
-import { refreshHookPills } from "../island/integrations";
+import {
+  isIntegrationAlertActive,
+  recordIntegrationAlertAction,
+  refreshHookPills,
+} from "../island/integrations";
 import { readActivity, readPulse, readStats } from "../core/github";
 import { githubDetail, githubPulseCard, type ForgeCardOptions } from "./github";
 import { githubDraftButton } from "./github-draft";
@@ -758,6 +762,34 @@ function gitCard(task: AgentTask, hooks: IntegrationCardHooks): HTMLElement {
 }
 
 export function renderIntegrationCard(
+  task: AgentTask,
+  hooks: IntegrationCardHooks,
+): HTMLElement {
+  const card = renderIntegrationCardBody(task, hooks);
+  if (isIntegrationAlertActive(task.id)) {
+    card.append(
+      h(
+        "div",
+        { class: "int-actions", "data-integration-feedback": task.id },
+        h("button", {
+          type: "button",
+          class: "link-btn muted",
+          text: "Dispensar",
+          onclick: () => recordIntegrationAlertAction(task.id, "dispensou"),
+        }),
+        h("button", {
+          type: "button",
+          class: "link-btn muted",
+          text: "Silenciar",
+          onclick: () => recordIntegrationAlertAction(task.id, "calou"),
+        }),
+      ),
+    );
+  }
+  return card;
+}
+
+function renderIntegrationCardBody(
   task: AgentTask,
   hooks: IntegrationCardHooks,
 ): HTMLElement {

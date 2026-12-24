@@ -55,6 +55,7 @@ import {
   calcularBalancoSemanal,
   formatarDiaSugeridoBalanco,
   LAST_BALANCO_BUBBLE_KEY,
+  semanaDoBalanco,
 } from "../core/balanco-semanal";
 import { VigiaBridge } from "../core/vigia";
 import {
@@ -104,12 +105,14 @@ import {
   MochiBridge,
   onEvent,
   TasksBridge,
+  type OpenPromiseSummary,
 } from "../core/bridge";
 import {
   countdown,
   eventTime,
   IlhaBridge,
   IlhaInfo,
+  type IslandEvent,
   nextEvent,
   nothingConnected,
   weatherLine,
@@ -489,6 +492,11 @@ interface PainelPayloadState {
   /** Meu dia: filtro de categoria ativo e expansão em "Precisa de você" (preservados entre redesenhos). */
   diaNeedsFilter: FiltroPrecisa;
   diaNeedsExpanded: boolean;
+  /** Dados carregados sob demanda para o cartão "Balanço da semana" (janela passada + promessas abertas). */
+  balancoWeekKeyLoaded: string | null;
+  balancoPastEvents: IslandEvent[] | null;
+  balancoOpenPromises: OpenPromiseSummary[] | null;
+  balancoLoading: boolean;
   /** Perguntas estacionadas do assistente aguardando resposta em "Precisa de você". */
   pendingQuestions: PerguntaPendente[];
   /** Perguntas cujo envio de resposta está em andamento (evita duplo clique). */
@@ -619,6 +627,10 @@ function initialPayloadState(): PainelPayloadState {
     diaError: "",
     diaNeedsFilter: "all",
     diaNeedsExpanded: false,
+    balancoWeekKeyLoaded: null,
+    balancoPastEvents: null,
+    balancoOpenPromises: null,
+    balancoLoading: false,
     pendingQuestions: [],
     questionBusy: new Set<string>(),
     pautaCobrarBusy: new Set<string>(),
@@ -4154,18 +4166,50 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ? tarefasData.atrasadas.length + tarefasData.hoje.length
         : null;
     const nowDate = new Date(now);
-    const balancoSemanal = balancoSemanalDevido(
+    const balancoDevido = balancoSemanalDevido(
       nowDate,
       balancoConcluidoSemana(),
       State.settings.falaFecharDiaHora,
-    )
-      ? calcularBalancoSemanal({
-          tasks: paneData(st.tasks) ?? [],
-          cards: currentBoard()?.cards ?? [],
-          events: agendaSemFalha ? IlhaInfo.events : null,
-          now: nowDate,
-        })
+    );
+    const balancoWeek = balancoDevido
+      ? semanaDoBalanco(nowDate, State.settings.falaFecharDiaHora)
       : null;
+    if (
+      balancoWeek !== null &&
+      st.balancoWeekKeyLoaded !== balancoWeek &&
+      !st.balancoLoading
+    ) {
+      st.balancoLoading = true;
+      void Promise.all([
+        IlhaInfo.pastWeekEvents(nowDate).catch(() => null),
+        Bridge.proativoOpenPromisesSummary(true).catch(() => null),
+      ]).then(([pastEvents, openPromises]) => {
+        st.balancoLoading = false;
+        st.balancoWeekKeyLoaded = balancoWeek;
+        st.balancoPastEvents = pastEvents;
+        st.balancoOpenPromises = openPromises;
+        draw();
+      });
+    }
+    const balancoEvents =
+      st.balancoWeekKeyLoaded === balancoWeek && st.balancoPastEvents != null
+        ? st.balancoPastEvents
+        : agendaSemFalha
+          ? IlhaInfo.events
+          : null;
+    const balancoSemanal =
+      balancoWeek !== null
+        ? calcularBalancoSemanal({
+            tasks: paneData(st.tasks) ?? [],
+            cards: currentBoard()?.cards ?? [],
+            promises:
+              st.balancoWeekKeyLoaded === balancoWeek
+                ? (st.balancoOpenPromises ?? [])
+                : undefined,
+            events: balancoEvents,
+            now: nowDate,
+          })
+        : null;
     return diaTab({
       now,
       balancoSemanal,
@@ -4228,45 +4272,77 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             setFlash(userErrorText(e, "Não deu para remover a tarefa.")),
           );
       },
-      onBalancoResolvePromise: (card, previousColumn) => {
-        const priorColumn = previousColumn ?? card.column;
-        void PainelBridge.move(card, "feito")
-          .then((r) => {
-            if (!r.ok) {
-              setFlash(failureText(r.error));
-              void loadBoard();
+      onBalancoResolvePromise: (promise, previousColumn) => {
+        const boardCard =
+          promise.channel == null
+            ? currentBoard()?.cards.find((c) => c.id === promise.id)
+            : undefined;
+        if (boardCard) {
+          const priorColumn = previousColumn ?? boardCard.column;
+          void PainelBridge.move(boardCard, "feito")
+            .then((r) => {
+              if (!r.ok) {
+                setFlash(failureText(r.error));
+                void loadBoard();
+                return;
+              }
+              st.board = paneReady(r.value);
+              setFlash(
+                "Promessa marcada como resolvida.",
+                () => {
+                  const refreshed = currentBoard()?.cards.find(
+                    (c) => c.id === boardCard.id,
+                  );
+                  if (!refreshed) return;
+                  void PainelBridge.move(refreshed, priorColumn)
+                    .then((ur) => {
+                      if (!ur.ok) {
+                        setFlash(failureText(ur.error));
+                        void loadBoard();
+                        return;
+                      }
+                      st.board = paneReady(ur.value);
+                      setFlash("Promessa reaberta.");
+                      drawToday();
+                      draw();
+                    })
+                    .catch((e) =>
+                      setFlash(
+                        userErrorText(e, "Não deu para reabrir a promessa."),
+                      ),
+                    );
+                },
+                "Desfazer",
+              );
+              drawToday();
+              draw();
+            })
+            .catch((e) =>
+              setFlash(userErrorText(e, "Não deu para atualizar a promessa.")),
+            );
+          return;
+        }
+        void AvisosBridge.closePromise(promise.id, true)
+          .then((res) => {
+            if (!res.ok) {
+              setFlash(
+                userErrorText(res.error, "Não deu para atualizar a promessa."),
+              );
               return;
             }
-            st.board = paneReady(r.value);
-            setFlash(
-              "Promessa marcada como resolvida.",
-              () => {
-                const refreshed = currentBoard()?.cards.find(
-                  (c) => c.id === card.id,
-                );
-                if (!refreshed) return;
-                void PainelBridge.move(refreshed, priorColumn)
-                  .then((ur) => {
-                    if (!ur.ok) {
-                      setFlash(failureText(ur.error));
-                      void loadBoard();
-                      return;
-                    }
-                    st.board = paneReady(ur.value);
-                    setFlash("Promessa reaberta.");
-                    drawToday();
-                    draw();
-                  })
-                  .catch((e) =>
-                    setFlash(
-                      userErrorText(e, "Não deu para reabrir a promessa."),
-                    ),
-                  );
-              },
-              "Desfazer",
+            setFlash("Promessa marcada como resolvida.");
+            st.balancoOpenPromises = (st.balancoOpenPromises ?? []).filter(
+              (p) => p.id !== promise.id,
             );
-            drawToday();
             draw();
+            void Bridge.proativoOpenPromisesSummary(true)
+              .then((fresh) => {
+                if (fresh) {
+                  st.balancoOpenPromises = fresh;
+                  draw();
+                }
+              })
+              .catch(() => {});
           })
           .catch((e) =>
             setFlash(userErrorText(e, "Não deu para atualizar a promessa.")),

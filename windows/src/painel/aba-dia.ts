@@ -28,6 +28,7 @@ import { IlhaBridge, eventTime, type IslandEvent } from "../core/ilha-info";
 import {
   formatarDataOriginalBalanco,
   formatarDiaSugeridoBalanco,
+  type AgingPromiseItem,
   type BalancoSemanal,
 } from "../core/balanco-semanal";
 import type { KanbanCard, KanbanColumn } from "../core/kanban";
@@ -149,7 +150,7 @@ export interface DiaTabOptions {
   ) => void;
   onBalancoDropTask?: (taskId: string) => void;
   onBalancoResolvePromise?: (
-    card: KanbanCard,
+    promise: AgingPromiseItem,
     previousColumn?: KanbanColumn,
   ) => void;
   onBalancoDismiss?: (weekKey: string) => void;

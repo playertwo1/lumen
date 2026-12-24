@@ -398,6 +398,12 @@ impl Mailbox for MailCraftBox {
             .restore_archived(entry_id, account)
             .await
     }
+    async fn archive_batch(&self, items: &[(&str, &str)]) -> Vec<Result<(), String>> {
+        self.0.lock().await.archive_batch(items).await
+    }
+    async fn restore_batch(&self, items: &[(&str, &str)]) -> Vec<Result<(), String>> {
+        self.0.lock().await.restore_archived_batch(items).await
+    }
 }
 
 // ── A conta pessoal (J3.5) ────────────────────────────────────────────────────
@@ -785,8 +791,8 @@ pub async fn kanban_mail_archive(
     let batch = new_id();
     let now = now_ms();
     let mailbox = MailCraftBox::new(backend);
-    let out = limpeza::archive_chosen(&mailbox, &found, &chosen, |index, message| {
-        limpeza::record_attempt(&mut rt().store, &batch, now, index, message)
+    let out = limpeza::archive_chosen_batched(&mailbox, &found, &chosen, |start_seq, messages| {
+        limpeza::record_attempts(&mut rt().store, &batch, now, start_seq, messages)
     })
     .await;
     mailbox.close().await;

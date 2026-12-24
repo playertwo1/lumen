@@ -927,6 +927,24 @@ pub async fn tirar_sinal(entry_id: &str) -> Result<(), String> {
     chamar(&c, &ch).await.map(|_| ())
 }
 
+fn gmail_esta_na_lixeira(resp: &Value) -> bool {
+    resp.get("labelIds")
+        .and_then(Value::as_array)
+        .is_some_and(|labels| labels.iter().any(|l| l.as_str() == Some("TRASH")))
+}
+
+async fn restaurar_gmail_entrada<F, Fut>(id: &str, mut exec: F) -> Result<(), String>
+where
+    F: FnMut(graph::Chamada) -> Fut,
+    Fut: Future<Output = Result<Value, String>>,
+{
+    let resp = exec(gmail::rotulos(id, &["INBOX"], &["SPAM"])).await?;
+    if gmail_esta_na_lixeira(&resp) {
+        let _ = exec(gmail::tirar_da_lixeira(id)).await;
+    }
+    Ok(())
+}
+
 pub async fn mover(entry_id: &str, pasta: graph::Pasta) -> Result<(), String> {
     use graph::Pasta;
     let (c, id) = alvo(entry_id)?;
@@ -943,11 +961,13 @@ pub async fn mover(entry_id: &str, pasta: graph::Pasta) -> Result<(), String> {
             .await
             .map(|_| ()),
         Pasta::Entrada => {
-            // Volta de onde estiver: tira da Lixeira (sem efeito se não estava) e do Spam.
-            let _ = chamar(&c, &gmail::tirar_da_lixeira(&id)).await;
-            chamar(&c, &gmail::rotulos(&id, &["INBOX"], &["SPAM"]))
-                .await
-                .map(|_| ())
+            // Volta de onde estiver: remove SPAM e adiciona INBOX; só chama `untrash` se o Gmail
+            // informar que a mensagem ainda tem o rótulo `TRASH`, evitando 1 POST extra por arquivada.
+            restaurar_gmail_entrada(&id, |ch| {
+                let conta = c.clone();
+                async move { chamar(&conta, &ch).await }
+            })
+            .await
         }
     }
 }

@@ -1,5 +1,15 @@
 # Changelog
 
+## Windows 0.9.6 — 24 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Lista em [windows-v0.9.6-notes.md](docs/arquivadas/releases/windows-v0.9.6-notes.md).
+
+- **GitHub:** inventário de repositórios e triagem de PRs/issues (somente leitura).
+- **Vigias e Agenda:** pausa automática visível com "Religar"; Orbit sem resposta vira indisponível.
+- **Falas com IA:** só quando há novidade, resposta em JSON estrito, novas tentativas aos 15 e 30 min.
+- **Licenças:** lista no instalador; `espeak-ng` (GPL-3.0) removido do build.
+- **Interno:** consolidação da PR #752.
+
 ## Windows 0.9.5 — 23 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Integra as mudanças que entraram na `main` depois da tag da 0.9.4: a Esperando você com rascunhos mais seguros, as rotinas retidas em silêncio, o Controle do PC liberado com um clique, o MailCraft no notch, o Hub revisado tela a tela e a pausa global unificada. A lista está em [windows-v0.9.5-notes.md](docs/arquivadas/releases/windows-v0.9.5-notes.md). Validação real pendente com o dono (`PENDING_OWNER`).

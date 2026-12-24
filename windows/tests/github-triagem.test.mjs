@@ -440,6 +440,23 @@ test("sem triagem aberta, o detalhe volta ao resumo dos repositórios", () => {
   assert.match(detalhe(view).textContent, /Repositórios encontrados: 2/);
 });
 
+test("linhas de PR e issue na triagem oferecem ações diretas (Ver Actions e Copiar link)", () => {
+  const view = githubTab(
+    base({
+      triagem: {
+        repo: REPO,
+        filtro: "todas",
+        estado: { kind: "ready", triagem: triagem() },
+      },
+    }),
+  );
+  const d = detalhe(view);
+  assert.equal(porChave(d, "gh:triage:pr:1:agent").length, 1);
+  assert.equal(porChave(d, "gh:triage:pr:1:copy").length, 1);
+  assert.equal(porChave(d, "gh:triage:pr:4:actions").length, 1);
+  assert.equal(porChave(d, "gh:triage:issue:10:copy").length, 1);
+});
+
 test("triagem carregando desabilita Atualizar com aria-busy e triagem pronta reabilita", () => {
   const loadingView = githubTab(
     base({

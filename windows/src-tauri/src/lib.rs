@@ -2077,6 +2077,7 @@ pub fn run() {
             orbit::orbit_complete,
             orbit::orbit_create,
             proativo::proativo_view,
+            proativo::proativo_open_promises_summary,
             proativo::proativo_em_silencio,
             proativo::proativo_observacao,
             proativo::proativo_observacao_ligar,

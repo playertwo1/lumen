@@ -48,7 +48,70 @@ pub struct IntegrationEvent {
     pub detail: Option<String>,
 }
 
+fn integration_display_name(id: &str) -> &'static str {
+    match id {
+        "integration_vercel" => "Vercel",
+        "integration_stripe" => "Stripe",
+        "integration_resend" => "Resend",
+        "integration_github" => "GitHub",
+        "integration_gitlab" => "GitLab",
+        "integration_gitea" => "Gitea",
+        "integration_notion" => "Notion",
+        "integration_calcom" => "Cal.com",
+        _ => "Integração",
+    }
+}
+
+/// Classifica eventos de integração acionáveis (falhas em segundo plano) em uma ação preparada
+/// determinística para a fila "Esperando você" (zero LLM, sem timers novos).
+pub(crate) fn integration_prepared_action(
+    update: &IntegrationUpdate,
+) -> Option<crate::prepared_actions::PreparedActionSpec> {
+    if update.id == "mail" || update.id == "integration_mail" {
+        return None;
+    }
+    let event = update.event.as_ref()?;
+    if event.success {
+        return None;
+    }
+    let label = crate::mochi::sanitize::sanitize_external_text(&event.label, 100);
+    if label.trim().is_empty() {
+        return None;
+    }
+    let detail = event
+        .detail
+        .as_deref()
+        .map(|d| crate::mochi::sanitize::sanitize_external_text(d, 180))
+        .filter(|d| !d.trim().is_empty());
+    let incident_seed = format!(
+        "{}|{}",
+        label.trim().to_lowercase(),
+        detail.as_deref().unwrap_or("").trim().to_lowercase()
+    );
+    let incident_hash = crate::proativo::estado::hash_id("inc", &incident_seed);
+    let name = integration_display_name(update.id);
+    Some(crate::prepared_actions::PreparedActionSpec {
+        idempotency_key: format!("integration:{}:{incident_hash}", update.id),
+        source: crate::prepared_actions::ActionSource::Integration,
+        kind: crate::prepared_actions::PreparedActionKind::InspectTarget,
+        title: format!("{name}: {label}"),
+        context: detail.unwrap_or_else(|| {
+            format!("Falha detectada em {name} enquanto você estava fora. Revise os detalhes.")
+        }),
+        action_label: format!("Abrir {name}"),
+        quota_state: crate::prepared_actions::DraftQuotaState::Deterministic,
+        ttl_ms: None,
+        payload: crate::prepared_actions::PreparedPayload::InspectTarget {
+            target: update.id.to_string(),
+            route: "integration".to_string(),
+        },
+    })
+}
+
 pub(crate) fn emit(app: &AppHandle, update: IntegrationUpdate) {
+    if let Some(spec) = integration_prepared_action(&update) {
+        let _ = crate::prepared_actions::register_integration_action(app, spec);
+    }
     let _ = app.emit_to(WINDOW_LABEL, "integration", update);
 }
 
