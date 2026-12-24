@@ -2,6 +2,16 @@
 
 # Releases Windows do fork
 
+### Windows 0.9.7 — layout da aba GitHub e consolidação da PR #771
+
+- [x] Pedido do dono em 2026-12-24: publicar a 0.9.7 e testar de novo. Notas: [windows-v0.9.7-notes.md](windows-v0.9.7-notes.md). Tag `windows-v0.9.7` em `01b87112`, já com a PR #772, que ficou fora da 0.9.6. A PR #771 passou por auditoria somente leitura.
+- [x] [Ensaio](https://github.com/playertwo1/lumen/actions/runs/51659020741) e [workflow da tag](https://github.com/playertwo1/lumen/actions/runs/51664908629) verdes. Hashes conferidos com `SHA256SUMS`, proveniência verificada e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.9.7-setup.exe`: `87d80aefc0b01cc09b25864b4fa2e19cb143ff36e1e5d883abbe6f5fd77a48ef`
+  - MSI `Lumen-Windows-0.9.7.msi`: `d1e5dc8895208d2e0fed2db85ecf4af78dd7fa18e53c4c171051884e34334322`
+- [x] Instalada no PC do dono em modo silencioso (`/S`, código 0). Teste de tela das abas do painel grande, sem enviar mensagens.
+- [ ] **Achado:** em GitHub > Atividade, "Sua atividade" fica em "Carregando…"; o painel só pede o pulso, nunca a atividade.
+- [ ] **NOT_RUN:** voz, celular, envio de mensagens e tela de novidades.
+
 ### Windows 0.9.5 — roadmap em fatias, sem AG-UI, e correções
 
 - [x] Pedido do dono em 2026-12-23: testar e publicar a 0.9.5. Notas: [windows-v0.9.5-notes.md](windows-v0.9.5-notes.md). Tag `windows-v0.9.5` em `f01e6274`, no ramo `release/0.9.5`, para sair exatamente o que foi testado. A PR #752, mesclada na `main` durante o teste, fica para a próxima versão. A PR #754 (merge `4135920e`) levou a versão para a `main`.
