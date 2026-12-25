@@ -42,7 +42,7 @@ use gateway::{Kind, Link, WebhookEvent};
 use install::Step;
 use model::{Conversation, Filters, Inbox, Message, Outcome, RateLimit, Refusal};
 use prefs::Prefs;
-use provider::{Provider, WaError};
+use provider::{AvatarFetch, Provider, WaError};
 use webhook::Listener;
 
 pub const PILL_ID: &str = "integration_whatsapp";
@@ -1118,54 +1118,86 @@ fn queue_voice(c: &mut Ctl, filters: &Filters, chat: &str, mut message: Message)
     }
 }
 
-/// Liga o trabalhador dos áudios, se há o que fazer e nenhum desta geração.
-fn kick_voice() {
-    let gen = {
-        let mut c = ctl();
-        if c.voice.is_empty() || c.voice_worker == Some(c.generation) {
-            return;
+/// Reserva uma geração do trabalhador de áudios só quando há fila e um modelo de ditado pronto.
+fn reserve_voice_worker<F>(mut transcriber: F) -> Option<(u64, voz::Transcriber)>
+where
+    F: FnMut() -> Option<voz::Transcriber>,
+{
+    let has_work = {
+        let c = ctl();
+        !c.voice.is_empty() && c.voice_worker != Some(c.generation)
+    };
+    if !has_work {
+        return None;
+    }
+    // Sem modelo de ditado nada é baixado nem retirado da fila: espera o modelo existir.
+    let first = transcriber()?;
+    let mut c = ctl();
+    if c.voice.is_empty() || c.voice_worker == Some(c.generation) {
+        return None;
+    }
+    c.voice_worker = Some(c.generation);
+    Some((c.generation, first))
+}
+
+async fn run_voice_worker<F, C>(
+    gen: u64,
+    mut first_transcriber: Option<voz::Transcriber>,
+    mut transcriber: F,
+    mut on_change: C,
+) where
+    F: FnMut() -> Option<voz::Transcriber>,
+    C: FnMut(),
+{
+    loop {
+        let Some(transcribe) = first_transcriber.take().or_else(&mut transcriber) else {
+            let mut c = ctl();
+            if c.generation == gen {
+                c.voice_worker = None;
+            }
+            break;
+        };
+        let (provider, job) = {
+            let mut c = ctl();
+            if c.generation != gen {
+                break;
+            }
+            let provider = c.provider.clone();
+            let next = provider.and_then(|p| c.voice.pop().map(|j| (p, j)));
+            let Some(next) = next else {
+                c.voice_worker = None;
+                break;
+            };
+            next
+        };
+        let env = voz::Env {
+            tmp_dir: crate::platform::local_dir().join("voz-tmp"),
+            ffmpeg: "ffmpeg".into(),
+            transcribe,
+        };
+        let result = {
+            let _one = voz::ONE_AT_A_TIME.lock().await;
+            voz::process(&provider, &job, &env).await
+        };
+        let Ok(text) = result else { continue };
+        let applied = {
+            let mut c = ctl();
+            c.generation == gen && set_transcript(&mut c.inbox, &job.chat, &job.id, &text)
+        };
+        if applied {
+            on_change();
         }
-        c.voice_worker = Some(c.generation);
-        c.generation
+    }
+}
+
+/// Liga o trabalhador dos áudios, se há o que fazer, modelo de ditado pronto e nenhum desta geração.
+fn kick_voice() {
+    let get_transcriber = || voz::dictation_transcriber(voz::dictation_profile(APP.get()));
+    let Some((gen, first)) = reserve_voice_worker(get_transcriber) else {
+        return;
     };
     spawn(async move {
-        loop {
-            let (provider, job) = {
-                let mut c = ctl();
-                if c.generation != gen {
-                    break;
-                }
-                let provider = c.provider.clone();
-                let next = provider.and_then(|p| c.voice.pop().map(|j| (p, j)));
-                let Some(next) = next else {
-                    c.voice_worker = None;
-                    break;
-                };
-                next
-            };
-            let profile = voz::dictation_profile(APP.get());
-            // Sem modelo de ditado nada é baixado: o áudio fica só com o player.
-            let Some(transcribe) = voz::dictation_transcriber(profile) else {
-                continue;
-            };
-            let env = voz::Env {
-                tmp_dir: crate::platform::local_dir().join("voz-tmp"),
-                ffmpeg: "ffmpeg".into(),
-                transcribe,
-            };
-            let result = {
-                let _one = voz::ONE_AT_A_TIME.lock().await;
-                voz::process(&provider, &job, &env).await
-            };
-            let Ok(text) = result else { continue };
-            let applied = {
-                let mut c = ctl();
-                c.generation == gen && set_transcript(&mut c.inbox, &job.chat, &job.id, &text)
-            };
-            if applied {
-                changed();
-            }
-        }
+        run_voice_worker(gen, Some(first), get_transcriber, changed).await;
     });
 }
 
@@ -2035,7 +2067,7 @@ pub async fn panel_conversation(chat: &str) -> Result<ConversationView, String> 
     view
 }
 
-/// As fotos de perfil já pedidas (`None`: sem foto ou falhou, não se pede de novo). Só em memória.
+/// As fotos de perfil já pedidas (`None`: sem foto confirmada, não se pede de novo). Só em memória.
 type Avatars = std::collections::HashMap<String, Option<Arc<Vec<u8>>>>;
 
 static AVATARS: LazyLock<Mutex<Avatars>> = LazyLock::new(Mutex::default);
@@ -2050,9 +2082,12 @@ fn avatars() -> MutexGuard<'static, Avatars> {
 /// A foto de perfil de uma conversa que o painel já lista (nunca um número qualquer da página).
 pub async fn panel_avatar(chat: &str) -> Option<Arc<Vec<u8>>> {
     let key = model::normalized(chat);
+    if let Some(known) = avatars().get(&key).cloned() {
+        return known;
+    }
     let _slot = AVATAR_SLOTS.acquire().await.ok()?;
-    if let Some(known) = avatars().get(&key) {
-        return known.clone();
+    if let Some(known) = avatars().get(&key).cloned() {
+        return known;
     }
     let provider = {
         let c = ctl();
@@ -2067,7 +2102,11 @@ pub async fn panel_avatar(chat: &str) -> Option<Arc<Vec<u8>>> {
         }
         c.provider.clone()?
     };
-    let photo = provider.avatar(&key).await.map(Arc::new);
+    let photo = match provider.avatar(&key).await {
+        AvatarFetch::Found(bytes) => Some(Arc::new(bytes)),
+        AvatarFetch::Missing => None,
+        AvatarFetch::Transient => return None,
+    };
     let mut cache = avatars();
     if cache.len() >= MAX_AVATARS {
         cache.clear();
@@ -2598,6 +2637,7 @@ mod tests {
         c.provider = provider;
         c.generation = 1;
         *panel_cache() = PanelCache::default();
+        avatars().clear();
         c.generation
     }
 
@@ -3376,5 +3416,238 @@ mod tests {
         // Garante que tanto `whatsapp_set_silence` quanto `arm_silence_timer` usam o mesmo helper.
         let prod = include_str!("mod.rs").split("mod tests {").next().unwrap();
         assert_eq!(prod.matches("restore_unread_pill();").count(), 2);
+    }
+
+    fn tiny_wav_16k_mono() -> Vec<u8> {
+        let samples = 160u32; // 10 ms de silêncio em 16 kHz mono 16-bit PCM
+        let data_bytes = samples * 2;
+        let mut wav = Vec::with_capacity(44 + data_bytes as usize);
+        wav.extend_from_slice(b"RIFF");
+        wav.extend_from_slice(&(36 + data_bytes).to_le_bytes());
+        wav.extend_from_slice(b"WAVE");
+        wav.extend_from_slice(b"fmt ");
+        wav.extend_from_slice(&16u32.to_le_bytes());
+        wav.extend_from_slice(&1u16.to_le_bytes()); // PCM
+        wav.extend_from_slice(&1u16.to_le_bytes()); // mono
+        wav.extend_from_slice(&16_000u32.to_le_bytes());
+        wav.extend_from_slice(&32_000u32.to_le_bytes());
+        wav.extend_from_slice(&2u16.to_le_bytes());
+        wav.extend_from_slice(&16u16.to_le_bytes());
+        wav.extend_from_slice(b"data");
+        wav.extend_from_slice(&data_bytes.to_le_bytes());
+        wav.resize(44 + data_bytes as usize, 0);
+        wav
+    }
+
+    #[test]
+    fn kick_voice_preserves_queue_without_model_and_transcribes_when_ready() {
+        use std::io::{Read, Write};
+        use std::sync::atomic::AtomicUsize;
+
+        let _guard = PANEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        let wav = Arc::new(tiny_wav_16k_mono());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base =
+            provider::parse_base(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let wav_bg = wav.clone();
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = conn.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                let hdr = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    wav_bg.len()
+                );
+                let _ = conn.write_all(hdr.as_bytes());
+                let _ = conn.write_all(&wav_bg);
+            }
+        });
+
+        let provider = Arc::new(Provider::new(Kind::Pessoal, base, None).unwrap());
+        let _gen = reset_panel_state(Some(provider));
+
+        let chat = "5500000000001@s.whatsapp.net";
+        {
+            let mut c = ctl();
+            let filters = c.filters();
+            for (idx, id) in ["v1", "v2"].iter().enumerate() {
+                let mut m = Message::new(id, chat, chat, "", 1_700_000_000_000 + idx as i64);
+                m.media = model::Media::Voice { seconds: Some(5) };
+                c.inbox.add(m.clone(), &filters, None, false);
+                queue_voice(&mut c, &filters, chat, m);
+            }
+            assert_eq!(c.voice.len(), 2);
+        }
+
+        // 1. Sem modelo instalado: não reserva worker nem retira áudios da fila.
+        assert!(reserve_voice_worker(|| None).is_none());
+        {
+            let c = ctl();
+            assert_eq!(c.voice.len(), 2);
+            assert_eq!(c.voice_worker, None);
+        }
+
+        // 2. Modelo aparece para o primeiro áudio e some antes do segundo: o segundo fica na fila.
+        let calls = Arc::new(AtomicUsize::new(0));
+        let calls_ref = calls.clone();
+        let make_transcriber = move |label: &'static str| -> voz::Transcriber {
+            let c = calls_ref.clone();
+            Arc::new(move |_samples: &[f32]| {
+                c.fetch_add(1, Ordering::Relaxed);
+                Some(label.to_string())
+            })
+        };
+        let (gen, first) =
+            reserve_voice_worker(|| Some(make_transcriber("primeira fala"))).unwrap();
+        let mut emits = 0usize;
+        block_on(run_voice_worker(
+            gen,
+            Some(first),
+            || None,
+            || {
+                emits += 1;
+            },
+        ));
+        assert_eq!(emits, 1);
+        assert_eq!(calls.load(Ordering::Relaxed), 1);
+        {
+            let c = ctl();
+            assert_eq!(c.voice.len(), 1, "segundo áudio deve continuar enfileirado");
+            assert_eq!(c.voice_worker, None, "worker deve ser limpo sem modelo");
+        }
+
+        // 3. Modelo volta a ficar pronto: o áudio restante é transcrito na mesma sessão.
+        let (gen, next) = reserve_voice_worker(|| Some(make_transcriber("segunda fala"))).unwrap();
+        block_on(run_voice_worker(
+            gen,
+            Some(next),
+            || Some(make_transcriber("segunda fala")),
+            || emits += 1,
+        ));
+        assert_eq!(emits, 2);
+        assert_eq!(calls.load(Ordering::Relaxed), 2);
+        {
+            let c = ctl();
+            assert!(c.voice.is_empty());
+            assert_eq!(c.voice_worker, None);
+            let msgs = &c.inbox.conversations[chat].messages;
+            assert_eq!(msgs[0].text, "[áudio] segunda fala");
+            assert_eq!(msgs[1].text, "[áudio] primeira fala");
+        }
+
+        reset_panel_state(None);
+    }
+
+    #[test]
+    fn panel_avatar_returns_cached_entries_while_slots_are_exhausted() {
+        let _guard = PANEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        reset_panel_state(None);
+
+        let hit_chat = "5500000000010@s.whatsapp.net";
+        let miss_chat = "5500000000011@s.whatsapp.net";
+        let bytes = Arc::new(vec![0x89, 0x50, 0x4E, 0x47]);
+        {
+            let mut cache = avatars();
+            cache.insert(model::normalized(hit_chat), Some(bytes.clone()));
+            cache.insert(model::normalized(miss_chat), None);
+        }
+
+        // Ocupa os 2 slots do semáforo para simular 2 downloads ativos no CDN.
+        let _slot_a = AVATAR_SLOTS.try_acquire().unwrap();
+        let _slot_b = AVATAR_SLOTS.try_acquire().unwrap();
+        assert_eq!(AVATAR_SLOTS.available_permits(), 0);
+
+        let got_hit = block_on(async {
+            tokio::time::timeout(Duration::from_millis(200), panel_avatar(hit_chat))
+                .await
+                .expect("cache hit não deve esperar AVATAR_SLOTS")
+        });
+        assert_eq!(got_hit, Some(bytes));
+
+        let got_miss = block_on(async {
+            tokio::time::timeout(Duration::from_millis(200), panel_avatar(miss_chat))
+                .await
+                .expect("ausência em cache não deve esperar AVATAR_SLOTS")
+        });
+        assert_eq!(got_miss, None);
+
+        reset_panel_state(None);
+    }
+
+    #[test]
+    fn panel_avatar_skips_caching_transient_errors_and_caches_missing() {
+        use super::provider::test_support::{concurrent_fake_bridge, MockReply};
+        use std::sync::atomic::AtomicUsize;
+
+        let _guard = PANEL_TEST_LOCK
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+
+        let avatar_hits = Arc::new(AtomicUsize::new(0));
+        let hits_bg = avatar_hits.clone();
+        let (base, _stats) = concurrent_fake_bridge(move |_method, target| {
+            if target.starts_with("/devices") {
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: r#"{"results":[{"id":"coucou","state":"logged_in"}]}"#.into(),
+                    delay: Duration::ZERO,
+                };
+            }
+            if target.starts_with("/user/avatar") {
+                let n = hits_bg.fetch_add(1, Ordering::SeqCst);
+                if n == 0 {
+                    return MockReply::Json {
+                        status: "500 Internal Server Error",
+                        body: r#"{"code":"INTERNAL_SERVER_ERROR"}"#.into(),
+                        delay: Duration::ZERO,
+                    };
+                }
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: r#"{"code":"SUCCESS","results":{"url":""}}"#.into(),
+                    delay: Duration::ZERO,
+                };
+            }
+            MockReply::Json {
+                status: "404 Not Found",
+                body: r#"{"code":"NOT_FOUND"}"#.into(),
+                delay: Duration::ZERO,
+            }
+        });
+
+        let provider = Arc::new(Provider::new(Kind::Gowa, base, None).unwrap());
+        reset_panel_state(Some(provider));
+
+        let chat = "5500000000022@s.whatsapp.net";
+        {
+            let mut c = ctl();
+            c.link = LinkState::Connected;
+            let filters = c.filters();
+            c.inbox.add(msg("m1", chat, "oi"), &filters, None, false);
+        }
+
+        // 1ª tentativa: erro 500 transitório → não entra no cache.
+        assert_eq!(block_on(panel_avatar(chat)), None);
+        assert_eq!(avatar_hits.load(Ordering::SeqCst), 1);
+        assert!(!avatars().contains_key(&model::normalized(chat)));
+
+        // 2ª tentativa: nova ida ao gateway, agora ausência definitiva → entra no cache como None.
+        assert_eq!(block_on(panel_avatar(chat)), None);
+        assert_eq!(avatar_hits.load(Ordering::SeqCst), 2);
+        assert_eq!(avatars().get(&model::normalized(chat)), Some(&None));
+
+        // 3ª tentativa: atendida direto do cache sem bater no gateway.
+        assert_eq!(block_on(panel_avatar(chat)), None);
+        assert_eq!(avatar_hits.load(Ordering::SeqCst), 2);
+
+        reset_panel_state(None);
     }
 }
