@@ -483,3 +483,323 @@ test("abrir a aba GitHub pede o pulso e a sua atividade", async (t) => {
   await flush();
   assert.deepEqual(sections.sort(), ["activity", "pulse"]);
 });
+
+test("carregar, tentar de novo e salvar preservam o foco no slot e anunciam status e erro em live regions persistentes", async (t) => {
+  const { ensureLiveRegions } = await import("../src/core/live-region.ts");
+  setup(t, [], () => null);
+  const regions = ensureLiveRegions(document);
+  assert.ok(regions, "regiões live persistentes montadas");
+
+  const chat = "5500000000009@s.whatsapp.net";
+  const waits = [];
+  let videoFails = true;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_wa_chats")
+      return [
+        {
+          id: chat,
+          name: "Dora Sintetica",
+          isGroup: false,
+          lastActivity: 1,
+          unread: 0,
+          last: null,
+        },
+      ];
+    if (cmd === "painel_wa_conversation")
+      return {
+        id: chat,
+        name: "Dora Sintetica",
+        isGroup: false,
+        messages: [
+          {
+            id: "m1",
+            chat,
+            sender: chat,
+            senderName: "Dora Sintetica",
+            text: "",
+            media: { kind: "video" },
+            date: 1_700_000_000_001,
+            fromMe: false,
+            mentionsMe: false,
+          },
+          {
+            id: "m2",
+            chat,
+            sender: chat,
+            senderName: "Dora Sintetica",
+            text: "",
+            media: { kind: "document", name: "relatorio.pdf" },
+            date: 1_700_000_000_002,
+            fromMe: false,
+            mentionsMe: false,
+          },
+        ],
+      };
+    if (cmd === "painel_wa_live_media") {
+      await new Promise((resolve) => waits.push(resolve));
+      if (args.messageId === "m1" && videoFails) throw new Error("expirou");
+      return { mime: "video/mp4", base64: "AAAA" };
+    }
+    if (cmd === "painel_wa_save_document") {
+      await new Promise((resolve) => waits.push(resolve));
+      return true;
+    }
+    return undefined;
+  };
+
+  const releaseNext = async () => {
+    const fn = waits.shift();
+    if (fn) fn();
+    await new Promise((resolve) => setTimeout(resolve, 70));
+  };
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 6; i++) await flush();
+
+  const slots = page.find(".pn-media-slot");
+  assert.equal(slots.length, 2);
+  const videoSlot = slots[0];
+  const docSlot = slots[1];
+  assert.equal(videoSlot.getAttribute("tabindex"), "-1");
+  const videoStatus = videoSlot.querySelector(".pn-media-status");
+  assert.ok(videoStatus, "container de status persistente montado");
+
+  // Ativar "Carregar vídeo" pelo teclado mantém foco no slot com aria-busy e anuncia "Carregando…".
+  const loadBtn = videoSlot
+    .find("button")
+    .find((b) => b.textContent === "Carregar vídeo");
+  assert.ok(loadBtn);
+  loadBtn.focus();
+  loadBtn.fire("click");
+  assert.equal(
+    document.activeElement,
+    videoSlot,
+    "foco fica ancorado no slot durante o carregamento",
+  );
+  assert.equal(videoSlot.getAttribute("aria-busy"), "true");
+  assert.equal(
+    videoSlot.querySelector(".pn-media-status"),
+    videoStatus,
+    "nó de status permanece montado entre repaints",
+  );
+  assert.equal(videoStatus.getAttribute("role"), "status");
+  assert.equal(videoStatus.textContent, "Carregando…");
+  assert.ok(!videoStatus.classList.contains("is-error"));
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  assert.equal(regions.polite.textContent, "Carregando…");
+
+  // Falha anuncia via role="alert" com is-error e move foco para "Tentar de novo".
+  await releaseNext();
+  assert.equal(videoSlot.getAttribute("aria-busy"), null);
+  assert.equal(
+    videoSlot.querySelector(".pn-media-status"),
+    videoStatus,
+    "mesmo nó de status na falha",
+  );
+  assert.equal(videoStatus.getAttribute("role"), "alert");
+  assert.ok(videoStatus.classList.contains("is-error"));
+  assert.ok(videoStatus.textContent.length > 0);
+  assert.equal(regions.assertive.textContent, videoStatus.textContent);
+  const retryBtn = videoSlot
+    .find("button")
+    .find((b) => b.textContent === "Tentar de novo");
+  assert.ok(retryBtn);
+  assert.equal(
+    document.activeElement,
+    retryBtn,
+    "foco volta para o botão Tentar de novo",
+  );
+
+  // Tentar de novo com sucesso restaura foco para o player <video> e limpa erro.
+  videoFails = false;
+  retryBtn.fire("click");
+  assert.equal(document.activeElement, videoSlot);
+  assert.equal(videoSlot.getAttribute("aria-busy"), "true");
+  assert.ok(!videoStatus.classList.contains("is-error"));
+  await releaseNext();
+  const videoEl = videoSlot.find("video")[0];
+  assert.ok(videoEl);
+  assert.equal(
+    document.activeElement,
+    videoEl,
+    "foco vai para o player <video> ao concluir",
+  );
+  assert.equal(videoSlot.getAttribute("aria-busy"), null);
+  assert.equal(videoStatus.hidden, true);
+
+  // Salvar documento anuncia "Salvando…" e depois "Salvo." mantendo foco.
+  const docStatus = docSlot.querySelector(".pn-media-status");
+  assert.ok(docStatus);
+  const saveBtn = docSlot
+    .find("button")
+    .find((b) => b.textContent === "Salvar como");
+  assert.ok(saveBtn);
+  saveBtn.focus();
+  saveBtn.fire("click");
+  assert.equal(document.activeElement, docSlot);
+  assert.equal(docSlot.getAttribute("aria-busy"), "true");
+  assert.equal(docStatus.getAttribute("role"), "status");
+  assert.equal(docStatus.textContent, "Salvando…");
+  await new Promise((resolve) => setTimeout(resolve, 70));
+  assert.equal(regions.polite.textContent, "Salvando…");
+
+  await releaseNext();
+  assert.equal(docSlot.getAttribute("aria-busy"), null);
+  assert.equal(docStatus.getAttribute("role"), "status");
+  assert.equal(docStatus.textContent, "Salvo.");
+  assert.equal(regions.polite.textContent, "Salvo.");
+  const saveAgainBtn = docSlot
+    .find("button")
+    .find((b) => b.textContent === "Salvar como");
+  assert.equal(
+    document.activeElement,
+    saveAgainBtn,
+    "foco volta para Salvar como após salvar",
+  );
+});
+
+test("auto-carregamento via whenVisible não rouba o foco de outro controle", async (t) => {
+  const seen = [];
+  globalThis.IntersectionObserver = class {
+    constructor(fn) {
+      this.fn = fn;
+    }
+    observe(el) {
+      seen.push(() => this.fn([{ isIntersecting: true, target: el }]));
+    }
+    unobserve() {}
+    disconnect() {}
+  };
+  t.after(() => delete globalThis.IntersectionObserver);
+  setup(t, [], () => null);
+
+  const chat = "5500000000009@s.whatsapp.net";
+  const live = (id) => ({
+    id,
+    chat,
+    sender: chat,
+    senderName: "Dora Sintetica",
+    text: "",
+    media: { kind: "image" },
+    date: 1_700_000_000_000 + Number(id.slice(1)),
+    fromMe: false,
+    mentionsMe: false,
+  });
+  const messages = Array.from({ length: 13 }, (_, i) => live(`m${i}`));
+  internals.invoke = async (cmd) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_wa_chats")
+      return [
+        {
+          id: chat,
+          name: "Dora Sintetica",
+          isGroup: false,
+          lastActivity: 1,
+          unread: 0,
+          last: null,
+        },
+      ];
+    if (cmd === "painel_wa_conversation")
+      return { id: chat, name: "Dora Sintetica", isGroup: false, messages };
+    if (cmd === "painel_wa_live_media")
+      return { mime: "image/png", base64: PNG };
+    return undefined;
+  };
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 8; i++) await flush();
+
+  const replyBox = page.find("textarea")[0];
+  assert.ok(replyBox, "campo de resposta existe");
+  replyBox.focus();
+  assert.equal(document.activeElement, replyBox);
+
+  for (const run of seen.splice(0)) run();
+  await flush();
+  await flush();
+  assert.equal(
+    document.activeElement,
+    replyBox,
+    "auto-carregamento via whenVisible não rouba o foco da caixa de resposta",
+  );
+});
+
+test("avatares de grupo mantêm a classe group na lista e no cabeçalho em conversas ao vivo e cartões", async (t) => {
+  setup(t, [], () => null);
+  const groupChat = "120363000000000001@g.us";
+  const groupCard = { ...card(ID, "Grupo Quadro"), group: true };
+  internals.invoke = async (cmd) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [groupCard] };
+    if (cmd === "painel_messages") return { messages: [], more: "" };
+    if (cmd === "painel_wa_chats")
+      return [
+        {
+          id: groupChat,
+          name: "Grupo Ao Vivo",
+          isGroup: true,
+          lastActivity: 2,
+          unread: 0,
+          last: null,
+        },
+      ];
+    if (cmd === "painel_wa_conversation")
+      return {
+        id: groupChat,
+        name: "Grupo Ao Vivo",
+        isGroup: true,
+        messages: [],
+      };
+    if (cmd === "painel_wa_avatar") return { mime: "image/png", base64: PNG };
+    return undefined;
+  };
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 6; i++) await flush();
+
+  // Cartão de grupo selecionado primeiro: avatar.group na lista e no cabeçalho.
+  const cardRowBtn = page
+    .find("button")
+    .find((b) => b.textContent.includes("Grupo Quadro"));
+  assert.ok(cardRowBtn);
+  assert.ok(
+    cardRowBtn.querySelector(".pn-avatar.group"),
+    "cartão de grupo usa .pn-avatar.group na lista",
+  );
+  const cardHeadAvatar = page
+    .querySelector(".pn-chat-head")
+    ?.querySelector(".pn-avatar");
+  assert.ok(
+    cardHeadAvatar?.classList.contains("group"),
+    "chatHead de cartão de grupo usa .pn-avatar.group",
+  );
+
+  // Seleciona a conversa ao vivo de grupo: avatar.group na lista e no cabeçalho.
+  const liveRowBtn = page
+    .find("button")
+    .find((b) => b.textContent.includes("Grupo Ao Vivo"));
+  assert.ok(liveRowBtn);
+  assert.ok(
+    liveRowBtn.querySelector(".pn-avatar.group"),
+    "conversa ao vivo de grupo usa .pn-avatar.group na lista",
+  );
+  liveRowBtn.fire("click");
+  for (let i = 0; i < 6; i++) await flush();
+
+  const liveHeadAvatar = page
+    .querySelector(".pn-chat-head")
+    ?.querySelector(".pn-avatar");
+  assert.ok(
+    liveHeadAvatar?.classList.contains("group"),
+    "chatHead de conversa ao vivo de grupo usa .pn-avatar.group",
+  );
+});
