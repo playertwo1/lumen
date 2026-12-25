@@ -4489,7 +4489,7 @@ mod tests {
 
         let mut wa_store = store();
         wa_store.upsert(
-            "5511999990001@s.whatsapp.net",
+            A,
             "Ana Sintética",
             vec![msg(
                 "m-wa-1",
@@ -4498,7 +4498,7 @@ mod tests {
                 now - 3_600_000,
             )],
         );
-        let wa_id = kanban::card_id("5511999990001@s.whatsapp.net");
+        let wa_id = kanban::card_id(A);
 
         let mut state = State::default();
         state.promises.push(Promise {
