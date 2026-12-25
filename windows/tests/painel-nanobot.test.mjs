@@ -512,3 +512,65 @@ test("seletor de modelo: abre painel com os três tipos, salva chave/modelo, apa
     ["login", "openai-codex", "openai-codex/gpt-5.6-sol"],
   ]);
 });
+
+test("NB4: nota de desfecho aparece na conversa distinta de fala do dono e do nanobot", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  let s = { ...createNanobotViewState(), status: readyStatus() };
+  s = applyNanobotEvent(s, {
+    kind: "note",
+    messageId: "n-1",
+    text: "Pedido para Codex (prop-1): negado pelo dono.",
+    stopReason: null,
+    error: null,
+  });
+  assert.equal(s.status.busy, false);
+  assert.equal(s.streamingId, null);
+  assert.equal(s.messages.length, 1);
+  assert.equal(s.messages[0].role, "note");
+  // Evento duplicado não duplica a nota.
+  s = applyNanobotEvent(s, {
+    kind: "note",
+    messageId: "n-1",
+    text: "Pedido para Codex (prop-1): negado pelo dono.",
+    stopReason: null,
+    error: null,
+  });
+  assert.equal(s.messages.length, 1);
+
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [
+        { id: "u-1", role: "user", content: "Pede para o Codex", ts: 1 },
+      ],
+    }),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  emit("nanobot:event", {
+    kind: "note",
+    messageId: "n-2",
+    text: "Pedido para Codex (prop-2): aprovado e sessão aberta.",
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+
+  const msgs = page.find(".pn-nb-msg");
+  const notes = msgs.filter((el) => el.getAttribute("data-role") === "note");
+  const users = msgs.filter((el) => el.getAttribute("data-role") === "user");
+  const assistants = msgs.filter(
+    (el) => el.getAttribute("data-role") === "assistant",
+  );
+  assert.equal(notes.length, 1);
+  assert.ok(notes[0].classList.contains("note"));
+  assert.match(notes[0].textContent, /prop-2.*aprovado/);
+  assert.equal(users.length, 1);
+  assert.equal(assistants.length, 0);
+});

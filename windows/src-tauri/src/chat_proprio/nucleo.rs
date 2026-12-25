@@ -146,6 +146,20 @@ impl Core {
                 None => vec![],
             },
             Input::QOption(n) => self.question_option(n, now),
+            Input::QAnswer { question, option } => {
+                if question != 1 {
+                    return match self.live_question(now) {
+                        Err(()) => say(
+                            "Essa pergunta expirou sem resposta. Peça de novo se ainda precisar.",
+                        ),
+                        Ok(None) => say("Nenhuma pergunta esperando resposta."),
+                        Ok(Some(_)) => say(&format!(
+                            "A pergunta q{question} não é a ativa. Responda para q1."
+                        )),
+                    };
+                }
+                self.question_option(option, now)
+            }
             Input::Cancel => match self.live_question(now) {
                 Ok(Some(_)) => {
                     self.question = None;
@@ -210,7 +224,13 @@ impl Core {
                     self.active_turn = true;
                     vec![Action::Resume(option)]
                 }
-                None => say("Essa opção não existe."),
+                None if q.options.is_empty() => {
+                    say("Essa pergunta não tem opções numeradas. Responda com texto.")
+                }
+                None => say(&format!(
+                    "Essa opção não existe. Escolha um número entre 1 e {}.",
+                    q.options.len()
+                )),
             },
         }
     }
@@ -605,6 +625,37 @@ mod tests {
             run(&mut core, &mut v, "q1", 30)[0],
             Action::Resume(_)
         ));
+    }
+
+    #[test]
+    fn q_answer_selects_option_for_active_question_and_rejects_inactive_or_out_of_range() {
+        let mut core = Core::default();
+        let mut v = MemVault::default();
+        core.question = Some(Asked {
+            asked_ms: 0,
+            options: vec!["Um".into(), "Dois".into(), "Três".into()],
+        });
+
+        // Pergunta que não é a ativa (q2) é recusada sem consumir q1.
+        let inactive = run(&mut core, &mut v, "q2 1", 10);
+        assert!(matches!(&inactive[0], Action::Say(s) if s.contains("q2") && s.contains("q1")));
+        assert!(core.question.is_some());
+
+        // Opção fora da faixa é recusada com intervalo claro.
+        let oob = run(&mut core, &mut v, "q1 4", 20);
+        assert!(matches!(&oob[0], Action::Say(s) if s.contains("1 e 3")));
+        assert!(core.question.is_some());
+
+        // "q1 3" seleciona a 3ª opção da pergunta ativa.
+        assert_eq!(
+            run(&mut core, &mut v, "q1 3", 30),
+            vec![Action::Resume("Três".into())]
+        );
+        assert!(core.question.is_none());
+
+        // Sem pergunta ativa, "q1 1" avisa claramente.
+        let none = run(&mut core, &mut v, "q1 1", 40);
+        assert!(matches!(&none[0], Action::Say(s) if s.contains("Nenhuma pergunta")));
     }
 
     #[test]
