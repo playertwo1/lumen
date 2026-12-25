@@ -215,7 +215,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     prefs.mouseReactions,
     (v) => setMascotPreferences({ mouseReactions: v }),
   );
-  const resetBtn = el("button", "mv3-chip", "Restaurar padrão");
+  const resetBtn = el("button", "mv3-chip mv3-reset-btn", "Restaurar padrão");
   resetBtn.type = "button";
   resetBtn.addEventListener("click", () => {
     const next = resetMascotPreferences();
@@ -275,7 +275,7 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     clipsRow.append(btn);
   }
 
-  const compactBtn = el("button", "mv3-chip", "Mostrar 22 px");
+  const compactBtn = el("button", "mv3-chip mv3-chip--subtle", "Mostrar 22 px");
   compactBtn.type = "button";
   compactBtn.setAttribute("aria-pressed", String(showCompact));
   compactBtn.addEventListener("click", () => {

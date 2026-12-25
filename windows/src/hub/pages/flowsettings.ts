@@ -479,6 +479,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         }),
         "flow-keys-edge",
       );
+      edgeControl.classList.add("flow-edge-picker");
 
       const hidePillToggle = toggle(
         curPrefs.hidePill,
@@ -534,12 +535,16 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         dictationKeyRow,
         ...recordRow,
         divider(),
-        row(
-          t("Where the pill is"),
-          "Ou segure a pílula e arraste: ao soltar, ela gruda na borda mais próxima (embaixo, em cima, esquerda ou direita). Escondida: o ditado continua funcionando, sem pílula na tela.",
-          // A preset puts the pill back in the middle of its edge.
-          edgeControl,
-        ),
+        (() => {
+          const edgeRow = row(
+            t("Where the pill is"),
+            "Ou segure a pílula e arraste: ao soltar, ela gruda na borda mais próxima (embaixo, em cima, esquerda ou direita). Escondida: o ditado continua funcionando, sem pílula na tela.",
+            // A preset puts the pill back in the middle of its edge.
+            edgeControl,
+          );
+          edgeRow.classList.add("flow-edge-row");
+          return edgeRow;
+        })(),
         divider(),
         row(
           t("Hide the pill until I dictate"),

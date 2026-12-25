@@ -143,8 +143,15 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   );
   const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
   const missoes = missoesSecao(() => !left);
+  let rotinasLoadError: string | null = null;
+  let rotinasInvalidPayload = false;
+  let propostasLoadError: string | null = null;
   const propostas = propostasSecao(() => !left, {
     renderRotinaProposal: proposalCard,
+    onLoadState: (state) => {
+      propostasLoadError = state.ok ? null : state.error;
+      syncUnifiedLoadError();
+    },
   });
   const workspace = h("div", { class: "rotinas-workspace" });
   const mainCol = h(
@@ -489,6 +496,39 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  function sectionAlertText(root: HTMLElement): string {
+    const alert =
+      root.querySelector(".ac-error") ?? root.querySelector('[role="alert"]');
+    return alert?.textContent?.trim() ?? "";
+  }
+
+  function isSameLoadCause(sectionErr: string): boolean {
+    if (!sectionErr || !rotinasLoadError) return false;
+    if (sectionErr === rotinasLoadError) return true;
+    const genericRotinas = rotinasInvalidPayload;
+    const genericSection =
+      sectionErr === t("Could not load routine proposals right now.") ||
+      sectionErr === t("Could not load your missions right now.");
+    return genericRotinas && genericSection;
+  }
+
+  function syncUnifiedLoadError() {
+    if (left) return;
+    if (view || rotinasLoadError === null) {
+      propostas.el.hidden = false;
+      missoes.el.hidden = false;
+      return;
+    }
+    const propEmpty = propostas.el.querySelectorAll(".av-card").length === 0;
+    const propErr = propostasLoadError ?? sectionAlertText(propostas.el);
+    propostas.el.hidden = propEmpty && isSameLoadCause(propErr);
+
+    const missEmpty =
+      missoes.el.querySelectorAll('[data-kind="missao"]').length === 0;
+    const missErr = sectionAlertText(missoes.el);
+    missoes.el.hidden = missEmpty && isSameLoadCause(missErr);
+  }
+
   function show(result: RotinasResult<RotinasView>) {
     if (left) return;
     message.clear();
@@ -499,6 +539,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       Array.isArray(result.value.propostas);
     if (!valid) {
       if (!view) {
+        rotinasInvalidPayload = result.ok;
+        rotinasLoadError = result.ok
+          ? t("Could not load routines")
+          : result.error;
         activeCancelRequest = null;
         activeEscapeHandler = null;
         activeInitialFocus = null;
@@ -515,14 +559,21 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         workspace.classList.remove("has-inspector");
         // focus-guard: allow (non-interactive status slot)
         clear(stateBox);
+        const detail =
+          !result.ok && result.error
+            ? result.error
+            : t(
+                "Could not load your routines right now. Try again in a moment.",
+              );
         stateBox.append(
           errorState(
             t("Could not load routines"),
-            t("Could not load your routines right now. Try again in a moment."),
-            () => reload(),
+            detail,
+            () => Promise.all([reload(), missoes.reload(), propostas.reload()]),
             t("Retry"),
           ),
         );
+        syncUnifiedLoadError();
       } else {
         message.show(result.ok ? t("Could not load routines") : result.error, {
           force: true,
@@ -530,9 +581,12 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       }
       return;
     }
+    rotinasLoadError = null;
+    rotinasInvalidPayload = false;
     // focus-guard: allow (non-interactive status slot)
     clear(stateBox);
     view = result.value;
+    syncUnifiedLoadError();
     draw();
     if (!restoredChecked) {
       restoredChecked = true;
@@ -1928,4 +1982,5 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     unlistenConfirmacao();
   };
   await Promise.all([reload(), missoes.reload(), propostas.reload()]);
+  syncUnifiedLoadError();
 }

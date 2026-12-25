@@ -84,6 +84,7 @@ export function chatGptAccountSection(
     }
     lastAnnouncedNotice = notice;
     const accounts = status?.accounts ?? [];
+    add.classList.toggle("primary", accounts.length === 0);
     if (accounts.length > 0) {
       const list = h("div", { class: "chatgpt-accounts" });
       for (const account of accounts) {

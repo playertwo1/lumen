@@ -205,22 +205,30 @@ export function memoriaSecao(ativa: () => boolean): {
     const rowEl = h(
       "div",
       {
-        class: "av-rule",
+        class: "av-rule memoria-item",
         "data-kind": "memoria-item",
         ...(pendente ? { "data-pending": "true" } : {}),
       },
-      h("span", { class: "av-rule-text", text: item.rotulo }),
-      pendente
-        ? h("span", {
-            class: "hub-note",
-            text: t("Pending confirmation"),
-          })
-        : null,
-      h("span", {
-        class: "hub-note",
-        text: `${origemLabel(item.origem)} · ${tipoLabel(item.tipo)} · ${t("Learned on {date}", { date: quandoLabel(item.quandoMs) })}`,
-      }),
-      h("span", { class: "hub-note", text: item.motivo }),
+      h(
+        "div",
+        { class: "memoria-item-copy" },
+        h(
+          "div",
+          { class: "memoria-item-head" },
+          h("span", { class: "av-rule-text", text: item.rotulo }),
+          pendente
+            ? h("span", {
+                class: "memoria-pending-badge",
+                text: t("Pending confirmation"),
+              })
+            : null,
+        ),
+        h("span", {
+          class: "hub-note",
+          text: `${origemLabel(item.origem)} · ${tipoLabel(item.tipo)} · ${t("Learned on {date}", { date: quandoLabel(item.quandoMs) })}`,
+        }),
+        h("span", { class: "hub-note", text: item.motivo }),
+      ),
       botoes,
     );
 
@@ -340,7 +348,10 @@ export function memoriaSecao(ativa: () => boolean): {
     controles.append(
       h(
         "div",
-        { class: "av-actions", "data-kind": "memoria-criar" },
+        {
+          class: "av-actions memoria-create-row",
+          "data-kind": "memoria-criar",
+        },
         sujeitoField.el,
         valorField.el,
         salvar,
@@ -389,7 +400,10 @@ export function memoriaSecao(ativa: () => boolean): {
       controles.append(
         h(
           "div",
-          { class: "av-actions", "data-kind": "memoria-filtro" },
+          {
+            class: "av-actions memoria-filter-row",
+            "data-kind": "memoria-filtro",
+          },
           campoFiltro,
         ),
       );

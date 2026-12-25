@@ -324,8 +324,14 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
       updateWordHint();
     }
   };
+  const wordFilterRow = h(
+    "div",
+    { class: "hub-filter-row" },
+    wordSearchField.el,
+  );
   const drawWords = () => {
     updateWordHint();
+    wordFilterRow.hidden = words.length === 0 && !wordQuery;
     redrawPreservingFocus(
       chips,
       () => {
@@ -433,7 +439,7 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
       button(t("Add"), addWord, "primary"),
     ),
     transfer.previewEl,
-    h("div", { class: "hub-filter-row" }, wordSearchField.el),
+    wordFilterRow,
     wordHint.el,
     chips,
   );
@@ -451,7 +457,7 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
       ),
     }),
   );
-  const list = h("div", {});
+  const list = h("div", { class: "hub-replacements-list" });
   const fromField = textInput(tl("Heard"), {
     placeholder: tl("Heard, e.g. cloud code"),
   });
@@ -517,10 +523,29 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
       to.value = "";
     }
   };
+  const replacementFilterRow = h(
+    "div",
+    { class: "hub-filter-row" },
+    replacementSearchField.el,
+  );
   const drawReplacements = () => {
+    replacementFilterRow.hidden =
+      replacements.length === 0 && !replacementQuery;
     redrawPreservingFocus(
       list,
       () => {
+        if (replacements.length === 0) {
+          if (replacementEditor.active) {
+            replacementEditor.close(false);
+          }
+          list.append(
+            h("div", {
+              class: "hub-note",
+              text: t("No replacements yet"),
+            }),
+          );
+          return;
+        }
         const filtered = replacementQuery
           ? replacements.filter((r) =>
               matchesSearch(`${r.from} ${r.to}`, replacementQuery),
@@ -736,7 +761,7 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
         toField.el,
         button(t("Add"), addReplacement),
       ),
-      h("div", { class: "hub-filter-row" }, replacementSearchField.el),
+      replacementFilterRow,
       list,
     ),
   );
@@ -773,7 +798,7 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     placeholder: tl("What you say, e.g. my signature"),
   }) as HTMLInputElement;
   const textField = textArea(tl("The text Coucou pastes"), {
-    placeholder: tl("The text Coucou pastes"),
+    placeholder: tl("Write the text to paste here…"),
   });
   const text = textField.textarea;
   const previewContent = h("div", { class: "hub-snippet-preview-body" });
@@ -942,7 +967,7 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
   page.append(formCard);
   edit(null);
 
-  const list = h("div", {});
+  const list = h("div", { class: "hub-snippets-list" });
   const listCard = card(list);
   listCard.dataset.anchor = "flow.snippets";
   page.append(listCard);

@@ -159,10 +159,14 @@ export async function actionCardsPage(page: HTMLElement, ctx: HubContext) {
         class: "hub-note",
         text: "Cenário sintético, separado da leitura acima: o cartão abaixo nunca toca no GitHub.",
       }),
-      segmented<DemoScenario>(SCENARIOS, scenario, (s) => {
-        scenario = s;
-      }),
-      button("Propor ação simulada", () => void propose(), "primary", true),
+      h(
+        "div",
+        { class: "ac-controls" },
+        segmented<DemoScenario>(SCENARIOS, scenario, (s) => {
+          scenario = s;
+        }),
+        button("Propor ação simulada", () => void propose(), "primary", true),
+      ),
     );
     if (message) {
       simBody.append(

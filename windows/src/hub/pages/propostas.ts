@@ -50,6 +50,12 @@ interface PainelVersoes {
 export interface PropostasSecaoOptions {
   /** Renderizador de propostas vindas de `RotinasBridge` na mesma fila unificada. */
   renderRotinaProposal?: (p: PropostaView) => HTMLElement;
+  /** Informa o estado da última leitura (usado por Rotinas para agrupar falhas iguais). */
+  onLoadState?: (state: {
+    ok: boolean;
+    error: string | null;
+    empty: boolean;
+  }) => void;
 }
 
 /** Seção de propostas. `ativa` diz se a página ainda está aberta (uma resposta tardia não redesenha). */
@@ -66,6 +72,7 @@ export function propostasSecao(
   const lista = h("div", { class: "av-list" });
   let fichas: FichaProposta[] = [];
   let rotinaPropostas: PropostaView[] = [];
+  let ultimoErro: string | null = null;
   /** Simulações pedidas, por id. Só vale enquanto a versão for a da ficha. */
   const simulacoes = new Map<string, SimulacaoProposta>();
   /** Painéis "Versões" abertos, por id. Só valem enquanto a versão for a da ficha. */
@@ -605,6 +612,7 @@ export function propostasSecao(
     clear(lista);
     const unificadas = normalizarPropostas(fichas, rotinaPropostas);
     if (unificadas.length === 0) {
+      if (ultimoErro !== null) return;
       lista.append(
         h("p", {
           class: "hub-note",
@@ -627,15 +635,29 @@ export function propostasSecao(
   function receber(resultado: AskResult<FichaProposta[]>) {
     if (!ativa()) return;
     if (!resultado.ok) {
+      ultimoErro = resultado.error;
       aviso.show(resultado.error, { force: true });
-      return;
-    }
-    if (!fichasPropostasValidas(resultado.value)) {
-      aviso.show(t("Could not load routine proposals right now."), {
-        force: true,
+      preserveFocusAroundRedraw(lista, desenhar);
+      options?.onLoadState?.({
+        ok: false,
+        error: resultado.error,
+        empty: fichas.length === 0 && rotinaPropostas.length === 0,
       });
       return;
     }
+    if (!fichasPropostasValidas(resultado.value)) {
+      const msg = t("Could not load routine proposals right now.");
+      ultimoErro = msg;
+      aviso.show(msg, { force: true });
+      preserveFocusAroundRedraw(lista, desenhar);
+      options?.onLoadState?.({
+        ok: false,
+        error: msg,
+        empty: fichas.length === 0 && rotinaPropostas.length === 0,
+      });
+      return;
+    }
+    ultimoErro = null;
     aviso.clear();
     fichas = resultado.value;
     // Uma simulação só fica se a versão dela ainda for a da lista nova.
@@ -650,6 +672,11 @@ export function propostasSecao(
         versoesAbertas.delete(id);
     }
     preserveFocusAroundRedraw(lista, desenhar);
+    options?.onLoadState?.({
+      ok: true,
+      error: null,
+      empty: fichas.length === 0 && rotinaPropostas.length === 0,
+    });
   }
 
   el.append(

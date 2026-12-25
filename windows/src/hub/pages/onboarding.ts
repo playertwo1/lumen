@@ -289,7 +289,6 @@ export async function onboardingPage(
       pillars,
     );
 
-    const skipBtn = button("Pular por agora", onSkipAll, "subtle");
     const startBtn = button(
       "Começar",
       () => {
@@ -299,7 +298,11 @@ export async function onboardingPage(
       "primary",
     );
 
-    const footer = h("div", { class: "ob-card-footer" }, skipBtn, startBtn);
+    const footer = h(
+      "div",
+      { class: "ob-card-footer ob-card-footer--end" },
+      startBtn,
+    );
     return h(
       "div",
       { class: "ob-step-panel", "data-step-panel": "welcome" },

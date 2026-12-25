@@ -21,6 +21,7 @@ import type { HubContext } from "../shell";
 import {
   button,
   cardHeading,
+  divider,
   emptyState,
   number,
   row,
@@ -147,19 +148,37 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
               peak: number(peakWords),
             },
           );
+    const isEmptyChart = days.length === 0 || totalWords === 0;
     const bars = h("div", {
-      class: "hub-bars",
+      class: isEmptyChart ? "hub-bars is-empty" : "hub-bars",
       role: "img",
       "aria-label": chartLabel,
     });
-    for (const [key, words] of days) {
-      const bar = h("i", {
-        class: words === 0 ? "zero" : "",
-        title: `${key} · ${number(words)}`,
-        "aria-hidden": "true",
-      });
-      bar.style.height = `${Math.max(words === 0 ? 0 : 3, (words / max) * 100)}%`;
-      bars.append(bar);
+    if (isEmptyChart) {
+      bars.append(
+        h(
+          "div",
+          { class: "hub-bars-empty", "aria-hidden": "true" },
+          h("div", {
+            class: "hub-bars-empty-title",
+            text: t("No dictations in this period"),
+          }),
+          h("div", {
+            class: "hub-bars-empty-detail",
+            text: t("Dictate in an app and it shows here."),
+          }),
+        ),
+      );
+    } else {
+      for (const [key, words] of days) {
+        const bar = h("i", {
+          class: words === 0 ? "zero" : "",
+          title: `${key} · ${number(words)}`,
+          "aria-hidden": "true",
+        });
+        bar.style.height = `${Math.max(words === 0 ? 0 : 3, (words / max) * 100)}%`;
+        bars.append(bar);
+      }
     }
     const axis = h("div", { class: "hub-axis", "aria-hidden": "true" });
     days.forEach(([key], i) => {
@@ -171,7 +190,7 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
       { class: "hub-card" },
       sectionHeading(t("Words per day")),
       bars,
-      axis,
+      ...(isEmptyChart ? [] : [axis]),
     );
 
     const apps = Object.entries(stats?.apps ?? {})
@@ -240,7 +259,7 @@ export function agentUsageCard(
 ): HTMLElement {
   const card = h(
     "div",
-    { class: "hub-card" },
+    { class: "hub-card hub-agent-usage-card" },
     sectionHeading(t("Agent usage")),
     h("div", { class: "hub-note", text: t("Cost unavailable") }),
   );
@@ -278,7 +297,7 @@ export function agentUsageCard(
       { class: "hub-chart-row" },
       h(
         "div",
-        { class: "hub-card" },
+        { class: "hub-insights-sub" },
         cardHeading(t("By day")),
         ...usage.daily
           .slice(-7)
@@ -286,7 +305,7 @@ export function agentUsageCard(
       ),
       h(
         "div",
-        { class: "hub-card" },
+        { class: "hub-insights-sub" },
         cardHeading(t("By project")),
         ...usage.projects
           .slice(0, 8)
@@ -297,7 +316,7 @@ export function agentUsageCard(
     );
     const sessions = h(
       "div",
-      { class: "hub-card" },
+      { class: "hub-insights-sub" },
       cardHeading(t("Recent sessions")),
       ...usage.sessions
         .slice(0, 8)
@@ -313,8 +332,11 @@ export function agentUsageCard(
         ),
     );
     card.append(
+      divider(),
       daily,
+      divider(),
       sessions,
+      divider(),
       sessionHistoryCard(
         usage.history,
         (sessionId) => Bridge.openCodexSession(sessionId),

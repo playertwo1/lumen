@@ -1647,3 +1647,61 @@ test("rotinas-inspector narrow-viewport modal overrides desktop translateX anima
     "prefers-reduced-motion: reduce must disable animation on .rotinas-inspector:not([hidden])",
   );
 });
+
+test("falha inicial com a mesma causa em rotinas, propostas e missões mostra um único erro e recupera tudo ao tentar novamente", async () => {
+  let failing = true;
+  const calls = [];
+  internals.invoke = async (cmd) => {
+    calls.push(cmd);
+    if (cmd === "plugin:event|listen") return 1;
+    if (failing) throw new Error("Falha de conexão simulada");
+    if (cmd === "rotinas_view") return view({ rotinas: [], propostas: [] });
+    if (cmd === "proativo_missoes") return [];
+    if (cmd === "proativo_propostas") return [];
+    return null;
+  };
+  try {
+    const page = document.createElement("div");
+    await rotinasPage(page, makeCtx());
+    await flush();
+
+    const errCards = page.find(".hub-state-error");
+    assert.equal(errCards.length, 1, "exibe um único cartão de erro");
+    assert.match(errCards[0].textContent, /Falha ao falar com o aplicativo\./);
+
+    const findByAnchor = (node, id) => {
+      if (!node) return null;
+      if (node.dataset?.anchor === id) return node;
+      for (const child of node.children ?? []) {
+        const hit = findByAnchor(child, id);
+        if (hit) return hit;
+      }
+      return null;
+    };
+    const propostasEl = findByAnchor(page, "rotinas.propostas");
+    const missoesEl = findByAnchor(page, "rotinas.missoes");
+    assert.equal(
+      propostasEl?.hidden,
+      true,
+      "oculta erro duplicado de propostas",
+    );
+    assert.equal(missoesEl?.hidden, true, "oculta erro duplicado de missões");
+
+    failing = false;
+    calls.length = 0;
+    const retryBtn = errCards[0].find("button")[0];
+    assert.ok(retryBtn, "botão de tentar novamente presente");
+    retryBtn.fire("click");
+    await flush();
+    await flush();
+
+    assert.ok(calls.includes("rotinas_view"), "recarrega rotinas");
+    assert.ok(calls.includes("proativo_propostas"), "recarrega propostas");
+    assert.ok(calls.includes("proativo_missoes"), "recarrega missões");
+    assert.equal(page.find(".hub-state-error").length, 0);
+    assert.equal(propostasEl?.hidden, false, "mostra propostas ao recuperar");
+    assert.equal(missoesEl?.hidden, false, "mostra missões ao recuperar");
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});

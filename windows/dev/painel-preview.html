@@ -6,30 +6,44 @@
     <div id="root"></div>
     <script type="module">
       // Prévia do modo grande da ilha num navegador: só dados inventados, nenhum Rust.
-      // Abra com ?cenario=quadro|quadro-feito|chat|dia|conversas|emails|emails-vazio|triagem|resumo|agentes|agentes-vazio|github|trabalhando|concluido
-      // (sem o parâmetro, abre a ilha compacta).
+      // Abra com ?cenario=quadro|quadro-feito|chat|dia|conversas|whatsapp-midia|emails|emails-vazio|triagem|resumo|agentes|agentes-vazio|nanobot-parado|nanobot-respondendo|nanobot-delegacao|nanobot-erro|nanobot-longa|github|trabalhando|concluido
+      // (sem o parâmetro, abre a ilha compacta). Use &compacto=1 para simular 70% × 63% da janela.
       const params = new URLSearchParams(location.search);
+      const cen = params.get("cenario") ?? "";
       const now = new Date(); now.setHours(9, 24, 0, 0);
-      const at = (h, m) => { const d = new Date(now); d.setHours(h, m, 0, 0); return d.getTime(); };
+      const at = (h, m, dayOffset = 0) => {
+        const d = new Date(now);
+        d.setDate(d.getDate() + dayOffset);
+        d.setHours(h, m, 0, 0);
+        return d.getTime();
+      };
+      const toB64 = (s) => btoa(unescape(encodeURIComponent(s)));
+      const fakePhotoSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="320" viewBox="0 0 480 320"><rect width="480" height="320" fill="#232429"/><circle cx="370" cy="86" r="34" fill="#E99A3D" opacity="0.88"/><path d="M0 245 L120 155 L220 225 L335 125 L480 235 L480 320 L0 320 Z" fill="#18191c"/><path d="M0 265 L145 190 L265 255 L395 170 L480 250 L480 320 L0 320 Z" fill="#141518"/><text x="24" y="295" fill="#AAA6A0" font-family="sans-serif" font-size="14">Foto sintética · Sala da oficina</text></svg>`;
+      // WAV silencioso mínimo de ~0.2 s para o <audio> renderizar o player real na prévia.
+      const fakeWavB64 = "UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YQAAAAA=";
+
       const card = (id, kind, title, extra = {}) => ({
         id, kind, column: "precisa", title, group: false, summary: null, summaryParts: [], sources: [],
         draft: null, draftExpiresAt: null, receipt: null, lastTs: at(9, 21), status: "ready", moveToken: "tok-" + id, mail: null, ...extra,
       });
+      const isEmailsEmpty = cen === "emails-vazio";
       const board = {
         available: true, brain: "ok", mailPersonal: true,
         cards: [
-          card("c1", "conversa", "Lia Valverde", { summary: "A oficina ficou para sábado?", draft: "Posso levar os materiais.", draftExpiresAt: Date.now() + 3600e3 }),
-          card("c2", "conversa", "Caio Nogueira", { summary: "Te envio o orçamento hoje." }),
-          card("c3", "conversa", "Nina Prado", { summary: "Conseguimos adiantar a reunião." }),
-          card("c4", "conversa", "Bia Martins", { summary: "Você confirma a presença?" }),
+          card("c1", "conversa", "Lia Valverde", { summary: "A oficina ficou para sábado?", draft: "Posso levar os materiais e chegar às 9h30 para montar a sala.", draftExpiresAt: Date.now() + 3600e3 }),
+          card("c2", "conversa", "Caio Nogueira", { summary: "Te envio o orçamento ainda hoje." }),
+          card("c3", "conversa", "Nina Prado", { summary: "Conseguimos adiantar a reunião para quinta?" }),
+          card("c4", "conversa", "Bia Martins", { summary: "Você confirma a presença na sexta?" }),
           card("c5", "conversa", "Rui Campos", { summary: "O material já chegou aqui." }),
-          card("c6", "conversa", "Ivo Teixeira", { summary: "Atualiza você ainda hoje." }),
-          card("e1", "email", "Materiais da oficina", { lastTs: at(9, 24), mail: { sender: "Clara Fontes", subject: "Materiais da oficina" } }),
-          card("e2", "email", "Revisão da pauta", { lastTs: at(9, 10), mail: { sender: "Davi Ramos", subject: "Revisão da pauta" } }),
-          card("e3", "email", "Reserva da sala", { lastTs: at(8, 40), mail: { sender: "Bia Martins", subject: "Reserva da sala" } }),
-          card("e4", "email", "Confirmação de entrega", { lastTs: at(8, 15), mail: { sender: "Rui Campos", subject: "Confirmação de entrega" } }),
-          card("e5", "email", "Horários de sábado", { lastTs: at(8, 1), mail: { sender: "Nina Prado", subject: "Horários de sábado" } }),
-          // Meu dia: uma promessa e uma sugestão de tarefa nas colunas abertas (as pendências do quadro).
+          card("c6", "conversa", "Ivo Teixeira", { summary: "Atualizo você ainda hoje." }),
+          ...(isEmailsEmpty ? [] : [
+            card("e1", "email", "Materiais da oficina", { lastTs: at(9, 24), mail: { sender: "Clara Fontes", subject: "Materiais da oficina" } }),
+            card("e2", "email", "Revisão da pauta", { lastTs: at(9, 10), mail: { sender: "Davi Ramos", subject: "Revisão da pauta" } }),
+            card("e3", "email", "Reserva da sala", { lastTs: at(8, 40), mail: { sender: "Bia Martins", subject: "Reserva da sala" } }),
+            card("e4", "email", "Confirmação de entrega", { lastTs: at(8, 15), mail: { sender: "Rui Campos", subject: "Confirmação de entrega" } }),
+            card("e5", "email", "Horários de sábado", { lastTs: at(8, 1), mail: { sender: "Nina Prado", subject: "Horários de sábado" } }),
+          ]),
+          // Meu dia: uma promessa e uma sugestão de tarefa nas colunas abertas.
           card("p1", "promessa", "Enviar a proposta", { column: "afazer", summary: "Prometeu mandar a proposta até sexta." }),
           card("t1", "tarefa", "Ligar para o cliente", { summary: "Sugestão a partir da conversa com Lia." }),
           // Aba Quadro: uma conversa esperando os outros, uma sessão delegada e uma concluída.
@@ -41,15 +55,115 @@
       const msgs = [
         [false, "Oi! Você viu o aviso da oficina?", 9, 17], [true, "Vi, sim.", 9, 18], [false, "A oficina ficou para sábado?", 9, 19],
         [true, "Sim, às 10h.", 9, 20], [false, "Ótimo! Já reservei a sala.", 9, 21],
-      ].map(([fromMe, text, h, m], i) => ({ id: "m" + i, fromMe, from: fromMe ? "" : "Lia Valverde", text, ts: at(h, m) }));
+      ].map(([fromMe, text, h, m], i) => ({ id: "m" + i, fromMe, from: fromMe ? "" : "Lia Valverde", text, ts: at(h, m), media: "" }));
+
+      // WhatsApp ao vivo sintético com mídia (imagem, vídeo, áudio transcrito, documento).
+      const waGroupId = "grupo-oficina@g.us";
+      const waChats = [
+        {
+          id: waGroupId, name: "Equipe da Oficina", isGroup: true, lastActivity: at(9, 24), unread: 2,
+          last: { id: "wm9", chat: waGroupId, sender: "lia@s", senderName: "Lia Valverde", text: "Guia de montagem revisado.pdf", media: { kind: "document", name: "Guia de montagem revisado.pdf" }, date: at(9, 24), fromMe: false, mentionsMe: false },
+        },
+        {
+          id: "caio@s.whatsapp.net", name: "Caio Nogueira", isGroup: false, lastActivity: at(9, 10), unread: 0,
+          last: { id: "wc1", chat: "caio@s.whatsapp.net", sender: "caio@s", senderName: "Caio Nogueira", text: "Te envio o orçamento ainda hoje.", media: { kind: "none" }, date: at(9, 10), fromMe: false, mentionsMe: false },
+        },
+        {
+          id: "nina@s.whatsapp.net", name: "Nina Prado", isGroup: false, lastActivity: at(18, 45, -1), unread: 1,
+          last: { id: "wn1", chat: "nina@s.whatsapp.net", sender: "nina@s", senderName: "Nina Prado", text: "Combinado, levo os crachás.", media: { kind: "none" }, date: at(18, 45, -1), fromMe: false, mentionsMe: true },
+        },
+      ];
+      const waMediaMsgs = [
+        { id: "wm1", chat: waGroupId, sender: "nina@s", senderName: "Nina Prado", text: "Pessoal, já separei os materiais de apoio para sábado.", media: { kind: "none" }, date: at(17, 15, -1), fromMe: false, mentionsMe: false },
+        { id: "wm2", chat: waGroupId, sender: "me", senderName: "", text: "Excelente! Consegue mandar foto de como ficou a sala?", media: { kind: "none" }, date: at(17, 22, -1), fromMe: true, mentionsMe: false },
+        { id: "wm3", chat: waGroupId, sender: "lia@s", senderName: "Lia Valverde", text: "Chegamos mais cedo amanhã para organizar as cadeiras.", media: { kind: "none" }, date: at(8, 50), fromMe: false, mentionsMe: false },
+        { id: "wm4", chat: waGroupId, sender: "caio@s", senderName: "Caio Nogueira", text: "Olha como ficou a iluminação perto da bancada principal.", media: { kind: "image" }, date: at(9, 4), fromMe: false, mentionsMe: false },
+        { id: "wm5", chat: waGroupId, sender: "nina@s", senderName: "Nina Prado", text: "Transcrição: Oi gente, o projetor chegou e já testamos o cabo HDMI. Só faltam duas extensões para a mesa do fundo.", media: { kind: "voice", seconds: 19 }, date: at(9, 12), fromMe: false, mentionsMe: false },
+        { id: "wm6", chat: waGroupId, sender: "me", senderName: "", text: "Perfeito, levo duas extensões na mochila.", media: { kind: "none" }, date: at(9, 15), fromMe: true, mentionsMe: false },
+        { id: "wm7", chat: waGroupId, sender: "rui@s", senderName: "Rui Campos", text: "Tour rápido da montagem da sala (12s).", media: { kind: "video" }, date: at(9, 19), fromMe: false, mentionsMe: false },
+        { id: "wm8", chat: waGroupId, sender: "lia@s", senderName: "Lia Valverde", text: "Segue o roteiro atualizado com horários e contatos da recepção.", media: { kind: "document", name: "Roteiro-oficina-sabado-v3.pdf" }, date: at(9, 24), fromMe: false, mentionsMe: false },
+      ];
+
       const mm = (n, s, a, subj) => ({ entryId: n, storeId: "mailcraft", account: "conta@sintetico.test", senderName: s, address: a, subject: subj, date: at(9, 24), unread: false, flagged: false, local: "" });
       const items = [
         { message: mm("1", "Clara Fontes", "clara@sintetico.test", "Materiais da oficina"), category: "importante", recommend: "ler", reason: "Prazo neste sábado" },
         { message: mm("3", "Bia Martins", "bia@sintetico.test", "Reserva da sala"), category: "responder", recommend: "ler", reason: "Confirmação pendente" },
         { message: mm("2", "Davi Ramos", "davi@sintetico.test", "Revisão da pauta"), category: "informativo", recommend: "manter", reason: "Atualização do projeto" },
       ];
+
+      // Nanobot sintético (todos os estados de conversa)
+      const nanobotProviders = [
+        { id: "codex", cliName: "codex", label: "Codex (OAuth)", kind: "oauth", defaultModel: "gpt-5-codex", defaultApiBase: "", apiBase: "", requiresApiBase: false, configured: true },
+        { id: "anthropic", cliName: "anthropic", label: "Anthropic", kind: "api_key", defaultModel: "claude-sonnet-4-5", defaultApiBase: "", apiBase: "", requiresApiBase: false, configured: true },
+        { id: "ollama", cliName: "ollama", label: "Ollama", kind: "local", defaultModel: "llama3.2", defaultApiBase: "http://127.0.0.1:11434/v1", apiBase: "http://127.0.0.1:11434/v1", requiresApiBase: true, configured: true },
+        { id: "custom", cliName: "custom", label: "Custom", kind: "api_key", defaultModel: "modelo-local", defaultApiBase: "https://api.exemplo.test/v1", apiBase: "", requiresApiBase: true, configured: false },
+      ];
+      const baseNanobotStatus = {
+        nanobotInstalled: true, ollamaReachable: true, usesLocalOllama: false,
+        provider: "anthropic", model: "claude-sonnet-4-5", apiBase: "",
+        configPath: "C:\\sintetico\\nanobot\\config.json", running: true, busy: false,
+        ephemeral: false, error: null, providers: nanobotProviders,
+      };
+      const makeNanobotPayload = () => {
+        if (cen === "nanobot-erro") {
+          return {
+            status: { ...baseNanobotStatus, error: "Não consegui falar com o provedor configurado. Verifique a chave ou tente novamente." },
+            messages: [
+              { id: "nm1", role: "user", content: "Revise os testes do módulo de agenda e abra um pedido para o Codex corrigir o fuso.", ts: at(9, 10) },
+              { id: "nm2", role: "assistant", content: "Vou abrir a análise do módulo de agenda antes de propor a delegação.", ts: at(9, 11) },
+            ],
+            delegations: [
+              { propostaId: "prop-err-1", requestId: "req-err-1", agente: "codex", rotulo: "Codex", pasta: "C:\\projetos\\oficina-digital\\modulo-agenda-com-nome-longo", tarefa: "Corrigir conversão UTC para horário local nos testes do lembrete semanal.", status: "failed", error: "O diretório informado não está autorizado nas regras locais." },
+            ],
+          };
+        }
+        if (cen === "nanobot-delegacao") {
+          return {
+            status: baseNanobotStatus,
+            messages: [
+              { id: "nm1", role: "user", content: "Os testes do painel de conversas estão falhando em janela estreita. Pode preparar o ajuste com o Claude Code?", ts: at(9, 14) },
+              { id: "nm2", role: "assistant", content: "Analisei o relato e preparei um pedido de delegação para corrigir a barra de ações e o corte no cabeçalho. Só vai rodar depois que você clicar em Aprovar.", ts: at(9, 15) },
+            ],
+            delegations: [
+              { propostaId: "prop-1", requestId: "req-del-1", agente: "claude", rotulo: "Claude Code", pasta: "C:\\projetos\\revisao-da-agenda\\windows\\src\\painel", tarefa: "Ajustar o layout de ações no detalhe de e-mail e evitar recorte do botão Excluir em janelas de 700 px, mantendo os testes existentes verdes.", status: "pending", error: null },
+            ],
+          };
+        }
+        if (cen === "nanobot-respondendo") {
+          return {
+            status: { ...baseNanobotStatus, busy: true },
+            messages: [
+              { id: "nm1", role: "user", content: "Verifique o que ficou pendente no repositório oficina-digital e compare com as tarefas de hoje.", ts: at(9, 19) },
+            ],
+            delegations: [],
+          };
+        }
+        if (cen === "nanobot-longa") {
+          const longMsgs = [
+            ["user", "Bom dia! Me ajuda a organizar a oficina de sábado?"],
+            ["assistant", "Claro. Separei em três frentes: materiais, pauta e confirmações de presença. Por qual prefere começar?"],
+            ["user", "Vamos pelos materiais primeiro. A Clara disse que a caixa já está na sala."],
+            ["assistant", "Ótimo. Ainda vale conferir:\n- Cabo HDMI e adaptador USB-C\n- Duas extensões para a mesa do fundo\n- Crachás impressos (Nina ficou de levar)"],
+            ["note", "Contexto atualizado a partir do resumo de hoje."],
+            ["user", "E sobre o orçamento do Caio? Ele respondeu?"],
+            ["assistant", "Ainda não. A última mensagem dele às 09:10 dizia que enviaria o orçamento ainda hoje. Quer deixar um lembrete para cobrar às 15h?"],
+            ["user", "Sim, mas antes me lembra quem ainda não confirmou a reserva da sala."],
+            ["assistant", "A Bia Martins está aguardando sua confirmação pelo e-mail 'Reserva da sala' (enviado às 08:40)."],
+            ["user", "Perfeito. Escreve um rascunho curto para responder a Bia."],
+            ["assistant", "Sugestão de rascunho:\n\nOi Bia, confirmado para sábado às 10h! Vou chegar às 9h30 para preparar a sala. Obrigado por segurar o horário."],
+            ["user", "Ficou ótimo. Pode checar se há algum PR urgente no GitHub antes de eu sair?"],
+            ["assistant", "Há 1 PR seu com CI falhando em sintetico/app (#12 — Ajusta o cadastro sintético) e 1 PR para revisar em outra/lib (#31 — Nova API de pagamentos)."],
+            ["user", "Obrigado! Prepara um resumo rápido de 2 linhas para eu mandar no grupo."],
+            ["assistant", "Pessoal, oficina confirmada para sábado às 10h (chego às 9h30). Só confirmar as extensões extras e o roteiro v3 que a Lia mandou hoje."],
+            ["user", "Show, valeu! Se o Caio mandar o orçamento até às 14h, me avisa."],
+            ["assistant", "Combinado. Fico acompanhando aqui — qualquer ação externa ou envio sempre pede seu clique antes."],
+          ].map(([role, content], idx) => ({ id: "nl-" + idx, role, content, ts: at(8, 30 + idx * 3) }));
+          return { status: baseNanobotStatus, messages: longMsgs, delegations: [] };
+        }
+        return { status: baseNanobotStatus, messages: [], delegations: [] };
+      };
+
       window.__calls = [];
-      // As tarefas do Lumen (dados fictícios): duas atrasadas, três de hoje, uma de outro dia e uma concluída.
       const diaISO = (days) => { const d = new Date(); d.setDate(d.getDate() + days); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
       const tarefa = (id, text, due_date, due_time, priority = "normal", over = {}) => ({ id, text, due: "", due_date, due_time, time_zone: "America/Sao_Paulo", alert_minutes: 20, priority, subtasks: [], recurrence: null, series_id: null, done: false, created_at: new Date(at(8, 0)).toISOString(), done_at: null, snoozed_until: null, version: 1, deleted_at: null, ...over });
       window.__tasks = [
@@ -62,10 +176,38 @@
         tarefa("ta6", "Comprar a tinta", diaISO(5), null),
         tarefa("ta7", "Mandar o recibo", diaISO(0), "08:00", "normal", { done: true, done_at: new Date(at(8, 5)).toISOString() }),
       ];
-      // Como o app: 70 % × 63 % da área de trabalho (a janela menos uma barra de tarefas de 48 px).
-      const big = () => { const h = innerHeight - 48; return { width: Math.round(innerWidth * 0.7), height: Math.round(h * 0.63), windowWidth: innerWidth, windowHeight: innerHeight }; };
+
+      // Por padrão ocupa a janela da prévia (900×760 ou 700×640 reais); &compacto=1 simula 70% × 63%.
+      const big = () => {
+        if (params.get("compacto") === "1") {
+          const h = innerHeight - 48;
+          return { width: Math.round(innerWidth * 0.7), height: Math.round(h * 0.63), windowWidth: innerWidth, windowHeight: innerHeight };
+        }
+        return { width: Math.max(480, innerWidth - 16), height: Math.max(360, innerHeight - 16), windowWidth: innerWidth, windowHeight: innerHeight };
+      };
+
+      const openusageMock = {
+        estado: "ok",
+        contas: [
+          {
+            provedor: "claude", instancia: "claude-sintetico",
+            janelas: [
+              { janela: "session", livrePct: 58, atual: true, minutos: 3, renovaEm: new Date(Date.now() + 2 * 3600e3).toISOString() },
+              { janela: "weekly", livrePct: 29, atual: true, minutos: 3, renovaEm: new Date(Date.now() + 3 * 864e5).toISOString() },
+            ],
+          },
+          {
+            provedor: "codex", instancia: "codex-sintetico",
+            janelas: [
+              { janela: "session", livrePct: 88, atual: true, minutos: 5, renovaEm: new Date(Date.now() + 4 * 3600e3).toISOString() },
+              { janela: "weekly", livrePct: 65, atual: true, minutos: 5, renovaEm: new Date(Date.now() + 5 * 864e5).toISOString() },
+            ],
+          },
+        ],
+      };
+
       window.__answers = {
-        boot: { settings: { language: "pt-BR", activeIntegrations: ["agent_antigravity", "agent_codex", "integration_youtubemusic", "integration_mail"] }, cursorPoll: false },
+        boot: { settings: { language: "pt-BR", activeIntegrations: ["agent_antigravity", "agent_codex", "integration_youtubemusic", "integration_mail", "integration_whatsapp"] }, cursorPoll: false },
         painel_expandir: () => (window.__calls.push("painel_expandir"), big()),
         painel_tamanho: () => big(),
         painel_recolher: () => (window.__calls.push("painel_recolher"), null),
@@ -76,6 +218,13 @@
           if (c) c.column = a.to;
           return board;
         },
+        painel_orbit_cards: () => [],
+        prepared_actions_list: () => [],
+        openusage_cotas: () => cen === "agentes-vazio" ? { estado: "ausente", contas: [] } : openusageMock,
+        nanobot_state: () => makeNanobotPayload(),
+        nanobot_send: () => ({ userMessage: { id: "u-new", role: "user", content: "ok", ts: Date.now() }, assistantMessageId: "a-new" }),
+        nanobot_stop: () => null,
+        nanobot_clear: () => null,
         agenda_island: (a) => ({ fromMs: a.fromMs, toMs: a.toMs, sources: [{ id: "google", label: "Agenda sintética", state: "ok" }], events: [
           { id: "ev1", source: "google", title: "Revisão da oficina", startMs: Date.now() + 25 * 60e3, endMs: Date.now() + 55 * 60e3, allDay: false, tz: null, link: "https://meet.example.test/oficina" },
           { id: "ev2", source: "google", title: "Almoço com Bia", startMs: at(12, 30), endMs: at(13, 30), allDay: false, tz: null },
@@ -83,7 +232,6 @@
         ] }),
         clima_ler: () => ({ city: "Cidade sintética", unit: "c", temperature: 24, code: 1, isDay: true, label: "Nublado", icon: "nublado", rainAtMs: null, fetchedMs: Date.now() }),
         agenda_join: (a) => (window.__calls.push("agenda_join:" + a.url), null),
-        // Meu dia: as tarefas do Lumen (fictícias). Duas atrasadas, três de hoje e uma de outro dia.
         tasks_state: () => ({ items: window.__tasks, shortcuts: { enabled_date_shortcuts: ["today", "tomorrow"], time_shortcuts_minutes: [540, 840], default_alert_minutes: 20 }, windows_notifications_available: false, voice_ready: false, recording: false, quarantined_file: null }),
         tasks_toggle_done: (a) => {
           window.__calls.push("tasks_toggle_done:" + a.id + ":" + a.done);
@@ -115,6 +263,16 @@
           return item;
         },
         painel_messages: () => ({ messages: msgs, more: "" }),
+        painel_wa_chats: () => (cen === "whatsapp-midia" ? waChats : []),
+        painel_wa_conversation: (a) => a?.chat === waGroupId ? { id: waGroupId, name: "Equipe da Oficina", isGroup: true, messages: waMediaMsgs } : { id: a?.chat ?? "", name: "Caio Nogueira", isGroup: false, messages: [waChats[1].last] },
+        painel_wa_live_media: (a) => {
+          if (a?.messageId === "wm4") return { mime: "image/svg+xml", base64: toB64(fakePhotoSvg) };
+          if (a?.messageId === "wm5") return { mime: "audio/wav", base64: fakeWavB64 };
+          return { mime: "image/svg+xml", base64: toB64(fakePhotoSvg) };
+        },
+        painel_wa_avatar: () => null,
+        painel_wa_save_document: () => true,
+        whatsapp_ignored: () => [],
         painel_approve: (a) => (window.__calls.push("painel_approve:" + a.id), board),
         painel_mail_state: () => "ok",
         painel_mail_detail: () => ({ text: "Oi! Separei os materiais para a oficina de sábado.\n\nA caixa já está na sala. Se faltar alguma coisa, me avise.\n\nAté sábado,\nClara", attachments: [] }),
@@ -124,7 +282,7 @@
         painel_mail_desfazer: () => (window.__calls.push("painel_mail_desfazer"), null),
         mail_detail: () => ({ text: "Separei as fotos da oficina de sábado.\n\nVou mandar o resto do material ainda hoje.", attachments: [] }),
         mail_act: (a) => (window.__calls.push("mail_act:" + a.kind), null),
-        mail_open: (a) => (window.__calls.push("mail_open"), null),
+        mail_open: () => (window.__calls.push("mail_open"), null),
         mail_classify: () => ({ items, note: null }),
         usage_today: () => ({ day: "2026-12-11", totalTokens: 1250000, costUsd: 3.4, partial: false, pricesFrom: "2026-12-01", models: [
           { agent: "claude", model: "claude-sonnet-4-5-20250929", totalTokens: 900000, costUsd: 2.6 },
@@ -144,7 +302,17 @@
       await import("./tauri-mock.ts");
       await import("/src/main.ts");
       const I = window.__island, S = window.__state;
-      await new Promise((r) => setTimeout(r, 400));
+      const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+      const waitFor = async (fn, ms = 4000) => {
+        const end = Date.now() + ms;
+        while (Date.now() < end) {
+          const v = fn();
+          if (v) return v;
+          await wait(60);
+        }
+        return null;
+      };
+      await wait(450);
       const byId = (id) => S.tasks.find((t) => t.id === id);
       const claude = byId("agent_claude-desktop"), codex = byId("agent_codex");
       claude.name = "Claude Code"; claude.state = "working"; claude.sessionId = "s-claude"; claude.sessionCwd = "C:\\projetos\\revisao-da-agenda";
@@ -153,29 +321,38 @@
       codex.state = "approval"; codex.sessionId = "s-codex"; codex.sessionCwd = "C:\\projetos\\oficina-digital"; codex.steps = ["Lê · package.json"]; codex.stepTimes = [at(9, 22)];
       const gemini = { id: "agent_gemini", name: "Gemini", color: "#8AB4F8", state: "finished", stepIndex: 0, steps: ["Leitura da pauta", "Resumo pronto"], source: "agent", isIntegration: false, sessionId: "s-gemini", sessionCwd: "C:\\projetos\\resumo-da-pauta", finalLine: "Resumo gerado com 3 pontos principais.", stepTimes: [at(9, 19), at(9, 24)], track: { turnEnd: "done", turnEndAt: at(9, 24) } };
       S.tasks.push(gemini);
-      if (params.get("sem-permissao") === null) S.pendingApproval = { requestId: "req-1", sessionId: "s-codex", pillId: "agent_codex", tool: "Bash", command: "npm test" };
+      const needsPermission = cen === "agentes" || cen === "dia" || cen === "chat" || params.get("com-permissao") === "1";
+      if (needsPermission && params.get("sem-permissao") === null) {
+        S.pendingApproval = { requestId: "req-1", sessionId: "s-codex", pillId: "agent_codex", tool: "Bash", command: "npm test" };
+      } else {
+        S.pendingApproval = null;
+      }
       const DAY = 864e5;
       const mailMsg = (n, name, address, subject, date) => ({ entryId: n, storeId: "mailcraft", account: "conta@sintetico.test", senderName: name, address, subject, date, unread: true, flagged: false, local: "" });
-      S.integrations.integration_mail = { error: null, loaded: true, configured: true, data: { unread: 4, messages: [
-        mailMsg("n1", "Lia Valverde", "lia@sintetico.test", "Fotos da oficina", Date.now() - 40 * 60e3),
-        mailMsg("n2", "Caio Nogueira", "caio@sintetico.test", "Orçamento revisado", Date.now() - 26 * 3600e3),
-        mailMsg("n3", "Nina Prado", "nina@sintetico.test", "Pauta da semana", Date.now() - 4 * DAY),
-        mailMsg("n4", "Bia Martins", "bia@sintetico.test", "Contrato antigo", Date.now() - 30 * DAY),
-      ] } };
-      const cen = params.get("cenario") ?? "";
+      S.integrations.integration_mail = isEmailsEmpty
+        ? { error: null, loaded: true, configured: true, data: { unread: 0, messages: [] } }
+        : { error: null, loaded: true, configured: true, data: { unread: 4, messages: [
+            mailMsg("n1", "Lia Valverde", "lia@sintetico.test", "Fotos da oficina", Date.now() - 40 * 60e3),
+            mailMsg("n2", "Caio Nogueira", "caio@sintetico.test", "Orçamento revisado", Date.now() - 26 * 3600e3),
+            mailMsg("n3", "Nina Prado", "nina@sintetico.test", "Pauta da semana", Date.now() - 4 * DAY),
+            mailMsg("n4", "Bia Martins", "bia@sintetico.test", "Contrato antigo", Date.now() - 30 * DAY),
+          ] } };
+      if (cen === "whatsapp-midia") {
+        S.integrations.integration_whatsapp = {
+          error: null, loaded: true, configured: true,
+          data: { link: { state: "connected" }, unread: 3, conversations: [{ id: waGroupId, name: "Equipe da Oficina", isGroup: true, unread: 2, lastActivity: at(9, 24), messages: waMediaMsgs }] },
+        };
+      }
       if (cen === "agentes-vazio") {
-        // Sem sessão nenhuma: nenhum pill ativo, nenhuma permissão, nada rodando.
         for (const x of S.tasks) Object.assign(x, { state: "idle", steps: [], stepTimes: [], sessionId: null, finalLine: null, track: undefined });
         S.pendingApproval = null;
       }
-      if (cen.startsWith("agentes") || cen === "github") {
-        // Cotas dos planos (a aba Agentes e o Hoje nos agentes): um plano lido de cada agente.
-        const now = Date.now();
-        S.planUsage = { updatedAt: now, fiveHour: { usedPct: 42, resetsAt: now + 2 * 3600e3 }, sevenDay: { usedPct: 71, resetsAt: now + 3 * 864e5 } };
-        S.codexPlanUsage = { updatedAt: now, planType: "plus", fiveHour: { usedPct: 12, resetsAt: now + 4 * 3600e3 }, sevenDay: { usedPct: 35, resetsAt: now + 5 * 864e5 } };
+      if (cen.startsWith("agentes") || cen.startsWith("nanobot") || cen === "github") {
+        const tnow = Date.now();
+        S.planUsage = { updatedAt: tnow, fiveHour: { usedPct: 42, resetsAt: tnow + 2 * 3600e3 }, sevenDay: { usedPct: 71, resetsAt: tnow + 3 * 864e5 } };
+        S.codexPlanUsage = { updatedAt: tnow, planType: "plus", fiveHour: { usedPct: 12, resetsAt: tnow + 4 * 3600e3 }, sevenDay: { usedPct: 35, resetsAt: tnow + 5 * 864e5 } };
       }
       if (cen === "github") {
-        // GitHub sintético: dois PRs meus (um com CI vermelho), um para revisar, dois repositórios no CI e 52 semanas de grade.
         const day0 = Date.now() - 363 * 864e5;
         const weeks = Array.from({ length: 52 }, (_, w) => Array.from({ length: 7 }, (_, d) => {
           const date = new Date(day0 + (w * 7 + d) * 864e5);
@@ -198,31 +375,61 @@
         } };
       }
       S.notify();
-      const c = params.get("cenario");
-      if (c) {
+      if (cen) {
         I.alert("overview");
-        await new Promise((r) => setTimeout(r, 300));
+        await wait(250);
         await I.openPainel();
-        await new Promise((r) => setTimeout(r, 900));
-        // A aba leva o contador ao lado do nome ("Conversas 6"): compara só o nome.
-        const click = (txt) => [...document.querySelectorAll("button")].find((b) => (b.getAttribute("role") === "tab" ? b.querySelector("span")?.textContent : b.textContent.trim()) === txt)?.click();
-        const row = (txt) => [...document.querySelectorAll(".pn-row")].find((b) => b.textContent.includes(txt))?.click();
-        if (c !== "dia") {
-          if (c === "conversas") click("Conversas");
-          else if (c === "quadro" || c === "quadro-feito") click("Quadro");
-          else if (c === "chat") { click("Meu dia"); }
-          else if (c === "github") click("GitHub");
-          else if (c.startsWith("email") || c === "triagem" || c === "resumo") click("E-mails");
-          else click("Agentes");
-          await new Promise((r) => setTimeout(r, 300));
+        await waitFor(() => document.querySelector(".pn-tabs [role='tab']"));
+        await wait(300);
+        const findTab = (txt) => [...document.querySelectorAll(".pn-tabs [role='tab']")].find((b) => b.querySelector("span")?.textContent?.trim() === txt);
+        const selectTab = async (txt) => {
+          for (let i = 0; i < 6; i++) {
+            const tab = findTab(txt);
+            if (tab) {
+              if (tab.getAttribute("aria-selected") === "true") return tab;
+              tab.click();
+            }
+            await wait(160);
+          }
+          return findTab(txt);
+        };
+        const findBtn = (txt) => [...document.querySelectorAll("button")].find((b) => b.textContent.trim().includes(txt));
+        const row = (txt) => [...document.querySelectorAll(".pn-row")].find((b) => b.textContent.includes(txt));
+        if (cen !== "dia" && cen !== "chat") {
+          if (cen === "conversas" || cen === "whatsapp-midia") await selectTab("Conversas");
+          else if (cen === "quadro" || cen === "quadro-feito") await selectTab("Quadro");
+          else if (cen === "github") await selectTab("GitHub");
+          else if (cen.startsWith("email") || cen === "triagem" || cen === "resumo") await selectTab("E-mails");
+          else await selectTab("Agentes");
+          await wait(300);
         }
-        if (c === "quadro-feito") click("Mostrar concluídas · 1");
-        if (c === "chat") { document.querySelector(".pn-ask")?.click(); }
-        if (c === "triagem") { click("Fazer triagem"); }
-        if (c === "resumo") { click("Resumir caixa"); }
-        if (c === "emails") document.querySelector(".pn-mail")?.click();
-        if (c === "trabalhando") row("Claude Code");
-        if (c === "concluido") row("Gemini");
+        if (cen === "quadro-feito") (await waitFor(() => findBtn("Mostrar concluídas")))?.click();
+        if (cen === "chat") (await waitFor(() => document.querySelector(".pn-ask")))?.click();
+        if (cen === "triagem") (await waitFor(() => findBtn("Fazer triagem")))?.click();
+        if (cen === "resumo") (await waitFor(() => findBtn("Resumir caixa")))?.click();
+        if (cen === "emails") (await waitFor(() => document.querySelector(".pn-mail")))?.click();
+        if (cen === "whatsapp-midia") {
+          const r = await waitFor(() => row("Equipe da Oficina"));
+          r?.click();
+          await wait(450);
+        }
+        if (cen === "trabalhando") (await waitFor(() => row("Claude Code")))?.click();
+        if (cen === "concluido") (await waitFor(() => row("Gemini")))?.click();
+        if (cen.startsWith("nanobot-")) {
+          const nb = await waitFor(() => document.querySelector(".pn-agent-nanobot"));
+          nb?.click();
+          await waitFor(() => document.querySelector(".pn-nb"));
+          await wait(250);
+        }
+        if (cen === "nanobot-respondendo") {
+          window.__emit?.("nanobot:event", { kind: "start", messageId: "a-live", text: null, stopReason: null, error: null });
+          window.__emit?.("nanobot:event", { kind: "tool_call", messageId: "a-live", text: null, stopReason: null, error: null, toolCall: { toolCallId: "tc1", title: "ler_tarefas_hoje", status: "completed", kind: "read" } });
+          window.__emit?.("nanobot:event", { kind: "tool_call", messageId: "a-live", text: null, stopReason: null, error: null, toolCall: { toolCallId: "tc2", title: "consultar_github_prs", status: "in_progress", kind: "search" } });
+          window.__emit?.("nanobot:event", { kind: "tool_call", messageId: "a-live", text: null, stopReason: null, error: null, toolCall: { toolCallId: "tc3", title: "comparar_prazos", status: "pending", kind: "think" } });
+          window.__emit?.("nanobot:event", { kind: "delta", messageId: "a-live", text: "Conferi suas 6 tarefas de hoje e agora estou consultando os PRs abertos em oficina-digital.\n\nAté aqui:\n- 2 tarefas estão atrasadas desde ontem", stopReason: null, error: null });
+          await wait(200);
+        }
+        await wait(250);
       }
     </script>
   </body>

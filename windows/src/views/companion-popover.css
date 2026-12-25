@@ -36,8 +36,7 @@
   border: 1px solid var(--hub-line-strong);
   box-shadow: var(--popover-shadow);
   color: var(--hub-text);
-  font-family: Inter, "Segoe UI Variable Text", "Segoe UI", system-ui,
-    sans-serif;
+  font-family: var(--font);
   box-sizing: border-box;
 }
 
@@ -61,7 +60,7 @@
   justify-content: space-between;
   padding: 4px 8px 8px;
   margin-bottom: 6px;
-  border-bottom: 1px solid rgba(243, 238, 230, 0.08);
+  border-bottom: 1px solid var(--hub-line);
 }
 
 .companion-popover-title {
@@ -92,8 +91,7 @@
   border-radius: 8px;
   background: transparent;
   color: var(--hub-text);
-  font: 400 13px/1.35 Inter, "Segoe UI Variable Text", "Segoe UI", system-ui,
-    sans-serif;
+  font: 400 13px/1.35 var(--font);
   display: flex;
   align-items: center;
   gap: 8px;
@@ -154,8 +152,7 @@
   border: 1px solid var(--control-border);
   background: var(--hub-card);
   color: var(--hub-secondary);
-  font: 500 11px/1.2 Inter, "Segoe UI Variable Text", "Segoe UI", system-ui,
-    sans-serif;
+  font: 500 11px/1.2 var(--font);
   cursor: pointer;
   white-space: nowrap;
   overflow: hidden;

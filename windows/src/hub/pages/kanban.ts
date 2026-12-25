@@ -1290,7 +1290,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   );
 
   function syncDrawers() {
-    const hasMail = Boolean(accounts || cleanup);
+    const inTech = viewMode === "tecnico";
+    const hasMail = !inTech && Boolean(accounts || cleanup);
     mailTrigger.hidden = !hasMail;
     if (hasMail) {
       const n = cleanupItemCount(cleanup);
@@ -1307,7 +1308,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     mailTrigger.classList.toggle("is-active", mailOpen);
     mailTrigger.setAttribute("aria-expanded", String(mailOpen));
 
-    const hasOrbit = Boolean(orbit || orbitMessage);
+    const hasOrbit = !inTech && Boolean(orbit || orbitMessage);
     orbitTrigger.hidden = !hasOrbit;
     if (hasOrbit) {
       orbitTrigger.textContent = connected(orbit)
@@ -2717,13 +2718,29 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       });
     });
 
-    const panel = h(
+    const visaoHeader =
+      mcFilaVisao?.repo.toLowerCase() === repo.toLowerCase()
+        ? mcFilaVisao
+        : null;
+    const headerCount = visaoHeader?.itens?.length ?? 0;
+    const headerFirstSuggested =
+      visaoHeader?.itens?.find((it) => it.recomendacao.recomendado)
+        ?.recomendacao.recomendado?.agente ?? null;
+    const filaSummaryMeta = !habilitada
+      ? "Desligada"
+      : mcVisao?.pausa_global
+        ? "Pausa global"
+        : pausada
+          ? "Pausada"
+          : headerCount > 0
+            ? headerFirstSuggested
+              ? `${headerCount} na fila · Sugerido: ${headerFirstSuggested}`
+              : `${headerCount} na fila`
+            : "Sem tarefas elegíveis";
+
+    const panelBody = h(
       "div",
-      { class: "kb-tech-mc-fila", "data-fila-repo": repo },
-      h("strong", {
-        class: "kb-tech-fila-title",
-        text: t("Queue for {repo}", { repo }),
-      }),
+      { class: "kb-tech-fila-body" },
       h(
         "div",
         { class: "kb-tech-controls" },
@@ -2748,9 +2765,27 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         ),
       ),
     );
+    const panel = h(
+      "details",
+      { class: "kb-tech-mc-fila kb-tech-fila-drawer", "data-fila-repo": repo },
+      h(
+        "summary",
+        { class: "kb-tech-fila-summary" },
+        h("strong", {
+          class: "kb-tech-fila-title",
+          text: t("Queue for {repo}", { repo }),
+        }),
+        h("span", {
+          class: "hub-tag kb-tech-fila-meta",
+          text: filaSummaryMeta,
+        }),
+      ),
+      panelBody,
+    ) as HTMLDetailsElement;
+    keepDrawerOpen(panel, `fila:${repo}`);
 
     if (mcFilaError) {
-      panel.append(
+      panelBody.append(
         alertBanner(
           { class: "kb-tech-panel-alert" },
           h("span", { text: mcFilaError }),
@@ -2759,7 +2794,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
 
     if (!habilitada) {
-      panel.append(
+      panelBody.append(
         h("p", {
           class: "kb-tech-hint",
           text: t("Queue is off for this project. Quota is not checked."),
@@ -2769,7 +2804,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
 
     if (mcVisao?.pausa_global) {
-      panel.append(
+      panelBody.append(
         statusBanner(
           { class: "kb-filter-empty", silent: true },
           h("span", {
@@ -2781,7 +2816,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
 
     if (pausada) {
-      panel.append(
+      panelBody.append(
         statusBanner(
           { class: "kb-filter-empty", silent: true },
           h("span", { text: t("Queue paused.") }),
@@ -2791,13 +2826,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
 
     // A visão guardada pode ser de outro projeto enquanto a nova carrega.
-    const visao =
-      mcFilaVisao?.repo.toLowerCase() === repo.toLowerCase()
-        ? mcFilaVisao
-        : null;
+    const visao = visaoHeader;
     if (mcFilaError) return panel;
     if (mcFilaLoading && !visao) {
-      panel.append(
+      panelBody.append(
         h("p", { class: "kb-tech-hint", text: t("Checking queue…") }),
       );
       return panel;
@@ -2805,7 +2837,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
 
     const itens = visao?.itens ?? [];
     if (itens.length === 0) {
-      panel.append(
+      panelBody.append(
         h("p", {
           class: "kb-tech-hint",
           text: t("No eligible tasks in the queue right now."),
@@ -2889,7 +2921,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       row.append(h("div", { class: "kb-actions" }, reviewBtn));
       list.append(row);
     }
-    panel.append(list);
+    panelBody.append(list);
     return panel;
   }
 
@@ -4040,6 +4072,16 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  /** Gavetas que o dono abriu: o redesenho recria os cartões e não pode fechá-las. */
+  const openDrawers = new Set<string>();
+  function keepDrawerOpen(drawer: HTMLDetailsElement, key: string) {
+    drawer.open = openDrawers.has(key);
+    drawer.addEventListener("toggle", () => {
+      if (drawer.open) openDrawers.add(key);
+      else openDrawers.delete(key);
+    });
+  }
+
   async function runMcGateAction(
     fn: () => Promise<
       { ok: true; value: unknown } | { ok: false; error: string }
@@ -4364,14 +4406,24 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     concludeBtn.disabled = mcRecordBusy || !canConclude;
     concludeBtn.setAttribute("aria-disabled", String(concludeBtn.disabled));
 
-    return h(
-      "div",
+    const gateCount = gate?.pendencias.length ?? 0;
+    const gateSummaryText = canConclude
+      ? t("Gate ready to complete.")
+      : gateCount > 0
+        ? `${t("Technical gate")} · ${gateCount}`
+        : t("Technical gate");
+    const gatePanel = h(
+      "details",
       {
-        class: "kb-gate-panel",
+        class: "kb-gate-panel kb-gate-drawer",
         role: "region",
         "aria-label": t("Technical gate"),
       },
-      h("div", { class: "kb-gate-title", text: t("Technical gate") }),
+      h(
+        "summary",
+        { class: "kb-gate-summary" },
+        h("span", { class: "kb-gate-title", text: gateSummaryText }),
+      ),
       signals,
       pendenciasEl,
       nonBlockingEl,
@@ -4385,7 +4437,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         reopenAcceptBtn,
       ),
       h("div", { class: "kb-gate-row" }, releaseBtn, realTestBtn, concludeBtn),
-    );
+    ) as HTMLDetailsElement;
+    keepDrawerOpen(gatePanel, `aceite:${item.id}`);
+    return gatePanel;
   }
 
   function techCardSummaryText(item: TechCardProjection): string {
@@ -4801,8 +4855,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         item.executionBlocked || Boolean(latestDel?.estado === "incerta");
     }
 
+    const redundantBlockReason =
+      item.blockReason === t("Human only: blocked from automatic execution") ||
+      item.blockReason === t("Deferred: blocked from automatic execution");
     const blockReasonEl =
-      item.executionBlocked && item.blockReason
+      item.executionBlocked && item.blockReason && !redundantBlockReason
         ? h("div", {
             class: "hub-note kb-tech-block-reason",
             role: "note",
@@ -4829,11 +4886,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         "div",
         { class: "kb-head" },
         h("div", { class: "kb-title", text: item.title }),
-        h("span", { class: "hub-tag", text: item.project }),
       ),
       h(
         "div",
         { class: "kb-tech-meta" },
+        h("span", { class: "hub-tag", text: item.project }),
         h("span", { class: "hub-tag", text: sourceLabel }),
         blockBadge,
         holderTag,
@@ -4940,7 +4997,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
               { class: "kb-filter-empty", silent: true },
               h("span", {
                 class: "kb-filter-empty-text",
-                text: t("No items in this project projection."),
+                text: `${t("No items in this project projection.")} Crie uma tarefa acima, conecte o GitHub ou volte para Pessoal para projetar itens aqui.`,
               }),
             ),
           );
@@ -4958,6 +5015,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     redrawPreservingFocus(
       columns,
       () => {
+        columns.setAttribute("data-view", "tecnico");
         cardElements.clear();
         visibleCardsById.clear();
         visibleTodosById.clear();
@@ -5069,6 +5127,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     techBar.hidden = true;
+    columns.removeAttribute("data-view");
     visibleTechColumns = [];
     visibleTechByTriageId.clear();
     const filteredTodos = tasks.filter((item) =>
@@ -5263,6 +5322,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     redrawPreservingFocus(
       columns,
       () => {
+        columns.setAttribute("data-view", "tecnico");
         cardElements.clear();
         visibleCardsById.clear();
         visibleTodosById.clear();

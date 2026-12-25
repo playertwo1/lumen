@@ -211,7 +211,9 @@ test("servidor local personalizado: localSetKey falha com erro, preserva input d
 
   const connectBtn = customBlock
     .find("button")
-    .find((b) => b.classList.contains("primary"));
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "local-custom-connection",
+    );
   assert.ok(connectBtn);
   connectBtn.fire("click");
   await flush();

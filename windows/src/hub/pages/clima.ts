@@ -37,7 +37,7 @@ function dayName(date: string, index: number): string {
 
 function dayCard(day: WeatherDay, index: number, unit: string): HTMLElement {
   const rain =
-    day.rainPct != null && day.rainPct >= 20 ? `💧 ${day.rainPct}%` : "";
+    day.rainPct != null && day.rainPct >= 20 ? `Chuva ${day.rainPct}%` : "";
   const card = h(
     "div",
     {
@@ -47,7 +47,11 @@ function dayCard(day: WeatherDay, index: number, unit: string): HTMLElement {
       "aria-label": `${dayName(day.date, index)}: ${day.label}, máxima ${day.max}°, mínima ${day.min}°${rain ? `, chance de chuva ${day.rainPct}%` : ""}`,
     },
     h("div", { class: "clima-day-name", text: dayName(day.date, index) }),
-    h("div", { class: "clima-day-icon", text: weatherEmoji(day.icon) }),
+    h("div", {
+      class: "clima-day-icon",
+      "aria-hidden": "true",
+      text: weatherEmoji(day.icon),
+    }),
     h(
       "div",
       { class: "clima-day-temp" },
@@ -299,6 +303,11 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
     forecastToken++;
   };
   const loaded = await IlhaBridge.weatherConfig();
-  if (loaded.ok) config = loaded.value;
+  if (loaded.ok && loaded.value && typeof loaded.value === "object") {
+    config = {
+      city: loaded.value.city ?? null,
+      unit: loaded.value.unit === "f" ? "f" : "c",
+    };
+  }
   await drawCurrent();
 }

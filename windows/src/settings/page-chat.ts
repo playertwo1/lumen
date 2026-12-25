@@ -200,7 +200,7 @@ function subscriptionsSection(): HTMLElement {
         list.append(
           h(
             "div",
-            {},
+            { class: "stack-4 sub-item" },
             h(
               "div",
               { class: "row" },
@@ -262,7 +262,10 @@ function apiSection(
     spellcheck: "false",
   }) as HTMLInputElement;
 
-  const saveBtn = h("button", { class: "primary", text: t("Save key") });
+  const saveBtn = h("button", {
+    class: hasKey ? "" : "primary",
+    text: t("Save key"),
+  });
   const clearBtn = h("button", { class: "danger", text: t("Remove") });
   const feedback = h("div", {});
 
@@ -274,6 +277,7 @@ function apiSection(
     field.placeholder = present
       ? `••••••••••••  ${t("(stored)")}`
       : "sk-ant-...";
+    saveBtn.classList.toggle("primary", !present);
     clearBtn.style.display = present ? "" : "none";
     void model.reload(present);
   }
@@ -774,7 +778,6 @@ function localSection(customKey: boolean): HTMLElement {
       spellcheck: "false",
     }) as HTMLInputElement;
     const connect = h("button", {
-      class: "primary",
       "data-focus-key": `local-${id}-connection`,
       text: CHAT_STRINGS.connect,
     });

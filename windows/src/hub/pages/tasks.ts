@@ -224,6 +224,19 @@ function emptySnapshot(): TasksSnapshot {
   };
 }
 
+/** Resposta nula ou incompleta vira uma lista vazia, em vez de derrubar a página. */
+function completeSnapshot(
+  loaded: TasksSnapshot | null | undefined,
+): TasksSnapshot {
+  const empty = emptySnapshot();
+  if (!loaded || !Array.isArray(loaded.items)) return empty;
+  return {
+    ...empty,
+    ...loaded,
+    shortcuts: loaded.shortcuts ?? empty.shortcuts,
+  };
+}
+
 function setElementHidden(el: HTMLElement, hidden: boolean) {
   el.hidden = hidden;
   if (hidden) el.setAttribute("hidden", "");
@@ -875,7 +888,7 @@ export async function tasksPage(
   let snap: TasksSnapshot = emptySnapshot();
   if (IS_TAURI) {
     try {
-      snap = await TasksBridge.stateOrThrow();
+      snap = completeSnapshot(await TasksBridge.stateOrThrow());
       hasLoaded = true;
     } catch (err) {
       initialLoadError = userErrorText(
@@ -885,7 +898,7 @@ export async function tasksPage(
       );
     }
   } else {
-    snap = (await TasksBridge.state()) ?? emptySnapshot();
+    snap = completeSnapshot(await TasksBridge.state());
   }
   let filter: FilterKind = savedState?.filter ?? "all";
   let query = savedState?.query ?? "";
@@ -981,6 +994,7 @@ export async function tasksPage(
   const undoSlot = h("div");
   const bulkSlot = h("div", { class: "tasks-bulk-slot", hidden: true });
   const filterSlot = h("div");
+  const tagSlot = h("div", { class: "tasks-tag-slot" });
   const listSlot = h("div", { class: "tasks-sections" });
   const inspectorSlot = h("aside", {
     class: "tasks-inspector",
@@ -2861,6 +2875,7 @@ export async function tasksPage(
 
   function renderFilters() {
     clear(filterSlot);
+    clear(tagSlot);
     filterSlot.append(
       segmented<FilterKind>(
         [
@@ -2943,14 +2958,14 @@ export async function tasksPage(
           }),
         );
       }
-      filterSlot.append(bar);
+      tagSlot.append(bar);
     }
   }
 
   function applySnapshot(fresh: TasksSnapshot | null | undefined) {
-    if (fresh) {
-      snap = fresh;
-      recording = fresh.recording;
+    if (fresh && Array.isArray(fresh.items)) {
+      snap = completeSnapshot(fresh);
+      recording = Boolean(fresh.recording);
     }
     const liveIds = new Set(
       snap.items.filter((it) => !it.deleted_at).map((it) => it.id),
@@ -3340,6 +3355,7 @@ export async function tasksPage(
     { class: "tasks-main" },
     undoSlot,
     h("div", { class: "tasks-toolbar" }, filterSlot, searchWrap),
+    tagSlot,
     bulkSlot,
     listSlot,
     googleSlot,

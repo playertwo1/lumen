@@ -302,7 +302,7 @@ export function googleSection(
               { fallbackFocusKey: "google-save-cfg" },
             );
           });
-          body.append(retry);
+          body.append(h("div", { class: "row" }, retry));
           if (error)
             body.append(alertBanner({ class: "notice err", text: error }));
           return;
@@ -329,7 +329,7 @@ export function googleSection(
             },
           });
           markBusy(toggleWizard);
-          body.append(toggleWizard);
+          body.append(h("div", { class: "row" }, toggleWizard));
           if (wizardOpen) body.append(wizard.el);
         }
 
@@ -886,10 +886,12 @@ export function secretFieldRow(
   saveLabel = "Salvar",
   serviceName?: string,
 ): HTMLElement {
+  const storedPlaceholder = () =>
+    field.secret ? STORED_PLACEHOLDER() : t("(stored)");
   const input = h("input", {
     type: field.secret ? "password" : "text",
     class: "field-grow",
-    placeholder: present[field.key] ? STORED_PLACEHOLDER() : field.placeholder,
+    placeholder: present[field.key] ? storedPlaceholder() : field.placeholder,
     autocomplete: "off",
     spellcheck: "false",
   }) as HTMLInputElement;
@@ -915,7 +917,7 @@ export function secretFieldRow(
       await Bridge.secretSet(field.key, value);
       present[field.key] = value.length > 0;
       input.value = "";
-      input.placeholder = value ? STORED_PLACEHOLDER() : field.placeholder;
+      input.placeholder = value ? storedPlaceholder() : field.placeholder;
       setStatusDot(dotEl, value.length > 0);
       errorSlot.append(
         statusBanner({
