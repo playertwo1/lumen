@@ -49,5 +49,8 @@ mockWindow.__TAURI_INTERNALS__ = {
     currentWebview: { label: "hub", windowLabel: "hub" },
   },
 };
+Object.assign(window, {
+  __TAURI_EVENT_PLUGIN_INTERNALS__: { unregisterListener: () => {} },
+});
 mockWindow.__emit = (event: string, payload: unknown) =>
   listeners.get(event)?.({ event, id: 0, payload });
