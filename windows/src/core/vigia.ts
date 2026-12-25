@@ -227,16 +227,46 @@ export const VigiaBridge = {
         ? { cooldownMin: options.cooldownMin }
         : {}),
     }),
-  update: (id: string, target: string) =>
-    ask<VigiaView>("vigia_update", { id, target }),
+  update: (
+    id: string,
+    target: string,
+    options?: {
+      keywords?: string[];
+      urgent?: boolean;
+      cooldownMin?: number;
+    },
+  ) =>
+    ask<VigiaView>("vigia_update", {
+      id,
+      target,
+      ...(options?.keywords ? { keywords: options.keywords } : {}),
+      ...(options?.urgent !== undefined ? { urgent: options.urgent } : {}),
+      ...(options?.cooldownMin !== undefined
+        ? { cooldownMin: options.cooldownMin }
+        : {}),
+    }),
   setEnabled: (id: string, enabled: boolean) =>
     ask<VigiaView>("vigia_set_enabled", { id, enabled }),
   setInterval: (id: string, minutes: number) =>
     ask<VigiaView>("vigia_set_interval", { id, minutes }),
   remove: (id: string) => ask<VigiaView>("vigia_remove", { id }),
   checkNow: (id: string) => ask<VigiaView>("vigia_check_now", { id }),
-  test: (kind: VigiaKind, target: string) =>
-    ask<VigiaTestPreview>("vigia_test", { kind, target }),
+  test: (
+    kind: VigiaKind,
+    target: string,
+    options?: {
+      keywords?: string[];
+      cooldownMin?: number;
+    },
+  ) =>
+    ask<VigiaTestPreview>("vigia_test", {
+      kind,
+      target,
+      ...(options?.keywords ? { keywords: options.keywords } : {}),
+      ...(options?.cooldownMin !== undefined
+        ? { cooldownMin: options.cooldownMin }
+        : {}),
+    }),
   summaryNow: () => ask<VigiaView>("vigia_summary_now"),
   noteBuild: (status: number) => ask<null>("vigia_note_build", { status }),
 };

@@ -2906,3 +2906,270 @@ test("vínculo do radar: foco volta ao controle restante só se o dono ainda est
     internals.invoke = originalInvoke;
   }
 });
+
+test("edição inline de groupKeyword exibe dropdown de grupos, pré-preenche campos, testa com keywords/cooldown e salva via vigia_update", async () => {
+  const byFocusKey = (node, key) =>
+    [
+      ...node.find("button"),
+      ...node.find("select"),
+      ...node.find("input"),
+    ].find((el) => el.getAttribute("data-focus-key") === key);
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  let current = view({
+    vigias: [
+      watcher({
+        id: "v-grp",
+        kind: "groupKeyword",
+        target: "Grupo Arquivado",
+        targetId: "1111222233334444",
+        keywords: ["urgente", "fatura"],
+        urgent: true,
+        cooldownMin: 20,
+        ci: null,
+      }),
+    ],
+    chats: [
+      { chatId: "aaaaaaaaaaaaaaaa", name: "Ana Sintetica", isGroup: false },
+      { chatId: "bbbbbbbbbbbbbbbb", name: "Equipe Ops", isGroup: true },
+    ],
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_test") {
+      return {
+        kind: "groupKeyword",
+        target: args.target,
+        windowDays: 7,
+        total: 2,
+        items: [
+          {
+            atMs: new Date(2026, 11, 15, 19, 30).getTime(),
+            detail: "Palavra-chave detectada no grupo",
+          },
+        ],
+      };
+    }
+    if (cmd === "vigia_update") {
+      current = view({
+        ...current,
+        vigias: current.vigias.map((w) =>
+          w.id === args.id
+            ? {
+                ...w,
+                target:
+                  current.chats.find((c) => c.chatId === args.target)?.name ??
+                  args.target,
+                targetId: args.target,
+                keywords: args.keywords ?? w.keywords,
+                urgent: args.urgent ?? w.urgent,
+                cooldownMin: args.cooldownMin ?? w.cooldownMin,
+              }
+            : w,
+        ),
+      });
+      return current;
+    }
+    return current;
+  };
+
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    // Abre edição inline no vigia groupKeyword.
+    byFocusKey(page, "vigia-v-grp-edit").fire("click");
+    await flush();
+
+    // Deve renderizar select de grupo (preservando o grupo atual ausente de chats), nunca input de remetente.
+    const groupSelect = byFocusKey(page, "vigia-v-grp-edit-target");
+    assert.equal(groupSelect.tagName, "SELECT");
+    assert.equal(groupSelect.value, "1111222233334444");
+    const optionValues = groupSelect
+      .find("option")
+      .map((o) => o.getAttribute("value"));
+    assert.ok(
+      optionValues.includes("1111222233334444"),
+      "preserva grupo atual ausente da lista de chats",
+    );
+    assert.ok(
+      optionValues.includes("bbbbbbbbbbbbbbbb"),
+      "lista grupos disponíveis",
+    );
+    assert.ok(
+      !optionValues.includes("aaaaaaaaaaaaaaaa"),
+      "não mistura conversas individuais no dropdown de grupos",
+    );
+
+    const kwInput = byFocusKey(page, "vigia-v-grp-edit-keywords");
+    assert.equal(kwInput.value, "urgente, fatura");
+
+    const cdInput = byFocusKey(page, "vigia-v-grp-edit-cooldown");
+    assert.equal(cdInput.value, "20");
+
+    const urgentToggle = byFocusKey(page, "vigia-v-grp-edit-urgent");
+    assert.equal(urgentToggle.getAttribute("aria-checked"), "true");
+
+    // Palavras-chave vazias bloqueiam tanto Testar quanto Salvar sem chamar o backend.
+    kwInput.value = "   ";
+    kwInput.fire("input");
+    byFocusKey(page, "vigia-v-grp-edit-test").fire("click");
+    await flush();
+    assert.equal(calls.filter((c) => c[0] === "vigia_test").length, 0);
+    assert.equal(page.find(".vg-test-error").length, 1);
+
+    byFocusKey(page, "vigia-v-grp-edit-save").fire("click");
+    await flush();
+    assert.equal(calls.filter((c) => c[0] === "vigia_update").length, 0);
+    assert.match(page.find(".ac-error")[0].textContent, /palavra-chave/i);
+
+    // Atualiza grupo, palavras-chave, espera e urgência; testa antes de salvar.
+    const nextGroupSelect = byFocusKey(page, "vigia-v-grp-edit-target");
+    nextGroupSelect.value = "bbbbbbbbbbbbbbbb";
+    nextGroupSelect.fire("change");
+
+    const nextKwInput = byFocusKey(page, "vigia-v-grp-edit-keywords");
+    nextKwInput.value = "incidente, prazo";
+    nextKwInput.fire("input");
+
+    const nextCdInput = byFocusKey(page, "vigia-v-grp-edit-cooldown");
+    nextCdInput.value = "30";
+    nextCdInput.fire("input");
+
+    const nextUrgentToggle = byFocusKey(page, "vigia-v-grp-edit-urgent");
+    nextUrgentToggle.fire("click");
+
+    byFocusKey(page, "vigia-v-grp-edit-test").fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_test"),
+      [
+        "vigia_test",
+        {
+          kind: "groupKeyword",
+          target: "bbbbbbbbbbbbbbbb",
+          keywords: ["incidente", "prazo"],
+          cooldownMin: 30,
+        },
+      ],
+    );
+    assert.match(
+      page.find(".vg-test-preview")[0].textContent,
+      /2 alertas nos últimos 7 dias/,
+    );
+    assert.match(
+      page.find(".vg-test-preview")[0].textContent,
+      /Palavra-chave detectada no grupo/,
+    );
+
+    // Salva edição e verifica payload completo com o mesmo id estável.
+    byFocusKey(page, "vigia-v-grp-edit-save").fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_update"),
+      [
+        "vigia_update",
+        {
+          id: "v-grp",
+          target: "bbbbbbbbbbbbbbbb",
+          keywords: ["incidente", "prazo"],
+          urgent: false,
+          cooldownMin: 30,
+        },
+      ],
+    );
+    assert.equal(page.find(".vg-edit-row").length, 0);
+    assert.match(page.find(".vg-watcher-row")[0].textContent, /Equipe Ops/);
+    assert.match(page.find(".vg-watcher-row")[0].textContent, /30 min/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("Testar no formulário de novo vigia groupKeyword valida palavras-chave e envia keywords e cooldownMin", async () => {
+  const byFocusKey = (node, key) =>
+    [
+      ...node.find("button"),
+      ...node.find("select"),
+      ...node.find("input"),
+    ].find((el) => el.getAttribute("data-focus-key") === key);
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  const current = view({
+    vigias: [],
+    chats: [{ chatId: "bbbbbbbbbbbbbbbb", name: "Equipe Ops", isGroup: true }],
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_test") {
+      return {
+        kind: "groupKeyword",
+        target: args.target,
+        windowDays: 7,
+        total: 1,
+        items: [
+          {
+            atMs: new Date(2026, 11, 15, 20, 0).getTime(),
+            detail: "Palavra-chave detectada no grupo",
+          },
+        ],
+      };
+    }
+    return current;
+  };
+
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const kindSelect = byFocusKey(page, "vigia-add-kind");
+    kindSelect.value = "groupKeyword";
+    kindSelect.fire("change");
+    await flush();
+
+    const groupSelect = byFocusKey(page, "vigia-add-target");
+    groupSelect.value = "bbbbbbbbbbbbbbbb";
+    groupSelect.fire("change");
+
+    // Sem palavras-chave: erro inline sem chamar vigia_test.
+    byFocusKey(page, "vigia-add-test").fire("click");
+    await flush();
+    assert.equal(calls.filter((c) => c[0] === "vigia_test").length, 0);
+    assert.equal(page.find(".vg-test-error").length, 1);
+
+    // Com palavras-chave e cooldown válidos: chama vigia_test com os parâmetros.
+    const kwInput = byFocusKey(page, "vigia-add-keywords");
+    kwInput.value = "deploy, incidente";
+    kwInput.fire("input");
+    const cdInput = byFocusKey(page, "vigia-add-cooldown");
+    cdInput.value = "25";
+    cdInput.fire("input");
+
+    byFocusKey(page, "vigia-add-test").fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_test"),
+      [
+        "vigia_test",
+        {
+          kind: "groupKeyword",
+          target: "bbbbbbbbbbbbbbbb",
+          keywords: ["deploy", "incidente"],
+          cooldownMin: 25,
+        },
+      ],
+    );
+    assert.match(
+      page.find(".vg-test-preview")[0].textContent,
+      /1 alerta nos últimos 7 dias/,
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
