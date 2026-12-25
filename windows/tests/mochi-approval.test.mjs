@@ -15,6 +15,9 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ ??= { unregisterListener() {} };
 setupDom();
 
 const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
+const { EXTERNAL_DELEGATION_APPROVAL_H, VIEW_LAYOUTS } = await import(
+  "../src/core/layout.ts"
+);
 const { registerHookHandlers } = await import("../src/island/hooks.ts");
 const { Island } = await import("../src/island/island.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
@@ -447,4 +450,52 @@ test("mixed external and mochi queue preserves focus restoration and Reply in te
   ]);
   assert.equal(State.pendingApproval, null);
   assert.equal(State.focusId, "integration_vercel");
+});
+
+test("propor_delegacao binds aria-describedby to #approval-desc-full, expands island height, and resets when standard approval pops from queue", () => {
+  const multiLinePrompt =
+    "Delegação externa: revisar logs do serviço.\nLinha 2: verificar fila pendente.\nLinha 3: resumir achados.";
+  hook(
+    mochiPayload("deleg-1", {
+      tool_name: "propor_delegacao",
+      mochi_summary: multiLinePrompt,
+      mochi_risk: "high",
+      mochi_allow_always: false,
+      tool_input: { command: multiLinePrompt },
+    }),
+  );
+  hook(
+    mochiPayload("std-2", {
+      tool_name: "notes_edit",
+      mochi_summary: "Atualizar nota curta.",
+      mochi_risk: "medium",
+      mochi_allow_always: true,
+    }),
+  );
+
+  const delegParts = approvalCardParts();
+  const delegCode = delegParts.card.querySelector("#approval-desc");
+  const delegFull = delegParts.card.querySelector("#approval-desc-full");
+  assert.equal(
+    delegParts.card.getAttribute("aria-describedby"),
+    "approval-desc-full",
+  );
+  assert.equal(delegCode.hidden, true);
+  assert.equal(delegFull.hidden, false);
+  assert.equal(delegFull.textContent, multiLinePrompt);
+  assert.equal(island.targetSize().h, EXTERNAL_DELEGATION_APPROVAL_H);
+
+  // Aprovar deleg-1 promove std-2 da fila e restaura aria-describedby e altura padrão (160).
+  advanceClock(700);
+  delegParts.buttons[1].fire("click");
+  assert.equal(State.pendingApproval?.requestId, "std-2");
+
+  const stdParts = approvalCardParts();
+  const stdCode = stdParts.card.querySelector("#approval-desc");
+  const stdFull = stdParts.card.querySelector("#approval-desc-full");
+  assert.equal(stdParts.card.getAttribute("aria-describedby"), "approval-desc");
+  assert.equal(stdCode.hidden, false);
+  assert.equal(stdFull.hidden, true);
+  assert.equal(stdCode.textContent, "Atualizar nota curta.");
+  assert.equal(island.targetSize().h, VIEW_LAYOUTS.approval.height);
 });

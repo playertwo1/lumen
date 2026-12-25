@@ -975,6 +975,101 @@ test("Island: What's New dialog and Permission Approval alertdialog roles and sa
   }
 });
 
+test("Approval dialog: propor_delegacao binds aria-describedby to visible #approval-desc-full and restores #approval-desc", () => {
+  const views = buildViews(
+    {
+      setView: () => {},
+      cancelDrop: () => {},
+      draftDroppedFile: async () => {},
+      collapse: () => {},
+      foldApproval: () => {},
+      setFocus: () => {},
+      openTerminal: () => {},
+      openTarget: () => {},
+      openUrl: () => {},
+      decide: () => {},
+      answer: () => {},
+      answerInTerminal: () => {},
+      toggleSound: () => {},
+      setVolume: () => {},
+      setAutoClose: () => {},
+      openSettingsWindow: () => {},
+      blip: () => {},
+      chooseOutfit: () => {},
+      previewOutfit: () => {},
+      keyboard: () => {},
+      holdOpen: () => {},
+      launched: () => {},
+      closePainel: () => {},
+      showCardFor: () => {},
+      openChat: () => {},
+      openPainelAt: () => {},
+    },
+    () => {},
+  );
+  const approval = views.get("approval");
+  const card = approval.el.querySelector(".card");
+  const code = card.querySelector("#approval-desc");
+  const fullText = card.querySelector("#approval-desc-full");
+  assert.ok(code, "#approval-desc must exist");
+  assert.ok(fullText, "#approval-desc-full must exist");
+
+  const prevPending = State.pendingApproval;
+  try {
+    State.pendingApproval = {
+      requestId: "req-deleg-1",
+      sessionId: "mochi",
+      pillId: "mochi",
+      coucouKind: "mochi_tool",
+      tool: "propor_delegacao",
+      mochiSummary: "Linha 1 do pedido externo\nLinha 2 com contexto detalhado",
+      mochiRisk: "high",
+      allowAlways: false,
+    };
+    approval.sync();
+    assert.equal(card.getAttribute("aria-describedby"), "approval-desc-full");
+    assert.equal(code.hidden, true);
+    assert.equal(fullText.hidden, false);
+    assert.equal(
+      fullText.textContent,
+      "Linha 1 do pedido externo\nLinha 2 com contexto detalhado",
+    );
+
+    // Empty mochiSummary still keeps #approval-desc-full non-empty via fallback.
+    State.pendingApproval = {
+      requestId: "req-deleg-empty",
+      sessionId: "mochi",
+      pillId: "mochi",
+      coucouKind: "mochi_tool",
+      tool: "propor_delegacao",
+      mochiSummary: "",
+      command: "",
+      mochiRisk: "high",
+      allowAlways: false,
+    };
+    approval.sync();
+    assert.equal(card.getAttribute("aria-describedby"), "approval-desc-full");
+    assert.equal(fullText.hidden, false);
+    assert.equal(fullText.textContent, "propor_delegacao");
+
+    // Switching back to a standard approval restores #approval-desc.
+    State.pendingApproval = {
+      requestId: "req-std-1",
+      sessionId: "s1",
+      pillId: "agent_claude",
+      tool: "Bash",
+      command: "echo ok",
+    };
+    approval.sync();
+    assert.equal(card.getAttribute("aria-describedby"), "approval-desc");
+    assert.equal(code.hidden, false);
+    assert.equal(fullText.hidden, true);
+    assert.equal(code.textContent, "echo ok");
+  } finally {
+    State.pendingApproval = prevPending;
+  }
+});
+
 test("Island header: 4 primary tabs wired as tablist, Mais popup menu wired as role=menu, and all icon buttons labeled", () => {
   const prevView = State.view;
   State.view = "overview";

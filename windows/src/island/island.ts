@@ -69,6 +69,7 @@ import {
   chatPromptHeight,
   compactWidth,
   islandSize,
+  EXTERNAL_DELEGATION_APPROVAL_H,
   QUESTION_PICKER_H,
   type BotEmoteName,
   type IslandMode,
@@ -2403,6 +2404,14 @@ export class Island {
       return { w: big.w, h: big.h, r: PAINEL_CORNER };
     }
     let { w, h } = islandSize(State.mode, State.view, State.chatHistory.length);
+    if (
+      State.mode === "expanded" &&
+      State.view === "approval" &&
+      State.pendingApproval?.coucouKind === "mochi_tool" &&
+      State.pendingApproval?.tool === "propor_delegacao"
+    ) {
+      h = EXTERNAL_DELEGATION_APPROVAL_H;
+    }
     if (
       State.mode === "expanded" &&
       State.view === "question" &&
