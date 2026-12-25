@@ -6,6 +6,7 @@
 // Todo texto de conversa, e-mail e evento entra na tela como texto (textContent), nunca como HTML.
 
 import { Bridge, onEvent } from "../../core/bridge";
+import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import {
   alertBanner,
   liveBannerSlot,
@@ -77,8 +78,9 @@ export function proposalCard(
   const { el: box, heading } = assistantCard(cardTitle, {
     className: "ag-card",
     headingClassName: "ag-card-title",
-    attrs: { "data-origin": proposal.origin },
+    attrs: { "data-origin": proposal.origin, "data-proposal-id": proposal.id },
   });
+  box.tabIndex = -1;
   const title = h("input", {
     type: "text",
     class: "hub-input",
@@ -324,6 +326,8 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   let blocks: PlanBlock[] = [];
   let busy = false;
   let left = false;
+  let pendingProposalFocusId: string | null =
+    ctx.consumeNavigationTarget?.()?.proposalId ?? null;
 
   function drawBar() {
     preserveFocusAroundRedraw(bar, () => {
@@ -569,6 +573,18 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
         }
       });
       proposalsBox.append(card);
+    }
+    if (pendingProposalFocusId) {
+      const targetId = pendingProposalFocusId;
+      pendingProposalFocusId = null;
+      for (const el of proposalsBox.querySelectorAll("[data-proposal-id]")) {
+        if (el.getAttribute("data-proposal-id") === targetId) {
+          const card = el as HTMLElement;
+          scrollIntoViewRespectingMotion(card, { block: "center" });
+          card.focus?.();
+          break;
+        }
+      }
     }
   }
 
