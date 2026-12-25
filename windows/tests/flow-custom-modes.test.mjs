@@ -238,3 +238,234 @@ test("Spec 20: stylesPage creates, tests, exposes in dropdowns, and deletes cust
 
   host.remove();
 });
+
+test("deleting active default custom mode refreshes prefs to natural and preserves it on subsequent toggles", async () => {
+  calls.length = 0;
+  storedModes = [
+    {
+      id: "m-default",
+      name: "Email formal",
+      prompt: "Reescreva formalmente.",
+      translateTo: null,
+      shortcut: null,
+    },
+  ];
+  storedStyles = [];
+  let backendDefaultStyle = "mode:m-default";
+  const prevInvoke = globalThis.window.__TAURI_INTERNALS__.invoke;
+  globalThis.window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+    if (cmd === "flow_mode_delete") {
+      calls.push({ cmd, args });
+      storedModes = storedModes.filter((m) => m.id !== args.id);
+      if (backendDefaultStyle === `mode:${args.id}`) {
+        backendDefaultStyle = "natural";
+      }
+      return undefined;
+    }
+    if (cmd === "flow_running_apps") {
+      calls.push({ cmd, args });
+      return [{ id: "notion", name: "Notion" }];
+    }
+    return prevInvoke(cmd, args);
+  };
+
+  try {
+    const ctx = makeCtx();
+    ctx.status.prefs.defaultStyle = backendDefaultStyle;
+    let refreshCount = 0;
+    ctx.refresh = async () => {
+      refreshCount += 1;
+      ctx.status.prefs.defaultStyle = backendDefaultStyle;
+      return ctx.status;
+    };
+    const savedPrefs = [];
+    ctx.setPrefs = async (fn) => {
+      fn(ctx.status.prefs);
+      savedPrefs.push(structuredClone(ctx.status.prefs));
+    };
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    await stylesPage(host, ctx);
+    await flush();
+
+    // Delete the active default mode
+    const removeBtn = host
+      .querySelectorAll("button")
+      .find(
+        (b) =>
+          b.textContent === "Remover" &&
+          b.getAttribute("aria-label")?.includes("Email formal"),
+      );
+    assert.ok(removeBtn);
+    removeBtn.fire("click");
+    const confirmBtn = host
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Confirmar");
+    assert.ok(confirmBtn);
+    confirmBtn.fire("click");
+    await flush();
+
+    assert.ok(refreshCount >= 2, "ctx.refresh() called after modeDelete");
+    assert.equal(ctx.status.prefs.defaultStyle, "natural");
+    const defaultSelect = host
+      .querySelector(".styles-default-select-wrap")
+      .querySelectorAll("select")[0];
+    assert.ok(defaultSelect);
+    assert.equal(defaultSelect.value, "natural");
+    assert.match(host.textContent, /Modo padrão restaurado para Natural/);
+
+    // Subsequent toggle of "Limpar o texto ditado" must keep defaultStyle === "natural"
+    const cleanupToggle = host
+      .querySelectorAll("button")
+      .find((b) => b.getAttribute("role") === "switch");
+    assert.ok(cleanupToggle);
+    cleanupToggle.fire("click");
+    await flush();
+    assert.equal(savedPrefs.at(-1).defaultStyle, "natural");
+
+    // Adding a new app must assign "natural" (never the deleted mode:<id>)
+    const addSelect = host
+      .querySelectorAll("select")
+      .find(
+        (s) =>
+          s.getAttribute("aria-label") === "Add an app" ||
+          s.getAttribute("aria-label") === "Adicionar app",
+      );
+    assert.ok(addSelect);
+    addSelect.value = "notion\nNotion";
+    addSelect.fire("change");
+    await flush();
+    assert.equal(storedStyles.length, 1);
+    assert.equal(storedStyles[0].style, "natural");
+
+    host.remove();
+  } finally {
+    globalThis.window.__TAURI_INTERNALS__.invoke = prevInvoke;
+  }
+});
+
+test("shortcutRecordBtn cancels recording and resets aria-pressed on blur", async () => {
+  calls.length = 0;
+  storedModes = [];
+  const host = document.createElement("div");
+  document.body.append(host);
+  await stylesPage(host, makeCtx());
+  await flush();
+
+  const recordBtn = host
+    .querySelectorAll("button")
+    .find((b) => b.textContent === "Gravar atalho");
+  assert.ok(recordBtn);
+
+  recordBtn.fire("click");
+  assert.equal(recordBtn.getAttribute("aria-pressed"), "true");
+  assert.match(recordBtn.textContent, /Pressione o atalho/);
+
+  // Blurring cancels recording immediately
+  recordBtn.fire("blur");
+  assert.equal(recordBtn.getAttribute("aria-pressed"), "false");
+  assert.equal(recordBtn.textContent, "Gravar atalho");
+
+  host.remove();
+});
+
+test("stylesPage onImported reloads modes, refreshes prefs, and updates Modos personalizados and default selector", async () => {
+  calls.length = 0;
+  storedModes = [];
+  storedStyles = [];
+  const prevInvoke = globalThis.window.__TAURI_INTERNALS__.invoke;
+  globalThis.window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
+    if (cmd === "flow_preview_import") {
+      calls.push({ cmd, args });
+      return {
+        previewId: "pv-styles-1",
+        kind: "styles",
+        fileName: "estilos-lumen.json",
+        format: "json",
+        added: 3,
+        duplicates: 0,
+        collisions: 0,
+        invalid: 0,
+        issues: [],
+        modesAdded: 1,
+        stylesAdded: 2,
+      };
+    }
+    if (cmd === "flow_apply_import") {
+      calls.push({ cmd, args });
+      storedModes = [
+        {
+          id: "m-imported",
+          name: "Modo Importado",
+          prompt: "Tom executivo.",
+          translateTo: null,
+          shortcut: "Ctrl+Shift+I",
+        },
+      ];
+      storedStyles = [
+        { id: "outlook", name: "Outlook", style: "mode:m-imported" },
+      ];
+      return { added: 3, overwritten: 0, skipped: 0, invalid: 0 };
+    }
+    return prevInvoke(cmd, args);
+  };
+
+  try {
+    const ctx = makeCtx();
+    let refreshCount = 0;
+    ctx.refresh = async () => {
+      refreshCount += 1;
+      return ctx.status;
+    };
+    ctx.hero = (_id, _title, _sub, actions = []) => {
+      const el = document.createElement("div");
+      el.append(...actions);
+      return el;
+    };
+
+    const host = document.createElement("div");
+    document.body.append(host);
+    await stylesPage(host, ctx);
+    await flush();
+
+    const importBtn = host
+      .querySelectorAll("button")
+      .find((b) => b.textContent.includes("Importar"));
+    assert.ok(importBtn);
+    importBtn.fire("click");
+    await flush();
+
+    const preview = host.querySelector(".hub-import-preview");
+    assert.equal(preview.hidden, false);
+    assert.match(preview.textContent, /1 modo novo/);
+    assert.match(preview.textContent, /2 estilos novos/);
+    assert.match(
+      preview.textContent,
+      /modos personalizados incluídos serão importados antes/,
+    );
+
+    const applyBtn = host
+      .querySelectorAll("button")
+      .find((b) => b.textContent === "Aplicar importação");
+    assert.ok(applyBtn);
+    applyBtn.fire("click");
+    await flush();
+
+    assert.ok(refreshCount >= 2, "ctx.refresh() called on import");
+    assert.match(host.textContent, /Modo Importado/);
+    const defaultOptions = host
+      .querySelector(".styles-default-select-wrap")
+      .querySelectorAll("option");
+    assert.ok(
+      defaultOptions.some(
+        (o) => (o.getAttribute("value") || o.value) === "mode:m-imported",
+      ),
+      "imported mode immediately available in Other apps selector",
+    );
+
+    host.remove();
+  } finally {
+    globalThis.window.__TAURI_INTERNALS__.invoke = prevInvoke;
+  }
+});

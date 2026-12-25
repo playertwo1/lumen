@@ -18,6 +18,13 @@ const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 const ERR_SERVER_UNAVAILABLE: i64 = -32001;
 const ERR_PARSE: i64 = -32700;
 
+/// Escopo de autenticação solicitado ao servidor MCP local.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum McpScope {
+    Full,
+    DelegacaoOnly,
+}
+
 struct Endpoint {
     port: u16,
     token: String,
@@ -30,13 +37,46 @@ struct ClientConn {
 
 /// Ponto de entrada do modo `--mcp` do `coucou-hook`.
 pub fn run() -> i32 {
+    run_from_args(std::env::args().skip(1))
+}
+
+fn run_from_args(args: impl Iterator<Item = String>) -> i32 {
+    let Ok(scope) = parse_scope(args) else {
+        return 1;
+    };
     let endpoint_path = default_endpoint_path();
     let stdin = std::io::stdin();
     let stdout = std::io::stdout();
-    match run_with_endpoint_and_stdio(&endpoint_path, stdin.lock(), stdout.lock()) {
+    match run_with_endpoint_scope_and_stdio(&endpoint_path, scope, stdin.lock(), stdout.lock()) {
         Ok(()) => 0,
         Err(_) => 1,
     }
+}
+
+fn parse_scope_value(raw: &str) -> Result<McpScope, String> {
+    match raw.trim() {
+        "full" => Ok(McpScope::Full),
+        "delegacao_only" => Ok(McpScope::DelegacaoOnly),
+        other => Err(format!("escopo MCP inválido: {other}")),
+    }
+}
+
+/// Lê `--scope <escopo>` ou `--scope=<escopo>` dos argumentos do modo `--mcp`.
+/// Falha fechado em caso de valor ausente ou desconhecido.
+pub fn parse_scope(args: impl Iterator<Item = String>) -> Result<McpScope, String> {
+    let mut scope = McpScope::Full;
+    let mut it = args;
+    while let Some(arg) = it.next() {
+        if arg == "--scope" {
+            let value = it
+                .next()
+                .ok_or_else(|| "valor ausente para --scope".to_string())?;
+            scope = parse_scope_value(&value)?;
+        } else if let Some(value) = arg.strip_prefix("--scope=") {
+            scope = parse_scope_value(value)?;
+        }
+    }
+    Ok(scope)
 }
 
 pub fn default_endpoint_path() -> PathBuf {
@@ -71,8 +111,19 @@ fn default_endpoint_path_with(is_windows: bool, env: &dyn Fn(&str) -> Option<Pat
 }
 
 /// Lê linhas NDJSON de `reader` e ponteia cada mensagem com o servidor MCP loopback.
+#[cfg(test)]
 pub fn run_with_endpoint_and_stdio<R: BufRead, W: Write>(
     endpoint_path: &Path,
+    reader: R,
+    writer: W,
+) -> Result<(), String> {
+    run_with_endpoint_scope_and_stdio(endpoint_path, McpScope::Full, reader, writer)
+}
+
+/// Versão com escopo explícito para autenticar com o token correspondente no servidor MCP.
+pub fn run_with_endpoint_scope_and_stdio<R: BufRead, W: Write>(
+    endpoint_path: &Path,
+    scope: McpScope,
     mut reader: R,
     mut writer: W,
 ) -> Result<(), String> {
@@ -110,7 +161,7 @@ pub fn run_with_endpoint_and_stdio<R: BufRead, W: Write>(
         let silent = is_silent_notification_value(&parsed);
 
         if conn.is_none() {
-            conn = connect_and_auth(endpoint_path).ok();
+            conn = connect_and_auth(endpoint_path, scope).ok();
         }
 
         let Some(active) = conn.as_mut() else {
@@ -182,7 +233,7 @@ fn error_reply_id(parsed: &Value) -> Value {
         .unwrap_or(Value::Null)
 }
 
-fn read_endpoint(path: &Path) -> Result<Endpoint, String> {
+fn read_endpoint(path: &Path, scope: McpScope) -> Result<Endpoint, String> {
     let bytes = fs::read(path).map_err(|e| format!("endpoint ausente: {e}"))?;
     let val: Value =
         serde_json::from_slice(&bytes).map_err(|e| format!("endpoint inválido: {e}"))?;
@@ -200,17 +251,21 @@ fn read_endpoint(path: &Path) -> Result<Endpoint, String> {
     if port == 0 {
         return Err("porta zero".to_string());
     }
+    let token_field = match scope {
+        McpScope::Full => "token",
+        McpScope::DelegacaoOnly => "delegacao_only_token",
+    };
     let token = obj
-        .get("token")
+        .get(token_field)
         .and_then(Value::as_str)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| "token ausente".to_string())?
+        .ok_or_else(|| format!("{token_field} ausente"))?
         .to_string();
     Ok(Endpoint { port, token })
 }
 
-fn connect_and_auth(endpoint_path: &Path) -> Result<ClientConn, String> {
-    let endpoint = read_endpoint(endpoint_path)?;
+fn connect_and_auth(endpoint_path: &Path, scope: McpScope) -> Result<ClientConn, String> {
+    let endpoint = read_endpoint(endpoint_path, scope)?;
     let addr = SocketAddr::from(([127, 0, 0, 1], endpoint.port));
     let stream = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT).map_err(|e| e.to_string())?;
     stream
@@ -633,5 +688,129 @@ mod tests {
         assert_eq!(r2["error"]["code"], -32600);
         assert_eq!(r3["id"], 2);
         assert_eq!(r3["result"]["isError"], false);
+    }
+
+    #[test]
+    fn parse_scope_handles_default_valid_and_invalid_flags() {
+        let parse = |items: &[&str]| parse_scope(items.iter().map(|s| (*s).to_string()));
+        assert_eq!(parse(&["--mcp"]).unwrap(), McpScope::Full);
+        assert_eq!(
+            parse(&["--mcp", "--scope", "delegacao_only"]).unwrap(),
+            McpScope::DelegacaoOnly
+        );
+        assert_eq!(
+            parse(&["--mcp", "--scope=delegacao_only"]).unwrap(),
+            McpScope::DelegacaoOnly
+        );
+        assert_eq!(
+            parse(&["--mcp", "--scope", "full"]).unwrap(),
+            McpScope::Full
+        );
+        assert!(parse(&["--mcp", "--scope"]).is_err());
+        assert!(parse(&["--mcp", "--scope", "admin"]).is_err());
+        assert!(parse(&["--mcp", "--scope=desconhecido"]).is_err());
+    }
+
+    #[test]
+    fn bridge_with_delegacao_only_scope_authenticates_with_scoped_token() {
+        let dir = TempDir::new("scoped-bridge");
+        let endpoint_path = dir.path.join(ENDPOINT_FILE_NAME);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let full_token = "11".repeat(32);
+        let scoped_token = "22".repeat(32);
+
+        fs::write(
+            &endpoint_path,
+            serde_json::to_vec(&json!({
+                "version": 1,
+                "port": port,
+                "token": full_token,
+                "delegacao_only_token": scoped_token,
+                "pid": 1234,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let expected_scoped = scoped_token.clone();
+        let server_thread = std::thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut writer = BufWriter::new(stream);
+
+            let mut auth_line = String::new();
+            reader.read_line(&mut auth_line).unwrap();
+            let auth: Value = serde_json::from_str(auth_line.trim()).unwrap();
+            assert_eq!(auth, json!({ "token": expected_scoped }));
+            writeln!(writer, "{}", json!({ "ok": true })).unwrap();
+            writer.flush().unwrap();
+
+            let mut line = String::new();
+            while reader.read_line(&mut line).unwrap() > 0 {
+                let req: Value = serde_json::from_str(line.trim()).unwrap();
+                writeln!(
+                    writer,
+                    "{}",
+                    json!({
+                        "jsonrpc": "2.0",
+                        "id": req["id"],
+                        "result": { "tools": [{ "name": "propor_delegacao" }] }
+                    })
+                )
+                .unwrap();
+                writer.flush().unwrap();
+                line.clear();
+            }
+        });
+
+        let mut stdout_buf = Vec::new();
+        run_with_endpoint_scope_and_stdio(
+            &endpoint_path,
+            McpScope::DelegacaoOnly,
+            Cursor::new(b"{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/list\"}\n".as_slice()),
+            &mut stdout_buf,
+        )
+        .unwrap();
+        server_thread.join().unwrap();
+
+        let out_str = String::from_utf8(stdout_buf).unwrap();
+        let resp: Value = serde_json::from_str(out_str.trim()).unwrap();
+        assert_eq!(resp["id"], 7);
+        assert_eq!(resp["result"]["tools"][0]["name"], "propor_delegacao");
+    }
+
+    #[test]
+    fn delegacao_only_scope_fails_closed_when_scoped_token_missing() {
+        let dir = TempDir::new("scoped-missing");
+        let endpoint_path = dir.path.join(ENDPOINT_FILE_NAME);
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+
+        fs::write(
+            &endpoint_path,
+            serde_json::to_vec(&json!({
+                "version": 1,
+                "port": port,
+                "token": "33".repeat(32),
+                "pid": 1234,
+            }))
+            .unwrap(),
+        )
+        .unwrap();
+
+        let mut stdout_buf = Vec::new();
+        run_with_endpoint_scope_and_stdio(
+            &endpoint_path,
+            McpScope::DelegacaoOnly,
+            Cursor::new(b"{\"jsonrpc\":\"2.0\",\"id\":8,\"method\":\"tools/list\"}\n".as_slice()),
+            &mut stdout_buf,
+        )
+        .unwrap();
+
+        let out_str = String::from_utf8(stdout_buf).unwrap();
+        let resp: Value = serde_json::from_str(out_str.trim()).unwrap();
+        assert_eq!(resp["id"], 8);
+        assert_eq!(resp["error"]["code"], -32001);
     }
 }

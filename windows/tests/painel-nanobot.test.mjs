@@ -3,7 +3,10 @@
 // nanobot ou Ollama não existem) e canto lateral compacto dos agentes.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { beforeEach, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { installFakeDom } from "./fakedom.mjs";
 import { flush } from "./helpers.mjs";
 import { emit, internals, resetCalls } from "./tauri.mjs";
@@ -573,4 +576,1152 @@ test("NB4: nota de desfecho aparece na conversa distinta de fala do dono e do na
   assert.match(notes[0].textContent, /prop-2.*aprovado/);
   assert.equal(users.length, 1);
   assert.equal(assistants.length, 0);
+});
+
+test("layout: nanobot monta sem .pn-detail-scroll, mantém .pn-detail-scroll nos outros detalhes e CSS fixa altura", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  const manyMessages = Array.from({ length: 55 }, (_, i) => ({
+    id: `m-${i}`,
+    role: i % 2 === 0 ? "user" : "assistant",
+    content: `Mensagem ${i}`,
+    ts: i + 1,
+  }));
+
+  fakeRust({
+    nanobot_state: () => ({ status: readyStatus(), messages: manyMessages }),
+  });
+
+  State.tasks = [
+    {
+      id: "agent_codex",
+      name: "Codex",
+      color: "#2DD4BF",
+      state: "working",
+      stepIndex: 0,
+      steps: ["Edita · lib.rs"],
+      source: "agent",
+      isIntegration: false,
+      sessionId: "sess-1",
+      sessionCwd: "C:\\sintetico\\lumen",
+    },
+  ];
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const detail = page.find(".pn-detail")[0];
+  assert.ok(detail, "painel de detalhe presente");
+  assert.equal(
+    detail.classList.contains("pn-detail-scroll"),
+    false,
+    "nanobot não usa .pn-detail-scroll",
+  );
+  assert.equal(page.find(".pn-nb-msg").length, 55);
+  assert.equal(page.find(".pn-nb-composer").length, 1);
+
+  // Ao trocar para Hoje nos agentes, .pn-detail-scroll continua ativo.
+  page.find(".pn-agent-today")[0].fire("click");
+  await flush();
+  assert.equal(
+    page.find(".pn-detail")[0].classList.contains("pn-detail-scroll"),
+    true,
+    "todayAgentsDetail mantém .pn-detail-scroll",
+  );
+
+  // Ao selecionar um agente, .pn-detail-scroll continua ativo.
+  const codexRow = page
+    .find(".pn-row")
+    .find(
+      (el) => el.getAttribute("data-focus-key") === "agent:row:agent_codex",
+    );
+  assert.ok(codexRow);
+  codexRow.fire("click");
+  await flush();
+  assert.equal(
+    page.find(".pn-detail")[0].classList.contains("pn-detail-scroll"),
+    true,
+    "agentDetail mantém .pn-detail-scroll",
+  );
+
+  // Regras CSS de altura fixa e min-height: 0.
+  const here = dirname(fileURLToPath(import.meta.url));
+  const css = readFileSync(join(here, "../src/painel/painel.css"), "utf8");
+  const nbRule = css.match(/\.pn-nb\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(nbRule, /height:\s*100%/);
+  assert.match(nbRule, /min-height:\s*0/);
+  const logRule = css.match(/\.pn-nb-log\s*\{[^}]*\}/)?.[0] ?? "";
+  assert.match(logRule, /min-height:\s*0/);
+});
+
+test("streaming incremental: deltas atualizam só a bolha sem reconstruir .pn-nb, respeitam scroll acima e seguem no fim", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  const manyMessages = Array.from({ length: 50 }, (_, i) => ({
+    id: `m-${i}`,
+    role: i % 2 === 0 ? "user" : "assistant",
+    content: `Linha ${i}`,
+    ts: i + 1,
+  }));
+
+  fakeRust({
+    nanobot_state: () => ({ status: readyStatus(), messages: manyMessages }),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const nbBefore = page.find(".pn-nb")[0];
+  const logBefore = page.find(".pn-nb-log")[0];
+  const inputBefore = page.find(".pn-nb-input")[0];
+
+  // Simula usuário no fim e depois rolando para cima.
+  logBefore.clientHeight = 300;
+  logBefore.scrollHeight = 2400;
+  logBefore.scrollTop = 2100;
+  logBefore.fire("scroll");
+
+  logBefore.scrollTop = 450;
+  logBefore.fire("scroll");
+
+  emit("nanobot:event", {
+    kind: "start",
+    messageId: "stream-1",
+    text: null,
+    stopReason: null,
+    error: null,
+  });
+  logBefore.scrollHeight = 2500;
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "stream-1",
+    text: "Primeiro trecho ",
+    stopReason: null,
+    error: null,
+  });
+  logBefore.scrollHeight = 2600;
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "stream-1",
+    text: "segundo trecho.",
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+
+  assert.equal(page.find(".pn-nb")[0], nbBefore, ".pn-nb não foi reconstruído");
+  assert.equal(
+    page.find(".pn-nb-log")[0],
+    logBefore,
+    ".pn-nb-log não foi reconstruído",
+  );
+  assert.equal(
+    page.find(".pn-nb-input")[0],
+    inputBefore,
+    ".pn-nb-input não foi reconstruído",
+  );
+  assert.equal(
+    logBefore.scrollTop,
+    450,
+    "scrollTop preservado quando o usuário rolou para cima",
+  );
+  const streamingBubble = page
+    .find(".pn-nb-msg")
+    .find((el) => el.classList.contains("streaming"));
+  assert.ok(streamingBubble, "bolha de streaming presente");
+  assert.equal(streamingBubble.textContent, "Primeiro trecho segundo trecho.");
+
+  emit("nanobot:event", {
+    kind: "done",
+    messageId: "stream-1",
+    text: "Primeiro trecho segundo trecho.",
+    stopReason: "end_turn",
+    error: null,
+  });
+  await flush();
+  assert.equal(page.find(".pn-nb")[0], nbBefore);
+  assert.equal(logBefore.scrollTop, 450);
+
+  // Agora o usuário volta ao fim: novos tokens devem acompanhar o fim automaticamente.
+  logBefore.scrollTop = 2300;
+  logBefore.fire("scroll");
+
+  emit("nanobot:event", {
+    kind: "start",
+    messageId: "stream-2",
+    text: null,
+    stopReason: null,
+    error: null,
+  });
+  logBefore.scrollHeight = 2750;
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "stream-2",
+    text: "Token no fim",
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+  assert.equal(
+    logBefore.scrollTop,
+    2750,
+    "auto-scroll segue novos tokens quando o usuário está no fim",
+  );
+});
+
+test("falha ao carregar nanobot_state (rejeição ou null) exibe alerta com role=alert e botão Retry que desbloqueia o composer", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  let mode = "reject";
+  fakeRust({
+    nanobot_state: () => {
+      if (mode === "reject") return Promise.reject("backend indisponível");
+      if (mode === "null") return null;
+      return { status: readyStatus(), messages: [] };
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const alertEl = page.find(".pn-nb-error")[0];
+  assert.ok(alertEl, "banner de erro visível");
+  assert.equal(alertEl.getAttribute("role"), "alert");
+  assert.match(alertEl.textContent, /Não foi possível/);
+  assert.equal(page.find(".pn-nb-retry").length, 1);
+  assert.ok(page.find(".pn-nb-input")[0].disabled);
+
+  // Caso de payload null também mantém role=alert e Retry.
+  mode = "null";
+  page.find(".pn-nb-retry")[0].fire("click");
+  await flush();
+  assert.equal(page.find(".pn-nb-error")[0].getAttribute("role"), "alert");
+  assert.equal(page.find(".pn-nb-retry").length, 1);
+  assert.ok(page.find(".pn-nb-input")[0].disabled);
+
+  // Ao tentar novamente com sucesso, limpa o erro e libera o composer.
+  mode = "ok";
+  page.find(".pn-nb-retry")[0].fire("click");
+  await flush();
+  assert.equal(page.find(".pn-nb-error").length, 0);
+  assert.equal(page.find(".pn-nb-input")[0].disabled, false);
+});
+
+test("envio: guarda de ocupado ignora duplicata e reconcilia mensagem persistida vs não persistida em caso de erro", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  const history = [{ id: "m-1", role: "user", content: "Anterior", ts: 1 }];
+  let sendCalls = 0;
+  let resolvePending = null;
+  let sendMode = "pending";
+
+  fakeRust({
+    nanobot_state: () => ({ status: readyStatus(), messages: [...history] }),
+    nanobot_send: (args) => {
+      sendCalls++;
+      if (sendMode === "pending") {
+        return new Promise((resolve) => {
+          resolvePending = () => {
+            const userMessage = {
+              id: "m-2",
+              role: "user",
+              content: args.text,
+              ts: 2,
+            };
+            history.push(userMessage);
+            resolve({ userMessage, assistantMessageId: "a-2" });
+          };
+        });
+      }
+      if (sendMode === "fail_after_persist") {
+        history.push({
+          id: "m-3",
+          role: "user",
+          content: args.text,
+          ts: 3,
+        });
+        return Promise.reject("prompt falhou depois de salvar");
+      }
+      return Promise.reject("sessão não iniciou");
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  // 1) Guarda de ocupado: segundo submit enquanto pendente é ignorado.
+  const input = page.find(".pn-nb-input")[0];
+  input.value = "Primeira";
+  input.fire("input");
+  page.find(".pn-nb-send")[0].fire("click");
+  await flush();
+  assert.equal(sendCalls, 1);
+
+  input.value = "Duplicada";
+  input.fire("keydown", { key: "Enter", shiftKey: false });
+  page.find(".pn-nb-composer")[0].fire("submit");
+  await flush();
+  assert.equal(sendCalls, 1, "envio duplicado enquanto ocupado foi ignorado");
+
+  // Conclui envio pendente.
+  resolvePending();
+  emit("nanobot:event", {
+    kind: "done",
+    messageId: "a-2",
+    text: "Feito.",
+    stopReason: "end_turn",
+    error: null,
+  });
+  await flush();
+
+  // 2) Falha depois de persistir: mantém a mensagem do usuário visível no log.
+  sendMode = "fail_after_persist";
+  input.value = "Mensagem persistida";
+  input.fire("input");
+  page.find(".pn-nb-send")[0].fire("click");
+  await flush();
+  assert.match(page.find(".pn-nb-log")[0].textContent, /Mensagem persistida/);
+  assert.equal(page.find(".pn-nb-error")[0].getAttribute("role"), "alert");
+  assert.equal(input.value, "");
+
+  // 3) Falha antes de persistir: remove bolha temporária e devolve texto ao input.
+  sendMode = "fail_before_persist";
+  input.value = "Rascunho não salvo";
+  input.fire("input");
+  page.find(".pn-nb-send")[0].fire("click");
+  await flush();
+  assert.ok(
+    !page.find(".pn-nb-log")[0].textContent.includes("Rascunho não salvo"),
+    "bolha temporária removida quando não persistida",
+  );
+  assert.equal(
+    input.value,
+    "Rascunho não salvo",
+    "texto devolvido ao .pn-nb-input quando falha antes de persistir",
+  );
+});
+
+test("limpar conversa exige dois cliques com armedActionButton e desarma no Escape ou blur", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  let clearCalls = 0;
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [
+        { id: "m-1", role: "user", content: "Oi", ts: 1 },
+        { id: "m-2", role: "assistant", content: "Olá!", ts: 2 },
+      ],
+    }),
+    nanobot_clear: () => {
+      clearCalls++;
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const clearBtn = page.find(".pn-nb-clear")[0];
+  assert.ok(clearBtn);
+  assert.equal(clearBtn.classList.contains("is-armed"), false);
+
+  // Primeiro clique apenas arma.
+  clearBtn.fire("click");
+  await flush();
+  assert.equal(clearCalls, 0);
+  assert.equal(clearBtn.classList.contains("is-armed"), true);
+
+  // Escape desarma sem limpar.
+  clearBtn.fire("keydown", { key: "Escape" });
+  await flush();
+  assert.equal(clearCalls, 0);
+  assert.equal(clearBtn.classList.contains("is-armed"), false);
+
+  // Arma de novo e blur desarma.
+  clearBtn.fire("click");
+  assert.equal(clearBtn.classList.contains("is-armed"), true);
+  clearBtn.fire("blur");
+  assert.equal(clearBtn.classList.contains("is-armed"), false);
+  assert.equal(clearCalls, 0);
+
+  // Dois cliques consecutivos limpam a conversa.
+  clearBtn.fire("click");
+  assert.equal(clearBtn.classList.contains("is-armed"), true);
+  clearBtn.fire("click");
+  await flush();
+  assert.equal(clearCalls, 1);
+  assert.equal(page.find(".pn-nb-msg").length, 0);
+});
+
+test("ciclo de vida: trocar de aba ou fechar o painel desconecta observers do BottomPin sem vazar", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  let disconnectedResize = 0;
+  let disconnectedMutation = 0;
+  const origRO = globalThis.ResizeObserver;
+  const origMO = globalThis.MutationObserver;
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {
+      disconnectedResize++;
+    }
+  };
+  globalThis.MutationObserver = class {
+    observe() {}
+    disconnect() {
+      disconnectedMutation++;
+    }
+  };
+  t.after(() => {
+    globalThis.ResizeObserver = origRO;
+    globalThis.MutationObserver = origMO;
+  });
+
+  fakeRust({
+    nanobot_state: () => ({ status: readyStatus(), messages: [] }),
+  });
+
+  const { painel } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  // Trocar para outra aba destrói o controller e os observers.
+  painel.select("dia");
+  await flush();
+  assert.equal(disconnectedResize, 1);
+  assert.equal(disconnectedMutation, 1);
+
+  // Voltar para Agentes e fechar o painel também destrói os observers.
+  painel.select("agentes");
+  await flush();
+  painel.setShown(false);
+  await flush();
+  assert.equal(disconnectedResize, 2);
+  assert.equal(disconnectedMutation, 2);
+});
+
+test("a11y: streaming delta patches in place without losing focus or resetting scrollTop, and falls back when streaming node is absent", async (t) => {
+  cleanup(t);
+  setLanguage("en");
+
+  let resolveSend;
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [
+        { id: "m-1", role: "user", content: "Hello", ts: 1 },
+        { id: "m-2", role: "assistant", content: "Hi there", ts: 2 },
+      ],
+    }),
+    nanobot_send: () =>
+      new Promise((resolve) => {
+        resolveSend = resolve;
+      }),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  // Focus textarea and press Enter -> input becomes disabled, focus routes to nanobot:action (Stop).
+  const input = page.find(".pn-nb-input")[0];
+  assert.equal(input.getAttribute("data-focus-key"), "nanobot:input");
+  input.focus();
+  input.value = "Stream test";
+  input.fire("input");
+  input.fire("keydown", { key: "Enter", shiftKey: false });
+  await flush();
+
+  const stopBtn = page.find(".pn-nb-stop")[0];
+  assert.ok(stopBtn, "Stop button should render while busy");
+  assert.equal(stopBtn.getAttribute("data-focus-key"), "nanobot:action");
+  assert.equal(
+    document.activeElement,
+    stopBtn,
+    "disabling nanobot:input on sendNanobot must move focus to nanobot:action",
+  );
+
+  // Start streaming -> mounts .pn-nb-msg.streaming.
+  emit("nanobot:event", {
+    kind: "start",
+    messageId: "m-3",
+    text: null,
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+
+  const logBefore = page.find(".pn-nb-log")[0];
+  const streamingMsgBefore = page
+    .find(".pn-nb-msg")
+    .find((el) => el.classList.contains("streaming"));
+  assert.ok(streamingMsgBefore, "streaming message bubble should exist");
+
+  // Simulate user scrolled up in log (not at bottom).
+  logBefore.scrollHeight = 500;
+  logBefore.clientHeight = 200;
+  logBefore.scrollTop = 90;
+
+  const stopBtnBeforeDelta = page.find(".pn-nb-stop")[0];
+  stopBtnBeforeDelta.focus();
+
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "m-3",
+    text: "Chunk 1 ",
+    stopReason: null,
+    error: null,
+  });
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "m-3",
+    text: "Chunk 2",
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+
+  // In-place patch: same DOM nodes, focus unchanged, scrollTop preserved.
+  assert.equal(page.find(".pn-nb-log")[0], logBefore);
+  assert.equal(document.activeElement, stopBtnBeforeDelta);
+  assert.equal(logBefore.scrollTop, 90);
+  assert.equal(
+    streamingMsgBefore.querySelector(".pn-nb-msg-text").textContent,
+    "Chunk 1 Chunk 2",
+  );
+
+  // When scrolled to bottom, delta sticks scrollTop to scrollHeight.
+  logBefore.scrollTop = 300;
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "m-3",
+    text: " Chunk 3",
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+  assert.equal(logBefore.scrollTop, 500);
+
+  // Resolve send ack (triggers draw) while scrolled up -> draw() preserves scrollTop.
+  logBefore.scrollTop = 75;
+  resolveSend({
+    userMessage: { id: "m-u", role: "user", content: "Stream test", ts: 3 },
+    assistantMessageId: "m-3",
+  });
+  await flush();
+  assert.equal(page.find(".pn-nb-log")[0].scrollTop, 75);
+
+  // Edge case: delta arrives when .pn-nb-msg.streaming is not in DOM -> falls back to draw().
+  const existingStreaming = page
+    .find(".pn-nb-msg")
+    .find((el) => el.classList.contains("streaming"));
+  existingStreaming.remove();
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "m-3",
+    text: " Chunk 4",
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+  const remountedStreaming = page
+    .find(".pn-nb-msg")
+    .find((el) => el.classList.contains("streaming"));
+  assert.ok(
+    remountedStreaming,
+    "delta must fall back to draw() when streaming bubble is missing",
+  );
+  assert.match(remountedStreaming.textContent, /Chunk 4/);
+});
+
+test("a11y: picker uses unified radiogroup with roving tabindex, arrow/Home/End navigation, Escape dismissal, and pickerBusy focus routing", async (t) => {
+  cleanup(t);
+  setLanguage("en");
+
+  let closePainelCount = 0;
+  let windowKeydown = null;
+  const origWinAdd = window.addEventListener;
+  window.addEventListener = (type, fn) => {
+    if (type === "keydown") windowKeydown = fn;
+  };
+  t.after(() => {
+    window.addEventListener = origWinAdd;
+  });
+
+  let resolveSaveModel;
+  fakeRust({
+    nanobot_state: () => ({ status: readyStatus(), messages: [] }),
+    nanobot_set_model: () =>
+      new Promise((resolve) => {
+        resolveSaveModel = resolve;
+      }),
+  });
+
+  const painel = buildPainel({
+    closePainel: () => {
+      closePainelCount++;
+    },
+    decide: () => {},
+    showCardFor: () => {},
+    openChat: () => {},
+  });
+  mounted.push(painel);
+  const page = painel.el;
+
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  // Model button accessible name matches visible text (no overriding aria-label) and sets aria-controls.
+  const modelBtn = page.find(".pn-nb-model-btn")[0];
+  assert.equal(modelBtn.getAttribute("aria-label"), null);
+  assert.equal(modelBtn.textContent, "Model: ollama/llama3.2");
+  assert.equal(modelBtn.getAttribute("aria-controls"), "pn-nb-picker");
+  assert.equal(modelBtn.getAttribute("data-focus-key"), "nanobot:model-btn");
+
+  modelBtn.focus();
+  modelBtn.fire("click");
+  await flush();
+
+  const picker = page.find(".pn-nb-picker")[0];
+  assert.equal(picker.id, "pn-nb-picker");
+
+  // Single unified role="radiogroup" labeled by .pn-nb-picker-title.
+  const radiogroups = picker.querySelectorAll('[role="radiogroup"]');
+  assert.equal(radiogroups.length, 1);
+  const titleEl = picker.querySelector(".pn-nb-picker-title");
+  assert.equal(radiogroups[0].getAttribute("aria-labelledby"), titleEl.id);
+
+  // Three category lists with role="group" labeled by their .pn-nb-picker-group-label.
+  const groups = picker.querySelectorAll('[role="group"]');
+  assert.equal(groups.length, 3);
+  for (const grp of groups) {
+    const labelId = grp.getAttribute("aria-labelledby");
+    assert.ok(labelId, "group must have aria-labelledby");
+    const labelEl = picker.querySelector(`#${labelId}`);
+    assert.ok(labelEl, `expected label #${labelId}`);
+    assert.ok(labelEl.classList.contains("pn-nb-picker-group-label"));
+  }
+
+  // Roving tabindex: only checked radio ("ollama") has tabindex="0".
+  const getRadios = () => page.find(".pn-nb-provider");
+  const initialRadios = getRadios();
+  assert.equal(initialRadios.length, 7);
+  for (const r of initialRadios) {
+    const isOllama = r.getAttribute("data-provider") === "ollama";
+    assert.equal(r.getAttribute("aria-checked"), isOllama ? "true" : "false");
+    assert.equal(r.getAttribute("tabindex"), isOllama ? "0" : "-1");
+    assert.equal(
+      r.getAttribute("data-focus-key"),
+      `nanobot:provider:${r.getAttribute("data-provider")}`,
+    );
+  }
+
+  // ArrowRight from ollama (index 5) -> lm_studio (index 6), then wraps to openai_codex (index 0).
+  const ollamaRadio = initialRadios.find(
+    (r) => r.getAttribute("data-provider") === "ollama",
+  );
+  ollamaRadio.focus();
+  ollamaRadio.fire("keydown", { key: "ArrowRight" });
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:provider:lm_studio",
+  );
+  assert.equal(document.activeElement.getAttribute("aria-checked"), "true");
+  assert.equal(document.activeElement.getAttribute("tabindex"), "0");
+
+  document.activeElement.fire("keydown", { key: "ArrowDown" });
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:provider:openai_codex",
+  );
+
+  // ArrowLeft wraps back to lm_studio (last item).
+  document.activeElement.fire("keydown", { key: "ArrowLeft" });
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:provider:lm_studio",
+  );
+
+  // Home -> first item, End -> last item.
+  document.activeElement.fire("keydown", { key: "Home" });
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:provider:openai_codex",
+  );
+  document.activeElement.fire("keydown", { key: "End" });
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:provider:lm_studio",
+  );
+
+  // pickerBusy keeps focus on nanobot:picker:close instead of falling back by prevIndex.
+  const saveBtn = page.find(".pn-nb-save-model-btn")[0];
+  saveBtn.focus();
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:picker:close",
+    "pickerBusy must route focus to nanobot:picker:close",
+  );
+
+  resolveSaveModel(readyStatus({ model: "lm_studio/local-model" }));
+  await flush();
+
+  // Escape inside picker closes only the picker and returns focus to nanobot:model-btn.
+  const modelInput = page.find(".pn-nb-model-input")[0];
+  modelInput.focus();
+  const escEv = modelInput.fire("keydown", { key: "Escape" });
+  await flush();
+  assert.equal(escEv.defaultPrevented, true);
+  assert.equal(page.find(".pn-nb-picker").length, 0);
+  assert.equal(closePainelCount, 0);
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:model-btn",
+  );
+
+  // Reopen picker and trigger window-level Escape: still closes only picker.
+  page.find(".pn-nb-model-btn")[0].fire("click");
+  await flush();
+  assert.equal(page.find(".pn-nb-picker").length, 1);
+  assert.ok(windowKeydown, "expected window keydown listener");
+  windowKeydown({
+    key: "Escape",
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopImmediatePropagation() {},
+  });
+  await flush();
+  assert.equal(page.find(".pn-nb-picker").length, 0);
+  assert.equal(closePainelCount, 0);
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:model-btn",
+  );
+
+  // With picker closed, window Escape closes the Painel as before.
+  windowKeydown({
+    key: "Escape",
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopImmediatePropagation() {},
+  });
+  assert.equal(closePainelCount, 1);
+});
+
+test("a11y: Nanobot status and error banners use shared live-region roles", async (t) => {
+  cleanup(t);
+  setLanguage("en");
+
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus({ ephemeral: true, error: "Connection failed" }),
+      messages: [],
+    }),
+    nanobot_set_model: () => readyStatus({ ephemeral: true }),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const ephemeral = page.find(".pn-nb-ephemeral")[0];
+  assert.ok(ephemeral, "ephemeral banner should render");
+  assert.equal(ephemeral.getAttribute("role"), "status");
+  assert.equal(ephemeral.getAttribute("aria-live"), "off");
+
+  const errorBanner = page.find(".pn-nb-error")[0];
+  assert.ok(errorBanner, "error banner should render");
+  assert.equal(errorBanner.getAttribute("role"), "alert");
+  assert.equal(errorBanner.getAttribute("aria-live"), "off");
+
+  // Open picker and trigger validation error -> .pn-nb-picker-err uses role="alert".
+  page.find(".pn-nb-model-btn")[0].fire("click");
+  await flush();
+  const modelInput = page.find(".pn-nb-model-input")[0];
+  modelInput.value = "";
+  modelInput.fire("input");
+  page.find(".pn-nb-save-model-btn")[0].fire("click");
+  await flush();
+
+  const pickerErr = page.find(".pn-nb-picker-err")[0];
+  assert.ok(pickerErr, "picker error banner should render");
+  assert.equal(pickerErr.getAttribute("role"), "alert");
+  assert.equal(pickerErr.getAttribute("aria-live"), "off");
+
+  // Save valid model -> .pn-nb-picker-msg uses role="status".
+  const modelInput2 = page.find(".pn-nb-model-input")[0];
+  modelInput2.value = "ollama/llama3.2";
+  modelInput2.fire("input");
+  page.find(".pn-nb-save-model-btn")[0].fire("click");
+  await flush();
+
+  const pickerMsg = page.find(".pn-nb-picker-msg")[0];
+  assert.ok(pickerMsg, "picker status message should render");
+  assert.equal(pickerMsg.getAttribute("role"), "status");
+  assert.equal(pickerMsg.getAttribute("aria-live"), "off");
+});
+
+test("falha em nanobot_send remove mensagem temporária, restaura rascunho e mantém histórico igual ao nanobot_state", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  const persisted = [
+    { id: "m-1", role: "user", content: "Oi", ts: 1 },
+    { id: "m-2", role: "assistant", content: "Olá!", ts: 2 },
+  ];
+
+  fakeRust({
+    nanobot_state: () => ({ status: readyStatus(), messages: [...persisted] }),
+    nanobot_send: () => Promise.reject(new Error("tempo esgotado no provedor")),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const input = page.find(".pn-nb-input")[0];
+  input.value = "Pergunta que falhou";
+  input.fire("input");
+  page.find(".pn-nb-send")[0].fire("click");
+  await flush();
+
+  // Mensagem falhada não aparece no log e o rascunho volta para o campo de texto.
+  const logText = page.find(".pn-nb-log")[0].textContent;
+  assert.ok(!logText.includes("Pergunta que falhou"));
+  assert.equal(page.find(".pn-nb-msg").length, 2);
+  assert.equal(page.find(".pn-nb-input")[0].value, "Pergunta que falhou");
+  assert.match(
+    page.find(".pn-nb-error")[0].textContent,
+    /demorou demais para responder/,
+  );
+  assert.equal(page.find(".pn-nb-send").length, 1);
+  assert.ok(
+    !page.find(".pn-nb-send")[0].disabled &&
+      !page.find(".pn-nb-send")[0].hasAttribute("disabled"),
+    "botão Enviar deve estar habilitado para tentar novamente",
+  );
+
+  // Recarregar o painel (nanobot_state) continua sem nenhuma mensagem fantasma.
+  painel.setShown(false);
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  assert.equal(page.find(".pn-nb-msg").length, 2);
+  assert.ok(
+    !page.find(".pn-nb-log")[0].textContent.includes("Pergunta que falhou"),
+  );
+});
+
+test("usuário pode recuperar turno travado ou ocupado em nanobotPane usando Parar e limpar sem reiniciar o Lumen", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  let cleared = 0;
+  let rejectPendingSend = null;
+
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus({ busy: false }),
+      messages: [{ id: "m-1", role: "user", content: "Anterior", ts: 1 }],
+    }),
+    nanobot_send: () =>
+      new Promise((_resolve, reject) => {
+        rejectPendingSend = reject;
+      }),
+    nanobot_clear: () => {
+      cleared++;
+      // Simula o backend encerrando o turno pendente ao limpar.
+      rejectPendingSend?.(new Error("processo nanobot encerrado"));
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const input = page.find(".pn-nb-input")[0];
+  input.value = "Turno que vai travar";
+  input.fire("input");
+  page.find(".pn-nb-send")[0].fire("click");
+  await flush();
+
+  emit("nanobot:event", {
+    kind: "start",
+    messageId: "m-hang",
+    text: null,
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+
+  // Mesmo ocupado, o botão de limpar segue habilitado como "Parar e limpar".
+  const clearBtn = page.find(".pn-nb-clear")[0];
+  assert.ok(clearBtn, "botão Parar e limpar deve existir enquanto ocupado");
+  assert.ok(
+    !clearBtn.disabled && !clearBtn.hasAttribute("disabled"),
+    "botão Parar e limpar não deve ficar desabilitado enquanto ocupado",
+  );
+  assert.match(clearBtn.textContent, /Parar e limpar/);
+
+  clearBtn.fire("click");
+  await flush();
+
+  assert.equal(cleared, 1);
+  assert.equal(page.find(".pn-nb-msg").length, 0);
+  assert.equal(page.find(".pn-nb-stop").length, 0);
+  assert.equal(page.find(".pn-nb-send").length, 1);
+  assert.ok(
+    !page.find(".pn-nb-input")[0].disabled &&
+      !page.find(".pn-nb-input")[0].hasAttribute("disabled"),
+    "campo de entrada deve ficar desbloqueado após limpar",
+  );
+  assert.equal(page.find(".pn-nb-error").length, 0);
+});
+
+test("delegação inline: transições de estado, tool_call/tool_call_update, guarda de clique e erro exato", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  // 1) Reducer: tool_call, tool_call_update e todas as transições de delegation_status.
+  let s = { ...createNanobotViewState(), status: readyStatus() };
+  s = applyNanobotEvent(s, {
+    kind: "tool_call",
+    messageId: "m-1",
+    text: null,
+    stopReason: null,
+    error: null,
+    toolCall: {
+      toolCallId: "tc-1",
+      title: "propor_delegacao",
+      status: "pending",
+      kind: "execute",
+    },
+  });
+  assert.equal(s.toolCalls.length, 1);
+  assert.equal(s.toolCalls[0].title, "propor_delegacao");
+  assert.equal(s.toolCalls[0].status, "pending");
+
+  s = applyNanobotEvent(s, {
+    kind: "tool_call_update",
+    messageId: "m-1",
+    text: null,
+    stopReason: null,
+    error: null,
+    toolCall: {
+      toolCallId: "tc-1",
+      title: null,
+      status: "completed",
+      kind: null,
+    },
+  });
+  assert.equal(s.toolCalls.length, 1);
+  assert.equal(s.toolCalls[0].title, "propor_delegacao");
+  assert.equal(s.toolCalls[0].status, "completed");
+
+  const baseCard = {
+    propostaId: "prop-10",
+    requestId: "mochi-99-1",
+    agente: "codex",
+    rotulo: "Codex",
+    pasta: "C:\\sintetico\\repo-demo",
+    tarefa: "Corrigir testes de integração completos sem truncar este texto.",
+    error: null,
+  };
+  s = applyNanobotEvent(
+    s,
+    {
+      kind: "delegation_status",
+      messageId: null,
+      text: null,
+      stopReason: null,
+      error: null,
+      delegation: { ...baseCard, status: "pending" },
+    },
+    1000,
+  );
+  assert.equal(s.delegations.length, 1);
+  assert.equal(s.delegations[0].status, "pending");
+  assert.equal(s.delegations[0].shownAt, 1000);
+
+  for (const status of [
+    "started",
+    "failed",
+    "denied",
+    "timed_out",
+    "cancelled",
+    "paused",
+  ]) {
+    s = applyNanobotEvent(
+      s,
+      {
+        kind: "delegation_status",
+        messageId: null,
+        text: null,
+        stopReason: null,
+        error: status === "failed" ? "CLI não encontrada" : null,
+        delegation: {
+          ...baseCard,
+          status,
+          error: status === "failed" ? "CLI não encontrada" : null,
+        },
+      },
+      2500,
+    );
+    assert.equal(s.delegations[0].status, status);
+    assert.equal(s.delegations[0].shownAt, 1000);
+  }
+
+  // 2) UI inline na aba Agentes: renderiza agente, pasta, tarefa completa, CLICK_GUARD_MS e approval_decision.
+  const decisions = [];
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [],
+      delegations: [],
+    }),
+    approval_decision: (args) => {
+      decisions.push(args);
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  assert.equal(State.painelNanobotVisible, true);
+
+  // tool_call aparece em contexto durante o turno.
+  emit("nanobot:event", {
+    kind: "tool_call",
+    messageId: "m-9",
+    text: null,
+    stopReason: null,
+    error: null,
+    toolCall: {
+      toolCallId: "tc-9",
+      title: "propor_delegacao",
+      status: "in_progress",
+      kind: "execute",
+    },
+  });
+  await flush();
+  assert.equal(page.find(".pn-nb-tool-call").length, 1);
+  assert.match(
+    page.find(".pn-nb-tool-call")[0].textContent,
+    /Ferramenta: propor_delegacao/,
+  );
+
+  // Cartão inline aparece com agente, pasta e tarefa completa.
+  const originalNow = performance.now.bind(performance);
+  let fakeNow = 10_000;
+  performance.now = () => fakeNow;
+  t.after(() => {
+    performance.now = originalNow;
+  });
+
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: { ...baseCard, status: "pending" },
+  });
+  await flush();
+
+  const card = page.find(".pn-nb-delegation")[0];
+  assert.ok(card, "cartão de delegação inline deve aparecer na conversa");
+  assert.match(card.textContent, /Codex/);
+  assert.match(card.textContent, /C:\\sintetico\\repo-demo/);
+  assert.match(card.textContent, /Corrigir testes de integração completos/);
+  assert.equal(card.getAttribute("data-request-id"), "mochi-99-1");
+
+  // Clique imediato (< 600ms) é bloqueado pela guarda contra clique acidental.
+  page.find(".pn-nb-delegation-approve")[0].fire("click");
+  await flush();
+  assert.equal(decisions.length, 0);
+
+  // Após CLICK_GUARD_MS (600ms), clique em Aprovar envia approval_decision com o requestId vinculado.
+  fakeNow += 650;
+  page.find(".pn-nb-delegation-approve")[0].fire("click");
+  await flush();
+  assert.deepEqual(decisions, [{ requestId: "mochi-99-1", decision: "allow" }]);
+
+  // Falha ao lançar exibe o motivo exato dentro do cartão e remove os botões.
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: "Codex CLI não encontrada no PATH",
+    delegation: {
+      ...baseCard,
+      status: "failed",
+      error: "Codex CLI não encontrada no PATH",
+    },
+  });
+  await flush();
+  assert.equal(page.find(".pn-nb-delegation-approve").length, 0);
+  assert.match(
+    page.find(".pn-nb-delegation-error")[0].textContent,
+    /Codex CLI não encontrada no PATH/,
+  );
+
+  // Pausa global muda o cartão para cancelado pela pausa sem botões.
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: {
+      ...baseCard,
+      propostaId: "prop-11",
+      requestId: "mochi-99-2",
+      status: "paused",
+      error: null,
+    },
+  });
+  await flush();
+  const pausedCard = page
+    .find(".pn-nb-delegation")
+    .find((el) => el.getAttribute("data-proposta-id") === "prop-11");
+  assert.ok(pausedCard);
+  assert.match(pausedCard.textContent, /Cancelado pela pausa/);
+
+  // Ao fechar o painel, State.painelNanobotVisible volta para false (fallback para modal da ilha).
+  painel.setShown(false);
+  assert.equal(State.painelNanobotVisible, false);
 });

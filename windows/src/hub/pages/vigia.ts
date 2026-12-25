@@ -771,6 +771,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   let editTarget = "";
   let editRadarInterestId = "";
   let editRadarUrl = "";
+  let editKeywords = "";
+  let editUrgent = false;
+  let editCooldownMin = 15;
 
   function activeRadarInterests(): InteresseRadar[] {
     return (interessesLista?.ativos ?? []).filter((i) => i.estado === "ativo");
@@ -921,6 +924,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       editTarget = "";
       editRadarInterestId = "";
       editRadarUrl = "";
+      editKeywords = "";
+      editUrgent = false;
+      editCooldownMin = 15;
       editTestSeq += 1;
       editTest = { busy: false, preview: null, error: "" };
       editScope.close(false);
@@ -941,10 +947,23 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       editRadarInterestId = parsed?.interestId ?? "";
       editRadarUrl = parsed?.url ?? radarDisplayUrl(w);
       editTarget = "";
+      editKeywords = "";
+      editUrgent = false;
+      editCooldownMin = 15;
+    } else if (w.kind === "groupKeyword") {
+      editTarget = w.targetId || w.target;
+      editKeywords = (w.keywords ?? []).join(", ");
+      editUrgent = Boolean(w.urgent);
+      editCooldownMin = w.cooldownMin && w.cooldownMin > 0 ? w.cooldownMin : 15;
+      editRadarInterestId = "";
+      editRadarUrl = "";
     } else {
       editTarget = w.targetId || w.target;
       editRadarInterestId = "";
       editRadarUrl = "";
+      editKeywords = "";
+      editUrgent = false;
+      editCooldownMin = 15;
     }
     editTestSeq += 1;
     editTest = { busy: false, preview: null, error: "" };
@@ -969,6 +988,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     editTarget = "";
     editRadarInterestId = "";
     editRadarUrl = "";
+    editKeywords = "";
+    editUrgent = false;
+    editCooldownMin = 15;
     editTestSeq += 1;
     editTest = { busy: false, preview: null, error: "" };
     draw();
@@ -1015,10 +1037,37 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         return;
       }
     }
+    let groupOptions:
+      | { keywords?: string[]; urgent?: boolean; cooldownMin?: number }
+      | undefined;
+    if (w.kind === "groupKeyword") {
+      const parsed = parseKeywords(editKeywords);
+      if (parsed.error !== null) {
+        const kwControl = listBox.querySelector(
+          `[data-focus-key="vigia-${w.id}-edit-keywords"]`,
+        ) as HTMLElement | null;
+        message.show(parsed.error, {
+          force: true,
+          controls: kwControl ? [kwControl] : undefined,
+          clearOnInput: true,
+          focusFirst: true,
+        });
+        return;
+      }
+      groupOptions = {
+        keywords: parsed.keywords,
+        urgent: editUrgent,
+        cooldownMin: clampInterval(
+          editCooldownMin,
+          view?.minInterval ?? 1,
+          view?.maxInterval ?? 1440,
+        ),
+      };
+    }
     savingEdit = true;
     message.clear();
     if (view) drawList(view);
-    void VigiaBridge.update(w.id, composedTarget).then((r) => {
+    void VigiaBridge.update(w.id, composedTarget, groupOptions).then((r) => {
       savingEdit = false;
       if (left) return;
       const saved = r.ok && isValidView(r.value);
@@ -1028,6 +1077,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         editTarget = "";
         editRadarInterestId = "";
         editRadarUrl = "";
+        editKeywords = "";
+        editUrgent = false;
+        editCooldownMin = 15;
         editTestSeq += 1;
         editTest = { busy: false, preview: null, error: "" };
       }
@@ -1063,10 +1115,29 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         return;
       }
     }
+    let groupTestOptions:
+      | { keywords?: string[]; cooldownMin?: number }
+      | undefined;
+    if (draft.kind === "groupKeyword") {
+      const parsed = parseKeywords(draft.keywords);
+      if (parsed.error !== null) {
+        addTest = { busy: false, preview: null, error: parsed.error };
+        if (view) drawAdd(view);
+        return;
+      }
+      groupTestOptions = {
+        keywords: parsed.keywords,
+        cooldownMin: clampInterval(
+          draft.cooldownMin,
+          view?.minInterval ?? 1,
+          view?.maxInterval ?? 1440,
+        ),
+      };
+    }
     const seq = ++addTestSeq;
     addTest = { busy: true, preview: null, error: "" };
     if (view) drawAdd(view);
-    void VigiaBridge.test(draft.kind, target).then((r) => {
+    void VigiaBridge.test(draft.kind, target, groupTestOptions).then((r) => {
       if (left || seq !== addTestSeq) return;
       if (r.ok && r.value) {
         addTest = { busy: false, preview: r.value, error: "" };
@@ -1107,10 +1178,29 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         return;
       }
     }
+    let groupTestOptions:
+      | { keywords?: string[]; cooldownMin?: number }
+      | undefined;
+    if (w.kind === "groupKeyword") {
+      const parsed = parseKeywords(editKeywords);
+      if (parsed.error !== null) {
+        editTest = { busy: false, preview: null, error: parsed.error };
+        if (view) drawList(view);
+        return;
+      }
+      groupTestOptions = {
+        keywords: parsed.keywords,
+        cooldownMin: clampInterval(
+          editCooldownMin,
+          view?.minInterval ?? 1,
+          view?.maxInterval ?? 1440,
+        ),
+      };
+    }
     const seq = ++editTestSeq;
     editTest = { busy: true, preview: null, error: "" };
     if (view) drawList(view);
-    void VigiaBridge.test(w.kind, target).then((r) => {
+    void VigiaBridge.test(w.kind, target, groupTestOptions).then((r) => {
       if (left || seq !== editTestSeq || editingId !== w.id) return;
       if (r.ok && r.value) {
         editTest = { busy: false, preview: r.value, error: "" };
@@ -1589,6 +1679,95 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         );
         chatSelect.setAttribute("data-focus-key", `vigia-${w.id}-edit-target`);
         editRow.append(chatSelect);
+      } else if (w.kind === "groupKeyword") {
+        const groups = (view?.chats ?? []).filter((c) => c.isGroup);
+        const options: [string, string][] = [
+          ["", t("Choose the group")],
+          ...groups.map((c): [string, string] => [c.chatId, c.name]),
+        ];
+        if (editTarget && !groups.some((c) => c.chatId === editTarget)) {
+          options.push([editTarget, w.target || editTarget]);
+        }
+        const groupSelect = select(
+          options,
+          editTarget,
+          (id) => {
+            editTarget = id;
+            message.clearControl(groupSelect, { clearSlotIfEmpty: true });
+          },
+          contextualLabel(t("WhatsApp group"), context),
+        );
+        groupSelect.setAttribute("data-focus-key", `vigia-${w.id}-edit-target`);
+        const kwInput = h("input", {
+          type: "text",
+          class: "hub-input vg-edit-input",
+          "data-focus-key": `vigia-${w.id}-edit-keywords`,
+          placeholder: t("Keywords separated by commas (up to 10)"),
+          "aria-label": contextualLabel(
+            t("Keywords separated by commas (up to 10)"),
+            context,
+          ),
+          value: editKeywords,
+        }) as HTMLInputElement;
+        kwInput.value = editKeywords;
+        kwInput.addEventListener("input", () => {
+          editKeywords = kwInput.value;
+          message.clearControl(kwInput, { clearSlotIfEmpty: true });
+        });
+        kwInput.addEventListener("keydown", (e: KeyboardEvent) => {
+          if (e.key === "Enter") saveEdit(w);
+        });
+        const minInterval = view?.minInterval ?? 1;
+        const maxInterval = view?.maxInterval ?? 1440;
+        const cdInput = h("input", {
+          type: "number",
+          class: "hub-input vg-num",
+          min: String(minInterval),
+          max: String(maxInterval),
+          "data-focus-key": `vigia-${w.id}-edit-cooldown`,
+          "aria-label": contextualLabel(
+            t("Wait between alerts (minutes)"),
+            context,
+          ),
+          value: String(editCooldownMin),
+        }) as HTMLInputElement;
+        cdInput.value = String(editCooldownMin);
+        const updateCooldown = () => {
+          editCooldownMin = clampInterval(
+            Number(cdInput.value),
+            minInterval,
+            maxInterval,
+          );
+        };
+        cdInput.addEventListener("input", updateCooldown);
+        cdInput.addEventListener("change", updateCooldown);
+        const urgentToggle = toggle(
+          editUrgent,
+          (on) => {
+            editUrgent = on;
+          },
+          contextualLabel(t("Urgent (skip grouping)"), context),
+        );
+        urgentToggle.setAttribute(
+          "data-focus-key",
+          `vigia-${w.id}-edit-urgent`,
+        );
+        const urgentRow = h(
+          "label",
+          { class: "vg-urgent-row" },
+          urgentToggle,
+          h("span", { class: "hub-note", text: t("Urgent (skip grouping)") }),
+        );
+        editRow.append(
+          groupSelect,
+          kwInput,
+          h("label", {
+            class: "hub-note",
+            text: t("Wait between alerts (minutes)"),
+          }),
+          cdInput,
+          urgentRow,
+        );
       } else if (w.kind === "radar") {
         const active = activeRadarInterests();
         const options: [string, string][] = [

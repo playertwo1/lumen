@@ -102,6 +102,8 @@ export interface MediaEntry {
   el: HTMLElement | null;
   /** Por que falhou, nas palavras do Rust. */
   error?: string;
+  /** Se o pedido veio de um clique do usuário (não de carga automática em segundo plano). */
+  userInitiated?: boolean;
 }
 
 /** Revoga todos os object URLs e esvazia o cache (o painel escondido não guarda mídia). */

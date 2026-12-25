@@ -195,6 +195,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Last message at {time}",
   "Open WhatsApp settings",
   "Join",
+  "Record meeting",
   "Waiting conversations",
   "Unread e-mails",
   "Agents waiting",
@@ -1283,6 +1284,10 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Could not preview the suggested account right now.",
   "Preview profile for {agent}",
   "Preview by workload profile",
+  "Favorites only",
+  "Copy clone command",
+  "Clone command copied",
+  "Ask an agent",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

@@ -7,7 +7,8 @@ import { clear, h, scrollableRegion } from "./dom";
 import { washRGBA } from "../core/layout";
 import { announce, liveBannerSlot } from "../core/live-region";
 import { Falas } from "../core/bom-dia";
-import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
+import { dispatchPreparedActionRoute } from "../core/esperando-voce";
+import { isFalaSilenciavel, ROTULO_ACAO, type FalaAcao } from "../core/falas";
 import { IlhaBridge } from "../core/ilha-info";
 import { State } from "../core/state";
 import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../core/snooze";
@@ -116,7 +117,13 @@ export function buildFalaView(actions: ViewActions): ViewHost {
 
   function run(acao: FalaAcao) {
     const fala = Falas.current;
+    if (acao === "fechar") {
+      return actions.collapse();
+    }
     if (acao === "depois") {
+      if (!fala || !isFalaSilenciavel(fala.kind)) {
+        return actions.collapse();
+      }
       snoozeOpen = !snoozeOpen;
       renderSnoozePresets(!snoozeOpen);
       return;
@@ -157,12 +164,20 @@ export function buildFalaView(actions: ViewActions): ViewHost {
           return;
         }
         Falas.registrarResultado("clicou");
-        if (result.nextRoute === "kanban") actions.openPainelAt("whatsapp");
-        else if (result.nextRoute === "tasks") actions.openPainelAt("dia");
-        else if (result.nextRoute === "vigia") {
-          actions.openSettingsWindow("vigia");
-          actions.collapse();
-        } else actions.collapse();
+        dispatchPreparedActionRoute(result.nextRoute, {
+          kanban: () => actions.openPainelAt("whatsapp"),
+          tasks: () => actions.openPainelAt("dia"),
+          agenda: () => actions.setView("agenda"),
+          vigia: () => {
+            actions.openSettingsWindow("vigia");
+            actions.collapse();
+          },
+          integrations: () => {
+            actions.openSettingsWindow("integrations");
+            actions.collapse();
+          },
+          fallback: () => actions.collapse(),
+        });
       });
       return;
     }
@@ -230,11 +245,13 @@ export function buildFalaView(actions: ViewActions): ViewHost {
               ? fala.confirmLabel
               : ROTULO_ACAO[acao];
           const focusKey = `fala:${acao}`;
+          const canSnooze =
+            acao === "depois" && Boolean(fala && isFalaSilenciavel(fala.kind));
           const button = h("button", {
             type: "button",
             class: i === 0 ? "btn primary" : "btn secondary",
             "data-focus-key": focusKey,
-            ...(acao === "depois" ? { "aria-expanded": "false" } : {}),
+            ...(canSnooze ? { "aria-expanded": "false" } : {}),
             text: label,
             onclick: () => run(acao),
           });

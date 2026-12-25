@@ -467,6 +467,8 @@ class AppState {
   approvalQueue: ApprovalInfo[] = [];
   /** The pill that was in front when the card came up; it comes back after. */
   focusBeforeApproval: string | null = null;
+  /** True enquanto a conversa com o nanobot na aba Agentes está visível (cartões de delegação inline). */
+  painelNanobotVisible = false;
 
   integrations: Record<string, IntegrationInfo> = {};
 

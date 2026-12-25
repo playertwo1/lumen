@@ -86,6 +86,66 @@ fn day_before(day: &str) -> Option<String> {
 
 // ── J6.2: ler as promessas do dono ────────────────────────────────────────────
 
+fn record_whatsapp_promise(
+    state: &mut State,
+    chat: &str,
+    chat_id: &str,
+    m: &crate::whatsapp::store::StoredMessage,
+    zone: &str,
+    yesterday: &str,
+) -> bool {
+    let id = hash_id("pr", &format!("{chat}/{}", m.id));
+    if state.promises.iter().any(|p| p.id == id) {
+        return false;
+    }
+    // "amanhã" vale em relação a quando o dono disse, não a quando se leu.
+    let Some(when) = promessa::detect(&m.text, Ctx { now_ms: m.ts, zone }) else {
+        return false;
+    };
+    let (date, why) = match when {
+        When::Clear(date) if date.as_str() < yesterday => return false, // venceu há mais de um dia: velho demais para cobrar
+        When::Clear(date) => (Some(date), None),
+        When::Missing(why) => (None, Some(why.to_string())),
+    };
+    state.push_promise(Promise {
+        id,
+        channel: PromiseChannel::Whatsapp,
+        chat_id: chat_id.to_string(),
+        msg_id: m.id.clone(),
+        date,
+        why,
+        state: PState::Open,
+        at_ms: m.ts,
+    });
+    true
+}
+
+/// Avalia uma única mensagem `from_me` na janela `PROMISE_WINDOW_MS`, independente de
+/// `SCAN_OVERLAP_MS` (usado após transcrição assíncrona de um áudio). Devolve `true` se gravou
+/// uma promessa nova.
+pub fn scan_single_promise(
+    store: &Store,
+    state: &mut State,
+    chat: &str,
+    msg_id: &str,
+    now_ms: i64,
+    zone: &str,
+) -> bool {
+    let Some(copy) = store.chat(chat) else {
+        return false;
+    };
+    let Some(m) = copy.messages.iter().find(|m| m.id == msg_id) else {
+        return false;
+    };
+    if !m.from_me || m.ts > now_ms || now_ms.saturating_sub(m.ts) > PROMISE_WINDOW_MS {
+        return false;
+    }
+    let today = day_string(now_ms, zone);
+    let yesterday = day_before(&today).unwrap_or_else(|| today.clone());
+    let chat_id = kanban::card_id(chat);
+    record_whatsapp_promise(state, chat, &chat_id, m, zone, &yesterday)
+}
+
 fn scan_promises(store: &Store, state: &mut State, env: &Env) {
     let from = state.scan_ms.saturating_sub(SCAN_OVERLAP_MS);
     let today = day_string(env.now_ms, env.zone);
@@ -98,35 +158,7 @@ fn scan_promises(store: &Store, state: &mut State, env: &Env) {
         for m in copy.messages.iter().filter(|m| {
             m.from_me && m.ts > from && m.ts <= env.now_ms && env.now_ms - m.ts <= PROMISE_WINDOW_MS
         }) {
-            let id = hash_id("pr", &format!("{chat}/{}", m.id));
-            if state.promises.iter().any(|p| p.id == id) {
-                continue;
-            }
-            // "amanhã" vale em relação a quando o dono disse, não a quando se leu.
-            let Some(when) = promessa::detect(
-                &m.text,
-                Ctx {
-                    now_ms: m.ts,
-                    zone: env.zone,
-                },
-            ) else {
-                continue;
-            };
-            let (date, why) = match when {
-                When::Clear(date) if date < yesterday => continue, // venceu há mais de um dia: velho demais para cobrar
-                When::Clear(date) => (Some(date), None),
-                When::Missing(why) => (None, Some(why.to_string())),
-            };
-            state.push_promise(Promise {
-                id,
-                channel: PromiseChannel::Whatsapp,
-                chat_id: chat_id.clone(),
-                msg_id: m.id.clone(),
-                date,
-                why,
-                state: PState::Open,
-                at_ms: m.ts,
-            });
+            record_whatsapp_promise(state, &chat, &chat_id, m, env.zone, &yesterday);
         }
     }
     state.scan_ms = env.now_ms;
@@ -769,6 +801,170 @@ pub fn email_followup_prepared_action(
             sender: recipient.to_string(),
             subject: req.subject,
             draft: Some(req.body),
+        },
+    }
+}
+
+/// Constrói a ação preparada `WhatsAppApprovalDraft` para uma conversa esperando resposta com
+/// rascunho vivo em memória (`resposta::live_draft`). Nunca envia sozinho.
+pub fn waiting_prepared_action(
+    aviso_key: &str,
+    chat_id: &str,
+    contact_name: &str,
+    last_message: &str,
+    draft: &str,
+) -> crate::prepared_actions::PreparedActionSpec {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        DRAFT_TTL_MS,
+    };
+    let contact = contact_name.trim();
+    let title = if contact.is_empty() {
+        "Responder conversa".to_string()
+    } else {
+        format!("Responder {contact}")
+    };
+    let excerpt: String = last_message
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(120)
+        .collect();
+    let context = if excerpt.is_empty() {
+        "Conversa esperando sua resposta no WhatsApp.".to_string()
+    } else {
+        format!("“{excerpt}”")
+    };
+    PreparedActionSpec {
+        idempotency_key: format!("proativo:waiting:{aviso_key}"),
+        source: ActionSource::DailyBriefing,
+        kind: PreparedActionKind::WhatsAppApprovalDraft,
+        title,
+        context,
+        action_label: "Preparar resposta".to_string(),
+        quota_state: DraftQuotaState::Ready,
+        ttl_ms: Some(DRAFT_TTL_MS),
+        payload: PreparedPayload::WhatsAppApprovalDraft {
+            chat_id: chat_id.to_string(),
+            contact: contact.to_string(),
+            draft: draft.trim().to_string(),
+            promise_id: None,
+        },
+    }
+}
+
+/// Constrói a ação preparada `FollowUpDraft` para uma cobrança proativa no WhatsApp pessoal
+/// (`chat_id: Some(...)`), sempre para revisão no Approval Gate local.
+pub fn whatsapp_followup_prepared_action(
+    aviso_key: &str,
+    chat_id: &str,
+    contact_name: &str,
+    context: &str,
+    draft: &str,
+) -> crate::prepared_actions::PreparedActionSpec {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        DRAFT_TTL_MS,
+    };
+    let contact = contact_name.trim();
+    let title = if contact.is_empty() {
+        "Cobrar resposta".to_string()
+    } else {
+        format!("Cobrar resposta de {contact}")
+    };
+    let ctx_clean: String = context
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(160)
+        .collect();
+    PreparedActionSpec {
+        idempotency_key: format!("proativo:wa-followup:{aviso_key}"),
+        source: ActionSource::DailyBriefing,
+        kind: PreparedActionKind::FollowUpDraft,
+        title,
+        context: if ctx_clean.is_empty() {
+            "Conversa sem resposta no WhatsApp.".to_string()
+        } else {
+            ctx_clean
+        },
+        action_label: "Cobrar".to_string(),
+        quota_state: DraftQuotaState::Deterministic,
+        ttl_ms: Some(DRAFT_TTL_MS),
+        payload: PreparedPayload::FollowUpDraft {
+            chat_id: Some(chat_id.to_string()),
+            mail_card_id: None,
+            contact: contact.to_string(),
+            draft: draft.trim().to_string(),
+        },
+    }
+}
+
+/// Formata `aaaa-mm-dd` em `dd/mm/aaaa` para exibição humana em pt-BR.
+fn format_br_date(iso: &str) -> String {
+    let mut parts = iso.split('-');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(y), Some(m), Some(d), None) if y.len() == 4 && m.len() == 2 && d.len() == 2 => {
+            format!("{d}/{m}/{y}")
+        }
+        _ => iso.to_string(),
+    }
+}
+
+/// Constrói a ação preparada `AgendaProposal` para uma proposta pendente da Agenda associada a um
+/// aviso `sug:agenda:*`. Nunca cria evento sozinho: exige clique e token de uso único em `agenda/criar.rs`.
+pub fn agenda_proposal_prepared_action(
+    proposal: &crate::agenda::proposta::Proposal,
+) -> crate::prepared_actions::PreparedActionSpec {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+    };
+    let title_clean = proposal.title.trim();
+    let title = if title_clean.is_empty() {
+        "Proposta de compromisso".to_string()
+    } else {
+        title_clean.to_string()
+    };
+    let from = proposal.from.trim();
+    let when = match (proposal.date.as_deref(), proposal.time.as_deref()) {
+        (Some(d), Some(t)) => format!("{} às {t}", format_br_date(d)),
+        (Some(d), None) => format!("{} · horário a confirmar", format_br_date(d)),
+        (None, Some(t)) => format!("Data a confirmar · {t}"),
+        (None, None) => "Data e horário a confirmar na Agenda".to_string(),
+    };
+    let context = if from.is_empty() {
+        when
+    } else {
+        format!("De {from} · {when}")
+    };
+    let action_label = if proposal.complete && !title_clean.is_empty() {
+        "Criar na Agenda".to_string()
+    } else {
+        "Revisar na Agenda".to_string()
+    };
+    PreparedActionSpec {
+        idempotency_key: format!("proativo:agenda:{}", proposal.id),
+        source: ActionSource::PreMeeting,
+        kind: PreparedActionKind::AgendaProposal,
+        title,
+        context,
+        action_label,
+        quota_state: DraftQuotaState::Deterministic,
+        ttl_ms: None,
+        payload: PreparedPayload::AgendaProposal {
+            proposal_id: proposal.id.clone(),
+            proposal_token: proposal.token.clone(),
+            title: title_clean.to_string(),
+            date: proposal.date.clone(),
+            time: proposal.time.clone(),
+            duration_min: proposal.duration_min,
+            zone: proposal.zone.as_ref().map(|z| z.name.clone()),
+            zone_label: proposal.zone.as_ref().map(|z| z.label.clone()),
+            date_note: proposal.date_note.map(str::to_string),
+            time_note: proposal.time_note.map(str::to_string),
+            complete: proposal.complete,
         },
     }
 }
@@ -2929,5 +3125,132 @@ mod tests {
             "todas as quatro fontes devem ser bloqueadas pela política: {:?}",
             out_muted.blocked
         );
+    }
+
+    #[test]
+    fn waiting_wa_followup_and_agenda_specs_project_expected_payloads() {
+        use crate::agenda::proposta::{Proposal, ZoneView, ORIGIN_WHATSAPP};
+        use crate::prepared_actions::{PreparedActionKind, PreparedPayload};
+
+        let w = waiting_prepared_action(
+            "espera:c1:m1",
+            "c1",
+            "Ana Sintética",
+            "Pode enviar o documento?",
+            "Envio ainda hoje!",
+        );
+        assert_eq!(w.idempotency_key, "proativo:waiting:espera:c1:m1");
+        assert_eq!(w.kind, PreparedActionKind::WhatsAppApprovalDraft);
+        match w.payload {
+            PreparedPayload::WhatsAppApprovalDraft {
+                chat_id,
+                draft,
+                promise_id,
+                ..
+            } => {
+                assert_eq!(chat_id, "c1");
+                assert_eq!(draft, "Envio ainda hoje!");
+                assert_eq!(promise_id, None);
+            }
+            other => panic!("esperava WhatsAppApprovalDraft, veio {other:?}"),
+        }
+
+        let fu = whatsapp_followup_prepared_action(
+            "cobrar:c2:m2",
+            "c2",
+            "Bruno Sintético",
+            "Sem resposta há 3 dias",
+            "Olá! Passando para saber se conseguiu ver.",
+        );
+        assert_eq!(fu.idempotency_key, "proativo:wa-followup:cobrar:c2:m2");
+        assert_eq!(fu.kind, PreparedActionKind::FollowUpDraft);
+        match fu.payload {
+            PreparedPayload::FollowUpDraft {
+                chat_id,
+                mail_card_id,
+                ..
+            } => {
+                assert_eq!(chat_id.as_deref(), Some("c2"));
+                assert_eq!(mail_card_id, None);
+            }
+            other => panic!("esperava FollowUpDraft, veio {other:?}"),
+        }
+
+        let clear_prop = Proposal {
+            id: "ev-aabbccdd11223344".into(),
+            token: "tok-clear".into(),
+            origin: ORIGIN_WHATSAPP,
+            from: "Carla Sintética".into(),
+            excerpt: "Reunião terça 15h".into(),
+            title: "Reunião terça".into(),
+            date: Some("2026-12-08".into()),
+            time: Some("15:00".into()),
+            date_note: None,
+            time_note: None,
+            duration_min: 60,
+            zone: Some(ZoneView {
+                name: "America/Sao_Paulo".into(),
+                label: "Brasília".into(),
+            }),
+            start_ms: Some(1_796_752_800_000),
+            complete: true,
+            ts: 1_796_493_600_000,
+        };
+        let clear_spec = agenda_proposal_prepared_action(&clear_prop);
+        assert_eq!(clear_spec.kind, PreparedActionKind::AgendaProposal);
+        assert_eq!(clear_spec.action_label, "Criar na Agenda");
+        assert_eq!(
+            clear_spec.idempotency_key,
+            "proativo:agenda:ev-aabbccdd11223344"
+        );
+
+        let ambig_prop = Proposal {
+            date: None,
+            date_note: Some("semana"),
+            complete: false,
+            ..clear_prop
+        };
+        let ambig_spec = agenda_proposal_prepared_action(&ambig_prop);
+        assert_eq!(ambig_spec.action_label, "Revisar na Agenda");
+    }
+
+    #[test]
+    fn scan_single_promise_detects_late_transcribed_outgoing_audio_without_duplicates() {
+        let now = FakeClock::at(2026, 12, 10, 11, 0).now_ms();
+        let msg_ts = now - 30 * 60_000; // 30 min atrás: fora de SCAN_OVERLAP_MS (10 min), dentro de PROMISE_WINDOW_MS (14 d)
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana",
+            vec![
+                msg("v1", true, "[áudio] te mando o documento amanhã", msg_ts),
+                msg("v2", false, "[áudio] te mando o documento amanhã", msg_ts),
+                msg(
+                    "v3",
+                    true,
+                    "[áudio] te mando o documento amanhã",
+                    now - PROMISE_WINDOW_MS - 60_000,
+                ),
+            ],
+        );
+
+        let mut state = State {
+            scan_ms: now - 60_000,
+            ..State::default()
+        };
+
+        assert!(scan_single_promise(&store, &mut state, A, "v1", now, ZONE));
+        assert_eq!(state.promises.len(), 1);
+        assert_eq!(state.promises[0].msg_id, "v1");
+        assert_eq!(state.promises[0].date.as_deref(), Some("2026-12-11"));
+
+        // Repetir a varredura pontual não duplica a promessa.
+        assert!(!scan_single_promise(&store, &mut state, A, "v1", now, ZONE));
+        assert_eq!(state.promises.len(), 1);
+
+        // Mensagem recebida (`from_me = false`) e mensagem fora de `PROMISE_WINDOW_MS` são ignoradas.
+        assert!(!scan_single_promise(&store, &mut state, A, "v2", now, ZONE));
+        assert!(!scan_single_promise(&store, &mut state, A, "v3", now, ZONE));
+        assert_eq!(state.promises.len(), 1);
     }
 }

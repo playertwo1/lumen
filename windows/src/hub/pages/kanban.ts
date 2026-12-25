@@ -17,13 +17,15 @@
 // no Orbit, nada é gravado e a tela mostra o estado atual. Sem o Orbit, o quadro segue sem esses
 // cartões e diz "Orbit não conectado".
 
-import { IS_TAURI, TasksBridge, onEvent } from "../../core/bridge";
+import { Bridge, IS_TAURI, TasksBridge, onEvent } from "../../core/bridge";
+import { githubConnection } from "../../core/aba-github";
 import { dictationModel, type FlowStatus, flowKeyId } from "../../core/flow";
+import { safeGitHubUrl } from "../../core/github";
 import {
   ALL_PROJECTS_FILTER,
-  applyMcSnapshot,
   approveHint,
   brainNote,
+  buildTechnicalBoardSnapshot,
   canApprove,
   canDropTodo,
   canMoveTechItem,
@@ -33,16 +35,16 @@ import {
   type CleanupGroup,
   type CleanupView,
   cleanupItemCount,
-  collectTechProjects,
   columnTitle,
   DEFAULT_TECH_WIP_LIMIT,
+  defaultTechColumnForCard,
   executeTodoColumnTransition,
   expiresLabel,
   groupByColumn,
-  groupTechByColumn,
   groupTitle,
   groupTodosByColumn,
   isMailCard,
+  isOrbitCard,
   isSessionCard,
   type KanbanBoard,
   KanbanBridge,
@@ -73,7 +75,6 @@ import {
   openTodosCount,
   parseMcDelegarError,
   planTodoColumnTransition,
-  projectTechnicalBoard,
   receiptLine,
   receivedLabel,
   reopenTargetForTechItem,
@@ -88,7 +89,6 @@ import {
   type TechColumn,
   techColumnTitle,
   techMoveTargets,
-  techWipStatus,
   TERMINAL_COLUMNS,
   todoMoveTargets,
   undoTodoColumnTransition,
@@ -131,6 +131,7 @@ import {
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
+import { State } from "../../core/state";
 import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import {
@@ -161,10 +162,12 @@ import type { HubContext } from "../shell";
 import {
   anchor,
   assistantCard,
+  bindFieldError,
   button,
   cardHeading,
   contextualButton,
   contextualLabel,
+  createInlineEditorScope,
   emptyState,
   errorState,
   icon,
@@ -195,37 +198,6 @@ export interface OnboardingStepState {
   detail: string;
   actionLabel: string;
   done: boolean;
-}
-
-const TECH_COLUMNS_KEY = "lumen.kanban.tecnico";
-
-function loadTechColumns(): Map<string, TechColumn> {
-  try {
-    const map = new Map<string, TechColumn>(
-      JSON.parse(localStorage.getItem(TECH_COLUMNS_KEY) ?? "[]"),
-    );
-    return map;
-  } catch {
-    return new Map();
-  }
-}
-
-function clearTechColumns() {
-  try {
-    localStorage.removeItem(TECH_COLUMNS_KEY);
-  } catch {
-    // sem armazenamento, não há o que apagar
-  }
-}
-
-function saveTechColumn(id: string, column: TechColumn) {
-  try {
-    const map = loadTechColumns();
-    map.set(id, column);
-    localStorage.setItem(TECH_COLUMNS_KEY, JSON.stringify([...map]));
-  } catch {
-    // sem armazenamento, a projeção vale só enquanto o Hub estiver aberto
-  }
 }
 
 export function computeOnboardingSteps(
@@ -925,8 +897,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let techWipLimit: number = clampTechWipLimit(
     savedState?.techWipLimit ?? DEFAULT_TECH_WIP_LIMIT,
   );
-  /** Só a coluna escolhida de cada item (não é um segundo quadro). Reverter limpa. */
-  const techColumnOverrides = loadTechColumns();
+  /** Staging efêmero só em memória (MC03: sem segundo quadro persistente). Reverter ou concluir limpa. */
+  const techColumnOverrides = new Map<string, TechColumn>();
+  /** Cartões técnicos com resumo somente leitura expandido em memória. */
+  const expandedTechSummaryIds = new Set<string>();
   let visibleTechColumns: Array<{ column: TechColumn; cardIds: string[] }> = [];
   const visibleTechByTriageId = new Map<string, TechCardProjection>();
   let focusedTechTriageId: string | null = null;
@@ -936,6 +910,13 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let mcRecordFormItem: TechCardProjection | null = null;
   let mcRecordBusy = false;
   let mcRecordError: string | null = null;
+  let mcRecordErrorKind: "repo" | "panel" | null = null;
+  let mcRecordDraft: {
+    repo: string;
+    pasta: string;
+    branch: string;
+    mcpHabilitado: boolean;
+  } | null = null;
   let mcDelegarItem: TechCardProjection | null = null;
   let mcDelegarAgente: McAgente = "claude";
   let mcDelegarModo: McModoDelegacao = "planejar";
@@ -943,6 +924,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let mcPrevia: McPreviaDelegacao | null = null;
   let mcDelegarBusy = false;
   let mcDelegarError: string | null = null;
+  let mcDelegarErrorKind: "prompt" | "panel" | null = null;
   let mcDelegarCanPlanFallback = false;
   let mcTransfItem: TechCardProjection | null = null;
   let mcTransfOrigem: McRegistroDelegacao | null = null;
@@ -957,6 +939,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let mcFilaSeq = 0;
   let techCards: TechCardProjection[] = [];
   let mcFilaError: string | null = null;
+  let mcTransfErrorKind: "prompt" | "panel" | null = null;
+  const mcPanelScope = createInlineEditorScope();
+  let mcPanelEl: HTMLElement | null = null;
+  let pendingMcPanelFocusKey: string | null = null;
   const terminalOverrides = new Map<KanbanColumn, boolean>(
     savedState?.terminalOverrides ?? [],
   );
@@ -1182,6 +1168,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     ["email", t("E-mail")],
     ["orbit", "Orbit"],
     ["sessao", t("Sessions")],
+    ["github", "GitHub"],
   ];
   for (const [key, label] of sourceFilters) {
     const pill = h("button", {
@@ -1260,6 +1247,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }) as HTMLButtonElement;
     pill.addEventListener("click", () => {
       if (viewMode === mode) return;
+      if (mode !== "tecnico") {
+        closeMcPanels({ restoreFocus: false, redraw: false });
+      }
       viewMode = mode;
       persistState();
       syncViewPills();
@@ -2067,6 +2057,28 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  function pruneStaleTechOverrides(
+    boardCards: readonly KanbanCard[],
+    todoItems: readonly TodoItem[],
+  ) {
+    if (techColumnOverrides.size === 0) return;
+    const todoById = new Map(todoItems.map((item) => [item.id, item]));
+    const cardById = new Map(boardCards.map((card) => [card.id, card]));
+    for (const id of [...techColumnOverrides.keys()]) {
+      const todo = todoById.get(id);
+      if (todo) {
+        if (todo.done || Boolean(todo.snoozed_until)) {
+          techColumnOverrides.delete(id);
+        }
+        continue;
+      }
+      const card = cardById.get(id);
+      if (card && (card.column === "feito" || card.column === "nao")) {
+        techColumnOverrides.delete(id);
+      }
+    }
+  }
+
   async function applyTechMove(
     item: TechCardProjection,
     to: TechColumn,
@@ -2104,9 +2116,128 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         draw();
       }
     }
-    techColumnOverrides.set(item.id, to);
-    // Só itens técnicos vão para o disco: o ID de conversa ou e-mail pode trazer o contato.
-    if (!item.humanOnly) saveTechColumn(item.id, to);
+
+    if (item.origin === "todo" && item.todo) {
+      const todo = item.todo;
+      const leavingCanonical =
+        Boolean(opts?.isReopen) || todo.done || Boolean(todo.snoozed_until);
+      if (to === "concluido") {
+        techColumnOverrides.delete(item.id);
+        if (!todo.done) {
+          try {
+            await TasksBridge.toggleDone(todo.id, true);
+          } catch (err) {
+            message.show(
+              userErrorText(err, "Não foi possível atualizar a tarefa.", {
+                context: "hub.kanban.techMoveTask",
+              }),
+              { politeness: "assertive", force: true },
+            );
+            return;
+          }
+          await loadTasks();
+          void ctx.refreshCounters?.();
+        }
+      } else if (to === "adiado") {
+        techColumnOverrides.delete(item.id);
+        try {
+          if (todo.done) await TasksBridge.toggleDone(todo.id, false);
+          if (!todo.snoozed_until) await TasksBridge.snooze(todo.id);
+        } catch (err) {
+          message.show(
+            userErrorText(err, "Não foi possível atualizar a tarefa.", {
+              context: "hub.kanban.techMoveTask",
+            }),
+            { politeness: "assertive", force: true },
+          );
+          return;
+        }
+        await loadTasks();
+        void ctx.refreshCounters?.();
+      } else if (leavingCanonical) {
+        try {
+          if (todo.done) await TasksBridge.toggleDone(todo.id, false);
+          if (todo.snoozed_until) {
+            await TasksBridge.update({ id: todo.id, clear_snooze: true });
+          }
+        } catch (err) {
+          message.show(
+            userErrorText(err, "Não foi possível atualizar a tarefa.", {
+              context: "hub.kanban.techMoveTask",
+            }),
+            { politeness: "assertive", force: true },
+          );
+          return;
+        }
+        techColumnOverrides.set(item.id, to);
+        await loadTasks();
+        void ctx.refreshCounters?.();
+      } else {
+        techColumnOverrides.set(item.id, to);
+      }
+    } else if (item.origin === "card" && item.card && !isOrbitCard(item.card)) {
+      const card = item.card;
+      const leavingCanonical =
+        Boolean(opts?.isReopen) ||
+        card.column === "feito" ||
+        card.column === "nao";
+      if (to === "concluido") {
+        techColumnOverrides.delete(item.id);
+        if (card.column !== "feito") {
+          const r = await KanbanBridge.move(card, "feito");
+          if (!r.ok) {
+            message.show(
+              t("Could not move the card: {error}", { error: r.error }),
+              { politeness: "assertive", force: true },
+            );
+            return;
+          }
+          if (r.value && Array.isArray(r.value.cards)) board = r.value;
+          void ctx.refreshCounters?.();
+        }
+      } else if (to === "adiado") {
+        techColumnOverrides.delete(item.id);
+        if (card.column !== "nao") {
+          const r = await KanbanBridge.move(card, "nao");
+          if (!r.ok) {
+            message.show(
+              t("Could not move the card: {error}", { error: r.error }),
+              { politeness: "assertive", force: true },
+            );
+            return;
+          }
+          if (r.value && Array.isArray(r.value.cards)) board = r.value;
+          void ctx.refreshCounters?.();
+        }
+      } else if (leavingCanonical) {
+        const targetPersonalCol: KanbanColumn =
+          to === "pronto" ? "precisa" : "afazer";
+        const r = await KanbanBridge.move(card, targetPersonalCol);
+        if (!r.ok) {
+          message.show(
+            t("Could not move the card: {error}", { error: r.error }),
+            { politeness: "assertive", force: true },
+          );
+          return;
+        }
+        if (r.value && Array.isArray(r.value.cards)) board = r.value;
+        const updatedCard = board?.cards.find((c) => c.id === card.id) ?? {
+          ...card,
+          column: targetPersonalCol,
+        };
+        if (defaultTechColumnForCard(updatedCard) === to) {
+          techColumnOverrides.delete(item.id);
+        } else {
+          techColumnOverrides.set(item.id, to);
+        }
+        void ctx.refreshCounters?.();
+      } else {
+        techColumnOverrides.set(item.id, to);
+      }
+    } else {
+      techColumnOverrides.set(item.id, to);
+    }
+
     const notice = opts?.isReopen
       ? t('Reopened "{title}" in {column}', {
           title: item.title,
@@ -2124,8 +2255,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function revertTechProjection() {
+    closeMcPanels({ restoreFocus: false, redraw: false });
     techColumnOverrides.clear();
-    clearTechColumns();
+    expandedTechSummaryIds.clear();
     techProjectFilter = ALL_PROJECTS_FILTER;
     focusedTechTriageId = null;
     viewMode = "pessoal";
@@ -2202,38 +2334,141 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
-  function openRecordForm(item: TechCardProjection) {
+  function hasOpenMcPanel(): boolean {
+    return Boolean(
+      mcRecordFormItem || mcDelegarItem || (mcTransfItem && mcTransfOrigem),
+    );
+  }
+
+  function resolveMcPanelFallbackTrigger(
+    itemId: string,
+    triageId: string,
+  ): HTMLElement | null {
+    const candidateKeys = [
+      `kb-mc-edit-${itemId}`,
+      `kb-mc-delegate-${itemId}`,
+      `kb-mc-create-${itemId}`,
+      `kb-mc-transfer-${itemId}`,
+    ];
+    for (const key of candidateKeys) {
+      const btn = columns.querySelector(
+        `[data-focus-key="${key}"]`,
+      ) as HTMLButtonElement | null;
+      if (btn && !btn.disabled) return btn;
+    }
+    return (
+      cardElements.get(triageId) ??
+      (columns.querySelector(
+        `[data-card-id="${triageId}"]`,
+      ) as HTMLElement | null)
+    );
+  }
+
+  function closeMcPanels(opts?: { restoreFocus?: boolean; redraw?: boolean }) {
+    const restoreFocus = opts?.restoreFocus ?? false;
+    const shouldRedraw = opts?.redraw ?? true;
+    mcRecordFormItem = null;
+    mcRecordError = null;
+    mcRecordErrorKind = null;
+    mcRecordDraft = null;
     mcDelegarItem = null;
     mcPrevia = null;
     mcDelegarError = null;
+    mcDelegarErrorKind = null;
     mcDelegarCanPlanFallback = false;
     mcTransfItem = null;
     mcTransfOrigem = null;
     mcPreviaTransf = null;
     mcTransfError = null;
-    mcRecordFormItem = item;
-    mcRecordError = null;
-    draw();
+    mcTransfErrorKind = null;
+    pendingMcPanelFocusKey = null;
+    if (shouldRedraw) {
+      draw();
+    } else {
+      mcPanelEl = null;
+    }
+    mcPanelScope.close(restoreFocus);
   }
 
-  function openDelegarForm(
-    item: TechCardProjection,
-    suggestedAgent?: McAgente,
-  ) {
-    mcRecordFormItem = null;
-    mcRecordError = null;
+  function openMcPanelScope(item: TechCardProjection, triggerFocusKey: string) {
+    if (!mcPanelEl) return;
+    mcPanelScope.open({
+      container: mcPanelEl,
+      triggerFocusKey,
+      focusRoot: page,
+      trigger: () => resolveMcPanelFallbackTrigger(item.id, item.triageId),
+      shouldHandleEscape: () => !mcRecordBusy && !mcDelegarBusy,
+      onEscape: () => closeMcPanels({ restoreFocus: true }),
+    });
+  }
+
+  function seedMcRecordDraft(item: TechCardProjection) {
+    const tarefaExistente = mcVisao?.tarefas.find((t) => t.task_id === item.id);
+    const defaultRepo =
+      tarefaExistente?.project_repo ||
+      (item.project.includes("/") ? item.project : "");
+    const projetoExistente = mcVisao?.projetos.find(
+      (p) => p.repo.toLowerCase() === defaultRepo.toLowerCase(),
+    );
+    return {
+      repo: defaultRepo,
+      pasta: projetoExistente?.pasta_local ?? "",
+      branch: projetoExistente?.base_branch ?? "",
+      mcpHabilitado: Boolean(projetoExistente?.mcp_habilitado),
+    };
+  }
+
+  function openRecordForm(item: TechCardProjection, triggerFocusKey?: string) {
+    mcDelegarItem = null;
+    mcPrevia = null;
+    mcDelegarError = null;
+    mcDelegarErrorKind = null;
+    mcDelegarCanPlanFallback = false;
     mcTransfItem = null;
     mcTransfOrigem = null;
     mcPreviaTransf = null;
     mcTransfError = null;
+    mcTransfErrorKind = null;
+    mcRecordFormItem = item;
+    mcRecordError = null;
+    mcRecordErrorKind = null;
+    mcRecordDraft = seedMcRecordDraft(item);
+    pendingMcPanelFocusKey = null;
+    draw();
+    openMcPanelScope(
+      item,
+      triggerFocusKey ??
+        (item.mcVersion == null
+          ? `kb-mc-create-${item.id}`
+          : `kb-mc-edit-${item.id}`),
+    );
+  }
+
+  function openDelegarForm(
+    item: TechCardProjection,
+    triggerFocusKey?: string,
+    suggestedAgent?: McAgente,
+  ) {
+    mcRecordFormItem = null;
+    mcRecordError = null;
+    mcRecordErrorKind = null;
+    mcRecordDraft = null;
+    mcTransfItem = null;
+    mcTransfOrigem = null;
+    mcPreviaTransf = null;
+    mcTransfError = null;
+    mcTransfErrorKind = null;
     mcDelegarItem = item;
     if (suggestedAgent) {
       mcDelegarAgente = suggestedAgent;
     }
     mcPrevia = null;
     mcDelegarError = null;
+    mcDelegarErrorKind = null;
     mcDelegarCanPlanFallback = false;
+    pendingMcPanelFocusKey = null;
     draw();
+    openMcPanelScope(item, triggerFocusKey ?? `kb-mc-delegate-${item.id}`);
   }
 
   function activeFilaRepo(projects: readonly string[] = []): string | null {
@@ -2557,7 +2792,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           t("Review and launch"),
           () => {
             if (!targetCard) return;
-            openDelegarForm(targetCard, suggested?.agente);
+            openDelegarForm(targetCard, undefined, suggested?.agente);
           },
           "subtle",
           true,
@@ -2575,12 +2810,16 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   function openTransfForm(
     item: TechCardProjection,
     origem: McRegistroDelegacao,
+    triggerFocusKey?: string,
   ) {
     mcRecordFormItem = null;
     mcRecordError = null;
+    mcRecordErrorKind = null;
+    mcRecordDraft = null;
     mcDelegarItem = null;
     mcPrevia = null;
     mcDelegarError = null;
+    mcDelegarErrorKind = null;
     mcDelegarCanPlanFallback = false;
     mcTransfItem = item;
     mcTransfOrigem = origem;
@@ -2589,7 +2828,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     mcTransfPendencias = (origem.checkpoint?.pendencias ?? []).join("\n");
     mcPreviaTransf = null;
     mcTransfError = null;
+    mcTransfErrorKind = null;
+    pendingMcPanelFocusKey = null;
     draw();
+    openMcPanelScope(item, triggerFocusKey ?? `kb-mc-transfer-${item.id}`);
   }
 
   function parsePendenciasText(raw: string): string[] {
@@ -2608,15 +2850,25 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     alsoReserve: boolean,
   ) {
     if (mcRecordBusy) return;
+    mcRecordDraft = {
+      repo: repoRaw,
+      pasta: pastaLocalRaw,
+      branch: baseBranchRaw,
+      mcpHabilitado,
+    };
     const repo = repoRaw.trim();
     if (!repo?.includes("/")) {
-      mcRecordError = t("Repository (owner/repo)");
+      mcRecordError = t("Enter the repository in owner/repo format.");
+      mcRecordErrorKind = "repo";
+      pendingMcPanelFocusKey = "kb-mc-repo";
       draw();
       return;
     }
     mcRecordBusy = true;
     mcRecordError = null;
+    mcRecordErrorKind = null;
     draw();
+    let savedOk = false;
     try {
       const pastaLocal = pastaLocalRaw.trim() || null;
       const baseBranch = baseBranchRaw.trim() || null;
@@ -2641,6 +2893,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         });
         if (!projRes.ok) {
           mcRecordError = projRes.error;
+          mcRecordErrorKind = "panel";
           return;
         }
       }
@@ -2679,6 +2932,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       );
       if (!saveRes.ok) {
         mcRecordError = saveRes.error;
+        mcRecordErrorKind = "panel";
         return;
       }
       if (alsoReserve) {
@@ -2690,11 +2944,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         );
         if (!resRes.ok) {
           mcRecordError = resRes.error;
+          mcRecordErrorKind = "panel";
           await loadMc();
           return;
         }
       }
-      mcRecordFormItem = null;
+      savedOk = true;
       announce(
         alsoReserve
           ? t("Reservation updated.")
@@ -2703,7 +2958,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       await loadMc();
     } finally {
       mcRecordBusy = false;
-      draw();
+      if (savedOk) {
+        closeMcPanels({ restoreFocus: true });
+      } else {
+        draw();
+      }
     }
   }
 
@@ -2748,12 +3007,15 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     if (!mcDelegarItem || mcDelegarBusy) return;
     if (!mcDelegarPrompt.trim()) {
       mcDelegarError = t("Enter a prompt before previewing.");
+      mcDelegarErrorKind = "prompt";
       mcDelegarCanPlanFallback = false;
+      pendingMcPanelFocusKey = "kb-mc-delegar-prompt";
       draw();
       return;
     }
     mcDelegarBusy = true;
     mcDelegarError = null;
+    mcDelegarErrorKind = null;
     mcDelegarCanPlanFallback = false;
     draw();
     try {
@@ -2766,10 +3028,15 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       if (!res.ok) {
         const parsed = parseMcDelegarError(res.error);
         mcDelegarError = parsed.motivo;
+        mcDelegarErrorKind = "panel";
         mcDelegarCanPlanFallback = parsed.pode_planejar;
         mcPrevia = null;
+        pendingMcPanelFocusKey = parsed.pode_planejar
+          ? "kb-mc-delegar-fallback-plan"
+          : "kb-mc-delegar-preview";
       } else {
         mcPrevia = res.value;
+        pendingMcPanelFocusKey = "kb-mc-delegar-confirm";
       }
     } finally {
       mcDelegarBusy = false;
@@ -2782,7 +3049,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const previa = mcPrevia;
     mcDelegarBusy = true;
     mcDelegarError = null;
+    mcDelegarErrorKind = null;
     draw();
+    let confirmedOk = false;
     try {
       const res = await McDelegarBridge.confirmar(
         previa.task_id,
@@ -2792,18 +3061,25 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       if (!res.ok) {
         const parsed = parseMcDelegarError(res.error);
         mcDelegarError = parsed.motivo;
+        mcDelegarErrorKind = "panel";
         mcDelegarCanPlanFallback = parsed.pode_planejar;
         mcPrevia = null;
+        pendingMcPanelFocusKey = parsed.pode_planejar
+          ? "kb-mc-delegar-fallback-plan"
+          : "kb-mc-delegar-preview";
       } else {
-        mcPrevia = null;
-        mcDelegarItem = null;
+        confirmedOk = true;
         mcDelegarPrompt = "";
         announce(t("Delegation launched in isolated mode."));
         await loadMc();
       }
     } finally {
       mcDelegarBusy = false;
-      draw();
+      if (confirmedOk) {
+        closeMcPanels({ restoreFocus: true });
+      } else {
+        draw();
+      }
     }
   }
 
@@ -2829,11 +3105,14 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     if (!mcTransfItem || !mcTransfOrigem || mcDelegarBusy) return;
     if (!mcTransfPrompt.trim()) {
       mcTransfError = t("Enter a prompt before previewing.");
+      mcTransfErrorKind = "prompt";
+      pendingMcPanelFocusKey = "kb-mc-transf-prompt";
       draw();
       return;
     }
     mcDelegarBusy = true;
     mcTransfError = null;
+    mcTransfErrorKind = null;
     draw();
     try {
       const res = await McDelegarBridge.prepararTransferencia({
@@ -2846,9 +3125,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       if (!res.ok) {
         const parsed = parseMcDelegarError(res.error);
         mcTransfError = parsed.motivo;
+        mcTransfErrorKind = "panel";
         mcPreviaTransf = null;
+        pendingMcPanelFocusKey = "kb-mc-transf-preview";
       } else {
         mcPreviaTransf = res.value;
+        pendingMcPanelFocusKey = "kb-mc-transf-confirm";
       }
     } finally {
       mcDelegarBusy = false;
@@ -2861,7 +3143,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const previa = mcPreviaTransf;
     mcDelegarBusy = true;
     mcTransfError = null;
+    mcTransfErrorKind = null;
     draw();
+    let confirmedOk = false;
     try {
       const res = await McDelegarBridge.confirmarTransferencia(
         previa.task_id,
@@ -2871,11 +3155,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       if (!res.ok) {
         const parsed = parseMcDelegarError(res.error);
         mcTransfError = parsed.motivo;
+        mcTransfErrorKind = "panel";
         mcPreviaTransf = null;
+        pendingMcPanelFocusKey = "kb-mc-transf-preview";
       } else {
-        mcPreviaTransf = null;
-        mcTransfItem = null;
-        mcTransfOrigem = null;
+        confirmedOk = true;
         mcTransfPrompt = "";
         mcTransfPendencias = "";
         announce(t("Supervised transfer launched in the same isolated copy."));
@@ -2883,7 +3167,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       }
     } finally {
       mcDelegarBusy = false;
-      draw();
+      if (confirmedOk) {
+        closeMcPanels({ restoreFocus: true });
+      } else {
+        draw();
+      }
     }
   }
 
@@ -2929,42 +3217,49 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   function renderMcPanels(): HTMLElement | null {
     if (mcRecordFormItem) {
       const item = mcRecordFormItem;
-      const tarefaExistente = mcVisao?.tarefas.find(
-        (t) => t.task_id === item.id,
-      );
-      const defaultRepo =
-        tarefaExistente?.project_repo ||
-        (item.project.includes("/") ? item.project : "");
-      const projetoExistente = mcVisao?.projetos.find(
-        (p) => p.repo.toLowerCase() === defaultRepo.toLowerCase(),
-      );
+      const draft = mcRecordDraft ?? seedMcRecordDraft(item);
+      mcRecordDraft = draft;
       const repoInput = h("input", {
         type: "text",
         class: "kb-tech-input",
         "data-focus-key": "kb-mc-repo",
         placeholder: "dono/repo",
-        value: defaultRepo,
+        value: draft.repo,
       }) as HTMLInputElement;
-      repoInput.value = defaultRepo;
+      repoInput.value = draft.repo;
+      repoInput.addEventListener("input", () => {
+        draft.repo = repoInput.value;
+      });
       const pastaInput = h("input", {
         type: "text",
         class: "kb-tech-input",
         "data-focus-key": "kb-mc-pasta",
         placeholder: "C:\\projetos\\repo",
+        value: draft.pasta,
       }) as HTMLInputElement;
-      pastaInput.value = projetoExistente?.pasta_local ?? "";
+      pastaInput.value = draft.pasta;
+      pastaInput.addEventListener("input", () => {
+        draft.pasta = pastaInput.value;
+      });
       const branchInput = h("input", {
         type: "text",
         class: "kb-tech-input",
         "data-focus-key": "kb-mc-branch",
         placeholder: "main",
+        value: draft.branch,
       }) as HTMLInputElement;
-      branchInput.value = projetoExistente?.base_branch ?? "";
+      branchInput.value = draft.branch;
+      branchInput.addEventListener("input", () => {
+        draft.branch = branchInput.value;
+      });
       const mcpToggle = h("input", {
         type: "checkbox",
         "data-focus-key": "kb-mc-mcp-enabled",
       }) as HTMLInputElement;
-      mcpToggle.checked = Boolean(projetoExistente?.mcp_habilitado);
+      mcpToggle.checked = draft.mcpHabilitado;
+      mcpToggle.addEventListener("change", () => {
+        draft.mcpHabilitado = mcpToggle.checked;
+      });
 
       const saveBtn = withFocusKey(
         button(
@@ -3003,11 +3298,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       const cancelBtn = withFocusKey(
         button(
           t("Cancel"),
-          () => {
-            mcRecordFormItem = null;
-            mcRecordError = null;
-            draw();
-          },
+          () => closeMcPanels({ restoreFocus: true }),
           "subtle",
           true,
         ),
@@ -3016,19 +3307,33 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       saveBtn.disabled = mcRecordBusy;
       reserveBtn.disabled = mcRecordBusy;
 
-      return h(
-        "div",
-        { class: "kb-tech-panel", role: "region" },
-        h("div", {
-          class: "kb-title",
-          text: t("Technical record: {title}", { title: item.title }),
-        }),
-        mcRecordError
-          ? alertBanner(
+      const headingId = "kb-mc-record-heading";
+      const heading = cardHeading(
+        t("Technical record: {title}", { title: item.title }),
+        "kb-title",
+      );
+      heading.id = headingId;
+      const errorBanner = mcRecordError
+        ? mcRecordErrorKind === "repo"
+          ? bindFieldError(repoInput, mcRecordError, {
+              id: "kb-mc-repo-error",
+              class: "kb-tech-panel-alert",
+            })
+          : alertBanner(
               { class: "kb-tech-panel-alert" },
               h("span", { text: mcRecordError }),
             )
-          : null,
+        : null;
+
+      return h(
+        "div",
+        {
+          class: "kb-tech-panel",
+          role: "region",
+          "aria-labelledby": headingId,
+        },
+        heading,
+        errorBanner,
         h(
           "div",
           { class: "kb-tech-form-grid" },
@@ -3081,6 +3386,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             () => {
               mcPrevia = null;
               mcDelegarError = null;
+              mcDelegarErrorKind = null;
+              pendingMcPanelFocusKey = "kb-mc-delegar-prompt";
               draw();
             },
             "subtle",
@@ -3088,13 +3395,17 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           ),
           "kb-mc-delegar-cancel-preview",
         );
+        const headingId = "kb-mc-delegar-preview-heading";
+        const heading = cardHeading(t("Confirm delegation"), "kb-title");
+        heading.id = headingId;
         return h(
           "div",
-          { class: "kb-tech-panel", role: "region" },
-          h("div", {
-            class: "kb-title",
-            text: t("Confirm delegation"),
-          }),
+          {
+            class: "kb-tech-panel",
+            role: "region",
+            "aria-labelledby": headingId,
+          },
+          heading,
           h(
             "div",
             { class: "kb-tech-preview-meta" },
@@ -3202,6 +3513,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
                 mcDelegarModo = "planejar";
                 mcDelegarCanPlanFallback = false;
                 mcDelegarError = null;
+                mcDelegarErrorKind = null;
+                pendingMcPanelFocusKey = "kb-mc-delegar-preview";
                 draw();
               },
               "",
@@ -3214,32 +3527,40 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       const closeBtn = withFocusKey(
         button(
           t("Cancel"),
-          () => {
-            mcDelegarItem = null;
-            mcPrevia = null;
-            mcDelegarError = null;
-            mcDelegarCanPlanFallback = false;
-            draw();
-          },
+          () => closeMcPanels({ restoreFocus: true }),
           "subtle",
           true,
         ),
         "kb-mc-delegar-close",
       );
 
-      return h(
-        "div",
-        { class: "kb-tech-panel", role: "region" },
-        h("div", {
-          class: "kb-title",
-          text: t("Isolated delegation: {title}", { title: item.title }),
-        }),
-        mcDelegarError
-          ? alertBanner(
+      const headingId = "kb-mc-delegar-heading";
+      const heading = cardHeading(
+        t("Isolated delegation: {title}", { title: item.title }),
+        "kb-title",
+      );
+      heading.id = headingId;
+      const errorBanner = mcDelegarError
+        ? mcDelegarErrorKind === "prompt"
+          ? bindFieldError(promptInput, mcDelegarError, {
+              id: "kb-mc-delegar-prompt-error",
+              class: "kb-tech-panel-alert",
+            })
+          : alertBanner(
               { class: "kb-tech-panel-alert" },
               h("span", { text: mcDelegarError }),
             )
-          : null,
+        : null;
+
+      return h(
+        "div",
+        {
+          class: "kb-tech-panel",
+          role: "region",
+          "aria-labelledby": headingId,
+        },
+        heading,
+        errorBanner,
         h(
           "div",
           { class: "kb-tech-form-grid" },
@@ -3289,6 +3610,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             () => {
               mcPreviaTransf = null;
               mcTransfError = null;
+              mcTransfErrorKind = null;
+              pendingMcPanelFocusKey = "kb-mc-transf-prompt";
               draw();
             },
             "subtle",
@@ -3302,13 +3625,20 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             : cp.estado_testes === "falhou"
               ? t("Failed")
               : t("Pending");
+        const headingId = "kb-mc-transf-preview-heading";
+        const heading = cardHeading(
+          t("Confirm supervised transfer"),
+          "kb-title",
+        );
+        heading.id = headingId;
         return h(
           "div",
-          { class: "kb-tech-panel", role: "region" },
-          h("div", {
-            class: "kb-title",
-            text: t("Confirm supervised transfer"),
-          }),
+          {
+            class: "kb-tech-panel",
+            role: "region",
+            "aria-labelledby": headingId,
+          },
+          heading,
           h(
             "div",
             { class: "kb-tech-preview-meta" },
@@ -3415,36 +3745,44 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       const closeBtn = withFocusKey(
         button(
           t("Cancel"),
-          () => {
-            mcTransfItem = null;
-            mcTransfOrigem = null;
-            mcPreviaTransf = null;
-            mcTransfError = null;
-            draw();
-          },
+          () => closeMcPanels({ restoreFocus: true }),
           "subtle",
           true,
         ),
         "kb-mc-transf-close",
       );
 
+      const headingId = "kb-mc-transf-heading";
+      const heading = cardHeading(
+        t("Transfer task: {title}", { title: item.title }),
+        "kb-title",
+      );
+      heading.id = headingId;
+      const errorBanner = mcTransfError
+        ? mcTransfErrorKind === "prompt"
+          ? bindFieldError(promptInput, mcTransfError, {
+              id: "kb-mc-transf-prompt-error",
+              class: "kb-tech-panel-alert",
+            })
+          : alertBanner(
+              { class: "kb-tech-panel-alert" },
+              h("span", { text: mcTransfError }),
+            )
+        : null;
+
       return h(
         "div",
-        { class: "kb-tech-panel", role: "region" },
-        h("div", {
-          class: "kb-title",
-          text: t("Transfer task: {title}", { title: item.title }),
-        }),
+        {
+          class: "kb-tech-panel",
+          role: "region",
+          "aria-labelledby": headingId,
+        },
+        heading,
         h("div", {
           class: "hub-note",
           text: `${t("Current agent")}: ${origem.agente}`,
         }),
-        mcTransfError
-          ? alertBanner(
-              { class: "kb-tech-panel-alert" },
-              h("span", { text: mcTransfError }),
-            )
-          : null,
+        errorBanner,
         h(
           "label",
           { class: "kb-tech-label kb-tech-field" },
@@ -3475,6 +3813,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     wip: { count: number; limit: number; exceeded: boolean },
   ) {
     techBar.hidden = false;
+    const wasFocusedInMcPanel = Boolean(
+      mcPanelEl &&
+        document.activeElement &&
+        mcPanelEl.contains(document.activeElement),
+    );
     redrawPreservingFocus(
       techBar,
       () => {
@@ -3565,11 +3908,50 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         );
         const filaPanel = renderFilaPanel(projects);
         if (filaPanel) techBar.append(filaPanel);
-        const mcPanel = renderMcPanels();
-        if (mcPanel) techBar.append(mcPanel);
+        mcPanelEl = renderMcPanels();
+        if (mcPanelEl) {
+          techBar.append(mcPanelEl);
+          if (mcPanelScope.active) {
+            mcPanelScope.rebind(mcPanelEl);
+          }
+        }
       },
       { fallback: () => searchInput },
     );
+    if (mcPanelEl) {
+      const requestedFocusKey = pendingMcPanelFocusKey;
+      pendingMcPanelFocusKey = null;
+      if (requestedFocusKey) {
+        const target = mcPanelEl.querySelector(
+          `[data-focus-key="${requestedFocusKey}"]`,
+        ) as HTMLElement | null;
+        if (
+          target &&
+          !(target as HTMLButtonElement).disabled &&
+          typeof target.focus === "function"
+        ) {
+          target.focus();
+          return;
+        }
+      }
+      if (wasFocusedInMcPanel) {
+        const active = document.activeElement as HTMLElement | null;
+        const stillInPanel = Boolean(
+          active &&
+            mcPanelEl.contains(active) &&
+            !(active as HTMLButtonElement).disabled,
+        );
+        if (!stillInPanel) {
+          const firstFocusable = getFocusable(mcPanelEl)[0] ?? null;
+          if (firstFocusable && typeof firstFocusable.focus === "function") {
+            firstFocusable.focus();
+          } else {
+            mcPanelEl.setAttribute("tabindex", "-1");
+            mcPanelEl.focus();
+          }
+        }
+      }
+    }
   }
 
   async function runMcGateAction(
@@ -3920,6 +4302,40 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  function techCardSummaryText(item: TechCardProjection): string {
+    if (item.origin === "card" && item.card) {
+      const parts: string[] = [];
+      if (item.card.summary?.trim()) parts.push(item.card.summary.trim());
+      else if (isSessionCard(item.card)) {
+        parts.push(
+          item.card.column === "feito"
+            ? t("Session completed")
+            : t("Session in progress"),
+        );
+      } else {
+        parts.push(t("No summary yet."));
+      }
+      return parts.join(" · ");
+    }
+    if (item.origin === "todo" && item.todo) {
+      const parts: string[] = [];
+      const due = formatDueLabel(item.todo);
+      if (due) parts.push(due);
+      if (item.todo.priority !== "normal") {
+        parts.push(PRIORITY_LABELS[item.todo.priority]);
+      }
+      if (item.todo.tags && item.todo.tags.length > 0) {
+        parts.push(item.todo.tags.join(", "));
+      }
+      if (item.todo.subtasks && item.todo.subtasks.length > 0) {
+        const doneCount = item.todo.subtasks.filter((s) => s.done).length;
+        parts.push(`${doneCount}/${item.todo.subtasks.length}`);
+      }
+      return parts.length > 0 ? parts.join(" · ") : t("No extra details.");
+    }
+    return item.summaryText ?? t("No extra details.");
+  }
+
   function techCardView(
     item: TechCardProjection,
     opts: { isFocused: boolean; isTabbable: boolean; onFocus: () => void },
@@ -3933,38 +4349,123 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             ? "Orbit"
             : item.source === "sessao"
               ? t("Sessions")
-              : "WhatsApp";
-    const select = h("select", {
-      class: "kb-move",
-      "data-focus-key": `kb-tech-move-${item.id}`,
-      "aria-label": contextualLabel(t("Move to…"), item.title),
-    }) as HTMLSelectElement;
-    select.append(h("option", { value: "", text: t("Move to…") }));
-    for (const col of techMoveTargets(item)) {
-      select.append(h("option", { value: col, text: techColumnTitle(col) }));
+              : item.source === "github"
+                ? "GitHub"
+                : "WhatsApp";
+    const select = item.readOnly
+      ? null
+      : (h("select", {
+          class: "kb-move",
+          "data-focus-key": `kb-tech-move-${item.id}`,
+          "aria-label": contextualLabel(t("Move to…"), item.title),
+        }) as HTMLSelectElement);
+    if (select) {
+      select.append(h("option", { value: "", text: t("Move to…") }));
+      for (const col of techMoveTargets(item)) {
+        select.append(h("option", { value: col, text: techColumnTitle(col) }));
+      }
+      select.addEventListener("change", () => {
+        const to = select.value as TechColumn;
+        select.value = "";
+        if (to) void applyTechMove(item, to, { restoreFocus: true });
+      });
     }
-    select.addEventListener("change", () => {
-      const to = select.value as TechColumn;
-      select.value = "";
-      if (to) void applyTechMove(item, to, { restoreFocus: true });
-    });
 
-    const reopenBtn = item.canReopen
+    const openSessionBtn =
+      item.origin === "card" && item.card && isSessionCard(item.card)
+        ? withFocusKey(
+            contextualButton(
+              t("Open session"),
+              item.title,
+              () => ctx.navigate("agents"),
+              "subtle",
+              true,
+            ),
+            `kb-tech-open-session-${item.id}`,
+          )
+        : null;
+    openSessionBtn?.setAttribute("data-tech-action", "open-session");
+
+    const summaryExpanded = expandedTechSummaryIds.has(item.id);
+    const inspectSummaryBtn =
+      item.origin === "todo" || item.origin === "card"
+        ? withFocusKey(
+            contextualButton(
+              summaryExpanded ? t("Hide summary") : t("Inspect summary"),
+              item.title,
+              () => {
+                if (expandedTechSummaryIds.has(item.id)) {
+                  expandedTechSummaryIds.delete(item.id);
+                } else {
+                  expandedTechSummaryIds.add(item.id);
+                }
+                draw();
+              },
+              "subtle",
+              true,
+            ),
+            `kb-tech-summary-${item.id}`,
+          )
+        : null;
+    if (inspectSummaryBtn) {
+      inspectSummaryBtn.setAttribute("data-tech-action", "inspect-summary");
+      inspectSummaryBtn.setAttribute("aria-expanded", String(summaryExpanded));
+    }
+
+    const validatedGitHubUrl =
+      item.origin === "github" && item.externalUrl
+        ? safeGitHubUrl(item.externalUrl)
+        : null;
+    const openGitHubBtn = validatedGitHubUrl
       ? withFocusKey(
           contextualButton(
-            t("Reopen"),
+            t("Open on GitHub"),
             item.title,
-            () =>
-              void applyTechMove(item, reopenTargetForTechItem(item), {
-                isReopen: true,
-                restoreFocus: true,
-              }),
+            () => {
+              const safe = safeGitHubUrl(validatedGitHubUrl);
+              if (safe) void Bridge.openUrl(safe);
+            },
             "subtle",
             true,
           ),
-          `kb-tech-reopen-${item.id}`,
+          `kb-tech-github-${item.id}`,
         )
       : null;
+    openGitHubBtn?.setAttribute("data-tech-action", "open-github");
+
+    const summaryBox =
+      item.origin === "github" && item.summaryText
+        ? h("div", {
+            class: "hub-note kb-tech-summary",
+            role: "note",
+            text: item.summaryText,
+          })
+        : summaryExpanded && (item.origin === "todo" || item.origin === "card")
+          ? h("div", {
+              class: "hub-note kb-tech-summary",
+              role: "region",
+              "aria-label": contextualLabel(t("Inspect summary"), item.title),
+              text: techCardSummaryText(item),
+            })
+          : null;
+
+    const reopenBtn =
+      !item.readOnly && item.canReopen
+        ? withFocusKey(
+            contextualButton(
+              t("Reopen"),
+              item.title,
+              () =>
+                void applyTechMove(item, reopenTargetForTechItem(item), {
+                  isReopen: true,
+                  restoreFocus: true,
+                }),
+              "subtle",
+              true,
+            ),
+            `kb-tech-reopen-${item.id}`,
+          )
+        : null;
     reopenBtn?.classList.add("kb-tech-reopen");
 
     const blockBadge = item.executionBlocked
@@ -4055,12 +4556,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           : null;
 
     const createRecordBtn =
-      item.mcVersion == null
+      !item.readOnly && item.mcVersion == null
         ? withFocusKey(
             contextualButton(
               t("Create technical record"),
               item.title,
-              () => openRecordForm(item),
+              () => openRecordForm(item, `kb-mc-create-${item.id}`),
               "subtle",
               true,
             ),
@@ -4074,7 +4575,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             contextualButton(
               t("Edit local folder"),
               item.title,
-              () => openRecordForm(item),
+              () => openRecordForm(item, `kb-mc-edit-${item.id}`),
               "subtle",
               true,
             ),
@@ -4153,7 +4654,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             contextualButton(
               t("Transfer"),
               item.title,
-              () => openTransfForm(item, lastWriter),
+              () =>
+                openTransfForm(item, lastWriter, `kb-mc-transfer-${item.id}`),
               "subtle",
               true,
             ),
@@ -4199,7 +4701,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             contextualButton(
               t("Delegate"),
               item.title,
-              () => openDelegarForm(item),
+              () => openDelegarForm(item, `kb-mc-delegate-${item.id}`),
               "primary",
               true,
             ),
@@ -4256,6 +4758,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         }),
       ),
       blockReasonEl,
+      summaryBox,
       agentNote,
       reconcileNote,
       renderMcGatePanel(item),
@@ -4265,6 +4768,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         h(
           "div",
           { class: "kb-actions" },
+          openSessionBtn,
+          inspectSummaryBtn,
+          openGitHubBtn,
           createRecordBtn,
           editRecordBtn,
           reserveBtn,
@@ -4286,38 +4792,28 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
 
   function drawTechnicalBoard(
     boardCards: readonly KanbanCard[],
+    orbitCards: readonly OrbitCard[],
     todayIso: string,
   ) {
-    const allProjected = applyMcSnapshot(
-      projectTechnicalBoard({
-        cards: boardCards,
-        todos: tasks,
-        todayIso,
-        overrides: techColumnOverrides,
-        sourceFilter,
-        searchQuery,
-        projectFilter: ALL_PROJECTS_FILTER,
-      }),
+    pruneStaleTechOverrides(boardCards, tasks);
+    const ghConn = githubConnection(State.integrations.integration_github);
+    const githubPulse = ghConn.kind === "ready" ? ghConn.pulse : null;
+    const snapshot = buildTechnicalBoardSnapshot({
+      cards: boardCards,
+      orbitCards,
+      todos: tasks,
+      todayIso,
+      overrides: techColumnOverrides,
+      sourceFilter,
+      searchQuery,
+      projectFilter: techProjectFilter,
+      githubPulse,
+      wipLimit: techWipLimit,
       mcVisao,
-      techColumnOverrides,
-    );
-    techCards = allProjected;
-    const projects = collectTechProjects(allProjected);
-    const activeProjectFilter =
-      techProjectFilter === ALL_PROJECTS_FILTER ||
-      projects.includes(techProjectFilter)
-        ? techProjectFilter
-        : ALL_PROJECTS_FILTER;
-    const projected =
-      activeProjectFilter === ALL_PROJECTS_FILTER
-        ? allProjected
-        : allProjected.filter((item) => item.project === activeProjectFilter);
-    const groups = groupTechByColumn(projected);
-    const allExecuting = allProjected.filter(
-      (item) => item.techColumn === "executando",
-    ).length;
-    lastTechExecutingCount = allExecuting;
-    const wip = techWipStatus(allExecuting, techWipLimit);
+    });
+    techCards = snapshot.allItems;
+    const { projects, items: projected, groups, globalWip: wip } = snapshot;
+    lastTechExecutingCount = snapshot.globalExecutingCount;
 
     redrawPreservingFocus(terminalToggles, () => {}, {
       fallback: () => searchInput,
@@ -4411,8 +4907,21 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           }
           const isExec = column === "executando";
           const countText = isExec
-            ? `${items.length}/${wip.limit}`
+            ? snapshot.hasActiveFilter
+              ? `${items.length} (${wip.count}/${wip.limit})`
+              : `${wip.count}/${wip.limit}`
             : String(items.length);
+          const countExplanation =
+            isExec && snapshot.hasActiveFilter
+              ? t(
+                  "{visible} shown here · {global}/{limit} executing globally (WIP limit is global)",
+                  {
+                    visible: String(items.length),
+                    global: String(wip.count),
+                    limit: String(wip.limit),
+                  },
+                )
+              : undefined;
           const countClass =
             isExec && wip.exceeded
               ? "hub-tag kb-count kb-tech-wip-badge is-exceeded"
@@ -4431,7 +4940,16 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
                 "div",
                 { class: "kb-column-head" },
                 sectionHeading(techColumnTitle(column), "kb-col-title"),
-                h("span", { class: countClass, text: countText }),
+                h("span", {
+                  class: countClass,
+                  text: countText,
+                  ...(countExplanation
+                    ? {
+                        title: countExplanation,
+                        "aria-label": countExplanation,
+                      }
+                    : {}),
+                }),
               ),
               body,
             ),
@@ -4459,7 +4977,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const todayIso = todayIsoLocal(new Date(now));
     lastDrawTodayIso = todayIso;
     if (viewMode === "tecnico" && loaded) {
-      drawTechnicalBoard(boardCards, todayIso);
+      drawTechnicalBoard(boardCards, orbitCardsAll, todayIso);
       return;
     }
     techBar.hidden = true;
@@ -5550,6 +6068,18 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       setOpenDrawer(null, { restoreFocus: true });
       return;
     }
+    if (
+      e.key === "Escape" &&
+      hasOpenMcPanel() &&
+      !mcRecordBusy &&
+      !mcDelegarBusy &&
+      !e.defaultPrevented
+    ) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMcPanels({ restoreFocus: true });
+      return;
+    }
     if (busy) return;
     if (viewMode === "tecnico") {
       const focusedItem = focusedTechTriageId
@@ -5700,6 +6230,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     page.removeEventListener("keydown", handleKeydown);
     columns.removeEventListener("focusout", handleBoardFocusout);
     orbitBox.removeEventListener("focusout", handleOrbitFocusout);
+    mcPanelScope.close(false);
     triage.reset();
     unlisten();
     unlistenTasks();

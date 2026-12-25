@@ -6,6 +6,7 @@
 // Todo texto de conversa, e-mail e evento entra na tela como texto (textContent), nunca como HTML.
 
 import { Bridge, onEvent } from "../../core/bridge";
+import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import {
   alertBanner,
   liveBannerSlot,
@@ -33,13 +34,16 @@ import {
   sourceNote,
   visibleDays,
   whenLabel,
+  type AgendaEvent,
   type AgendaView,
   type PlanBlock,
   type PlanView,
   type Proposal,
 } from "../../core/agenda";
 import { ConectarBridge } from "../../core/conectar";
+import { FlowBridge } from "../../core/flow";
 import { OrbitBridge, connected as orbitIsOn } from "../../core/orbit";
+import { userErrorText } from "../../core/user-error";
 import { t } from "../../i18n/i18n";
 import { googleWizard, orbitConnector } from "../conectar";
 import type { HubContext } from "../shell";
@@ -77,8 +81,9 @@ export function proposalCard(
   const { el: box, heading } = assistantCard(cardTitle, {
     className: "ag-card",
     headingClassName: "ag-card-title",
-    attrs: { "data-origin": proposal.origin },
+    attrs: { "data-origin": proposal.origin, "data-proposal-id": proposal.id },
   });
+  box.tabIndex = -1;
   const title = h("input", {
     type: "text",
     class: "hub-input",
@@ -323,7 +328,10 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   let plan: PlanView | null = null;
   let blocks: PlanBlock[] = [];
   let busy = false;
+  let recording = false;
   let left = false;
+  let pendingProposalFocusId: string | null =
+    ctx.consumeNavigationTarget?.()?.proposalId ?? null;
 
   function drawBar() {
     preserveFocusAroundRedraw(bar, () => {
@@ -473,6 +481,60 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  async function joinEvent(url: string, btn: HTMLButtonElement) {
+    if (btn.disabled) return;
+    btn.disabled = true;
+    btn.setAttribute("aria-disabled", "true");
+    message.clear();
+    const r = await AgendaBridge.join(url);
+    if (left) return;
+    btn.disabled = false;
+    btn.removeAttribute("aria-disabled");
+    if (!r.ok) {
+      message.show(r.error, { politeness: "assertive", force: true });
+    }
+  }
+
+  async function recordMeeting(event: AgendaEvent, btn: HTMLButtonElement) {
+    if (recording || btn.disabled) return;
+    recording = true;
+    btn.disabled = true;
+    btn.setAttribute("aria-disabled", "true");
+    message.clear();
+    try {
+      const id = await FlowBridge.startNote("meeting");
+      if (left) return;
+      const title = event.title.trim();
+      if (id && title) {
+        try {
+          await FlowBridge.renameNote(id, title);
+        } catch {
+          // A gravação já começou; seguimos para as notas mesmo se renomear falhar.
+        }
+      }
+      if (left) return;
+      ctx.navigate("notes");
+    } catch (err) {
+      if (!left) {
+        const text =
+          typeof err === "string" && err.trim()
+            ? err.trim()
+            : err instanceof Error && err.message.trim()
+              ? err.message.trim()
+              : userErrorText(
+                  err,
+                  "Não foi possível iniciar a gravação da nota.",
+                  { context: "hub.agenda.recordMeeting" },
+                );
+        message.show(text, { politeness: "assertive", force: true });
+      }
+    } finally {
+      recording = false;
+      btn.disabled = false;
+      btn.removeAttribute("aria-disabled");
+    }
+  }
+
   function drawEvents() {
     clear(days);
     if (!view) return;
@@ -484,15 +546,43 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
           h("div", { class: "hub-note", text: t("Nothing scheduled") }),
         );
       for (const e of list) {
+        const title = e.title || t("(no title)");
+        const link = e.link?.trim();
+        const actions = h("div", { class: "ag-event-actions" });
+        if (link) {
+          const joinBtn = contextualButton(
+            t("Join"),
+            title,
+            () => void joinEvent(link, joinBtn),
+            "primary",
+            true,
+          );
+          joinBtn.setAttribute("data-focus-key", `agenda-join-${e.id}`);
+          actions.append(joinBtn);
+        }
+        const recordBtn = contextualButton(
+          t("Record meeting"),
+          title,
+          () => void recordMeeting(e, recordBtn),
+          "",
+          true,
+        );
+        recordBtn.setAttribute("data-focus-key", `agenda-record-${e.id}`);
+        actions.append(recordBtn);
         body.append(
           h(
             "div",
             { class: "ag-event", "data-source": e.source },
-            cardHeading(e.title || t("(no title)"), "ag-event-title"),
-            h("span", {
-              class: "hub-note",
-              text: `${whenLabel(e)} · ${sourceName(e.source)}`,
-            }),
+            h(
+              "div",
+              { class: "ag-event-info" },
+              cardHeading(title, "ag-event-title"),
+              h("span", {
+                class: "hub-note",
+                text: `${whenLabel(e)} · ${sourceName(e.source)}`,
+              }),
+            ),
+            actions,
           ),
         );
       }
@@ -569,6 +659,18 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
         }
       });
       proposalsBox.append(card);
+    }
+    if (pendingProposalFocusId) {
+      const targetId = pendingProposalFocusId;
+      pendingProposalFocusId = null;
+      for (const el of proposalsBox.querySelectorAll("[data-proposal-id]")) {
+        if (el.getAttribute("data-proposal-id") === targetId) {
+          const card = el as HTMLElement;
+          scrollIntoViewRespectingMotion(card, { block: "center" });
+          card.focus?.();
+          break;
+        }
+      }
     }
   }
 

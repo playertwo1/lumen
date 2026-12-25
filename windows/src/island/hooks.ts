@@ -631,20 +631,25 @@ function handleMochiPermissionRequest(island: Island, payload: HookPayload) {
     }
   };
 
+  const inlineInNanobot =
+    tool === "propor_delegacao" && State.painelNanobotVisible;
+
   armRequestTimeout(island, requestId);
   Sound.play("approval");
   if (State.pendingApproval) {
     State.approvalQueue.push(info);
     if (requestId) void Bridge.approvalAck(requestId);
-    offerToast();
+    if (!inlineInNanobot) offerToast();
     State.notify();
     return;
   }
 
   State.beginApproval(info);
   if (requestId) void Bridge.approvalAck(requestId);
-  offerToast();
-  island.alert("approval");
+  if (!inlineInNanobot) {
+    offerToast();
+    island.alert("approval");
+  }
   State.notify();
 }
 

@@ -12,7 +12,7 @@
 // Ajustes e no arquivo cifrado. O log (`audit`) recebe só uma etiqueta opaca da conversa, contagens e
 // o resultado; um teste confere que nenhum outro ponto deste arquivo escreve no log.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::Ordering;
@@ -939,6 +939,11 @@ pub(super) fn flush_saves() {
     }
 }
 
+/// Chaves `(chat, id)` de áudios ainda na fila ou em transcrição ativa (J1.6).
+pub(super) fn pending_audio_keys() -> HashSet<(String, String)> {
+    st().audio.pending_keys()
+}
+
 /// A cópia cifrada para a J2 (resumos, rascunhos, kanban): `None` enquanto ela não está aberta
 /// (WhatsApp pessoal desligado, ou o cofre do Windows sem chave).
 pub(crate) fn with_store<R>(f: impl FnOnce(&mut Store) -> R) -> Option<R> {
@@ -1289,7 +1294,9 @@ fn kick_worker(gen: u64) {
                 job
             };
             let Some(job) = next else { break };
+            let (chat, id) = (job.chat.clone(), job.id.clone());
             transcribe_one(gen, job).await;
+            st().audio.finish(&chat, &id);
         }
     });
 }
@@ -1307,6 +1314,10 @@ async fn transcribe_one(gen: u64, job: voz::Job) {
     let Some(provider) = provider else { return };
     let Some(transcribe) = voz::dictation_transcriber(voz::dictation_profile(APP.get())) else {
         audit(voz::Code::NoModel.audit_word(), Some(&job.chat), 0);
+        st().audio.finish(&job.chat, &job.id);
+        if let Some(app) = APP.get() {
+            super::resposta::spawn_after_cycle(app.clone());
+        }
         return;
     };
     let env = voz::Env {
@@ -1326,21 +1337,35 @@ async fn transcribe_one(gen: u64, job: voz::Job) {
                 if s.generation != gen || !decide(&job.chat, &s.prefs).reads() {
                     return;
                 }
-                if !s
-                    .store
-                    .as_mut()
-                    .is_some_and(|store| store.set_text(&job.chat, &job.id, voz::label(&text)))
-                {
+                if !s.store.as_mut().is_some_and(|store| {
+                    if store.set_text(&job.chat, &job.id, voz::label(&text)) {
+                        super::resposta::invalidate_chat(store, &job.chat);
+                        true
+                    } else {
+                        false
+                    }
+                }) {
                     return;
                 }
+                s.audio.finish(&job.chat, &job.id);
                 let pending = take_pending_save(&mut s);
                 audit("audio-transcrito", Some(&job.chat), 1);
                 pending
             };
             queue_save(pending);
             changed();
+            if let Some(app) = APP.get() {
+                super::resposta::spawn_after_cycle(app.clone());
+                crate::proativo::on_transcribed_message(app, &job.chat, &job.id);
+            }
         }
-        Err(code) => audit(code.audit_word(), Some(&job.chat), 0),
+        Err(code) => {
+            audit(code.audit_word(), Some(&job.chat), 0);
+            st().audio.finish(&job.chat, &job.id);
+            if let Some(app) = APP.get() {
+                super::resposta::spawn_after_cycle(app.clone());
+            }
+        }
     }
 }
 

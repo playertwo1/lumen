@@ -857,33 +857,6 @@ fn island_only(window: &WebviewWindow) -> Result<(), String> {
     crate::window_guard::only_window(window, crate::island::WINDOW_LABEL)
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ItemView {
-    pub id: u64,
-    pub kind: Kind,
-    /// The start of a text.
-    pub preview: String,
-    pub chars: usize,
-    /// A picture's small preview (a `data:` address).
-    pub thumb: String,
-    pub width: u32,
-    pub height: u32,
-    pub pinned: bool,
-    pub at_ms: u64,
-    pub source_app: Option<String>,
-    pub source_app_id: Option<String>,
-    pub files: Vec<String>,
-    pub persisted: bool,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ListView {
-    pub enabled: bool,
-    pub items: Vec<ItemView>,
-}
-
 #[cfg_attr(test, derive(Debug, PartialEq, Eq))]
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -984,34 +957,6 @@ fn write_item_to_clipboard(id: u64) -> Option<bool> {
         });
     }
     Some(ok)
-}
-
-#[tauri::command]
-pub fn clipboard_list(window: WebviewWindow) -> Result<ListView, String> {
-    clipboard_window_guard(&window)?;
-    Ok(with(|s| ListView {
-        enabled: s.prefs.enabled,
-        items: s
-            .history
-            .display_order()
-            .into_iter()
-            .map(|item| ItemView {
-                id: item.id,
-                kind: item.kind,
-                preview: item.preview.clone(),
-                chars: item.char_count,
-                thumb: item.thumb.clone(),
-                width: item.width,
-                height: item.height,
-                pinned: item.pinned,
-                at_ms: item.at_ms,
-                source_app: item.source_app.clone(),
-                source_app_id: item.source_app_id.clone(),
-                files: item.files.clone(),
-                persisted: item_is_persisted(s, item),
-            })
-            .collect(),
-    }))
 }
 
 fn build_search_result(

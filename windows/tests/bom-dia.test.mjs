@@ -744,3 +744,249 @@ test("confirmarAcao bloqueia cliques concorrentes enquanto a execução está em
   assert.equal(firstRes.ok, true);
   assert.equal(Falas.busy, false);
 });
+
+test("checkAdiadas remove instrucao silenciada (muted) e entrega bomDia vencido na mesma passada", async () => {
+  const prevInvoke = internals.invoke;
+  const shownCards = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "avisos_quiet_state") return { locked: false, busy: null };
+    if (cmd === "proativo_em_silencio") return false;
+    if (cmd === "proativo_pode_avisar") {
+      if (
+        args?.alertType === "instrucao" &&
+        args?.targetHash === "inst-muted"
+      ) {
+        return { allowed: false, resumeNotice: false, muted: true };
+      }
+      return { allowed: true, resumeNotice: false, muted: false };
+    }
+    return prevInvoke(cmd, args);
+  };
+  try {
+    const testHost = {
+      alert: () => {
+        shownCards.push(Falas.current);
+        return true;
+      },
+    };
+    const t0 = new Date(2026, 11, 20, 9, 0, 0);
+    Falas.show(testHost, {
+      kind: "instrucao",
+      instrucaoId: "inst-muted",
+      title: "O Lumen deu uma olhada",
+      lines: ["Checagem silenciada."],
+      actions: ["depois", "menosDisso"],
+    });
+    Falas.adiarDepois(t0, 15 * 60 * 1000);
+
+    Falas.show(testHost, {
+      kind: "bomDia",
+      title: "Bom dia!",
+      lines: ["1 tarefa para hoje."],
+      actions: ["verDia", "depois"],
+    });
+    Falas.adiarDepois(t0, 30 * 60 * 1000);
+    shownCards.length = 0;
+
+    await Falas.checkAdiadas(testHost, new Date(2026, 11, 20, 9, 35, 0));
+
+    assert.equal(shownCards.length, 1);
+    assert.equal(shownCards[0].kind, "bomDia");
+    assert.equal(
+      Falas.adiadasEmMemoria.length,
+      0,
+      "instrucao silenciada e bomDia entregue devem sair da memória",
+    );
+    assert.equal(
+      localStorage.getItem("lumen.falas.adiadas"),
+      null,
+      "instrucao silenciada e bomDia entregue devem sair do armazenamento persistido",
+    );
+  } finally {
+    internals.invoke = prevInvoke;
+    Falas.current = null;
+  }
+});
+
+test("checkAdiadas mantém entrada em backoff temporário na fila e entrega outra categoria liberada", async () => {
+  const prevInvoke = internals.invoke;
+  const shownCards = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "avisos_quiet_state") return { locked: false, busy: null };
+    if (cmd === "proativo_em_silencio") return false;
+    if (cmd === "proativo_pode_avisar") {
+      if (
+        args?.alertType === "instrucao" &&
+        args?.targetHash === "inst-backoff"
+      ) {
+        return { allowed: false, resumeNotice: false, muted: false };
+      }
+      return { allowed: true, resumeNotice: false, muted: false };
+    }
+    return prevInvoke(cmd, args);
+  };
+  try {
+    const testHost = {
+      alert: () => {
+        shownCards.push(Falas.current);
+        return true;
+      },
+    };
+    const t0 = new Date(2026, 11, 20, 9, 0, 0);
+    Falas.show(testHost, {
+      kind: "instrucao",
+      instrucaoId: "inst-backoff",
+      title: "O Lumen deu uma olhada",
+      lines: ["Em recuo temporário."],
+      actions: ["depois"],
+    });
+    Falas.adiarDepois(t0, 15 * 60 * 1000);
+
+    Falas.show(testHost, {
+      kind: "bomDia",
+      title: "Bom dia!",
+      lines: ["Resumo da manhã."],
+      actions: ["verDia", "depois"],
+    });
+    Falas.adiarDepois(t0, 30 * 60 * 1000);
+    shownCards.length = 0;
+
+    await Falas.checkAdiadas(testHost, new Date(2026, 11, 20, 9, 35, 0));
+
+    assert.equal(shownCards.length, 1);
+    assert.equal(shownCards[0].kind, "bomDia");
+    assert.equal(Falas.adiadasEmMemoria.length, 1);
+    assert.equal(Falas.adiadasEmMemoria[0].fala.kind, "instrucao");
+    assert.equal(Falas.adiadasEmMemoria[0].targetHash, "inst-backoff");
+    const persisted = JSON.parse(
+      localStorage.getItem("lumen.falas.adiadas") ?? "[]",
+    );
+    assert.equal(persisted.length, 1);
+    assert.equal(persisted[0].kind, "instrucao");
+    assert.equal(persisted[0].targetHash, "inst-backoff");
+  } finally {
+    internals.invoke = prevInvoke;
+    Falas.current = null;
+  }
+});
+
+test("checkAdiadas interrompe o laço no silêncio global do OS sem descartar entradas válidas", async () => {
+  const prevInvoke = internals.invoke;
+  const shownCards = [];
+  let policyQueries = 0;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "avisos_quiet_state") return { locked: true, busy: null };
+    if (cmd === "proativo_em_silencio") return false;
+    if (cmd === "proativo_pode_avisar") {
+      policyQueries += 1;
+      return { allowed: true, resumeNotice: false, muted: false };
+    }
+    return prevInvoke(cmd, args);
+  };
+  try {
+    const testHost = {
+      alert: () => {
+        shownCards.push(Falas.current);
+        return true;
+      },
+    };
+    const t0 = new Date(2026, 11, 20, 9, 0, 0);
+    Falas.show(testHost, {
+      kind: "instrucao",
+      instrucaoId: "inst-os-quiet",
+      title: "O Lumen deu uma olhada",
+      lines: ["Checagem válida."],
+      actions: ["depois"],
+    });
+    Falas.adiarDepois(t0, 15 * 60 * 1000);
+
+    Falas.show(testHost, {
+      kind: "bomDia",
+      title: "Bom dia!",
+      lines: ["Resumo da manhã."],
+      actions: ["verDia", "depois"],
+    });
+    Falas.adiarDepois(t0, 30 * 60 * 1000);
+    shownCards.length = 0;
+
+    await Falas.checkAdiadas(testHost, new Date(2026, 11, 20, 9, 35, 0));
+
+    assert.equal(shownCards.length, 0);
+    assert.equal(
+      policyQueries,
+      0,
+      "silêncio global do OS deve interromper antes de consultar política",
+    );
+    assert.equal(Falas.adiadasEmMemoria.length, 2);
+    const persisted = JSON.parse(
+      localStorage.getItem("lumen.falas.adiadas") ?? "[]",
+    );
+    assert.equal(persisted.length, 2);
+  } finally {
+    internals.invoke = prevInvoke;
+    Falas.current = null;
+  }
+});
+
+test("checkAdiadas ordena vencidas por untilMs crescente, entrega no máximo uma e respeita resumeNotice", async () => {
+  const prevInvoke = internals.invoke;
+  const shownCards = [];
+  let resumeNoticeMode = false;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "avisos_quiet_state") return { locked: false, busy: null };
+    if (cmd === "proativo_em_silencio") return false;
+    if (cmd === "proativo_pode_avisar") {
+      if (resumeNoticeMode) {
+        return { allowed: false, resumeNotice: true, muted: false };
+      }
+      return { allowed: true, resumeNotice: false, muted: false };
+    }
+    return prevInvoke(cmd, args);
+  };
+  try {
+    const testHost = {
+      alert: () => {
+        shownCards.push(Falas.current);
+        return true;
+      },
+    };
+    const t0 = new Date(2026, 11, 20, 9, 0, 0);
+    // Enfileira bomDia com vencimento posterior antes de instrucao com vencimento anterior.
+    Falas.show(testHost, {
+      kind: "bomDia",
+      title: "Bom dia!",
+      lines: ["Vence depois."],
+      actions: ["verDia", "depois"],
+    });
+    Falas.adiarDepois(t0, 30 * 60 * 1000);
+
+    Falas.show(testHost, {
+      kind: "instrucao",
+      instrucaoId: "inst-first",
+      title: "O Lumen deu uma olhada",
+      lines: ["Vence primeiro."],
+      actions: ["depois"],
+    });
+    Falas.adiarDepois(t0, 15 * 60 * 1000);
+    shownCards.length = 0;
+
+    // Com resumeNotice, mostra autoPausa e sai sem remover as adiadas.
+    resumeNoticeMode = true;
+    await Falas.checkAdiadas(testHost, new Date(2026, 11, 20, 9, 35, 0));
+    assert.equal(shownCards.length, 1);
+    assert.equal(shownCards[0].kind, "autoPausa");
+    assert.equal(Falas.adiadasEmMemoria.length, 2);
+
+    // Sem resumeNotice, entrega primeiro a de menor untilMs e deixa a segunda para o próximo ciclo.
+    resumeNoticeMode = false;
+    shownCards.length = 0;
+    await Falas.checkAdiadas(testHost, new Date(2026, 11, 20, 9, 35, 0));
+    assert.equal(shownCards.length, 1);
+    assert.equal(shownCards[0].kind, "instrucao");
+    assert.equal(Falas.adiadasEmMemoria.length, 1);
+    assert.equal(Falas.adiadasEmMemoria[0].fala.kind, "bomDia");
+  } finally {
+    internals.invoke = prevInvoke;
+    Falas.current = null;
+  }
+});

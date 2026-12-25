@@ -322,6 +322,156 @@ export function button(
   }) as HTMLButtonElement;
 }
 
+export type AsyncActionControl =
+  | HTMLButtonElement
+  | HTMLInputElement
+  | HTMLSelectElement
+  | HTMLTextAreaElement;
+
+export interface AsyncActionRunOptions {
+  /** Botão ativo que disparou a ação (recebe aria-busy, aria-disabled e texto pendente opcional). */
+  button?: HTMLButtonElement | null;
+  /** Controles extras que ficam desabilitados junto com o botão ativo enquanto a ação roda. */
+  controls?: readonly (AsyncActionControl | null | undefined)[];
+  /** Texto temporário exibido no botão ativo sem remover nós filhos não-texto (ex.: ícones/pontos). */
+  pendingText?: string;
+}
+
+export interface AsyncActionGuard {
+  /** Verdadeiro enquanto uma ação assíncrona neste grupo está em andamento. */
+  readonly busy: boolean;
+  /**
+   * Executa `task` com bloqueio de execução única (single-flight).
+   * Restaura todos os controles no bloco `finally` antes de propagar qualquer erro.
+   */
+  run<T>(
+    task: () => Promise<T>,
+    opts?: AsyncActionRunOptions,
+  ): Promise<{ ran: false } | { ran: true; value: T }>;
+}
+
+function replaceButtonTextPreservingChildren(
+  btn: HTMLButtonElement,
+  pendingText: string,
+): () => void {
+  const directTextNodes = Array.from(btn.childNodes).filter(
+    (node): node is Text => node.nodeType === 3,
+  );
+  if (directTextNodes.length === 0) {
+    const added = document.createTextNode(pendingText);
+    btn.append(added);
+    return () => {
+      if (added.parentNode === btn) btn.removeChild(added);
+    };
+  }
+  const snapshots = directTextNodes.map((node) => ({
+    node,
+    data: node.data,
+  }));
+  const primary =
+    snapshots.find((entry) => entry.data.trim().length > 0) ?? snapshots[0];
+  for (const entry of snapshots) {
+    entry.node.data = entry === primary ? pendingText : "";
+  }
+  return () => {
+    for (const entry of snapshots) {
+      entry.node.data = entry.data;
+    }
+  };
+}
+
+/**
+ * Garante execução única para ações assíncronas em um ou mais controles do Hub.
+ * Desabilita os controles agrupados, marca `aria-disabled` e `aria-busy` no botão ativo
+ * e restaura tudo no `finally` antes de qualquer tratamento de erro do chamador.
+ */
+export function createAsyncActionGuard(
+  defaultControls?:
+    | readonly (AsyncActionControl | null | undefined)[]
+    | (() => readonly (AsyncActionControl | null | undefined)[]),
+): AsyncActionGuard {
+  let active = false;
+
+  const resolveDefaultControls = (): readonly (
+    | AsyncActionControl
+    | null
+    | undefined
+  )[] =>
+    typeof defaultControls === "function"
+      ? defaultControls()
+      : (defaultControls ?? []);
+
+  return {
+    get busy() {
+      return active;
+    },
+    async run<T>(
+      task: () => Promise<T>,
+      opts: AsyncActionRunOptions = {},
+    ): Promise<{ ran: false } | { ran: true; value: T }> {
+      if (active) return { ran: false };
+      active = true;
+
+      const activeButton = opts.button ?? null;
+      const controlSet = new Set<AsyncActionControl>();
+      for (const el of resolveDefaultControls()) {
+        if (el) controlSet.add(el);
+      }
+      for (const el of opts.controls ?? []) {
+        if (el) controlSet.add(el);
+      }
+      if (activeButton) controlSet.add(activeButton);
+
+      const snapshots = [...controlSet].map((el) => ({
+        el,
+        disabled: Boolean(el.disabled),
+      }));
+      for (const { el } of snapshots) {
+        el.disabled = true;
+      }
+
+      let prevAriaDisabled: string | null = null;
+      let prevAriaBusy: string | null = null;
+      let restoreText: (() => void) | null = null;
+      if (activeButton) {
+        prevAriaDisabled = activeButton.getAttribute("aria-disabled");
+        prevAriaBusy = activeButton.getAttribute("aria-busy");
+        activeButton.setAttribute("aria-disabled", "true");
+        activeButton.setAttribute("aria-busy", "true");
+        if (opts.pendingText !== undefined) {
+          restoreText = replaceButtonTextPreservingChildren(
+            activeButton,
+            opts.pendingText,
+          );
+        }
+      }
+
+      try {
+        const value = await task();
+        return { ran: true, value };
+      } finally {
+        for (const { el, disabled } of snapshots) {
+          el.disabled = disabled;
+        }
+        if (activeButton) {
+          if (prevAriaDisabled === null) {
+            activeButton.removeAttribute("aria-disabled");
+          } else {
+            activeButton.setAttribute("aria-disabled", prevAriaDisabled);
+          }
+          if (prevAriaBusy === null) {
+            activeButton.removeAttribute("aria-busy");
+          } else {
+            activeButton.setAttribute("aria-busy", prevAriaBusy);
+          }
+          restoreText?.();
+        }
+        active = false;
+      }
+    },
+  };
+}
+
 /**
  * Faixa "Avisos pausados" com "Religar": a mesma nas páginas Avisos e Resumo e vigias. Quem decide
  * a pausa é o Rust; aqui só se mostra e se chama o religar.

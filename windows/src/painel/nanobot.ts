@@ -2,15 +2,31 @@
 // Todo texto entra via textContent; nunca HTML cru. Sem nanobot ou Ollama, mostra
 // apenas instruções manuais e nunca instala nem baixa nada.
 
-import type { NanobotMessage, NanobotProviderStatus } from "../core/bridge";
+import type {
+  NanobotDelegationStatus,
+  NanobotMessage,
+  NanobotProviderStatus,
+  NanobotStreamEvent,
+} from "../core/bridge";
+import {
+  alertBanner,
+  announce,
+  resetBannerDedupe,
+  statusBanner,
+} from "../core/live-region";
 import {
   findNanobotProvider,
   isNanobotBusy,
   isNanobotReady,
+  type NanobotDelegationCard,
+  type NanobotToolCall,
   type NanobotViewState,
 } from "../core/nanobot";
 import { t } from "../i18n/i18n";
-import { h, scrollableRegion } from "../views/dom";
+import { armedActionButton, h, scrollableRegion } from "../views/dom";
+import { type BottomPin, pinToBottom } from "../views/stick-to-bottom";
+
+const DELEGATION_CLICK_GUARD_MS = 600;
 
 export interface NanobotPaneCallbacks {
   onSend: (text: string) => void;
@@ -26,6 +42,138 @@ export interface NanobotPaneCallbacks {
   onSaveKey: (provider: string, apiKey: string) => void;
   onDeleteKey: (provider: string) => void;
   onLogin: (provider: string, model: string) => void;
+  onApproveDelegation?: (requestId: string) => void;
+  onDenyDelegation?: (requestId: string) => void;
+}
+
+const DELEGATION_STATUS_LABELS: Record<NanobotDelegationStatus, string> = {
+  pending: "Aguardando aprovação",
+  started: "Sessão aberta",
+  failed: "Falha ao abrir sessão",
+  denied: "Negado",
+  timed_out: "Expirado sem clique",
+  cancelled: "Cancelado",
+  paused: "Cancelado pela pausa",
+};
+
+function toolCallStatusLabel(status: string): string {
+  switch (status.toLowerCase()) {
+    case "pending":
+      return "pendente";
+    case "in_progress":
+    case "running":
+      return "em andamento";
+    case "completed":
+    case "done":
+      return "concluída";
+    case "failed":
+    case "error":
+      return "falhou";
+    default:
+      return status;
+  }
+}
+
+function toolCallItem(tc: NanobotToolCall): HTMLElement {
+  const statusText = toolCallStatusLabel(tc.status);
+  return h(
+    "div",
+    {
+      class: "pn-nb-tool-call",
+      "data-tool-call-id": tc.toolCallId,
+      "data-status": tc.status,
+    },
+    h("span", {
+      class: "pn-nb-tool-call-title",
+      text: `Ferramenta: ${tc.title}`,
+    }),
+    h("span", {
+      class: "pn-nb-tool-call-status",
+      text: statusText,
+    }),
+  );
+}
+
+function delegationCard(
+  card: NanobotDelegationCard,
+  cb: NanobotPaneCallbacks,
+): HTMLElement {
+  const statusLabel = DELEGATION_STATUS_LABELS[card.status] ?? card.status;
+  const guarded = (action: ((requestId: string) => void) | undefined) => () => {
+    if (!action || card.status !== "pending") return;
+    if (performance.now() - card.shownAt < DELEGATION_CLICK_GUARD_MS) return;
+    action(card.requestId);
+  };
+
+  const actions =
+    card.status === "pending"
+      ? h(
+          "div",
+          { class: "pn-nb-delegation-actions" },
+          h("button", {
+            type: "button",
+            class: "pn-btn pn-nb-delegation-deny",
+            text: "Negar",
+            onclick: guarded(cb.onDenyDelegation),
+          }),
+          h("button", {
+            type: "button",
+            class: "pn-btn primary pn-nb-delegation-approve",
+            text: "Aprovar",
+            onclick: guarded(cb.onApproveDelegation),
+          }),
+        )
+      : null;
+
+  const errorEl =
+    card.status === "failed" && card.error
+      ? h("div", {
+          class: "pn-nb-delegation-error",
+          text: `Motivo da falha: ${card.error}`,
+        })
+      : null;
+
+  return h(
+    "div",
+    {
+      class: `pn-nb-delegation pn-nb-delegation-${card.status}`,
+      "data-proposta-id": card.propostaId,
+      "data-request-id": card.requestId,
+      "data-status": card.status,
+    },
+    h(
+      "div",
+      { class: "pn-nb-delegation-head" },
+      h("span", {
+        class: "pn-nb-delegation-title",
+        text: "Pedido de delegação · Risco alto",
+      }),
+      h("span", {
+        class: "pn-nb-delegation-status",
+        text: statusLabel,
+      }),
+    ),
+    h(
+      "div",
+      { class: "pn-nb-delegation-meta" },
+      h("span", { class: "pn-nb-delegation-label", text: "Agente: " }),
+      h("span", { class: "pn-nb-delegation-agent", text: card.rotulo }),
+    ),
+    h(
+      "div",
+      { class: "pn-nb-delegation-meta" },
+      h("span", { class: "pn-nb-delegation-label", text: "Pasta: " }),
+      h("code", { class: "pn-nb-delegation-folder", text: card.pasta }),
+    ),
+    h(
+      "div",
+      { class: "pn-nb-delegation-task-wrap" },
+      h("div", { class: "pn-nb-delegation-label", text: "Tarefa:" }),
+      h("div", { class: "pn-nb-delegation-task", text: card.tarefa }),
+    ),
+    errorEl,
+    actions,
+  );
 }
 
 function messageBubble(
@@ -86,6 +234,7 @@ function setupNotice(
       h("button", {
         type: "button",
         class: "pn-btn",
+        "data-focus-key": "nanobot:retry",
         text: t("Check again"),
         onclick: onRetry,
       }),
@@ -117,19 +266,25 @@ function modelPickerPanel(
     { kind: "local", title: t("Local") },
   ];
 
+  const radios: Array<{ id: string; el: HTMLButtonElement }> = [];
   const groupEls = groups.map((g) => {
     const items = providers.filter((p) => p.kind === g.kind);
+    const groupLabelId = `pn-nb-picker-group-${g.kind}`;
     return h(
       "div",
       { class: "pn-nb-picker-group", "data-group": g.kind },
-      h("div", { class: "pn-nb-picker-group-label", text: g.title }),
+      h("div", {
+        id: groupLabelId,
+        class: "pn-nb-picker-group-label",
+        text: g.title,
+      }),
       g.note ? h("p", { class: "pn-nb-picker-note", text: g.note }) : null,
       h(
         "div",
         {
           class: "pn-nb-provider-list",
-          role: "radiogroup",
-          "aria-label": g.title,
+          role: "group",
+          "aria-labelledby": groupLabelId,
         },
         ...items.map((p) => {
           const active = selected?.id === p.id;
@@ -142,28 +297,80 @@ function modelPickerPanel(
                   text: p.configured ? t("Ready") : t("Set up"),
                 })
               : null;
-          return h(
+          const btn = h(
             "button",
             {
               type: "button",
               role: "radio",
               "aria-checked": String(active),
+              tabindex: active ? "0" : "-1",
               class: active ? "pn-nb-provider on" : "pn-nb-provider",
               "data-provider": p.id,
+              "data-focus-key": `nanobot:provider:${p.id}`,
               disabled: state.pickerBusy,
               onclick: () => cb.onSelectProvider(p.id),
             },
             h("span", { text: providerLabel(p) }),
             badge,
-          );
+          ) as HTMLButtonElement;
+          radios.push({ id: p.id, el: btn });
+          return btn;
         }),
       ),
     );
   });
 
+  if (
+    radios.length > 0 &&
+    !radios.some((r) => r.el.getAttribute("tabindex") === "0")
+  ) {
+    radios[0].el.setAttribute("tabindex", "0");
+    radios[0].el.tabIndex = 0;
+  }
+
+  const radiogroup = h(
+    "div",
+    {
+      class: "pn-nb-radiogroup",
+      role: "radiogroup",
+      "aria-labelledby": "pn-nb-picker-title",
+    },
+    ...groupEls,
+  );
+  radiogroup.addEventListener("keydown", (ev: KeyboardEvent) => {
+    if (state.pickerBusy || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (radios.length === 0) return;
+    const activeEl = document.activeElement as HTMLElement | null;
+    const currentIndex = radios.findIndex(
+      (r) => r.el === activeEl || r.el === ev.target,
+    );
+    if (currentIndex === -1) return;
+    let nextIndex = -1;
+    if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
+      nextIndex = (currentIndex + 1) % radios.length;
+    } else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
+      nextIndex = (currentIndex - 1 + radios.length) % radios.length;
+    } else if (ev.key === "Home") {
+      nextIndex = 0;
+    } else if (ev.key === "End") {
+      nextIndex = radios.length - 1;
+    }
+    if (nextIndex === -1) return;
+    ev.preventDefault();
+    for (let i = 0; i < radios.length; i++) {
+      const isNext = i === nextIndex;
+      radios[i].el.setAttribute("tabindex", isNext ? "0" : "-1");
+      radios[i].el.tabIndex = isNext ? 0 : -1;
+    }
+    const next = radios[nextIndex];
+    next.el.focus();
+    cb.onSelectProvider(next.id);
+  });
+
   const modelInput = h("input", {
     type: "text",
     class: "pn-nb-field-input pn-nb-model-input",
+    "data-focus-key": "nanobot:picker:model",
     placeholder: selected?.defaultModel ?? "",
     "aria-label": t("Model"),
     disabled: state.pickerBusy,
@@ -181,6 +388,7 @@ function modelPickerPanel(
     baseInput = h("input", {
       type: "url",
       class: "pn-nb-field-input pn-nb-base-input",
+      "data-focus-key": "nanobot:picker:api-base",
       placeholder: selected.defaultApiBase || "https://api.example.com/v1",
       "aria-label": t("API address"),
       disabled: state.pickerBusy,
@@ -198,6 +406,7 @@ function modelPickerPanel(
       type: "password",
       autocomplete: "off",
       class: "pn-nb-field-input pn-nb-key-input",
+      "data-focus-key": "nanobot:picker:api-key",
       placeholder: selected.configured
         ? t("API key stored in Credential Manager")
         : t("API key"),
@@ -212,6 +421,7 @@ function modelPickerPanel(
       h("button", {
         type: "button",
         class: "pn-btn pn-nb-login-btn",
+        "data-focus-key": "nanobot:picker:login",
         text: t("Sign in"),
         disabled: state.pickerBusy || !state.status?.nanobotInstalled,
         onclick: () => cb.onLogin(selected.cliName, modelInput.value),
@@ -224,6 +434,7 @@ function modelPickerPanel(
       h("button", {
         type: "button",
         class: "pn-btn pn-nb-save-key-btn",
+        "data-focus-key": "nanobot:picker:save-key",
         text: t("Save key"),
         disabled: state.pickerBusy,
         onclick: () => {
@@ -238,6 +449,7 @@ function modelPickerPanel(
         h("button", {
           type: "button",
           class: "pn-btn pn-nb-delete-key-btn",
+          "data-focus-key": "nanobot:picker:delete-key",
           text: t("Delete key"),
           disabled: state.pickerBusy,
           onclick: () => cb.onDeleteKey(selected.id),
@@ -250,6 +462,7 @@ function modelPickerPanel(
       h("button", {
         type: "button",
         class: "pn-btn primary pn-nb-save-model-btn",
+        "data-focus-key": "nanobot:picker:save-model",
         text: t("Save"),
         disabled: state.pickerBusy,
         onclick: () =>
@@ -262,9 +475,17 @@ function modelPickerPanel(
     );
   }
 
-  return h(
+  if (!state.pickerMessage) {
+    resetBannerDedupe("nanobot-picker-msg", "polite");
+  }
+  if (!state.pickerError) {
+    resetBannerDedupe("nanobot-picker-err", "assertive");
+  }
+
+  const pickerEl = h(
     "div",
     {
+      id: "pn-nb-picker",
       class: "pn-nb-picker",
       role: "region",
       "aria-label": t("Choose model and account"),
@@ -273,17 +494,19 @@ function modelPickerPanel(
       "div",
       { class: "pn-nb-picker-head" },
       h("div", {
+        id: "pn-nb-picker-title",
         class: "pn-nb-picker-title",
         text: t("Choose model and account"),
       }),
       h("button", {
         type: "button",
         class: "pn-btn",
+        "data-focus-key": "nanobot:picker:close",
         text: t("Close"),
         onclick: cb.onTogglePicker,
       }),
     ),
-    ...groupEls,
+    radiogroup,
     selected
       ? h(
           "div",
@@ -314,35 +537,117 @@ function modelPickerPanel(
               )
             : null,
           state.pickerMessage
-            ? h("div", {
+            ? statusBanner({
                 class: "pn-nb-picker-msg",
                 text: state.pickerMessage,
+                dedupeKey: "nanobot-picker-msg",
               })
             : null,
           state.pickerError
-            ? h("div", {
+            ? alertBanner({
                 class: "pn-nb-picker-err",
                 text: state.pickerError,
+                dedupeKey: "nanobot-picker-err",
               })
             : null,
           h("div", { class: "pn-nb-picker-actions" }, ...actions),
         )
       : null,
   );
+  pickerEl.addEventListener("keydown", (ev: KeyboardEvent) => {
+    if (ev.key !== "Escape") return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    cb.onTogglePicker();
+  });
+  return pickerEl;
 }
 
-export function nanobotPane(
-  state: NanobotViewState,
-  cb: NanobotPaneCallbacks,
-): HTMLElement {
-  const status = state.status;
-  const busy = isNanobotBusy(state);
-  const ready = isNanobotReady(status);
-  const hasMessages = state.messages.length > 0 || state.streamingId !== null;
+export interface NanobotPaneController {
+  readonly el: HTMLElement;
+  sync(state: NanobotViewState): void;
+  applyEvent(state: NanobotViewState, event: NanobotStreamEvent): void;
+  stickToBottom(): void;
+  destroy(): void;
+}
 
-  const modelButtonText = status?.model
-    ? `${t("Model")}: ${status.model}`
-    : t("Model");
+function setDisabled(
+  el: HTMLButtonElement | HTMLTextAreaElement,
+  disabled: boolean,
+) {
+  el.disabled = disabled;
+  if (disabled) el.setAttribute("disabled", "");
+  else el.removeAttribute("disabled");
+}
+
+function bannerSignature(state: NanobotViewState): string {
+  const s = state.status;
+  if (!s) return "none";
+  return [
+    s.ephemeral ? "1" : "0",
+    s.nanobotInstalled ? "1" : "0",
+    s.usesLocalOllama ? "1" : "0",
+    s.ollamaReachable ? "1" : "0",
+    s.configPath ?? "",
+  ].join("|");
+}
+
+function pickerSignature(state: NanobotViewState): string {
+  if (!state.pickerOpen) return "closed";
+  const s = state.status;
+  const providers = (s?.providers ?? [])
+    .map((p) => `${p.id}:${p.configured ? "1" : "0"}:${p.apiBase}`)
+    .join(",");
+  return [
+    state.pickerProvider,
+    state.pickerBusy ? "1" : "0",
+    state.pickerMessage ?? "",
+    state.pickerError ?? "",
+    s?.model ?? "",
+    s?.nanobotInstalled ? "1" : "0",
+    providers,
+  ].join("|");
+}
+
+export function createNanobotPaneController(
+  initialState: NanobotViewState,
+  cb: NanobotPaneCallbacks,
+): NanobotPaneController {
+  let currentState = initialState;
+  let destroyed = false;
+
+  const modelBtn = h("button", {
+    type: "button",
+    class: "pn-btn pn-nb-model-btn",
+    "data-focus-key": "nanobot:model-btn",
+    "aria-expanded": "false",
+    "aria-controls": "pn-nb-picker",
+    text: t("Model"),
+    onclick: cb.onTogglePicker,
+  }) as HTMLButtonElement;
+
+  const clearBtn = armedActionButton({
+    idleText: t("Clear conversation"),
+    armedText: t("Confirm: clear conversation"),
+    manageBusy: false,
+    isBusy: () => isNanobotBusy(currentState),
+    attrs: {
+      class: "pn-btn pn-nb-clear",
+      "data-focus-key": "nanobot:clear",
+    },
+    onConfirm: () => {
+      cb.onClear();
+    },
+  });
+
+  const stopClearBtn = h("button", {
+    type: "button",
+    class: "pn-btn pn-nb-clear",
+    "data-focus-key": "nanobot:clear",
+    text: t("Stop and clear"),
+    onclick: () => cb.onClear(),
+  }) as HTMLButtonElement;
+
   const head = h(
     "div",
     { class: "pn-nb-head" },
@@ -350,127 +655,87 @@ export function nanobotPane(
       "div",
       { class: "pn-nb-head-left" },
       h("h2", { class: "pn-title pn-nb-title", text: "nanobot" }),
-      h("button", {
-        type: "button",
-        class: state.pickerOpen
-          ? "pn-btn primary pn-nb-model-btn"
-          : "pn-btn pn-nb-model-btn",
-        "aria-expanded": String(state.pickerOpen),
-        "aria-label": t("Choose model and account"),
-        text: modelButtonText,
-        onclick: cb.onTogglePicker,
-      }),
+      modelBtn,
     ),
-    hasMessages
-      ? h("button", {
-          type: "button",
-          class: "pn-btn pn-nb-clear",
-          text: t("Clear conversation"),
-          disabled: busy,
-          onclick: cb.onClear,
-        })
-      : null,
   );
-
-  const picker = state.pickerOpen ? modelPickerPanel(state, cb) : null;
-
-  const banners: HTMLElement[] = [];
-  if (status?.ephemeral) {
-    banners.push(
-      h("div", {
-        class: "pn-nb-ephemeral",
-        text: t(
-          "System vault unavailable: this conversation stays in memory only.",
-        ),
-      }),
-    );
-  }
-  if (status && !status.nanobotInstalled) {
-    banners.push(
-      setupNotice(
-        t("nanobot is not installed"),
-        t(
-          "Lumen does not install nanobot or download models automatically. Install it manually in your terminal and check again.",
-        ),
-        ["uv tool install nanobot-ai", "pip install nanobot-ai"],
-        status.configPath,
-        cb.onRetry,
-      ),
-    );
-  } else if (status?.usesLocalOllama && !status.ollamaReachable) {
-    banners.push(
-      setupNotice(
-        t("Ollama is not reachable locally"),
-        t(
-          "Start Ollama locally (ollama serve) and pull a model (for example: ollama pull llama3.2). Lumen never downloads models automatically. You can change the model in config.json.",
-        ),
-        ["ollama serve", "ollama pull llama3.2"],
-        status.configPath,
-        cb.onRetry,
-      ),
-    );
-  }
-
-  const logItems: HTMLElement[] = [];
-  if (state.messages.length === 0 && !state.streamingId) {
-    logItems.push(
-      h("div", {
-        class: "pn-nb-empty",
-        text: t(
-          "Start a conversation with nanobot. Work requests for Claude, Codex or agy appear as a card and only run after your click.",
-        ),
-      }),
-    );
-  } else {
-    for (const msg of state.messages as NanobotMessage[]) {
-      logItems.push(messageBubble(msg.role, msg.content));
-    }
-    if (state.streamingId !== null) {
-      logItems.push(
-        messageBubble("assistant", state.streamingText || t("Thinking…"), true),
-      );
-    }
-  }
 
   const log = scrollableRegion(
-    h(
-      "div",
-      {
-        class: "pn-nb-log",
-        role: "log",
-        "aria-live": "polite",
-      },
-      ...logItems,
-    ),
+    h("div", {
+      class: "pn-nb-log",
+      "data-focus-key": "nanobot:log",
+      role: "log",
+      "aria-live": "polite",
+    }),
     t("Conversation with nanobot"),
   );
+  const pin: BottomPin = pinToBottom(log);
 
-  const errorBanner = state.error
-    ? h("div", {
-        class: "pn-nb-error",
-        text: state.error,
-      })
-    : null;
+  let emptyEl: HTMLElement | null = null;
+  const messageNodes = new Map<string, HTMLElement>();
+  let toolCallEls: HTMLElement[] = [];
+  let delegationEls: HTMLElement[] = [];
+  let streamingEl: HTMLElement | null = null;
+  let streamingTextEl: HTMLElement | null = null;
+
+  let pickerEl: HTMLElement | null = null;
+  let lastPickerKey = "closed";
+
+  let bannerEls: HTMLElement[] = [];
+  let lastBannerKey = "";
+
+  let errorEl: HTMLElement | null = null;
+  let errorTextEl: HTMLElement | null = null;
+  let retryBtn: HTMLButtonElement | null = null;
 
   const textarea = h("textarea", {
     class: "pn-nb-input",
+    "data-focus-key": "nanobot:input",
     rows: "2",
     placeholder: t("Ask nanobot or request work for your agents…"),
     "aria-label": t("nanobot message"),
-    disabled: busy || !ready,
   }) as HTMLTextAreaElement;
-  textarea.value = state.draft;
+
+  const updateSendDisabled = () => {
+    const ready = isNanobotReady(currentState.status);
+    setDisabled(sendBtn, !ready || !textarea.value.trim());
+  };
 
   const submit = () => {
     const text = textarea.value.trim();
-    if (!text || busy || !ready) return;
+    if (
+      !text ||
+      isNanobotBusy(currentState) ||
+      !isNanobotReady(currentState.status)
+    ) {
+      return;
+    }
     textarea.value = "";
     cb.onDraftChange("");
+    updateSendDisabled();
     cb.onSend(text);
   };
 
+  const sendBtn = h("button", {
+    type: "button",
+    class: "pn-btn primary pn-nb-send",
+    "data-focus-key": "nanobot:action",
+    text: t("Send"),
+    onclick: submit,
+  }) as HTMLButtonElement;
+
+  const stopBtn = h("button", {
+    type: "button",
+    class: "pn-btn pn-nb-stop",
+    "data-focus-key": "nanobot:action",
+    text: t("Stop"),
+    onclick: cb.onStop,
+  }) as HTMLButtonElement;
+
+  let activeActionBtn: HTMLButtonElement = sendBtn;
+
   textarea.addEventListener("input", () => {
     cb.onDraftChange(textarea.value);
+    if (activeActionBtn === sendBtn) updateSendDisabled();
   });
   textarea.addEventListener("keydown", (ev: KeyboardEvent) => {
     if (ev.key === "Enter" && !ev.shiftKey) {
@@ -478,29 +743,6 @@ export function nanobotPane(
       submit();
     }
   });
-
-  const actionBtn = busy
-    ? h("button", {
-        type: "button",
-        class: "pn-btn pn-nb-stop",
-        text: t("Stop"),
-        onclick: cb.onStop,
-      })
-    : h("button", {
-        type: "button",
-        class: "pn-btn primary pn-nb-send",
-        text: t("Send"),
-        disabled: !ready || !state.draft.trim(),
-        onclick: submit,
-      });
-
-  // Atualiza disabled do botão Enviar enquanto digita sem redesenhar toda a aba.
-  if (!busy) {
-    const sendBtn = actionBtn as HTMLButtonElement;
-    textarea.addEventListener("input", () => {
-      sendBtn.disabled = !ready || !textarea.value.trim();
-    });
-  }
 
   const composer = h(
     "form",
@@ -512,20 +754,440 @@ export function nanobotPane(
       },
     },
     textarea,
-    actionBtn,
+    sendBtn,
   );
 
-  return h(
+  const root = h(
     "section",
     {
       class: "pn-nb",
       "aria-label": t("Conversation with nanobot"),
     },
     head,
-    picker,
-    ...banners,
     log,
-    errorBanner,
     composer,
   );
+
+  function ensureEmptyNotice() {
+    if (!emptyEl) {
+      emptyEl = h("div", {
+        class: "pn-nb-empty",
+        text: t(
+          "Start a conversation with nanobot. Work requests for Claude, Codex or agy appear as a card and only run after your click.",
+        ),
+      });
+    }
+    if (emptyEl.parentNode !== log) {
+      log.append(emptyEl);
+    }
+  }
+
+  function removeEmptyNotice() {
+    if (emptyEl?.parentNode) emptyEl.remove();
+  }
+
+  function removeStreamingBubble() {
+    if (streamingEl) {
+      streamingEl.remove();
+      streamingEl = null;
+      streamingTextEl = null;
+    }
+  }
+
+  function ensureStreamingBubble(text: string) {
+    removeEmptyNotice();
+    const display = text || t("Thinking…");
+    if (!streamingEl) {
+      streamingEl = messageBubble("assistant", display, true);
+      streamingTextEl = streamingEl.firstElementChild as HTMLElement | null;
+      log.append(streamingEl);
+      return;
+    }
+    if (streamingTextEl) streamingTextEl.textContent = display;
+    if (log.children[log.children.length - 1] !== streamingEl) {
+      log.append(streamingEl);
+    }
+  }
+
+  function syncHeader(state: NanobotViewState) {
+    const busy = isNanobotBusy(state);
+    const hasMessages =
+      state.messages.length > 0 ||
+      state.streamingId !== null ||
+      state.delegations.length > 0 ||
+      state.toolCalls.length > 0;
+    const modelButtonText = state.status?.model
+      ? `${t("Model")}: ${state.status.model}`
+      : t("Model");
+    modelBtn.textContent = modelButtonText;
+    modelBtn.className = state.pickerOpen
+      ? "pn-btn primary pn-nb-model-btn"
+      : "pn-btn pn-nb-model-btn";
+    modelBtn.setAttribute("aria-expanded", String(state.pickerOpen));
+
+    if (busy) {
+      clearBtn.disarm();
+      if (clearBtn.el.parentNode) clearBtn.el.remove();
+      stopClearBtn.textContent = t("Stop and clear");
+      if (stopClearBtn.parentNode !== head) head.append(stopClearBtn);
+    } else if (hasMessages) {
+      if (stopClearBtn.parentNode) stopClearBtn.remove();
+      if (clearBtn.el.parentNode !== head) head.append(clearBtn.el);
+      setDisabled(clearBtn.el, false);
+      if (clearBtn.state === "idle") {
+        clearBtn.setIdleText(t("Clear conversation"));
+      }
+    } else {
+      clearBtn.disarm();
+      if (clearBtn.el.parentNode) clearBtn.el.remove();
+      if (stopClearBtn.parentNode) stopClearBtn.remove();
+    }
+  }
+
+  function syncPicker(state: NanobotViewState) {
+    const nextKey = pickerSignature(state);
+    if (nextKey === lastPickerKey) return;
+    lastPickerKey = nextKey;
+    if (!state.pickerOpen) {
+      resetBannerDedupe("nanobot-picker-msg", "polite");
+      resetBannerDedupe("nanobot-picker-err", "assertive");
+      if (pickerEl) {
+        pickerEl.remove();
+        pickerEl = null;
+      }
+      return;
+    }
+    const active = document.activeElement as HTMLElement | null;
+    const activeKey =
+      active && pickerEl?.contains(active)
+        ? active.getAttribute("data-focus-key")
+        : null;
+    const nextPicker = modelPickerPanel(state, cb);
+    if (pickerEl) {
+      pickerEl.replaceWith(nextPicker);
+    } else {
+      const anchor = bannerEls[0] ?? log;
+      root.insertBefore(nextPicker, anchor);
+    }
+    pickerEl = nextPicker;
+    if (activeKey) {
+      const restored = pickerEl.querySelector(
+        `[data-focus-key="${activeKey}"]`,
+      ) as HTMLElement | null;
+      if (
+        restored &&
+        !(restored as HTMLButtonElement).disabled &&
+        !restored.hasAttribute("disabled")
+      ) {
+        restored.focus();
+      } else {
+        const closeBtn = pickerEl.querySelector(
+          '[data-focus-key="nanobot:picker:close"]',
+        ) as HTMLElement | null;
+        closeBtn?.focus();
+      }
+    }
+  }
+
+  function syncBanners(state: NanobotViewState) {
+    const nextKey = bannerSignature(state);
+    if (nextKey === lastBannerKey) return;
+    lastBannerKey = nextKey;
+    for (const el of bannerEls) el.remove();
+    bannerEls = [];
+    const status = state.status;
+    if (status?.ephemeral) {
+      bannerEls.push(
+        statusBanner({
+          class: "pn-nb-ephemeral",
+          text: t(
+            "System vault unavailable: this conversation stays in memory only.",
+          ),
+          dedupeKey: "nanobot-ephemeral",
+        }),
+      );
+    } else {
+      resetBannerDedupe("nanobot-ephemeral", "polite");
+    }
+    if (status && !status.nanobotInstalled) {
+      bannerEls.push(
+        setupNotice(
+          t("nanobot is not installed"),
+          t(
+            "Lumen does not install nanobot or download models automatically. Install it manually in your terminal and check again.",
+          ),
+          ["uv tool install nanobot-ai", "pip install nanobot-ai"],
+          status.configPath,
+          cb.onRetry,
+        ),
+      );
+    } else if (status?.usesLocalOllama && !status.ollamaReachable) {
+      bannerEls.push(
+        setupNotice(
+          t("Ollama is not reachable locally"),
+          t(
+            "Start Ollama locally (ollama serve) and pull a model (for example: ollama pull llama3.2). Lumen never downloads models automatically. You can change the model in config.json.",
+          ),
+          ["ollama serve", "ollama pull llama3.2"],
+          status.configPath,
+          cb.onRetry,
+        ),
+      );
+    }
+    for (const el of bannerEls) {
+      root.insertBefore(el, log);
+    }
+  }
+
+  function syncMessages(state: NanobotViewState) {
+    const messages = state.messages as NanobotMessage[];
+    const hasItems =
+      messages.length > 0 ||
+      state.streamingId !== null ||
+      state.delegations.length > 0 ||
+      state.toolCalls.length > 0;
+    if (!hasItems) {
+      for (const el of messageNodes.values()) el.remove();
+      messageNodes.clear();
+      for (const el of toolCallEls) el.remove();
+      toolCallEls = [];
+      for (const el of delegationEls) el.remove();
+      delegationEls = [];
+      removeStreamingBubble();
+      ensureEmptyNotice();
+      return;
+    }
+    removeEmptyNotice();
+
+    const nextIds = new Set(messages.map((m) => m.id));
+    for (const [id, el] of messageNodes) {
+      if (!nextIds.has(id)) {
+        el.remove();
+        messageNodes.delete(id);
+      }
+    }
+
+    for (const el of toolCallEls) el.remove();
+    toolCallEls = state.toolCalls.map((tc) => toolCallItem(tc));
+
+    for (const el of delegationEls) el.remove();
+    delegationEls = state.delegations.map((card) => delegationCard(card, cb));
+
+    const expectedNodes: HTMLElement[] = [];
+    for (const msg of messages) {
+      let node = messageNodes.get(msg.id);
+      if (!node) {
+        node = messageBubble(msg.role, msg.content);
+        messageNodes.set(msg.id, node);
+      } else {
+        const textEl = node.firstElementChild as HTMLElement | null;
+        if (textEl && textEl.textContent !== msg.content) {
+          textEl.textContent = msg.content;
+        }
+      }
+      expectedNodes.push(node);
+    }
+    expectedNodes.push(...toolCallEls, ...delegationEls);
+
+    for (let i = 0; i < expectedNodes.length; i++) {
+      const node = expectedNodes[i];
+      const currentAtIdx = log.children[i] ?? null;
+      if (currentAtIdx !== node) {
+        log.insertBefore(node, currentAtIdx);
+      }
+    }
+
+    if (state.streamingId !== null) {
+      ensureStreamingBubble(state.streamingText);
+    } else {
+      removeStreamingBubble();
+    }
+  }
+
+  function syncError(state: NanobotViewState) {
+    const loadFailed = state.loaded && !state.loading && state.status === null;
+    const message =
+      state.error ?? (loadFailed ? t("Could not load nanobot.") : null);
+    if (!message) {
+      resetBannerDedupe("nanobot:error", "assertive");
+      if (errorEl) {
+        errorEl.remove();
+        errorEl = null;
+        errorTextEl = null;
+        retryBtn = null;
+      }
+      return;
+    }
+    const showRetry = state.status === null;
+    if (!errorEl) {
+      errorTextEl = h("span", {
+        class: "pn-nb-error-text",
+        text: message,
+      });
+      errorEl = alertBanner(
+        {
+          class: "pn-nb-error",
+          dedupeKey: "nanobot:error",
+        },
+        errorTextEl,
+      );
+      root.insertBefore(errorEl, composer);
+    } else if (errorTextEl && errorTextEl.textContent !== message) {
+      errorTextEl.textContent = message;
+      announce(message, { politeness: "assertive" });
+    }
+
+    if (showRetry) {
+      if (!retryBtn) {
+        retryBtn = h("button", {
+          type: "button",
+          class: "pn-btn pn-nb-retry",
+          text: t("Retry"),
+          onclick: cb.onRetry,
+        }) as HTMLButtonElement;
+      }
+      if (retryBtn.parentNode !== errorEl) {
+        errorEl.append(retryBtn);
+      }
+    } else if (retryBtn?.parentNode) {
+      retryBtn.remove();
+    }
+  }
+
+  function syncComposer(state: NanobotViewState) {
+    const busy = isNanobotBusy(state);
+    const ready = isNanobotReady(state.status);
+    const active = document.activeElement as HTMLElement | null;
+    const focusOnComposerInput = active === textarea;
+    const focusOnActionBtn = active === activeActionBtn;
+    setDisabled(textarea, busy || !ready);
+    if (textarea.value !== state.draft) {
+      textarea.value = state.draft;
+    }
+    const desiredBtn = busy ? stopBtn : sendBtn;
+    if (activeActionBtn !== desiredBtn) {
+      activeActionBtn.replaceWith(desiredBtn);
+      activeActionBtn = desiredBtn;
+    }
+    if (!busy) updateSendDisabled();
+    if (focusOnComposerInput && (busy || !ready)) {
+      if (!desiredBtn.disabled) desiredBtn.focus();
+      else modelBtn.focus();
+    } else if (focusOnActionBtn && desiredBtn.disabled) {
+      if (!textarea.disabled) textarea.focus();
+      else modelBtn.focus();
+    } else if (focusOnActionBtn && document.activeElement !== desiredBtn) {
+      desiredBtn.focus();
+    }
+  }
+
+  function sync(state: NanobotViewState) {
+    if (destroyed) return;
+    currentState = state;
+    syncHeader(state);
+    syncPicker(state);
+    syncBanners(state);
+    syncMessages(state);
+    syncError(state);
+    syncComposer(state);
+  }
+
+  function followIfNearBottom() {
+    const gap = log.scrollHeight - log.scrollTop - (log.clientHeight || 0);
+    if (log.scrollHeight > 0 && gap >= 80) return;
+    pin.follow();
+  }
+
+  function applyEvent(state: NanobotViewState, event: NanobotStreamEvent) {
+    if (destroyed) return;
+    currentState = state;
+    if (event.kind === "delta") {
+      const created = !streamingEl;
+      ensureStreamingBubble(state.streamingText);
+      if (created) {
+        syncHeader(state);
+        syncComposer(state);
+      }
+      followIfNearBottom();
+      return;
+    }
+    if (event.kind === "start") {
+      ensureStreamingBubble(state.streamingText);
+      syncError(state);
+      syncHeader(state);
+      syncComposer(state);
+      followIfNearBottom();
+      return;
+    }
+    if (event.kind === "done") {
+      removeStreamingBubble();
+      syncMessages(state);
+      syncError(state);
+      syncHeader(state);
+      syncComposer(state);
+      followIfNearBottom();
+      return;
+    }
+    if (
+      event.kind === "tool_call" ||
+      event.kind === "tool_call_update" ||
+      event.kind === "delegation_status"
+    ) {
+      syncMessages(state);
+      syncHeader(state);
+      syncComposer(state);
+      followIfNearBottom();
+      return;
+    }
+    if (event.kind === "note") {
+      syncMessages(state);
+      syncHeader(state);
+      followIfNearBottom();
+      return;
+    }
+    if (event.kind === "error") {
+      removeStreamingBubble();
+      syncMessages(state);
+      syncError(state);
+      syncHeader(state);
+      syncComposer(state);
+      followIfNearBottom();
+      return;
+    }
+    sync(state);
+  }
+
+  sync(initialState);
+
+  return {
+    el: root,
+    sync,
+    applyEvent,
+    stickToBottom() {
+      if (!destroyed) pin.stick();
+    },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      pin.destroy();
+      clearBtn.disarm();
+      messageNodes.clear();
+      toolCallEls = [];
+      delegationEls = [];
+      streamingEl = null;
+      streamingTextEl = null;
+      pickerEl = null;
+      bannerEls = [];
+      errorEl = null;
+      errorTextEl = null;
+      retryBtn = null;
+    },
+  };
+}
+
+export function nanobotPane(
+  state: NanobotViewState,
+  cb: NanobotPaneCallbacks,
+): HTMLElement {
+  return createNanobotPaneController(state, cb).el;
 }

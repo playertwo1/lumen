@@ -24,7 +24,20 @@ export type PreparedActionKind =
   | "routine_step"
   | "routine_recovery"
   | "confirm_memory"
-  | "newsletter_cleanup";
+  | "newsletter_cleanup"
+  | "agenda_proposal";
+
+export interface AgendaProposalView {
+  proposalId: string;
+  title: string;
+  date: string | null;
+  time: string | null;
+  durationMin: number;
+  complete: boolean;
+  dateNote?: string | null;
+  timeNote?: string | null;
+  zoneLabel?: string | null;
+}
 
 export interface NewsletterCleanupView {
   senderCount: number;
@@ -109,12 +122,66 @@ export interface PreparedActionView {
   routineRecovery?: RoutineRecoveryView | null;
   memoryProposal?: MemoryProposalView | null;
   newsletterCleanup?: NewsletterCleanupView | null;
+  agendaProposal?: AgendaProposalView | null;
+  sourceNoticeId?: string | null;
   receipt: PreparedReceipt | null;
 }
 
 export interface ExecuteOutcome {
   card: PreparedActionView;
   nextRoute: string | null;
+}
+
+export type PreparedActionRoute =
+  | "kanban"
+  | "vigia"
+  | "tasks"
+  | "agenda"
+  | "integrations";
+
+export type PreparedActionRouteHandlers = Record<
+  PreparedActionRoute,
+  () => void
+> & {
+  fallback?: () => void;
+};
+
+/**
+ * Normaliza `nextRoute` retornado por `prepared_actions_execute` para o conjunto canônico
+ * de rotas de navegação, aceitando o alias legado `"integration"` para cartões persistidos.
+ */
+export function normalizePreparedActionRoute(
+  route: string | null | undefined,
+): PreparedActionRoute | null {
+  switch (route) {
+    case "kanban":
+    case "vigia":
+    case "tasks":
+    case "agenda":
+    case "integrations":
+      return route;
+    case "integration":
+      return "integrations";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Despacha a navegação pós-confirmação de uma ação preparada usando handlers explícitos
+ * para cada rota conhecida. Retorna `true` quando uma rota conhecida foi despachada.
+ */
+export function dispatchPreparedActionRoute(
+  nextRoute: string | null | undefined,
+  handlers: PreparedActionRouteHandlers,
+): boolean {
+  const resolved = normalizePreparedActionRoute(nextRoute);
+  if (resolved) {
+    handlers[resolved]();
+    return true;
+  }
+  handlers.fallback?.();
+  return false;
 }
 
 export interface ConfirmTaskInput {
@@ -273,6 +340,24 @@ export function isActionExpired(
 
 export function isActionFailed(item: PreparedActionView): boolean {
   return item.state === "failed";
+}
+
+/** Indica se o cartão pode ser dispensado pelo usuário (com token válido ou em estado expirado/falho). */
+export function canDismissAction(
+  item: PreparedActionView,
+  nowMs: number,
+): boolean {
+  if (
+    item.state === "confirmed" ||
+    item.state === "denied" ||
+    item.state === "executing"
+  ) {
+    return false;
+  }
+  if (isActionExpired(item, nowMs) || isActionFailed(item)) {
+    return true;
+  }
+  return Boolean(item.decisionToken && item.decisionToken.trim().length > 0);
 }
 
 export function isActionPending(

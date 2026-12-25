@@ -450,15 +450,13 @@ test("AV3.3: pill.css defines WCAG AA (>= 4.5:1) dark and light contrast for con
   const darkRule = pillRules.find(
     (r) => r.selector === "#pill" && r.body.includes("--pill-confirmed:"),
   );
-  const lightRule = pillRules.find(
-    (r) =>
-      r.selector.startsWith('#pill[data-pill-theme="light"]') &&
-      r.body.includes("--pill-confirmed:"),
-  );
+  const lightRuleBody = css.match(
+    /@media \(prefers-color-scheme: light\)\s*\{\s*#pill\[data-pill-theme="system"\]\s*\{([^}]*)\}/,
+  )?.[1];
   assert.ok(darkRule, "pill.css: bloco #pill (escuro) não encontrado");
   assert.ok(
-    lightRule,
-    "pill.css: bloco #pill[data-pill-theme=light] não encontrado",
+    lightRuleBody,
+    'pill.css: bloco @media (prefers-color-scheme: light) #pill[data-pill-theme="system"] não encontrado',
   );
 
   assert.equal(resolveVar("--pill-confirmed", darkRule.body), "#f5f6f8");
@@ -466,8 +464,8 @@ test("AV3.3: pill.css defines WCAG AA (>= 4.5:1) dark and light contrast for con
   assert.ok(contrast("#f5f6f8", "#0b0c0f") >= 4.5);
   assert.ok(contrast("#a6abb4", "#0b0c0f") >= 4.5);
 
-  assert.equal(resolveVar("--pill-confirmed", lightRule.body), "#151619");
-  assert.equal(resolveVar("--pill-provisional", lightRule.body), "#525866");
+  assert.equal(resolveVar("--pill-confirmed", lightRuleBody), "#151619");
+  assert.equal(resolveVar("--pill-provisional", lightRuleBody), "#525866");
   assert.ok(contrast("#151619", "#ffffff") >= 4.5);
   assert.ok(contrast("#525866", "#ffffff") >= 4.5);
 });
