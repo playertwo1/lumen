@@ -405,7 +405,6 @@ export const MailBridge = {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
     return invoke<DraftResult>("mail_prepare_draft", payload);
   },
-  triage: () => call<TriageView>("mail_triage"),
   triageOrThrow: () => callOrThrow<TriageView>("mail_triage"),
   setTriage: (settings: MailSettings) =>
     call<void>("mail_triage_set", { settings }),

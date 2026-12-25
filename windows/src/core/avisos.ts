@@ -119,8 +119,6 @@ export const AvisosBridge = {
     ask<AvisosView>("proativo_set_limit", { chatId, hours }),
   setFollowupDays: (days: number) =>
     ask<AvisosView>("proativo_set_followup_days", { days }),
-  setQuiet: (start: number, end: number) =>
-    ask<AvisosView>("proativo_set_quiet", { start, end }),
   feedback: (id: string, action: FeedbackAction) =>
     ask<AvisosView>("proativo_feedback", { id, action }),
   deleteRule: async (id: string): Promise<AvisosResult<AvisosView>> => {

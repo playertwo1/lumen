@@ -598,65 +598,6 @@ body {
   --mascot-accent: rgba(255, 255, 255, 0.94);
 }
 
-#pill[data-pill-theme="light"],
-.live-preview[data-pill-theme="light"],
-.live-preview.light {
-  --pill-surface: var(--white);
-  --pill-border: rgba(15, 23, 42, 0.18);
-  --pill-shadow: 0 4px 12px rgba(15, 23, 42, 0.16);
-  --pill-confirmed: var(--pill-light-confirmed);
-  --pill-provisional: var(--pill-light-provisional);
-  --pill-label: var(--pill-light-label);
-  --pill-text: var(--pill-light-confirmed);
-  --pill-bar-color: var(--pill-light-confirmed);
-  --pill-control-fg: var(--pill-light-confirmed);
-  --pill-control-bg: rgba(15, 23, 42, 0.08);
-  --pill-control-hover-bg: rgba(15, 23, 42, 0.14);
-  --pill-control-active-bg: rgba(15, 23, 42, 0.18);
-  --pill-control-active-fg: var(--pill-light-confirmed);
-  --pill-badge-fg: var(--pill-light-delayed-fg);
-  --pill-command-ring: var(--pill-light-label);
-  --pill-badge-bg: rgba(15, 23, 42, 0.08);
-  --pill-delayed-fg: var(--pill-light-delayed-fg);
-  --pill-delayed-bg: var(--pill-light-delayed-bg);
-  --pill-delayed-border: var(--pill-light-delayed-border);
-  --pill-unavailable-fg: var(--pill-light-unavailable-fg);
-  --pill-unavailable-bg: var(--pill-light-unavailable-bg);
-  --pill-unavailable-border: var(--pill-light-unavailable-border);
-  --pill-bubble-bg: var(--pill-light-bubble-bg);
-  --pill-bubble-border: var(--pill-light-bubble-border);
-  --pill-bubble-shadow: var(--pill-light-bubble-shadow);
-  --pill-bubble-fg: var(--pill-light-confirmed);
-  --pill-bubble-secondary: var(--pill-light-provisional);
-  --pill-bubble-btn-bg: var(--pill-light-bubble-btn-bg);
-  --pill-bubble-btn-hover-bg: var(--pill-light-bubble-btn-hover-bg);
-  --pill-bubble-btn-border: var(--pill-light-bubble-btn-border);
-  --pill-bubble-btn-fg: var(--pill-light-confirmed);
-  --pill-bubble-close-bg: var(--pill-light-bubble-close-bg);
-  --pill-bubble-close-hover-bg: var(--pill-light-bubble-close-hover-bg);
-  --pill-bubble-close-fg: var(--pill-light-confirmed);
-  color: var(--pill-confirmed);
-}
-
-#pill[data-pill-theme="light"] .bubble .icon {
-  color: var(--pill-light-label);
-}
-
-#pill[data-pill-theme="light"] .bubble .icon[data-icon="error"] {
-  color: var(--pill-light-unavailable-fg);
-}
-
-#pill[data-pill-theme="light"] .bubble .icon[data-icon="lock"],
-#pill[data-pill-theme="light"] .bubble .icon[data-icon="mic"] {
-  color: var(--pill-light-delayed-fg);
-}
-
-#pill[data-pill-theme="light"] .bubble .icon[data-icon="check"],
-#pill[data-pill-theme="light"] .bubble .icon[data-icon="download"],
-#pill[data-pill-theme="light"] .bubble .icon[data-icon="clipboard"] {
-  color: var(--pill-light-confirmed);
-}
-
 @media (prefers-color-scheme: light) {
   #pill[data-pill-theme="system"] {
     --pill-surface: var(--white);
@@ -912,15 +853,6 @@ body {
 
 #pill[data-mascot] .capsule.open .bars i {
   background: var(--mascot-accent);
-}
-
-#pill[data-pill-theme="light"] .capsule.open .bars i {
-  background: var(--pill-confirmed);
-}
-
-#pill[data-pill-theme="light"] .capsule.open .message,
-#pill[data-pill-theme="light"] .capsule.open .clock {
-  color: var(--pill-confirmed);
 }
 
 @media (prefers-color-scheme: light) {

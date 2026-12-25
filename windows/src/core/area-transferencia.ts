@@ -33,11 +33,6 @@ export interface ClipboardItem {
   persisted?: boolean;
 }
 
-export interface ClipboardList {
-  enabled: boolean;
-  items: ClipboardItem[];
-}
-
 export interface ClipboardSearchResult {
   enabled: boolean;
   items: ClipboardItem[];
@@ -101,7 +96,6 @@ export interface ClipboardPasteOutcome {
 }
 
 export const ClipboardBridge = {
-  list: () => call<ClipboardList>("clipboard_list"),
   search: (opts?: {
     query?: string;
     kind?: ClipboardKindFilter;

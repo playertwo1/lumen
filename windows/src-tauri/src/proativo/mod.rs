@@ -2569,17 +2569,6 @@ pub fn proativo_set_followup_days(window: WebviewWindow, days: i64) -> Result<Vi
     })
 }
 
-/// Encaminha para o horário de silêncio AP05 (`SILENCIO`) para impedir estado dividido.
-#[tauri::command]
-pub fn proativo_set_quiet(window: WebviewWindow, start: i64, end: i64) -> Result<View, String> {
-    crate::window_guard::only_hub(&window)?;
-    let horario = silencio::horario_de_legado(Some(start), Some(end))
-        .ok_or_else(|| "horário inválido".to_string())?;
-    silencio::definir_horario(Some(horario));
-    let _ = window.emit("proativo-silencio-changed", ());
-    Ok(current_view())
-}
-
 /// Aplica o feedback do dono sobre um aviso no estado local (sem rede, sem modelo, sem texto).
 #[cfg(test)]
 pub fn apply_feedback(
