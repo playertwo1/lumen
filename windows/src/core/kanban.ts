@@ -1461,7 +1461,10 @@ export interface McErroDelegar {
 export function parseMcDelegarError(raw: string): McErroDelegar {
   try {
     const parsed = JSON.parse(raw) as Partial<McErroDelegar>;
-    if (typeof parsed?.motivo === "string" && typeof parsed?.codigo === "string") {
+    if (
+      typeof parsed?.motivo === "string" &&
+      typeof parsed?.codigo === "string"
+    ) {
       return {
         codigo: parsed.codigo,
         motivo: parsed.motivo,

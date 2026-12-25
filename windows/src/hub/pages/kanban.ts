@@ -2187,7 +2187,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         task_id: item.id,
         project_repo: repo,
         tipo: "feature",
-        estado: item.techColumn === "concluido" ? "concluido" : item.techColumn === "adiado" ? "adiado" : "pronto",
+        estado:
+          item.techColumn === "concluido"
+            ? "concluido"
+            : item.techColumn === "adiado"
+              ? "adiado"
+              : "pronto",
         human_only: item.humanOnly,
         objective: item.title,
         scope_in: [],
@@ -2237,7 +2242,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     try {
       const res = item.holderId
         ? await McBridge.liberar(item.id, item.holderId, item.mcVersion)
-        : await McBridge.reservar(item.id, "hub-dono", "manual", item.mcVersion);
+        : await McBridge.reservar(
+            item.id,
+            "hub-dono",
+            "manual",
+            item.mcVersion,
+          );
       if (res.ok) {
         announce(t("Reservation updated."));
         await loadMc();
@@ -2544,7 +2554,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       }) as HTMLSelectElement;
       modeSelect.append(
         h("option", { value: "planejar", text: t("Plan only (read-only)") }),
-        h("option", { value: "escrever", text: t("Write (isolated worktree)") }),
+        h("option", {
+          value: "escrever",
+          text: t("Write (isolated worktree)"),
+        }),
       );
       modeSelect.value = mcDelegarModo;
       modeSelect.addEventListener("change", () => {
