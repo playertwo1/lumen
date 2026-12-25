@@ -114,11 +114,16 @@ import {
 import {
   applyNanobotEvent,
   createNanobotViewState,
+  isNanobotBusy,
   type NanobotViewState,
   openNanobotPicker,
   selectNanobotProvider,
 } from "../core/nanobot";
-import { nanobotPane } from "./nanobot";
+import {
+  createNanobotPaneController,
+  type NanobotPaneCallbacks,
+  type NanobotPaneController,
+} from "./nanobot";
 import {
   countdown,
   eventTime,
@@ -1118,6 +1123,50 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let nanobotUnlisten: (() => void) | null = null;
   let nanobotListenSeq = 0;
   let nanobotSeq = 0;
+  let nanobotController: NanobotPaneController | null = null;
+
+  function destroyNanobotController() {
+    nanobotController?.destroy();
+    nanobotController = null;
+  }
+
+  function syncNanobotPane(stick = false) {
+    if (area !== "agentes") return;
+    if (nanobotController) {
+      nanobotController.sync(st.nanobot);
+      if (stick) nanobotController.stickToBottom();
+    } else if (!typing()) {
+      draw();
+    }
+  }
+
+  function nanobotCallbacks(): NanobotPaneCallbacks {
+    return {
+      onSend: (text) => void sendNanobot(text),
+      onStop: stopNanobot,
+      onClear: () => void clearNanobot(),
+      onRetry: () => void loadNanobot(),
+      onDraftChange: (draft) => {
+        st.nanobot = { ...st.nanobot, draft };
+      },
+      onTogglePicker: toggleNanobotPicker,
+      onSelectProvider: (provider) => {
+        st.nanobot = selectNanobotProvider(st.nanobot, provider);
+        syncNanobotPane(false);
+      },
+      onPickerModelChange: (pickerModel) => {
+        st.nanobot = { ...st.nanobot, pickerModel };
+      },
+      onPickerApiBaseChange: (pickerApiBase) => {
+        st.nanobot = { ...st.nanobot, pickerApiBase };
+      },
+      onSaveModel: (provider, model, apiBase) =>
+        void saveNanobotModel(provider, model, apiBase),
+      onSaveKey: (provider, apiKey) => void saveNanobotKey(provider, apiKey),
+      onDeleteKey: (provider) => void deleteNanobotKey(provider),
+      onLogin: (provider, model) => void loginNanobot(provider, model),
+    };
+  }
 
   function startNanobotListener() {
     stopNanobotListener();
@@ -1125,7 +1174,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     void onEvent<NanobotStreamEvent>("nanobot:event", (ev) => {
       if (!shown || seq !== nanobotListenSeq) return;
       st.nanobot = applyNanobotEvent(st.nanobot, ev);
-      if (area === "agentes") draw();
+      if (area === "agentes" && nanobotController) {
+        nanobotController.applyEvent(st.nanobot, ev);
+      }
     }).then((unlisten) => {
       if (!shown || seq !== nanobotListenSeq) unlisten();
       else nanobotUnlisten = unlisten;
@@ -1142,32 +1193,45 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const mine = st;
     const seq = ++nanobotSeq;
     st.nanobot = { ...st.nanobot, loading: true };
-    const payload = await NanobotBridge.state().catch(() => null);
-    if (!shown || st !== mine || seq !== nanobotSeq) return;
-    if (!payload) {
+    try {
+      const payload = await NanobotBridge.state();
+      if (!shown || st !== mine || seq !== nanobotSeq) return;
+      if (!payload?.status) {
+        st.nanobot = {
+          ...st.nanobot,
+          loaded: true,
+          loading: false,
+          error: t("Could not load nanobot."),
+        };
+      } else {
+        st.nanobot = {
+          ...st.nanobot,
+          loaded: true,
+          loading: false,
+          status: payload.status,
+          messages: payload.messages,
+          error: payload.status.error,
+        };
+      }
+    } catch (err) {
+      if (!shown || st !== mine || seq !== nanobotSeq) return;
       st.nanobot = {
         ...st.nanobot,
         loaded: true,
         loading: false,
-      };
-    } else {
-      st.nanobot = {
-        ...st.nanobot,
-        loaded: true,
-        loading: false,
-        status: payload.status,
-        messages: payload.messages,
-        error: payload.status.error,
+        error: failureText(err) || t("Could not load nanobot."),
       };
     }
-    if (area === "agentes" && !typing()) draw();
+    syncNanobotPane(st.nanobot.messages.length > 0);
   }
 
   async function sendNanobot(text: string) {
+    if (isNanobotBusy(st.nanobot)) return;
     const clean = text.trim();
     if (!clean) return;
     const mine = st;
     const tempId = `local-${Date.now()}`;
+    const prevIds = new Set(st.nanobot.messages.map((m) => m.id));
     st.nanobot = {
       ...st.nanobot,
       messages: [
@@ -1177,7 +1241,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       error: null,
       status: st.nanobot.status ? { ...st.nanobot.status, busy: true } : null,
     };
-    draw();
+    syncNanobotPane(true);
     try {
       const ack = await NanobotBridge.send(clean);
       if (!shown || st !== mine) return;
@@ -1187,20 +1251,44 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           m.id === tempId ? ack.userMessage : m,
         ),
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     } catch (err) {
       if (!shown || st !== mine) return;
-      st.nanobot = {
-        ...st.nanobot,
-        messages: st.nanobot.messages.filter((m) => m.id !== tempId),
-        error: failureText(err),
-        streamingId: null,
-        streamingText: "",
-        status: st.nanobot.status
-          ? { ...st.nanobot.status, busy: false }
-          : null,
-      };
-      if (area === "agentes") draw();
+      const sendErr = failureText(err);
+      const latest = await NanobotBridge.state().catch(() => null);
+      if (!shown || st !== mine) return;
+      const persisted = Boolean(
+        latest?.messages?.some(
+          (m) => !prevIds.has(m.id) && m.role === "user" && m.content === clean,
+        ),
+      );
+      if (persisted && latest) {
+        st.nanobot = {
+          ...st.nanobot,
+          status: latest.status
+            ? { ...latest.status, busy: false }
+            : st.nanobot.status
+              ? { ...st.nanobot.status, busy: false }
+              : null,
+          messages: latest.messages,
+          error: sendErr,
+          streamingId: null,
+          streamingText: "",
+        };
+      } else {
+        st.nanobot = {
+          ...st.nanobot,
+          messages: st.nanobot.messages.filter((m) => m.id !== tempId),
+          draft: st.nanobot.draft || clean,
+          error: sendErr,
+          streamingId: null,
+          streamingText: "",
+          status: st.nanobot.status
+            ? { ...st.nanobot.status, busy: false }
+            : null,
+        };
+      }
+      syncNanobotPane(false);
     }
   }
 
@@ -1208,7 +1296,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     void NanobotBridge.stop().catch((err) => {
       if (!shown) return;
       st.nanobot = { ...st.nanobot, error: failureText(err) };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     });
   }
 
@@ -1227,11 +1315,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           ? { ...st.nanobot.status, busy: false }
           : null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     } catch (err) {
       if (!shown || st !== mine) return;
       st.nanobot = { ...st.nanobot, error: failureText(err) };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     }
   }
 
@@ -1246,7 +1334,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     } else {
       st.nanobot = openNanobotPicker(st.nanobot);
     }
-    if (area === "agentes") draw();
+    syncNanobotPane(false);
   }
 
   async function saveNanobotModel(
@@ -1262,7 +1350,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerError: t("Enter the model name."),
         pickerMessage: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
       return;
     }
     const cleanBase = apiBase.trim();
@@ -1272,7 +1360,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pickerError: null,
       pickerMessage: null,
     };
-    if (area === "agentes") draw();
+    syncNanobotPane(false);
     try {
       const status = await NanobotBridge.setModel(
         provider,
@@ -1289,7 +1377,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerMessage: t("Model saved. The next message uses the new model."),
         pickerError: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     } catch (err) {
       if (!shown || st !== mine) return;
       st.nanobot = {
@@ -1298,7 +1386,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerError: failureText(err),
         pickerMessage: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     }
   }
 
@@ -1310,7 +1398,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerError: t("Enter the API key first."),
         pickerMessage: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
       return;
     }
     st.nanobot = {
@@ -1319,7 +1407,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pickerError: null,
       pickerMessage: null,
     };
-    if (area === "agentes") draw();
+    syncNanobotPane(false);
     try {
       const status = await NanobotBridge.saveKey(provider, apiKey);
       if (!shown || st !== mine) return;
@@ -1330,7 +1418,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerMessage: t("Key saved in Credential Manager."),
         pickerError: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     } catch (err) {
       if (!shown || st !== mine) return;
       st.nanobot = {
@@ -1339,7 +1427,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerError: failureText(err),
         pickerMessage: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     }
   }
 
@@ -1351,7 +1439,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pickerError: null,
       pickerMessage: null,
     };
-    if (area === "agentes") draw();
+    syncNanobotPane(false);
     try {
       const status = await NanobotBridge.deleteKey(provider);
       if (!shown || st !== mine) return;
@@ -1362,7 +1450,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerMessage: t("Key deleted."),
         pickerError: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     } catch (err) {
       if (!shown || st !== mine) return;
       st.nanobot = {
@@ -1371,7 +1459,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerError: failureText(err),
         pickerMessage: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     }
   }
 
@@ -1383,7 +1471,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pickerError: null,
       pickerMessage: null,
     };
-    if (area === "agentes") draw();
+    syncNanobotPane(false);
     try {
       const cleanModel = model.trim();
       const status = await NanobotBridge.login(
@@ -1400,7 +1488,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ),
         pickerError: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     } catch (err) {
       if (!shown || st !== mine) return;
       st.nanobot = {
@@ -1409,7 +1497,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerError: failureText(err),
         pickerMessage: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     }
   }
 
@@ -4620,55 +4708,46 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       list.push(sectionHeading(t("Sessions today"), deHoje.length));
       for (const s of deHoje) list.push(historyRow(s));
     }
-    const detail = scrollableRegion(
-      h("div", { class: "pn-pane pn-detail pn-detail-scroll" }),
-      "Detalhes do agente",
-    );
+    const fixedNanobotDetail = showingNanobot && !st.launchOpen;
+    const detail = fixedNanobotDetail
+      ? h("div", { class: "pn-pane pn-detail" })
+      : scrollableRegion(
+          h("div", { class: "pn-pane pn-detail pn-detail-scroll" }),
+          "Detalhes do agente",
+        );
     // O formulário abre sob demanda; a aprovação continua explícita.
     if (st.launchOpen) {
       const launch = launchCard();
       launch.sync();
       detail.append(launch.el);
     }
-    if (row) detail.append(...agentDetail(row));
-    else if (sessaoDeHoje) detail.append(...historyDetail(sessaoDeHoje));
-    else if (st.agentToday)
-      detail.append(
-        ...todayAgentsDetail({
-          today: st.todayUsage,
-          delegated: delegatedSessions(currentBoard()?.cards ?? []),
-          onOpenDelegated: openDelegatedSession,
-        }),
-      );
-    else
-      detail.append(
-        nanobotPane(st.nanobot, {
-          onSend: (text) => void sendNanobot(text),
-          onStop: stopNanobot,
-          onClear: () => void clearNanobot(),
-          onRetry: () => void loadNanobot(),
-          onDraftChange: (draft) => {
-            st.nanobot = { ...st.nanobot, draft };
-          },
-          onTogglePicker: toggleNanobotPicker,
-          onSelectProvider: (provider) => {
-            st.nanobot = selectNanobotProvider(st.nanobot, provider);
-            if (area === "agentes") draw();
-          },
-          onPickerModelChange: (pickerModel) => {
-            st.nanobot = { ...st.nanobot, pickerModel };
-          },
-          onPickerApiBaseChange: (pickerApiBase) => {
-            st.nanobot = { ...st.nanobot, pickerApiBase };
-          },
-          onSaveModel: (provider, model, apiBase) =>
-            void saveNanobotModel(provider, model, apiBase),
-          onSaveKey: (provider, apiKey) =>
-            void saveNanobotKey(provider, apiKey),
-          onDeleteKey: (provider) => void deleteNanobotKey(provider),
-          onLogin: (provider, model) => void loginNanobot(provider, model),
-        }),
-      );
+    if (showingNanobot) {
+      if (nanobotController) {
+        nanobotController.sync(st.nanobot);
+      } else {
+        nanobotController = createNanobotPaneController(
+          st.nanobot,
+          nanobotCallbacks(),
+        );
+      }
+      detail.append(nanobotController.el);
+      if (st.scrollEnd) {
+        nanobotController.stickToBottom();
+        st.scrollEnd = false;
+      }
+    } else {
+      destroyNanobotController();
+      if (row) detail.append(...agentDetail(row));
+      else if (sessaoDeHoje) detail.append(...historyDetail(sessaoDeHoje));
+      else if (st.agentToday)
+        detail.append(
+          ...todayAgentsDetail({
+            today: st.todayUsage,
+            delegated: delegatedSessions(currentBoard()?.cards ?? []),
+            onOpenDelegated: openDelegatedSession,
+          }),
+        );
+    }
     const agentRows = scrollableRegion(
       h("div", { class: "pn-rows" }, ...list),
       "Sessões dos agentes",
@@ -6347,6 +6426,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     drawPills();
     drawFlash();
     mediaObserver?.disconnect();
+    if (area !== "agentes") destroyNanobotController();
     preserveFocusAroundRedraw(
       body,
       () => {
@@ -7368,6 +7448,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     stopPreparedActionsListener();
     stopTasksListener();
     stopNanobotListener();
+    destroyNanobotController();
     syncLiveTimer();
     clearBoardHighlight();
     quadroTriage.reset();

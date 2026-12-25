@@ -1793,7 +1793,7 @@ export interface NanobotStreamEvent {
 }
 
 export const NanobotBridge = {
-  state: () => call<NanobotStatePayload>("nanobot_state"),
+  state: () => callOrThrow<NanobotStatePayload>("nanobot_state"),
   send: (text: string) => callOrThrow<NanobotSendAck>("nanobot_send", { text }),
   stop: () => callOrThrow<void>("nanobot_stop"),
   clear: () => callOrThrow<void>("nanobot_clear"),

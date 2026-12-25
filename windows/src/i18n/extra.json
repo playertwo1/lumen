@@ -15546,6 +15546,36 @@
       "ko": "대화 지우기",
       "ja": "会話をクリア"
     },
+    "Confirm: clear conversation": {
+      "pt-BR": "Confirmar: limpar conversa",
+      "zh-Hans": "确认：清空对话",
+      "hi": "पुष्टि करें: बातचीत साफ़ करें",
+      "es": "Confirmar: limpiar conversación",
+      "ar": "تأكيد: مسح المحادثة",
+      "fr": "Confirmer : effacer la conversation",
+      "bn": "নিশ্চিত করুন: কথোপকথন মুছুন",
+      "ru": "Подтвердить: очистить диалог",
+      "id": "Konfirmasi: hapus percakapan",
+      "de": "Bestätigen: Unterhaltung leeren",
+      "tr": "Onayla: sohbeti temizle",
+      "ko": "확인: 대화 지우기",
+      "ja": "確認：会話をクリア"
+    },
+    "Could not load nanobot.": {
+      "pt-BR": "Não foi possível carregar o nanobot.",
+      "zh-Hans": "无法加载 nanobot。",
+      "hi": "nanobot लोड नहीं हो सका।",
+      "es": "No se pudo cargar nanobot.",
+      "ar": "تعذّر تحميل nanobot.",
+      "fr": "Impossible de charger nanobot.",
+      "bn": "nanobot লোড করা যায়নি।",
+      "ru": "Не удалось загрузить nanobot.",
+      "id": "Tidak dapat memuat nanobot.",
+      "de": "nanobot konnte nicht geladen werden.",
+      "tr": "nanobot yüklenemedi.",
+      "ko": "nanobot을 불러올 수 없습니다.",
+      "ja": "nanobot を読み込めませんでした。"
+    },
     "nanobot is not installed": {
       "pt-BR": "O nanobot não está instalado",
       "zh-Hans": "尚未安装 nanobot",
