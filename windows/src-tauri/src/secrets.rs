@@ -152,6 +152,9 @@ pub const PROATIVO_INTERNAL_KEYS: &[&str] = &["proativo-memoria-key"];
 /// Chave do armazenamento cifrado de conversas do chat (`chat_threads`): 32 bytes em
 /// hexadecimal, só no Credential Manager e só para o Rust.
 pub const CHAT_THREADS_INTERNAL_KEYS: &[&str] = &["chat-threads-key"];
+/// Chave do armazenamento cifrado do histórico da conversa com o nanobot (`nanobot`): 32 bytes em
+/// hexadecimal, só no Credential Manager e só para o Rust.
+pub const NANOBOT_INTERNAL_KEYS: &[&str] = &["nanobot-history-key"];
 
 /// J7.5: o hash do PIN do risco alto pelo WhatsApp e o bloqueio por erros. Só no Credential Manager e
 /// só para o Rust (`chat_proprio::pin`); fora da webview, como as outras chaves internas.
@@ -256,6 +259,7 @@ pub fn is_internal(key: &str) -> bool {
         || is_pessoal_internal_key(key)
         || PROATIVO_INTERNAL_KEYS.contains(&key)
         || CHAT_THREADS_INTERNAL_KEYS.contains(&key)
+        || NANOBOT_INTERNAL_KEYS.contains(&key)
         || is_mail_conta_key(key)
 }
 

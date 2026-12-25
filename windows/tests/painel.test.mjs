@@ -2103,6 +2103,9 @@ test("'Hoje nos agentes' sem sessão: tokens de hoje, sessões de hoje e as dele
   await flush();
   painel.select("agentes");
   await flush();
+  // NB1: a aba Agentes abre no nanobot; "Hoje nos agentes" é clicado na lista lateral.
+  page.find(".pn-agent-today")[0].fire("click");
+  await flush();
   const text = page.textContent;
   assert.match(text, /Hoje nos agentes/);
   assert.match(text, /Tokens de hoje/);
@@ -6701,8 +6704,10 @@ test("acessibilidade nas abas Quadro, E-mails, Agentes e GitHub: headings semân
     "seções da aba E-mails usam <h3>",
   );
 
-  // 3. Agentes (sem sessão escolhida): Sessões, Cotas e Hoje nos agentes como <h2>, blocos internos como <h3>.
+  // 3. Agentes (Hoje nos agentes escolhido): Sessões, Cotas e Hoje nos agentes como <h2>, blocos internos como <h3>.
   painel.select("agentes");
+  await flush();
+  page.find(".pn-agent-today")[0].fire("click");
   await flush();
   const agentH2s = page.find("H2").map((el) => el.textContent);
   assert.ok(agentH2s.includes("Sessões"), "Sessões renderiza como <h2>");

@@ -66,6 +66,7 @@ mod log;
 mod mail;
 mod mochi;
 mod music;
+mod nanobot;
 mod net;
 mod notes;
 mod ocr;
@@ -2341,6 +2342,10 @@ pub fn run() {
             mochi_mcp_status,
             mochi_mcp_preview,
             mochi_mcp_apply,
+            nanobot::nanobot_state,
+            nanobot::nanobot_send,
+            nanobot::nanobot_stop,
+            nanobot::nanobot_clear,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -2348,6 +2353,7 @@ pub fn run() {
             app.manage(permission_notifications::start(handle.clone()));
             #[cfg(windows)]
             app.manage(fullscreen::FullscreenControl::default());
+            app.manage(nanobot::Nanobot::new());
             secrets::warm_up();
             // AP05: o silêncio salvo (concentração, privado, pausa global, retidos) volta na partida.
             proativo::silencio::carregar_na_partida();
@@ -2474,6 +2480,7 @@ pub fn run() {
                 fullscreen::shutdown();
                 phone_link::stop_on_exit(app);
                 mochi::shutdown(app);
+                nanobot::shutdown(app);
                 google::shutdown(app);
                 notes::shutdown(app);
                 tasks::shutdown(app);

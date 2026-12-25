@@ -722,3 +722,519 @@ export const KanbanBridge = {
   openSession: (card: KanbanCard) =>
     ask<void>("kanban_open_session", { id: card.id }),
 };
+
+// ── MC03: projeção do quadro técnico (somente em memória, sem segundo quadro persistente) ──
+
+/** Modo de exibição do quadro no Hub: pessoal (padrão) ou técnico (projeção por projeto). */
+export type KanbanViewMode = "pessoal" | "tecnico";
+
+/** Colunas da projeção técnica (MC03 / briefing 4.2). */
+export type TechColumn =
+  | "backlog"
+  | "adiado"
+  | "pronto"
+  | "executando"
+  | "concluido";
+
+/** Ordem das colunas técnicas na tela. */
+export const TECH_COLUMN_ORDER: TechColumn[] = [
+  "backlog",
+  "adiado",
+  "pronto",
+  "executando",
+  "concluido",
+];
+
+export const DEFAULT_TECH_WIP_LIMIT = 3;
+export const MIN_TECH_WIP_LIMIT = 1;
+export const MAX_TECH_WIP_LIMIT = 10;
+export const ALL_PROJECTS_FILTER = "__all__";
+export const PERSONAL_PROJECT_LABEL = "Pessoal";
+
+const TECH_NUMBER_TO_COLUMN: Record<string, TechColumn> = {
+  "1": "backlog",
+  "2": "adiado",
+  "3": "pronto",
+  "4": "executando",
+  "5": "concluido",
+};
+
+const HUMAN_ONLY_TAGS = new Set(["humano", "human-only", "so-humano"]);
+const PROJECT_TAG_PREFIXES = ["proj:", "projeto:", "repo:"] as const;
+
+export function techColumnTitle(column: TechColumn): string {
+  switch (column) {
+    case "backlog":
+      return t("Backlog");
+    case "adiado":
+      return t("Deferred");
+    case "pronto":
+      return t("Ready");
+    case "executando":
+      return t("In progress");
+    case "concluido":
+      return t("Done");
+  }
+}
+
+export function clampTechWipLimit(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_TECH_WIP_LIMIT;
+  return Math.max(
+    MIN_TECH_WIP_LIMIT,
+    Math.min(MAX_TECH_WIP_LIMIT, Math.round(value)),
+  );
+}
+
+function normalizedTodoTags(item: Pick<TodoItem, "tags">): string[] {
+  if (!Array.isArray(item.tags)) return [];
+  return item.tags
+    .filter((tag): tag is string => typeof tag === "string")
+    .map((tag) => tag.trim().replace(/^#+/, "").toLowerCase())
+    .filter(Boolean);
+}
+
+function explicitProjectFromTags(item: Pick<TodoItem, "tags">): string | null {
+  for (const tag of normalizedTodoTags(item)) {
+    for (const prefix of PROJECT_TAG_PREFIXES) {
+      if (tag.startsWith(prefix)) {
+        const name = tag.slice(prefix.length).trim();
+        if (name) return name;
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * Deriva o projeto de um cartão do quadro pessoal sem criar campo persistente novo.
+ * Sessões delegadas costumam trazer `agente · projeto` no título.
+ */
+export function projectForCard(card: KanbanCard): string {
+  if (isSessionCard(card)) {
+    const separators = [" · ", " — ", " - ", ": "];
+    for (const sep of separators) {
+      const idx = card.title.indexOf(sep);
+      if (idx !== -1) {
+        const after = card.title.slice(idx + sep.length).trim();
+        if (after) return after;
+      }
+    }
+    return t("Sessions");
+  }
+  if (isOrbitCard(card)) return "Orbit";
+  if (isMailCard(card)) return t("E-mail");
+  return PERSONAL_PROJECT_LABEL;
+}
+
+/** Deriva o projeto de uma tarefa local apenas por tags explícitas (`proj:`, `projeto:`, `repo:`). */
+export function projectForTodo(item: Pick<TodoItem, "tags">): string {
+  return explicitProjectFromTags(item) ?? PERSONAL_PROJECT_LABEL;
+}
+
+/** Cartões de conversa, e-mail, promessa e Orbit são sempre exclusivamente humanos. */
+export function isHumanOnlyCard(card: KanbanCard): boolean {
+  if (isSessionCard(card)) {
+    const lower = card.title.toLowerCase();
+    return (
+      lower.includes("#humano") ||
+      lower.includes("#human-only") ||
+      lower.includes("[humano]")
+    );
+  }
+  return true;
+}
+
+/** Tarefas pessoais sem tag explícita de projeto ou marcadas como humanas são bloqueadas para execução. */
+export function isHumanOnlyTodo(item: Pick<TodoItem, "tags">): boolean {
+  const tags = normalizedTodoTags(item);
+  if (tags.some((tag) => HUMAN_ONLY_TAGS.has(tag))) return true;
+  return explicitProjectFromTags(item) === null;
+}
+
+export function defaultTechColumnForCard(card: KanbanCard): TechColumn {
+  switch (card.column) {
+    case "nao":
+      return "adiado";
+    case "feito":
+      return "concluido";
+    case "precisa":
+      return "pronto";
+    case "afazer":
+      return isSessionCard(card) ? "executando" : "backlog";
+    case "esperando":
+      return "backlog";
+  }
+}
+
+export function defaultTechColumnForTodo(
+  item: Pick<TodoItem, "done" | "due_date" | "snoozed_until">,
+  todayIso: string,
+): TechColumn {
+  if (item.done) return "concluido";
+  if (item.snoozed_until) return "adiado";
+  return todoColumnFor(item, todayIso) === "precisa" ? "pronto" : "backlog";
+}
+
+/** Projeção somente-leitura de um cartão ou tarefa pessoal no quadro técnico. */
+export interface TechCardProjection {
+  /** Único ID canônico (mesmo do cartão pessoal ou tarefa local). */
+  id: string;
+  /** Chave de foco/DOM (`todo:<id>` para tarefas locais, `<id>` para cartões). */
+  triageId: string;
+  origin: "card" | "todo";
+  source: Exclude<KanbanSourceFilter, "all">;
+  title: string;
+  project: string;
+  /** Coluna original do quadro pessoal (preservada para reversão). */
+  originalColumn: KanbanColumn;
+  /** Coluna atual na projeção técnica. */
+  techColumn: TechColumn;
+  deferred: boolean;
+  humanOnly: boolean;
+  executionBlocked: boolean;
+  blockReason: string | null;
+  canReopen: boolean;
+  /** Ordem original antes da projeção. */
+  originalIndex: number;
+  card?: KanbanCard;
+  todo?: TodoItem;
+}
+
+export interface ProjectTechnicalBoardInput {
+  cards: readonly KanbanCard[];
+  todos: readonly TodoItem[];
+  todayIso: string;
+  overrides?: ReadonlyMap<string, TechColumn>;
+  sourceFilter?: KanbanSourceFilter;
+  searchQuery?: string;
+  projectFilter?: string;
+}
+
+function buildBlockState(
+  deferred: boolean,
+  humanOnly: boolean,
+): { executionBlocked: boolean; blockReason: string | null } {
+  if (deferred) {
+    return {
+      executionBlocked: true,
+      blockReason: t("Deferred: blocked from automatic execution"),
+    };
+  }
+  if (humanOnly) {
+    return {
+      executionBlocked: true,
+      blockReason: t("Human only: blocked from automatic execution"),
+    };
+  }
+  return { executionBlocked: false, blockReason: null };
+}
+
+/**
+ * Projeta os mesmos cartões e tarefas do quadro pessoal no quadro técnico por projeto.
+ * Não cria IDs novos, não grava em disco e não altera os objetos originais.
+ */
+export function projectTechnicalBoard(
+  input: ProjectTechnicalBoardInput,
+): TechCardProjection[] {
+  const {
+    cards,
+    todos,
+    todayIso,
+    overrides = new Map<string, TechColumn>(),
+    sourceFilter = "all",
+    searchQuery = "",
+    projectFilter = ALL_PROJECTS_FILTER,
+  } = input;
+  const out: TechCardProjection[] = [];
+  let idx = 0;
+
+  for (const item of todos) {
+    if (!matchesTodoItem(item, sourceFilter, searchQuery)) continue;
+    const project = projectForTodo(item);
+    if (projectFilter !== ALL_PROJECTS_FILTER && project !== projectFilter) {
+      continue;
+    }
+    const techColumn =
+      overrides.get(item.id) ?? defaultTechColumnForTodo(item, todayIso);
+    const originalColumn = todoColumnFor(item, todayIso);
+    const deferred =
+      techColumn === "adiado" ||
+      originalColumn === "nao" ||
+      Boolean(item.snoozed_until);
+    const humanOnly = isHumanOnlyTodo(item);
+    const { executionBlocked, blockReason } = buildBlockState(
+      deferred,
+      humanOnly,
+    );
+    out.push({
+      id: item.id,
+      triageId: `todo:${item.id}`,
+      origin: "todo",
+      source: "tarefas",
+      title: item.text,
+      project,
+      originalColumn,
+      techColumn,
+      deferred,
+      humanOnly,
+      executionBlocked,
+      blockReason,
+      canReopen: techColumn === "concluido",
+      originalIndex: idx++,
+      todo: item,
+    });
+  }
+
+  for (const card of cards) {
+    if (!matchesKanbanCard(card, sourceFilter, searchQuery)) continue;
+    const project = projectForCard(card);
+    if (projectFilter !== ALL_PROJECTS_FILTER && project !== projectFilter) {
+      continue;
+    }
+    const techColumn = overrides.get(card.id) ?? defaultTechColumnForCard(card);
+    const deferred = techColumn === "adiado" || card.column === "nao";
+    const humanOnly = isHumanOnlyCard(card);
+    const { executionBlocked, blockReason } = buildBlockState(
+      deferred,
+      humanOnly,
+    );
+    out.push({
+      id: card.id,
+      triageId: card.id,
+      origin: "card",
+      source: cardSource(card),
+      title: card.mail?.sender
+        ? `${card.mail.sender} · ${card.mail.subject}`
+        : card.title,
+      project,
+      originalColumn: card.column,
+      techColumn,
+      deferred,
+      humanOnly,
+      executionBlocked,
+      blockReason,
+      canReopen: techColumn === "concluido",
+      originalIndex: idx++,
+      card,
+    });
+  }
+
+  return out;
+}
+
+/** Lista ordenada de projetos encontrados na projeção (`Pessoal` por último). */
+export function collectTechProjects(
+  items: readonly TechCardProjection[],
+): string[] {
+  const seen = new Set<string>();
+  for (const item of items) seen.add(item.project);
+  return [...seen].sort((a, b) => {
+    if (a === PERSONAL_PROJECT_LABEL && b !== PERSONAL_PROJECT_LABEL) return 1;
+    if (b === PERSONAL_PROJECT_LABEL && a !== PERSONAL_PROJECT_LABEL) return -1;
+    return a.localeCompare(b, "pt-BR");
+  });
+}
+
+export function groupTechByColumn(
+  items: readonly TechCardProjection[],
+): Record<TechColumn, TechCardProjection[]> {
+  const out: Record<TechColumn, TechCardProjection[]> = {
+    backlog: [],
+    adiado: [],
+    pronto: [],
+    executando: [],
+    concluido: [],
+  };
+  for (const item of items) out[item.techColumn].push(item);
+  return out;
+}
+
+export interface TechWipStatus {
+  count: number;
+  limit: number;
+  exceeded: boolean;
+  remaining: number;
+}
+
+export function techWipStatus(
+  executingCount: number,
+  limit: number,
+): TechWipStatus {
+  const safeLimit = clampTechWipLimit(limit);
+  return {
+    count: executingCount,
+    limit: safeLimit,
+    exceeded: executingCount > safeLimit,
+    remaining: Math.max(0, safeLimit - executingCount),
+  };
+}
+
+export function techMoveTargets(item: TechCardProjection): TechColumn[] {
+  return TECH_COLUMN_ORDER.filter((col) => col !== item.techColumn);
+}
+
+export function reopenTargetForTechItem(item: TechCardProjection): TechColumn {
+  if (item.originalColumn === "nao" || item.todo?.snoozed_until) {
+    return "backlog";
+  }
+  return "pronto";
+}
+
+export type TechMoveValidation = { ok: true } | { ok: false; reason: string };
+
+/** Valida se um item pode mudar de coluna técnica respeitando bloqueios e limite WIP. */
+export function canMoveTechItem(
+  item: TechCardProjection,
+  to: TechColumn,
+  executingCount: number,
+  wipLimit: number,
+): TechMoveValidation {
+  if (item.techColumn === to) {
+    return { ok: false, reason: t("The card is already in this column.") };
+  }
+  if (to === "executando") {
+    if (item.executionBlocked) {
+      return {
+        ok: false,
+        reason:
+          item.blockReason ??
+          t("This item is blocked from automatic execution."),
+      };
+    }
+    const safeLimit = clampTechWipLimit(wipLimit);
+    if (executingCount >= safeLimit) {
+      return {
+        ok: false,
+        reason: t(
+          "WIP limit reached ({limit}). Move or finish an item first.",
+          { limit: String(safeLimit) },
+        ),
+      };
+    }
+  }
+  return { ok: true };
+}
+
+export type TechShortcutAction =
+  | { kind: "focus"; cardId: string }
+  | { kind: "move"; cardId: string; to: TechColumn }
+  | { kind: "reopen"; cardId: string; to: TechColumn }
+  | null;
+
+export interface TechShortcutInput {
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  editable?: boolean;
+  inBoardFocus?: boolean;
+  columns: readonly { column: TechColumn; cardIds: string[] }[];
+  focusedItem: TechCardProjection | null;
+}
+
+function nextTechFocus(
+  columns: readonly { column: TechColumn; cardIds: string[] }[],
+  currentId: string | null,
+  direction: "down" | "up" | "left" | "right",
+): string | null {
+  const populated = columns.filter((col) => col.cardIds.length > 0);
+  if (populated.length === 0) return null;
+  let colIdx = -1;
+  let cardIdx = -1;
+  if (currentId) {
+    for (let i = 0; i < populated.length; i++) {
+      const idx = populated[i].cardIds.indexOf(currentId);
+      if (idx !== -1) {
+        colIdx = i;
+        cardIdx = idx;
+        break;
+      }
+    }
+  }
+  if (colIdx === -1) {
+    if (direction === "up" || direction === "left") {
+      const last = populated[populated.length - 1];
+      return last.cardIds[last.cardIds.length - 1] ?? null;
+    }
+    return populated[0].cardIds[0] ?? null;
+  }
+  const current = populated[colIdx];
+  if (direction === "down") {
+    if (cardIdx + 1 < current.cardIds.length)
+      return current.cardIds[cardIdx + 1];
+    if (colIdx + 1 < populated.length) return populated[colIdx + 1].cardIds[0];
+    return current.cardIds[cardIdx];
+  }
+  if (direction === "up") {
+    if (cardIdx > 0) return current.cardIds[cardIdx - 1];
+    if (colIdx > 0) {
+      const prev = populated[colIdx - 1];
+      return prev.cardIds[prev.cardIds.length - 1];
+    }
+    return current.cardIds[cardIdx];
+  }
+  if (direction === "right") {
+    if (colIdx + 1 < populated.length) {
+      const next = populated[colIdx + 1];
+      return next.cardIds[Math.min(cardIdx, next.cardIds.length - 1)];
+    }
+    return current.cardIds[cardIdx];
+  }
+  if (colIdx > 0) {
+    const prev = populated[colIdx - 1];
+    return prev.cardIds[Math.min(cardIdx, prev.cardIds.length - 1)];
+  }
+  return current.cardIds[cardIdx];
+}
+
+/** Resolve atalhos de teclado da projeção técnica (j/k/setas, 1–5, d, r). */
+export function resolveTechShortcut(
+  input: TechShortcutInput,
+): TechShortcutAction {
+  const {
+    key,
+    ctrlKey = false,
+    metaKey = false,
+    altKey = false,
+    editable = false,
+    inBoardFocus = false,
+    columns,
+    focusedItem,
+  } = input;
+  if (ctrlKey || metaKey || altKey || editable || !inBoardFocus) return null;
+  const lower = key.toLowerCase();
+  const currentId = focusedItem?.triageId ?? null;
+
+  if (lower === "j" || key === "ArrowDown") {
+    const next = nextTechFocus(columns, currentId, "down");
+    return next ? { kind: "focus", cardId: next } : null;
+  }
+  if (lower === "k" || key === "ArrowUp") {
+    const next = nextTechFocus(columns, currentId, "up");
+    return next ? { kind: "focus", cardId: next } : null;
+  }
+  if (key === "ArrowLeft") {
+    const next = nextTechFocus(columns, currentId, "left");
+    return next ? { kind: "focus", cardId: next } : null;
+  }
+  if (key === "ArrowRight") {
+    const next = nextTechFocus(columns, currentId, "right");
+    return next ? { kind: "focus", cardId: next } : null;
+  }
+  if (!focusedItem) return null;
+  if (lower === "r" && focusedItem.canReopen) {
+    return {
+      kind: "reopen",
+      cardId: focusedItem.triageId,
+      to: reopenTargetForTechItem(focusedItem),
+    };
+  }
+  if (lower === "d" && focusedItem.techColumn !== "concluido") {
+    return { kind: "move", cardId: focusedItem.triageId, to: "concluido" };
+  }
+  if (key in TECH_NUMBER_TO_COLUMN) {
+    const to = TECH_NUMBER_TO_COLUMN[key];
+    return { kind: "move", cardId: focusedItem.triageId, to };
+  }
+  return null;
+}

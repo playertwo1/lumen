@@ -104,10 +104,18 @@ import {
   Bridge,
   IS_TAURI,
   MochiBridge,
+  NanobotBridge,
+  type NanobotStreamEvent,
   onEvent,
   TasksBridge,
   type OpenPromiseSummary,
 } from "../core/bridge";
+import {
+  applyNanobotEvent,
+  createNanobotViewState,
+  type NanobotViewState,
+} from "../core/nanobot";
+import { nanobotPane } from "./nanobot";
 import {
   countdown,
   eventTime,
@@ -461,6 +469,8 @@ interface PainelPayloadState {
   mailBusy: "summary" | "triage" | null;
   /** Aba Agentes: escolha explícita do resumo "Hoje nos agentes" (preserva null em keepSelection). */
   agentToday: boolean;
+  /** NB1: estado da conversa com o nanobot na área principal da aba Agentes. */
+  nanobot: NanobotViewState;
   /** Aba Agentes: o cartão "Nova sessão" só expande sob demanda pelo botão "+ Nova sessão". */
   launchOpen: boolean;
   /** A aba GitHub já pediu a leitura nesta abertura do painel (uma vez só). */
@@ -610,6 +620,7 @@ function initialPayloadState(): PainelPayloadState {
     triageFilter: "todas",
     mailBusy: null,
     agentToday: false,
+    nanobot: createNanobotViewState(),
     launchOpen: false,
     githubAsked: false,
     ghKey: "",
@@ -1086,6 +1097,126 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     tasksUnlisten = null;
   }
 
+  let nanobotUnlisten: (() => void) | null = null;
+  let nanobotListenSeq = 0;
+  let nanobotSeq = 0;
+
+  function startNanobotListener() {
+    stopNanobotListener();
+    const seq = ++nanobotListenSeq;
+    void onEvent<NanobotStreamEvent>("nanobot:event", (ev) => {
+      if (!shown || seq !== nanobotListenSeq) return;
+      st.nanobot = applyNanobotEvent(st.nanobot, ev);
+      if (area === "agentes") draw();
+    }).then((unlisten) => {
+      if (!shown || seq !== nanobotListenSeq) unlisten();
+      else nanobotUnlisten = unlisten;
+    });
+  }
+
+  function stopNanobotListener() {
+    nanobotListenSeq++;
+    nanobotUnlisten?.();
+    nanobotUnlisten = null;
+  }
+
+  async function loadNanobot() {
+    const mine = st;
+    const seq = ++nanobotSeq;
+    st.nanobot = { ...st.nanobot, loading: true };
+    const payload = await NanobotBridge.state().catch(() => null);
+    if (!shown || st !== mine || seq !== nanobotSeq) return;
+    if (!payload) {
+      st.nanobot = {
+        ...st.nanobot,
+        loaded: true,
+        loading: false,
+      };
+    } else {
+      st.nanobot = {
+        ...st.nanobot,
+        loaded: true,
+        loading: false,
+        status: payload.status,
+        messages: payload.messages,
+        error: payload.status.error,
+      };
+    }
+    if (area === "agentes" && !typing()) draw();
+  }
+
+  async function sendNanobot(text: string) {
+    const clean = text.trim();
+    if (!clean) return;
+    const mine = st;
+    const tempId = `local-${Date.now()}`;
+    st.nanobot = {
+      ...st.nanobot,
+      messages: [
+        ...st.nanobot.messages,
+        { id: tempId, role: "user", content: clean, ts: Date.now() },
+      ],
+      error: null,
+      status: st.nanobot.status ? { ...st.nanobot.status, busy: true } : null,
+    };
+    draw();
+    try {
+      const ack = await NanobotBridge.send(clean);
+      if (!shown || st !== mine) return;
+      st.nanobot = {
+        ...st.nanobot,
+        messages: st.nanobot.messages.map((m) =>
+          m.id === tempId ? ack.userMessage : m,
+        ),
+      };
+      if (area === "agentes") draw();
+    } catch (err) {
+      if (!shown || st !== mine) return;
+      st.nanobot = {
+        ...st.nanobot,
+        messages: st.nanobot.messages.filter((m) => m.id !== tempId),
+        error: failureText(err),
+        streamingId: null,
+        streamingText: "",
+        status: st.nanobot.status
+          ? { ...st.nanobot.status, busy: false }
+          : null,
+      };
+      if (area === "agentes") draw();
+    }
+  }
+
+  function stopNanobot() {
+    void NanobotBridge.stop().catch((err) => {
+      if (!shown) return;
+      st.nanobot = { ...st.nanobot, error: failureText(err) };
+      if (area === "agentes") draw();
+    });
+  }
+
+  async function clearNanobot() {
+    const mine = st;
+    try {
+      await NanobotBridge.clear();
+      if (!shown || st !== mine) return;
+      st.nanobot = {
+        ...st.nanobot,
+        messages: [],
+        streamingId: null,
+        streamingText: "",
+        error: null,
+        status: st.nanobot.status
+          ? { ...st.nanobot.status, busy: false }
+          : null,
+      };
+      if (area === "agentes") draw();
+    } catch (err) {
+      if (!shown || st !== mine) return;
+      st.nanobot = { ...st.nanobot, error: failureText(err) };
+      if (area === "agentes") draw();
+    }
+  }
+
   async function refresh() {
     if (!shown) return;
     if (area === "quadro" && !quadroTriage.requestRefresh()) return;
@@ -1188,13 +1319,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.mailFailed = null;
     }
     const rows = roundRows ?? currentRows();
-    if (st.agentToday) st.agentSelected = null;
-    // Uma sessão de hoje escolhida na lista não é trocada pela primeira ativa.
-    else if (
+    if (st.agentToday) {
+      st.agentSelected = null;
+    } else if (
       st.agentHistory === null &&
+      st.agentSelected !== null &&
       !rows.some((r) => r.id === st.agentSelected)
-    )
-      st.agentSelected = rows[0]?.id ?? null;
+    ) {
+      st.agentSelected = null;
+    } else if (
+      st.agentHistory === null &&
+      st.agentSelected === null &&
+      State.pendingApproval
+    ) {
+      const approvalRow =
+        rows.find((r) => r.id === State.pendingApproval?.pillId) ??
+        rows.find((r) => r.state === "approval");
+      if (approvalRow) st.agentSelected = approvalRow.id;
+    }
   }
 
   /** Uma chave barata das sessões: muda quando qualquer coisa que a aba mostra muda. */
@@ -4018,8 +4160,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ? ((st.history ?? []).find((s) => s.sessionId === st.agentHistory) ??
           null)
         : null;
+    const showingNanobot =
+      row === null && sessaoDeHoje === null && !st.agentToday;
+    const nanobotBtn = listRow(
+      showingNanobot,
+      () => {
+        st.agentSelected = null;
+        st.agentHistory = null;
+        st.agentToday = false;
+        draw();
+        if (!st.nanobot.loaded && !st.nanobot.loading) void loadNanobot();
+      },
+      h("div", { class: "pn-row-title", text: "nanobot" }),
+    );
+    nanobotBtn.classList.add("pn-agent-nanobot");
+    nanobotBtn.setAttribute("data-focus-key", "agent:nanobot");
     const todayBtn = listRow(
-      row === null && sessaoDeHoje === null,
+      row === null && sessaoDeHoje === null && st.agentToday,
       () => {
         st.agentSelected = null;
         st.agentHistory = null;
@@ -4031,6 +4188,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     todayBtn.classList.add("pn-agent-today");
     todayBtn.setAttribute("data-focus-key", "agent:today");
     const list: HTMLElement[] = [
+      nanobotBtn,
       todayBtn,
       ...rows.map((r) => {
         const status = sessionStatus(r);
@@ -4079,12 +4237,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     if (row) detail.append(...agentDetail(row));
     else if (sessaoDeHoje) detail.append(...historyDetail(sessaoDeHoje));
-    else
+    else if (st.agentToday)
       detail.append(
         ...todayAgentsDetail({
           today: st.todayUsage,
           delegated: delegatedSessions(currentBoard()?.cards ?? []),
           onOpenDelegated: openDelegatedSession,
+        }),
+      );
+    else
+      detail.append(
+        nanobotPane(st.nanobot, {
+          onSend: (text) => void sendNanobot(text),
+          onStop: stopNanobot,
+          onClear: () => void clearNanobot(),
+          onRetry: () => void loadNanobot(),
+          onDraftChange: (draft) => {
+            st.nanobot = { ...st.nanobot, draft };
+          },
         }),
       );
     const agentRows = scrollableRegion(
@@ -4118,7 +4288,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     });
     return split(
       scrollableRegion(
-        h("div", { class: "pn-col" }, sessions, cotas),
+        h("div", { class: "pn-col pn-nb-side" }, sessions, cotas),
         "Sessões e cotas",
       ),
       detail,
@@ -5882,6 +6052,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       }
       void loadProposals();
     }
+    if (next === "agentes") {
+      void loadNanobot();
+    }
     if (next === "whatsapp") {
       void loadMessages();
       const liveBefore = selectedLiveChat();
@@ -6747,8 +6920,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       startQuestionsListener();
       startPreparedActionsListener();
       startTasksListener();
+      startNanobotListener();
       void loadTasks();
       void refresh();
+      if (area === "agentes") void loadNanobot();
       // A lista das silenciadas ao abrir na aba Conversas (as outras abas a leem quando se escolhe Conversas).
       if (area === "whatsapp") void loadIgnored();
       if (area === "github" && !st.githubAsked) {
@@ -6772,6 +6947,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     stopQuestionsListener();
     stopPreparedActionsListener();
     stopTasksListener();
+    stopNanobotListener();
     syncLiveTimer();
     clearBoardHighlight();
     quadroTriage.reset();
