@@ -109,6 +109,12 @@ pub struct ProjetoRegra {
     pub wip_limit: u32,
     pub restricoes: Vec<String>,
     pub mcp_habilitado: bool,
+    pub fila_habilitada: bool,
+    pub fila_pausada: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub fila_limite: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agente_preferido: Option<AgentePermitido>,
 }
 
 impl Default for ProjetoRegra {
@@ -121,6 +127,10 @@ impl Default for ProjetoRegra {
             wip_limit: DEFAULT_WIP_LIMIT,
             restricoes: Vec::new(),
             mcp_habilitado: false,
+            fila_habilitada: false,
+            fila_pausada: false,
+            fila_limite: None,
+            agente_preferido: None,
         }
     }
 }
@@ -624,7 +634,7 @@ impl std::fmt::Display for ErroReserva {
     }
 }
 
-fn wip_limit_do_projeto(env: &EnvelopeMc, repo: &str) -> u32 {
+pub(crate) fn wip_limit_do_projeto(env: &EnvelopeMc, repo: &str) -> u32 {
     env.projetos
         .iter()
         .find(|p| p.repo.eq_ignore_ascii_case(repo))
@@ -632,7 +642,7 @@ fn wip_limit_do_projeto(env: &EnvelopeMc, repo: &str) -> u32 {
         .unwrap_or(DEFAULT_WIP_LIMIT)
 }
 
-fn ativas_no_projeto(env: &EnvelopeMc, repo: &str, ignorar_task_id: &str) -> u32 {
+pub(crate) fn ativas_no_projeto(env: &EnvelopeMc, repo: &str, ignorar_task_id: &str) -> u32 {
     env.tarefas
         .iter()
         .filter(|t| {
@@ -1224,13 +1234,40 @@ impl StoreMc {
 
     #[cfg(test)]
     pub fn salvar_projeto(&self, regra: ProjetoRegra, agora: i64) -> Result<ProjetoRegra, String> {
-        self.salvar_projeto_preservando(regra, true, agora)
+        self.salvar_projeto_preservando_campos(
+            regra,
+            CamposProjetoInformados {
+                mcp_habilitado: true,
+                fila_habilitada: true,
+                fila_pausada: true,
+                fila_limite: true,
+                agente_preferido: true,
+            },
+            agora,
+        )
     }
 
+    #[cfg(test)]
     pub fn salvar_projeto_preservando(
         &self,
-        mut regra: ProjetoRegra,
+        regra: ProjetoRegra,
         mcp_informado: bool,
+        agora: i64,
+    ) -> Result<ProjetoRegra, String> {
+        self.salvar_projeto_preservando_campos(
+            regra,
+            CamposProjetoInformados {
+                mcp_habilitado: mcp_informado,
+                ..CamposProjetoInformados::default()
+            },
+            agora,
+        )
+    }
+
+    pub fn salvar_projeto_preservando_campos(
+        &self,
+        mut regra: ProjetoRegra,
+        informados: CamposProjetoInformados,
         agora: i64,
     ) -> Result<ProjetoRegra, String> {
         if self.corrompido() {
@@ -1238,6 +1275,7 @@ impl StoreMc {
         }
         regra.repo = limpar_repo(&regra.repo)?;
         regra.wip_limit = clamp_wip(regra.wip_limit);
+        regra.fila_limite = regra.fila_limite.map(clamp_wip);
         let mut env = self.estado.lock().unwrap_or_else(PoisonError::into_inner);
         // Piloto: mantém o projeto existente atualizado ou adiciona se for o primeiro / explícito.
         if let Some(pos) = env
@@ -1245,19 +1283,93 @@ impl StoreMc {
             .iter()
             .position(|p| p.repo.eq_ignore_ascii_case(&regra.repo))
         {
-            if !mcp_informado {
-                regra.mcp_habilitado = env.projetos[pos].mcp_habilitado;
+            let atual = &env.projetos[pos];
+            if !informados.mcp_habilitado {
+                regra.mcp_habilitado = atual.mcp_habilitado;
+            }
+            if !informados.fila_habilitada {
+                regra.fila_habilitada = atual.fila_habilitada;
+            }
+            if !informados.fila_pausada {
+                regra.fila_pausada = atual.fila_pausada;
+            }
+            if !informados.fila_limite {
+                regra.fila_limite = atual.fila_limite;
+            }
+            if !informados.agente_preferido {
+                regra.agente_preferido = atual.agente_preferido;
             }
             env.projetos[pos] = regra.clone();
         } else {
-            if !mcp_informado {
+            if !informados.mcp_habilitado {
                 regra.mcp_habilitado = false;
+            }
+            if !informados.fila_habilitada {
+                regra.fila_habilitada = false;
+            }
+            if !informados.fila_pausada {
+                regra.fila_pausada = false;
+            }
+            if !informados.fila_limite {
+                regra.fila_limite = None;
+            }
+            if !informados.agente_preferido {
+                regra.agente_preferido = None;
             }
             env.projetos.push(regra.clone());
         }
         env.updated_at = agora;
         salvar_em(&self.dir, &env)?;
         Ok(regra)
+    }
+
+    pub(crate) fn envelope(&self) -> EnvelopeMc {
+        self.estado
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn salvar_config_fila(
+        &self,
+        repo: &str,
+        habilitada: bool,
+        pausada: bool,
+        limite: Option<u32>,
+        preferido: Option<AgentePermitido>,
+        agora: i64,
+    ) -> Result<ProjetoRegra, String> {
+        if self.corrompido() {
+            return Err("Arquivo técnico corrompido: nada foi sobrescrito.".into());
+        }
+        let repo_limpo = limpar_repo(repo)?;
+        let limite_norm = limite.map(clamp_wip);
+        let mut env = self.estado.lock().unwrap_or_else(PoisonError::into_inner);
+        let salvo = if let Some(pos) = env
+            .projetos
+            .iter()
+            .position(|p| p.repo.eq_ignore_ascii_case(&repo_limpo))
+        {
+            env.projetos[pos].fila_habilitada = habilitada;
+            env.projetos[pos].fila_pausada = pausada;
+            env.projetos[pos].fila_limite = limite_norm;
+            env.projetos[pos].agente_preferido = preferido;
+            env.projetos[pos].clone()
+        } else {
+            let novo = ProjetoRegra {
+                repo: repo_limpo,
+                fila_habilitada: habilitada,
+                fila_pausada: pausada,
+                fila_limite: limite_norm,
+                agente_preferido: preferido,
+                ..ProjetoRegra::default()
+            };
+            env.projetos.push(novo.clone());
+            novo
+        };
+        env.updated_at = agora;
+        salvar_em(&self.dir, &env)?;
+        Ok(salvo)
     }
 
     pub fn salvar_tarefa(
@@ -2421,18 +2533,32 @@ pub fn mc_quadro_ler(window: WebviewWindow) -> Result<VisaoMc, String> {
     Ok(visao)
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct CamposProjetoInformados {
+    pub mcp_habilitado: bool,
+    pub fila_habilitada: bool,
+    pub fila_pausada: bool,
+    pub fila_limite: bool,
+    pub agente_preferido: bool,
+}
+
 #[tauri::command]
 pub fn mc_quadro_salvar_projeto(
     window: WebviewWindow,
     regra: serde_json::Value,
 ) -> Result<ProjetoRegra, String> {
     crate::window_guard::only_hub(&window)?;
-    let mcp_informado = regra
-        .as_object()
-        .is_some_and(|obj| obj.contains_key("mcp_habilitado"));
+    let obj = regra.as_object();
+    let informados = CamposProjetoInformados {
+        mcp_habilitado: obj.is_some_and(|o| o.contains_key("mcp_habilitado")),
+        fila_habilitada: obj.is_some_and(|o| o.contains_key("fila_habilitada")),
+        fila_pausada: obj.is_some_and(|o| o.contains_key("fila_pausada")),
+        fila_limite: obj.is_some_and(|o| o.contains_key("fila_limite")),
+        agente_preferido: obj.is_some_and(|o| o.contains_key("agente_preferido")),
+    };
     let parsed: ProjetoRegra =
         serde_json::from_value(regra).map_err(|e| format!("Projeto inválido: {e}"))?;
-    store_global().salvar_projeto_preservando(parsed, mcp_informado, agora_ms())
+    store_global().salvar_projeto_preservando_campos(parsed, informados, agora_ms())
 }
 
 #[tauri::command]
