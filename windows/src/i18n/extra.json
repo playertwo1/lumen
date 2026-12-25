@@ -9393,6 +9393,21 @@
       "ko": "진행 중: {count}/{limit}",
       "ja": "進行中: {count}/{limit}"
     },
+    "{visible} shown here · {global}/{limit} executing globally (WIP limit is global)": {
+      "pt-BR": "{visible} aqui · {global}/{limit} executando no total (o limite WIP é global)",
+      "zh-Hans": "此处显示 {visible} 项 · 全局进行中 {global}/{limit}（WIP 上限为全局生效）",
+      "hi": "यहाँ {visible} दिखाई दे रहे हैं · कुल प्रगति पर {global}/{limit} (WIP सीमा वैश्विक है)",
+      "es": "{visible} aquí · {global}/{limit} en curso en total (el límite WIP es global)",
+      "ar": "{visible} معروضة هنا · {global}/{limit} قيد التنفيذ إجمالاً (حد WIP عام)",
+      "fr": "{visible} ici · {global}/{limit} en cours au total (la limite WIP est globale)",
+      "bn": "এখানে {visible}টি দেখানো হচ্ছে · মোট চলমান {global}/{limit} (WIP সীমা বিশ্বব্যাপী)",
+      "ru": "Здесь показано {visible} · всего в работе {global}/{limit} (лимит WIP глобальный)",
+      "id": "{visible} ditampilkan di sini · {global}/{limit} berjalan secara global (batas WIP bersifat global)",
+      "de": "{visible} hier sichtbar · {global}/{limit} insgesamt in Bearbeitung (WIP-Limit gilt global)",
+      "tr": "Burada {visible} gösteriliyor · toplamda {global}/{limit} devam ediyor (WIP sınırı geneldir)",
+      "ko": "여기에 {visible}개 표시 · 전체 진행 중 {global}/{limit} (WIP 한도는 전체 적용)",
+      "ja": "ここに {visible} 件表示 · 全体の進行中 {global}/{limit}（WIP 上限は全体適用）"
+    },
     "WIP limit exceeded": {
       "pt-BR": "Limite WIP excedido",
       "zh-Hans": "已超出 WIP 上限",

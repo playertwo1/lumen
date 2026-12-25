@@ -875,13 +875,30 @@ export function defaultTechColumnForTodo(
   return todoColumnFor(item, todayIso) === "precisa" ? "pronto" : "backlog";
 }
 
+export function defaultTechColumnForOrbitCard(
+  card: Pick<OrbitCard, "column" | "done">,
+): TechColumn {
+  if (card.done) return "concluido";
+  switch (card.column) {
+    case "nao":
+      return "adiado";
+    case "feito":
+      return "concluido";
+    case "precisa":
+      return "pronto";
+    case "afazer":
+    case "esperando":
+      return "backlog";
+  }
+}
+
 /** Projeção somente-leitura de um cartão ou tarefa pessoal no quadro técnico. */
 export interface TechCardProjection {
   /** Único ID canônico (mesmo do cartão pessoal ou tarefa local). */
   id: string;
   /** Chave de foco/DOM (`todo:<id>` para tarefas locais, `<id>` para cartões). */
   triageId: string;
-  origin: "card" | "todo";
+  origin: "card" | "todo" | "orbit";
   source: Exclude<KanbanSourceFilter, "all">;
   title: string;
   project: string;
@@ -916,10 +933,12 @@ export interface TechCardProjection {
   mcGate?: McResultadoGate | null;
   card?: KanbanCard;
   todo?: TodoItem;
+  orbitCard?: OrbitCard;
 }
 
 export interface ProjectTechnicalBoardInput {
   cards: readonly KanbanCard[];
+  orbitCards?: readonly OrbitCard[];
   todos: readonly TodoItem[];
   todayIso: string;
   overrides?: ReadonlyMap<string, TechColumn>;
@@ -948,7 +967,7 @@ function buildBlockState(
 }
 
 /**
- * Projeta os mesmos cartões e tarefas do quadro pessoal no quadro técnico por projeto.
+ * Projeta os mesmos cartões, pendências do Orbit e tarefas do quadro pessoal no quadro técnico por projeto.
  * Não cria IDs novos, não grava em disco e não altera os objetos originais.
  */
 export function projectTechnicalBoard(
@@ -956,6 +975,7 @@ export function projectTechnicalBoard(
 ): TechCardProjection[] {
   const {
     cards,
+    orbitCards = [],
     todos,
     todayIso,
     overrides = new Map<string, TechColumn>(),
@@ -964,6 +984,7 @@ export function projectTechnicalBoard(
     projectFilter = ALL_PROJECTS_FILTER,
   } = input;
   const out: TechCardProjection[] = [];
+  const seenIds = new Set<string>();
   let idx = 0;
 
   for (const item of todos) {
@@ -972,6 +993,8 @@ export function projectTechnicalBoard(
     if (projectFilter !== ALL_PROJECTS_FILTER && project !== projectFilter) {
       continue;
     }
+    if (seenIds.has(item.id)) continue;
+    seenIds.add(item.id);
     const techColumn =
       overrides.get(item.id) ?? defaultTechColumnForTodo(item, todayIso);
     const originalColumn = todoColumnFor(item, todayIso);
@@ -1009,6 +1032,8 @@ export function projectTechnicalBoard(
     if (projectFilter !== ALL_PROJECTS_FILTER && project !== projectFilter) {
       continue;
     }
+    if (seenIds.has(card.id)) continue;
+    seenIds.add(card.id);
     const techColumn = overrides.get(card.id) ?? defaultTechColumnForCard(card);
     const deferred = techColumn === "adiado" || card.column === "nao";
     const humanOnly = isHumanOnlyCard(card);
@@ -1037,7 +1062,161 @@ export function projectTechnicalBoard(
     });
   }
 
+  for (const orbitCard of orbitCards) {
+    if (!matchesOrbitCard(orbitCard, sourceFilter, searchQuery)) continue;
+    const project = "Orbit";
+    if (projectFilter !== ALL_PROJECTS_FILTER && project !== projectFilter) {
+      continue;
+    }
+    if (seenIds.has(orbitCard.id)) continue;
+    seenIds.add(orbitCard.id);
+    const techColumn =
+      overrides.get(orbitCard.id) ?? defaultTechColumnForOrbitCard(orbitCard);
+    const deferred = techColumn === "adiado" || orbitCard.column === "nao";
+    const humanOnly = true;
+    const { executionBlocked, blockReason } = buildBlockState(
+      deferred,
+      humanOnly,
+    );
+    out.push({
+      id: orbitCard.id,
+      triageId: orbitCard.id,
+      origin: "orbit",
+      source: "orbit",
+      title: orbitCard.title,
+      project,
+      originalColumn: orbitCard.column,
+      techColumn,
+      deferred,
+      humanOnly,
+      executionBlocked,
+      blockReason,
+      canReopen: techColumn === "concluido",
+      originalIndex: idx++,
+      orbitCard,
+    });
+  }
+
   return out;
+}
+
+export interface TechnicalBoardSnapshotInput
+  extends ProjectTechnicalBoardInput {
+  wipLimit: number;
+  mcVisao?: McVisao | null;
+}
+
+export interface TechnicalBoardSnapshot {
+  /** Projeção completa sem filtros de origem, busca ou projeto (já com MC aplicado). */
+  allItems: TechCardProjection[];
+  /** Itens visíveis após filtros de origem, busca e projeto. */
+  items: TechCardProjection[];
+  /** Itens visíveis agrupados por coluna técnica. */
+  groups: Record<TechColumn, TechCardProjection[]>;
+  /** Projetos disponíveis após filtros de origem e busca. */
+  projects: string[];
+  /** Filtro de projeto efetivamente aplicado. */
+  activeProjectFilter: string;
+  /** Contagem global (sem filtros) de itens em `executando`. */
+  globalExecutingCount: number;
+  /** Status global de WIP derivado da projeção sem filtros. */
+  globalWip: TechWipStatus;
+  /** Verdadeiro quando há filtro ativo de origem, busca ou projeto. */
+  hasActiveFilter: boolean;
+}
+
+function matchesProjectedTechItem(
+  item: TechCardProjection,
+  sourceFilter: KanbanSourceFilter,
+  searchQuery: string,
+): boolean {
+  if (item.origin === "todo" && item.todo) {
+    return matchesTodoItem(item.todo, sourceFilter, searchQuery);
+  }
+  if (item.origin === "orbit" && item.orbitCard) {
+    return matchesOrbitCard(item.orbitCard, sourceFilter, searchQuery);
+  }
+  if (item.origin === "card" && item.card) {
+    return matchesKanbanCard(item.card, sourceFilter, searchQuery);
+  }
+  return sourceFilter === "all" && searchQuery.trim() === "";
+}
+
+/**
+ * Monta um snapshot único do quadro técnico: primeiro projeta toda a união de
+ * cartões, Orbit e tarefas sem filtros para calcular o WIP global, e só depois
+ * aplica filtros de origem, busca e projeto.
+ */
+export function buildTechnicalBoardSnapshot(
+  input: TechnicalBoardSnapshotInput,
+): TechnicalBoardSnapshot {
+  const {
+    cards,
+    orbitCards = [],
+    todos,
+    todayIso,
+    overrides = new Map<string, TechColumn>(),
+    sourceFilter = "all",
+    searchQuery = "",
+    projectFilter = ALL_PROJECTS_FILTER,
+    wipLimit,
+    mcVisao = null,
+  } = input;
+
+  const allItems = applyMcSnapshot(
+    projectTechnicalBoard({
+      cards,
+      orbitCards,
+      todos,
+      todayIso,
+      overrides,
+      sourceFilter: "all",
+      searchQuery: "",
+      projectFilter: ALL_PROJECTS_FILTER,
+    }),
+    mcVisao,
+    overrides,
+  );
+
+  const globalExecutingCount = allItems.filter(
+    (item) => item.techColumn === "executando",
+  ).length;
+  const globalWip = techWipStatus(globalExecutingCount, wipLimit);
+
+  const sourceSearchItems =
+    sourceFilter === "all" && searchQuery.trim() === ""
+      ? allItems
+      : allItems.filter((item) =>
+          matchesProjectedTechItem(item, sourceFilter, searchQuery),
+        );
+
+  const projects = collectTechProjects(sourceSearchItems);
+  const activeProjectFilter =
+    projectFilter === ALL_PROJECTS_FILTER || projects.includes(projectFilter)
+      ? projectFilter
+      : ALL_PROJECTS_FILTER;
+  const items =
+    activeProjectFilter === ALL_PROJECTS_FILTER
+      ? sourceSearchItems
+      : sourceSearchItems.filter(
+          (item) => item.project === activeProjectFilter,
+        );
+  const groups = groupTechByColumn(items);
+  const hasActiveFilter =
+    sourceFilter !== "all" ||
+    searchQuery.trim().length > 0 ||
+    activeProjectFilter !== ALL_PROJECTS_FILTER;
+
+  return {
+    allItems,
+    items,
+    groups,
+    projects,
+    activeProjectFilter,
+    globalExecutingCount,
+    globalWip,
+    hasActiveFilter,
+  };
 }
 
 /** Lista ordenada de projetos encontrados na projeção (`Pessoal` por último). */
