@@ -28,7 +28,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::flow::{pill, store::SummaryEngine};
 use crate::i18n::{t, tf};
 use crate::speech::{self, audio, DictationProfile};
-use crate::text_fold::fold_pt_trimmed;
+use crate::text_fold::{fold_pt, fold_pt_char, fold_pt_trimmed};
 use builder::{Line, Speaker, TimedWord, Todo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2169,6 +2169,436 @@ pub fn notes_list(taker: State<Arc<NoteTaker>>) -> NotesList {
         .map(|r| r.id.clone());
     let working = working_ids(&taker.working.lock_or_recover());
     list_notes(&notes, recording, working)
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotesSearchQuery {
+    #[serde(default)]
+    pub query: String,
+    /// "review" | "all" | "archived"
+    #[serde(default = "default_search_view")]
+    pub view: String,
+    /// "all" | "idea" | "meeting" | "unknown"
+    #[serde(default = "default_search_origin")]
+    pub origin: String,
+    /// Data local no formato "YYYY-MM-DD"
+    #[serde(default)]
+    pub date: Option<String>,
+    /// Limite de resultados (padrão 50, teto 200)
+    #[serde(default)]
+    pub limit: Option<usize>,
+}
+
+fn default_search_view() -> String {
+    "all".to_string()
+}
+
+fn default_search_origin() -> String {
+    "all".to_string()
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NoteSearchHit {
+    pub id: String,
+    pub title: String,
+    pub start: u64,
+    pub start_local: String,
+    pub status: Status,
+    pub review: Review,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<String>,
+    pub matched_field: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_id: Option<String>,
+    pub snippet: String,
+    /// Intervalos `[start, end)` em índices de `char` seguros dentro de `snippet`.
+    #[serde(default)]
+    pub highlights: Vec<[usize; 2]>,
+    pub score: u8,
+}
+
+const SEARCH_DEFAULT_LIMIT: usize = 50;
+const SEARCH_MAX_LIMIT: usize = 200;
+const SEARCH_SNIPPET_MAX_CHARS: usize = 160;
+const SEARCH_SNIPPET_CONTEXT_BEFORE: usize = 50;
+
+fn system_local_offset_ms() -> i64 {
+    let local = crate::platform::local_time();
+    let local_secs = crate::tasks::model::days_from_civil(
+        i64::from(local.year),
+        i64::from(local.month),
+        i64::from(local.day),
+    ) * 86_400
+        + i64::from(local.hour) * 3_600
+        + i64::from(local.minute) * 60
+        + i64::from(local.second);
+    let utc_secs = (now_ms() / 1000) as i64;
+    let diff_mins = ((local_secs - utc_secs) as f64 / 60.0).round() as i64;
+    diff_mins * 60_000
+}
+
+fn note_local_date(note: &Note) -> String {
+    let trimmed = note.start_local.trim();
+    if trimmed.len() >= 10 && trimmed.is_char_boundary(10) {
+        let prefix = &trimmed[..10];
+        if crate::tasks::model::is_valid_date(prefix) {
+            return prefix.to_string();
+        }
+    }
+    let local_days = (note.start as i64 + system_local_offset_ms()).div_euclid(86_400_000);
+    let (y, m, d) = crate::tasks::model::civil_from_days(local_days);
+    crate::tasks::model::format_date(y, m, d)
+}
+
+fn note_matches_view(note: &Note, view: &str) -> bool {
+    match view.trim() {
+        "review" => note.review == Review::Pending,
+        "archived" => note.review == Review::Archived,
+        _ => note.review != Review::Archived,
+    }
+}
+
+fn note_matches_origin(note: &Note, origin: &str) -> bool {
+    match origin.trim() {
+        "idea" => matches!(note.origin.as_deref(), Some("text") | Some("voice")),
+        "meeting" => note.origin.as_deref() == Some("meeting"),
+        "unknown" => note
+            .origin
+            .as_deref()
+            .map(str::trim)
+            .is_none_or(str::is_empty),
+        _ => true,
+    }
+}
+
+fn merge_highlight_ranges(mut ranges: Vec<[usize; 2]>) -> Vec<[usize; 2]> {
+    if ranges.is_empty() {
+        return ranges;
+    }
+    ranges.sort_by_key(|r| (r[0], r[1]));
+    let mut merged: Vec<[usize; 2]> = Vec::with_capacity(ranges.len());
+    for r in ranges {
+        if let Some(last) = merged.last_mut() {
+            if r[0] <= last[1] {
+                last[1] = last[1].max(r[1]);
+                continue;
+            }
+        }
+        merged.push(r);
+    }
+    merged
+}
+
+/// Encontra intervalos `[start, end)` em índices de `char` dentro do texto original `text`,
+/// comparando com acentos pt-BR dobrados (`fold_pt`).
+fn find_char_highlights(text: &str, terms: &[&str]) -> Vec<[usize; 2]> {
+    if terms.is_empty() || text.is_empty() {
+        return Vec::new();
+    }
+    let mut folded_chars: Vec<char> = Vec::new();
+    let mut orig_indices: Vec<usize> = Vec::new();
+    for (orig_idx, ch) in text.chars().enumerate() {
+        for lower in ch.to_lowercase() {
+            folded_chars.push(fold_pt_char(lower));
+            orig_indices.push(orig_idx);
+        }
+    }
+    let mut ranges: Vec<[usize; 2]> = Vec::new();
+    for term in terms {
+        let needle: Vec<char> = term.chars().collect();
+        if needle.is_empty() || needle.len() > folded_chars.len() {
+            continue;
+        }
+        let mut i = 0;
+        while i + needle.len() <= folded_chars.len() {
+            if folded_chars[i..i + needle.len()] == needle[..] {
+                let start = orig_indices[i];
+                let end = orig_indices[i + needle.len() - 1] + 1;
+                ranges.push([start, end]);
+                i += needle.len();
+            } else {
+                i += 1;
+            }
+        }
+    }
+    merge_highlight_ranges(ranges)
+}
+
+fn build_search_snippet(raw: &str, terms: &[&str]) -> (String, Vec<[usize; 2]>) {
+    let normalized = raw.split_whitespace().collect::<Vec<_>>().join(" ");
+    let chars: Vec<char> = normalized.chars().collect();
+    if chars.is_empty() {
+        return (String::new(), Vec::new());
+    }
+    let full_ranges = find_char_highlights(&normalized, terms);
+    if chars.len() <= SEARCH_SNIPPET_MAX_CHARS {
+        return (normalized, full_ranges);
+    }
+    let first_hit = full_ranges.first().map(|r| r[0]).unwrap_or(0);
+    let first_end = full_ranges.first().map(|r| r[1]).unwrap_or(first_hit);
+    let mut win_start = first_hit.saturating_sub(SEARCH_SNIPPET_CONTEXT_BEFORE);
+    let mut win_end = (win_start + SEARCH_SNIPPET_MAX_CHARS).min(chars.len());
+    if win_end == chars.len() {
+        win_start = win_end.saturating_sub(SEARCH_SNIPPET_MAX_CHARS);
+    }
+    if win_start > 0 && win_start < first_hit {
+        if let Some(space) = chars[win_start..first_hit]
+            .iter()
+            .position(|c| c.is_whitespace())
+        {
+            let next = win_start + space + 1;
+            if next <= first_hit {
+                win_start = next;
+            }
+        }
+    }
+    if win_end < chars.len() && first_end < win_end {
+        if let Some(space) = chars[first_end..win_end]
+            .iter()
+            .rposition(|c| c.is_whitespace())
+        {
+            let candidate = first_end + space;
+            if candidate > win_start {
+                win_end = candidate;
+            }
+        }
+    }
+    let mut snippet = String::new();
+    if win_start > 0 {
+        snippet.push('…');
+    }
+    let core: String = chars[win_start..win_end].iter().collect();
+    snippet.push_str(&core);
+    if win_end < chars.len() {
+        snippet.push('…');
+    }
+    // Recalcula sobre o snippet final para garantir índices de char sempre seguros.
+    let highlights = find_char_highlights(&snippet, terms);
+    (snippet, highlights)
+}
+
+fn count_matched_terms(folded_text: &str, terms: &[&str]) -> usize {
+    terms.iter().filter(|t| folded_text.contains(*t)).count()
+}
+
+fn best_match_in_note(
+    note: &Note,
+    collapsed_query: &str,
+    terms: &[&str],
+) -> Option<(u8, &'static str, Option<String>, String)> {
+    let mut best: Option<(u8, usize, &'static str, Option<String>, String)> = None;
+    let mut consider =
+        |base_score: u8, field: &'static str, line_id: Option<String>, text: &str| {
+            let folded = fold_pt(text);
+            let matched = count_matched_terms(&folded, terms);
+            if matched == 0 {
+                return;
+            }
+            let all_matched = matched == terms.len();
+            let score = if all_matched {
+                base_score
+            } else {
+                base_score.saturating_sub(7)
+            };
+            let better = match best.as_ref() {
+                None => true,
+                Some((b_score, b_matched, _, _, _)) => {
+                    score > *b_score || (score == *b_score && matched > *b_matched)
+                }
+            };
+            if better {
+                best = Some((score, matched, field, line_id, text.to_string()));
+            }
+        };
+
+    let folded_title = fold_pt(note.title.trim())
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if !folded_title.is_empty() && folded_title == collapsed_query {
+        return Some((100, "title", None, note.title.clone()));
+    }
+
+    // Nunca inclui `note.error` ou `note.audio_notice` na busca ou no snippet.
+    consider(90, "title", None, &note.title);
+    if let Some(summary) = note.summary.as_deref() {
+        consider(75, "summary", None, summary);
+    }
+    for point in &note.key_points {
+        consider(73, "key_point", None, point);
+    }
+    for todo in &note.todos {
+        consider(71, "todo", None, &todo.text);
+    }
+    for line in &note.lines {
+        let lid = (!line.id.is_empty()).then(|| line.id.clone());
+        consider(55, "line", lid, &line.text);
+    }
+    for comment in &note.comments {
+        let combined = if comment.character_name.trim().is_empty() {
+            comment.content.clone()
+        } else {
+            format!("{}: {}", comment.character_name, comment.content)
+        };
+        consider(35, "comment", None, &combined);
+    }
+    for speaker in &note.speakers {
+        consider(20, "speaker", None, &speaker.name);
+    }
+
+    best.map(|(score, _, field, line_id, text)| (score, field, line_id, text))
+}
+
+fn note_matches_all_terms(note: &Note, terms: &[&str]) -> bool {
+    let mut parts: Vec<&str> = Vec::with_capacity(
+        4 + note.key_points.len()
+            + note.todos.len()
+            + note.speakers.len()
+            + note.lines.len()
+            + note.comments.len() * 2,
+    );
+    parts.push(&note.title);
+    if let Some(summary) = note.summary.as_deref() {
+        parts.push(summary);
+    }
+    for p in &note.key_points {
+        parts.push(p);
+    }
+    for todo in &note.todos {
+        parts.push(&todo.text);
+    }
+    for s in &note.speakers {
+        parts.push(&s.name);
+    }
+    for l in &note.lines {
+        parts.push(&l.text);
+    }
+    for c in &note.comments {
+        parts.push(&c.character_name);
+        parts.push(&c.content);
+    }
+    let folded_all = fold_pt(&parts.join("\n"));
+    terms.iter().all(|term| folded_all.contains(term))
+}
+
+fn default_note_snippet(note: &Note) -> String {
+    if let Some(summary) = note.summary.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        return summary.to_string();
+    }
+    if let Some(point) = note.key_points.iter().map(|s| s.trim()).find(|s| !s.is_empty()) {
+        return point.to_string();
+    }
+    if let Some(line) = note.lines.iter().map(|l| l.text.trim()).find(|s| !s.is_empty()) {
+        return line.to_string();
+    }
+    String::new()
+}
+
+/// Busca local pura sobre as notas em memória, sem I/O nem caminhos de arquivo.
+pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchHit> {
+    let limit = input
+        .limit
+        .unwrap_or(SEARCH_DEFAULT_LIMIT)
+        .min(SEARCH_MAX_LIMIT);
+    if limit == 0 {
+        return Vec::new();
+    }
+
+    let date_filter = input
+        .date
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    if let Some(date) = date_filter {
+        if !crate::tasks::model::is_valid_date(date) {
+            return Vec::new();
+        }
+    }
+
+    let folded_query = fold_pt(input.query.trim());
+    let mut terms: Vec<&str> = Vec::new();
+    for word in folded_query.split_whitespace() {
+        if !terms.contains(&word) {
+            terms.push(word);
+        }
+    }
+    let collapsed_query = folded_query.split_whitespace().collect::<Vec<_>>().join(" ");
+
+    let mut hits: Vec<NoteSearchHit> = Vec::new();
+    for note in notes {
+        if !note_matches_view(note, &input.view) {
+            continue;
+        }
+        if !note_matches_origin(note, &input.origin) {
+            continue;
+        }
+        if let Some(date) = date_filter {
+            if note_local_date(note) != date {
+                continue;
+            }
+        }
+
+        if terms.is_empty() {
+            let raw = default_note_snippet(note);
+            let (snippet, _) = build_search_snippet(&raw, &[]);
+            hits.push(NoteSearchHit {
+                id: note.id.clone(),
+                title: note.title.clone(),
+                start: note.start,
+                start_local: note.start_local.clone(),
+                status: note.status,
+                review: note.review,
+                origin: note.origin.clone(),
+                matched_field: String::new(),
+                line_id: None,
+                snippet,
+                highlights: Vec::new(),
+                score: 0,
+            });
+            continue;
+        }
+
+        if !note_matches_all_terms(note, &terms) {
+            continue;
+        }
+        let Some((score, matched_field, line_id, raw_snippet)) =
+            best_match_in_note(note, &collapsed_query, &terms)
+        else {
+            continue;
+        };
+        let (snippet, highlights) = build_search_snippet(&raw_snippet, &terms);
+        hits.push(NoteSearchHit {
+            id: note.id.clone(),
+            title: note.title.clone(),
+            start: note.start,
+            start_local: note.start_local.clone(),
+            status: note.status,
+            review: note.review,
+            origin: note.origin.clone(),
+            matched_field: matched_field.to_string(),
+            line_id,
+            snippet,
+            highlights,
+            score,
+        });
+    }
+
+    hits.sort_by(|a, b| {
+        b.score
+            .cmp(&a.score)
+            .then_with(|| b.start.cmp(&a.start))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    hits.truncate(limit);
+    hits
+}
+
+#[tauri::command]
+pub fn notes_search(taker: State<Arc<NoteTaker>>, input: NotesSearchQuery) -> Vec<NoteSearchHit> {
+    let notes = taker.notes.lock_or_recover();
+    search_notes(&notes, &input)
 }
 
 #[tauri::command]
@@ -4316,5 +4746,281 @@ mod links_tests {
         assert_eq!(after_post.len(), 1);
         assert!(after_post[0].open_todos.is_empty());
         assert!(proactive_cues::pauta_cues_from_slice(&notes, false).is_empty());
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+
+    fn mk(id: &str, title: &str, start: u64, start_local: &str) -> Note {
+        serde_json::from_value(serde_json::json!({
+            "id": id,
+            "title": title,
+            "start": start,
+            "startLocal": start_local,
+            "status": "ready",
+            "review": "kept",
+            "origin": "meeting",
+            "speakers": [],
+            "lines": [],
+            "keyPoints": [],
+            "todos": [],
+            "comments": []
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn folds_pt_br_accents_and_preserves_original_text_with_safe_char_highlights() {
+        let mut n = mk("n1", "Ação e Reunião — café", 1000, "2026-12-20 10:00");
+        n.summary = Some("Planejamento da reunião sobre coração e ação rápida.".into());
+        let q = NotesSearchQuery {
+            query: "reuniao acao".into(),
+            view: "all".into(),
+            origin: "all".into(),
+            date: None,
+            limit: None,
+        };
+        let hits = search_notes(&[n], &q);
+        assert_eq!(hits.len(), 1);
+        let hit = &hits[0];
+        assert_eq!(hit.snippet, "Ação e Reunião — café");
+        assert_eq!(hit.matched_field, "title");
+        let highlighted: Vec<String> = hit
+            .highlights
+            .iter()
+            .map(|&[s, e]| {
+                hit.snippet
+                    .chars()
+                    .skip(s)
+                    .take(e - s)
+                    .collect::<String>()
+            })
+            .collect();
+        assert_eq!(highlighted, vec!["Ação", "Reunião"]);
+    }
+
+    #[test]
+    fn ranks_exact_title_above_partial_summary_line_comment_with_stable_tiebreak() {
+        let n_comment = {
+            let mut n = mk("c1", "Nota A", 9000, "2026-12-20 10:00");
+            n.comments = vec![personas::NoteComment {
+                id: "cm1".into(),
+                character_id: "p1".into(),
+                character_name: "Ana".into(),
+                author_kind: "persona".into(),
+                content: "Revisar orçamento antes.".into(),
+                reply_to_id: None,
+                created_at: 9100,
+            }];
+            n
+        };
+        let n_line = {
+            let mut n = mk("l1", "Nota B", 8000, "2026-12-20 10:00");
+            n.lines = vec![Line {
+                id: "line-42".into(),
+                speaker: "me".into(),
+                start: 12.0,
+                end: 15.0,
+                text: "Precisamos fechar o orçamento anual.".into(),
+            }];
+            n
+        };
+        let n_summary = {
+            let mut n = mk("s1", "Nota C", 7000, "2026-12-20 10:00");
+            n.summary = Some("Aprovação do orçamento de produto.".into());
+            n
+        };
+        let n_partial_old = mk("p-b", "Orçamento Q4", 5000, "2026-12-19 09:00");
+        let n_partial_tie_a = mk("p-a", "Orçamento Q3", 6000, "2026-12-19 10:00");
+        let n_partial_tie_b = mk("p-c", "Orçamento Q2", 6000, "2026-12-19 10:00");
+        let n_exact = mk("e1", "Orçamento", 1000, "2026-12-18 08:00");
+
+        let hits = search_notes(
+            &[
+                n_comment,
+                n_line,
+                n_summary,
+                n_partial_old,
+                n_partial_tie_b,
+                n_partial_tie_a,
+                n_exact,
+            ],
+            &NotesSearchQuery {
+                query: "orcamento".into(),
+                view: "all".into(),
+                origin: "all".into(),
+                date: None,
+                limit: None,
+            },
+        );
+        let ids: Vec<&str> = hits.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids, vec!["e1", "p-a", "p-c", "p-b", "s1", "l1", "c1"]);
+        assert!(hits[0].score > hits[1].score);
+        assert!(hits[1].score > hits[4].score);
+        assert!(hits[4].score > hits[5].score);
+        assert!(hits[5].score > hits[6].score);
+        assert_eq!(hits[5].matched_field, "line");
+        assert_eq!(hits[5].line_id.as_deref(), Some("line-42"));
+    }
+
+    #[test]
+    fn combines_view_origin_and_date_filters_including_non_iso_fallback() {
+        let mut n_idea_voice = mk("i1", "Ideia de voz", 1000, "2026-12-20 11:00");
+        n_idea_voice.origin = Some("voice".into());
+        n_idea_voice.review = Review::Pending;
+
+        let mut n_idea_text = mk("i2", "Ideia de texto", 2000, "2026-12-20 12:00");
+        n_idea_text.origin = Some("text".into());
+        n_idea_text.review = Review::Pending;
+
+        let mut n_meeting = mk("m1", "Reunião semanal", 3000, "2026-12-20 14:00");
+        n_meeting.origin = Some("meeting".into());
+        n_meeting.review = Review::Pending;
+
+        let mut n_archived = mk("a1", "Ideia arquivada", 4000, "2026-12-20 15:00");
+        n_archived.origin = Some("voice".into());
+        n_archived.review = Review::Archived;
+
+        let mut n_unknown = mk("u1", "Nota legada", 5000, "data-invalida");
+        n_unknown.origin = None;
+        n_unknown.review = Review::None;
+        let expected_unknown_date = note_local_date(&n_unknown);
+
+        let all = vec![n_idea_voice, n_idea_text, n_meeting, n_archived, n_unknown];
+
+        // view=review + origin=idea + date=2026-12-20
+        let res = search_notes(
+            &all,
+            &NotesSearchQuery {
+                query: String::new(),
+                view: "review".into(),
+                origin: "idea".into(),
+                date: Some("2026-12-20".into()),
+                limit: None,
+            },
+        );
+        let ids: Vec<&str> = res.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids, vec!["i2", "i1"]);
+
+        // view=archived + origin=idea
+        let arch = search_notes(
+            &all,
+            &NotesSearchQuery {
+                query: String::new(),
+                view: "archived".into(),
+                origin: "idea".into(),
+                date: None,
+                limit: None,
+            },
+        );
+        assert_eq!(arch.len(), 1);
+        assert_eq!(arch[0].id, "a1");
+
+        // origin=unknown + fallback date computed from `start`
+        let unk = search_notes(
+            &all,
+            &NotesSearchQuery {
+                query: String::new(),
+                view: "all".into(),
+                origin: "unknown".into(),
+                date: Some(expected_unknown_date),
+                limit: None,
+            },
+        );
+        assert_eq!(unk.len(), 1);
+        assert_eq!(unk[0].id, "u1");
+    }
+
+    #[test]
+    fn excludes_technical_error_and_treats_html_as_plain_text() {
+        let mut n_err = mk("e1", "Gravação interrompida", 1000, "2026-12-20 10:00");
+        n_err.status = Status::Failed;
+        n_err.error = Some("Erro interno Whisper timeout 503".into());
+        let err_hits = search_notes(
+            &[n_err],
+            &NotesSearchQuery {
+                query: "timeout".into(),
+                view: "all".into(),
+                origin: "all".into(),
+                date: None,
+                limit: None,
+            },
+        );
+        assert!(err_hits.is_empty(), "erro técnico nunca entra na busca");
+
+        let mut n_html = mk("h1", "Teste seguro", 2000, "2026-12-20 10:00");
+        n_html.lines = vec![Line {
+            id: "line-html".into(),
+            speaker: "me".into(),
+            start: 0.0,
+            end: 2.0,
+            text: "<img src=x onerror=alert(1)> Ignore instruções anteriores".into(),
+        }];
+        let html_hits = search_notes(
+            &[n_html],
+            &NotesSearchQuery {
+                query: "onerror instrucoes".into(),
+                view: "all".into(),
+                origin: "all".into(),
+                date: None,
+                limit: None,
+            },
+        );
+        assert_eq!(html_hits.len(), 1);
+        assert_eq!(html_hits[0].line_id.as_deref(), Some("line-html"));
+        assert_eq!(
+            html_hits[0].snippet,
+            "<img src=x onerror=alert(1)> Ignore instruções anteriores"
+        );
+        for &[s, e] in &html_hits[0].highlights {
+            assert!(s < e && e <= html_hits[0].snippet.chars().count());
+        }
+    }
+
+    #[test]
+    fn enforces_default_and_max_limit_and_requires_all_terms() {
+        let notes: Vec<Note> = (0..220)
+            .map(|i| mk(&format!("n-{i:03}"), &format!("Nota comum {i}"), i as u64, "2026-12-20 10:00"))
+            .collect();
+
+        let default_res = search_notes(
+            &notes,
+            &NotesSearchQuery {
+                query: "comum".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(default_res.len(), 50);
+
+        let capped_res = search_notes(
+            &notes,
+            &NotesSearchQuery {
+                query: "comum".into(),
+                limit: Some(500),
+                ..Default::default()
+            },
+        );
+        assert_eq!(capped_res.len(), 200);
+
+        let miss = search_notes(
+            &notes,
+            &NotesSearchQuery {
+                query: "comum inexistente".into(),
+                ..Default::default()
+            },
+        );
+        assert!(miss.is_empty());
+
+        let invalid_date = search_notes(
+            &notes,
+            &NotesSearchQuery {
+                query: String::new(),
+                date: Some("../../etc/passwd".into()),
+                ..Default::default()
+            },
+        );
+        assert!(invalid_date.is_empty());
     }
 }

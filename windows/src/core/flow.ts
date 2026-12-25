@@ -329,7 +329,31 @@ export interface Note {
 
 export type NoteReview = "none" | "pending" | "kept" | "archived";
 export type NotesView = "review" | "all" | "archived";
+export type NotesOriginFilter = "all" | "idea" | "meeting" | "unknown";
 export type ReviewAction = "send" | "keep" | "archive" | "restore";
+
+export interface NotesSearchQuery {
+  query: string;
+  view: NotesView;
+  origin: NotesOriginFilter;
+  date?: string | null;
+  limit?: number | null;
+}
+
+export interface NoteSearchHit {
+  id: string;
+  title: string;
+  start: number;
+  startLocal: string;
+  status: Note["status"];
+  review?: NoteReview;
+  origin?: string | null;
+  matchedField: string;
+  lineId?: string | null;
+  snippet: string;
+  highlights: [number, number][];
+  score: number;
+}
 
 /** Notas esperando revisão (em Revisar). */
 export function reviewCount(notes: readonly { review?: NoteReview }[]): number {
@@ -677,6 +701,8 @@ export const FlowBridge = {
   notesListOrThrow: () => callOrThrow<NotesList>("notes_list"),
   note: (id: string) => call<NoteSnapshot>("notes_get", { id }),
   noteOrThrow: (id: string) => callOrThrow<NoteSnapshot>("notes_get", { id }),
+  searchNotes: (input: NotesSearchQuery) =>
+    call<NoteSearchHit[]>("notes_search", { input }),
   startNote: (mode: CaptureMode = "idea") =>
     callOrThrow<string>("notes_start", { mode }),
   stopNote: () => call<void>("notes_stop"),
