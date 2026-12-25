@@ -63,6 +63,7 @@ import {
   McDelegarBridge,
   type McModoDelegacao,
   type McPreviaDelegacao,
+  type McPreviaTransferencia,
   type McRegistroDelegacao,
   type McVisao,
   moveTargets,
@@ -940,6 +941,13 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let mcDelegarBusy = false;
   let mcDelegarError: string | null = null;
   let mcDelegarCanPlanFallback = false;
+  let mcTransfItem: TechCardProjection | null = null;
+  let mcTransfOrigem: McRegistroDelegacao | null = null;
+  let mcTransfAgente: McAgente = "codex";
+  let mcTransfPrompt = "";
+  let mcTransfPendencias = "";
+  let mcPreviaTransf: McPreviaTransferencia | null = null;
+  let mcTransfError: string | null = null;
   const terminalOverrides = new Map<KanbanColumn, boolean>(
     savedState?.terminalOverrides ?? [],
   );
@@ -2130,6 +2138,21 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     return found;
   }
 
+  // Só conta quem pode ter escrito: plano e disparo recusado não escondem a cópia isolada.
+  function latestWriterFor(taskId: string): McRegistroDelegacao | null {
+    let found: McRegistroDelegacao | null = null;
+    for (const reg of mcDelegacoes) {
+      if (
+        reg.task_id !== taskId ||
+        reg.modo !== "escrever" ||
+        reg.estado === "recusada"
+      )
+        continue;
+      if (!found || reg.atualizado_em >= found.atualizado_em) found = reg;
+    }
+    return found;
+  }
+
   function hasIncertaDelegacao(taskId: string): McRegistroDelegacao | null {
     return (
       mcDelegacoes.find(
@@ -2172,6 +2195,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     mcPrevia = null;
     mcDelegarError = null;
     mcDelegarCanPlanFallback = false;
+    mcTransfItem = null;
+    mcTransfOrigem = null;
+    mcPreviaTransf = null;
+    mcTransfError = null;
     mcRecordFormItem = item;
     mcRecordError = null;
     draw();
@@ -2180,11 +2207,42 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   function openDelegarForm(item: TechCardProjection) {
     mcRecordFormItem = null;
     mcRecordError = null;
+    mcTransfItem = null;
+    mcTransfOrigem = null;
+    mcPreviaTransf = null;
+    mcTransfError = null;
     mcDelegarItem = item;
     mcPrevia = null;
     mcDelegarError = null;
     mcDelegarCanPlanFallback = false;
     draw();
+  }
+
+  function openTransfForm(
+    item: TechCardProjection,
+    origem: McRegistroDelegacao,
+  ) {
+    mcRecordFormItem = null;
+    mcRecordError = null;
+    mcDelegarItem = null;
+    mcPrevia = null;
+    mcDelegarError = null;
+    mcDelegarCanPlanFallback = false;
+    mcTransfItem = item;
+    mcTransfOrigem = origem;
+    mcTransfAgente = origem.agente === "claude" ? "codex" : "claude";
+    mcTransfPrompt = "";
+    mcTransfPendencias = (origem.checkpoint?.pendencias ?? []).join("\n");
+    mcPreviaTransf = null;
+    mcTransfError = null;
+    draw();
+  }
+
+  function parsePendenciasText(raw: string): string[] {
+    return raw
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
   }
 
   async function submitRecordForm(
@@ -2402,6 +2460,107 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       const res = await McDelegarBridge.reconciliar(delegacaoId);
       if (res.ok) {
         announce(t("Uncertain delegation reconciled manually."));
+        await loadMc();
+      } else {
+        const parsed = parseMcDelegarError(res.error);
+        note.show(parsed.motivo);
+      }
+    } finally {
+      mcDelegarBusy = false;
+      draw();
+    }
+  }
+
+  async function requestTransfPreview() {
+    if (!mcTransfItem || !mcTransfOrigem || mcDelegarBusy) return;
+    if (!mcTransfPrompt.trim()) {
+      mcTransfError = t("Enter a prompt before previewing.");
+      draw();
+      return;
+    }
+    mcDelegarBusy = true;
+    mcTransfError = null;
+    draw();
+    try {
+      const res = await McDelegarBridge.prepararTransferencia({
+        task_id: mcTransfItem.id,
+        delegacao_origem_id: mcTransfOrigem.id,
+        novo_agente: mcTransfAgente,
+        prompt: mcTransfPrompt,
+        pendencias: parsePendenciasText(mcTransfPendencias),
+      });
+      if (!res.ok) {
+        const parsed = parseMcDelegarError(res.error);
+        mcTransfError = parsed.motivo;
+        mcPreviaTransf = null;
+      } else {
+        mcPreviaTransf = res.value;
+      }
+    } finally {
+      mcDelegarBusy = false;
+      draw();
+    }
+  }
+
+  async function confirmTransfLaunch() {
+    if (!mcPreviaTransf || mcDelegarBusy) return;
+    const previa = mcPreviaTransf;
+    mcDelegarBusy = true;
+    mcTransfError = null;
+    draw();
+    try {
+      const res = await McDelegarBridge.confirmarTransferencia(
+        previa.task_id,
+        previa.token,
+        previa.idempotency_key,
+      );
+      if (!res.ok) {
+        const parsed = parseMcDelegarError(res.error);
+        mcTransfError = parsed.motivo;
+        mcPreviaTransf = null;
+      } else {
+        mcPreviaTransf = null;
+        mcTransfItem = null;
+        mcTransfOrigem = null;
+        mcTransfPrompt = "";
+        mcTransfPendencias = "";
+        announce(t("Supervised transfer launched in the same isolated copy."));
+        await loadMc();
+      }
+    } finally {
+      mcDelegarBusy = false;
+      draw();
+    }
+  }
+
+  async function freezeDelegacao(
+    item: TechCardProjection,
+    delegacaoId: string,
+  ) {
+    if (mcDelegarBusy) return;
+    mcDelegarBusy = true;
+    try {
+      const res = await McDelegarBridge.congelar(item.id, delegacaoId, []);
+      if (res.ok) {
+        announce(t("Task frozen with its latest checkpoint."));
+        await loadMc();
+      } else {
+        const parsed = parseMcDelegarError(res.error);
+        note.show(parsed.motivo);
+      }
+    } finally {
+      mcDelegarBusy = false;
+      draw();
+    }
+  }
+
+  async function unfreezeDelegacao(delegacaoId: string) {
+    if (mcDelegarBusy) return;
+    mcDelegarBusy = true;
+    try {
+      const res = await McDelegarBridge.descongelar(delegacaoId);
+      if (res.ok) {
+        announce(t("Task unfrozen."));
         await loadMc();
       } else {
         const parsed = parseMcDelegarError(res.error);
@@ -2750,6 +2909,207 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           promptInput,
         ),
         h("div", { class: "kb-actions" }, previewBtn, fallbackBtn, closeBtn),
+      );
+    }
+
+    if (mcTransfItem && mcTransfOrigem) {
+      const item = mcTransfItem;
+      const origem = mcTransfOrigem;
+      if (mcPreviaTransf) {
+        const previa = mcPreviaTransf;
+        const cp = previa.checkpoint;
+        const dr = cp.diff_resumo;
+        const confirmBtn = withFocusKey(
+          button(
+            t("Confirm transfer"),
+            () => void confirmTransfLaunch(),
+            "primary",
+            true,
+          ),
+          "kb-mc-transf-confirm",
+        );
+        confirmBtn.disabled = mcDelegarBusy;
+        const cancelPreviewBtn = withFocusKey(
+          button(
+            t("Cancel preview"),
+            () => {
+              mcPreviaTransf = null;
+              mcTransfError = null;
+              draw();
+            },
+            "subtle",
+            true,
+          ),
+          "kb-mc-transf-cancel-preview",
+        );
+        const testLabel =
+          cp.estado_testes === "passou"
+            ? t("Passed")
+            : cp.estado_testes === "falhou"
+              ? t("Failed")
+              : t("Pending");
+        return h(
+          "div",
+          { class: "kb-tech-panel", role: "region" },
+          h("div", {
+            class: "kb-title",
+            text: t("Confirm supervised transfer"),
+          }),
+          h(
+            "div",
+            { class: "kb-tech-preview-meta" },
+            h("div", {
+              text: `${t("Agents")}: ${previa.agente_origem} → ${previa.novo_agente}`,
+            }),
+            h("div", {
+              text: `${t("Base branch")}: ${cp.base_branch} (${cp.base_sha.slice(0, 8)})`,
+            }),
+            h("div", {
+              text: `${t("Current point")}: ${cp.head_sha.slice(0, 8)}`,
+            }),
+            h("div", {
+              text: `${t("Isolated copy")}: ${previa.worktree_path}`,
+            }),
+            h("div", {
+              text: `${t("Changed files")}: ${dr.total_arquivos} (+${dr.total_insercoes} / -${dr.total_remocoes})`,
+            }),
+            h("div", {
+              text: `${t("Change fingerprint")}: ${cp.diff_hash.slice(0, 12)}`,
+            }),
+            h("div", {
+              text: `${t("Tests")}: ${testLabel}`,
+            }),
+            cp.pendencias.length > 0
+              ? h("div", {
+                  text: `${t("Pending notes")}: ${cp.pendencias.join("; ")}`,
+                })
+              : null,
+          ),
+          dr.arquivos.length > 0
+            ? h(
+                "div",
+                { class: "hub-note" },
+                ...dr.arquivos.map((f) =>
+                  h("div", {
+                    text: `${f.arquivo} (+${f.insercoes} / -${f.remocoes})${f.nao_rastreado ? ` · ${t("new")}` : ""}`,
+                  }),
+                ),
+              )
+            : null,
+          previa.aviso_conta
+            ? statusBanner(
+                { class: "kb-tech-panel-alert", silent: true },
+                h("span", { text: previa.aviso_conta }),
+              )
+            : null,
+          mcTransfError
+            ? alertBanner(
+                { class: "kb-tech-panel-alert" },
+                h("span", { text: mcTransfError }),
+              )
+            : null,
+          h("div", { class: "kb-actions" }, confirmBtn, cancelPreviewBtn),
+        );
+      }
+
+      const agentSelect = h("select", {
+        class: "kb-account",
+        "data-focus-key": "kb-mc-transf-agent",
+        "aria-label": t("New agent"),
+      }) as HTMLSelectElement;
+      for (const ag of ["claude", "codex", "antigravity"] as McAgente[]) {
+        agentSelect.append(h("option", { value: ag, text: ag }));
+      }
+      agentSelect.value = mcTransfAgente;
+      agentSelect.addEventListener("change", () => {
+        mcTransfAgente = agentSelect.value as McAgente;
+      });
+
+      const promptInput = h("textarea", {
+        class: "kb-draft kb-tech-prompt",
+        rows: "3",
+        "data-focus-key": "kb-mc-transf-prompt",
+        "aria-label": t("Prompt (literal, no flags)"),
+      }) as HTMLTextAreaElement;
+      promptInput.value = mcTransfPrompt;
+      promptInput.addEventListener("input", () => {
+        mcTransfPrompt = promptInput.value;
+      });
+
+      const pendInput = h("textarea", {
+        class: "kb-draft kb-tech-prompt",
+        rows: "2",
+        "data-focus-key": "kb-mc-transf-pendencias",
+        "aria-label": t("Pending notes (one per line)"),
+      }) as HTMLTextAreaElement;
+      pendInput.value = mcTransfPendencias;
+      pendInput.addEventListener("input", () => {
+        mcTransfPendencias = pendInput.value;
+      });
+
+      const previewBtn = withFocusKey(
+        button(
+          t("Preview transfer"),
+          () => void requestTransfPreview(),
+          "primary",
+          true,
+        ),
+        "kb-mc-transf-preview",
+      );
+      previewBtn.disabled = mcDelegarBusy;
+
+      const closeBtn = withFocusKey(
+        button(
+          t("Cancel"),
+          () => {
+            mcTransfItem = null;
+            mcTransfOrigem = null;
+            mcPreviaTransf = null;
+            mcTransfError = null;
+            draw();
+          },
+          "subtle",
+          true,
+        ),
+        "kb-mc-transf-close",
+      );
+
+      return h(
+        "div",
+        { class: "kb-tech-panel", role: "region" },
+        h("div", {
+          class: "kb-title",
+          text: t("Transfer task: {title}", { title: item.title }),
+        }),
+        h("div", {
+          class: "hub-note",
+          text: `${t("Current agent")}: ${origem.agente}`,
+        }),
+        mcTransfError
+          ? alertBanner(
+              { class: "kb-tech-panel-alert" },
+              h("span", { text: mcTransfError }),
+            )
+          : null,
+        h(
+          "label",
+          { class: "kb-tech-label kb-tech-field" },
+          h("span", { text: t("New agent") }),
+          agentSelect,
+        ),
+        h(
+          "label",
+          { class: "kb-tech-label kb-tech-field" },
+          h("span", { text: t("Prompt (literal, no flags)") }),
+          promptInput,
+        ),
+        h(
+          "label",
+          { class: "kb-tech-label kb-tech-field" },
+          h("span", { text: t("Pending notes (one per line)") }),
+          pendInput,
+        ),
+        h("div", { class: "kb-actions" }, previewBtn, closeBtn),
       );
     }
 
@@ -3300,17 +3660,42 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const reconciliavel = reconcilableDelegacao(item.id);
     const activeWriter = hasActiveWriter(item.id);
     const latestDel = latestDelegacaoFor(item.id);
+    const lastWriter = latestWriterFor(item.id);
+    const frozenDel =
+      mcDelegacoes.find((r) => r.task_id === item.id && r.congelada) ?? null;
+    const canTransfer =
+      item.mcVersion != null &&
+      !incerta &&
+      !activeWriter &&
+      !frozenDel &&
+      lastWriter != null &&
+      (lastWriter.estado === "encerrada" ||
+        lastWriter.estado === "reconciliada") &&
+      Boolean(lastWriter.worktree_path);
+    const canFreeze =
+      item.mcVersion != null &&
+      !incerta &&
+      !activeWriter &&
+      !frozenDel &&
+      lastWriter != null &&
+      (lastWriter.estado === "encerrada" ||
+        lastWriter.estado === "reconciliada");
     const incertaTag = incerta
       ? h("span", {
           class: "hub-tag kb-tech-block-tag",
           text: t("Uncertain launch"),
         })
-      : activeWriter
+      : frozenDel
         ? h("span", {
-            class: "hub-tag kb-tech-holder is-claimed",
-            text: t("Active writer"),
+            class: "hub-tag kb-tech-block-tag",
+            text: t("Frozen"),
           })
-        : null;
+        : activeWriter
+          ? h("span", {
+              class: "hub-tag kb-tech-holder is-claimed",
+              text: t("Active writer"),
+            })
+          : null;
 
     const createRecordBtn =
       item.mcVersion == null
@@ -3405,6 +3790,52 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       );
     }
 
+    const transferBtn =
+      canTransfer && lastWriter
+        ? withFocusKey(
+            contextualButton(
+              t("Transfer"),
+              item.title,
+              () => openTransfForm(item, lastWriter),
+              "subtle",
+              true,
+            ),
+            `kb-mc-transfer-${item.id}`,
+          )
+        : null;
+    if (transferBtn) {
+      transferBtn.disabled = mcDelegarBusy || item.executionBlocked;
+    }
+
+    const freezeBtn =
+      canFreeze && lastWriter
+        ? withFocusKey(
+            contextualButton(
+              t("Freeze"),
+              item.title,
+              () => void freezeDelegacao(item, lastWriter.id),
+              "subtle",
+              true,
+            ),
+            `kb-mc-freeze-${item.id}`,
+          )
+        : null;
+    if (freezeBtn) freezeBtn.disabled = mcDelegarBusy;
+
+    const unfreezeBtn = frozenDel
+      ? withFocusKey(
+          contextualButton(
+            t("Unfreeze"),
+            item.title,
+            () => void unfreezeDelegacao(frozenDel.id),
+            "subtle",
+            true,
+          ),
+          `kb-mc-unfreeze-${item.id}`,
+        )
+      : null;
+    if (unfreezeBtn) unfreezeBtn.disabled = mcDelegarBusy;
+
     const delegateBtn =
       item.mcVersion != null && !incerta
         ? withFocusKey(
@@ -3482,6 +3913,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           reserveBtn,
           unblockBtn,
           reconcileBtn,
+          transferBtn,
+          freezeBtn,
+          unfreezeBtn,
           delegateBtn,
           reopenBtn,
         ),
