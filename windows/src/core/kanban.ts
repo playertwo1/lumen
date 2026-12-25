@@ -8,7 +8,23 @@
 import { ask, type AskResult } from "./ask";
 import { TasksBridge } from "./bridge";
 import { t } from "../i18n/i18n";
+import {
+  type GhSectionId,
+  githubSections,
+  prLink,
+  proposalItem,
+  repoActionsLink,
+} from "./aba-github";
+import type { Proposta } from "./ajudantes";
+import {
+  type GitHubPR,
+  type GitHubPulse,
+  type GitHubRepoCI,
+  safeGitHubUrl,
+  shortRepo,
+} from "./github";
 import type { OrbitCard } from "./orbit";
+import { matchesSearch } from "./painel";
 import {
   bucketFor,
   dateForShortcut,
@@ -47,7 +63,8 @@ export type KanbanSourceFilter =
   | "whatsapp"
   | "email"
   | "orbit"
-  | "sessao";
+  | "sessao"
+  | "github";
 
 /** Conversa (J2), e-mail (J3), sessão (J11.4), Orbit (J5.2 read-only na Ilha), tarefa e promessa. */
 export type KanbanKind =
@@ -185,7 +202,7 @@ export function isOrbitCard(card: KanbanCard): boolean {
 /** Origem do cartão do quadro para os filtros da barra superior. */
 export function cardSource(
   card: KanbanCard,
-): Exclude<KanbanSourceFilter, "all" | "tarefas"> {
+): Exclude<KanbanSourceFilter, "all" | "tarefas" | "github"> {
   if (isMailCard(card)) return "email";
   if (isSessionCard(card)) return "sessao";
   if (isOrbitCard(card)) return "orbit";
@@ -898,7 +915,7 @@ export interface TechCardProjection {
   id: string;
   /** Chave de foco/DOM (`todo:<id>` para tarefas locais, `<id>` para cartões). */
   triageId: string;
-  origin: "card" | "todo" | "orbit";
+  origin: "card" | "todo" | "orbit" | "github";
   source: Exclude<KanbanSourceFilter, "all">;
   title: string;
   project: string;
@@ -913,6 +930,14 @@ export interface TechCardProjection {
   canReopen: boolean;
   /** Ordem original antes da projeção. */
   originalIndex: number;
+  /** Item somente leitura (ex.: triagem local do GitHub). */
+  readOnly?: boolean;
+  /** Link externo validado por `safeGitHubUrl` (quando aplicável). */
+  externalUrl?: string | null;
+  /** Seção de origem na triagem do GitHub (`myPRs`, `toReview`, `mainCI`, `proposals`). */
+  githubSection?: GhSectionId;
+  /** Resumo textual curto somente leitura para inspeção no cartão. */
+  summaryText?: string | null;
   /** MC04: quem detém a reserva atômica (quando há registro técnico). */
   holderId?: string | null;
   /** MC07: origem da reserva (`manual` ou `mcp`). */
@@ -945,6 +970,59 @@ export interface ProjectTechnicalBoardInput {
   sourceFilter?: KanbanSourceFilter;
   searchQuery?: string;
   projectFilter?: string;
+  /** Estado local já carregado do GitHub (sem nova leitura de rede). */
+  githubPulse?: GitHubPulse | null;
+  /** Propostas locais dos ajudantes de repositório (sem nova leitura de rede). */
+  githubProposals?: readonly Proposta[];
+}
+
+function techColumnForGitHubPr(
+  pr: GitHubPR,
+  section: "myPRs" | "toReview",
+): TechColumn {
+  if (section === "toReview") return "pronto";
+  if (pr.ci === "failure" || pr.review === "changesRequested") return "pronto";
+  return "backlog";
+}
+
+function techColumnForGitHubRepoCi(repo: GitHubRepoCI): TechColumn {
+  if (repo.ci === "failure") return "pronto";
+  if (repo.ci === "success") return "concluido";
+  return "backlog";
+}
+
+function techColumnForProposal(p: Proposta): TechColumn {
+  if (p.estado === "awaiting") return "pronto";
+  if (p.estado === "confirmed") return "concluido";
+  if (p.estado === "denied" || p.estado === "expired") return "adiado";
+  return "backlog";
+}
+
+function originalColumnForTech(column: TechColumn): KanbanColumn {
+  switch (column) {
+    case "pronto":
+      return "precisa";
+    case "concluido":
+      return "feito";
+    case "adiado":
+      return "nao";
+    default:
+      return "afazer";
+  }
+}
+
+function proposalGitHubUrl(p: Proposta): string | null {
+  if (p.recibo?.link) {
+    const receiptLink = safeGitHubUrl(p.recibo.link);
+    if (receiptLink) return receiptLink;
+  }
+  const cleanRepo = p.repo.trim();
+  if (!cleanRepo) return null;
+  if (p.numero > 0) {
+    const kind = p.acaoId === "comentar_issue" ? "issues" : "pull";
+    return safeGitHubUrl(`https://github.com/${cleanRepo}/${kind}/${p.numero}`);
+  }
+  return safeGitHubUrl(`https://github.com/${cleanRepo}`);
 }
 
 function buildBlockState(
@@ -982,6 +1060,8 @@ export function projectTechnicalBoard(
     sourceFilter = "all",
     searchQuery = "",
     projectFilter = ALL_PROJECTS_FILTER,
+    githubPulse = null,
+    githubProposals = [],
   } = input;
   const out: TechCardProjection[] = [];
   const seenIds = new Set<string>();
@@ -995,8 +1075,12 @@ export function projectTechnicalBoard(
     }
     if (seenIds.has(item.id)) continue;
     seenIds.add(item.id);
-    const techColumn =
-      overrides.get(item.id) ?? defaultTechColumnForTodo(item, todayIso);
+    const defaultColumn = defaultTechColumnForTodo(item, todayIso);
+    const canonicalTerminalOrDeferred =
+      item.done || Boolean(item.snoozed_until);
+    const techColumn = canonicalTerminalOrDeferred
+      ? defaultColumn
+      : (overrides.get(item.id) ?? defaultColumn);
     const originalColumn = todoColumnFor(item, todayIso);
     const deferred =
       techColumn === "adiado" ||
@@ -1034,7 +1118,12 @@ export function projectTechnicalBoard(
     }
     if (seenIds.has(card.id)) continue;
     seenIds.add(card.id);
-    const techColumn = overrides.get(card.id) ?? defaultTechColumnForCard(card);
+    const defaultColumn = defaultTechColumnForCard(card);
+    const canonicalTerminalOrDeferred =
+      card.column === "feito" || card.column === "nao";
+    const techColumn = canonicalTerminalOrDeferred
+      ? defaultColumn
+      : (overrides.get(card.id) ?? defaultColumn);
     const deferred = techColumn === "adiado" || card.column === "nao";
     const humanOnly = isHumanOnlyCard(card);
     const { executionBlocked, blockReason } = buildBlockState(
@@ -1058,6 +1147,7 @@ export function projectTechnicalBoard(
       blockReason,
       canReopen: techColumn === "concluido",
       originalIndex: idx++,
+      summaryText: card.summary ?? null,
       card,
     });
   }
@@ -1070,8 +1160,14 @@ export function projectTechnicalBoard(
     }
     if (seenIds.has(orbitCard.id)) continue;
     seenIds.add(orbitCard.id);
-    const techColumn =
-      overrides.get(orbitCard.id) ?? defaultTechColumnForOrbitCard(orbitCard);
+    const defaultColumn = defaultTechColumnForOrbitCard(orbitCard);
+    const canonicalTerminalOrDeferred =
+      orbitCard.done ||
+      orbitCard.column === "feito" ||
+      orbitCard.column === "nao";
+    const techColumn = canonicalTerminalOrDeferred
+      ? defaultColumn
+      : (overrides.get(orbitCard.id) ?? defaultColumn);
     const deferred = techColumn === "adiado" || orbitCard.column === "nao";
     const humanOnly = true;
     const { executionBlocked, blockReason } = buildBlockState(
@@ -1095,6 +1191,111 @@ export function projectTechnicalBoard(
       originalIndex: idx++,
       orbitCard,
     });
+  }
+
+  if (
+    (sourceFilter === "all" || sourceFilter === "github") &&
+    (githubPulse || githubProposals.length > 0)
+  ) {
+    const sections = githubPulse
+      ? githubSections(githubPulse, githubProposals)
+      : [
+          {
+            id: "proposals" as const,
+            title: t("Helper proposals"),
+            items: githubProposals.map(proposalItem),
+          },
+        ];
+    const myPrByKey = new Map(
+      (githubPulse?.myPRs ?? []).map((pr) => [`pr:${pr.id}`, pr]),
+    );
+    const reviewPrByKey = new Map(
+      (githubPulse?.toReview ?? []).map((pr) => [`pr:${pr.id}`, pr]),
+    );
+    const repoCiByKey = new Map(
+      (githubPulse?.mainCI ?? []).map((repo) => [`repo:${repo.repo}`, repo]),
+    );
+    const proposalByKey = new Map(
+      githubProposals.map((p) => [`prop:${p.id}`, p]),
+    );
+    const seenGitHubIds = new Set<string>();
+    const readOnlyReason = t("GitHub triage item: read-only");
+
+    // Processa `toReview` antes de `myPRs` para priorizar triagem de revisão quando o PR aparece nos dois.
+    const orderedSections = [
+      ...sections.filter((s) => s.id === "toReview"),
+      ...sections.filter((s) => s.id !== "toReview"),
+    ];
+
+    for (const section of orderedSections) {
+      for (const ghItem of section.items) {
+        if (seenGitHubIds.has(ghItem.key)) continue;
+        let project = "GitHub";
+        let techColumn: TechColumn = "backlog";
+        let externalUrl: string | null = null;
+        if (section.id === "myPRs" || section.id === "toReview") {
+          const pr =
+            section.id === "toReview"
+              ? reviewPrByKey.get(ghItem.key)
+              : myPrByKey.get(ghItem.key);
+          if (!pr) continue;
+          project = shortRepo(pr.repo);
+          techColumn = techColumnForGitHubPr(pr, section.id);
+          externalUrl = prLink(pr);
+        } else if (section.id === "mainCI") {
+          const repo = repoCiByKey.get(ghItem.key);
+          if (!repo) continue;
+          project = shortRepo(repo.repo);
+          techColumn = techColumnForGitHubRepoCi(repo);
+          externalUrl = repoActionsLink(repo);
+        } else {
+          const prop = proposalByKey.get(ghItem.key);
+          if (!prop) continue;
+          project = shortRepo(prop.repo);
+          techColumn = techColumnForProposal(prop);
+          externalUrl = proposalGitHubUrl(prop);
+        }
+
+        if (
+          projectFilter !== ALL_PROJECTS_FILTER &&
+          project !== projectFilter
+        ) {
+          continue;
+        }
+        const summaryParts = [
+          section.title,
+          ghItem.sub,
+          ...ghItem.chips.map((c) => c.text),
+        ].filter(Boolean);
+        if (
+          searchQuery.trim() &&
+          !matchesSearch(searchQuery, [ghItem.title, project, ...summaryParts])
+        ) {
+          continue;
+        }
+        seenGitHubIds.add(ghItem.key);
+        out.push({
+          id: ghItem.key,
+          triageId: ghItem.key,
+          origin: "github",
+          source: "github",
+          title: ghItem.title,
+          project,
+          originalColumn: originalColumnForTech(techColumn),
+          techColumn,
+          deferred: techColumn === "adiado",
+          humanOnly: true,
+          executionBlocked: true,
+          blockReason: readOnlyReason,
+          canReopen: false,
+          originalIndex: idx++,
+          readOnly: true,
+          externalUrl,
+          githubSection: section.id,
+          summaryText: summaryParts.join(" · "),
+        });
+      }
+    }
   }
 
   return out;
@@ -1139,6 +1340,16 @@ function matchesProjectedTechItem(
   if (item.origin === "card" && item.card) {
     return matchesKanbanCard(item.card, sourceFilter, searchQuery);
   }
+  if (item.origin === "github") {
+    if (sourceFilter !== "all" && sourceFilter !== "github") return false;
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      item.title.toLowerCase().includes(q) ||
+      item.project.toLowerCase().includes(q) ||
+      (item.summaryText ?? "").toLowerCase().includes(q)
+    );
+  }
   return sourceFilter === "all" && searchQuery.trim() === "";
 }
 
@@ -1159,6 +1370,8 @@ export function buildTechnicalBoardSnapshot(
     sourceFilter = "all",
     searchQuery = "",
     projectFilter = ALL_PROJECTS_FILTER,
+    githubPulse = null,
+    githubProposals = [],
     wipLimit,
     mcVisao = null,
   } = input;
@@ -1173,6 +1386,8 @@ export function buildTechnicalBoardSnapshot(
       sourceFilter: "all",
       searchQuery: "",
       projectFilter: ALL_PROJECTS_FILTER,
+      githubPulse,
+      githubProposals,
     }),
     mcVisao,
     overrides,
@@ -1267,6 +1482,7 @@ export function techWipStatus(
 }
 
 export function techMoveTargets(item: TechCardProjection): TechColumn[] {
+  if (item.readOnly) return [];
   return TECH_COLUMN_ORDER.filter((col) => col !== item.techColumn);
 }
 
@@ -1286,6 +1502,9 @@ export function canMoveTechItem(
   executingCount: number,
   wipLimit: number,
 ): TechMoveValidation {
+  if (item.readOnly) {
+    return { ok: false, reason: t("GitHub triage items are read-only.") };
+  }
   if (item.techColumn === to) {
     return { ok: false, reason: t("The card is already in this column.") };
   }

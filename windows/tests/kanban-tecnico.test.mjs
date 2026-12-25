@@ -21,6 +21,7 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const kanban = await import("../src/core/kanban.ts");
 const { kanbanPage } = await import("../src/hub/pages/kanban.ts");
+const { State } = await import("../src/core/state.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const originalInvoke = internals.invoke;
 const makeCtx = makeCtxFor(root);
@@ -349,34 +350,46 @@ test("página do Hub alterna para Técnico, filtra projeto, bloqueia movimento i
   t.after(() => setLanguage("en"));
 
   const sentWrites = [];
+  let boardCards = [
+    makeCard({
+      id: "s-exec",
+      kind: "sessao",
+      column: "afazer",
+      title: "Codex · lumen",
+      moveToken: "tok-s1",
+    }),
+    makeCard({
+      id: "c-pessoal",
+      kind: "conversa",
+      column: "precisa",
+      title: "Ana Sintetica",
+      moveToken: "tok-c1",
+    }),
+    makeCard({
+      id: "s-feita",
+      kind: "sessao",
+      column: "feito",
+      title: "Claude · lumen",
+      moveToken: "tok-s2",
+    }),
+  ];
   internals.invoke = async (cmd, args) => {
     if (cmd === "kanban_board") {
       return {
         available: true,
         brain: "ok",
-        cards: [
-          makeCard({
-            id: "s-exec",
-            kind: "sessao",
-            column: "afazer",
-            title: "Codex · lumen",
-            moveToken: "tok-s1",
-          }),
-          makeCard({
-            id: "c-pessoal",
-            kind: "conversa",
-            column: "precisa",
-            title: "Ana Sintetica",
-            moveToken: "tok-c1",
-          }),
-          makeCard({
-            id: "s-feita",
-            kind: "sessao",
-            column: "feito",
-            title: "Claude · lumen",
-            moveToken: "tok-s2",
-          }),
-        ],
+        cards: boardCards,
+      };
+    }
+    if (cmd === "kanban_move") {
+      sentWrites.push({ cmd, args });
+      boardCards = boardCards.map((c) =>
+        c.id === args.id ? { ...c, column: args.to } : c,
+      );
+      return {
+        available: true,
+        brain: "ok",
+        cards: boardCards,
       };
     }
     if (cmd === "tasks_state") {
@@ -455,7 +468,7 @@ test("página do Hub alterna para Técnico, filtra projeto, bloqueia movimento i
     .find((d) => d.getAttribute("data-origin-id") === "c-pessoal");
   assert.equal(humanCard.getAttribute("data-tech-column"), "pronto");
 
-  // Reabrir s-feita leva para pronto.
+  // Reabrir s-feita sincroniza o cartão subjacente para precisa -> pronto.
   const reopenBtn = page
     .find("button")
     .find((b) => b.getAttribute("data-focus-key") === "kb-tech-reopen-s-feita");
@@ -467,8 +480,16 @@ test("página do Hub alterna para Técnico, filtra projeto, bloqueia movimento i
     .find((d) => d.getAttribute("data-origin-id") === "s-feita");
   assert.equal(reopenedCard.getAttribute("data-tech-column"), "pronto");
   assert.match(page.textContent, /reaberto em Pronto/);
+  assert.ok(
+    sentWrites.some(
+      (c) =>
+        c.cmd === "kanban_move" &&
+        c.args.id === "s-feita" &&
+        c.args.to === "precisa",
+    ),
+  );
 
-  // Reverter projeção limpa overrides e restaura o quadro pessoal original.
+  // Reverter projeção limpa overrides em memória e retorna ao quadro pessoal preservando cartões.
   const revertBtn = page
     .find("button")
     .find((b) => b.getAttribute("data-focus-key") === "kb-tech-revert");
@@ -479,18 +500,481 @@ test("página do Hub alterna para Técnico, filtra projeto, bloqueia movimento i
     page.textContent,
     /Projeção revertida\. Cartões e ordem originais preservados\./,
   );
-  const donePersonalCol = page
+  const needsPersonalCol = page
     .find("section")
-    .find((s) => s.getAttribute("data-column") === "feito");
-  assert.match(donePersonalCol.textContent, /Claude · lumen/);
+    .find((s) => s.getAttribute("data-column") === "precisa");
+  assert.match(needsPersonalCol.textContent, /Claude · lumen/);
 
-  // Nenhum comando de escrita/execução foi disparado no Rust.
+  // Nenhum comando de execução automática/aprovação/envio foi disparado.
   assert.deepEqual(
-    sentWrites.filter((c) =>
-      /move|approve|update|toggle|send|exec|delete/i.test(c.cmd),
-    ),
+    sentWrites.filter((c) => /approve|send|exec|delete/i.test(c.cmd)),
     [],
   );
+});
+
+test("projectTechnicalBoard prioriza estado canônico (done, snoozed_until, feito, nao) sobre override executando e libera WIP", () => {
+  const overrides = new Map([
+    ["t-done", "executando"],
+    ["t-snoozed", "executando"],
+    ["t-active", "executando"],
+    ["c-done", "executando"],
+    ["c-nao", "executando"],
+  ]);
+
+  const projected = kanban.projectTechnicalBoard({
+    cards: [
+      makeCard({
+        id: "c-done",
+        kind: "sessao",
+        column: "feito",
+        title: "Codex · lumen",
+      }),
+      makeCard({
+        id: "c-nao",
+        kind: "sessao",
+        column: "nao",
+        title: "Claude · lumen",
+      }),
+    ],
+    todos: [
+      makeTodo({
+        id: "t-done",
+        text: "Concluida",
+        tags: ["proj:lumen"],
+        done: true,
+      }),
+      makeTodo({
+        id: "t-snoozed",
+        text: "Adiada",
+        tags: ["proj:lumen"],
+        snoozed_until: "2026-12-30T10:00:00Z",
+      }),
+      makeTodo({
+        id: "t-active",
+        text: "Ativa em curso",
+        tags: ["proj:lumen"],
+        due_date: "2026-12-24",
+      }),
+    ],
+    todayIso: "2026-12-24",
+    overrides,
+  });
+
+  const byId = new Map(projected.map((item) => [item.id, item]));
+  assert.equal(byId.get("t-done").techColumn, "concluido");
+  assert.equal(byId.get("t-snoozed").techColumn, "adiado");
+  assert.equal(byId.get("t-active").techColumn, "executando");
+  assert.equal(byId.get("c-done").techColumn, "concluido");
+  assert.equal(byId.get("c-nao").techColumn, "adiado");
+
+  const executingCount = projected.filter(
+    (item) => item.techColumn === "executando",
+  ).length;
+  assert.equal(executingCount, 1);
+  assert.deepEqual(kanban.techWipStatus(executingCount, 3), {
+    count: 1,
+    limit: 3,
+    exceeded: false,
+    remaining: 2,
+  });
+});
+
+test("projectTechnicalBoard projeta itens locais de triagem do GitHub com rótulo de projeto e guardrails somente leitura", () => {
+  setLanguage("pt-BR");
+  try {
+    const githubPulse = {
+      login: "dev-sintetico",
+      fetchedAt: 1_700_000_000_000,
+      myPRs: [
+        {
+          id: "playertwo1/lumen#42",
+          title: "Corrigir estado do quadro",
+          url: "https://github.com/playertwo1/lumen/pull/42",
+          repo: "playertwo1/lumen",
+          number: 42,
+          isDraft: false,
+          ci: "failure",
+          review: "pending",
+          headSha: "abc1234",
+        },
+        {
+          id: "playertwo1/lumen#43",
+          title: "Link invalido",
+          url: "javascript:alert(1)",
+          repo: "playertwo1/lumen",
+          number: 43,
+          isDraft: true,
+          ci: "unknown",
+          review: "unknown",
+          headSha: null,
+        },
+      ],
+      toReview: [
+        {
+          id: "playertwo1/orbit-pj#9",
+          title: "Revisar filtros",
+          url: "https://github.com/playertwo1/orbit-pj/pull/9",
+          repo: "playertwo1/orbit-pj",
+          number: 9,
+          isDraft: false,
+          ci: "success",
+          review: "pending",
+          headSha: "def5678",
+        },
+      ],
+      mainCI: [
+        {
+          repo: "playertwo1/lumen",
+          url: "https://github.com/playertwo1/lumen",
+          branch: "main",
+          ci: "failure",
+          headSha: "fedcba9",
+        },
+      ],
+    };
+    const githubProposals = [
+      {
+        id: "p-1",
+        ajudante: "revisor",
+        acaoId: "comentar_pr",
+        repo: "playertwo1/lumen",
+        numero: 42,
+        titulo: "Revisao sugerida",
+        corpo: "Texto sintetico",
+        diff: "",
+        podeAbrirPr: false,
+        aviso: "",
+        terminou: false,
+        agente: "codex",
+        estado: "awaiting",
+        criadoMs: 100,
+        prazoMs: 200,
+        recibo: null,
+      },
+    ];
+
+    const ghOnly = kanban.projectTechnicalBoard({
+      cards: [makeCard({ id: "c-1", title: "Conversa" })],
+      todos: [makeTodo({ id: "t-1", text: "Tarefa" })],
+      todayIso: "2026-12-24",
+      sourceFilter: "github",
+      githubPulse,
+      githubProposals,
+    });
+
+    assert.equal(ghOnly.length, 5);
+    assert.ok(ghOnly.every((item) => item.origin === "github"));
+    assert.ok(ghOnly.every((item) => item.source === "github"));
+    assert.ok(ghOnly.every((item) => item.readOnly === true));
+    assert.ok(ghOnly.every((item) => item.executionBlocked === true));
+    assert.ok(ghOnly.every((item) => item.techColumn !== "executando"));
+
+    const byId = new Map(ghOnly.map((item) => [item.id, item]));
+    assert.equal(byId.get("pr:playertwo1/lumen#42").project, "lumen");
+    assert.equal(byId.get("pr:playertwo1/lumen#42").techColumn, "pronto");
+    assert.equal(
+      byId.get("pr:playertwo1/lumen#42").externalUrl,
+      "https://github.com/playertwo1/lumen/pull/42",
+    );
+    assert.equal(byId.get("pr:playertwo1/lumen#43").externalUrl, null);
+    assert.equal(byId.get("pr:playertwo1/orbit-pj#9").project, "orbit-pj");
+    assert.equal(byId.get("pr:playertwo1/orbit-pj#9").techColumn, "pronto");
+    assert.equal(byId.get("repo:playertwo1/lumen").project, "lumen");
+    assert.equal(
+      byId.get("repo:playertwo1/lumen").externalUrl,
+      "https://github.com/playertwo1/lumen/actions",
+    );
+    assert.equal(byId.get("prop:p-1").project, "lumen");
+    assert.equal(
+      byId.get("prop:p-1").externalUrl,
+      "https://github.com/playertwo1/lumen/pull/42",
+    );
+
+    // Itens do GitHub são estritamente somente leitura: sem alvos de movimento.
+    for (const item of ghOnly) {
+      assert.deepEqual(kanban.techMoveTargets(item), []);
+      const moveCheck = kanban.canMoveTechItem(item, "pronto", 0, 5);
+      assert.equal(moveCheck.ok, false);
+      assert.match(moveCheck.reason, /somente leitura/i);
+    }
+  } finally {
+    setLanguage("en");
+  }
+});
+
+test("applyTechMove não grava localStorage, sincroniza conclusão/adiamento/reabertura de tarefas e exibe ações somente leitura", async (t) => {
+  const prevGitHub = State.integrations.integration_github;
+  t.after(() => {
+    internals.invoke = originalInvoke;
+    State.integrations.integration_github = prevGitHub;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+
+  const prevLocalStorage = globalThis.localStorage;
+  const store = new Map();
+  const storageWrites = [];
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => {
+      storageWrites.push({ k, v: String(v) });
+      store.set(k, String(v));
+    },
+    removeItem: (k) => store.delete(k),
+    clear: () => store.clear(),
+  };
+  t.after(() => {
+    globalThis.localStorage = prevLocalStorage;
+  });
+
+  // Popula estado local já carregado do GitHub sem fazer fetch de rede.
+  State.integrations.integration_github = {
+    configured: true,
+    error: null,
+    data: {
+      pulse: {
+        login: "dev-sintetico",
+        fetchedAt: 1_700_000_000_000,
+        myPRs: [],
+        toReview: [
+          {
+            id: "playertwo1/lumen#77",
+            title: "Revisar PR tecnico",
+            url: "https://github.com/playertwo1/lumen/pull/77",
+            repo: "playertwo1/lumen",
+            number: 77,
+            isDraft: false,
+            ci: "success",
+            review: "pending",
+            headSha: "1112223",
+          },
+        ],
+        mainCI: [],
+      },
+    },
+  };
+
+  let todoState = [
+    makeTodo({
+      id: "t-sync",
+      text: "Validar sincronizacao",
+      tags: ["proj:lumen"],
+      due_date: "2026-12-24",
+    }),
+  ];
+  const calls = [];
+  const navigated = [];
+
+  internals.invoke = async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        cards: [
+          makeCard({
+            id: "s-agent",
+            kind: "sessao",
+            column: "afazer",
+            title: "Codex · lumen",
+            summary: "Sessao ativa no modulo kanban",
+          }),
+        ],
+      };
+    }
+    if (cmd === "tasks_state") {
+      return {
+        items: todoState,
+        shortcuts: null,
+        windows_notifications_available: false,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+      };
+    }
+    if (cmd === "tasks_toggle_done") {
+      todoState = todoState.map((item) =>
+        item.id === args.id ? { ...item, done: Boolean(args.done) } : item,
+      );
+      return { item: todoState[0], next_occurrence: null };
+    }
+    if (cmd === "tasks_snooze") {
+      todoState = todoState.map((item) =>
+        item.id === args.id
+          ? { ...item, snoozed_until: "2026-12-25T10:00:00Z" }
+          : item,
+      );
+      return todoState[0];
+    }
+    if (cmd === "tasks_update") {
+      todoState = todoState.map((item) =>
+        item.id === args.input.id
+          ? {
+              ...item,
+              snoozed_until: args.input.clear_snooze
+                ? null
+                : item.snoozed_until,
+            }
+          : item,
+      );
+      return todoState[0];
+    }
+    return undefined;
+  };
+
+  const ctx = {
+    ...makeCtx(),
+    navigate: (page) => navigated.push(page),
+  };
+  const page = root();
+  await kanbanPage(page, ctx);
+  await flush();
+
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-view-mode") === "tecnico")
+    .fire("click");
+  await flush();
+
+  // 1) Ação somente leitura "Abrir sessão" navega para a aba Agentes sem executar nada.
+  const openSessionBtn = page
+    .find("button")
+    .find(
+      (b) =>
+        b.getAttribute("data-focus-key") === "kb-tech-open-session-s-agent",
+    );
+  assert.ok(openSessionBtn);
+  openSessionBtn.fire("click");
+  assert.deepEqual(navigated, ["agents"]);
+
+  // 2) Ação somente leitura "Ver resumo" expande e recolhe o resumo inline da tarefa.
+  const summaryBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "kb-tech-summary-t-sync");
+  assert.ok(summaryBtn);
+  assert.equal(summaryBtn.getAttribute("aria-expanded"), "false");
+  summaryBtn.fire("click");
+  await flush();
+  const expandedBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "kb-tech-summary-t-sync");
+  assert.equal(expandedBtn.getAttribute("aria-expanded"), "true");
+  assert.match(page.textContent, /proj:lumen/);
+
+  // 3) Card de triagem do GitHub abre link validado via open_url e não possui menu de mover.
+  const ghBtn = page
+    .find("button")
+    .find(
+      (b) =>
+        b.getAttribute("data-focus-key") ===
+        "kb-tech-github-pr:playertwo1/lumen#77",
+    );
+  assert.ok(ghBtn);
+  assert.equal(
+    page
+      .find("select")
+      .find(
+        (s) =>
+          s.getAttribute("data-focus-key") ===
+          "kb-tech-move-pr:playertwo1/lumen#77",
+      ),
+    undefined,
+  );
+  ghBtn.fire("click");
+  await flush();
+  assert.ok(
+    calls.some(
+      (c) =>
+        c.cmd === "open_url" &&
+        c.args.url === "https://github.com/playertwo1/lumen/pull/77",
+    ),
+  );
+
+  // 4) Mover tarefa para executando (efêmero), depois concluído, depois reabrir e adiar.
+  const moveTask = async (to) => {
+    const sel = page
+      .find("select")
+      .find((s) => s.getAttribute("data-focus-key") === "kb-tech-move-t-sync");
+    assert.ok(sel);
+    sel.value = to;
+    sel.fire("change");
+    await flush();
+    await flush();
+  };
+
+  await moveTask("executando");
+  assert.equal(
+    page
+      .find("div")
+      .find((d) => d.getAttribute("data-origin-id") === "t-sync")
+      .getAttribute("data-tech-column"),
+    "executando",
+  );
+
+  await moveTask("concluido");
+  assert.ok(
+    calls.some(
+      (c) =>
+        c.cmd === "tasks_toggle_done" &&
+        c.args.id === "t-sync" &&
+        c.args.done === true,
+    ),
+  );
+  assert.equal(
+    page
+      .find("div")
+      .find((d) => d.getAttribute("data-origin-id") === "t-sync")
+      .getAttribute("data-tech-column"),
+    "concluido",
+  );
+
+  // Reabrir via botão Reabrir sincroniza tasks_toggle_done(false).
+  const reopenTaskBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "kb-tech-reopen-t-sync");
+  assert.ok(reopenTaskBtn);
+  reopenTaskBtn.fire("click");
+  await flush();
+  await flush();
+  assert.ok(
+    calls.some(
+      (c) =>
+        c.cmd === "tasks_toggle_done" &&
+        c.args.id === "t-sync" &&
+        c.args.done === false,
+    ),
+  );
+
+  // Adiar sincroniza tasks_snooze e move para adiado.
+  await moveTask("adiado");
+  assert.ok(
+    calls.some((c) => c.cmd === "tasks_snooze" && c.args.id === "t-sync"),
+  );
+  assert.equal(
+    page
+      .find("div")
+      .find((d) => d.getAttribute("data-origin-id") === "t-sync")
+      .getAttribute("data-tech-column"),
+    "adiado",
+  );
+
+  // Mover de adiado para pronto limpa snooze via tasks_update(clear_snooze: true).
+  await moveTask("pronto");
+  assert.ok(
+    calls.some(
+      (c) =>
+        c.cmd === "tasks_update" &&
+        c.args.input.id === "t-sync" &&
+        c.args.input.clear_snooze === true,
+    ),
+  );
+
+  // Zero escritas em localStorage para lumen.kanban.tecnico!
+  assert.equal(
+    storageWrites.filter((w) => w.k === "lumen.kanban.tecnico").length,
+    0,
+  );
+  assert.equal(localStorage.getItem("lumen.kanban.tecnico"), null);
 });
 
 const makeOrbitCard = (over = {}) => ({
