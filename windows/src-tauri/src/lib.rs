@@ -64,6 +64,7 @@ mod launch;
 mod local_chat;
 mod log;
 mod mail;
+mod mc_delegar;
 mod mc_quadro;
 mod mochi;
 mod music;
@@ -1951,6 +1952,10 @@ pub fn run() {
             mc_quadro::mc_quadro_reservar,
             mc_quadro::mc_quadro_liberar,
             mc_quadro::mc_quadro_dispensar_dep,
+            mc_delegar::mc_delegar_listar,
+            mc_delegar::mc_delegar_preparar,
+            mc_delegar::mc_delegar_confirmar,
+            mc_delegar::mc_delegar_reconciliar,
             github_drafts::github_draft_repositories,
             github_drafts::github_create_draft,
             open_settings_window,
