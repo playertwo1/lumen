@@ -65,6 +65,7 @@ mod local_chat;
 mod log;
 mod mail;
 mod mc_delegar;
+mod mc_fila;
 mod mc_quadro;
 mod mochi;
 mod music;
@@ -1969,6 +1970,8 @@ pub fn run() {
             mc_delegar::mc_delegar_confirmar_transferencia,
             mc_delegar::mc_delegar_congelar,
             mc_delegar::mc_delegar_descongelar,
+            mc_fila::mc_fila_ler,
+            mc_fila::mc_fila_salvar_config,
             github_drafts::github_draft_repositories,
             github_drafts::github_create_draft,
             open_settings_window,
@@ -2164,6 +2167,7 @@ pub fn run() {
             vigia::vigia_set_summary,
             vigia::vigia_set_before,
             vigia::vigia_set_after,
+            vigia::vigia_set_mc_resumo_pausado,
             vigia::vigia_add,
             vigia::vigia_update,
             vigia::vigia_set_enabled,

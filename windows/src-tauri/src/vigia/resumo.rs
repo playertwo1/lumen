@@ -75,6 +75,30 @@ pub struct DailyBriefingCandidates {
     pub day_overloaded: bool,
 }
 
+/// Parte GitHub / quadro técnico do resumo (MC10): somente leitura, sem IA. Só aparece na tela; não
+/// entra no texto do resumo que pode ir ao WhatsApp.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct McResumoCounts {
+    pub pausado: bool,
+    pub lido_em_ms: Option<i64>,
+    pub repos_lidos: usize,
+    pub prs_abertas: Option<usize>,
+    /// A leitura veio cheia: `prs_abertas` é o mínimo, não o total.
+    pub abertas_parcial: bool,
+    pub prs_fechadas: Option<usize>,
+    pub prs_integradas: Option<usize>,
+    pub ci_falho: Option<usize>,
+    pub conflitos: Option<usize>,
+    pub revisao_pendente: Option<usize>,
+    pub mudancas_pedidas: Option<usize>,
+    pub tarefas_total: Option<usize>,
+    pub tarefas_concluidas: Option<usize>,
+    pub tarefas_bloqueadas: Option<usize>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sugestoes: Vec<String>,
+}
+
 /// As contagens do resumo. `None` é "essa fonte não respondeu" (nunca vira zero).
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -211,6 +235,19 @@ pub fn summary_text(c: &Counts) -> String {
     lines.join("\n")
 }
 
+/// Rótulo humano (sem snake_case) para um evento de PR.
+pub(crate) fn pr_event_label(estado: &str) -> &'static str {
+    match estado {
+        "ci_falhou" => "verificação falhou",
+        "conflito" => "conflito de código",
+        "mudancas_pedidas" => "mudanças pedidas",
+        "revisao_pendente" => "revisão pendente",
+        "integrada" => "integrada",
+        "fechada_sem_merge" => "fechada sem merge",
+        _ => "mudança de estado",
+    }
+}
+
 /// Uma linha do aviso dos vigias. O CI leva o repositório, o commit curto e o workflow (nada de
 /// código ou log); os outros são frases fixas.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -229,6 +266,17 @@ pub enum AlertLine {
         tema: String,
         source_url: Option<String>,
         excerpt: Option<String>,
+    },
+    PrEvent {
+        repo: String,
+        pr_number: i64,
+        sha: String,
+        estado: String,
+        prioridade: &'static str,
+        origem: &'static str,
+        idade_ms: i64,
+        acao_sugerida: &'static str,
+        url: String,
     },
     Disabled,
 }
@@ -302,6 +350,19 @@ pub fn alerts_text(lines: &[AlertLine]) -> String {
                 if !out.ends_with(['.', '!', '?']) {
                     out.push('.');
                 }
+            }
+            AlertLine::PrEvent {
+                repo,
+                pr_number,
+                estado,
+                acao_sugerida,
+                ..
+            } => {
+                out.push_str(&format!(
+                    "PR #{pr_number} em {}: {}. {acao_sugerida}",
+                    short(repo, 100),
+                    pr_event_label(estado)
+                ));
             }
             AlertLine::Disabled => {
                 out.push_str("Um vigia foi desligado depois de 10 falhas seguidas.")
@@ -750,6 +811,56 @@ pub fn prepared_actions_for_alerts(
                         },
                     });
                 }
+            }
+            AlertLine::PrEvent {
+                repo,
+                pr_number,
+                sha,
+                estado,
+                acao_sugerida,
+                url,
+                ..
+            } => {
+                let repo_s = short(repo, 100);
+                let dedup_key = super::chave_evento_pr(
+                    &repo_s,
+                    *pr_number,
+                    if sha.is_empty() {
+                        None
+                    } else {
+                        Some(sha.as_str())
+                    },
+                    estado,
+                );
+                let label = pr_event_label(estado);
+                let context = format!("Origem: GitHub · {repo_s}. {acao_sugerida}");
+                let target = if !url.trim().is_empty() {
+                    url.clone()
+                } else {
+                    repo_s.clone()
+                };
+                out.push(PreparedActionSpec {
+                    idempotency_key: dedup_key,
+                    source: ActionSource::Watcher,
+                    kind: PreparedActionKind::InspectTarget,
+                    title: if *pr_number > 0 {
+                        format!("PR #{pr_number} em {repo_s}: {label}")
+                    } else {
+                        format!("PRs em {repo_s}: {label}")
+                    },
+                    context,
+                    action_label: "Abrir PR".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::InspectTarget {
+                        target,
+                        route: if !url.trim().is_empty() {
+                            "external_url".to_string()
+                        } else {
+                            "vigia".to_string()
+                        },
+                    },
+                });
             }
             AlertLine::Disabled => {
                 out.push(PreparedActionSpec {
