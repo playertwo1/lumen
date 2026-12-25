@@ -8683,19 +8683,19 @@
       "ja": "削除…"
     },
     "Thinking…": {
+      "pt-BR": "Pensando…",
       "zh-Hans": "思考中…",
       "hi": "सोच रहा है…",
       "es": "Pensando…",
       "ar": "جارٍ التفكير…",
       "fr": "Réflexion…",
       "bn": "ভাবছে…",
-      "pt-BR": "Pensando…",
-      "ru": "Думаю…",
+      "ru": "Думает…",
       "id": "Berpikir…",
-      "de": "Denke nach…",
-      "tr": "Düşünülüyor…",
+      "de": "Denkt nach…",
+      "tr": "Düşünüyor…",
       "ko": "생각 중…",
-      "ja": "考えています…"
+      "ja": "考え中…"
     },
     "Waiting for click…": {
       "zh-Hans": "等待确认…",
@@ -9286,19 +9286,7 @@
       "ja": "保留"
     },
     "In progress": {
-      "pt-BR": "Executando",
-      "zh-Hans": "进行中",
-      "hi": "प्रगति पर",
-      "es": "En curso",
-      "ar": "قيد التنفيذ",
-      "fr": "En cours",
-      "bn": "চলমান",
-      "ru": "В работе",
-      "id": "Sedang berjalan",
-      "de": "In Bearbeitung",
-      "tr": "Devam ediyor",
-      "ko": "진행 중",
-      "ja": "進行中"
+      "pt-BR": "Em andamento"
     },
     "Personal": {
       "pt-BR": "Pessoal",
@@ -9665,9 +9653,6 @@
     },
     "Draft created at {time} (id {id}). Waiting for your confirmation in the confirmation window.": {
       "pt-BR": "Rascunho criado em {time} (id {id}). Esperando sua confirmação na janela de confirmação."
-    },
-    "In progress": {
-      "pt-BR": "Em andamento"
     },
     "draft valid until {time}": {
       "pt-BR": "rascunho vale até {time}"
@@ -12163,19 +12148,19 @@
       "ja": "連携を開く"
     },
     "Check again": {
-      "zh-Hans": "再次检查",
+      "pt-BR": "Verificar novamente",
+      "zh-Hans": "重新检查",
       "hi": "फिर से जांचें",
       "es": "Comprobar de nuevo",
-      "ar": "تحقق مرة أخرى",
+      "ar": "إعادة التحقق",
       "fr": "Vérifier à nouveau",
-      "bn": "আবার পরীক্ষা করুন",
-      "pt-BR": "Verificar novamente",
+      "bn": "আবার যাচাই করুন",
       "ru": "Проверить снова",
       "id": "Periksa lagi",
       "de": "Erneut prüfen",
       "tr": "Tekrar kontrol et",
       "ko": "다시 확인",
-      "ja": "もう一度確認"
+      "ja": "再確認"
     },
     "Collapse": {
       "zh-Hans": "收起",
@@ -15588,21 +15573,6 @@
       "ko": "로컬에서 Ollama를 실행하고(ollama serve) 모델을 받으세요(예: ollama pull llama3.2). Lumen은 모델을 자동으로 받지 않습니다. config.json에서 모델을 바꿀 수 있습니다.",
       "ja": "ローカルで Ollama を起動し（ollama serve）、モデルを取得してください（例：ollama pull llama3.2）。Lumen はモデルを自動ダウンロードしません。config.json でモデルを変更できます。"
     },
-    "Check again": {
-      "pt-BR": "Verificar novamente",
-      "zh-Hans": "重新检查",
-      "hi": "फिर से जांचें",
-      "es": "Comprobar de nuevo",
-      "ar": "إعادة التحقق",
-      "fr": "Vérifier à nouveau",
-      "bn": "আবার যাচাই করুন",
-      "ru": "Проверить снова",
-      "id": "Periksa lagi",
-      "de": "Erneut prüfen",
-      "tr": "Tekrar kontrol et",
-      "ko": "다시 확인",
-      "ja": "再確認"
-    },
     "Start a conversation with nanobot. Work requests for Claude, Codex or agy appear as a card and only run after your click.": {
       "pt-BR": "Comece uma conversa com o nanobot. Pedidos de trabalho para Claude, Codex ou agy viram cartão e só rodam depois do seu clique.",
       "zh-Hans": "开始与 nanobot 对话。给 Claude、Codex 或 agy 的任务请求会以卡片形式出现，只有点击后才会运行。",
@@ -15617,21 +15587,6 @@
       "tr": "nanobot ile sohbet başlatın. Claude, Codex veya agy iş istekleri kart olarak görünür ve yalnızca tıkladığınızda çalışır.",
       "ko": "nanobot과 대화를 시작하세요. Claude, Codex 또는 agy 작업 요청은 카드로 표시되며 클릭해야 실행됩니다.",
       "ja": "nanobot と会話を始めましょう。Claude・Codex・agy への作業依頼はカードで表示され、クリックしたときだけ実行されます。"
-    },
-    "Thinking…": {
-      "pt-BR": "Pensando…",
-      "zh-Hans": "思考中…",
-      "hi": "सोच रहा है…",
-      "es": "Pensando…",
-      "ar": "جارٍ التفكير…",
-      "fr": "Réflexion…",
-      "bn": "ভাবছে…",
-      "ru": "Думает…",
-      "id": "Berpikir…",
-      "de": "Denkt nach…",
-      "tr": "Düşünüyor…",
-      "ko": "생각 중…",
-      "ja": "考え中…"
     },
     "System vault unavailable: this conversation stays in memory only.": {
       "pt-BR": "Cofre do sistema indisponível: esta conversa fica só em memória.",
@@ -15902,6 +15857,81 @@
       "tr": "Yerel şifreli kopyada henüz WhatsApp grubu bulunamadı.",
       "ko": "로컬 암호화 사본에서 아직 WhatsApp 그룹을 찾지 못했습니다.",
       "ja": "ローカルの暗号化されたコピーに WhatsApp グループがまだ見つかりません。"
+    },
+    "Blocked": {
+      "pt-BR": "Bloqueado",
+      "zh-Hans": "已阻止",
+      "hi": "अवरुद्ध",
+      "es": "Bloqueado",
+      "ar": "محظور",
+      "fr": "Bloqué",
+      "bn": "অবরুদ্ধ",
+      "ru": "Заблокировано",
+      "id": "Diblokir",
+      "de": "Blockiert",
+      "tr": "Engellendi",
+      "ko": "차단됨",
+      "ja": "ブロック済み"
+    },
+    "Holder: {holder}": {
+      "pt-BR": "Reserva: {holder}",
+      "zh-Hans": "持有者：{holder}",
+      "hi": "धारक: {holder}",
+      "es": "Titular: {holder}",
+      "ar": "الحامل: {holder}",
+      "fr": "Titulaire : {holder}",
+      "bn": "ধারক: {holder}",
+      "ru": "Владелец: {holder}",
+      "id": "Pemegang: {holder}",
+      "de": "Inhaber: {holder}",
+      "tr": "Sahip: {holder}",
+      "ko": "보유자: {holder}",
+      "ja": "保持者: {holder}"
+    },
+    "Unclaimed": {
+      "pt-BR": "Sem reserva",
+      "zh-Hans": "未认领",
+      "hi": "अदावीकृत",
+      "es": "Sin reserva",
+      "ar": "غير محجوز",
+      "fr": "Non réservé",
+      "bn": "অসংরক্ষিত",
+      "ru": "Не зарезервировано",
+      "id": "Belum diklaim",
+      "de": "Nicht reserviert",
+      "tr": "Ayrılmamış",
+      "ko": "미할당",
+      "ja": "未予約"
+    },
+    "Blocked: {reason}": {
+      "pt-BR": "Bloqueado: {reason}",
+      "zh-Hans": "已阻止：{reason}",
+      "hi": "अवरुद्ध: {reason}",
+      "es": "Bloqueado: {reason}",
+      "ar": "محظور: {reason}",
+      "fr": "Bloqué : {reason}",
+      "bn": "অবরুদ্ধ: {reason}",
+      "ru": "Заблокировано: {reason}",
+      "id": "Diblokir: {reason}",
+      "de": "Blockiert: {reason}",
+      "tr": "Engellendi: {reason}",
+      "ko": "차단됨: {reason}",
+      "ja": "ブロック済み: {reason}"
+    },
+    "Technical contract file is corrupted; nothing was deleted or overwritten.": {
+      "pt-BR": "O arquivo técnico do contrato está corrompido; nada foi apagado nem sobrescrito.",
+      "zh-Hans": "技术契约文件已损坏；未删除或覆盖任何内容。",
+      "hi": "तकनीकी अनुबंध फ़ाइल दूषित है; कुछ भी हटाया या ओवरराइट नहीं किया गया।",
+      "es": "El archivo técnico del contrato está dañado; no se borró ni sobrescribió nada.",
+      "ar": "ملف العقد التقني تالف؛ لم يتم حذف أو استبدال أي شيء.",
+      "fr": "Le fichier technique du contrat est corrompu ; rien n’a été supprimé ni écrasé.",
+      "bn": "প্রযুক্তিগত চুক্তি ফাইলটি ক্ষতিগ্রস্ত; কিছু মুছে ফেলা বা ওভাররাইট করা হয়নি।",
+      "ru": "Файл технического контракта повреждён; ничего не удалено и не перезаписано.",
+      "id": "File kontrak teknis rusak; tidak ada yang dihapus atau ditimpa.",
+      "de": "Die technische Vertragsdatei ist beschädigt; nichts wurde gelöscht oder überschrieben.",
+      "tr": "Teknik sözleşme dosyası bozuk; hiçbir şey silinmedi veya üzerine yazılmadı.",
+      "ko": "기술 계약 파일이 손상되었습니다. 아무것도 삭제되거나 덮어쓰기되지 않았습니다.",
+      "ja": "技術契約ファイルが破損しています。何も削除または上書きされていません。"
     }
   }
 }

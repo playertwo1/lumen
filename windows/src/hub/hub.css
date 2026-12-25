@@ -9732,6 +9732,21 @@ input.phone-mono-input {
   background: rgba(220, 76, 62, 0.12);
   color: var(--hub-red);
 }
+.kb-tech-holder {
+  font-variant-numeric: tabular-nums;
+}
+.kb-tech-holder.is-claimed {
+  border-color: var(--hub-accent);
+  color: var(--hub-text);
+}
+.kb-tech-block-reason {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: var(--hub-secondary);
+}
+.kb-tech-corrupt {
+  margin-bottom: 8px;
+}
 .kb-tech-origin {
   font-size: 11.5px;
   color: var(--hub-muted);

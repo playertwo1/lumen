@@ -21,6 +21,7 @@ import { IS_TAURI, TasksBridge, onEvent } from "../../core/bridge";
 import { dictationModel, type FlowStatus, flowKeyId } from "../../core/flow";
 import {
   ALL_PROJECTS_FILTER,
+  applyMcSnapshot,
   approveHint,
   brainNote,
   canApprove,
@@ -57,6 +58,8 @@ import {
   matchesKanbanCard,
   matchesOrbitCard,
   matchesTodoItem,
+  McBridge,
+  type McVisao,
   moveTargets,
   openTodosCount,
   planTodoColumnTransition,
@@ -918,6 +921,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   const visibleTechByTriageId = new Map<string, TechCardProjection>();
   let focusedTechTriageId: string | null = null;
   let lastTechExecutingCount = 0;
+  let mcVisao: McVisao | null = null;
   const terminalOverrides = new Map<KanbanColumn, boolean>(
     savedState?.terminalOverrides ?? [],
   );
@@ -2227,9 +2231,34 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           title: item.blockReason ?? "",
           text: item.deferred
             ? t("Deferred · blocked")
-            : t("Human only · blocked"),
+            : item.humanOnly
+              ? t("Human only · blocked")
+              : t("Blocked"),
         })
       : null;
+
+    const holderText = item.holderId
+      ? t("Holder: {holder}", { holder: item.holderId })
+      : item.mcVersion !== undefined && item.mcVersion !== null
+        ? t("Unclaimed")
+        : null;
+    const holderTag = holderText
+      ? h("span", {
+          class: item.holderId
+            ? "hub-tag kb-tech-holder is-claimed"
+            : "hub-tag kb-tech-holder",
+          text: holderText,
+        })
+      : null;
+
+    const blockReasonEl =
+      item.executionBlocked && item.blockReason
+        ? h("div", {
+            class: "hub-note kb-tech-block-reason",
+            role: "note",
+            text: t("Blocked: {reason}", { reason: item.blockReason }),
+          })
+        : null;
 
     const classes = ["kb-card", "kb-tech-card"];
     if (opts.isFocused) classes.push("kb-card-focused");
@@ -2257,6 +2286,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         { class: "kb-tech-meta" },
         h("span", { class: "hub-tag", text: sourceLabel }),
         blockBadge,
+        holderTag,
         h("span", {
           class: "kb-tech-origin",
           text: t("Origin: {column}", {
@@ -2264,6 +2294,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           }),
         }),
       ),
+      blockReasonEl,
       h(
         "div",
         { class: "kb-foot" },
@@ -2280,15 +2311,18 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     boardCards: readonly KanbanCard[],
     todayIso: string,
   ) {
-    const allProjected = projectTechnicalBoard({
-      cards: boardCards,
-      todos: tasks,
-      todayIso,
-      overrides: techColumnOverrides,
-      sourceFilter,
-      searchQuery,
-      projectFilter: ALL_PROJECTS_FILTER,
-    });
+    const allProjected = applyMcSnapshot(
+      projectTechnicalBoard({
+        cards: boardCards,
+        todos: tasks,
+        todayIso,
+        overrides: techColumnOverrides,
+        sourceFilter,
+        searchQuery,
+        projectFilter: ALL_PROJECTS_FILTER,
+      }),
+      mcVisao,
+    );
     const projects = collectTechProjects(allProjected);
     const activeProjectFilter =
       techProjectFilter === ALL_PROJECTS_FILTER ||
@@ -2313,6 +2347,18 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     redrawPreservingFocus(
       stateBox,
       () => {
+        if (mcVisao?.corrompido) {
+          stateBox.append(
+            alertBanner(
+              { class: "kb-tech-corrupt" },
+              h("span", {
+                text: t(
+                  "Technical contract file is corrupted; nothing was deleted or overwritten.",
+                ),
+              }),
+            ),
+          );
+        }
         if (projected.length === 0) {
           stateBox.append(
             statusBanner(
@@ -3668,6 +3714,15 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     unlistenTasks();
   };
 
+  async function loadMc() {
+    const r = await McBridge.ler();
+    if (left) return;
+    if (r.ok && r.value && Array.isArray(r.value.tarefas)) {
+      mcVisao = r.value;
+      if (viewMode === "tecnico") draw();
+    }
+  }
+
   draw();
-  await Promise.all([load(), loadTasks()]);
+  await Promise.all([load(), loadTasks(), loadMc()]);
 }
