@@ -492,3 +492,574 @@ test("página do Hub alterna para Técnico, filtra projeto, bloqueia movimento i
     [],
   );
 });
+
+const makeOrbitCard = (over = {}) => ({
+  id: "orbit-101",
+  orbitId: 101,
+  column: "precisa",
+  title: "Enviar proposta revisada",
+  clientId: "cli-1",
+  clientName: "Cliente Sintetico Alfa",
+  dueOn: "2026-12-28",
+  dueTime: "14:00",
+  priority: "alta",
+  overdue: false,
+  daysOverdue: 0,
+  done: false,
+  canComplete: true,
+  moveToken: "tok-orbit-101",
+  ...over,
+});
+
+test("projeção técnica inclui cartões do Orbit com ID canônico, humanOnly e busca por cliente/prazo", () => {
+  const orbitCards = [
+    makeOrbitCard({
+      id: "orbit-101",
+      orbitId: 101,
+      column: "precisa",
+      title: "Revisar contrato",
+      clientName: "Empresa Aurora",
+      dueOn: "2026-12-28",
+    }),
+    makeOrbitCard({
+      id: "orbit-202",
+      orbitId: 202,
+      column: "nao",
+      title: "Pendencia adiada",
+      clientName: "Oficina Boreal",
+      dueOn: "2027-01-15",
+    }),
+    makeOrbitCard({
+      id: "orbit-303",
+      orbitId: 303,
+      column: "feito",
+      done: true,
+      title: "Entrega concluida",
+      clientName: "Studio Cobre",
+      dueOn: "2026-12-20",
+    }),
+  ];
+  const snapshotBefore = JSON.stringify(orbitCards);
+
+  const projected = kanban.projectTechnicalBoard({
+    cards: [],
+    orbitCards,
+    todos: [],
+    todayIso: "2026-12-24",
+  });
+
+  // Objetos originais do Orbit não são mutados.
+  assert.equal(JSON.stringify(orbitCards), snapshotBefore);
+  assert.deepEqual(
+    projected.map((p) => p.id),
+    ["orbit-101", "orbit-202", "orbit-303"],
+  );
+
+  const byId = new Map(projected.map((p) => [p.id, p]));
+  assert.equal(byId.get("orbit-101").source, "orbit");
+  assert.equal(byId.get("orbit-101").project, "Orbit");
+  assert.equal(byId.get("orbit-101").techColumn, "pronto");
+  assert.equal(byId.get("orbit-101").humanOnly, true);
+  assert.equal(byId.get("orbit-101").executionBlocked, true);
+
+  assert.equal(byId.get("orbit-202").techColumn, "adiado");
+  assert.equal(byId.get("orbit-202").deferred, true);
+  assert.equal(byId.get("orbit-202").humanOnly, true);
+  assert.equal(byId.get("orbit-202").executionBlocked, true);
+
+  assert.equal(byId.get("orbit-303").techColumn, "concluido");
+  assert.equal(byId.get("orbit-303").canReopen, true);
+
+  // Busca por clientName e por dueOn encontra o cartão do Orbit correspondente.
+  const byClient = kanban.projectTechnicalBoard({
+    cards: [],
+    orbitCards,
+    todos: [],
+    todayIso: "2026-12-24",
+    sourceFilter: "orbit",
+    searchQuery: "Empresa Aurora",
+  });
+  assert.deepEqual(
+    byClient.map((p) => p.id),
+    ["orbit-101"],
+  );
+
+  const byDue = kanban.projectTechnicalBoard({
+    cards: [],
+    orbitCards,
+    todos: [],
+    todayIso: "2026-12-24",
+    searchQuery: "2027-01-15",
+  });
+  assert.deepEqual(
+    byDue.map((p) => p.id),
+    ["orbit-202"],
+  );
+});
+
+test("buildTechnicalBoardSnapshot calcula WIP global antes dos filtros de origem, busca e projeto", () => {
+  const cards = [
+    makeCard({
+      id: "s-1",
+      kind: "sessao",
+      column: "afazer",
+      title: "Codex · lumen",
+    }),
+    makeCard({
+      id: "s-2",
+      kind: "sessao",
+      column: "afazer",
+      title: "Claude · lumen",
+    }),
+    makeCard({
+      id: "s-3",
+      kind: "sessao",
+      column: "afazer",
+      title: "Codex · adbm",
+    }),
+    makeCard({
+      id: "s-4",
+      kind: "sessao",
+      column: "afazer",
+      title: "Claude · adbm",
+    }),
+  ];
+  const todos = [
+    makeTodo({
+      id: "t-pronto",
+      text: "Tarefa pronta isolada",
+      tags: ["proj:lumen"],
+      due_date: "2026-12-24",
+    }),
+  ];
+  const orbitCards = [
+    makeOrbitCard({
+      id: "orbit-9",
+      orbitId: 9,
+      title: "Pendencia cliente",
+      clientName: "Cliente Delta",
+    }),
+  ];
+
+  // Sem filtro: hasActiveFilter=false e globalExecutingCount=4 (excede limite 3).
+  const unfiltered = kanban.buildTechnicalBoardSnapshot({
+    cards,
+    orbitCards,
+    todos,
+    todayIso: "2026-12-24",
+    wipLimit: 3,
+  });
+  assert.equal(unfiltered.hasActiveFilter, false);
+  assert.equal(unfiltered.globalExecutingCount, 4);
+  assert.equal(unfiltered.globalWip.exceeded, true);
+  assert.equal(unfiltered.groups.executando.length, 4);
+
+  // Filtro de origem "tarefas": 0 executando visíveis, mas WIP global segue 4/3.
+  const bySource = kanban.buildTechnicalBoardSnapshot({
+    cards,
+    orbitCards,
+    todos,
+    todayIso: "2026-12-24",
+    sourceFilter: "tarefas",
+    wipLimit: 3,
+  });
+  assert.equal(bySource.hasActiveFilter, true);
+  assert.equal(bySource.groups.executando.length, 0);
+  assert.equal(bySource.globalExecutingCount, 4);
+  assert.equal(bySource.globalWip.exceeded, true);
+
+  // Filtro de busca que oculta todos os itens em executando: WIP global segue 4/3.
+  const bySearch = kanban.buildTechnicalBoardSnapshot({
+    cards,
+    orbitCards,
+    todos,
+    todayIso: "2026-12-24",
+    searchQuery: "Tarefa pronta isolada",
+    wipLimit: 3,
+  });
+  assert.equal(bySearch.hasActiveFilter, true);
+  assert.equal(bySearch.groups.executando.length, 0);
+  assert.equal(bySearch.globalExecutingCount, 4);
+
+  // Filtro de projeto "lumen": 2 executando visíveis, WIP global segue 4/3.
+  const byProject = kanban.buildTechnicalBoardSnapshot({
+    cards,
+    orbitCards,
+    todos,
+    todayIso: "2026-12-24",
+    projectFilter: "lumen",
+    wipLimit: 3,
+  });
+  assert.equal(byProject.hasActiveFilter, true);
+  assert.equal(byProject.groups.executando.length, 2);
+  assert.equal(byProject.globalExecutingCount, 4);
+  assert.equal(byProject.globalWip.exceeded, true);
+});
+
+const installMemoryStorage = (t) => {
+  const store = new Map();
+  const prev = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => {
+      store.set(String(k), String(v));
+    },
+    removeItem: (k) => {
+      store.delete(k);
+    },
+    clear: () => {
+      store.clear();
+    },
+  };
+  t.after(() => {
+    if (prev === undefined) delete globalThis.localStorage;
+    else globalThis.localStorage = prev;
+  });
+  return store;
+};
+
+test("Hub Técnico renderiza Orbit no filtro Orbit, busca por cliente/prazo e não grava overrides humanOnly", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const store = installMemoryStorage(t);
+
+  const sentWrites = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        cards: [
+          makeCard({
+            id: "s-lumen",
+            kind: "sessao",
+            column: "afazer",
+            title: "Codex · lumen",
+          }),
+        ],
+      };
+    }
+    if (cmd === "orbit_board") {
+      return {
+        state: "ok",
+        cards: [
+          makeOrbitCard({
+            id: "orbit-41",
+            orbitId: 41,
+            column: "precisa",
+            title: "Fechar escopo mensal",
+            clientName: "Alfa Servicos",
+            dueOn: "2026-12-29",
+          }),
+          makeOrbitCard({
+            id: "orbit-42",
+            orbitId: 42,
+            column: "afazer",
+            title: "Conferir relatorio",
+            clientName: "Beta Industria",
+            dueOn: "2027-01-05",
+          }),
+        ],
+        createToken: "tok-create",
+        root: "C:\\sintetico\\orbit",
+      };
+    }
+    if (cmd === "tasks_state") {
+      return {
+        items: [],
+        shortcuts: null,
+        windows_notifications_available: false,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+      };
+    }
+    sentWrites.push({ cmd, args });
+    return undefined;
+  };
+
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  await flush();
+
+  // Alterna para Técnico.
+  const techBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("data-view-mode") === "tecnico");
+  techBtn.fire("click");
+  await flush();
+
+  // Seleciona a pílula de filtro Orbit.
+  const orbitPill = page
+    .find("button")
+    .find((b) => b.getAttribute("data-filter") === "orbit");
+  assert.ok(orbitPill);
+  orbitPill.fire("click");
+  await flush();
+
+  const orbitDomCards = page
+    .find("div")
+    .filter((d) => d.getAttribute("data-tech-card") === "true");
+  assert.deepEqual(
+    orbitDomCards.map((d) => d.getAttribute("data-origin-id")),
+    ["orbit-42", "orbit-41"],
+  );
+  for (const cardEl of orbitDomCards) {
+    assert.equal(cardEl.getAttribute("data-execution-blocked"), "true");
+    assert.match(cardEl.textContent, /Orbit/);
+  }
+
+  // Busca por clientName retorna apenas o cartão correspondente.
+  const searchInput = page
+    .find("input")
+    .find((i) => i.getAttribute("type") === "search");
+  assert.ok(searchInput);
+  searchInput.value = "Alfa Servicos";
+  searchInput.fire("input");
+  await flush();
+  assert.deepEqual(
+    page
+      .find("div")
+      .filter((d) => d.getAttribute("data-tech-card") === "true")
+      .map((d) => d.getAttribute("data-origin-id")),
+    ["orbit-41"],
+  );
+
+  // Busca por dueOn retorna apenas o cartão correspondente.
+  searchInput.value = "2027-01-05";
+  searchInput.fire("input");
+  await flush();
+  assert.deepEqual(
+    page
+      .find("div")
+      .filter((d) => d.getAttribute("data-tech-card") === "true")
+      .map((d) => d.getAttribute("data-origin-id")),
+    ["orbit-42"],
+  );
+
+  // Mover cartão do Orbit para backlog não grava override em disco nem chama comandos de escrita.
+  const moveOrbitSelect = page
+    .find("select")
+    .find((s) => s.getAttribute("data-focus-key") === "kb-tech-move-orbit-42");
+  assert.ok(moveOrbitSelect);
+  moveOrbitSelect.value = "pronto";
+  moveOrbitSelect.fire("change");
+  await flush();
+  assert.equal(store.get("lumen.kanban.techColumns"), undefined);
+  for (const [, value] of store) {
+    assert.ok(!value.includes("orbit-42"));
+  }
+  assert.deepEqual(
+    sentWrites.filter((c) =>
+      /move|approve|update|toggle|send|exec|delete|complete|create/i.test(
+        c.cmd,
+      ),
+    ),
+    [],
+  );
+});
+
+test("Hub Técnico bloqueia WIP global sob filtro de origem/busca e mostra contagem filtrada no cabeçalho Executando", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  installMemoryStorage(t);
+
+  const makeExecBoard = (execCards) => async (cmd) => {
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        cards: execCards,
+      };
+    }
+    if (cmd === "tasks_state") {
+      return {
+        items: [
+          makeTodo({
+            id: "t-ready",
+            text: "Tarefa pronta unica",
+            tags: ["proj:lumen"],
+            due_date: "2026-12-24",
+          }),
+        ],
+        shortcuts: null,
+        windows_notifications_available: false,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+      };
+    }
+    return undefined;
+  };
+
+  // Caso 1: 3 itens em executando (limite padrão WIP = 3).
+  internals.invoke = makeExecBoard([
+    makeCard({
+      id: "s-1",
+      kind: "sessao",
+      column: "afazer",
+      title: "Codex · lumen",
+    }),
+    makeCard({
+      id: "s-2",
+      kind: "sessao",
+      column: "afazer",
+      title: "Claude · adbm",
+    }),
+    makeCard({
+      id: "s-3",
+      kind: "sessao",
+      column: "afazer",
+      title: "Codex · adbm",
+    }),
+  ]);
+
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  await flush();
+
+  const techBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("data-view-mode") === "tecnico");
+  techBtn.fire("click");
+  await flush();
+
+  // Sem filtro: cabeçalho Executando exibe 3/3 sem tooltip de filtro.
+  const findExecBadge = (container) => {
+    const execSection = container
+      .find("section")
+      .find((s) => s.getAttribute("data-tech-column") === "executando");
+    assert.ok(execSection);
+    return execSection
+      .find("span")
+      .find((sp) => sp.className.includes("kb-count"));
+  };
+  const unfilteredBadge = findExecBadge(page);
+  assert.equal(unfilteredBadge.textContent, "3/3");
+  assert.equal(unfilteredBadge.getAttribute("title"), null);
+
+  // Filtra por origem "tarefas" (oculta os 3 cartões executando) e tenta mover t-ready para executando.
+  const tasksPill = page
+    .find("button")
+    .find((b) => b.getAttribute("data-filter") === "tarefas");
+  tasksPill.fire("click");
+  await flush();
+
+  const filteredBySourceBadge = findExecBadge(page);
+  assert.equal(filteredBySourceBadge.textContent, "0 (3/3)");
+  assert.ok(filteredBySourceBadge.getAttribute("title"));
+  assert.ok(filteredBySourceBadge.getAttribute("aria-label"));
+
+  const moveReadySelect = page
+    .find("select")
+    .find((s) => s.getAttribute("data-focus-key") === "kb-tech-move-t-ready");
+  assert.ok(moveReadySelect);
+  moveReadySelect.value = "executando";
+  moveReadySelect.fire("change");
+  await flush();
+  assert.match(page.textContent, /Limite WIP atingido \(3\)/);
+  assert.equal(
+    page
+      .find("div")
+      .find((d) => d.getAttribute("data-origin-id") === "t-ready")
+      .getAttribute("data-tech-column"),
+    "pronto",
+  );
+
+  // Volta origem para "all", aplica busca que oculta executando e tenta mover novamente.
+  const allPill = page
+    .find("button")
+    .find((b) => b.getAttribute("data-filter") === "all");
+  allPill.fire("click");
+  await flush();
+  const searchInput = page
+    .find("input")
+    .find((i) => i.getAttribute("type") === "search");
+  assert.ok(searchInput);
+  searchInput.value = "Tarefa pronta unica";
+  searchInput.fire("input");
+  await flush();
+
+  const filteredBySearchBadge = findExecBadge(page);
+  assert.equal(filteredBySearchBadge.textContent, "0 (3/3)");
+
+  const moveReadyAgain = page
+    .find("select")
+    .find((s) => s.getAttribute("data-focus-key") === "kb-tech-move-t-ready");
+  moveReadyAgain.value = "executando";
+  moveReadyAgain.fire("change");
+  await flush();
+  assert.match(page.textContent, /Limite WIP atingido \(3\)/);
+  assert.equal(
+    page
+      .find("div")
+      .find((d) => d.getAttribute("data-origin-id") === "t-ready")
+      .getAttribute("data-tech-column"),
+    "pronto",
+  );
+
+  // Caso 2: 4 itens em executando (1 no projeto lumen, 3 no projeto adbm) com limite WIP = 3.
+  localStorage.clear();
+  internals.invoke = makeExecBoard([
+    makeCard({
+      id: "s-1",
+      kind: "sessao",
+      column: "afazer",
+      title: "Codex · lumen",
+    }),
+    makeCard({
+      id: "s-2",
+      kind: "sessao",
+      column: "afazer",
+      title: "Claude · adbm",
+    }),
+    makeCard({
+      id: "s-3",
+      kind: "sessao",
+      column: "afazer",
+      title: "Codex · adbm",
+    }),
+    makeCard({
+      id: "s-4",
+      kind: "sessao",
+      column: "afazer",
+      title: "Claude · adbm",
+    }),
+  ]);
+
+  const page2 = root();
+  await kanbanPage(page2, makeCtx());
+  await flush();
+  const techBtn2 = page2
+    .find("button")
+    .find((b) => b.getAttribute("data-view-mode") === "tecnico");
+  techBtn2.fire("click");
+  await flush();
+
+  // Sem filtro: 4/3 com is-exceeded e sem tooltip de filtro.
+  const exceededUnfiltered = findExecBadge(page2);
+  assert.equal(exceededUnfiltered.textContent, "4/3");
+  assert.ok(exceededUnfiltered.className.includes("is-exceeded"));
+  assert.equal(exceededUnfiltered.getAttribute("title"), null);
+
+  // Filtra pelo projeto "lumen": 1 visível em Executando, exibe "1 (4/3)" com is-exceeded e explicação acessível.
+  const projectSelect = page2
+    .find("select")
+    .find((s) => s.getAttribute("data-focus-key") === "kb-tech-project");
+  assert.ok(projectSelect);
+  projectSelect.value = "lumen";
+  projectSelect.fire("change");
+  await flush();
+
+  const exceededFiltered = findExecBadge(page2);
+  assert.equal(exceededFiltered.textContent, "1 (4/3)");
+  assert.ok(exceededFiltered.className.includes("is-exceeded"));
+  assert.match(exceededFiltered.getAttribute("title") ?? "", /4\/3/);
+  assert.match(exceededFiltered.getAttribute("aria-label") ?? "", /global/i);
+});

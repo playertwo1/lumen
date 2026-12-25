@@ -21,9 +21,9 @@ import { IS_TAURI, TasksBridge, onEvent } from "../../core/bridge";
 import { dictationModel, type FlowStatus, flowKeyId } from "../../core/flow";
 import {
   ALL_PROJECTS_FILTER,
-  applyMcSnapshot,
   approveHint,
   brainNote,
+  buildTechnicalBoardSnapshot,
   canApprove,
   canDropTodo,
   canMoveTechItem,
@@ -33,13 +33,11 @@ import {
   type CleanupGroup,
   type CleanupView,
   cleanupItemCount,
-  collectTechProjects,
   columnTitle,
   DEFAULT_TECH_WIP_LIMIT,
   executeTodoColumnTransition,
   expiresLabel,
   groupByColumn,
-  groupTechByColumn,
   groupTitle,
   groupTodosByColumn,
   isMailCard,
@@ -70,7 +68,6 @@ import {
   openTodosCount,
   parseMcDelegarError,
   planTodoColumnTransition,
-  projectTechnicalBoard,
   receiptLine,
   receivedLabel,
   reopenTargetForTechItem,
@@ -85,7 +82,6 @@ import {
   type TechColumn,
   techColumnTitle,
   techMoveTargets,
-  techWipStatus,
   TERMINAL_COLUMNS,
   todoMoveTargets,
   undoTodoColumnTransition,
@@ -3929,37 +3925,23 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
 
   function drawTechnicalBoard(
     boardCards: readonly KanbanCard[],
+    orbitCards: readonly OrbitCard[],
     todayIso: string,
   ) {
-    const allProjected = applyMcSnapshot(
-      projectTechnicalBoard({
-        cards: boardCards,
-        todos: tasks,
-        todayIso,
-        overrides: techColumnOverrides,
-        sourceFilter,
-        searchQuery,
-        projectFilter: ALL_PROJECTS_FILTER,
-      }),
+    const snapshot = buildTechnicalBoardSnapshot({
+      cards: boardCards,
+      orbitCards,
+      todos: tasks,
+      todayIso,
+      overrides: techColumnOverrides,
+      sourceFilter,
+      searchQuery,
+      projectFilter: techProjectFilter,
+      wipLimit: techWipLimit,
       mcVisao,
-      techColumnOverrides,
-    );
-    const projects = collectTechProjects(allProjected);
-    const activeProjectFilter =
-      techProjectFilter === ALL_PROJECTS_FILTER ||
-      projects.includes(techProjectFilter)
-        ? techProjectFilter
-        : ALL_PROJECTS_FILTER;
-    const projected =
-      activeProjectFilter === ALL_PROJECTS_FILTER
-        ? allProjected
-        : allProjected.filter((item) => item.project === activeProjectFilter);
-    const groups = groupTechByColumn(projected);
-    const allExecuting = allProjected.filter(
-      (item) => item.techColumn === "executando",
-    ).length;
-    lastTechExecutingCount = allExecuting;
-    const wip = techWipStatus(allExecuting, techWipLimit);
+    });
+    const { projects, items: projected, groups, globalWip: wip } = snapshot;
+    lastTechExecutingCount = snapshot.globalExecutingCount;
 
     redrawPreservingFocus(terminalToggles, () => {}, {
       fallback: () => searchInput,
@@ -4053,8 +4035,21 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           }
           const isExec = column === "executando";
           const countText = isExec
-            ? `${items.length}/${wip.limit}`
+            ? snapshot.hasActiveFilter
+              ? `${items.length} (${wip.count}/${wip.limit})`
+              : `${wip.count}/${wip.limit}`
             : String(items.length);
+          const countExplanation =
+            isExec && snapshot.hasActiveFilter
+              ? t(
+                  "{visible} shown here · {global}/{limit} executing globally (WIP limit is global)",
+                  {
+                    visible: String(items.length),
+                    global: String(wip.count),
+                    limit: String(wip.limit),
+                  },
+                )
+              : undefined;
           const countClass =
             isExec && wip.exceeded
               ? "hub-tag kb-count kb-tech-wip-badge is-exceeded"
@@ -4073,7 +4068,16 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
                 "div",
                 { class: "kb-column-head" },
                 sectionHeading(techColumnTitle(column), "kb-col-title"),
-                h("span", { class: countClass, text: countText }),
+                h("span", {
+                  class: countClass,
+                  text: countText,
+                  ...(countExplanation
+                    ? {
+                        title: countExplanation,
+                        "aria-label": countExplanation,
+                      }
+                    : {}),
+                }),
               ),
               body,
             ),
@@ -4101,7 +4105,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const todayIso = todayIsoLocal(new Date(now));
     lastDrawTodayIso = todayIso;
     if (viewMode === "tecnico" && loaded) {
-      drawTechnicalBoard(boardCards, todayIso);
+      drawTechnicalBoard(boardCards, orbitCardsAll, todayIso);
       return;
     }
     techBar.hidden = true;
