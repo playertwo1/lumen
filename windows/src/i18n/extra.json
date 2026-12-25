@@ -10947,6 +10947,21 @@
     "Discard": {
       "pt-BR": "Descartar"
     },
+    "Draft saved": {
+      "zh-Hans": "草稿已保存",
+      "hi": "ड्राफ्ट सहेजा गया",
+      "es": "Borrador guardado",
+      "ar": "تم حفظ المسودة",
+      "fr": "Brouillon enregistré",
+      "bn": "ড্রাফ্ট সংরক্ষিত",
+      "pt-BR": "Rascunho salvo",
+      "ru": "Черновик сохранён",
+      "id": "Draf disimpan",
+      "de": "Entwurf gespeichert",
+      "tr": "Taslak kaydedildi",
+      "ko": "초안 저장됨",
+      "ja": "下書きを保存しました"
+    },
     "Every day at {time}": {
       "pt-BR": "Todo dia às {time}"
     },
