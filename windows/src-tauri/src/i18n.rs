@@ -362,6 +362,7 @@ mod tests {
             "Last message at {time}",
             "Open WhatsApp settings",
             "Join",
+            "Record meeting",
             "Waiting conversations",
             "Unread e-mails",
             "Agents waiting",

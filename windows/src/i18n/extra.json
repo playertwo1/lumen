@@ -10393,19 +10393,7 @@
       "pt-BR": "Entrar"
     },
     "Record meeting": {
-      "pt-BR": "Gravar reunião",
-      "zh-Hans": "录制会议",
-      "hi": "मीटिंग रिकॉर्ड करें",
-      "es": "Grabar reunión",
-      "ar": "تسجيل الاجتماع",
-      "fr": "Enregistrer la réunion",
-      "bn": "মিটিং রেকর্ড করুন",
-      "ru": "Записать встречу",
-      "id": "Rekam rapat",
-      "de": "Besprechung aufnehmen",
-      "tr": "Toplantıyı kaydet",
-      "ko": "회의 녹음",
-      "ja": "会議を録音"
+      "pt-BR": "Gravar reunião"
     },
     "Waiting conversations": {
       "pt-BR": "Conversas esperando"
