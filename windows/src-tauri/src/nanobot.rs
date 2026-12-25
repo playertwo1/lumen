@@ -1,0 +1,1287 @@
+// NB1: conversa com o nanobot como processo filho ACP v1 (stdio).
+//
+// - `--home` próprio dentro da pasta de dados do Lumen (`local_dir()/nanobot/home`).
+// - `config.json` sempre impõe `tools.exec.enable=false`, `tools.cliApps.enable=false`,
+//   `tools.restrictToWorkspace=true`, `agents.defaults.dream.enabled=false`, canais desligados
+//   e o MCP local do Lumen pela ponte stdio (`coucou-hook.exe --mcp`).
+// - Histórico cifrado no Lumen com AES-256-GCM via `sealed_store` e chave própria no Credential
+//   Manager (`nanobot-history-key`). Nunca em claro, nunca em log nem em sync.
+// - Sem processo órfão ao fechar o Lumen (`kill_on_drop(true)`, Job Object do Windows e `shutdown()`).
+// - Não instala o nanobot nem o Ollama e não baixa modelos.
+
+use std::collections::HashMap;
+use std::ffi::OsString;
+use std::net::ToSocketAddrs;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::process::{Child, ChildStdin, Command};
+use tokio::sync::{oneshot, Mutex as AsyncMutex};
+
+use crate::sealed_store;
+
+/// Cabeçalho (8 bytes) e dado autenticado (AAD) do arquivo cifrado de histórico do nanobot.
+pub const MAGIC: &[u8; 8] = b"LUMENNB1";
+
+/// Nome da chave no Credential Manager (`secrets::NANOBOT_INTERNAL_KEYS`).
+pub const KEY_NAME: &str = "nanobot-history-key";
+
+pub const DEFAULT_MODEL: &str = "ollama/llama3.2";
+pub const DEFAULT_OLLAMA_BASE: &str = "http://127.0.0.1:11434/v1";
+pub const EVENT_NAME: &str = "nanobot:event";
+
+const HISTORY_FILE: &str = "conversa.enc";
+const CONFIG_FILE: &str = "config.json";
+const MAX_MESSAGES: usize = 200;
+const OLLAMA_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
+const RPC_INIT_TIMEOUT: Duration = Duration::from_secs(20);
+const RPC_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+const KNOWN_CHANNELS: &[&str] = &[
+    "whatsapp", "telegram", "discord", "email", "slack", "feishu", "dingtalk", "mochat", "qq",
+    "matrix", "signal",
+];
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
+static MSG_SEQ: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NanobotMessage {
+    pub id: String,
+    pub role: String,
+    pub content: String,
+    pub ts: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NanobotStatus {
+    pub nanobot_installed: bool,
+    pub ollama_reachable: bool,
+    pub uses_local_ollama: bool,
+    pub provider: String,
+    pub model: String,
+    pub config_path: String,
+    pub running: bool,
+    pub busy: bool,
+    pub ephemeral: bool,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NanobotStatePayload {
+    pub status: NanobotStatus,
+    pub messages: Vec<NanobotMessage>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NanobotSendAck {
+    pub user_message: NanobotMessage,
+    pub assistant_message_id: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct NanobotStreamEvent {
+    kind: &'static str,
+    message_id: Option<String>,
+    text: Option<String>,
+    stop_reason: Option<String>,
+    error: Option<String>,
+}
+
+// ── Diretórios e config.json seguro ──────────────────────────────────────────
+
+pub fn base_dir() -> PathBuf {
+    crate::platform::local_dir().join("nanobot")
+}
+
+pub fn home_dir() -> PathBuf {
+    base_dir().join("home")
+}
+
+pub fn workspace_dir() -> PathBuf {
+    base_dir().join("workspace")
+}
+
+pub fn history_dir() -> PathBuf {
+    base_dir().join("history")
+}
+
+fn config_path_in(home: &Path) -> PathBuf {
+    home.join(CONFIG_FILE)
+}
+
+fn ensure_object_field<'a>(
+    parent: &'a mut Map<String, Value>,
+    key: &str,
+) -> &'a mut Map<String, Value> {
+    let is_obj = parent.get(key).is_some_and(Value::is_object);
+    if !is_obj {
+        parent.insert(key.to_string(), Value::Object(Map::new()));
+    }
+    parent
+        .get_mut(key)
+        .and_then(Value::as_object_mut)
+        .expect("campo objeto acabou de ser criado")
+}
+
+fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let Some(parent) = path.parent() else {
+        return Err("caminho sem pasta pai".to_string());
+    };
+    std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = parent.join(format!(
+        ".{}.tmp.{}.{seq}",
+        path.file_name().and_then(|n| n.to_str()).unwrap_or("file"),
+        std::process::id()
+    ));
+    if let Err(e) = std::fs::write(&tmp, bytes) {
+        let _ = std::fs::remove_file(&tmp);
+        return Err(e.to_string());
+    }
+    if let Err(e) = std::fs::rename(&tmp, path) {
+        // No Windows, rename pode falhar se o destino existir.
+        let _ = std::fs::remove_file(path);
+        if let Err(e2) = std::fs::rename(&tmp, path) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err(format!("{e}; {e2}"));
+        }
+    }
+    Ok(())
+}
+
+/// Garante `<home>/config.json` com os padrões seguros e a ponte MCP stdio do Lumen.
+/// Preserva o modelo/provedor já configurado pelo dono em `config.json`.
+pub fn ensure_config_at(home: &Path, hook_exe: &Path) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
+    let cfg_path = config_path_in(home);
+
+    let mut root: Map<String, Value> = if cfg_path.exists() {
+        let raw = std::fs::read_to_string(&cfg_path).map_err(|e| e.to_string())?;
+        let parsed: Value = serde_json::from_str(&raw).map_err(|_| {
+            "config.json do nanobot não é JSON válido; corrija ou remova o arquivo.".to_string()
+        })?;
+        parsed
+            .as_object()
+            .cloned()
+            .ok_or_else(|| "config.json do nanobot precisa ser um objeto JSON.".to_string())?
+    } else {
+        Map::new()
+    };
+
+    // Provedor e modelo padrão: Ollama local (sem chave e sem download automático).
+    let agents = ensure_object_field(&mut root, "agents");
+    let defaults = ensure_object_field(agents, "defaults");
+    if defaults
+        .get("model")
+        .and_then(Value::as_str)
+        .is_none_or(|m| m.trim().is_empty())
+    {
+        defaults.insert("model".to_string(), json!(DEFAULT_MODEL));
+    }
+    let dream = ensure_object_field(defaults, "dream");
+    dream.insert("enabled".to_string(), json!(false));
+
+    let providers = ensure_object_field(&mut root, "providers");
+    let ollama = ensure_object_field(providers, "ollama");
+    if ollama
+        .get("apiBase")
+        .and_then(Value::as_str)
+        .is_none_or(|u| u.trim().is_empty())
+        && ollama
+            .get("api_base")
+            .and_then(Value::as_str)
+            .is_none_or(|u| u.trim().is_empty())
+    {
+        ollama.insert("apiBase".to_string(), json!(DEFAULT_OLLAMA_BASE));
+    }
+
+    // Todos os canais ficam desligados: o Lumen já cuida disso.
+    let channels = ensure_object_field(&mut root, "channels");
+    for ch in KNOWN_CHANNELS {
+        let obj = ensure_object_field(channels, ch);
+        obj.insert("enabled".to_string(), json!(false));
+    }
+    let existing_channels: Vec<String> = channels.keys().cloned().collect();
+    for ch in existing_channels {
+        if channels.get(&ch).is_some_and(Value::is_object) {
+            let obj = ensure_object_field(channels, &ch);
+            obj.insert("enabled".to_string(), json!(false));
+        }
+    }
+
+    // Shell desligada, CLI apps desligados, workspace restrito e MCP stdio do Lumen.
+    let tools = ensure_object_field(&mut root, "tools");
+    tools.insert("restrictToWorkspace".to_string(), json!(true));
+    let exec = ensure_object_field(tools, "exec");
+    exec.insert("enable".to_string(), json!(false));
+    let cli_apps = ensure_object_field(tools, "cliApps");
+    cli_apps.insert("enable".to_string(), json!(false));
+
+    let mcp_servers = ensure_object_field(tools, "mcpServers");
+    mcp_servers.insert(
+        "lumen".to_string(),
+        json!({
+            "type": "stdio",
+            "command": hook_exe.to_string_lossy().to_string(),
+            "args": ["--mcp"],
+            // Só o pedido com cartão: as demais ferramentas leem conversas e e-mails, que não podem
+            // entrar na memória do nanobot.
+            "enabledTools": ["propor_delegacao"],
+        }),
+    );
+
+    let serialized =
+        serde_json::to_string_pretty(&Value::Object(root)).map_err(|e| e.to_string())?;
+    write_atomic(&cfg_path, format!("{serialized}\n").as_bytes())?;
+    Ok(cfg_path)
+}
+
+/// O nanobot grava a própria cópia da conversa em claro, e não a retoma entre processos: apaga antes
+/// de abrir, ao limpar e ao sair. O histórico que vale é o cifrado do Lumen.
+fn purge_plaintext(home: &Path, workspace: &Path) {
+    let _ = std::fs::remove_dir_all(home.join("sessions"));
+    let _ = std::fs::remove_dir_all(workspace.join("memory"));
+}
+
+fn read_model_and_ollama_base(config_path: &Path) -> (String, String) {
+    let Ok(raw) = std::fs::read_to_string(config_path) else {
+        return (DEFAULT_MODEL.to_string(), DEFAULT_OLLAMA_BASE.to_string());
+    };
+    let Ok(root) = serde_json::from_str::<Value>(&raw) else {
+        return (DEFAULT_MODEL.to_string(), DEFAULT_OLLAMA_BASE.to_string());
+    };
+    let model = root
+        .pointer("/agents/defaults/model")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_MODEL)
+        .to_string();
+    let api_base = root
+        .pointer("/providers/ollama/apiBase")
+        .or_else(|| root.pointer("/providers/ollama/api_base"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_OLLAMA_BASE)
+        .to_string();
+    (model, api_base)
+}
+
+fn provider_from_model(model: &str) -> String {
+    model
+        .split_once('/')
+        .map(|(p, _)| p)
+        .unwrap_or("ollama")
+        .to_ascii_lowercase()
+}
+
+fn host_port_from_url(url: &str) -> Option<(String, u16)> {
+    let without_scheme = url
+        .strip_prefix("http://")
+        .or_else(|| url.strip_prefix("https://"))
+        .unwrap_or(url);
+    let authority = without_scheme.split('/').next()?;
+    if authority.is_empty() {
+        return None;
+    }
+    if let Some((host, port_str)) = authority.rsplit_once(':') {
+        let port = port_str.parse::<u16>().ok()?;
+        let host = host.trim_matches(['[', ']']);
+        return (!host.is_empty()).then(|| (host.to_string(), port));
+    }
+    let default_port = if url.starts_with("https://") { 443 } else { 80 };
+    Some((authority.to_string(), default_port))
+}
+
+fn check_ollama_reachable(api_base: &str) -> bool {
+    let Some((host, port)) = host_port_from_url(api_base) else {
+        return false;
+    };
+    let Ok(addrs) = (host.as_str(), port).to_socket_addrs() else {
+        return false;
+    };
+    for addr in addrs {
+        if std::net::TcpStream::connect_timeout(&addr, OLLAMA_PROBE_TIMEOUT).is_ok() {
+            return true;
+        }
+    }
+    false
+}
+
+fn find_nanobot_exe() -> Option<PathBuf> {
+    crate::platform::cli_candidates("nanobot")
+        .into_iter()
+        .next()
+}
+
+// ── Histórico cifrado (AES-256-GCM via sealed_store) ─────────────────────────
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+struct StoredHistory {
+    version: u32,
+    messages: Vec<NanobotMessage>,
+}
+
+pub struct NanobotStore {
+    dir: PathBuf,
+    key: Option<[u8; 32]>,
+    messages: Vec<NanobotMessage>,
+    ephemeral: bool,
+}
+
+impl NanobotStore {
+    pub fn open_default() -> Self {
+        let key = sealed_store::load_or_create_internal_key(KEY_NAME);
+        Self::open_with_key(history_dir(), key)
+    }
+
+    pub fn open_with_key(dir: PathBuf, key: Option<[u8; 32]>) -> Self {
+        let mut store = Self {
+            dir,
+            key,
+            messages: Vec::new(),
+            ephemeral: key.is_none(),
+        };
+        store.load_from_disk();
+        store
+    }
+
+    fn path(&self) -> PathBuf {
+        self.dir.join(HISTORY_FILE)
+    }
+
+    fn load_from_disk(&mut self) {
+        let Some(key) = self.key else {
+            return;
+        };
+        let Ok(bytes) = std::fs::read(self.path()) else {
+            return;
+        };
+        let Some(plain) = sealed_store::open_sealed(MAGIC, &key, &bytes) else {
+            return;
+        };
+        if let Ok(parsed) = serde_json::from_slice::<StoredHistory>(&plain) {
+            self.messages = parsed.messages;
+        }
+    }
+
+    fn persist(&self) {
+        let Some(key) = self.key else {
+            return;
+        };
+        let payload = StoredHistory {
+            version: 1,
+            messages: self.messages.clone(),
+        };
+        let Ok(plain) = serde_json::to_vec(&payload) else {
+            return;
+        };
+        let Some(sealed) = sealed_store::seal(MAGIC, &key, &plain) else {
+            return;
+        };
+        let _ = write_atomic(&self.path(), &sealed);
+    }
+
+    pub fn messages(&self) -> Vec<NanobotMessage> {
+        self.messages.clone()
+    }
+
+    pub fn ephemeral(&self) -> bool {
+        self.ephemeral
+    }
+
+    pub fn append(&mut self, role: &str, content: &str) -> NanobotMessage {
+        let msg = NanobotMessage {
+            id: next_msg_id(),
+            role: role.to_string(),
+            content: content.to_string(),
+            ts: now_ms(),
+        };
+        self.messages.push(msg.clone());
+        if self.messages.len() > MAX_MESSAGES {
+            let overflow = self.messages.len() - MAX_MESSAGES;
+            self.messages.drain(0..overflow);
+        }
+        self.persist();
+        msg
+    }
+
+    pub fn append_with_id(&mut self, id: String, role: &str, content: &str) -> NanobotMessage {
+        let msg = NanobotMessage {
+            id,
+            role: role.to_string(),
+            content: content.to_string(),
+            ts: now_ms(),
+        };
+        self.messages.push(msg.clone());
+        if self.messages.len() > MAX_MESSAGES {
+            let overflow = self.messages.len() - MAX_MESSAGES;
+            self.messages.drain(0..overflow);
+        }
+        self.persist();
+        msg
+    }
+
+    pub fn clear(&mut self) {
+        self.messages.clear();
+        if self.key.is_some() {
+            let _ = std::fs::remove_file(self.path());
+        }
+    }
+}
+
+fn next_msg_id() -> String {
+    let seq = MSG_SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("nb-{}-{seq}", now_ms())
+}
+
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+// ── Cliente ACP v1 por stdio ─────────────────────────────────────────────────
+
+struct PendingMap {
+    next_id: u64,
+    waiters: HashMap<u64, oneshot::Sender<Value>>,
+}
+
+type DeltaCallback = Arc<Mutex<Option<Box<dyn Fn(String) + Send>>>>;
+
+struct AcpSession {
+    session_id: String,
+    stdin: AsyncMutex<ChildStdin>,
+    pending: Arc<Mutex<PendingMap>>,
+    delta_cb: DeltaCallback,
+    child: AsyncMutex<Child>,
+    reader_task: tokio::task::JoinHandle<()>,
+}
+
+impl AcpSession {
+    async fn spawn(exe: &Path, args: &[OsString], workspace: &Path) -> Result<Self, String> {
+        let mut cmd = Command::new(exe);
+        cmd.args(args)
+            .current_dir(workspace)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .kill_on_drop(true);
+        crate::platform::no_console(cmd.as_std_mut());
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("não foi possível iniciar o nanobot: {e}"))?;
+        crate::platform::job::adopt_tokio(&child);
+
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| "stdin do nanobot indisponível".to_string())?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| "stdout do nanobot indisponível".to_string())?;
+
+        let pending = Arc::new(Mutex::new(PendingMap {
+            next_id: 1,
+            waiters: HashMap::new(),
+        }));
+        let delta_cb: DeltaCallback = Arc::new(Mutex::new(None));
+
+        let pending_reader = Arc::clone(&pending);
+        let delta_reader = Arc::clone(&delta_cb);
+        let reader_task = tokio::spawn(async move {
+            let mut lines = BufReader::new(stdout).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                let trimmed = line.trim();
+                if trimmed.is_empty() {
+                    continue;
+                }
+                let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
+                    continue;
+                };
+                if let Some(id) = msg.get("id").and_then(Value::as_u64) {
+                    let waiter = pending_reader
+                        .lock()
+                        .ok()
+                        .and_then(|mut map| map.waiters.remove(&id));
+                    if let Some(tx) = waiter {
+                        let _ = tx.send(msg);
+                    }
+                    continue;
+                }
+                if msg.get("method").and_then(Value::as_str) == Some("session/update") {
+                    if let Some(text) = extract_agent_chunk_text(&msg) {
+                        if let Ok(guard) = delta_reader.lock() {
+                            if let Some(cb) = guard.as_ref() {
+                                cb(text);
+                            }
+                        }
+                    }
+                }
+            }
+            // Ao encerrar o stdout, libera qualquer requisição pendente.
+            if let Ok(mut map) = pending_reader.lock() {
+                for (_, tx) in map.waiters.drain() {
+                    let _ = tx.send(json!({
+                        "error": { "code": -1, "message": "processo nanobot encerrado" }
+                    }));
+                }
+            }
+        });
+
+        let mut session = Self {
+            session_id: String::new(),
+            stdin: AsyncMutex::new(stdin),
+            pending,
+            delta_cb,
+            child: AsyncMutex::new(child),
+            reader_task,
+        };
+
+        let init_res = tokio::time::timeout(
+            RPC_INIT_TIMEOUT,
+            session.request(
+                "initialize",
+                json!({
+                    "protocolVersion": 1,
+                    "clientCapabilities": {},
+                    "clientInfo": {
+                        "name": "lumen",
+                        "version": env!("CARGO_PKG_VERSION"),
+                    }
+                }),
+            ),
+        )
+        .await
+        .map_err(|_| "tempo esgotado ao iniciar o nanobot".to_string())??;
+
+        let _ = init_res;
+
+        let cwd = workspace.to_string_lossy().to_string();
+        let new_res = tokio::time::timeout(
+            RPC_INIT_TIMEOUT,
+            session.request(
+                "session/new",
+                json!({
+                    "cwd": cwd,
+                    "mcpServers": [],
+                }),
+            ),
+        )
+        .await
+        .map_err(|_| "tempo esgotado ao abrir sessão no nanobot".to_string())??;
+
+        let session_id = new_res
+            .get("sessionId")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| "nanobot não devolveu sessionId".to_string())?
+            .to_string();
+        session.session_id = session_id;
+        Ok(session)
+    }
+
+    async fn send_raw(&self, value: &Value) -> Result<(), String> {
+        let mut line = serde_json::to_string(value).map_err(|e| e.to_string())?;
+        line.push('\n');
+        let mut stdin = self.stdin.lock().await;
+        stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|e| format!("falha ao escrever no nanobot: {e}"))?;
+        stdin
+            .flush()
+            .await
+            .map_err(|e| format!("falha ao enviar ao nanobot: {e}"))?;
+        Ok(())
+    }
+
+    async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
+        let (id, rx) = {
+            let mut map = self
+                .pending
+                .lock()
+                .map_err(|_| "estado interno indisponível".to_string())?;
+            let id = map.next_id;
+            map.next_id += 1;
+            let (tx, rx) = oneshot::channel();
+            map.waiters.insert(id, tx);
+            (id, rx)
+        };
+        let payload = json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": method,
+            "params": params,
+        });
+        if let Err(e) = self.send_raw(&payload).await {
+            if let Ok(mut map) = self.pending.lock() {
+                map.waiters.remove(&id);
+            }
+            return Err(e);
+        }
+        let resp = rx
+            .await
+            .map_err(|_| "resposta do nanobot interrompida".to_string())?;
+        if let Some(err) = resp.get("error") {
+            let msg = err
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("erro no nanobot");
+            return Err(msg.to_string());
+        }
+        Ok(resp.get("result").cloned().unwrap_or(Value::Null))
+    }
+
+    async fn prompt<F>(&self, text: &str, on_delta: F) -> Result<(String, Option<String>), String>
+    where
+        F: Fn(&str) + Send + 'static,
+    {
+        let accumulated = Arc::new(Mutex::new(String::new()));
+        let acc_clone = Arc::clone(&accumulated);
+        if let Ok(mut guard) = self.delta_cb.lock() {
+            *guard = Some(Box::new(move |chunk: String| {
+                if let Ok(mut buf) = acc_clone.lock() {
+                    buf.push_str(&chunk);
+                }
+                on_delta(&chunk);
+            }));
+        }
+
+        let res = self
+            .request(
+                "session/prompt",
+                json!({
+                    "sessionId": self.session_id,
+                    "prompt": [{ "type": "text", "text": text }],
+                }),
+            )
+            .await;
+
+        if let Ok(mut guard) = self.delta_cb.lock() {
+            *guard = None;
+        }
+
+        let result = res?;
+        let stop_reason = result
+            .get("stopReason")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        let full = accumulated.lock().map(|s| s.clone()).unwrap_or_default();
+        Ok((full, stop_reason))
+    }
+
+    async fn cancel(&self) -> Result<(), String> {
+        self.send_raw(&json!({
+            "jsonrpc": "2.0",
+            "method": "session/cancel",
+            "params": {
+                "sessionId": self.session_id,
+            }
+        }))
+        .await
+    }
+
+    async fn close(&self) {
+        if !self.session_id.is_empty() {
+            let _ = tokio::time::timeout(
+                RPC_CLOSE_TIMEOUT,
+                self.request("session/close", json!({ "sessionId": self.session_id })),
+            )
+            .await;
+        }
+        let mut child = self.child.lock().await;
+        let _ = child.start_kill();
+        let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
+        self.reader_task.abort();
+    }
+
+    fn kill_sync(&self) {
+        if let Ok(mut child) = self.child.try_lock() {
+            let _ = child.start_kill();
+        }
+        self.reader_task.abort();
+    }
+}
+
+fn extract_agent_chunk_text(msg: &Value) -> Option<String> {
+    let update = msg.pointer("/params/update")?;
+    let kind = update
+        .get("sessionUpdate")
+        .or_else(|| update.get("kind"))
+        .and_then(Value::as_str)?;
+    if kind != "agent_message_chunk" {
+        return None;
+    }
+    if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
+        return (!text.is_empty()).then(|| text.to_string());
+    }
+    if let Some(text) = update.get("text").and_then(Value::as_str) {
+        return (!text.is_empty()).then(|| text.to_string());
+    }
+    None
+}
+
+// ── Estado gerenciado no Tauri ───────────────────────────────────────────────
+
+pub struct Nanobot {
+    store: Mutex<NanobotStore>,
+    session: Arc<AsyncMutex<Option<Arc<AcpSession>>>>,
+    busy: Arc<AtomicBool>,
+    last_error: Arc<Mutex<Option<String>>>,
+}
+
+impl Default for Nanobot {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl Nanobot {
+    pub fn new() -> Self {
+        Self {
+            store: Mutex::new(NanobotStore::open_default()),
+            session: Arc::new(AsyncMutex::new(None)),
+            busy: Arc::new(AtomicBool::new(false)),
+            last_error: Arc::new(Mutex::new(None)),
+        }
+    }
+
+    fn status(&self) -> NanobotStatus {
+        let home = home_dir();
+        let cfg_path = config_path_in(&home);
+        let hook_exe = crate::settings::hook_exe_path();
+        if let Err(e) = ensure_config_at(&home, &hook_exe) {
+            let _ = self.last_error.lock().map(|mut g| *g = Some(e));
+        }
+        let (model, api_base) = read_model_and_ollama_base(&cfg_path);
+        let provider = provider_from_model(&model);
+        let uses_local_ollama = provider == "ollama";
+        let ollama_reachable = if uses_local_ollama {
+            check_ollama_reachable(&api_base)
+        } else {
+            true
+        };
+        let running = self.session.try_lock().is_ok_and(|guard| guard.is_some());
+        let ephemeral = self.store.lock().is_ok_and(|s| s.ephemeral());
+        let error = self.last_error.lock().ok().and_then(|g| g.clone());
+
+        NanobotStatus {
+            nanobot_installed: find_nanobot_exe().is_some(),
+            ollama_reachable,
+            uses_local_ollama,
+            provider,
+            model,
+            config_path: cfg_path.display().to_string(),
+            running,
+            busy: self.busy.load(Ordering::SeqCst),
+            ephemeral,
+            error,
+        }
+    }
+
+    fn state(&self) -> NanobotStatePayload {
+        let status = self.status();
+        let messages = self.store.lock().map(|s| s.messages()).unwrap_or_default();
+        NanobotStatePayload { status, messages }
+    }
+
+    fn set_error(&self, err: Option<String>) {
+        if let Ok(mut g) = self.last_error.lock() {
+            *g = err;
+        }
+    }
+
+    async fn ensure_session(&self) -> Result<Arc<AcpSession>, String> {
+        let mut guard = self.session.lock().await;
+        if let Some(existing) = guard.as_ref() {
+            return Ok(Arc::clone(existing));
+        }
+        let exe = find_nanobot_exe()
+            .ok_or_else(|| "nanobot não está instalado neste computador.".to_string())?;
+        let home = home_dir();
+        let workspace = workspace_dir();
+        std::fs::create_dir_all(&workspace).map_err(|e| e.to_string())?;
+        let hook_exe = crate::settings::hook_exe_path();
+        let cfg_path = ensure_config_at(&home, &hook_exe)?;
+        purge_plaintext(&home, &workspace);
+        let args = vec![
+            OsString::from("--home"),
+            home.into_os_string(),
+            OsString::from("acp"),
+            OsString::from("--workspace"),
+            workspace.clone().into_os_string(),
+            OsString::from("--config"),
+            cfg_path.into_os_string(),
+            OsString::from("--acp-version"),
+            OsString::from("1"),
+        ];
+        let created = Arc::new(AcpSession::spawn(&exe, &args, &workspace).await?);
+        *guard = Some(Arc::clone(&created));
+        Ok(created)
+    }
+
+    pub fn shutdown_sync(&self) {
+        if let Ok(mut guard) = self.session.try_lock() {
+            if let Some(session) = guard.take() {
+                session.kill_sync();
+            }
+        }
+        purge_plaintext(&home_dir(), &workspace_dir());
+        self.busy.store(false, Ordering::SeqCst);
+    }
+}
+
+pub fn shutdown(app: &AppHandle) {
+    if let Some(nb) = app.try_state::<Nanobot>() {
+        nb.shutdown_sync();
+    }
+}
+
+fn emit_event(app: &AppHandle, event: NanobotStreamEvent) {
+    let _ = app.emit(EVENT_NAME, event);
+}
+
+// ── Comandos Tauri ───────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub fn nanobot_state(nanobot: State<'_, Nanobot>) -> NanobotStatePayload {
+    nanobot.state()
+}
+
+#[tauri::command]
+pub async fn nanobot_send(
+    app: AppHandle,
+    nanobot: State<'_, Nanobot>,
+    text: String,
+) -> Result<NanobotSendAck, String> {
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Err("escreva uma mensagem antes de enviar.".to_string());
+    }
+    if nanobot.busy.swap(true, Ordering::SeqCst) {
+        return Err("o nanobot ainda está respondendo.".to_string());
+    }
+    nanobot.set_error(None);
+
+    let session = match nanobot.ensure_session().await {
+        Ok(s) => s,
+        Err(e) => {
+            nanobot.busy.store(false, Ordering::SeqCst);
+            nanobot.set_error(Some(e.clone()));
+            return Err(e);
+        }
+    };
+
+    let user_message = {
+        let mut store = nanobot.store.lock().map_err(|_| {
+            nanobot.busy.store(false, Ordering::SeqCst);
+            "histórico indisponível".to_string()
+        })?;
+        store.append("user", trimmed)
+    };
+    let assistant_message_id = next_msg_id();
+
+    emit_event(
+        &app,
+        NanobotStreamEvent {
+            kind: "start",
+            message_id: Some(assistant_message_id.clone()),
+            text: None,
+            stop_reason: None,
+            error: None,
+        },
+    );
+
+    let app_delta = app.clone();
+    let msg_id_delta = assistant_message_id.clone();
+    let result = session
+        .prompt(trimmed, move |chunk| {
+            emit_event(
+                &app_delta,
+                NanobotStreamEvent {
+                    kind: "delta",
+                    message_id: Some(msg_id_delta.clone()),
+                    text: Some(chunk.to_string()),
+                    stop_reason: None,
+                    error: None,
+                },
+            );
+        })
+        .await;
+
+    nanobot.busy.store(false, Ordering::SeqCst);
+
+    match result {
+        Ok((full_text, stop_reason)) => {
+            if !full_text.is_empty() {
+                if let Ok(mut store) = nanobot.store.lock() {
+                    store.append_with_id(assistant_message_id.clone(), "assistant", &full_text);
+                }
+            }
+            emit_event(
+                &app,
+                NanobotStreamEvent {
+                    kind: "done",
+                    message_id: Some(assistant_message_id.clone()),
+                    text: Some(full_text),
+                    stop_reason,
+                    error: None,
+                },
+            );
+            Ok(NanobotSendAck {
+                user_message,
+                assistant_message_id,
+            })
+        }
+        Err(err) => {
+            nanobot.set_error(Some(err.clone()));
+            emit_event(
+                &app,
+                NanobotStreamEvent {
+                    kind: "error",
+                    message_id: Some(assistant_message_id),
+                    text: None,
+                    stop_reason: None,
+                    error: Some(err.clone()),
+                },
+            );
+            // Se o processo morreu, limpa a sessão para reabrir na próxima tentativa.
+            if err.contains("encerrado") || err.contains("interrompida") {
+                let mut guard = nanobot.session.lock().await;
+                *guard = None;
+            }
+            Err(err)
+        }
+    }
+}
+
+#[tauri::command]
+pub async fn nanobot_stop(nanobot: State<'_, Nanobot>) -> Result<(), String> {
+    let maybe = nanobot.session.lock().await.clone();
+    if let Some(session) = maybe {
+        session.cancel().await?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn nanobot_clear(nanobot: State<'_, Nanobot>) -> Result<(), String> {
+    if let Ok(mut store) = nanobot.store.lock() {
+        store.clear();
+    }
+    let old = nanobot.session.lock().await.take();
+    if let Some(session) = old {
+        session.close().await;
+    }
+    purge_plaintext(&home_dir(), &workspace_dir());
+    nanobot.busy.store(false, Ordering::SeqCst);
+    nanobot.set_error(None);
+    Ok(())
+}
+
+// ── Testes ───────────────────────────────────────────────────────────────────
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+            let path = std::env::temp_dir().join(format!(
+                "lumen-nanobot-test-{label}-{}-{seq}",
+                std::process::id()
+            ));
+            let _ = std::fs::remove_dir_all(&path);
+            std::fs::create_dir_all(&path).unwrap();
+            Self { path }
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    #[test]
+    fn config_enforces_safety_and_stdio_mcp_and_preserves_model() {
+        let dir = TempDir::new("config");
+        let hook_exe = PathBuf::from(r"C:\sintetico\coucou-hook.exe");
+
+        // Primeira criação: padrões seguros + Ollama local + MCP stdio.
+        let cfg_path = ensure_config_at(&dir.path, &hook_exe).unwrap();
+        let raw = std::fs::read_to_string(&cfg_path).unwrap();
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+
+        assert_eq!(
+            parsed
+                .pointer("/agents/defaults/model")
+                .and_then(Value::as_str),
+            Some(DEFAULT_MODEL)
+        );
+        assert_eq!(
+            parsed
+                .pointer("/providers/ollama/apiBase")
+                .and_then(Value::as_str),
+            Some(DEFAULT_OLLAMA_BASE)
+        );
+        assert_eq!(
+            parsed
+                .pointer("/agents/defaults/dream/enabled")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            parsed
+                .pointer("/tools/exec/enable")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            parsed
+                .pointer("/tools/cliApps/enable")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            parsed
+                .pointer("/tools/restrictToWorkspace")
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            parsed
+                .pointer("/channels/whatsapp/enabled")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            parsed
+                .pointer("/tools/mcpServers/lumen/type")
+                .and_then(Value::as_str),
+            Some("stdio")
+        );
+        assert_eq!(
+            parsed
+                .pointer("/tools/mcpServers/lumen/command")
+                .and_then(Value::as_str),
+            Some(r"C:\sintetico\coucou-hook.exe")
+        );
+        assert_eq!(
+            parsed.pointer("/tools/mcpServers/lumen/args"),
+            Some(&json!(["--mcp"]))
+        );
+        assert_eq!(
+            parsed.pointer("/tools/mcpServers/lumen/enabledTools"),
+            Some(&json!(["propor_delegacao"]))
+        );
+
+        // Simula o usuário trocando o modelo e alguém tentando ligar shell/canal.
+        let modified = json!({
+            "agents": {
+                "defaults": {
+                    "model": "ollama/qwen2.5:7b",
+                    "dream": { "enabled": true }
+                }
+            },
+            "channels": {
+                "telegram": { "enabled": true },
+                "custom": { "enabled": true }
+            },
+            "tools": {
+                "restrictToWorkspace": false,
+                "exec": { "enable": true },
+                "cliApps": { "enable": true }
+            }
+        });
+        std::fs::write(&cfg_path, serde_json::to_string(&modified).unwrap()).unwrap();
+
+        ensure_config_at(&dir.path, &hook_exe).unwrap();
+        let after: Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+
+        assert_eq!(
+            after
+                .pointer("/agents/defaults/model")
+                .and_then(Value::as_str),
+            Some("ollama/qwen2.5:7b")
+        );
+        assert_eq!(
+            after.pointer("/tools/exec/enable").and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            after
+                .pointer("/tools/cliApps/enable")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            after
+                .pointer("/tools/restrictToWorkspace")
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            after
+                .pointer("/agents/defaults/dream/enabled")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            after
+                .pointer("/channels/telegram/enabled")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            after
+                .pointer("/channels/custom/enabled")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn store_encrypts_history_roundtrip_and_no_plaintext() {
+        let dir = TempDir::new("store");
+        let key = [0x42u8; 32];
+        let mut store = NanobotStore::open_with_key(dir.path.clone(), Some(key));
+        assert!(!store.ephemeral());
+
+        store.append("user", "mensagem secreta sintetica 123");
+        store.append("assistant", "resposta cifrada sintetica 456");
+
+        let disk_bytes = std::fs::read(dir.path.join(HISTORY_FILE)).unwrap();
+        assert!(disk_bytes.starts_with(MAGIC));
+        let lossy = String::from_utf8_lossy(&disk_bytes);
+        assert!(!lossy.contains("mensagem secreta"));
+        assert!(!lossy.contains("resposta cifrada"));
+
+        // Reabrir com a mesma chave recupera o histórico.
+        let reopened = NanobotStore::open_with_key(dir.path.clone(), Some(key));
+        let msgs = reopened.messages();
+        assert_eq!(msgs.len(), 2);
+        assert_eq!(msgs[0].role, "user");
+        assert_eq!(msgs[0].content, "mensagem secreta sintetica 123");
+        assert_eq!(msgs[1].role, "assistant");
+        assert_eq!(msgs[1].content, "resposta cifrada sintetica 456");
+
+        // Reabrir com chave errada não expõe nada.
+        let wrong = NanobotStore::open_with_key(dir.path.clone(), Some([0x99u8; 32]));
+        assert!(wrong.messages().is_empty());
+
+        // Limpar apaga o arquivo cifrado.
+        let mut clearing = NanobotStore::open_with_key(dir.path.clone(), Some(key));
+        clearing.clear();
+        assert!(clearing.messages().is_empty());
+        assert!(!dir.path.join(HISTORY_FILE).exists());
+    }
+
+    #[test]
+    fn store_ephemeral_when_key_missing_never_writes_file() {
+        let dir = TempDir::new("ephemeral");
+        let mut store = NanobotStore::open_with_key(dir.path.clone(), None);
+        assert!(store.ephemeral());
+        store.append("user", "so na memoria");
+        assert_eq!(store.messages().len(), 1);
+        assert!(!dir.path.join(HISTORY_FILE).exists());
+    }
+
+    #[test]
+    fn ollama_url_parser_handles_local_and_custom_urls() {
+        assert_eq!(
+            host_port_from_url("http://127.0.0.1:11434/v1"),
+            Some(("127.0.0.1".to_string(), 11434))
+        );
+        assert_eq!(
+            host_port_from_url("http://localhost:11434/v1"),
+            Some(("localhost".to_string(), 11434))
+        );
+        assert_eq!(
+            host_port_from_url("https://example.test/v1"),
+            Some(("example.test".to_string(), 443))
+        );
+    }
+
+    #[tokio::test]
+    async fn acp_fake_process_streaming_cancel_and_close() {
+        let dir = TempDir::new("acp-fake");
+        let script = r#"
+const rl = require('readline').createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+let cancelled = false;
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'fake-nanobot', version: '0.0.1' } } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-fake-1' } });
+  } else if (msg.method === 'session/prompt') {
+    cancelled = false;
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-fake-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Ol' } } } });
+    setTimeout(() => {
+      if (cancelled) {
+        send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'cancelled' } });
+        return;
+      }
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-fake-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'á!' } } } });
+      send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+    }, 30);
+  } else if (msg.method === 'session/cancel') {
+    cancelled = true;
+  } else if (msg.method === 'session/close') {
+    send({ jsonrpc: '2.0', id: msg.id, result: {} });
+    rl.close();
+  }
+});
+"#;
+        let script_path = dir.path.join("fake-acp.cjs");
+        std::fs::write(&script_path, script).unwrap();
+
+        let args = vec![script_path.into_os_string()];
+        let session = AcpSession::spawn(Path::new("node"), &args, &dir.path)
+            .await
+            .expect("deve iniciar o ACP falso");
+        assert_eq!(session.session_id, "sess-fake-1");
+
+        let chunks = Arc::new(Mutex::new(Vec::<String>::new()));
+        let chunks_cb = Arc::clone(&chunks);
+        let (full, stop) = session
+            .prompt("teste", move |c| {
+                chunks_cb.lock().unwrap().push(c.to_string());
+            })
+            .await
+            .expect("prompt deve concluir");
+        assert_eq!(full, "Olá!");
+        assert_eq!(stop.as_deref(), Some("end_turn"));
+        assert_eq!(*chunks.lock().unwrap(), vec!["Ol", "á!"]);
+
+        session.cancel().await.expect("cancel deve enviar");
+        session.close().await;
+    }
+}

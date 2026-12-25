@@ -10,6 +10,7 @@ import {
   highlightRow,
   listRows,
   openRow,
+  scrollableRegion,
   setPressed,
 } from "./dom";
 import { announce } from "../core/live-region";
@@ -1499,10 +1500,16 @@ function buildApproval(
 ): ViewHost {
   const who = h("div", { id: "approval-title" });
   const code = h("div", { id: "approval-desc", class: "code" });
+  // Pedido de um programa externo: o dono precisa ler o texto inteiro antes do clique.
+  const fullText = scrollableRegion(
+    h("div", { class: "code full" }),
+    t("needs permission"),
+  );
+  fullText.hidden = true;
   const row = h("div", { class: "actions" });
   const approvalCard = card(
     "amber",
-    stack(116, 16, who, code, row),
+    stack(116, 16, who, code, fullText, row),
     foldButton(actions),
   );
   const dialog = wireBlockingDialog({
@@ -1579,6 +1586,10 @@ function buildApproval(
         shownAt = performance.now();
       }
       const isMochi = pending?.coucouKind === "mochi_tool";
+      const externo = isMochi && pending?.tool === "propor_delegacao";
+      code.hidden = externo;
+      fullText.hidden = !externo;
+      if (externo) fullText.textContent = pending.mochiSummary || "";
       const isProativo =
         pending?.coucouKind === "proativo_passo" && pending.proativo != null;
       clear(who);
