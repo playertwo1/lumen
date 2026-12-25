@@ -1599,6 +1599,34 @@ impl PreparedActionStore {
         }
     }
 
+    /// Remove cartões `RoutineStep` em `Awaiting` cujos checkpoints não estão mais ativos em
+    /// `rotinas.json`. Não altera cartões `RoutineRecovery` nem cartões já encerrados.
+    pub fn reconcile_routine_steps(
+        &self,
+        active_idempotency_keys: &std::collections::HashSet<String>,
+    ) -> usize {
+        let mut inner = self.lock();
+        let stale_ids: Vec<String> = inner
+            .items
+            .iter()
+            .filter_map(|(id, rec)| match &rec.payload {
+                PreparedPayload::RoutineStep { .. }
+                    if rec.view.state == CardState::Awaiting
+                        && !active_idempotency_keys.contains(&rec.idempotency_key) =>
+                {
+                    Some(id.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        let removed = stale_ids.len();
+        for id in stale_ids {
+            inner.items.remove(&id);
+            inner.order.retain(|existing| existing != &id);
+        }
+        removed
+    }
+
     /// Confirma uma proposta de tarefa comparando opcionalmente `(text, due_date)` contra o
     /// `TaskDraftPayload` em memória para contabilizar edição vs. aceite direto sem gravar texto,
     /// e registra `Outcome::Clicou` na política local fora do lock de `STORE`.
@@ -1746,6 +1774,29 @@ impl PreparedActionStore {
         invalidated
     }
 
+    /// Remove cartões `RoutineStep` em `Awaiting` de uma rotina cujo checkpoint foi limpo ou
+    /// substituído por uma execução manual ou desacompanhada. Mantém cartões `RoutineRecovery`
+    /// intactos.
+    pub fn invalidate_routine_step_cards(&self, routine_id: &str) -> usize {
+        let mut inner = self.lock();
+        let stale_ids: Vec<String> = inner
+            .items
+            .iter()
+            .filter_map(|(id, rec)| match &rec.payload {
+                PreparedPayload::RoutineStep {
+                    routine_id: rid, ..
+                } if rec.view.state == CardState::Awaiting && rid == routine_id => Some(id.clone()),
+                _ => None,
+            })
+            .collect();
+        let removed = stale_ids.len();
+        for id in stale_ids {
+            inner.items.remove(&id);
+            inner.order.retain(|existing| existing != &id);
+        }
+        removed
+    }
+
     #[cfg(test)]
     fn task_confirm_counts(&self) -> (u64, u64) {
         let inner = self.lock();
@@ -1808,7 +1859,13 @@ fn sync_live_sources(now: i64) {
     for spec in crate::vigia::prepared_watcher_specs() {
         let _ = global_store().propose(spec, now);
     }
-    for spec in crate::rotinas::prepared_routine_step_specs(now) {
+    let routine_step_specs = crate::rotinas::prepared_routine_step_specs(now);
+    let active_routine_step_keys: std::collections::HashSet<String> = routine_step_specs
+        .iter()
+        .map(|spec| spec.idempotency_key.clone())
+        .collect();
+    global_store().reconcile_routine_steps(&active_routine_step_keys);
+    for spec in routine_step_specs {
         let _ = global_store().propose(spec, now);
     }
     let memory_specs = crate::proativo::memoria_hub::prepared_memory_confirmation_specs(now);
@@ -4232,5 +4289,145 @@ mod tests {
                 assert!(res.is_err(), "card {i} should hit cap");
             }
         }
+    }
+
+    #[test]
+    fn reconcile_routine_steps_removes_orphaned_awaiting_steps_and_preserves_recovery_and_active() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_060_000_000;
+
+        let active_key = "routine_step:rt-r:2026-12-25:1";
+        let orphan_key = "routine_step:rt-r:2026-12-24:1";
+        let active_card = store
+            .propose(spec_passo_de_rotina(active_key, "2026-12-25"), t0)
+            .expect("propose active step");
+        let orphan_card = store
+            .propose(spec_passo_de_rotina(orphan_key, "2026-12-24"), t0 + 1_000)
+            .expect("propose orphan step");
+        let recovery_spec = PreparedActionSpec {
+            idempotency_key: "routine_recovery:rt-r:2026-12-25:missed".to_string(),
+            source: ActionSource::ScheduledCheck,
+            kind: PreparedActionKind::RoutineRecovery,
+            title: "Rotina atrasada".to_string(),
+            context: "Não rodou no horário.".to_string(),
+            action_label: "Executar agora".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::RoutineRecovery {
+                routine_id: "rt-r".to_string(),
+                routine_name: "Rotina sintética".to_string(),
+                approved_fingerprint: "fp-1".to_string(),
+                reason: RoutineRecoveryReason::Missed,
+                label: "09:00".to_string(),
+                error_category: None,
+            },
+        };
+        let recovery_card = store
+            .propose(recovery_spec, t0 + 2_000)
+            .expect("propose recovery");
+
+        let mut active_keys = std::collections::HashSet::new();
+        active_keys.insert(active_key.to_string());
+        assert_eq!(store.reconcile_routine_steps(&active_keys), 1);
+
+        let listed = store.list(t0 + 3_000);
+        let listed_ids: Vec<&str> = listed.iter().map(|c| c.id.as_str()).collect();
+        assert!(listed_ids.contains(&active_card.id.as_str()));
+        assert!(listed_ids.contains(&recovery_card.id.as_str()));
+        assert!(!listed_ids.contains(&orphan_card.id.as_str()));
+
+        let orphan_tok = orphan_card.decision_token.expect("orphan token");
+        assert_eq!(
+            store.claim_for_execution(&orphan_card.id, &orphan_tok, t0 + 4_000),
+            Err(PreparedActionError::NotFound)
+        );
+    }
+
+    #[test]
+    fn invalidate_routine_step_cards_clears_only_target_routine_steps_and_allows_reregistration() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_070_000_000;
+
+        let target_step = store
+            .propose(
+                spec_passo_de_rotina("routine_step:rt-r:2026-12-25:1", "2026-12-25"),
+                t0,
+            )
+            .expect("propose target step");
+        let mut other_spec =
+            spec_passo_de_rotina("routine_step:rt-other:2026-12-25:1", "2026-12-25");
+        if let PreparedPayload::RoutineStep {
+            ref mut routine_id, ..
+        } = other_spec.payload
+        {
+            *routine_id = "rt-other".to_string();
+        }
+        let other_step = store
+            .propose(other_spec, t0 + 1_000)
+            .expect("propose other step");
+        let recovery_spec = PreparedActionSpec {
+            idempotency_key: "routine_recovery:rt-r:2026-12-25:missed".to_string(),
+            source: ActionSource::ScheduledCheck,
+            kind: PreparedActionKind::RoutineRecovery,
+            title: "Rotina atrasada".to_string(),
+            context: "Não rodou no horário.".to_string(),
+            action_label: "Executar agora".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::RoutineRecovery {
+                routine_id: "rt-r".to_string(),
+                routine_name: "Rotina sintética".to_string(),
+                approved_fingerprint: "fp-1".to_string(),
+                reason: RoutineRecoveryReason::Missed,
+                label: "09:00".to_string(),
+                error_category: None,
+            },
+        };
+        let recovery_card = store
+            .propose(recovery_spec, t0 + 2_000)
+            .expect("propose recovery");
+
+        assert_eq!(store.invalidate_routine_step_cards("rt-r"), 1);
+        assert_eq!(store.invalidate_routine_step_cards("rt-r"), 0);
+
+        let listed = store.list(t0 + 3_000);
+        let listed_ids: Vec<&str> = listed.iter().map(|c| c.id.as_str()).collect();
+        assert!(!listed_ids.contains(&target_step.id.as_str()));
+        assert!(listed_ids.contains(&other_step.id.as_str()));
+        assert!(listed_ids.contains(&recovery_card.id.as_str()));
+
+        // Re-proposing with the same idempotency key after invalidation creates a fresh Awaiting card.
+        let reregistered = store
+            .propose(
+                spec_passo_de_rotina("routine_step:rt-r:2026-12-25:1", "2026-12-25"),
+                t0 + 4_000,
+            )
+            .expect("re-propose target step");
+        assert_eq!(reregistered.state, CardState::Awaiting);
+        assert_ne!(reregistered.id, target_step.id);
+    }
+
+    #[test]
+    fn sync_live_sources_reconciles_routine_steps_before_proposing() {
+        let codigo = include_str!("prepared_actions.rs");
+        let prod = codigo.split("mod tests {").next().unwrap_or(codigo);
+        let sync_fn = prod
+            .split("fn sync_live_sources(")
+            .nth(1)
+            .expect("sync_live_sources presente");
+        let body = sync_fn
+            .split("pub struct ExecuteOutcome")
+            .next()
+            .unwrap_or(sync_fn);
+        let reconcile_pos = body
+            .find("reconcile_routine_steps(")
+            .expect("sync_live_sources deve reconciliar cartões RoutineStep");
+        let specs_pos = body
+            .find("prepared_routine_step_specs(")
+            .expect("sync_live_sources deve consultar prepared_routine_step_specs");
+        assert!(
+            specs_pos < reconcile_pos,
+            "prepared_routine_step_specs deve alimentar reconcile_routine_steps"
+        );
     }
 }

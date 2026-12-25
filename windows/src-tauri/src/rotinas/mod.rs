@@ -1586,6 +1586,33 @@ fn aplicar_resultado_desacompanhada(
     None
 }
 
+fn aplicar_resultado_manual(loja: &mut Loja, id: &str, relato: &Relato, agora_ms: i64) {
+    if let Some(r) = loja.achar_mut(id) {
+        r.pendente = None;
+        r.ultima = Some(UltimaExecucao {
+            em_ms: agora_ms,
+            fim: relato.codigo().to_string(),
+            passo: relato.passo_que_parou(),
+            erro_categoria: relato.erro_categoria().map(String::from),
+        });
+    }
+}
+
+/// Remove cartões `RoutineStep` pendentes anteriores da rotina e registra o novo checkpoint (se
+/// houver). Devolve `true` quando a fila mudou e precisa notificar o Hub e a ilha.
+fn sincronizar_cartao_passo_apos_execucao(
+    store: &crate::prepared_actions::PreparedActionStore,
+    routine_id: &str,
+    novo_cartao: Option<crate::prepared_actions::PreparedActionSpec>,
+    agora_ms: i64,
+) -> bool {
+    let invalidated = store.invalidate_routine_step_cards(routine_id);
+    let registered = novo_cartao
+        .and_then(|spec| store.propose(spec, agora_ms).ok())
+        .is_some();
+    invalidated > 0 || registered
+}
+
 /// Roda uma rotina em modo desacompanhado (horário ou vigia): executa passos seguros e prepara
 /// o primeiro passo que exige confirmação em "Esperando você", sem bloquear no pipe ao vivo.
 pub async fn rodar_rotina_desacompanhada(
@@ -1630,10 +1657,13 @@ pub async fn rodar_rotina_desacompanhada(
         persistir(&l);
         spec
     };
-    if let Some(spec) = spec {
-        if crate::prepared_actions::register(spec).is_some() {
-            crate::prepared_actions::emit_changed(app);
-        }
+    if sincronizar_cartao_passo_apos_execucao(
+        crate::prepared_actions::global_store(),
+        id,
+        spec,
+        now_ms(),
+    ) {
+        crate::prepared_actions::emit_changed(app);
     }
     crate::log::line(frase_de_log(relato.codigo()));
     avisar_hub();
@@ -1673,16 +1703,16 @@ pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> 
     crate::log::line(frase_de_log(relato.codigo()));
     {
         let mut l = loja();
-        if let Some(r) = l.achar_mut(id) {
-            r.pendente = None;
-            r.ultima = Some(UltimaExecucao {
-                em_ms: now_ms(),
-                fim: relato.codigo().to_string(),
-                passo: relato.passo_que_parou(),
-                erro_categoria: relato.erro_categoria().map(String::from),
-            });
-        }
+        aplicar_resultado_manual(&mut l, id, &relato, now_ms());
         persistir(&l);
+    }
+    if sincronizar_cartao_passo_apos_execucao(
+        crate::prepared_actions::global_store(),
+        id,
+        None,
+        now_ms(),
+    ) {
+        crate::prepared_actions::emit_changed(app);
     }
     avisar_hub();
     (rotina.nome, relato)
@@ -3670,6 +3700,264 @@ mod tests {
             assert!(
                 slice.contains("registrar_execucao_manual("),
                 "{fn_name} deve registrar execução manual"
+            );
+        }
+    }
+
+    #[test]
+    fn manual_run_clears_pendente_and_invalidates_routine_step_without_touching_recovery() {
+        let reg = modelo::testes::registro();
+        let mut l = Loja::default();
+        let t0 = 1_800_000_000_000_i64;
+        let dia = modelo::dia_de(t0);
+        let id = l
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Manhã".into(),
+                    passos: vec![
+                        Passo {
+                            ferramenta: "t_baixo".into(),
+                            argumentos: json!({ "etiqueta": "m1" }),
+                        },
+                        Passo {
+                            ferramenta: "t_medio".into(),
+                            argumentos: json!({ "etiqueta": "m2" }),
+                        },
+                    ],
+                    horario: Some("09:00".into()),
+                    vigia: None,
+                },
+                &reg,
+                t0,
+            )
+            .unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, t0).unwrap();
+
+        let relato_pausa = Relato {
+            fim: executor::Fim::AguardandoAprovacao(2),
+            motivo: None,
+            passos: Vec::new(),
+            resumos: vec!["ok".into()],
+            pendente: Some(executor::PassoPendente {
+                indice: 1,
+                ferramenta: "t_medio".into(),
+                argumentos: json!({ "etiqueta": "m2" }),
+                risco: crate::mochi::registry::RiskLevel::Medium,
+                resumo_simulacao: "Ação pendente".into(),
+                passos_restantes: Vec::new(),
+            }),
+        };
+        let step_spec = aplicar_resultado_desacompanhada(
+            &mut l,
+            &id,
+            &relato_pausa,
+            crate::prepared_actions::ActionSource::ScheduledCheck,
+            &dia,
+            &imp,
+            t0,
+        )
+        .expect("checkpoint spec");
+        assert!(l.achar(&id).unwrap().pendente.is_some());
+
+        let store = crate::prepared_actions::PreparedActionStore::new();
+        let step_card = store.propose(step_spec, t0).expect("propose step");
+        let recovery_spec = construir_acao_recuperacao_rotina(
+            l.achar(&id).unwrap(),
+            crate::prepared_actions::RoutineRecoveryReason::Missed,
+            &dia,
+            None,
+            0,
+        );
+        let recovery_card = store
+            .propose(recovery_spec, t0 + 1_000)
+            .expect("propose recovery");
+
+        let relato_manual = Relato {
+            fim: executor::Fim::Concluida,
+            motivo: None,
+            passos: Vec::new(),
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        aplicar_resultado_manual(&mut l, &id, &relato_manual, t0 + 5_000);
+        assert!(l.achar(&id).unwrap().pendente.is_none());
+
+        assert!(sincronizar_cartao_passo_apos_execucao(
+            &store,
+            &id,
+            None,
+            t0 + 5_000,
+        ));
+        assert!(!sincronizar_cartao_passo_apos_execucao(
+            &store,
+            &id,
+            None,
+            t0 + 6_000,
+        ));
+
+        let listed = store.list(t0 + 6_000);
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].id, recovery_card.id);
+        assert_ne!(listed[0].id, step_card.id);
+    }
+
+    #[test]
+    fn unattended_completion_and_new_pause_invalidate_prior_routine_step_cards() {
+        let reg = modelo::testes::registro();
+        let mut l = Loja::default();
+        let t0 = 1_800_000_000_000_i64;
+        let dia1 = "2026-12-24";
+        let dia2 = "2026-12-25";
+        let id = l
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Revisão".into(),
+                    passos: vec![
+                        Passo {
+                            ferramenta: "t_medio".into(),
+                            argumentos: json!({ "etiqueta": "p1" }),
+                        },
+                        Passo {
+                            ferramenta: "t_medio".into(),
+                            argumentos: json!({ "etiqueta": "p2" }),
+                        },
+                    ],
+                    horario: Some("09:00".into()),
+                    vigia: None,
+                },
+                &reg,
+                t0,
+            )
+            .unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, t0).unwrap();
+
+        let store = crate::prepared_actions::PreparedActionStore::new();
+
+        // 1) Primeira execução desacompanhada pausa no passo 1 (dia1).
+        let pausa1 = Relato {
+            fim: executor::Fim::AguardandoAprovacao(1),
+            motivo: None,
+            passos: Vec::new(),
+            resumos: Vec::new(),
+            pendente: Some(executor::PassoPendente {
+                indice: 0,
+                ferramenta: "t_medio".into(),
+                argumentos: json!({ "etiqueta": "p1" }),
+                risco: crate::mochi::registry::RiskLevel::Medium,
+                resumo_simulacao: "Passo 1".into(),
+                passos_restantes: vec!["t_medio".into()],
+            }),
+        };
+        let spec1 = aplicar_resultado_desacompanhada(
+            &mut l,
+            &id,
+            &pausa1,
+            crate::prepared_actions::ActionSource::ScheduledCheck,
+            dia1,
+            &imp,
+            t0,
+        );
+        assert!(sincronizar_cartao_passo_apos_execucao(
+            &store, &id, spec1, t0
+        ));
+        let first_list = store.list(t0 + 1_000);
+        assert_eq!(first_list.len(), 1);
+        let first_id = first_list[0].id.clone();
+
+        // 2) Nova execução desacompanhada pausa em novo escopo/passo: invalida o cartão anterior antes de registrar o novo.
+        let pausa2 = Relato {
+            fim: executor::Fim::AguardandoAprovacao(2),
+            motivo: None,
+            passos: Vec::new(),
+            resumos: Vec::new(),
+            pendente: Some(executor::PassoPendente {
+                indice: 1,
+                ferramenta: "t_medio".into(),
+                argumentos: json!({ "etiqueta": "p2" }),
+                risco: crate::mochi::registry::RiskLevel::Medium,
+                resumo_simulacao: "Passo 2".into(),
+                passos_restantes: Vec::new(),
+            }),
+        };
+        let spec2 = aplicar_resultado_desacompanhada(
+            &mut l,
+            &id,
+            &pausa2,
+            crate::prepared_actions::ActionSource::ScheduledCheck,
+            dia2,
+            &imp,
+            t0 + 10_000,
+        );
+        assert!(sincronizar_cartao_passo_apos_execucao(
+            &store,
+            &id,
+            spec2,
+            t0 + 10_000,
+        ));
+        let second_list = store.list(t0 + 11_000);
+        assert_eq!(second_list.len(), 1);
+        assert_ne!(second_list[0].id, first_id);
+        assert_eq!(
+            second_list[0].routine_step.as_ref().map(|s| s.step_number),
+            Some(2)
+        );
+
+        // 3) Execução desacompanhada que termina sem pausar limpa r.pendente e invalida o cartão anterior.
+        let concluida = Relato {
+            fim: executor::Fim::Concluida,
+            motivo: None,
+            passos: Vec::new(),
+            resumos: Vec::new(),
+            pendente: None,
+        };
+        let spec3 = aplicar_resultado_desacompanhada(
+            &mut l,
+            &id,
+            &concluida,
+            crate::prepared_actions::ActionSource::ScheduledCheck,
+            dia2,
+            &imp,
+            t0 + 20_000,
+        );
+        assert!(spec3.is_none());
+        assert!(l.achar(&id).unwrap().pendente.is_none());
+        assert!(sincronizar_cartao_passo_apos_execucao(
+            &store,
+            &id,
+            spec3,
+            t0 + 20_000,
+        ));
+        assert!(store.list(t0 + 21_000).is_empty());
+    }
+
+    #[test]
+    fn execution_paths_invalidate_routine_step_cards_and_emit_changed() {
+        let prod = include_str!("mod.rs")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap_or("");
+        for fn_name in [
+            "pub async fn rodar_rotina_desacompanhada(",
+            "pub async fn rodar_rotina(",
+        ] {
+            let start = prod.find(fn_name).expect("função presente");
+            let rest = &prod[start..];
+            let end = rest
+                .find("\n///")
+                .or_else(|| rest.find("\n// ──"))
+                .unwrap_or(rest.len());
+            let body = &rest[..end];
+            assert!(
+                body.contains("sincronizar_cartao_passo_apos_execucao("),
+                "{fn_name} deve sincronizar/invalidar cartões RoutineStep"
+            );
+            assert!(
+                body.contains("crate::prepared_actions::emit_changed(app)"),
+                "{fn_name} deve emitir prepared-actions-changed quando cartões mudarem"
             );
         }
     }
