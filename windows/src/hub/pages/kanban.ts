@@ -2116,6 +2116,23 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  function reconcilableDelegacao(taskId: string): McRegistroDelegacao | null {
+    const incerta = hasIncertaDelegacao(taskId);
+    if (incerta) return incerta;
+    let found: McRegistroDelegacao | null = null;
+    for (const reg of mcDelegacoes) {
+      if (reg.task_id !== taskId) continue;
+      if (
+        reg.estado === "aberta" ||
+        reg.estado === "preparando" ||
+        reg.estado === "lancando"
+      ) {
+        if (!found || reg.atualizado_em >= found.atualizado_em) found = reg;
+      }
+    }
+    return found;
+  }
+
   function hasActiveWriter(taskId: string): boolean {
     return mcDelegacoes.some(
       (r) =>
@@ -2168,14 +2185,19 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     try {
       const pastaLocal = pastaLocalRaw.trim() || null;
       const baseBranch = baseBranchRaw.trim() || null;
+      const projetoExistente = mcVisao?.projetos.find(
+        (p) => p.repo.toLowerCase() === repo.toLowerCase(),
+      );
       if (pastaLocal || baseBranch) {
         const projRes = await McBridge.salvarProjeto({
           repo,
-          pasta_local: pastaLocal,
-          base_branch: baseBranch,
-          agentes_permitidos: ["claude", "codex", "antigravity"],
-          wip_limit: techWipLimit,
-          restricoes: [],
+          pasta_local: pastaLocal ?? projetoExistente?.pasta_local ?? null,
+          base_branch: baseBranch ?? projetoExistente?.base_branch ?? null,
+          agentes_permitidos: projetoExistente?.agentes_permitidos?.length
+            ? projetoExistente.agentes_permitidos
+            : ["claude", "codex", "antigravity"],
+          wip_limit: projetoExistente?.wip_limit ?? techWipLimit,
+          restricoes: projetoExistente?.restricoes ?? [],
         });
         if (!projRes.ok) {
           mcRecordError = projRes.error;
@@ -2183,24 +2205,36 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         }
       }
       const agora = Date.now();
-      const saveRes = await McBridge.salvarTarefa({
-        task_id: item.id,
-        project_repo: repo,
-        tipo: "feature",
-        estado: item.techColumn === "concluido" ? "concluido" : item.techColumn === "adiado" ? "adiado" : "pronto",
-        human_only: item.humanOnly,
-        objective: item.title,
-        scope_in: [],
-        scope_out: [],
-        versao_criterio: 1,
-        criterios_aceite: [],
-        dependencias: [],
-        reserva: null,
-        motivo_bloqueio: null,
-        version: item.mcVersion ?? 1,
-        created_at: agora,
-        updated_at: agora,
-      });
+      const tarefaExistente = mcVisao?.tarefas.find(
+        (t) => t.task_id === item.id,
+      );
+      const saveRes = await McBridge.salvarTarefa(
+        {
+          task_id: item.id,
+          project_repo: repo,
+          tipo: tarefaExistente?.tipo ?? "feature",
+          estado:
+            tarefaExistente?.estado ??
+            (item.techColumn === "concluido"
+              ? "concluido"
+              : item.techColumn === "adiado"
+                ? "adiado"
+                : "pronto"),
+          human_only: tarefaExistente?.human_only ?? item.humanOnly,
+          objective: tarefaExistente?.objective || item.title,
+          scope_in: tarefaExistente?.scope_in ?? [],
+          scope_out: tarefaExistente?.scope_out ?? [],
+          versao_criterio: tarefaExistente?.versao_criterio ?? 1,
+          criterios_aceite: tarefaExistente?.criterios_aceite ?? [],
+          dependencias: tarefaExistente?.dependencias ?? [],
+          reserva: tarefaExistente?.reserva ?? null,
+          motivo_bloqueio: tarefaExistente?.motivo_bloqueio ?? null,
+          version: tarefaExistente?.version ?? item.mcVersion ?? 1,
+          created_at: tarefaExistente?.created_at ?? agora,
+          updated_at: agora,
+        },
+        tarefaExistente?.version ?? item.mcVersion ?? null,
+      );
       if (!saveRes.ok) {
         mcRecordError = saveRes.error;
         return;
@@ -2334,7 +2368,15 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   function renderMcPanels(): HTMLElement | null {
     if (mcRecordFormItem) {
       const item = mcRecordFormItem;
-      const defaultRepo = item.project.includes("/") ? item.project : "";
+      const tarefaExistente = mcVisao?.tarefas.find(
+        (t) => t.task_id === item.id,
+      );
+      const defaultRepo =
+        tarefaExistente?.project_repo ||
+        (item.project.includes("/") ? item.project : "");
+      const projetoExistente = mcVisao?.projetos.find(
+        (p) => p.repo.toLowerCase() === defaultRepo.toLowerCase(),
+      );
       const repoInput = h("input", {
         type: "text",
         class: "kb-tech-input",
@@ -2349,12 +2391,14 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         "data-focus-key": "kb-mc-pasta",
         placeholder: "C:\\projetos\\repo",
       }) as HTMLInputElement;
+      pastaInput.value = projetoExistente?.pasta_local ?? "";
       const branchInput = h("input", {
         type: "text",
         class: "kb-tech-input",
         "data-focus-key": "kb-mc-branch",
         placeholder: "main",
       }) as HTMLInputElement;
+      branchInput.value = projetoExistente?.base_branch ?? "";
 
       const saveBtn = withFocusKey(
         button(
@@ -2821,6 +2865,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       : null;
 
     const incerta = hasIncertaDelegacao(item.id);
+    const reconciliavel = reconcilableDelegacao(item.id);
     const activeWriter = hasActiveWriter(item.id);
     const latestDel = latestDelegacaoFor(item.id);
     const incertaTag = incerta
@@ -2849,6 +2894,20 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           )
         : null;
 
+    const editRecordBtn =
+      item.mcVersion != null
+        ? withFocusKey(
+            contextualButton(
+              t("Edit local folder"),
+              item.title,
+              () => openRecordForm(item),
+              "subtle",
+              true,
+            ),
+            `kb-mc-edit-${item.id}`,
+          )
+        : null;
+
     const reserveBtn =
       item.mcVersion != null
         ? withFocusKey(
@@ -2864,18 +2923,29 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         : null;
     if (reserveBtn) reserveBtn.disabled = mcRecordBusy || item.executionBlocked;
 
-    const reconcileBtn = incerta
+    const reconcileNote = reconciliavel
+      ? h("div", {
+          class: "hub-note",
+          role: "note",
+          text: t("Confirm the session has ended before reconciling."),
+        })
+      : null;
+
+    const reconcileBtn = reconciliavel
       ? withFocusKey(
           contextualButton(
             t("Reconcile"),
             item.title,
-            () => void reconcileDelegacao(incerta.id),
-            "primary",
+            () => void reconcileDelegacao(reconciliavel.id),
+            incerta ? "primary" : "subtle",
             true,
           ),
           `kb-mc-reconcile-${item.id}`,
         )
       : null;
+    if (reconcileBtn) {
+      reconcileBtn.title = t("Confirm the session has ended before reconciling.");
+    }
 
     const delegateBtn =
       item.mcVersion != null && !incerta
@@ -2940,6 +3010,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         }),
       ),
       blockReasonEl,
+      reconcileNote,
       h(
         "div",
         { class: "kb-foot" },
@@ -2947,6 +3018,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           "div",
           { class: "kb-actions" },
           createRecordBtn,
+          editRecordBtn,
           reserveBtn,
           reconcileBtn,
           delegateBtn,

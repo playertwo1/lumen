@@ -902,16 +902,42 @@ impl StoreMc {
             .position(|t| t.task_id == tarefa.task_id)
         {
             let atual = candidato.tarefas[pos].version;
-            if let Some(esp) = expected_version {
-                if esp != atual {
-                    return Err(format!(
-                        "Versão desatualizada (esperada {esp}, atual {atual})."
-                    ));
-                }
+            let Some(esp) = expected_version else {
+                return Err(format!(
+                    "Versão esperada obrigatória para atualizar \"{}\" (atual {atual}).",
+                    tarefa.task_id
+                ));
+            };
+            if esp != atual {
+                return Err(format!(
+                    "Versão desatualizada (esperada {esp}, atual {atual})."
+                ));
             }
-            tarefa.created_at = candidato.tarefas[pos].created_at;
+            let existente = &candidato.tarefas[pos];
+            tarefa.created_at = existente.created_at;
             tarefa.updated_at = agora;
             tarefa.version = atual.saturating_add(1);
+            if tarefa.reserva.is_none() {
+                tarefa.reserva = existente.reserva.clone();
+            }
+            if tarefa.motivo_bloqueio.is_none() {
+                tarefa.motivo_bloqueio = existente.motivo_bloqueio.clone();
+            }
+            if tarefa.scope_in.is_empty() && !existente.scope_in.is_empty() {
+                tarefa.scope_in = existente.scope_in.clone();
+            }
+            if tarefa.scope_out.is_empty() && !existente.scope_out.is_empty() {
+                tarefa.scope_out = existente.scope_out.clone();
+            }
+            if tarefa.criterios_aceite.is_empty() && !existente.criterios_aceite.is_empty() {
+                tarefa.criterios_aceite = existente.criterios_aceite.clone();
+            }
+            if tarefa.dependencias.is_empty() && !existente.dependencias.is_empty() {
+                tarefa.dependencias = existente.dependencias.clone();
+            }
+            if tarefa.versao_criterio == 0 {
+                tarefa.versao_criterio = existente.versao_criterio;
+            }
             candidato.tarefas[pos] = tarefa.clone();
         } else {
             tarefa.created_at = agora;
@@ -1439,6 +1465,58 @@ mod tests {
             std::fs::read_to_string(backup_path(&dir, 0)).unwrap(),
             antigo
         );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn salvar_tarefa_exige_expected_version_e_preserva_reserva_e_campos() {
+        let dir = temp_dir("salvar-cas");
+        let store = StoreMc::abrir(dir.clone());
+        store
+            .salvar_projeto(
+                ProjetoRegra {
+                    repo: "dono/piloto".into(),
+                    wip_limit: 2,
+                    ..ProjetoRegra::default()
+                },
+                100,
+            )
+            .unwrap();
+
+        let created = store
+            .salvar_tarefa(tarefa_base("t-edit", "dono/piloto"), None, 100)
+            .unwrap();
+        let reserved = store
+            .reservar("t-edit", "agente-1", "manual", created.version, false, 110)
+            .unwrap();
+        assert_eq!(reserved.version, 2);
+        assert!(reserved.reserva.is_some());
+
+        // Sem expected_version, recusa sobrescrever.
+        let minimal = TarefaTecnica {
+            task_id: "t-edit".into(),
+            project_repo: "dono/piloto".into(),
+            objective: "Objetivo novo".into(),
+            ..TarefaTecnica::default()
+        };
+        assert!(store.salvar_tarefa(minimal.clone(), None, 120).is_err());
+
+        // Com expected_version errada, recusa.
+        assert!(store.salvar_tarefa(minimal.clone(), Some(1), 120).is_err());
+
+        // Com expected_version correta, atualiza sem zerar reserva nem campos não editados.
+        let updated = store.salvar_tarefa(minimal, Some(2), 120).unwrap();
+        assert_eq!(updated.version, 3);
+        assert_eq!(updated.objective, "Objetivo novo");
+        assert_eq!(
+            updated.reserva.as_ref().map(|r| r.titular_id.as_str()),
+            Some("agente-1")
+        );
+        assert_eq!(updated.scope_in, vec!["mod"]);
+        assert_eq!(updated.scope_out, vec!["todo.json"]);
+        assert_eq!(updated.criterios_aceite.len(), 1);
+        assert_eq!(updated.versao_criterio, 1);
 
         let _ = std::fs::remove_dir_all(&dir);
     }
