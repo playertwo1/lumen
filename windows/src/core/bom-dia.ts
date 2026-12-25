@@ -101,6 +101,31 @@ const COUNT_KEY = "lumen.falas.cutucadas";
 const INSTRUCOES_KEY = "lumen.falas.instrucoes.ultimas";
 const TENTATIVAS_KEY = "lumen.falas.instrucoes.tentativas";
 const ADIADAS_KEY = "lumen.falas.adiadas";
+const AUTO_PAUSA_PENDENTE_KEY = "lumen.falas.autoPausa.pendente";
+
+/** Trava opaca em memória quando localStorage não está disponível (zero PII). */
+let autoPausaSemArmazenamento = false;
+
+function readAutoPausaPendente(): boolean {
+  try {
+    return (
+      localStorage.getItem(AUTO_PAUSA_PENDENTE_KEY) === "1" ||
+      autoPausaSemArmazenamento
+    );
+  } catch {
+    return autoPausaSemArmazenamento;
+  }
+}
+
+function writeAutoPausaPendente(pending: boolean) {
+  try {
+    if (pending) localStorage.setItem(AUTO_PAUSA_PENDENTE_KEY, "1");
+    else localStorage.removeItem(AUTO_PAUSA_PENDENTE_KEY);
+    autoPausaSemArmazenamento = false;
+  } catch {
+    autoPausaSemArmazenamento = pending;
+  }
+}
 
 /** Entrada opaca persistida em localStorage para falas adiadas (zero texto pessoal). */
 interface AdiadaPersistida {
@@ -288,6 +313,13 @@ class FalasController {
           next = null;
           if (!LUMEN_WINDOWS || State.paused) break;
           const ts = current.now ?? new Date();
+          if (await this.checkAutoPausaPendente(current.host)) {
+            if (this.pendingRun) {
+              next = this.pendingRun;
+              this.pendingRun = null;
+            }
+            continue;
+          }
           await this.checkAdiadas(current.host, ts);
           await this.checkBomDia(current.host, ts);
           await this.checkFecharDia(current.host, ts);
@@ -410,8 +442,7 @@ class FalasController {
           item.targetHash,
         );
         if (decision.resumeNotice) {
-          if (!this.quiet()) return;
-          this.show(host, falaAutoPausa());
+          await this.receberAutoPausa(host);
           return;
         }
         if (decision.muted) {
@@ -634,7 +665,7 @@ class FalasController {
             fala.instrucaoId,
           );
           if (decision?.resumeNotice) {
-            this.show(host, falaAutoPausa());
+            await this.receberAutoPausa(host);
             return;
           }
           if (decision && !decision.allowed) {
@@ -1145,7 +1176,34 @@ class FalasController {
     };
   }
 
-  /** Confere a política adaptativa do Rust. Se a pausa automática disparar, mostra o aviso único de "Religar". */
+  /** Indica se há aviso único de pausa automática aguardando o próximo ciclo elegível. */
+  temAutoPausaPendente(): boolean {
+    return readAutoPausaPendente();
+  }
+
+  /**
+   * Recebe o aviso único de pausa automática (`proativo-pausa` ou `decision.resumeNotice`).
+   * Grava apenas uma trava booleana opaca em armazenamento local e exibe imediatamente se o app
+   * não estiver pausado, fora do silêncio e com a ilha livre; caso contrário, drena no próximo ciclo.
+   */
+  async receberAutoPausa(host?: FalaHost): Promise<boolean> {
+    writeAutoPausaPendente(true);
+    return await this.checkAutoPausaPendente(host);
+  }
+
+  /** Drena a trava pendente de pausa automática quando a ilha está livre, despausada e fora do silêncio. */
+  async checkAutoPausaPendente(host?: FalaHost): Promise<boolean> {
+    if (!this.temAutoPausaPendente()) return false;
+    if (!host || typeof host.alert !== "function") return false;
+    if (State.paused || !this.quiet()) return false;
+    if ((await this.emSilencio()) || (await this.emSilencioOs())) return false;
+    if (!this.temAutoPausaPendente() || State.paused || !this.quiet()) {
+      return false;
+    }
+    return this.show(host, falaAutoPausa());
+  }
+
+  /** Confere a política adaptativa do Rust. Se a pausa automática disparar, enfileira/mostra o aviso único de "Religar". */
   private async permitidoPelaPolitica(
     host: FalaHost,
     kind: string,
@@ -1153,7 +1211,7 @@ class FalasController {
   ): Promise<boolean> {
     const decision = await this.consultarPolitica(kind, targetHash);
     if (decision.resumeNotice) {
-      this.show(host, falaAutoPausa());
+      await this.receberAutoPausa(host);
       return false;
     }
     return decision.allowed;
@@ -1228,8 +1286,9 @@ class FalasController {
     this.registrarResultado("calou");
   }
 
-  /** "Religar": encerra a pausa automática global e restaura os avisos. */
+  /** "Religar": encerra a pausa automática global, limpa a trava pendente e restaura os avisos. */
   religar() {
+    writeAutoPausaPendente(false);
     void Bridge.proativoReligar();
   }
 
@@ -1241,6 +1300,9 @@ class FalasController {
     this.current = fala;
     this.version++;
     const abriu = Boolean(host.alert("fala"));
+    if (abriu && fala.kind === "autoPausa") {
+      writeAutoPausaPendente(false);
+    }
     if (abriu && isFalaSilenciavel(fala.kind)) {
       this.pendenteResultado = fala.kind;
       const targetHash =

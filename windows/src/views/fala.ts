@@ -7,7 +7,7 @@ import { clear, h, scrollableRegion } from "./dom";
 import { washRGBA } from "../core/layout";
 import { announce, liveBannerSlot } from "../core/live-region";
 import { Falas } from "../core/bom-dia";
-import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
+import { isFalaSilenciavel, ROTULO_ACAO, type FalaAcao } from "../core/falas";
 import { IlhaBridge } from "../core/ilha-info";
 import { State } from "../core/state";
 import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../core/snooze";
@@ -116,7 +116,13 @@ export function buildFalaView(actions: ViewActions): ViewHost {
 
   function run(acao: FalaAcao) {
     const fala = Falas.current;
+    if (acao === "fechar") {
+      return actions.collapse();
+    }
     if (acao === "depois") {
+      if (!fala || !isFalaSilenciavel(fala.kind)) {
+        return actions.collapse();
+      }
       snoozeOpen = !snoozeOpen;
       renderSnoozePresets(!snoozeOpen);
       return;
@@ -230,11 +236,13 @@ export function buildFalaView(actions: ViewActions): ViewHost {
               ? fala.confirmLabel
               : ROTULO_ACAO[acao];
           const focusKey = `fala:${acao}`;
+          const canSnooze =
+            acao === "depois" && Boolean(fala && isFalaSilenciavel(fala.kind));
           const button = h("button", {
             type: "button",
             class: i === 0 ? "btn primary" : "btn secondary",
             "data-focus-key": focusKey,
-            ...(acao === "depois" ? { "aria-expanded": "false" } : {}),
+            ...(canSnooze ? { "aria-expanded": "false" } : {}),
             text: label,
             onclick: () => run(acao),
           });
