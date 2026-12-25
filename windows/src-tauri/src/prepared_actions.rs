@@ -371,7 +371,8 @@ pub fn policy_target_hash(idempotency_key: &str, payload: &PreparedPayload) -> S
             hash_id("tg", mail_card_id)
         }
         PreparedPayload::InspectTarget { target, route }
-            if route == "integration" && !target.trim().is_empty() =>
+            if matches!(route.as_str(), "integration" | "integrations")
+                && !target.trim().is_empty() =>
         {
             politica::opaque_target(Some(target)).unwrap_or_else(|| hash_id("tg", idempotency_key))
         }
@@ -4232,5 +4233,24 @@ mod tests {
                 assert!(res.is_err(), "card {i} should hit cap");
             }
         }
+    }
+
+    #[test]
+    fn policy_target_hash_matches_for_legacy_and_plural_integration_routes() {
+        let legacy = PreparedPayload::InspectTarget {
+            target: "integration_github".to_string(),
+            route: "integration".to_string(),
+        };
+        let plural = PreparedPayload::InspectTarget {
+            target: "integration_github".to_string(),
+            route: "integrations".to_string(),
+        };
+        let legacy_hash = policy_target_hash("integration:integration_github:inc-1", &legacy);
+        let plural_hash = policy_target_hash("integration:integration_github:inc-1", &plural);
+        assert_eq!(legacy_hash, plural_hash);
+        assert_eq!(
+            plural_hash,
+            politica::opaque_target(Some("integration_github")).unwrap()
+        );
     }
 }

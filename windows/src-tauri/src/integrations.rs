@@ -103,7 +103,7 @@ pub(crate) fn integration_prepared_action(
         ttl_ms: None,
         payload: crate::prepared_actions::PreparedPayload::InspectTarget {
             target: update.id.to_string(),
-            route: "integration".to_string(),
+            route: "integrations".to_string(),
         },
     })
 }
@@ -3103,5 +3103,50 @@ mod tests {
             !is_new("stripe", "ch-3"),
             "after clearing credentials, next poll seeds silently again"
         );
+    }
+
+    #[test]
+    fn integration_prepared_action_emits_integrations_route_and_skips_mail() {
+        let failure = IntegrationUpdate {
+            id: "integration_github",
+            data: json!({}),
+            error: Some("token expired".to_string()),
+            event: Some(IntegrationEvent {
+                success: false,
+                label: "Falha no token".to_string(),
+                detail: Some("Reconecte o GitHub.".to_string()),
+            }),
+        };
+        let spec = integration_prepared_action(&failure).expect("should emit spec for failure");
+        assert_eq!(spec.action_label, "Abrir GitHub");
+        match spec.payload {
+            crate::prepared_actions::PreparedPayload::InspectTarget { target, route } => {
+                assert_eq!(target, "integration_github");
+                assert_eq!(route, "integrations");
+            }
+            other => panic!("expected InspectTarget payload, got {other:?}"),
+        }
+
+        let mail_failure = IntegrationUpdate {
+            id: "integration_mail",
+            ..failure.clone()
+        };
+        assert!(integration_prepared_action(&mail_failure).is_none());
+
+        let mail_short = IntegrationUpdate {
+            id: "mail",
+            ..failure.clone()
+        };
+        assert!(integration_prepared_action(&mail_short).is_none());
+
+        let ok_event = IntegrationUpdate {
+            event: Some(IntegrationEvent {
+                success: true,
+                label: "Sincronizado".to_string(),
+                detail: None,
+            }),
+            ..failure
+        };
+        assert!(integration_prepared_action(&ok_event).is_none());
     }
 }

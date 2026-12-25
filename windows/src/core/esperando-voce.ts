@@ -117,6 +117,58 @@ export interface ExecuteOutcome {
   nextRoute: string | null;
 }
 
+export type PreparedActionRoute =
+  | "kanban"
+  | "vigia"
+  | "tasks"
+  | "agenda"
+  | "integrations";
+
+export type PreparedActionRouteHandlers = Record<
+  PreparedActionRoute,
+  () => void
+> & {
+  fallback?: () => void;
+};
+
+/**
+ * Normaliza `nextRoute` retornado por `prepared_actions_execute` para o conjunto canônico
+ * de rotas de navegação, aceitando o alias legado `"integration"` para cartões persistidos.
+ */
+export function normalizePreparedActionRoute(
+  route: string | null | undefined,
+): PreparedActionRoute | null {
+  switch (route) {
+    case "kanban":
+    case "vigia":
+    case "tasks":
+    case "agenda":
+    case "integrations":
+      return route;
+    case "integration":
+      return "integrations";
+    default:
+      return null;
+  }
+}
+
+/**
+ * Despacha a navegação pós-confirmação de uma ação preparada usando handlers explícitos
+ * para cada rota conhecida. Retorna `true` quando uma rota conhecida foi despachada.
+ */
+export function dispatchPreparedActionRoute(
+  nextRoute: string | null | undefined,
+  handlers: PreparedActionRouteHandlers,
+): boolean {
+  const resolved = normalizePreparedActionRoute(nextRoute);
+  if (resolved) {
+    handlers[resolved]();
+    return true;
+  }
+  handlers.fallback?.();
+  return false;
+}
+
 export interface ConfirmTaskInput {
   text: string;
   due_date: string | null;

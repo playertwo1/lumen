@@ -7,6 +7,7 @@ import { clear, h, scrollableRegion } from "./dom";
 import { washRGBA } from "../core/layout";
 import { announce, liveBannerSlot } from "../core/live-region";
 import { Falas } from "../core/bom-dia";
+import { dispatchPreparedActionRoute } from "../core/esperando-voce";
 import { ROTULO_ACAO, type FalaAcao } from "../core/falas";
 import { IlhaBridge } from "../core/ilha-info";
 import { State } from "../core/state";
@@ -157,12 +158,20 @@ export function buildFalaView(actions: ViewActions): ViewHost {
           return;
         }
         Falas.registrarResultado("clicou");
-        if (result.nextRoute === "kanban") actions.openPainelAt("whatsapp");
-        else if (result.nextRoute === "tasks") actions.openPainelAt("dia");
-        else if (result.nextRoute === "vigia") {
-          actions.openSettingsWindow("vigia");
-          actions.collapse();
-        } else actions.collapse();
+        dispatchPreparedActionRoute(result.nextRoute, {
+          kanban: () => actions.openPainelAt("whatsapp"),
+          tasks: () => actions.openPainelAt("dia"),
+          agenda: () => actions.setView("agenda"),
+          vigia: () => {
+            actions.openSettingsWindow("vigia");
+            actions.collapse();
+          },
+          integrations: () => {
+            actions.openSettingsWindow("integrations");
+            actions.collapse();
+          },
+          fallback: () => actions.collapse(),
+        });
       });
       return;
     }
