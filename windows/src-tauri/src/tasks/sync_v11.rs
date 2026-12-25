@@ -400,6 +400,24 @@ impl SyncV11Store {
         false
     }
 
+    /// Indica se o par já enviou `peer_info` com `initial_sync_done: true` (§9.3).
+    pub fn peer_initial_sync_done(&self) -> bool {
+        self.state
+            .remote_peer_info
+            .as_ref()
+            .and_then(|p| p.initial_sync_done)
+            == Some(true)
+    }
+
+    /// Remove uma entrada pendente da outbox por `(entity_type, entity_id)`.
+    pub fn remove_outbox_entity(&mut self, entity_type: &str, entity_id: &str) -> bool {
+        let before = self.state.outbox.len();
+        self.state.outbox.retain(|e| {
+            !(e.envelope.entity_type == entity_type && e.envelope.entity_id == entity_id)
+        });
+        self.state.outbox.len() != before
+    }
+
     /// Indica se o envelope pode sair para o par neste momento (§9.1).
     /// `task` e `peer_info` sempre podem sair; outros tipos exigem anúncio do par.
     pub fn peer_supports(&self, entity_type: &str, needs_chunks: bool) -> bool {
@@ -541,6 +559,7 @@ impl SyncV11Store {
     fn next_eligible_outbox(
         &self,
         config: &SyncV11Config,
+        registry: &SyncHandlerRegistry,
     ) -> Option<OutboxV11Entry> {
         // Prioriza `peer_info` antes dos demais tipos v1.1.
         if let Some(entry) = self
@@ -551,10 +570,20 @@ impl SyncV11Store {
         {
             return Some(entry.clone());
         }
-        self.state.outbox.iter().find(|e| {
-            let et = e.envelope.entity_type.as_str();
-            config.is_type_enabled(et) && self.peer_supports(et, e.envelope.chunk.is_some())
-        }).cloned()
+        self.state
+            .outbox
+            .iter()
+            .find(|e| {
+                let et = e.envelope.entity_type.as_str();
+                if et == "preference"
+                    && registry.has("preference")
+                    && !self.peer_initial_sync_done()
+                {
+                    return false;
+                }
+                config.is_type_enabled(et) && self.peer_supports(et, e.envelope.chunk.is_some())
+            })
+            .cloned()
     }
 }
 
@@ -612,6 +641,9 @@ pub fn replay_quarantine_for_handlers(
             continue;
         }
 
+        if entity_type == "preference" && !is_known_preference_id_str(env.payload.get("id").and_then(Value::as_str)) {
+            continue;
+        }
         if !config.is_type_enabled(&entity_type) {
             continue;
         }
@@ -652,6 +684,13 @@ enum PulledV11Item {
     V11 { seq: u64, envelope: SyncEnvelopeV11 },
     Quarantine { seq: u64, mutation_id: Option<String>, raw: Value },
     Poison { seq: u64 },
+}
+
+fn is_known_preference_id_str(id: Option<&str>) -> bool {
+    matches!(
+        id,
+        Some(crate::sync_contract::TODO_SHORTCUTS_ID | crate::sync_contract::COMMENT_SETTINGS_ID)
+    )
 }
 
 fn decrypt_and_dispatch_batch(
@@ -697,6 +736,20 @@ fn decrypt_and_dispatch_batch(
         };
         if entity_type == "task" {
             out.push(PulledV11Item::Task(parse_pulled_json(msg.seq, &json_text)));
+            continue;
+        }
+        let is_unknown_pref = entity_type == "preference"
+            && !is_known_preference_id_str(
+                val.get("payload")
+                    .and_then(|p| p.get("id"))
+                    .and_then(Value::as_str),
+            );
+        if is_unknown_pref {
+            out.push(PulledV11Item::Quarantine {
+                seq: msg.seq,
+                mutation_id,
+                raw: val,
+            });
             continue;
         }
         let can_dispatch = entity_type == "peer_info"
@@ -889,7 +942,13 @@ where
                             }
                         } else if let Some(handler) = registry.get(&envelope.entity_type) {
                             match handler.apply(&envelope, seq, now_ms) {
-                                Ok(_) => {
+                                Ok(applied) => {
+                                    if applied && envelope.entity_type == "preference" {
+                                        v11.remove_outbox_entity(
+                                            &envelope.entity_type,
+                                            &envelope.entity_id,
+                                        );
+                                    }
                                     v11.record_applied(envelope.mutation_id, now_ms);
                                     v11_applied += 1;
                                     v11_dirty = true;
@@ -1076,7 +1135,7 @@ where
         let mut next: Option<(OutboxV11Entry, usize, usize)> = None;
         with_local(&mut |_, sync, v11| {
             if !sync.is_revoked() {
-                if let Some(entry) = v11.next_eligible_outbox(config) {
+                if let Some(entry) = v11.next_eligible_outbox(config, registry) {
                     let (count, bytes) = v11.in_flight_counts();
                     next = Some((entry, count, bytes));
                 }
