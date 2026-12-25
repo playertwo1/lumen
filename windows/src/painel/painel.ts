@@ -1721,8 +1721,27 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const button = (text: string) =>
       actionButton(text, request, "plain", undefined, false);
     const status = (text: string) =>
-      h("div", { class: "pn-media-status", text });
+      statusBanner({
+        class: "pn-media-status",
+        tabindex: "-1",
+        "aria-live": "polite",
+        silent: true,
+        text,
+      });
+    const focusSlotTarget = () => {
+      const target =
+        slot.querySelector<HTMLElement>(".pn-photo-btn") ??
+        slot.querySelectorAll<HTMLElement>("video")[0] ??
+        slot.querySelectorAll<HTMLElement>("audio")[0] ??
+        Array.from(slot.querySelectorAll<HTMLButtonElement>("button")).find(
+          (b) => !b.disabled,
+        ) ??
+        slot.querySelector<HTMLElement>(".pn-media-status");
+      target?.focus();
+    };
     const paint = () => {
+      const active = document.activeElement as HTMLElement | null;
+      const keepFocus = Boolean(active && slot.contains(active));
       clear(slot);
       const entry = st.media.get(o.key);
       if (entry?.state === "ok" && !doc) {
@@ -1730,30 +1749,32 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         if (node) slot.append(node);
         if (o.caption)
           slot.append(h("div", { class: "pn-caption", text: o.caption }));
-        return;
-      }
-      if (o.label) slot.append(h("div", { class: "pn-wtext", text: o.label }));
-      // A transcrição de um áudio aparece mesmo antes de o player carregar.
-      const heard = o.kind === "audio" || o.kind === "voice" ? o.caption : "";
-      if (heard && heard !== o.label)
-        slot.append(h("div", { class: "pn-caption", text: heard }));
-      if (entry?.state === "loading")
-        slot.append(status(doc ? "Salvando…" : "Carregando…"));
-      else if (entry?.state === "fail")
-        slot.append(
-          status(
-            entry.error ??
-              "Não consegui carregar. A mídia pode ter expirado no WhatsApp.",
-          ),
-          button("Tentar de novo"),
-        );
-      else if (doc) {
-        if (entry) slot.append(status("Salvo."));
-        slot.append(button("Salvar como"));
       } else {
-        slot.append(button(LOAD_LABELS[o.kind] ?? "Carregar"));
-        if (autoMedia(o.kind)) whenVisible(slot, request);
+        if (o.label)
+          slot.append(h("div", { class: "pn-wtext", text: o.label }));
+        // A transcrição de um áudio aparece mesmo antes de o player carregar.
+        const heard = o.kind === "audio" || o.kind === "voice" ? o.caption : "";
+        if (heard && heard !== o.label)
+          slot.append(h("div", { class: "pn-caption", text: heard }));
+        if (entry?.state === "loading")
+          slot.append(status(doc ? "Salvando…" : "Carregando…"));
+        else if (entry?.state === "fail")
+          slot.append(
+            status(
+              entry.error ??
+                "Não consegui carregar. A mídia pode ter expirado no WhatsApp.",
+            ),
+            button("Tentar de novo"),
+          );
+        else if (doc) {
+          if (entry) slot.append(status("Salvo."));
+          slot.append(button("Salvar como"));
+        } else {
+          slot.append(button(LOAD_LABELS[o.kind] ?? "Carregar"));
+          if (autoMedia(o.kind)) whenVisible(slot, request);
+        }
       }
+      if (keepFocus) focusSlotTarget();
     };
     mediaSlots.set(slot, paint);
     paint();
@@ -2993,7 +3014,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         mine.media.set(key, { state: "fail", url: "", el: null });
         return;
       }
-      mine.media.set(key, { state: "ok", url: mediaUrl(r.value), el: null });
+      try {
+        mine.media.set(key, { state: "ok", url: mediaUrl(r.value), el: null });
+      } catch {
+        mine.media.set(key, { state: "fail", url: "", el: null });
+        return;
+      }
       for (const node of body.querySelectorAll<HTMLElement>(".pn-avatar"))
         if (node.getAttribute("data-avatar") === chat) paintAvatar(node, chat);
     });
@@ -3025,11 +3051,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     key: string,
     last: number,
     chat?: string,
+    group = false,
   ): HTMLElement {
     return h(
       "div",
       { class: "pn-chat-head" },
-      avatarOf(name, key, false, chat),
+      avatarOf(name, key, group, chat),
       h(
         "div",
         { class: "pn-chat-head-text" },
@@ -3523,6 +3550,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           conv.id,
           conv.messages[conv.messages.length - 1]?.date ?? 0,
           conv.id,
+          conv.isGroup,
         ),
         liveSilenceView(conv),
         liveMessagesView(conv),
@@ -7132,6 +7160,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     clearBoardHighlight();
     quadroTriage.reset();
     markOpen(null);
+    mediaObserver?.disconnect();
+    mediaObserver = null;
+    threadPin?.destroy();
+    threadPin = null;
     dropMedia(st.media);
     st = createPainelState(nav);
     clear(body);
