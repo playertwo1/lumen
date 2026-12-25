@@ -361,12 +361,11 @@ export function nanobotPane(
         onclick: cb.onTogglePicker,
       }),
     ),
-    hasMessages
+    hasMessages || busy
       ? h("button", {
           type: "button",
           class: "pn-btn pn-nb-clear",
-          text: t("Clear conversation"),
-          disabled: busy,
+          text: busy ? t("Stop and clear") : t("Clear conversation"),
           onclick: cb.onClear,
         })
       : null,

@@ -574,3 +574,120 @@ test("NB4: nota de desfecho aparece na conversa distinta de fala do dono e do na
   assert.equal(users.length, 1);
   assert.equal(assistants.length, 0);
 });
+
+test("falha em nanobot_send remove mensagem temporária, restaura rascunho e mantém histórico igual ao nanobot_state", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  const persisted = [
+    { id: "m-1", role: "user", content: "Oi", ts: 1 },
+    { id: "m-2", role: "assistant", content: "Olá!", ts: 2 },
+  ];
+
+  fakeRust({
+    nanobot_state: () => ({ status: readyStatus(), messages: [...persisted] }),
+    nanobot_send: () => Promise.reject(new Error("tempo esgotado no provedor")),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const input = page.find(".pn-nb-input")[0];
+  input.value = "Pergunta que falhou";
+  input.fire("input");
+  page.find(".pn-nb-send")[0].fire("click");
+  await flush();
+
+  // Mensagem falhada não aparece no log e o rascunho volta para o campo de texto.
+  const logText = page.find(".pn-nb-log")[0].textContent;
+  assert.ok(!logText.includes("Pergunta que falhou"));
+  assert.equal(page.find(".pn-nb-msg").length, 2);
+  assert.equal(page.find(".pn-nb-input")[0].value, "Pergunta que falhou");
+  assert.match(
+    page.find(".pn-nb-error")[0].textContent,
+    /demorou demais para responder/,
+  );
+  assert.equal(page.find(".pn-nb-send").length, 1);
+  assert.ok(
+    !page.find(".pn-nb-send")[0].disabled &&
+      !page.find(".pn-nb-send")[0].hasAttribute("disabled"),
+    "botão Enviar deve estar habilitado para tentar novamente",
+  );
+
+  // Recarregar o painel (nanobot_state) continua sem nenhuma mensagem fantasma.
+  painel.setShown(false);
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  assert.equal(page.find(".pn-nb-msg").length, 2);
+  assert.ok(
+    !page.find(".pn-nb-log")[0].textContent.includes("Pergunta que falhou"),
+  );
+});
+
+test("usuário pode recuperar turno travado ou ocupado em nanobotPane usando Parar e limpar sem reiniciar o Lumen", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  let cleared = 0;
+  let rejectPendingSend = null;
+
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus({ busy: false }),
+      messages: [{ id: "m-1", role: "user", content: "Anterior", ts: 1 }],
+    }),
+    nanobot_send: () =>
+      new Promise((_resolve, reject) => {
+        rejectPendingSend = reject;
+      }),
+    nanobot_clear: () => {
+      cleared++;
+      // Simula o backend encerrando o turno pendente ao limpar.
+      rejectPendingSend?.(new Error("processo nanobot encerrado"));
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const input = page.find(".pn-nb-input")[0];
+  input.value = "Turno que vai travar";
+  input.fire("input");
+  page.find(".pn-nb-send")[0].fire("click");
+  await flush();
+
+  emit("nanobot:event", {
+    kind: "start",
+    messageId: "m-hang",
+    text: null,
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+
+  // Mesmo ocupado, o botão de limpar segue habilitado como "Parar e limpar".
+  const clearBtn = page.find(".pn-nb-clear")[0];
+  assert.ok(clearBtn, "botão Parar e limpar deve existir enquanto ocupado");
+  assert.ok(
+    !clearBtn.disabled && !clearBtn.hasAttribute("disabled"),
+    "botão Parar e limpar não deve ficar desabilitado enquanto ocupado",
+  );
+  assert.match(clearBtn.textContent, /Parar e limpar/);
+
+  clearBtn.fire("click");
+  await flush();
+
+  assert.equal(cleared, 1);
+  assert.equal(page.find(".pn-nb-msg").length, 0);
+  assert.equal(page.find(".pn-nb-stop").length, 0);
+  assert.equal(page.find(".pn-nb-send").length, 1);
+  assert.ok(
+    !page.find(".pn-nb-input")[0].disabled &&
+      !page.find(".pn-nb-input")[0].hasAttribute("disabled"),
+    "campo de entrada deve ficar desbloqueado após limpar",
+  );
+  assert.equal(page.find(".pn-nb-error").length, 0);
+});

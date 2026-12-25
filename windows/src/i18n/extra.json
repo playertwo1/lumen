@@ -15513,6 +15513,21 @@
       "ko": "대화 지우기",
       "ja": "会話をクリア"
     },
+    "Stop and clear": {
+      "pt-BR": "Parar e limpar",
+      "zh-Hans": "停止并清空",
+      "hi": "रोकें और साफ़ करें",
+      "es": "Detener y limpiar",
+      "ar": "إيقاف ومسح",
+      "fr": "Arrêter et effacer",
+      "bn": "থামান এবং মুছুন",
+      "ru": "Остановить и очистить",
+      "id": "Hentikan dan hapus",
+      "de": "Stoppen und leeren",
+      "tr": "Durdur ve temizle",
+      "ko": "중지하고 지우기",
+      "ja": "停止してクリア"
+    },
     "nanobot is not installed": {
       "pt-BR": "O nanobot não está instalado",
       "zh-Hans": "尚未安装 nanobot",

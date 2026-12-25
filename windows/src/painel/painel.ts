@@ -1096,6 +1096,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let nanobotUnlisten: (() => void) | null = null;
   let nanobotListenSeq = 0;
   let nanobotSeq = 0;
+  let nanobotSendSeq = 0;
 
   function startNanobotListener() {
     stopNanobotListener();
@@ -1145,6 +1146,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const clean = text.trim();
     if (!clean) return;
     const mine = st;
+    const sendSeq = ++nanobotSendSeq;
     const tempId = `local-${Date.now()}`;
     st.nanobot = {
       ...st.nanobot,
@@ -1158,7 +1160,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     draw();
     try {
       const ack = await NanobotBridge.send(clean);
-      if (!shown || st !== mine) return;
+      if (!shown || st !== mine || sendSeq !== nanobotSendSeq) return;
       st.nanobot = {
         ...st.nanobot,
         messages: st.nanobot.messages.map((m) =>
@@ -1167,10 +1169,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       };
       if (area === "agentes") draw();
     } catch (err) {
-      if (!shown || st !== mine) return;
+      if (!shown || st !== mine || sendSeq !== nanobotSendSeq) return;
       st.nanobot = {
         ...st.nanobot,
         messages: st.nanobot.messages.filter((m) => m.id !== tempId),
+        draft: st.nanobot.draft.trim() ? st.nanobot.draft : clean,
         error: failureText(err),
         streamingId: null,
         streamingText: "",
@@ -1192,6 +1195,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   async function clearNanobot() {
     const mine = st;
+    nanobotSendSeq++;
     try {
       await NanobotBridge.clear();
       if (!shown || st !== mine) return;
