@@ -1525,3 +1525,269 @@ test("cabeçalho de conversa ao vivo aplica .pn-avatar.group em grupos e omite e
     "cabeçalho de conversa direta não tem classe group",
   );
 });
+
+test('avatares só pedem IPC ao entrar na viewport, respeitam o limite de 4 simultâneos e atualizam linha e cabeçalho sem querySelectorAll(".pn-avatar")', async (t) => {
+  const prevIO = globalThis.IntersectionObserver;
+  const observed = new Map();
+  globalThis.IntersectionObserver = class {
+    constructor(fn) {
+      this.fn = fn;
+    }
+    observe(el) {
+      observed.set(el, this.fn);
+    }
+    unobserve(el) {
+      observed.delete(el);
+    }
+    disconnect() {
+      observed.clear();
+    }
+  };
+  t.after(() => {
+    if (prevIO === undefined) delete globalThis.IntersectionObserver;
+    else globalThis.IntersectionObserver = prevIO;
+  });
+
+  const { urls } = setup(t, [], () => null);
+  const chats = Array.from({ length: 100 }, (_, i) => ({
+    id: `550000000${String(i).padStart(4, "0")}@s.whatsapp.net`,
+    name: `Contato ${String(i).padStart(2, "0")}`,
+    isGroup: false,
+    lastActivity: 1000 - i,
+    unread: 0,
+    last: null,
+  }));
+
+  const asked = [];
+  const pending = new Map();
+  let active = 0;
+  let peakActive = 0;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_wa_chats") return chats;
+    if (cmd === "painel_wa_conversation")
+      return {
+        id: args.chat,
+        name: "Contato 00",
+        isGroup: false,
+        messages: [],
+      };
+    if (cmd === "painel_wa_avatar") {
+      asked.push(args.chat);
+      active++;
+      peakActive = Math.max(peakActive, active);
+      return await new Promise((resolve) => {
+        pending.set(args.chat, () => {
+          active--;
+          resolve({ mime: "image/png", base64: PNG });
+        });
+      });
+    }
+    return undefined;
+  };
+
+  const { painel, page } = mount();
+  const body = page.querySelector(".pn-body");
+  assert.ok(body);
+  let avatarQsaCalls = 0;
+  const origQsa = body.querySelectorAll.bind(body);
+  body.querySelectorAll = (selector) => {
+    if (selector === ".pn-avatar") avatarQsaCalls++;
+    return origQsa(selector);
+  };
+
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 6; i++) await flush();
+
+  assert.equal(
+    asked.length,
+    0,
+    "nenhuma linha fora da viewport dispara painel_wa_avatar",
+  );
+
+  // Dispara visibilidade para os 8 primeiros chats (incluindo linha + cabeçalho do chat 0).
+  const targetChats = new Set(chats.slice(0, 8).map((c) => c.id));
+  for (const [el, fn] of [...observed.entries()]) {
+    const chat = el.getAttribute("data-avatar");
+    if (chat && targetChats.has(chat)) {
+      fn([{ isIntersecting: true, target: el }]);
+    }
+  }
+  await flush();
+
+  assert.equal(asked.length, 4, "fila inicia no máximo 4 pedidos simultâneos");
+  assert.equal(peakActive, 4, "concorrência máxima limitada a 4");
+
+  // Resolve o primeiro lote de 4 -> o segundo lote de 4 entra na fila.
+  for (const resolve of [...pending.values()]) resolve();
+  pending.clear();
+  await flush();
+
+  assert.equal(
+    asked.length,
+    8,
+    "apenas os 8 chats visíveis disparam painel_wa_avatar (92 fora da tela ignorados)",
+  );
+  assert.equal(peakActive, 4, "pico de concorrência permanece 4");
+
+  // Resolve o segundo lote de 4.
+  for (const resolve of [...pending.values()]) resolve();
+  pending.clear();
+  await flush();
+
+  assert.equal(
+    avatarQsaCalls,
+    0,
+    'atualização de avatares usa índice O(1) sem chamar querySelectorAll(".pn-avatar")',
+  );
+  assert.equal(urls.made.length, 8, "um object URL por avatar carregado");
+
+  // Chat 0 deve ter <img> tanto na linha quanto no cabeçalho; chat 99 (fora da tela) mantém iniciais.
+  const rows = page.querySelectorAll(".pn-chat");
+  assert.equal(rows.length, 100, "100 linhas renderizadas");
+  const row0Avatar = rows[0].querySelector(".pn-avatar");
+  const headAvatar = page
+    .querySelector(".pn-chat-head")
+    ?.querySelector(".pn-avatar");
+  const row99Avatar = rows[99].querySelector(".pn-avatar");
+  assert.equal(row0Avatar?.find("img").length, 1, "linha 0 recebeu <img>");
+  assert.equal(headAvatar?.find("img").length, 1, "cabeçalho recebeu <img>");
+  assert.equal(
+    row99Avatar?.find("img").length,
+    0,
+    "linha 99 fora da tela não baixou avatar",
+  );
+});
+
+test("redesenho e fechamento do painel com avatar em voo repintam nós novos e não vazam URL tardio", async (t) => {
+  const prevIO = globalThis.IntersectionObserver;
+  const observed = new Map();
+  globalThis.IntersectionObserver = class {
+    constructor(fn) {
+      this.fn = fn;
+    }
+    observe(el) {
+      observed.set(el, this.fn);
+    }
+    unobserve(el) {
+      observed.delete(el);
+    }
+    disconnect() {
+      observed.clear();
+    }
+  };
+  t.after(() => {
+    if (prevIO === undefined) delete globalThis.IntersectionObserver;
+    else globalThis.IntersectionObserver = prevIO;
+  });
+
+  const { urls } = setup(t, [], () => null);
+  const chat0 = "5500000000001@s.whatsapp.net";
+  const chat1 = "5500000000002@s.whatsapp.net";
+  const chats = [
+    {
+      id: chat0,
+      name: "Dora Sintetica",
+      isGroup: false,
+      lastActivity: 20,
+      unread: 0,
+      last: null,
+    },
+    {
+      id: chat1,
+      name: "Elis Sintetica",
+      isGroup: false,
+      lastActivity: 10,
+      unread: 0,
+      last: null,
+    },
+  ];
+
+  const asked = [];
+  const pending = new Map();
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_wa_chats") return chats;
+    if (cmd === "painel_wa_conversation")
+      return {
+        id: args.chat,
+        name: "Dora Sintetica",
+        isGroup: false,
+        messages: [],
+      };
+    if (cmd === "painel_wa_avatar") {
+      asked.push(args.chat);
+      return await new Promise((resolve) => {
+        pending.set(args.chat, () =>
+          resolve({ mime: "image/png", base64: PNG }),
+        );
+      });
+    }
+    return undefined;
+  };
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 6; i++) await flush();
+
+  // Faz chat0 entrar na viewport (fica em voo).
+  for (const [el, fn] of [...observed.entries()]) {
+    if (el.getAttribute("data-avatar") === chat0) {
+      fn([{ isIntersecting: true, target: el }]);
+    }
+  }
+  await flush();
+  assert.deepEqual(asked, [chat0]);
+
+  // Redesenha enquanto chat0 ainda está em voo -> não duplica pedido e re-indexa os nós novos.
+  painel.sync();
+  await flush();
+  assert.deepEqual(asked, [chat0], "redesenho não duplica pedido em voo");
+
+  // Resolve chat0 -> nós novos da linha e do cabeçalho recebem <img>.
+  pending.get(chat0)?.();
+  pending.delete(chat0);
+  await flush();
+  assert.equal(urls.made.length, 1);
+  assert.equal(
+    page
+      .querySelectorAll(".pn-chat")[0]
+      .querySelector(".pn-avatar")
+      ?.find("img").length,
+    1,
+    "nó recriado da linha recebe <img> após redesenho",
+  );
+  assert.equal(
+    page
+      .querySelector(".pn-chat-head")
+      ?.querySelector(".pn-avatar")
+      ?.find("img").length,
+    1,
+    "nó recriado do cabeçalho recebe <img> após redesenho",
+  );
+
+  // Faz chat1 entrar na viewport e fecha o painel antes da resposta voltar.
+  for (const [el, fn] of [...observed.entries()]) {
+    if (el.getAttribute("data-avatar") === chat1) {
+      fn([{ isIntersecting: true, target: el }]);
+    }
+  }
+  await flush();
+  assert.deepEqual(asked, [chat0, chat1]);
+
+  painel.setShown(false);
+  const madeBeforeResolve = urls.made.length;
+  pending.get(chat1)?.();
+  pending.delete(chat1);
+  await flush();
+
+  assert.equal(
+    urls.made.length,
+    madeBeforeResolve,
+    "resposta tardia após fechar o painel não cria nem vaza object URL",
+  );
+});
