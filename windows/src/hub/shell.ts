@@ -25,7 +25,13 @@ import {
   dictationModel,
   flowKeyId,
 } from "../core/flow";
-import { hero, liveMochi, setVoiceLevel, setWindowShown } from "./hero";
+import {
+  hero,
+  liveMochi,
+  setScreenLocked,
+  setVoiceLevel,
+  setWindowShown,
+} from "./hero";
 import { focusDictationTestBox } from "./mic-sandbox";
 import {
   errorState,
@@ -498,6 +504,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       countersPendingTrailing = false;
     }
   });
+  await onEvent<boolean>("quiet-lock", setScreenLocked);
   // While you dictate: the loudest of the pill's bands.
   await onEvent<number[]>("flow-bands", (bands) =>
     setVoiceLevel(Math.max(0, ...bands)),

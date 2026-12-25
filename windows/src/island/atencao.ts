@@ -21,7 +21,10 @@ import type { IslandViewName } from "../core/layout";
 import { State } from "../core/state";
 import { lightPillTask, type PillAlertHost } from "./pill-alert";
 
-export type AtencaoHost = PillAlertHost;
+export type AtencaoHost = PillAlertHost & {
+  /** Desbloqueou: os personagens voltam a se mover (island.ts). */
+  ensureRunning?(): void;
+};
 
 const RECHECA_MS = 15_000;
 
@@ -39,7 +42,10 @@ export function registerAtencaoHandlers(
   aoLiberarSilencio = onQuietReleased ?? null;
   void onEvent<boolean>("quiet-lock", (locked) => {
     bloqueada = locked;
-    if (!locked) void aoDesbloquear();
+    if (!locked) {
+      island.ensureRunning?.();
+      void aoDesbloquear();
+    }
   });
 }
 

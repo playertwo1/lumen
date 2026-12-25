@@ -1,14 +1,28 @@
 <!doctype html>
-<html lang="en">
-  <head><meta charset="utf-8" /><title>Coucou — hub preview</title></head>
+<html lang="pt-BR">
+  <head><meta charset="utf-8" /><title>Lumen — prévia do Hub (dados falsos)</title></head>
   <body class="settings-window hub-window" style="background: #000; color: #f5f6f8; margin:0">
     <div id="hub"></div>
-    <script>window.__answers = { hub_shown: true };</script>
     <script type="module">
-      import "./tauri-mock.ts";
-      const page = new URLSearchParams(location.search).get("page");
+      // Prévia do Hub num navegador: só dados inventados, nenhum Rust.
+      // ?page=kanban abre a página; ?estado=vazio não responde nada; ?estado=erro recusa todo comando.
+      // Os dados ficam em dev/dados/*.ts, cada um com `export default { comando: resposta }`.
+      const params = new URLSearchParams(location.search);
+      const estado = params.get("estado");
+      const dados = import.meta.glob("./dados/*.ts", { eager: true, import: "default" });
+      const prontos = Object.assign({}, ...Object.values(dados));
+      const base = { hub_shown: true, take_pending_hub_page: params.get("page") };
+      window.__answers =
+        estado === "vazio"
+          ? base
+          : estado === "erro"
+            ? new Proxy(base, {
+                get: (alvo, cmd) =>
+                  cmd in alvo ? alvo[cmd] : () => Promise.reject(new Error("falha de teste")),
+              })
+            : { ...base, ...prontos };
+      await import("./tauri-mock.ts");
       await import("/src/settings/main.ts");
-      if (page) setTimeout(() => window.__emit("hub-page", page), 300);
     </script>
   </body>
 </html>

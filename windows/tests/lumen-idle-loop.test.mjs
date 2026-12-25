@@ -131,3 +131,24 @@ test("framePlan: escondida só roda para terminar a geometria, acordada roda, re
     kind: "stop",
   });
 });
+
+test("framePlan: só os laços dos personagens andam compassados e param com a tela bloqueada", () => {
+  const base = {
+    hidden: false,
+    hiddenBusy: false,
+    awake: true,
+    loopOnly: true,
+    idlePending: false,
+    nextIdleIn: Infinity,
+  };
+  const plan = framePlan(base);
+  assert.equal(plan.kind, "pace");
+  // O sono acaba antes do segundo quadro de 60 Hz: cerca de 30 por segundo.
+  assert.ok(plan.ms > 1000 / 60 && plan.ms < 2000 / 60, `${plan.ms} ms`);
+  assert.deepEqual(framePlan({ ...base, locked: true }), { kind: "stop" });
+  // Geometria, vista ou ponteiro na ilha: a taxa da tela, bloqueada ou não.
+  for (const locked of [false, true])
+    assert.deepEqual(framePlan({ ...base, loopOnly: false, locked }), {
+      kind: "frame",
+    });
+});

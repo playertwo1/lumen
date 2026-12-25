@@ -6,6 +6,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createFpsMeter } from "../src/hub/fpsMeter.ts";
 import {
+  frameDelay,
   frameDue,
   frameInterval,
   onScreen,
@@ -70,6 +71,37 @@ test("com o foco, uma tela de 60, 120 ou 144 Hz desenha todos os quadros", () =>
   assert.equal(drawnIn(60, frameInterval(true), 0.7), 60);
   assert.equal(drawnIn(120, frameInterval(true), 0.7), 120);
   assert.equal(drawnIn(144, frameInterval(true), 0.7), 144);
+});
+
+// Um laço que dorme entre os quadros (ask, em hero.ts): quantos quadros a tela
+// produz e quantos são desenhados em um segundo.
+function pacedIn(hz, interval) {
+  let lastDrawn = -Infinity;
+  let asked = 0;
+  let drawn = 0;
+  for (let vsync = 0, wake = 0; vsync < hz; vsync++) {
+    const now = vsync * (1000 / hz);
+    if (now < wake) continue;
+    asked++;
+    if (!frameDue(now, lastDrawn, interval)) continue;
+    drawn++;
+    lastDrawn = now;
+    wake = now + frameDelay(now, lastDrawn, interval);
+  }
+  return { asked, drawn };
+}
+
+test("em foco sem ninguém mexendo, 30 por segundo, sem pedir os quadros do meio", () => {
+  assert.equal(frameInterval(true, true), 0);
+  assert.equal(frameDelay(100, 100, frameInterval(true, true)), 0);
+  for (const hz of [60, 120]) {
+    const { asked, drawn } = pacedIn(hz, frameInterval(true, false));
+    assert.equal(drawn, 30, `${hz} Hz`);
+    assert.equal(asked, 30, `${hz} Hz pediu ${asked} quadros`);
+  }
+  // Atrás de outras janelas continua 10, mexendo ou não.
+  assert.equal(frameInterval(false, false), frameInterval(false, true));
+  assert.equal(pacedIn(120, frameInterval(false)).drawn, 10);
 });
 
 test("atrás de outras janelas, telas de 60 e 120 Hz desenham 10 quadros por segundo", () => {
