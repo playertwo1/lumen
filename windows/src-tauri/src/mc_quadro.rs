@@ -1239,24 +1239,26 @@ impl StoreMc {
         regra.repo = limpar_repo(&regra.repo)?;
         regra.wip_limit = clamp_wip(regra.wip_limit);
         let mut env = self.estado.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut candidato = env.clone();
         // Piloto: mantém o projeto existente atualizado ou adiciona se for o primeiro / explícito.
-        if let Some(pos) = env
+        if let Some(pos) = candidato
             .projetos
             .iter()
             .position(|p| p.repo.eq_ignore_ascii_case(&regra.repo))
         {
             if !mcp_informado {
-                regra.mcp_habilitado = env.projetos[pos].mcp_habilitado;
+                regra.mcp_habilitado = candidato.projetos[pos].mcp_habilitado;
             }
-            env.projetos[pos] = regra.clone();
+            candidato.projetos[pos] = regra.clone();
         } else {
             if !mcp_informado {
                 regra.mcp_habilitado = false;
             }
-            env.projetos.push(regra.clone());
+            candidato.projetos.push(regra.clone());
         }
-        env.updated_at = agora;
-        salvar_em(&self.dir, &env)?;
+        candidato.updated_at = agora;
+        salvar_em(&self.dir, &candidato)?;
+        *env = candidato;
         Ok(regra)
     }
 
@@ -1275,11 +1277,18 @@ impl StoreMc {
         }
         tarefa.task_id = id;
         tarefa.project_repo = limpar_repo(&tarefa.project_repo)?;
-        // Deduplica IDs de dependência mantendo a primeira ocorrência.
+        // Normaliza e deduplica IDs de dependência mantendo a primeira ocorrência.
         let mut vistos = HashSet::new();
-        tarefa
-            .dependencias
-            .retain(|d| !d.task_id.trim().is_empty() && vistos.insert(d.task_id.clone()));
+        tarefa.dependencias.retain_mut(|d| {
+            let trimmed = d.task_id.trim();
+            if trimmed.is_empty() {
+                return false;
+            }
+            if trimmed.len() != d.task_id.len() {
+                d.task_id = trimmed.to_string();
+            }
+            vistos.insert(d.task_id.clone())
+        });
 
         let mut env = self.estado.lock().unwrap_or_else(PoisonError::into_inner);
         let mut candidato = env.clone();
@@ -1362,6 +1371,12 @@ impl StoreMc {
             }
             candidato.tarefas[pos] = tarefa.clone();
         } else {
+            if let Some(esp) = expected_version {
+                return Err(format!(
+                    "Tarefa \"{}\" não encontrada para atualizar (versão esperada {esp}).",
+                    tarefa.task_id
+                ));
+            }
             // MC06: tarefa nova começa sempre com evidências vazias; payload não forja aceite.
             tarefa.evidencias = EvidenciasTecnicas::default();
             if tarefa.estado == EstadoTarefa::Concluido {
@@ -3002,6 +3017,118 @@ mod tests {
         assert_eq!(updated.scope_out, vec!["todo.json"]);
         assert_eq!(updated.criterios_aceite.len(), 1);
         assert_eq!(updated.versao_criterio, 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn salvar_projeto_nao_muta_memoria_quando_persistencia_falha() {
+        let dir = temp_dir("salvar-proj-atomico");
+        let store = StoreMc::abrir(dir.clone());
+        store
+            .salvar_projeto(
+                ProjetoRegra {
+                    repo: "dono/piloto".into(),
+                    wip_limit: 2,
+                    ..ProjetoRegra::default()
+                },
+                100,
+            )
+            .unwrap();
+
+        // Troca o diretório por um arquivo comum para provocar falha determinística em `salvar_em`.
+        std::fs::remove_dir_all(&dir).unwrap();
+        std::fs::write(&dir, b"bloqueio").unwrap();
+
+        assert!(store
+            .salvar_projeto(
+                ProjetoRegra {
+                    repo: "dono/piloto".into(),
+                    wip_limit: 5,
+                    ..ProjetoRegra::default()
+                },
+                200,
+            )
+            .is_err());
+        assert!(store
+            .salvar_projeto(
+                ProjetoRegra {
+                    repo: "dono/outro".into(),
+                    wip_limit: 3,
+                    ..ProjetoRegra::default()
+                },
+                210,
+            )
+            .is_err());
+
+        let visao = store.visao(false);
+        assert_eq!(visao.updated_at, 100);
+        assert_eq!(visao.projetos.len(), 1);
+        assert_eq!(visao.projetos[0].repo, "dono/piloto");
+        assert_eq!(visao.projetos[0].wip_limit, 2);
+
+        let _ = std::fs::remove_file(&dir);
+    }
+
+    #[test]
+    fn salvar_tarefa_recusa_expected_version_em_insercao() {
+        let dir = temp_dir("salvar-insert-cas");
+        let store = StoreMc::abrir(dir.clone());
+
+        let err = store
+            .salvar_tarefa(tarefa_base("t-nova", "dono/piloto"), Some(1), 100)
+            .unwrap_err();
+        assert!(err.contains("não encontrada"));
+        assert!(store
+            .salvar_tarefa(tarefa_base("t-nova", "dono/piloto"), Some(0), 100)
+            .is_err());
+        assert!(store.visao(false).tarefas.is_empty());
+
+        let criada = store
+            .salvar_tarefa(tarefa_base("t-nova", "dono/piloto"), None, 100)
+            .unwrap();
+        assert_eq!(criada.version, 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn salvar_tarefa_normaliza_e_deduplica_dependencias_com_espacos() {
+        let dir = temp_dir("salvar-dep-trim");
+        let store = StoreMc::abrir(dir.clone());
+        store
+            .salvar_tarefa(tarefa_base("t1", "dono/piloto"), None, 100)
+            .unwrap();
+
+        let mut t2 = tarefa_base("t2", "dono/piloto");
+        t2.dependencias = vec![
+            DependenciaTarefa {
+                task_id: " t1 ".into(),
+                modo: ModoDependencia::Concluido,
+                motivo_dispensa: None,
+            },
+            DependenciaTarefa {
+                task_id: "t1".into(),
+                modo: ModoDependencia::Dispensado,
+                motivo_dispensa: Some("duplicada".into()),
+            },
+            DependenciaTarefa {
+                task_id: "   ".into(),
+                modo: ModoDependencia::Concluido,
+                motivo_dispensa: None,
+            },
+            DependenciaTarefa {
+                task_id: "\tt1\n".into(),
+                modo: ModoDependencia::Dispensado,
+                motivo_dispensa: Some("outra".into()),
+            },
+        ];
+
+        let salva = store.salvar_tarefa(t2, None, 110).unwrap();
+        assert_eq!(salva.dependencias.len(), 1);
+        assert_eq!(salva.dependencias[0].task_id, "t1");
+        assert_eq!(salva.dependencias[0].modo, ModoDependencia::Concluido);
+        assert!(salva.dependencias[0].motivo_dispensa.is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }
