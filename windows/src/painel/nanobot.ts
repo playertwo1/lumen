@@ -2,7 +2,12 @@
 // Todo texto entra via textContent; nunca HTML cru. Sem nanobot ou Ollama, mostra
 // apenas instruções manuais e nunca instala nem baixa nada.
 
-import type { NanobotMessage, NanobotProviderStatus } from "../core/bridge";
+import type {
+  NanobotMessage,
+  NanobotProviderStatus,
+  NanobotStreamEvent,
+} from "../core/bridge";
+import { alertBanner, announce } from "../core/live-region";
 import {
   findNanobotProvider,
   isNanobotBusy,
@@ -10,7 +15,8 @@ import {
   type NanobotViewState,
 } from "../core/nanobot";
 import { t } from "../i18n/i18n";
-import { h, scrollableRegion } from "../views/dom";
+import { armedActionButton, h, scrollableRegion } from "../views/dom";
+import { type BottomPin, pinToBottom } from "../views/stick-to-bottom";
 
 export interface NanobotPaneCallbacks {
   onSend: (text: string) => void;
@@ -331,18 +337,81 @@ function modelPickerPanel(
   );
 }
 
-export function nanobotPane(
-  state: NanobotViewState,
-  cb: NanobotPaneCallbacks,
-): HTMLElement {
-  const status = state.status;
-  const busy = isNanobotBusy(state);
-  const ready = isNanobotReady(status);
-  const hasMessages = state.messages.length > 0 || state.streamingId !== null;
+export interface NanobotPaneController {
+  readonly el: HTMLElement;
+  sync(state: NanobotViewState): void;
+  applyEvent(state: NanobotViewState, event: NanobotStreamEvent): void;
+  stickToBottom(): void;
+  destroy(): void;
+}
 
-  const modelButtonText = status?.model
-    ? `${t("Model")}: ${status.model}`
-    : t("Model");
+function setDisabled(
+  el: HTMLButtonElement | HTMLTextAreaElement,
+  disabled: boolean,
+) {
+  el.disabled = disabled;
+  if (disabled) el.setAttribute("disabled", "");
+  else el.removeAttribute("disabled");
+}
+
+function bannerSignature(state: NanobotViewState): string {
+  const s = state.status;
+  if (!s) return "none";
+  return [
+    s.ephemeral ? "1" : "0",
+    s.nanobotInstalled ? "1" : "0",
+    s.usesLocalOllama ? "1" : "0",
+    s.ollamaReachable ? "1" : "0",
+    s.configPath ?? "",
+  ].join("|");
+}
+
+function pickerSignature(state: NanobotViewState): string {
+  if (!state.pickerOpen) return "closed";
+  const s = state.status;
+  const providers = (s?.providers ?? [])
+    .map((p) => `${p.id}:${p.configured ? "1" : "0"}:${p.apiBase}`)
+    .join(",");
+  return [
+    state.pickerProvider,
+    state.pickerBusy ? "1" : "0",
+    state.pickerMessage ?? "",
+    state.pickerError ?? "",
+    s?.model ?? "",
+    s?.nanobotInstalled ? "1" : "0",
+    providers,
+  ].join("|");
+}
+
+export function createNanobotPaneController(
+  initialState: NanobotViewState,
+  cb: NanobotPaneCallbacks,
+): NanobotPaneController {
+  let currentState = initialState;
+  let destroyed = false;
+
+  const modelBtn = h("button", {
+    type: "button",
+    class: "pn-btn pn-nb-model-btn",
+    "aria-expanded": "false",
+    "aria-label": t("Choose model and account"),
+    text: t("Model"),
+    onclick: cb.onTogglePicker,
+  }) as HTMLButtonElement;
+
+  const clearBtn = armedActionButton({
+    idleText: t("Clear conversation"),
+    armedText: t("Confirm: clear conversation"),
+    manageBusy: false,
+    isBusy: () => isNanobotBusy(currentState),
+    attrs: {
+      class: "pn-btn pn-nb-clear",
+    },
+    onConfirm: () => {
+      cb.onClear();
+    },
+  });
+
   const head = h(
     "div",
     { class: "pn-nb-head" },
@@ -350,127 +419,81 @@ export function nanobotPane(
       "div",
       { class: "pn-nb-head-left" },
       h("h2", { class: "pn-title pn-nb-title", text: "nanobot" }),
-      h("button", {
-        type: "button",
-        class: state.pickerOpen
-          ? "pn-btn primary pn-nb-model-btn"
-          : "pn-btn pn-nb-model-btn",
-        "aria-expanded": String(state.pickerOpen),
-        "aria-label": t("Choose model and account"),
-        text: modelButtonText,
-        onclick: cb.onTogglePicker,
-      }),
+      modelBtn,
     ),
-    hasMessages
-      ? h("button", {
-          type: "button",
-          class: "pn-btn pn-nb-clear",
-          text: t("Clear conversation"),
-          disabled: busy,
-          onclick: cb.onClear,
-        })
-      : null,
   );
-
-  const picker = state.pickerOpen ? modelPickerPanel(state, cb) : null;
-
-  const banners: HTMLElement[] = [];
-  if (status?.ephemeral) {
-    banners.push(
-      h("div", {
-        class: "pn-nb-ephemeral",
-        text: t(
-          "System vault unavailable: this conversation stays in memory only.",
-        ),
-      }),
-    );
-  }
-  if (status && !status.nanobotInstalled) {
-    banners.push(
-      setupNotice(
-        t("nanobot is not installed"),
-        t(
-          "Lumen does not install nanobot or download models automatically. Install it manually in your terminal and check again.",
-        ),
-        ["uv tool install nanobot-ai", "pip install nanobot-ai"],
-        status.configPath,
-        cb.onRetry,
-      ),
-    );
-  } else if (status?.usesLocalOllama && !status.ollamaReachable) {
-    banners.push(
-      setupNotice(
-        t("Ollama is not reachable locally"),
-        t(
-          "Start Ollama locally (ollama serve) and pull a model (for example: ollama pull llama3.2). Lumen never downloads models automatically. You can change the model in config.json.",
-        ),
-        ["ollama serve", "ollama pull llama3.2"],
-        status.configPath,
-        cb.onRetry,
-      ),
-    );
-  }
-
-  const logItems: HTMLElement[] = [];
-  if (state.messages.length === 0 && !state.streamingId) {
-    logItems.push(
-      h("div", {
-        class: "pn-nb-empty",
-        text: t(
-          "Start a conversation with nanobot. Work requests for Claude, Codex or agy appear as a card and only run after your click.",
-        ),
-      }),
-    );
-  } else {
-    for (const msg of state.messages as NanobotMessage[]) {
-      logItems.push(messageBubble(msg.role, msg.content));
-    }
-    if (state.streamingId !== null) {
-      logItems.push(
-        messageBubble("assistant", state.streamingText || t("Thinking…"), true),
-      );
-    }
-  }
 
   const log = scrollableRegion(
-    h(
-      "div",
-      {
-        class: "pn-nb-log",
-        role: "log",
-        "aria-live": "polite",
-      },
-      ...logItems,
-    ),
+    h("div", {
+      class: "pn-nb-log",
+      role: "log",
+      "aria-live": "polite",
+    }),
     t("Conversation with nanobot"),
   );
+  const pin: BottomPin = pinToBottom(log);
 
-  const errorBanner = state.error
-    ? h("div", {
-        class: "pn-nb-error",
-        text: state.error,
-      })
-    : null;
+  let emptyEl: HTMLElement | null = null;
+  const messageNodes = new Map<string, HTMLElement>();
+  let streamingEl: HTMLElement | null = null;
+  let streamingTextEl: HTMLElement | null = null;
+
+  let pickerEl: HTMLElement | null = null;
+  let lastPickerKey = "closed";
+
+  let bannerEls: HTMLElement[] = [];
+  let lastBannerKey = "";
+
+  let errorEl: HTMLElement | null = null;
+  let errorTextEl: HTMLElement | null = null;
+  let retryBtn: HTMLButtonElement | null = null;
 
   const textarea = h("textarea", {
     class: "pn-nb-input",
     rows: "2",
     placeholder: t("Ask nanobot or request work for your agents…"),
     "aria-label": t("nanobot message"),
-    disabled: busy || !ready,
   }) as HTMLTextAreaElement;
-  textarea.value = state.draft;
+
+  const updateSendDisabled = () => {
+    const ready = isNanobotReady(currentState.status);
+    setDisabled(sendBtn, !ready || !textarea.value.trim());
+  };
 
   const submit = () => {
     const text = textarea.value.trim();
-    if (!text || busy || !ready) return;
+    if (
+      !text ||
+      isNanobotBusy(currentState) ||
+      !isNanobotReady(currentState.status)
+    ) {
+      return;
+    }
     textarea.value = "";
     cb.onDraftChange("");
+    updateSendDisabled();
     cb.onSend(text);
   };
 
+  const sendBtn = h("button", {
+    type: "button",
+    class: "pn-btn primary pn-nb-send",
+    text: t("Send"),
+    onclick: submit,
+  }) as HTMLButtonElement;
+
+  const stopBtn = h("button", {
+    type: "button",
+    class: "pn-btn pn-nb-stop",
+    text: t("Stop"),
+    onclick: cb.onStop,
+  }) as HTMLButtonElement;
+
+  let activeActionBtn: HTMLButtonElement = sendBtn;
+
   textarea.addEventListener("input", () => {
     cb.onDraftChange(textarea.value);
+    if (activeActionBtn === sendBtn) updateSendDisabled();
   });
   textarea.addEventListener("keydown", (ev: KeyboardEvent) => {
     if (ev.key === "Enter" && !ev.shiftKey) {
@@ -478,29 +501,6 @@ export function nanobotPane(
       submit();
     }
   });
-
-  const actionBtn = busy
-    ? h("button", {
-        type: "button",
-        class: "pn-btn pn-nb-stop",
-        text: t("Stop"),
-        onclick: cb.onStop,
-      })
-    : h("button", {
-        type: "button",
-        class: "pn-btn primary pn-nb-send",
-        text: t("Send"),
-        disabled: !ready || !state.draft.trim(),
-        onclick: submit,
-      });
-
-  // Atualiza disabled do botão Enviar enquanto digita sem redesenhar toda a aba.
-  if (!busy) {
-    const sendBtn = actionBtn as HTMLButtonElement;
-    textarea.addEventListener("input", () => {
-      sendBtn.disabled = !ready || !textarea.value.trim();
-    });
-  }
 
   const composer = h(
     "form",
@@ -512,20 +512,359 @@ export function nanobotPane(
       },
     },
     textarea,
-    actionBtn,
+    sendBtn,
   );
 
-  return h(
+  const root = h(
     "section",
     {
       class: "pn-nb",
       "aria-label": t("Conversation with nanobot"),
     },
     head,
-    picker,
-    ...banners,
     log,
-    errorBanner,
     composer,
   );
+
+  function ensureEmptyNotice() {
+    if (!emptyEl) {
+      emptyEl = h("div", {
+        class: "pn-nb-empty",
+        text: t(
+          "Start a conversation with nanobot. Work requests for Claude, Codex or agy appear as a card and only run after your click.",
+        ),
+      });
+    }
+    if (emptyEl.parentNode !== log) {
+      log.append(emptyEl);
+    }
+  }
+
+  function removeEmptyNotice() {
+    if (emptyEl?.parentNode) emptyEl.remove();
+  }
+
+  function removeStreamingBubble() {
+    if (streamingEl) {
+      streamingEl.remove();
+      streamingEl = null;
+      streamingTextEl = null;
+    }
+  }
+
+  function ensureStreamingBubble(text: string) {
+    removeEmptyNotice();
+    const display = text || t("Thinking…");
+    if (!streamingEl) {
+      streamingEl = messageBubble("assistant", display, true);
+      streamingTextEl = streamingEl.firstElementChild as HTMLElement | null;
+      log.append(streamingEl);
+      return;
+    }
+    if (streamingTextEl) streamingTextEl.textContent = display;
+    if (log.children[log.children.length - 1] !== streamingEl) {
+      log.append(streamingEl);
+    }
+  }
+
+  function syncHeader(state: NanobotViewState) {
+    const busy = isNanobotBusy(state);
+    const hasMessages = state.messages.length > 0 || state.streamingId !== null;
+    const modelButtonText = state.status?.model
+      ? `${t("Model")}: ${state.status.model}`
+      : t("Model");
+    modelBtn.textContent = modelButtonText;
+    modelBtn.className = state.pickerOpen
+      ? "pn-btn primary pn-nb-model-btn"
+      : "pn-btn pn-nb-model-btn";
+    modelBtn.setAttribute("aria-expanded", String(state.pickerOpen));
+
+    if (hasMessages) {
+      if (clearBtn.el.parentNode !== head) head.append(clearBtn.el);
+      if (busy) {
+        clearBtn.disarm();
+        setDisabled(clearBtn.el, true);
+      } else {
+        setDisabled(clearBtn.el, false);
+        if (clearBtn.state === "idle") {
+          clearBtn.setIdleText(t("Clear conversation"));
+        }
+      }
+    } else {
+      clearBtn.disarm();
+      if (clearBtn.el.parentNode) clearBtn.el.remove();
+    }
+  }
+
+  function syncPicker(state: NanobotViewState) {
+    const nextKey = pickerSignature(state);
+    if (nextKey === lastPickerKey) return;
+    lastPickerKey = nextKey;
+    if (!state.pickerOpen) {
+      if (pickerEl) {
+        pickerEl.remove();
+        pickerEl = null;
+      }
+      return;
+    }
+    const nextPicker = modelPickerPanel(state, cb);
+    if (pickerEl) {
+      pickerEl.replaceWith(nextPicker);
+    } else {
+      const anchor = bannerEls[0] ?? log;
+      root.insertBefore(nextPicker, anchor);
+    }
+    pickerEl = nextPicker;
+  }
+
+  function syncBanners(state: NanobotViewState) {
+    const nextKey = bannerSignature(state);
+    if (nextKey === lastBannerKey) return;
+    lastBannerKey = nextKey;
+    for (const el of bannerEls) el.remove();
+    bannerEls = [];
+    const status = state.status;
+    if (status?.ephemeral) {
+      bannerEls.push(
+        h("div", {
+          class: "pn-nb-ephemeral",
+          text: t(
+            "System vault unavailable: this conversation stays in memory only.",
+          ),
+        }),
+      );
+    }
+    if (status && !status.nanobotInstalled) {
+      bannerEls.push(
+        setupNotice(
+          t("nanobot is not installed"),
+          t(
+            "Lumen does not install nanobot or download models automatically. Install it manually in your terminal and check again.",
+          ),
+          ["uv tool install nanobot-ai", "pip install nanobot-ai"],
+          status.configPath,
+          cb.onRetry,
+        ),
+      );
+    } else if (status?.usesLocalOllama && !status.ollamaReachable) {
+      bannerEls.push(
+        setupNotice(
+          t("Ollama is not reachable locally"),
+          t(
+            "Start Ollama locally (ollama serve) and pull a model (for example: ollama pull llama3.2). Lumen never downloads models automatically. You can change the model in config.json.",
+          ),
+          ["ollama serve", "ollama pull llama3.2"],
+          status.configPath,
+          cb.onRetry,
+        ),
+      );
+    }
+    for (const el of bannerEls) {
+      root.insertBefore(el, log);
+    }
+  }
+
+  function syncMessages(state: NanobotViewState) {
+    const messages = state.messages as NanobotMessage[];
+    if (messages.length === 0 && state.streamingId === null) {
+      for (const el of messageNodes.values()) el.remove();
+      messageNodes.clear();
+      removeStreamingBubble();
+      ensureEmptyNotice();
+      return;
+    }
+    removeEmptyNotice();
+
+    const nextIds = new Set(messages.map((m) => m.id));
+    for (const [id, el] of messageNodes) {
+      if (!nextIds.has(id)) {
+        el.remove();
+        messageNodes.delete(id);
+      }
+    }
+
+    const expectedNodes: HTMLElement[] = [];
+    for (const msg of messages) {
+      let node = messageNodes.get(msg.id);
+      if (!node) {
+        node = messageBubble(msg.role, msg.content);
+        messageNodes.set(msg.id, node);
+      } else {
+        const textEl = node.firstElementChild as HTMLElement | null;
+        if (textEl && textEl.textContent !== msg.content) {
+          textEl.textContent = msg.content;
+        }
+      }
+      expectedNodes.push(node);
+    }
+
+    for (let i = 0; i < expectedNodes.length; i++) {
+      const node = expectedNodes[i];
+      const currentAtIdx = log.children[i] ?? null;
+      if (currentAtIdx !== node) {
+        log.insertBefore(node, currentAtIdx);
+      }
+    }
+
+    if (state.streamingId !== null) {
+      ensureStreamingBubble(state.streamingText);
+    } else {
+      removeStreamingBubble();
+    }
+  }
+
+  function syncError(state: NanobotViewState) {
+    const loadFailed = state.loaded && !state.loading && state.status === null;
+    const message =
+      state.error ?? (loadFailed ? t("Could not load nanobot.") : null);
+    if (!message) {
+      if (errorEl) {
+        errorEl.remove();
+        errorEl = null;
+        errorTextEl = null;
+        retryBtn = null;
+      }
+      return;
+    }
+    const showRetry = state.status === null;
+    if (!errorEl) {
+      errorTextEl = h("span", {
+        class: "pn-nb-error-text",
+        text: message,
+      });
+      errorEl = alertBanner(
+        {
+          class: "pn-nb-error",
+          dedupeKey: "nanobot:error",
+        },
+        errorTextEl,
+      );
+      root.insertBefore(errorEl, composer);
+    } else if (errorTextEl && errorTextEl.textContent !== message) {
+      errorTextEl.textContent = message;
+      announce(message, { politeness: "assertive" });
+    }
+
+    if (showRetry) {
+      if (!retryBtn) {
+        retryBtn = h("button", {
+          type: "button",
+          class: "pn-btn pn-nb-retry",
+          text: t("Retry"),
+          onclick: cb.onRetry,
+        }) as HTMLButtonElement;
+      }
+      if (retryBtn.parentNode !== errorEl) {
+        errorEl.append(retryBtn);
+      }
+    } else if (retryBtn?.parentNode) {
+      retryBtn.remove();
+    }
+  }
+
+  function syncComposer(state: NanobotViewState) {
+    const busy = isNanobotBusy(state);
+    const ready = isNanobotReady(state.status);
+    setDisabled(textarea, busy || !ready);
+    if (textarea.value !== state.draft) {
+      textarea.value = state.draft;
+    }
+    const desiredBtn = busy ? stopBtn : sendBtn;
+    if (activeActionBtn !== desiredBtn) {
+      activeActionBtn.replaceWith(desiredBtn);
+      activeActionBtn = desiredBtn;
+    }
+    if (!busy) updateSendDisabled();
+  }
+
+  function sync(state: NanobotViewState) {
+    if (destroyed) return;
+    currentState = state;
+    syncHeader(state);
+    syncPicker(state);
+    syncBanners(state);
+    syncMessages(state);
+    syncError(state);
+    syncComposer(state);
+  }
+
+  function applyEvent(state: NanobotViewState, event: NanobotStreamEvent) {
+    if (destroyed) return;
+    currentState = state;
+    if (event.kind === "delta") {
+      const created = !streamingEl;
+      ensureStreamingBubble(state.streamingText);
+      if (created) {
+        syncHeader(state);
+        syncComposer(state);
+      }
+      pin.follow();
+      return;
+    }
+    if (event.kind === "start") {
+      ensureStreamingBubble(state.streamingText);
+      syncError(state);
+      syncHeader(state);
+      syncComposer(state);
+      pin.follow();
+      return;
+    }
+    if (event.kind === "done") {
+      removeStreamingBubble();
+      syncMessages(state);
+      syncError(state);
+      syncHeader(state);
+      syncComposer(state);
+      pin.follow();
+      return;
+    }
+    if (event.kind === "note") {
+      syncMessages(state);
+      syncHeader(state);
+      pin.follow();
+      return;
+    }
+    if (event.kind === "error") {
+      removeStreamingBubble();
+      if (state.messages.length === 0) ensureEmptyNotice();
+      syncError(state);
+      syncHeader(state);
+      syncComposer(state);
+      pin.follow();
+      return;
+    }
+    sync(state);
+  }
+
+  sync(initialState);
+
+  return {
+    el: root,
+    sync,
+    applyEvent,
+    stickToBottom() {
+      if (!destroyed) pin.stick();
+    },
+    destroy() {
+      if (destroyed) return;
+      destroyed = true;
+      pin.destroy();
+      clearBtn.disarm();
+      messageNodes.clear();
+      streamingEl = null;
+      streamingTextEl = null;
+      pickerEl = null;
+      bannerEls = [];
+      errorEl = null;
+      errorTextEl = null;
+      retryBtn = null;
+    },
+  };
+}
+
+export function nanobotPane(
+  state: NanobotViewState,
+  cb: NanobotPaneCallbacks,
+): HTMLElement {
+  return createNanobotPaneController(state, cb).el;
 }
