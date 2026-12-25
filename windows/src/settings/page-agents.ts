@@ -337,7 +337,7 @@ const PLAN_SETTINGS_TEXT = {
   },
 };
 
-function planSection(status: HookStatus): HTMLElement {
+export function planSection(status: HookStatus): HTMLElement {
   const body = h("div", { class: "stack-12" });
   const section = anchor(
     "agents.plan",
@@ -360,6 +360,7 @@ function planSection(status: HookStatus): HTMLElement {
   };
 
   function draw() {
+    const relayMissing = !status.planRelayInstalled && !status.hookReady;
     // The switch shows "on" while the install it asked for is being reviewed.
     const sw = toggle(settingsState.settings.showPlanInNotch, (on) => {
       if (!on) {
@@ -369,6 +370,7 @@ function planSection(status: HookStatus): HTMLElement {
         settingsState.settings.showPlanInNotch = true;
         void save();
       } else {
+        if (!status.hookReady) return;
         // Turned on before the relay is in: install it first; it stays on once confirmed.
         void reviewDiffChange({
           container: body,
@@ -383,6 +385,10 @@ function planSection(status: HookStatus): HTMLElement {
       }
     });
     sw.setAttribute("data-focus-key", "plan-show-notch");
+    if (relayMissing) {
+      (sw as HTMLButtonElement).disabled = true;
+      sw.title = t("The relay isn't installed yet.");
+    }
     const swCompact = toggle(
       settingsState.settings.showPlanInCompactIsland,
       (on) => {
@@ -393,6 +399,7 @@ function planSection(status: HookStatus): HTMLElement {
           settingsState.settings.showPlanInCompactIsland = true;
           void save();
         } else {
+          if (!status.hookReady) return;
           void reviewDiffChange({
             container: body,
             ...claudeDiffOptions(STATUS_LINE_CHANGE, true),
@@ -407,6 +414,10 @@ function planSection(status: HookStatus): HTMLElement {
       },
     );
     swCompact.setAttribute("data-focus-key", "plan-show-compact");
+    if (relayMissing) {
+      (swCompact as HTMLButtonElement).disabled = true;
+      swCompact.title = t("The relay isn't installed yet.");
+    }
     const swCodex = toggle(
       settingsState.settings.showCodexPlanInNotch,
       (on) => {
@@ -431,6 +442,37 @@ function planSection(status: HookStatus): HTMLElement {
       },
     );
     swAlerts.setAttribute("data-focus-key", "plan-threshold-alerts");
+    const relayButton = status.planRelayInstalled
+      ? h("button", {
+          class: "danger",
+          "data-focus-key": "plan-relay-toggle",
+          text: t("Uninstall relay…"),
+          onclick: () =>
+            void reviewDiffChange({
+              container: body,
+              ...claudeDiffOptions(STATUS_LINE_CHANGE, false),
+              onCancel: redraw,
+              onApplied: () => void rebuild(),
+            }),
+        })
+      : h("button", {
+          class: "primary",
+          "data-focus-key": "plan-relay-toggle",
+          text: t("Install relay…"),
+          onclick: () => {
+            if (!status.hookReady) return;
+            void reviewDiffChange({
+              container: body,
+              ...claudeDiffOptions(STATUS_LINE_CHANGE, true),
+              onCancel: redraw,
+              onApplied: () => void rebuild(),
+            });
+          },
+        });
+    if (relayMissing) {
+      relayButton.disabled = true;
+      relayButton.title = t("The relay isn't installed yet.");
+    }
     body.append(
       h("div", {
         class: "hint",
@@ -448,31 +490,7 @@ function planSection(status: HookStatus): HTMLElement {
           class: "hint",
           text: status.planRelayInstalled ? t("installed") : t("not installed"),
         }),
-        status.planRelayInstalled
-          ? h("button", {
-              class: "danger",
-              "data-focus-key": "plan-relay-toggle",
-              text: t("Uninstall relay…"),
-              onclick: () =>
-                void reviewDiffChange({
-                  container: body,
-                  ...claudeDiffOptions(STATUS_LINE_CHANGE, false),
-                  onCancel: redraw,
-                  onApplied: () => void rebuild(),
-                }),
-            })
-          : h("button", {
-              class: "primary",
-              "data-focus-key": "plan-relay-toggle",
-              text: t("Install relay…"),
-              onclick: () =>
-                void reviewDiffChange({
-                  container: body,
-                  ...claudeDiffOptions(STATUS_LINE_CHANGE, true),
-                  onCancel: redraw,
-                  onApplied: () => void rebuild(),
-                }),
-            }),
+        relayButton,
       ),
       // Codex: nothing to install, Coucou asks the Codex CLI when the pill shows.
       h("div", { class: "hint", text: PLAN_SETTINGS_TEXT.codex }),

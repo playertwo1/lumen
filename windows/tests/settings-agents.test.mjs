@@ -13,9 +13,12 @@ Object.defineProperty(globalThis, "navigator", {
 
 installFakeDom();
 document.documentElement = { dir: "ltr", lang: "en", dataset: {} };
+document.getElementById = () => null;
 
-const { setLanguage } = await import("../src/i18n/i18n.ts");
+const { setLanguage, t } = await import("../src/i18n/i18n.ts");
 const { agentsSection } = await import("../src/settings/agents.ts");
+const { configureSettingsForTest } = await import("../src/settings/context.ts");
+const { planSection } = await import("../src/settings/page-agents.ts");
 const { DIFF_REVIEW_TEXT, statusDot } = await import(
   "../src/settings/parts.ts"
 );
@@ -121,6 +124,14 @@ beforeEach(() => {
       if (target) target.installed = args.install;
       return target ? `${target.path}.bak` : "";
     }
+    if (cmd === "status_line_preview") {
+      return {
+        diff: args.install ? "+statusLine" : "-statusLine",
+        backup: "C:\\Users\\tester\\.claude\\settings.json.bak",
+        fingerprint: `fp-sl-${args.install ? "in" : "rm"}`,
+      };
+    }
+    if (cmd === "save_settings") return null;
     return originalInvoke(cmd, args);
   };
 });
@@ -302,6 +313,140 @@ test("agentsSection mounts T3 account blocks and wires T3 diff-review install/re
     .find("button")
     .filter((b) => b.textContent === "Remove");
   assert.equal(removeButtons.length, 2);
+});
+
+test("agentsSection disables T3 account install/reinstall when hookReady is false but keeps remove enabled", async () => {
+  agentsList[2].hookReady = false;
+  const section = agentsSection([agentsList[2]]);
+  await settle();
+
+  const buttons = section.find("button");
+  const t3Install = buttons.find(
+    (b) => b.textContent === "Install the account's hooks",
+  );
+  const reinstallButtons = buttons.filter(
+    (b) => b.textContent === "Reinstall…",
+  );
+  const t3Remove = buttons.find((b) => b.textContent === "Remove");
+
+  assert.ok(t3Install);
+  assert.equal(t3Install.disabled, true);
+  assert.equal(t3Install.title, DIFF_REVIEW_TEXT.relayMissing);
+
+  // Both Antigravity itself and the installed T3 account have Reinstall… disabled.
+  assert.equal(reinstallButtons.length, 2);
+  for (const btn of reinstallButtons) {
+    assert.equal(btn.disabled, true);
+    assert.equal(btn.title, DIFF_REVIEW_TEXT.relayMissing);
+  }
+
+  assert.ok(t3Remove);
+  assert.ok(!t3Remove.disabled);
+  await t3Remove.fire("click");
+  await settle();
+  assert.deepEqual(sent("agy_t3_preview"), [
+    { folder: "conta-b", install: false },
+  ]);
+});
+
+test("planSection disables install controls when hookReady is false and relay is not installed", async () => {
+  configureSettingsForTest({
+    initial: {
+      planRelayInstalled: false,
+      showPlanInNotch: false,
+      showPlanInCompactIsland: false,
+    },
+  });
+
+  const section = planSection({
+    installed: false,
+    planRelayInstalled: false,
+    settingsPath: "C:\\Users\\tester\\.claude\\settings.json",
+    hookPath: "C:\\Users\\tester\\bin\\coucou-hook.exe",
+    hookReady: false,
+    relayError: null,
+  });
+
+  const expectedTitle = t("The relay isn't installed yet.");
+  const swNotch = section.querySelector('[data-focus-key="plan-show-notch"]');
+  const swCompact = section.querySelector(
+    '[data-focus-key="plan-show-compact"]',
+  );
+  const installBtn = section.querySelector(
+    '[data-focus-key="plan-relay-toggle"]',
+  );
+  const swCodex = section.querySelector('[data-focus-key="plan-show-codex"]');
+  const swAgy = section.querySelector('[data-focus-key="plan-show-agy"]');
+
+  assert.ok(swNotch);
+  assert.ok(swCompact);
+  assert.ok(installBtn);
+  assert.ok(swCodex);
+  assert.ok(swAgy);
+
+  assert.equal(swNotch.disabled, true);
+  assert.equal(swNotch.title, expectedTitle);
+  assert.equal(swCompact.disabled, true);
+  assert.equal(swCompact.title, expectedTitle);
+  assert.equal(installBtn.textContent, "Install relay…");
+  assert.equal(installBtn.disabled, true);
+  assert.equal(installBtn.title, expectedTitle);
+  assert.ok(!swCodex.disabled);
+  assert.ok(!swAgy.disabled);
+
+  await swNotch.fire("click");
+  await swCompact.fire("click");
+  await installBtn.fire("click");
+  await settle();
+  assert.equal(sent("status_line_preview").length, 0);
+});
+
+test("planSection keeps switches and uninstall enabled when hookReady is false but relay is installed", async () => {
+  const { getSettings } = configureSettingsForTest({
+    initial: {
+      planRelayInstalled: true,
+      showPlanInNotch: true,
+      showPlanInCompactIsland: true,
+    },
+  });
+
+  const section = planSection({
+    installed: true,
+    planRelayInstalled: true,
+    settingsPath: "C:\\Users\\tester\\.claude\\settings.json",
+    hookPath: "C:\\Users\\tester\\bin\\coucou-hook.exe",
+    hookReady: false,
+    relayError: null,
+  });
+
+  const swNotch = section.querySelector('[data-focus-key="plan-show-notch"]');
+  const swCompact = section.querySelector(
+    '[data-focus-key="plan-show-compact"]',
+  );
+  const uninstallBtn = section.querySelector(
+    '[data-focus-key="plan-relay-toggle"]',
+  );
+
+  assert.ok(swNotch);
+  assert.ok(swCompact);
+  assert.ok(uninstallBtn);
+
+  assert.ok(!swNotch.disabled);
+  assert.equal(swNotch.title, "");
+  assert.ok(!swCompact.disabled);
+  assert.equal(swCompact.title, "");
+  assert.equal(uninstallBtn.textContent, "Uninstall relay…");
+  assert.ok(!uninstallBtn.disabled);
+
+  await swNotch.fire("click");
+  await swCompact.fire("click");
+  await settle();
+  assert.equal(getSettings().showPlanInNotch, false);
+  assert.equal(getSettings().showPlanInCompactIsland, false);
+
+  await uninstallBtn.fire("click");
+  await settle();
+  assert.deepEqual(sent("status_line_preview"), [{ install: false }]);
 });
 
 test("agentsSection translates UI strings in pt-BR", () => {

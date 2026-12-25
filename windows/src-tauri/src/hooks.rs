@@ -287,13 +287,20 @@ fn legacy_status_line_previous_path() -> PathBuf {
     settings::hook_exe_path().with_file_name("statusline-previous.json")
 }
 
-fn read_status_line_previous() -> Option<Value> {
-    let bytes = std::fs::read(status_line_previous_path())
-        .or_else(|_| std::fs::read(legacy_status_line_previous_path()))
+fn read_status_line_previous_from(primary: &Path, legacy: &Path) -> Option<Value> {
+    let bytes = std::fs::read(primary)
+        .or_else(|_| std::fs::read(legacy))
         .ok()?;
     serde_json::from_slice::<Value>(&bytes)
         .ok()
         .filter(Value::is_object)
+}
+
+fn read_status_line_previous() -> Option<Value> {
+    read_status_line_previous_from(
+        &status_line_previous_path(),
+        &legacy_status_line_previous_path(),
+    )
 }
 
 /// Moves a saved status line out of bin/ (#855), so an install made before
@@ -351,9 +358,22 @@ fn status_line_settings(
     Ok(Value::Object(root))
 }
 
-fn status_line_edits(install: bool, previous: Option<Value>) -> Vec<FileEdit<'static>> {
+fn ensure_hook_ready_for_install(install: bool, hook_exe: &Path) -> Result<(), String> {
+    if install && !hook_exe.exists() {
+        return Err(crate::i18n::t(
+            "The relay isn't installed yet. Restart Coucou.",
+        ));
+    }
+    Ok(())
+}
+
+fn status_line_edits_at(
+    path: PathBuf,
+    install: bool,
+    previous: Option<Value>,
+) -> Vec<FileEdit<'static>> {
     vec![FileEdit {
-        path: settings_path(),
+        path,
         edit: config_file::json_edit("settings.json".into(), move |current| {
             Ok(Some(status_line_settings(
                 current,
@@ -366,43 +386,76 @@ fn status_line_edits(install: bool, previous: Option<Value>) -> Vec<FileEdit<'st
 
 /// The diff the user has to look at before the relay goes in or out.
 pub fn status_line_preview(install: bool) -> Result<HookPreview, String> {
-    Ok(plan_to_preview(config_file::preview(&status_line_edits(
+    status_line_preview_at(
+        settings_path(),
+        &settings::hook_exe_path(),
         install,
         read_status_line_previous(),
-    ))?))
+    )
+}
+
+fn status_line_preview_at(
+    path: PathBuf,
+    hook_exe: &Path,
+    install: bool,
+    previous: Option<Value>,
+) -> Result<HookPreview, String> {
+    ensure_hook_ready_for_install(install, hook_exe)?;
+    Ok(plan_to_preview(config_file::preview(
+        &status_line_edits_at(path, install, previous),
+    )?))
 }
 
 /// Installs or removes the relay, after the same backup and fingerprint checks as
 /// the hooks. Installing first saves a status line of the user's own, removing
 /// puts it back (or removes the key if there was none).
 pub fn status_line_write(install: bool, fingerprint: &str) -> Result<String, String> {
-    let before = config_file::read(&settings_path())
+    status_line_write_at(
+        settings_path(),
+        &settings::hook_exe_path(),
+        &status_line_previous_path(),
+        &legacy_status_line_previous_path(),
+        install,
+        fingerprint,
+    )
+}
+
+fn status_line_write_at(
+    path: PathBuf,
+    hook_exe: &Path,
+    previous_path: &Path,
+    legacy_previous_path: &Path,
+    install: bool,
+    fingerprint: &str,
+) -> Result<String, String> {
+    ensure_hook_ready_for_install(install, hook_exe)?;
+    let before = config_file::read(&path)
         .and_then(|bytes| config_file::parse_json(bytes.as_deref(), "settings.json"))?;
-    let previous = read_status_line_previous();
+    let previous = read_status_line_previous_from(previous_path, legacy_previous_path);
     let own = before
         .get("statusLine")
         .filter(|v| !status_line_is_ours(v))
         .cloned();
     let saved = match (install, own.as_ref()) {
         (true, Some(own)) => {
-            save_status_line_previous(own).map_err(|_| {
+            save_status_line_previous_to(previous_path, own).map_err(|_| {
                 crate::i18n::t("Could not save your current status line next to the relay; nothing was changed.")
             })?;
             true
         }
         _ => false,
     };
-    let result = config_file::apply(&status_line_edits(install, previous), fingerprint);
+    let result = config_file::apply(&status_line_edits_at(path, install, previous), fingerprint);
     match &result {
         // Back in settings.json: the saved copy has done its job.
         Ok(_) if !install => {
-            let _ = std::fs::remove_file(status_line_previous_path());
-            let _ = std::fs::remove_file(legacy_status_line_previous_path());
+            let _ = std::fs::remove_file(previous_path);
+            let _ = std::fs::remove_file(legacy_previous_path);
         }
         // Nothing was written: do not leave a stale copy behind.
         Err(_) if saved => {
-            let _ = std::fs::remove_file(status_line_previous_path());
-            let _ = std::fs::remove_file(legacy_status_line_previous_path());
+            let _ = std::fs::remove_file(previous_path);
+            let _ = std::fs::remove_file(legacy_previous_path);
         }
         _ => {}
     }
@@ -413,12 +466,11 @@ pub fn status_line_write(install: bool, fingerprint: &str) -> Result<String, Str
         .unwrap_or_default())
 }
 
-fn save_status_line_previous(status_line: &Value) -> std::io::Result<()> {
-    let path = status_line_previous_path();
+fn save_status_line_previous_to(path: &Path, status_line: &Value) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
-    config_file::write_like(&path, &path, config_file::pretty(status_line).as_bytes())
+    config_file::write_like(path, path, config_file::pretty(status_line).as_bytes())
 }
 
 /// Copies the relay into the legacy path in the local data dir's
@@ -661,6 +713,81 @@ mod tests {
         );
         // A statusLine we do not understand is refused, never replaced.
         assert!(status_line_settings(&json!({ "statusLine": "echo hi" }), true, None).is_err());
+    }
+
+    #[test]
+    fn status_line_install_requires_hook_exe_but_uninstall_still_works() {
+        let tmp = std::env::temp_dir().join(format!(
+            "coucou-statusline-hook-ready-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join(".claude")).unwrap();
+
+        let path = tmp.join(".claude").join("settings.json");
+        let missing_hook = tmp.join("bin").join("coucou-hook.exe");
+        let prev_path = tmp.join("statusline-previous.json");
+        let legacy_prev_path = tmp.join("bin").join("statusline-previous.json");
+        let original = r#"{"statusLine":{"type":"command","command":"~/bin/my-line"}}"#;
+        std::fs::write(&path, original).unwrap();
+
+        let expected_err = crate::i18n::t("The relay isn't installed yet. Restart Coucou.");
+        let preview_err =
+            status_line_preview_at(path.clone(), &missing_hook, true, None).unwrap_err();
+        assert_eq!(preview_err, expected_err);
+
+        let write_err = status_line_write_at(
+            path.clone(),
+            &missing_hook,
+            &prev_path,
+            &legacy_prev_path,
+            true,
+            "any-fingerprint",
+        )
+        .unwrap_err();
+        assert_eq!(write_err, expected_err);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+        assert!(!prev_path.exists());
+
+        // Once the relay exists, install preview and write succeed.
+        std::fs::create_dir_all(missing_hook.parent().unwrap()).unwrap();
+        std::fs::write(&missing_hook, b"relay").unwrap();
+        let install_plan = status_line_preview_at(path.clone(), &missing_hook, true, None).unwrap();
+        status_line_write_at(
+            path.clone(),
+            &missing_hook,
+            &prev_path,
+            &legacy_prev_path,
+            true,
+            &install_plan.fingerprint,
+        )
+        .unwrap();
+        let after_install: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(plan_relay_installed(&after_install));
+
+        // Even if the relay binary is later removed, uninstall preview and write still work.
+        std::fs::remove_file(&missing_hook).unwrap();
+        let saved_prev = read_status_line_previous_from(&prev_path, &legacy_prev_path);
+        let uninstall_plan =
+            status_line_preview_at(path.clone(), &missing_hook, false, saved_prev).unwrap();
+        status_line_write_at(
+            path.clone(),
+            &missing_hook,
+            &prev_path,
+            &legacy_prev_path,
+            false,
+            &uninstall_plan.fingerprint,
+        )
+        .unwrap();
+        let after_uninstall: Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert!(!plan_relay_installed(&after_uninstall));
+        assert_eq!(
+            after_uninstall["statusLine"]["command"],
+            json!("~/bin/my-line")
+        );
+
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]
