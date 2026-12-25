@@ -17,6 +17,7 @@ pub const DEFAULT_COOLDOWN_MIN: i64 = 15;
 /// Falhas seguidas que desligam um vigia (D10).
 pub const MAX_FAILURES: u32 = 10;
 const MAX_SEEN: usize = 60;
+const MAX_PR_SEEN: usize = 200;
 const HISTORY_PER_ID: usize = 30;
 const HISTORY_TOTAL: usize = 300;
 const MAX_BEFORE_TOLD: usize = 100;
@@ -46,22 +47,27 @@ pub enum Kind {
     Quota,
     /// Mudança em fonte web autorizada ligada a um interesse do radar (AP02).
     Radar,
+    /// Estado de PRs num repositório do GitHub (MC10, somente leitura).
+    PrStatus,
 }
 
 impl Kind {
     pub fn default_interval_min(self) -> i64 {
         match self {
             Kind::Message | Kind::GroupKeyword | Kind::Mail => 5,
-            Kind::Ci => 10,
+            Kind::Ci | Kind::PrStatus => 10,
             Kind::TaskToday => 30,
             Kind::Quota => 15,
             Kind::Radar => 30,
         }
     }
 
-    /// Mensagem, grupo com palavra-chave e e-mail só marcam o que já existe na primeira leitura.
+    /// Mensagem, grupo com palavra-chave, e-mail e estado de PR só marcam o que já existe na primeira leitura.
     pub fn seeds_first(self) -> bool {
-        matches!(self, Kind::Message | Kind::GroupKeyword | Kind::Mail)
+        matches!(
+            self,
+            Kind::Message | Kind::GroupKeyword | Kind::Mail | Kind::PrStatus
+        )
     }
 }
 
@@ -94,7 +100,7 @@ pub fn clean_target(kind: Kind, raw: &str) -> Result<String, &'static str> {
                 Err("remetente inválido")
             }
         }
-        Kind::Ci => {
+        Kind::Ci | Kind::PrStatus => {
             let mut parts = raw.split('/');
             let (Some(owner), Some(repo), None) = (parts.next(), parts.next(), parts.next()) else {
                 return Err("repositório inválido");
@@ -259,6 +265,9 @@ pub struct Vigia {
     /// Horário do último aviso emitido (ms) para aplicar a espera por grupo.
     #[serde(default, skip_serializing_if = "is_zero_i64")]
     pub last_alert_ms: i64,
+    /// Recuo exponencial (ms) usado apenas em `Kind::PrStatus`.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub backoff_until_ms: i64,
 }
 
 impl Default for Vigia {
@@ -279,6 +288,7 @@ impl Default for Vigia {
             urgent: false,
             cooldown_min: 0,
             last_alert_ms: 0,
+            backoff_until_ms: 0,
         }
     }
 }
@@ -305,6 +315,23 @@ impl Vigia {
             let drop = self.seen.len() - MAX_SEEN;
             self.seen.drain(..drop);
         }
+    }
+
+    /// Guarda as chaves da leitura atual e esquece as de PRs que saíram dela. No teto, só descarta
+    /// chaves antigas (outro commit): descartar uma atual repetiria o aviso.
+    pub fn reconcile_pr_seen(&mut self, active_prefixes: &[String], atuais: Vec<String>) {
+        self.seen
+            .retain(|k| !k.starts_with("mc:") || active_prefixes.iter().any(|p| k.starts_with(p)));
+        let mut sobra = (self.seen.len() + atuais.len()).saturating_sub(MAX_PR_SEEN);
+        self.seen.retain(|k| {
+            if atuais.contains(k) {
+                return false;
+            }
+            let descarta = sobra > 0;
+            sobra = sobra.saturating_sub(1);
+            !descarta
+        });
+        self.seen.extend(atuais);
     }
 }
 
@@ -370,6 +397,9 @@ pub struct State {
     pub history: Vec<Hist>,
     pub pending: Vec<Pend>,
     pub counter: u64,
+    /// Pausa apenas a parte GitHub / quadro técnico do resumo (MC10); o resumo diário continua.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mc_resumo_pausado: bool,
 }
 
 impl Default for State {
@@ -387,6 +417,7 @@ impl Default for State {
             history: Vec::new(),
             pending: Vec::new(),
             counter: 0,
+            mc_resumo_pausado: false,
         }
     }
 }

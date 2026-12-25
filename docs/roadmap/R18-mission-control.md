@@ -20,7 +20,7 @@ Cada ficha divide o trabalho em fatias e exige as cinco rodadas do [Impeccable](
 - [ ] [MC07 · MCP local e concorrência](../superpowers/plans/mission-control/MC07.md) (G) `código` **25/12/2026:** código pronto, sem Impeccable nem teste no app.
 - [ ] [MC08 · Transferência supervisionada](../superpowers/plans/mission-control/MC08.md) (M) `código` **25/12/2026:** código pronto, sem Impeccable nem teste com agente real.
 - [ ] [MC09 · Fila autorizada e cotas](../superpowers/plans/mission-control/MC09.md) (M) `código` **25/12/2026:** código pronto, sem Impeccable nem teste com agente real.
-- [ ] [MC10 · Vigias e resumo](../superpowers/plans/mission-control/MC10.md) (M) `código`
+- [ ] [MC10 · Vigias e resumo](../superpowers/plans/mission-control/MC10.md) (M) `código` **25/12/2026:** código pronto, sem Impeccable nem medição de repouso no app instalado.
 - [ ] [MC11 · Decisão sobre expansão](../superpowers/plans/mission-control/MC11.md) (P) `decisão`
 
 ## Checkpoint CP-R18
