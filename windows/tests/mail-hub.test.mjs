@@ -2,6 +2,7 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { flush, waitFor } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
@@ -1234,4 +1235,36 @@ test("newslettersCard agrupa remetentes, protege VIP, exige dois cliques no lote
     .at(-1);
   assert.equal(lastBulk.args.request.mode, "autoArchive");
   assert.match(host.textContent, /Auto-arquivo ativo/);
+});
+
+test("hub.css colapsa .mail-triage-workbench.has-proposal para uma coluna em @media (max-width: 1140px)", () => {
+  const hubCss = readFileSync(
+    new URL("../src/hub/hub.css", import.meta.url),
+    "utf8",
+  );
+  const baseRule = hubCss.match(
+    /\.mail-triage-workbench\.has-proposal\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1\.25fr\)\s+minmax\(340px,\s*390px\);/,
+  );
+  assert.ok(
+    baseRule,
+    "expected base .mail-triage-workbench.has-proposal two-column grid rule in hub.css",
+  );
+
+  const mediaBlock = hubCss.match(
+    /@media\s*\(max-width:\s*1140px\)\s*\{([\s\S]*?\n)\}/,
+  );
+  assert.ok(mediaBlock, "expected @media (max-width: 1140px) block in hub.css");
+  assert.match(
+    mediaBlock[1],
+    /\.mail-triage-workbench\.has-proposal[\s\S]*?\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/,
+    "expected @media (max-width: 1140px) to collapse .mail-triage-workbench.has-proposal to minmax(0, 1fr)",
+  );
+
+  const stickyMedia = hubCss.match(
+    /@media\s*\(min-width:\s*1141px\)\s*\{[^}]*\.mail-sticky-sidebar\s*\{[^}]*position:\s*sticky;/,
+  );
+  assert.ok(
+    stickyMedia,
+    "expected .mail-sticky-sidebar to remain scoped to @media (min-width: 1141px)",
+  );
 });

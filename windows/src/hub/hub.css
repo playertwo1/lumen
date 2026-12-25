@@ -5649,7 +5649,8 @@ input.hub-input.mail-port-input {
 
 @media (max-width: 1140px) {
   .mail-workbench,
-  .mail-triage-workbench {
+  .mail-triage-workbench,
+  .mail-triage-workbench.has-proposal {
     grid-template-columns: minmax(0, 1fr);
   }
 }
