@@ -812,3 +812,341 @@ test("enquanto o dono digita resposta no WhatsApp, o contador da aba atualiza e 
     "ao largar o foco, o redesenho adiado atualiza a lista",
   );
 });
+
+// ── Rascunhos locais por conversa ──
+
+function makeMemoryStorage() {
+  const map = new Map();
+  return {
+    map,
+    getItem(k) {
+      return map.has(k) ? map.get(k) : null;
+    },
+    setItem(k, v) {
+      map.set(k, String(v));
+    },
+    removeItem(k) {
+      map.delete(k);
+    },
+  };
+}
+
+function withLocalStorage(t) {
+  const prev = globalThis.localStorage;
+  const mem = makeMemoryStorage();
+  globalThis.localStorage = mem;
+  t.after(() => {
+    globalThis.localStorage = prev;
+  });
+  return mem;
+}
+
+test("rascunhos por conversa persistem ao trocar de chat, exibem Rascunho: na barra lateral com badge e limpam no Descartar ou espaço em branco", async (t) => {
+  const mem = withLocalStorage(t);
+  const chatA = CHATS[0]; // Ana Sintetica (unread: 2)
+  const chatB = CHATS[1]; // Bruno Sintetico (unread: 0)
+  setup(t, {
+    painel_wa_chats: () => [chatA, chatB],
+    painel_wa_conversation: ({ chat }) => ({
+      id: chat,
+      name: chat === chatA.id ? chatA.name : chatB.name,
+      isGroup: false,
+      messages: [msg("m1", at(0, 9), { text: "Oi" })],
+    }),
+  });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  // Sem rascunho inicialmente: sem barra de rascunho nem prefixo.
+  assert.equal(page.find(".pn-draft-bar").length, 0);
+  assert.equal(page.find(".pn-chat-draft-prefix").length, 0);
+
+  // Digita rascunho em Ana Sintetica.
+  let field = page.find("textarea")[0];
+  field.value = "Sim, levo os materiais no sábado.";
+  field.fire("input");
+  assert.equal(page.find(".pn-draft-bar").length, 1);
+  assert.match(page.find(".pn-draft-bar")[0].textContent, /Rascunho salvo/);
+
+  // Troca para Bruno Sintetico: Ana preserva o rascunho e exibe "Rascunho:" + badge "2".
+  const findRow = (name) =>
+    page
+      .find(".pn-chat")
+      .find((r) => r.find(".pn-row-title")[0]?.textContent === name);
+  findRow("Bruno Sintetico").fire("click");
+  await flush();
+
+  const anaRow = findRow("Ana Sintetica");
+  assert.ok(anaRow.classList.contains("has-draft"));
+  assert.equal(
+    anaRow.find(".pn-chat-draft-prefix")[0]?.textContent,
+    "Rascunho: ",
+  );
+  assert.match(
+    anaRow.find(".pn-row-sub")[0]?.textContent,
+    /Rascunho: Sim, levo os materiais no sábado\./,
+  );
+  assert.match(
+    anaRow.find(".pn-badge")[0]?.textContent,
+    /^2/,
+    "mantém badge de não lidas ao lado do rascunho",
+  );
+
+  // Bruno começa vazio; digita um rascunho diferente para Bruno.
+  field = page.find("textarea")[0];
+  assert.equal(field.value, "");
+  assert.equal(page.find(".pn-draft-bar").length, 0);
+  field.value = "Combinado, te aviso antes.";
+  field.fire("input");
+
+  // Volta para Ana: restaura exatamente o rascunho de Ana, e Bruno exibe Rascunho: na lista.
+  findRow("Ana Sintetica").fire("click");
+  await flush();
+  field = page.find("textarea")[0];
+  assert.equal(field.value, "Sim, levo os materiais no sábado.");
+  assert.equal(page.find(".pn-draft-bar").length, 1);
+  assert.ok(findRow("Bruno Sintetico").classList.contains("has-draft"));
+  assert.match(
+    findRow("Bruno Sintetico").find(".pn-row-sub")[0]?.textContent,
+    /Rascunho: Combinado, te aviso antes\./,
+  );
+
+  // Clicar em Descartar limpa o rascunho de Ana, remove barra e prefixo, mas mantém Bruno.
+  const discardBtn = page.find(".pn-draft-discard")[0];
+  assert.equal(discardBtn.textContent, "Descartar");
+  discardBtn.fire("click");
+  assert.equal(page.find("textarea")[0].value, "");
+  assert.equal(page.find(".pn-draft-bar").length, 0);
+  assert.ok(!findRow("Ana Sintetica").classList.contains("has-draft"));
+  assert.ok(findRow("Bruno Sintetico").classList.contains("has-draft"));
+
+  // Espaços em branco não criam rascunho nem badge falso.
+  field = page.find("textarea")[0];
+  field.value = "   \n\t  ";
+  field.fire("input");
+  assert.equal(page.find(".pn-draft-bar").length, 0);
+  findRow("Bruno Sintetico").fire("click");
+  await flush();
+  assert.ok(!findRow("Ana Sintetica").classList.contains("has-draft"));
+  const stored = JSON.parse(mem.getItem("lumen.painel.wa.drafts.v1"));
+  assert.equal(stored.entries[`live:${chatA.id}`], undefined);
+  assert.equal(
+    stored.entries[`live:${chatB.id}`].data,
+    "Combinado, te aviso antes.",
+  );
+});
+
+test("setShown(false) faz flush dos rascunhos locais e setShown(true) reidrata ao reabrir", async (t) => {
+  const mem = withLocalStorage(t);
+  const chatA = CHATS[0];
+  setup(t, {
+    painel_wa_chats: () => [chatA],
+    painel_wa_conversation: ({ chat }) => ({
+      id: chat,
+      name: chatA.name,
+      isGroup: false,
+      messages: [msg("m1", at(0, 9), { text: "Oi" })],
+    }),
+  });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  const field = page.find("textarea")[0];
+  field.value = "Rascunho antes de fechar o painel";
+  field.fire("input");
+  // Fecha imediatamente antes do debounce de 250ms: flush síncrono deve gravar.
+  painel.setShown(false);
+  const raw = mem.getItem("lumen.painel.wa.drafts.v1");
+  assert.ok(raw, "flush síncrono gravou em localStorage ao esconder");
+  assert.equal(
+    JSON.parse(raw).entries[`live:${chatA.id}`].data,
+    "Rascunho antes de fechar o painel",
+  );
+
+  // Reabre o painel: reidrata o rascunho no campo e na barra lateral.
+  painel.setShown(true);
+  await flush();
+  assert.equal(
+    page.find("textarea")[0].value,
+    "Rascunho antes de fechar o painel",
+  );
+  assert.equal(page.find(".pn-draft-bar").length, 1);
+  assert.ok(page.find(".pn-chat")[0].classList.contains("has-draft"));
+});
+
+test("Gerar resposta salva no chat de origem mesmo se o dono trocar de conversa durante a geração", async (t) => {
+  withLocalStorage(t);
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const chatA = CHATS[0];
+  const chatB = CHATS[1];
+  setup(t, {
+    painel_wa_chats: () => [chatA, chatB],
+    painel_wa_conversation: ({ chat }) => ({
+      id: chat,
+      name: chat === chatA.id ? chatA.name : chatB.name,
+      isGroup: false,
+      messages: [msg("m1", at(0, 9), { text: "Pode confirmar?" })],
+    }),
+    painel_wa_generate: async () => {
+      await gate;
+      return "Confirmo sim, até amanhã!";
+    },
+  });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  const findRow = (name) =>
+    page
+      .find(".pn-chat")
+      .find((r) => r.find(".pn-row-title")[0]?.textContent === name);
+
+  // Dispara geração em Ana e troca para Bruno antes de concluir.
+  button(page, "Gerar resposta").fire("click");
+  await flush();
+  findRow("Bruno Sintetico").fire("click");
+  await flush();
+
+  release();
+  await flush();
+
+  // Bruno continua vazio, mas Ana ganhou o rascunho gerado pela IA.
+  assert.equal(page.find("textarea")[0].value, "");
+  assert.ok(findRow("Ana Sintetica").classList.contains("has-draft"));
+  assert.match(
+    findRow("Ana Sintetica").find(".pn-row-sub")[0]?.textContent,
+    /Rascunho: Confirmo sim, até amanhã!/,
+  );
+
+  // Ao voltar para Ana, o texto gerado está no campo.
+  findRow("Ana Sintetica").fire("click");
+  await flush();
+  assert.equal(page.find("textarea")[0].value, "Confirmo sim, até amanhã!");
+});
+
+test("Enviar, silenciar conversa e aprovar cartão limpam apenas o rascunho da conversa alvo", async (t) => {
+  const mem = withLocalStorage(t);
+  const chatA = CHATS[0];
+  const chatB = CHATS[1];
+  const card1 = {
+    id: "card-wa-1",
+    kind: "conversa",
+    column: "precisa",
+    status: "ready",
+    title: "Lia Cartão",
+    summary: "Resumo",
+    lastTs: at(0, 8),
+    draft: "Rascunho sugerido original",
+    draftExpiresAt: null,
+  };
+  let boardCards = [card1];
+  const sent = setup(t, {
+    painel_board: () => ({ available: true, brain: "ok", cards: boardCards }),
+    painel_wa_chats: () => [chatA, chatB],
+    painel_wa_conversation: ({ chat }) => ({
+      id: chat,
+      name: chat === chatA.id ? chatA.name : chatB.name,
+      isGroup: false,
+      messages: [msg("m1", at(0, 9), { text: "Oi" })],
+    }),
+    painel_wa_messages: () => ({ messages: [], more: null }),
+    whatsapp_send: () => ({ ok: true }),
+    whatsapp_ignore: () => ({ ok: true }),
+    painel_approve: () => {
+      boardCards = [];
+      return { available: true, brain: "ok", cards: [] };
+    },
+  });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+
+  const findRow = (name) =>
+    page
+      .find(".pn-chat")
+      .find((r) => r.find(".pn-row-title")[0]?.textContent === name);
+
+  // Salva rascunho em Ana e em Bruno.
+  findRow("Ana Sintetica").fire("click");
+  await flush();
+  page.find("textarea")[0].value = "Mensagem para Ana";
+  page.find("textarea")[0].fire("input");
+
+  findRow("Bruno Sintetico").fire("click");
+  await flush();
+  page.find("textarea")[0].value = "Mensagem para Bruno";
+  page.find("textarea")[0].fire("input");
+
+  // Envia para Bruno: limpa só Bruno, mantém Ana.
+  button(page, "Enviar").fire("click");
+  await flush();
+  assert.ok(sent.some(([cmd]) => cmd === "whatsapp_send"));
+  assert.equal(page.find("textarea")[0].value, "");
+  assert.ok(!findRow("Bruno Sintetico").classList.contains("has-draft"));
+  assert.ok(findRow("Ana Sintetica").classList.contains("has-draft"));
+
+  // Edita rascunho do cartão: só persiste quando difere de shownDraft(card).
+  findRow("Lia Cartão").fire("click");
+  await flush();
+  const cardField = page.find("textarea")[0];
+  assert.equal(cardField.value, "Rascunho sugerido original");
+  cardField.value = "Rascunho sugerido original";
+  cardField.fire("input");
+  cardField.fire("blur");
+  assert.equal(
+    JSON.parse(mem.getItem("lumen.painel.wa.drafts.v1")).entries[
+      `card:${card1.id}`
+    ],
+    undefined,
+    "texto igual ao sugerido não persiste como edição",
+  );
+
+  cardField.value = "Rascunho editado do cartão";
+  cardField.fire("input");
+  cardField.fire("blur");
+  assert.equal(
+    JSON.parse(mem.getItem("lumen.painel.wa.drafts.v1")).entries[
+      `card:${card1.id}`
+    ].data,
+    "Rascunho editado do cartão",
+  );
+
+  // Aprovar o cartão limpa o rascunho do cartão e preserva o de Ana.
+  button(page, "Aprovar").fire("click");
+  await flush();
+  assert.equal(
+    JSON.parse(mem.getItem("lumen.painel.wa.drafts.v1")).entries[
+      `card:${card1.id}`
+    ],
+    undefined,
+  );
+  assert.equal(
+    JSON.parse(mem.getItem("lumen.painel.wa.drafts.v1")).entries[
+      `live:${chatA.id}`
+    ].data,
+    "Mensagem para Ana",
+  );
+
+  // Silenciar Ana limpa o rascunho de Ana.
+  findRow("Ana Sintetica").fire("click");
+  await flush();
+  const silenceToggle = page
+    .find("button")
+    .find((b) => b.textContent === "Silenciar conversa");
+  assert.ok(silenceToggle);
+  silenceToggle.fire("click");
+  silenceToggle.fire("click");
+  await flush();
+  assert.equal(mem.getItem("lumen.painel.wa.drafts.v1"), null);
+});

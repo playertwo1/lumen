@@ -16,6 +16,7 @@
 // de conversa e de e-mail entra na tela como texto (textContent), nunca como HTML.
 
 import "./painel.css";
+import { createHubDraftStore } from "../hub/drafts";
 import {
   delegatedSessions,
   historyStateLabel,
@@ -451,9 +452,10 @@ interface PainelPayloadState {
   /** Os cartões do Orbit com data, hora e token de uso único, por id do cartão (botões do Quadro). */
   orbit: Record<string, OrbitCard>;
   waMessages: AsyncPaneState<PanelMessages>;
-  waDraft: string;
-  /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
-  waReply: string;
+  /** Rascunhos editados nos cartões de conversa do quadro, por id do cartão. */
+  waCardDrafts: Map<string, string>;
+  /** O texto da resposta que o dono escreve por conversa da ligação (nada vai sem o clique em Enviar). */
+  waReplies: Map<string, string>;
   /** Silenciar na conversa aberta: "Silenciar conversa" já pediu confirmação, e a escolha de tempo está aberta. */
   waIgnoreArmed: boolean;
   /** "Marcar todas como lidas no Lumen" já pediu confirmação (o segundo clique zera os não lidos da caixa). */
@@ -611,8 +613,8 @@ function initialPayloadState(): PainelPayloadState {
     quadroActionError: "",
     orbit: {},
     waMessages: paneLoading(),
-    waDraft: "",
-    waReply: "",
+    waCardDrafts: new Map<string, string>(),
+    waReplies: new Map<string, string>(),
     waIgnoreArmed: false,
     waReadAllArmed: false,
     waSilenceOpen: false,
@@ -712,6 +714,12 @@ function createPainelState(nav: PainelNavState): PainelState {
 }
 
 export function buildPainel(actions: PainelActions): PainelHandle {
+  const WA_DRAFTS_STORAGE_KEY = "lumen.painel.wa.drafts.v1";
+  const WA_LIVE_DRAFT_PREFIX = "live:";
+  const WA_CARD_DRAFT_PREFIX = "card:";
+  const waDraftStore = createHubDraftStore({
+    storageKey: WA_DRAFTS_STORAGE_KEY,
+  });
   const nav: PainelNavState = initialNavState();
   let area: PainelArea = nav.area;
   let shown = false;
@@ -1484,12 +1492,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       !waitingLiveChats &&
       !wa.some((id) => id === st.waSelected)
     ) {
+      waDraftStore.flush();
       st.waSelected = wa[0] ?? null;
       st.scrollEnd = true;
       st.messagesKey = "";
       st.waMessages = paneLoading();
-      st.waDraft = "";
-      st.waReply = "";
       st.waIgnoreArmed = false;
       st.waSilenceOpen = false;
       resetLive();
@@ -2818,31 +2825,100 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return list;
   }
 
+  function hydrateWaDrafts() {
+    st.waReplies.clear();
+    for (const [id, text] of Object.entries(
+      waDraftStore.list<string>(WA_LIVE_DRAFT_PREFIX),
+    )) {
+      if (typeof text === "string" && text.trim()) {
+        st.waReplies.set(id, text);
+      }
+    }
+    st.waCardDrafts.clear();
+    for (const [id, text] of Object.entries(
+      waDraftStore.list<string>(WA_CARD_DRAFT_PREFIX),
+    )) {
+      if (typeof text === "string" && text.trim()) {
+        st.waCardDrafts.set(id, text);
+      }
+    }
+  }
+
+  function liveDraft(chatId: string): string {
+    return st.waReplies.get(chatId) ?? "";
+  }
+
+  function setLiveDraft(chatId: string, text: string, immediate = false) {
+    if (!text.trim()) {
+      st.waReplies.delete(chatId);
+      waDraftStore.clear(WA_LIVE_DRAFT_PREFIX + chatId);
+      return;
+    }
+    const mine = st;
+    st.waReplies.set(chatId, text);
+    if (immediate) {
+      waDraftStore.save(WA_LIVE_DRAFT_PREFIX + chatId, text);
+    } else {
+      waDraftStore.schedule(WA_LIVE_DRAFT_PREFIX + chatId, () => {
+        const cur = mine.waReplies.get(chatId);
+        return cur?.trim() ? cur : null;
+      });
+    }
+  }
+
+  function clearLiveDraft(chatId: string) {
+    st.waReplies.delete(chatId);
+    waDraftStore.clear(WA_LIVE_DRAFT_PREFIX + chatId);
+  }
+
+  function setCardDraft(card: KanbanCard, text: string) {
+    const base = shownDraft(card);
+    if (!text.trim() || text === base) {
+      st.waCardDrafts.delete(card.id);
+      waDraftStore.clear(WA_CARD_DRAFT_PREFIX + card.id);
+      return;
+    }
+    const mine = st;
+    st.waCardDrafts.set(card.id, text);
+    waDraftStore.schedule(WA_CARD_DRAFT_PREFIX + card.id, () => {
+      const cur = mine.waCardDrafts.get(card.id);
+      return cur?.trim() && cur !== base ? cur : null;
+    });
+  }
+
+  function clearCardDraft(cardId: string) {
+    st.waCardDrafts.delete(cardId);
+    waDraftStore.clear(WA_CARD_DRAFT_PREFIX + cardId);
+  }
+
   function draftView(card: KanbanCard): HTMLElement | null {
     const draft = shownDraft(card);
     if (draft === null) {
       const why = statusNote(card);
       return why ? h("div", { class: "pn-suggest note", text: why }) : null;
     }
-    if (!st.waDraft) st.waDraft = draft;
+    const current = st.waCardDrafts.get(card.id) ?? draft;
     const field = h("textarea", {
       class: "pn-draft",
       rows: 2,
       "aria-label": t("Suggested reply"),
       spellcheck: false,
     }) as HTMLTextAreaElement;
-    field.value = st.waDraft;
+    field.value = current;
     const approve = actionButton(
       t("Approve"),
-      () => void approveCard(card, st.waDraft),
+      () => void approveCard(card, field.value),
       "primary",
     );
     const sync = () => {
-      st.waDraft = field.value;
-      approve.disabled = !canApprove(card, st.waDraft) || busy;
+      setCardDraft(card, field.value);
+      approve.disabled = !canApprove(card, field.value) || busy;
     };
     field.addEventListener("input", sync);
-    approve.disabled = !canApprove(card, st.waDraft) || busy;
+    field.addEventListener("blur", () => {
+      waDraftStore.flush(WA_CARD_DRAFT_PREFIX + card.id);
+    });
+    approve.disabled = !canApprove(card, current) || busy;
     return h(
       "div",
       { class: "pn-suggest" },
@@ -2882,7 +2958,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** "Enviar": o mesmo caminho do cartão da ilha; só com a ligação conectada e só pelo clique. */
   async function sendLive(conv: PanelConversation) {
-    const text = st.waReply;
+    const text = liveDraft(conv.id);
     if (st.sendingLive || !canSendNow(text)) return;
     st.sendingLive = true;
     if (st.liveSendBtn) st.liveSendBtn.disabled = true;
@@ -2892,9 +2968,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         (await sendReply(
           conv.id,
           text,
-          () => shown && st.waReply === text,
+          () => shown && liveDraft(conv.id) === text,
           () => {
-            st.waReply = "";
+            clearLiveDraft(conv.id);
           },
         )) ?? null;
     } finally {
@@ -2911,13 +2987,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function liveReplyView(conv: PanelConversation): HTMLElement {
     const connected = WhatsApp.view.link.state === "connected";
+    const current = liveDraft(conv.id);
     const field = h("textarea", {
       class: "pn-draft",
       rows: 2,
       "aria-label": "Responder no WhatsApp",
       spellcheck: true,
     }) as HTMLTextAreaElement;
-    field.value = st.waReply;
+    field.value = current;
     const send = actionButton(
       "Enviar",
       () => void sendLive(conv),
@@ -2926,23 +3003,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       true,
     );
     st.liveSendBtn = send;
-    const sync = () => {
-      st.waReply = field.value;
-      send.disabled =
-        st.sendingLive ||
-        !connected ||
-        !canSend(st.waReply, WhatsApp.view.sending);
-    };
-    field.addEventListener("input", sync);
-    // A mudança que chegou enquanto o dono digitava aparece quando ele sai do campo (a não ser que vá para outro controle do painel, que já redesenha).
-    field.addEventListener("blur", (e) => {
-      const next = (e as FocusEvent).relatedTarget as Node | null;
-      if (st.waDirty && shown && !(next && body.contains(next))) {
-        keepSelection();
-        draw();
-      }
-    });
-    sync();
     // "Gerar resposta" só põe o texto no campo: o dono edita e clica em Enviar. Nada é enviado sozinho.
     const generate = actionButton(
       st.generating ? t("Generating…") : t("Generate reply"),
@@ -2951,12 +3011,54 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       PATHS.sparkle,
       st.generating || conv.messages.length === 0,
     );
+    const discard = h("button", {
+      type: "button",
+      class: "pn-draft-discard",
+      text: t("Discard"),
+      onclick: () => {
+        clearLiveDraft(conv.id);
+        draw();
+        (
+          body.querySelector(".pn-draft") as HTMLTextAreaElement | null
+        )?.focus();
+      },
+    });
+    const draftBar = h(
+      "div",
+      { class: "pn-draft-bar" },
+      h("span", { class: "pn-draft-status", text: t("Draft saved") }),
+      discard,
+    );
     const box = h(
       "div",
       { class: "pn-suggest" },
       h("div", { class: "pn-suggest-main" }, field),
       h("div", { class: "pn-suggest-side" }, generate, send),
     );
+    const updateControls = (text: string) => {
+      if (text.trim().length > 0) {
+        if (!draftBar.parentNode) box.prepend(draftBar);
+      } else if (draftBar.parentNode) {
+        draftBar.remove();
+      }
+      send.disabled =
+        st.sendingLive || !connected || !canSend(text, WhatsApp.view.sending);
+    };
+    const sync = () => {
+      setLiveDraft(conv.id, field.value);
+      updateControls(field.value);
+    };
+    field.addEventListener("input", sync);
+    // A mudança que chegou enquanto o dono digitava aparece quando ele sai do campo (a não ser que vá para outro controle do painel, que já redesenha).
+    field.addEventListener("blur", (e) => {
+      waDraftStore.flush(WA_LIVE_DRAFT_PREFIX + conv.id);
+      const next = (e as FocusEvent).relatedTarget as Node | null;
+      if (st.waDirty && shown && !(next && body.contains(next))) {
+        keepSelection();
+        draw();
+      }
+    });
+    updateControls(current);
     const err = WhatsApp.view.sendError;
     const note = connected
       ? err
@@ -3003,25 +3105,38 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown || st !== mine) return;
     st.generating = false;
     if (r.ok && typeof r.value === "string" && r.value.trim()) {
-      if (selectedLiveChat() === conv.id) st.waReply = r.value;
+      setLiveDraft(conv.id, r.value, true);
     } else {
       st.genError = r.ok ? "O modelo não devolveu uma resposta." : r.error;
     }
     draw();
-    if (!st.genError)
+    if (!st.genError && selectedLiveChat() === conv.id)
       (body.querySelector(".pn-draft") as HTMLTextAreaElement | null)?.focus();
   }
 
-  /** Uma linha da lista de conversas ao vivo: iniciais, nome, hora, prévia e a bolinha de não lidas. */
+  /** Uma linha da lista de conversas ao vivo: iniciais, nome, hora, prévia (ou rascunho) e a bolinha de não lidas. */
   function chatRow(r: PanelChatRow): HTMLElement {
     const on = LIVE_PREFIX + r.id === st.waSelected;
     const avatar = avatarOf(r.name, r.id, r.isGroup, r.id);
+    const draft = liveDraft(r.id).trim().replace(/\s+/g, " ");
+    const hasDraft = draft.length > 0;
     const line = r.last ? preview(r.last, r.isGroup) : "";
+    const sub = hasDraft
+      ? h(
+          "div",
+          { class: "pn-row-sub" },
+          h("span", {
+            class: "pn-chat-draft-prefix",
+            text: `${t("Draft")}: `,
+          }),
+          draft,
+        )
+      : h("div", { class: "pn-row-sub", text: line });
     return h(
       "button",
       {
         type: "button",
-        class: `pn-row pn-chat${on ? " on" : ""}${r.unread > 0 ? " unread" : ""}`,
+        class: `pn-row pn-chat${on ? " on" : ""}${r.unread > 0 ? " unread" : ""}${hasDraft ? " has-draft" : ""}`,
         "aria-current": on ? "true" : undefined,
         "data-focus-key": `wa:chat:${r.id}`,
         onclick: () => pickLive(r),
@@ -3039,7 +3154,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         h(
           "div",
           { class: "pn-chat-bottom" },
-          h("div", { class: "pn-row-sub", text: line }),
+          sub,
           r.unread > 0
             ? h(
                 "span",
@@ -3057,10 +3172,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function pickLive(r: PanelChatRow) {
+    waDraftStore.flush();
     st.waSelected = LIVE_PREFIX + r.id;
     st.waMessages = paneLoading();
-    st.waDraft = "";
-    st.waReply = "";
     st.waIgnoreArmed = false;
     st.waSilenceOpen = false;
     st.scrollEnd = true;
@@ -3192,12 +3306,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function pickCard(c: KanbanCard) {
+    waDraftStore.flush();
     st.waSelected = c.id;
     st.scrollEnd = true;
     st.waMessages = paneLoading();
     st.messagesKey = "";
-    st.waDraft = "";
-    st.waReply = "";
     st.waIgnoreArmed = false;
     st.waSilenceOpen = false;
     resetLive();
@@ -3346,10 +3459,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Silencia uma conversa (já confirmada): sai da lista e da ilha; o aviso traz o Desfazer. */
   async function silenceChat(id: string) {
+    clearLiveDraft(id);
     st.waSelected = null;
     st.waMessages = paneLoading();
-    st.waDraft = "";
-    st.waReply = "";
     st.waSilenceOpen = false;
     resetLive();
     markOpen(null);
@@ -6386,7 +6498,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (r.ok) {
       st.board = paneReady(r.value);
       setFlash(t("Confirmation window opened. Confirm the sending there."));
-      st.waDraft = "";
+      clearCardDraft(card.id);
       keepSelection();
       draw();
     } else {
@@ -7210,6 +7322,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     isolate(next);
     if (next) {
       area = nav.area;
+      hydrateWaDrafts();
       if (hasClosedOnce) {
         const restored = restoredContextBanner();
         if (restored) {
@@ -7263,6 +7376,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     mediaObserver = null;
     threadPin?.destroy();
     threadPin = null;
+    waDraftStore.flush();
     dropMedia(st.media);
     st = createPainelState(nav);
     clear(body);
