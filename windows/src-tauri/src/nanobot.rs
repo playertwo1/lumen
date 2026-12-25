@@ -971,22 +971,6 @@ impl NanobotStore {
         msg
     }
 
-    pub fn append_with_id(&mut self, id: String, role: &str, content: &str) -> NanobotMessage {
-        let msg = NanobotMessage {
-            id,
-            role: role.to_string(),
-            content: content.to_string(),
-            ts: now_ms(),
-        };
-        self.messages.push(msg.clone());
-        if self.messages.len() > MAX_MESSAGES {
-            let overflow = self.messages.len() - MAX_MESSAGES;
-            self.messages.drain(0..overflow);
-        }
-        self.persist();
-        msg
-    }
-
     pub fn append_turn(
         &mut self,
         user_id: String,
