@@ -7,11 +7,11 @@ import {
   ALL_SOURCES,
   buildPreparedActionChatContext,
   buildQueueSummary,
+  canDismissAction,
   canEditDraft,
   filterActions,
   formatPreparedActionPrompt,
   isActionExpired,
-  isActionFailed,
   isActionPending,
   MAX_DRAFT_CHARS,
   quotaBadgeText,
@@ -543,11 +543,7 @@ function buildActionCard(
       );
     }
     card.append(actionsRow, draftSlot, snoozeSlot, formSlot);
-  } else if (
-    (expired || isActionFailed(item)) &&
-    item.state !== "confirmed" &&
-    item.state !== "denied"
-  ) {
+  } else if (canDismissAction(item, nowMs)) {
     const actionsRow = h("div", {
       class: compact ? "pn-dia-acts" : "av-actions",
     });

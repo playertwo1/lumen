@@ -275,6 +275,24 @@ export function isActionFailed(item: PreparedActionView): boolean {
   return item.state === "failed";
 }
 
+/** Indica se o cartão pode ser dispensado pelo usuário (com token válido ou em estado expirado/falho). */
+export function canDismissAction(
+  item: PreparedActionView,
+  nowMs: number,
+): boolean {
+  if (
+    item.state === "confirmed" ||
+    item.state === "denied" ||
+    item.state === "executing"
+  ) {
+    return false;
+  }
+  if (isActionExpired(item, nowMs) || isActionFailed(item)) {
+    return true;
+  }
+  return Boolean(item.decisionToken && item.decisionToken.trim().length > 0);
+}
+
 export function isActionPending(
   item: PreparedActionView,
   nowMs: number,

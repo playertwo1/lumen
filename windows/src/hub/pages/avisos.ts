@@ -46,8 +46,8 @@ import {
 import { Bridge, emitToWindow, onEvent, TasksBridge } from "../../core/bridge";
 import {
   buildPreparedActionChatContext,
+  canDismissAction,
   EsperandoVoceBridge,
-  isActionExpired,
   type PreparedActionView,
   type SourceFilter,
 } from "../../core/esperando-voce";
@@ -439,9 +439,13 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               void Bridge.triggerShortcut("openChat");
             },
             onDismiss: (item) => {
-              const expired = isActionExpired(item, Date.now());
+              if (
+                !canDismissAction(item, Date.now()) ||
+                preparedBusy.has(item.id)
+              ) {
+                return;
+              }
               const token = item.decisionToken ?? "";
-              if ((!expired && !token) || preparedBusy.has(item.id)) return;
               preparedBusy.add(item.id);
               drawEsperando();
               void EsperandoVoceBridge.dismiss(item.id, token)

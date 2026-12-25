@@ -309,8 +309,8 @@ import {
 } from "./aba-agentes-hoje";
 import {
   buildPreparedActionChatContext,
+  canDismissAction,
   EsperandoVoceBridge,
-  isActionExpired,
   type PreparedActionView,
   type SourceFilter,
 } from "../core/esperando-voce";
@@ -4947,9 +4947,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         openChat();
       },
       onEsperandoDismiss: (item) => {
-        const expired = isActionExpired(item, Date.now());
+        if (
+          !canDismissAction(item, Date.now()) ||
+          st.esperandoBusy.has(item.id)
+        ) {
+          return;
+        }
         const token = item.decisionToken ?? "";
-        if ((!expired && !token) || st.esperandoBusy.has(item.id)) return;
         st.esperandoBusy.add(item.id);
         draw();
         void EsperandoVoceBridge.dismiss(item.id, token)
