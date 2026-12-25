@@ -12,6 +12,7 @@ import {
   anchor,
   button,
   card,
+  createAsyncActionGuard,
   divider,
   label,
   row,
@@ -37,13 +38,10 @@ function tagSegmented(seg: HTMLElement, prefix: string): HTMLElement {
 }
 
 function elevenKey(): HTMLElement {
-  const wrap = h("div", {
-    style: "display:flex;flex-direction:column;align-items:flex-end;gap:6px",
-  });
-  const box = h("div", {
-    style: "display:flex;align-items:center;gap:8px;flex-wrap:wrap",
-  });
+  const wrap = h("div", { class: "hub-control-stack" });
+  const box = h("div", { class: "hub-control-row" });
   const notice = sectionNoticeSlot();
+  const keyGuard = createAsyncActionGuard();
   wrap.append(box, notice.el);
   const draw = async () => {
     const present = (await Bridge.secretPresent(ELEVEN)) ?? false;
@@ -53,20 +51,29 @@ function elevenKey(): HTMLElement {
         const removeBtn = button(
           t("Remove"),
           () => {
+            if (keyGuard.busy) return;
             notice.clear();
-            void Bridge.secretClear(ELEVEN).then(
-              () => draw(),
-              (err) => {
+            void keyGuard
+              .run(
+                async () => {
+                  await Bridge.secretClear(ELEVEN);
+                  await draw();
+                },
+                {
+                  button: removeBtn,
+                  pendingText: "Removendo…",
+                },
+              )
+              .catch((err) => {
                 notice.show(
                   userErrorText(
                     err,
                     "Não foi possível remover a chave da ElevenLabs.",
                     { context: "voice.elevenlabs.clear" },
                   ),
-                  { controls: removeBtn, force: true },
+                  { controls: removeBtn, focusFirst: true, force: true },
                 );
-              },
-            );
+              });
           },
           "",
           true,
@@ -74,8 +81,7 @@ function elevenKey(): HTMLElement {
         removeBtn.setAttribute("data-focus-key", "voice-elevenlabs-remove");
         box.append(
           h("span", {
-            class: "hub-note",
-            style: "color:var(--hub-green)",
+            class: "hub-note is-ready",
             text: `✓ ${t("Key saved in the {store}.", { store: KEY_STORE })}`,
           }),
           removeBtn,
@@ -87,9 +93,9 @@ function elevenKey(): HTMLElement {
         placeholder: tl("ElevenLabs key"),
         autocomplete: "off",
         spellcheck: false,
-        inputStyle: "width:220px",
+        inputClass: "hub-key-input",
         visuallyHiddenLabel: true,
-        onEnter: () => save.click(),
+        onEnter: () => submitSave(),
         onInput: () => {
           input.classList.remove("err");
           notice.clear();
@@ -97,39 +103,45 @@ function elevenKey(): HTMLElement {
       });
       const input = keyField.input;
       input.setAttribute("data-focus-key", "voice-elevenlabs-input");
-      const save = button(
-        t("Save key"),
-        () => {
-          const value = input.value.trim();
-          if (!value) {
-            input.classList.add("err");
-            notice.show("Informe a chave da ElevenLabs antes de salvar.", {
-              controls: input,
-              focusFirst: true,
-              force: true,
-            });
-            return;
-          }
-          input.classList.remove("err");
-          notice.clear();
-          void Bridge.secretSet(ELEVEN, value).then(
-            () => draw(),
-            (err) => {
-              input.classList.add("err");
-              notice.show(
-                userErrorText(
-                  err,
-                  "Não foi possível salvar a chave da ElevenLabs.",
-                  { context: "voice.elevenlabs.save" },
-                ),
-                { controls: input, focusFirst: true, force: true },
-              );
+      const submitSave = () => {
+        if (keyGuard.busy) return;
+        const value = input.value.trim();
+        if (!value) {
+          input.classList.add("err");
+          notice.show("Informe a chave da ElevenLabs antes de salvar.", {
+            controls: input,
+            focusFirst: true,
+            force: true,
+          });
+          return;
+        }
+        input.classList.remove("err");
+        notice.clear();
+        void keyGuard
+          .run(
+            async () => {
+              await Bridge.secretSet(ELEVEN, value);
+              await draw();
             },
-          );
-        },
-        "primary",
-        true,
-      );
+            {
+              button: save,
+              controls: [input],
+              pendingText: "Salvando…",
+            },
+          )
+          .catch((err) => {
+            input.classList.add("err");
+            notice.show(
+              userErrorText(
+                err,
+                "Não foi possível salvar a chave da ElevenLabs.",
+                { context: "voice.elevenlabs.save" },
+              ),
+              { controls: input, focusFirst: true, force: true },
+            );
+          });
+      };
+      const save = button(t("Save key"), () => submitSave(), "primary", true);
       save.setAttribute("data-focus-key", "voice-elevenlabs-save");
       box.append(keyField.el, save);
     });
