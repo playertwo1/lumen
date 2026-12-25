@@ -71,28 +71,31 @@ export function phoneSection(
     text: on ? "Ativo" : "Desligado",
   });
 
-  const retryEnable = () => {
-    void (async () => {
-      try {
-        draw(await Bridge.phoneLinkSetEnabled(true));
-      } catch (err) {
-        setSwitch(switchEl, false);
+  const setEnabled = async (next: boolean) => {
+    note.clear();
+    try {
+      draw(await Bridge.phoneLinkSetEnabled(next));
+    } catch (err) {
+      setSwitch(switchEl, !next);
+      if (next) {
         detail.replaceChildren();
         statusPill.className = "phone-live-pill";
         statusPill.textContent = "Desligado";
-        showError(
-          err,
-          "Não foi possível ativar o link com o celular.",
-          retryEnable,
-        );
       }
-    })();
+      showError(
+        err,
+        next
+          ? "Não foi possível ativar o link com o celular."
+          : "Não foi possível desativar o link com o celular.",
+        () => void setEnabled(next),
+      );
+    }
   };
 
   const showError = (
     err: unknown,
     fallback = "Não foi possível ativar o link com o celular.",
-    onRetry: (() => void) | undefined = retryEnable,
+    onRetry: (() => void) | undefined = () => void setEnabled(true),
   ) => {
     showUserErrorInSlot(note, err, {
       fallback,
@@ -317,22 +320,7 @@ export function phoneSection(
   }, 5000);
 
   const switchEl = makeToggle(on, (next) => {
-    void (async () => {
-      try {
-        draw(await Bridge.phoneLinkSetEnabled(next));
-      } catch (err) {
-        // It could not start: the switch goes back off and says why.
-        setSwitch(switchEl, false);
-        detail.replaceChildren();
-        statusPill.className = "phone-live-pill";
-        statusPill.textContent = "Desligado";
-        showError(
-          err,
-          "Não foi possível ativar o link com o celular.",
-          retryEnable,
-        );
-      }
-    })();
+    void setEnabled(next);
   });
   switchEl.setAttribute("aria-label", t("Phone link"));
 
@@ -477,7 +465,7 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
       "Não foi possível atualizar o relay do celular.",
       { context: "settings.phone.relay" },
     );
-    setSwitch(switchEl, false);
+    setSwitch(switchEl, current.enabled);
   };
   const apply = async (enabled: boolean) => {
     note.textContent = "";
@@ -546,7 +534,7 @@ function relayBlock(makeToggle: Toggle, changed: () => void): HTMLElement {
 
 /**
  * A single phone permission toggle: off until the user turns it on, hydrated from Rust's status,
- * and rolled back to off with the error message if saving fails.
+ * and rolled back to its prior state with the error message if saving fails.
  */
 function permissionToggleBlock(
   makeToggle: Toggle,
@@ -559,7 +547,7 @@ function permissionToggleBlock(
       try {
         await config.setEnabled(next);
       } catch (err) {
-        setSwitch(switchEl, false);
+        setSwitch(switchEl, !next);
         note.textContent = userErrorText(
           err,
           "Não foi possível alterar esta permissão do celular.",
@@ -679,7 +667,8 @@ function chatBlock(makeToggle: Toggle, settings: Settings): HTMLElement {
   const body = h("div", { class: "phone-chat-providers" });
   const note = h("div", { class: "hint" });
 
-  const save = async (next: string[]) => {
+  const save = async (next: string[], box: HTMLInputElement, id: string) => {
+    note.textContent = "";
     try {
       allowed = (await Bridge.phoneChatSetModels(next)).models;
     } catch (err) {
@@ -689,6 +678,7 @@ function chatBlock(makeToggle: Toggle, settings: Settings): HTMLElement {
         { context: "settings.phone.chatModels" },
       );
     }
+    box.checked = allowed.includes(id);
     emptyNote.hidden = allowed.length > 0;
   };
   const emptyNote = h("div", {
@@ -717,7 +707,7 @@ function chatBlock(makeToggle: Toggle, settings: Settings): HTMLElement {
             box.checked = allowed.includes(id);
             box.addEventListener(
               "change",
-              () => void save(toggleModel(allowed, id, box.checked)),
+              () => void save(toggleModel(allowed, id, box.checked), box, id),
             );
             return h(
               "label",
@@ -783,11 +773,13 @@ function chatBlock(makeToggle: Toggle, settings: Settings): HTMLElement {
       try {
         await draw(await Bridge.phoneChatSetEnabled(next));
       } catch (err) {
-        setSwitch(switchEl, false);
-        body.replaceChildren();
+        setSwitch(switchEl, !next);
+        if (next) body.replaceChildren();
         note.textContent = userErrorText(
           err,
-          "Não foi possível ativar o chat pelo celular.",
+          next
+            ? "Não foi possível ativar o chat pelo celular."
+            : "Não foi possível desativar o chat pelo celular.",
           { context: "settings.phone.chatEnable" },
         );
       }
