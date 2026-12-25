@@ -65,6 +65,7 @@ export type FalaAcao =
   | "responder"
   | "reconectar"
   | "depois"
+  | "fechar"
   | "entrar"
   | "verAgenda"
   | "menosDisso"
@@ -411,6 +412,7 @@ export const ROTULO_ACAO: Record<FalaAcao, string> = {
   responder: "Responder",
   reconectar: "Reconectar",
   depois: "Depois",
+  fechar: "Fechar",
   entrar: "Entrar",
   verAgenda: "Ver agenda",
   menosDisso: "Menos disso",
@@ -629,7 +631,7 @@ export function adiadas(n: number, falhas: number, recorrentes = 0): Fala {
     kind: "adiadas",
     title: "Até amanhã!",
     lines,
-    actions: n > 0 ? ["desfazer", "depois"] : ["verDia", "depois"],
+    actions: n > 0 ? ["desfazer", "fechar"] : ["verDia", "fechar"],
   };
 }
 
@@ -639,7 +641,7 @@ export function semLeituraDeTarefas(): Fala {
     kind: "adiadas",
     title: "Não deu para adiar",
     lines: ["Não deu para ler as tarefas agora; nada foi adiado."],
-    actions: ["verDia", "depois"],
+    actions: ["verDia", "fechar"],
   };
 }
 
@@ -1079,6 +1081,6 @@ export function falaAutoPausa(): Fala {
     lines: [
       "Parei de avisar porque nada foi aberto nos últimos dias. Religar?",
     ],
-    actions: ["religar", "depois"],
+    actions: ["religar", "fechar"],
   };
 }

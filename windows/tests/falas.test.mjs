@@ -490,13 +490,14 @@ test("depois de adiar: quantas foram, com Desfazer, e as que falharam", () => {
     kind: "adiadas",
     title: "Até amanhã!",
     lines: ["3 tarefas foram para amanhã."],
-    actions: ["desfazer", "depois"],
+    actions: ["desfazer", "fechar"],
   });
   assert.deepEqual(adiadas(1, 1).lines, [
     "1 tarefa foi para amanhã.",
     "1 não deu para adiar; veja em Meu dia.",
   ]);
-  assert.deepEqual(adiadas(0, 2).actions, ["verDia", "depois"]);
+  assert.deepEqual(adiadas(0, 2).actions, ["verDia", "fechar"]);
+  assert.equal(ROTULO_ACAO.fechar, "Fechar");
 });
 
 test("ler em voz alta: só ligado, fora do silêncio configurado, e nunca o Até amanhã", () => {

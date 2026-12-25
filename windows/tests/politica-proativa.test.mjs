@@ -11,11 +11,14 @@ installFakeDom();
 
 const { Falas } = await import("../src/core/bom-dia.ts");
 const {
+  adiadas,
   bomDia,
   cutucadaCompromisso,
   cutucadaConversa,
+  falaAutoPausa,
   falaDaInstrucao,
   fecharDia,
+  semLeituraDeTarefas,
 } = await import("../src/core/falas.ts");
 const { buildFalaView } = await import("../src/views/fala.ts");
 const { State } = await import("../src/core/state.ts");
@@ -201,7 +204,7 @@ test("silêncio e teto de cutucadas registram pulou; pausa automática mostra Re
   decision = { allowed: false, resumeNotice: true };
   await Falas.checkBomDia(host, NOW);
   assert.equal(Falas.current.kind, "autoPausa");
-  assert.deepEqual(Falas.current.actions, ["religar", "depois"]);
+  assert.deepEqual(Falas.current.actions, ["religar", "fechar"]);
 
   const view = buildFalaView({
     setView: () => {},
@@ -271,5 +274,135 @@ test("Depois agenda snooze sem texto em localStorage, reentrega após vencer e d
   };
   shown = [];
   await Falas.runChecks(host, new Date(t1.getTime() + 61 * 60_000));
+  assert.equal(shown.length, 0);
+});
+
+test("falaAutoPausa, adiadas e semLeituraDeTarefas usam Fechar, nunca abrem snooze e não chamam adiarDepois", () => {
+  const nonSnoozeCards = [
+    falaAutoPausa(),
+    adiadas(2, 0),
+    adiadas(0, 1),
+    semLeituraDeTarefas(),
+  ];
+
+  let collapsed = 0;
+  let adiarDepoisCalls = 0;
+  const origAdiarDepois = Falas.adiarDepois.bind(Falas);
+  Falas.adiarDepois = (...args) => {
+    adiarDepoisCalls += 1;
+    return origAdiarDepois(...args);
+  };
+
+  try {
+    const view = buildFalaView({
+      setView: () => {},
+      collapse: () => {
+        collapsed += 1;
+      },
+      openPainelAt: () => {},
+      openSettingsWindow: () => {},
+    });
+
+    for (const card of nonSnoozeCards) {
+      assert.ok(
+        card.actions.includes("fechar"),
+        `${card.title} deve expor ação fechar`,
+      );
+      assert.ok(
+        !card.actions.includes("depois"),
+        `${card.title} não deve expor ação depois`,
+      );
+
+      collapsed = 0;
+      calls.length = 0;
+      Falas.show(host, card);
+      view.sync();
+
+      const fecharBtn = view.el
+        .find("button")
+        .find((b) => b.textContent === "Fechar");
+      assert.ok(fecharBtn, `botão Fechar presente em ${card.title}`);
+      assert.equal(fecharBtn.getAttribute("aria-expanded"), null);
+
+      fecharBtn.fire("click");
+      assert.equal(collapsed, 1, `Fechar deve recolher ${card.title}`);
+      assert.equal(adiarDepoisCalls, 0);
+      assert.equal(sent("proativo_registrar").length, 0);
+      const snoozeContainer = view.el.querySelector(".fala-snooze-presets");
+      assert.equal(snoozeContainer.hidden, true);
+      assert.equal(snoozeContainer.children.length, 0);
+    }
+
+    // Guarda defensiva: mesmo se um cartão não silenciável trouxer "depois", nunca abre SNOOZE_PRESETS.
+    collapsed = 0;
+    Falas.show(host, {
+      kind: "autoPausa",
+      title: "Parei de avisar",
+      lines: ["Teste"],
+      actions: ["religar", "depois"],
+    });
+    view.sync();
+    const depoisBtn = view.el
+      .find("button")
+      .find((b) => b.textContent === "Depois");
+    assert.ok(depoisBtn);
+    assert.equal(depoisBtn.getAttribute("aria-expanded"), null);
+    depoisBtn.fire("click");
+    assert.equal(collapsed, 1);
+    assert.equal(adiarDepoisCalls, 0);
+    const snoozeContainer = view.el.querySelector(".fala-snooze-presets");
+    assert.equal(snoozeContainer.hidden, true);
+    assert.equal(snoozeContainer.children.length, 0);
+  } finally {
+    Falas.adiarDepois = origAdiarDepois;
+  }
+});
+
+test("aviso de auto-pausa em pausa ou silêncio fica em trava opaca e drena antes de outros cartões", async () => {
+  // 1) Recebido durante State.paused -> trava gravada, não abre ainda.
+  State.paused = true;
+  const shownWhilePaused = await Falas.receberAutoPausa(host);
+  assert.equal(shownWhilePaused, false);
+  assert.equal(Falas.temAutoPausaPendente(), true);
+  assert.equal(shown.length, 0);
+  assert.equal(store.get("lumen.falas.autoPausa.pendente"), "1");
+
+  // 2) Ao despausar, ainda em horário de silêncio -> continua pendente.
+  State.paused = false;
+  silencio = true;
+  await Falas.runChecks(host, NOW);
+  assert.equal(Falas.temAutoPausaPendente(), true);
+  assert.equal(shown.length, 0);
+
+  // 3) Fora do silêncio, mas ilha ocupada (chat aberto) -> continua pendente.
+  silencio = false;
+  State.mode = "expanded";
+  State.view = "prompt";
+  await Falas.runChecks(host, NOW);
+  assert.equal(Falas.temAutoPausaPendente(), true);
+  assert.equal(shown.length, 0);
+
+  // 4) Ilha livre no próximo ciclo elegível -> exibe falaAutoPausa antes de bomDia e limpa a trava.
+  State.mode = "hidden";
+  State.view = "overview";
+  await Falas.runChecks(host, NOW);
+  assert.deepEqual(shown, ["fala"]);
+  assert.equal(Falas.current.kind, "autoPausa");
+  assert.equal(Falas.temAutoPausaPendente(), false);
+  assert.equal(store.has("lumen.falas.autoPausa.pendente"), false);
+});
+
+test("Falas.religar limpa a trava pendente de auto-pausa sem exibir cartão depois", async () => {
+  State.paused = true;
+  await Falas.receberAutoPausa(host);
+  assert.equal(Falas.temAutoPausaPendente(), true);
+
+  Falas.religar();
+  assert.equal(Falas.temAutoPausaPendente(), false);
+  assert.equal(sent("proativo_religar").length, 1);
+
+  State.paused = false;
+  shown = [];
+  await Falas.checkAutoPausaPendente(host);
   assert.equal(shown.length, 0);
 });

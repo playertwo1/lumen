@@ -31,7 +31,7 @@ import { applyMusic, registerMusicHandlers } from "./island/music";
 import { PLAYER_ID } from "./core/music";
 import { registerCoucoudoro } from "./island/coucoudoro";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
-import { registerAtencaoHandlers, silencioAgora } from "./island/atencao";
+import { registerAtencaoHandlers } from "./island/atencao";
 import { registerAvisosWindowsHandlers } from "./island/avisos-windows";
 import { registerPauseSync } from "./island/pause";
 import { iniciarConfirmacaoProativo } from "./island/proativo-confirmacao";
@@ -66,7 +66,6 @@ function cached<T>(load: () => Promise<T>): () => Promise<T> {
 const loadRecap = cached(() => import("./recap/recap"));
 const loadWhatsNew = cached(() => import("./whats-new/controller"));
 const loadBomDia = cached(() => import("./core/bom-dia"));
-const loadFalas = cached(() => import("./core/falas"));
 
 /** Keeps the Island window title in sync with the active UI language. */
 function updateTitle() {
@@ -316,9 +315,17 @@ async function main() {
   // Monday recap: app start (greeting over), an agent starting work, waking up, or leaving OS quiet.
   const checkRecap = () =>
     void loadRecap().then(({ Recap }) => Recap.check(island));
-  // Bom dia, fechar o dia e checagens com IA: em série nos eventos da ilha, ao sair do silêncio e no heartbeat "falas-tick" do vigia.
+  // Bom dia, fechar o dia e checagens com IA: em série nos eventos da ilha, ao sair do silêncio, ao despausar e no heartbeat "falas-tick" do vigia.
   const runFalas = () =>
     void loadBomDia().then(({ Falas }) => Falas.runChecks(island));
+  let wasPaused = State.paused;
+  State.subscribe(() => {
+    const paused = State.paused;
+    if (wasPaused && !paused) {
+      runFalas();
+    }
+    wasPaused = paused;
+  });
   registerAtencaoHandlers(island, () => {
     checkRecap();
     runFalas();
@@ -412,14 +419,8 @@ async function main() {
   });
 
   await onEvent("proativo-pausa", async () => {
-    if (State.paused) return;
-    const [{ Falas }, { falaAutoPausa }] = await Promise.all([
-      loadBomDia(),
-      loadFalas(),
-    ]);
-    if (!State.paused && (await silencioAgora()) === null) {
-      Falas.show(island, falaAutoPausa());
-    }
+    const { Falas } = await loadBomDia();
+    await Falas.receberAutoPausa(island);
   });
 
   const unlistenConfirmacao = await iniciarConfirmacaoProativo(island);
