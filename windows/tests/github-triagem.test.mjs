@@ -497,8 +497,8 @@ test("triagem ativa marca apenas o repositório em triagem com aria-current='tru
     }),
   );
   const activeRows = ptView
-    .querySelectorAll(".pn-repo-row")
-    .filter((row) => row.getAttribute("aria-current") === "true");
+    .querySelectorAll(".pn-repo-select")
+    .filter((btn) => btn.getAttribute("aria-current") === "true");
   assert.equal(activeRows.length, 1);
   assert.equal(activeRows[0].find(".pn-row-title")[0].textContent, REPO);
   assert.equal(

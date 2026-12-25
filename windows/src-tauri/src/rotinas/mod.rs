@@ -3725,7 +3725,11 @@ mod tests {
                             argumentos: json!({ "etiqueta": "m2" }),
                         },
                     ],
-                    horario: Some("09:00".into()),
+                    horario: Some(Horario {
+                        hora: 9,
+                        minuto: 0,
+                        ..Default::default()
+                    }),
                     vigia: None,
                 },
                 &reg,
@@ -3825,7 +3829,11 @@ mod tests {
                             argumentos: json!({ "etiqueta": "p2" }),
                         },
                     ],
-                    horario: Some("09:00".into()),
+                    horario: Some(Horario {
+                        hora: 9,
+                        minuto: 0,
+                        ..Default::default()
+                    }),
                     vigia: None,
                 },
                 &reg,

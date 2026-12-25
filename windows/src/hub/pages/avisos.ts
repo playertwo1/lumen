@@ -49,7 +49,6 @@ import {
   canDismissAction,
   dispatchPreparedActionRoute,
   EsperandoVoceBridge,
-  isActionExpired,
   isActionPending,
   type PreparedActionView,
   type SourceFilter,

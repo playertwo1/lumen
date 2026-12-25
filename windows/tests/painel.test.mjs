@@ -8403,8 +8403,8 @@ test("GitHub Repositórios: abrir triagem sincroniza seleção, trocar de reposi
   await flush();
 
   const ativosNaTriagem = page
-    .find(".pn-repo-row")
-    .filter((row) => row.getAttribute("aria-current") === "true");
+    .find(".pn-repo-select")
+    .filter((btn) => btn.getAttribute("aria-current") === "true");
   assert.equal(ativosNaTriagem.length, 1);
   assert.equal(
     ativosNaTriagem[0].getAttribute("data-focus-key"),
@@ -8434,8 +8434,8 @@ test("GitHub Repositórios: abrir triagem sincroniza seleção, trocar de reposi
   await flush();
 
   const ativosDepois = page
-    .find(".pn-repo-row")
-    .filter((row) => row.getAttribute("aria-current") === "true");
+    .find(".pn-repo-select")
+    .filter((btn) => btn.getAttribute("aria-current") === "true");
   assert.equal(ativosDepois.length, 1);
   assert.equal(
     ativosDepois[0].getAttribute("data-focus-key"),
