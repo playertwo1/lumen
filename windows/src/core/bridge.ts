@@ -1801,6 +1801,8 @@ export type NanobotDelegationStatus =
   | "cancelled"
   | "paused";
 
+export type NanobotDelegationAction = "abrir" | "instrucao" | "encerrar";
+
 export interface NanobotDelegationEvent {
   propostaId: string;
   requestId: string;
@@ -1810,6 +1812,8 @@ export interface NanobotDelegationEvent {
   tarefa: string;
   status: NanobotDelegationStatus;
   error: string | null;
+  sessaoId?: string;
+  acao?: NanobotDelegationAction;
 }
 
 export interface NanobotStreamEvent {
