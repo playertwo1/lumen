@@ -58,10 +58,16 @@ import {
   matchesKanbanCard,
   matchesOrbitCard,
   matchesTodoItem,
+  type McAgente,
   McBridge,
+  McDelegarBridge,
+  type McModoDelegacao,
+  type McPreviaDelegacao,
+  type McRegistroDelegacao,
   type McVisao,
   moveTargets,
   openTodosCount,
+  parseMcDelegarError,
   planTodoColumnTransition,
   projectTechnicalBoard,
   receiptLine,
@@ -922,6 +928,18 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let focusedTechTriageId: string | null = null;
   let lastTechExecutingCount = 0;
   let mcVisao: McVisao | null = null;
+  let mcDelegacoes: McRegistroDelegacao[] = [];
+  let mcRecordFormItem: TechCardProjection | null = null;
+  let mcRecordBusy = false;
+  let mcRecordError: string | null = null;
+  let mcDelegarItem: TechCardProjection | null = null;
+  let mcDelegarAgente: McAgente = "claude";
+  let mcDelegarModo: McModoDelegacao = "planejar";
+  let mcDelegarPrompt = "";
+  let mcPrevia: McPreviaDelegacao | null = null;
+  let mcDelegarBusy = false;
+  let mcDelegarError: string | null = null;
+  let mcDelegarCanPlanFallback = false;
   const terminalOverrides = new Map<KanbanColumn, boolean>(
     savedState?.terminalOverrides ?? [],
   );
@@ -2081,6 +2099,555 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     draw();
   }
 
+  function latestDelegacaoFor(taskId: string): McRegistroDelegacao | null {
+    let found: McRegistroDelegacao | null = null;
+    for (const reg of mcDelegacoes) {
+      if (reg.task_id !== taskId) continue;
+      if (!found || reg.atualizado_em >= found.atualizado_em) found = reg;
+    }
+    return found;
+  }
+
+  function hasIncertaDelegacao(taskId: string): McRegistroDelegacao | null {
+    return (
+      mcDelegacoes.find(
+        (r) => r.task_id === taskId && r.estado === "incerta",
+      ) ?? null
+    );
+  }
+
+  function hasActiveWriter(taskId: string): boolean {
+    return mcDelegacoes.some(
+      (r) =>
+        r.task_id === taskId &&
+        r.modo === "escrever" &&
+        (r.estado === "preparando" ||
+          r.estado === "lancando" ||
+          r.estado === "aberta" ||
+          r.estado === "incerta"),
+    );
+  }
+
+  function openRecordForm(item: TechCardProjection) {
+    mcDelegarItem = null;
+    mcPrevia = null;
+    mcDelegarError = null;
+    mcDelegarCanPlanFallback = false;
+    mcRecordFormItem = item;
+    mcRecordError = null;
+    draw();
+  }
+
+  function openDelegarForm(item: TechCardProjection) {
+    mcRecordFormItem = null;
+    mcRecordError = null;
+    mcDelegarItem = item;
+    mcPrevia = null;
+    mcDelegarError = null;
+    mcDelegarCanPlanFallback = false;
+    draw();
+  }
+
+  async function submitRecordForm(
+    item: TechCardProjection,
+    repoRaw: string,
+    pastaLocalRaw: string,
+    baseBranchRaw: string,
+    alsoReserve: boolean,
+  ) {
+    if (mcRecordBusy) return;
+    const repo = repoRaw.trim();
+    if (!repo?.includes("/")) {
+      mcRecordError = t("Repository (owner/repo)");
+      draw();
+      return;
+    }
+    mcRecordBusy = true;
+    mcRecordError = null;
+    draw();
+    try {
+      const pastaLocal = pastaLocalRaw.trim() || null;
+      const baseBranch = baseBranchRaw.trim() || null;
+      if (pastaLocal || baseBranch) {
+        const projRes = await McBridge.salvarProjeto({
+          repo,
+          pasta_local: pastaLocal,
+          base_branch: baseBranch,
+          agentes_permitidos: ["claude", "codex", "antigravity"],
+          wip_limit: techWipLimit,
+          restricoes: [],
+        });
+        if (!projRes.ok) {
+          mcRecordError = projRes.error;
+          return;
+        }
+      }
+      const agora = Date.now();
+      const saveRes = await McBridge.salvarTarefa({
+        task_id: item.id,
+        project_repo: repo,
+        tipo: "feature",
+        estado: item.techColumn === "concluido" ? "concluido" : item.techColumn === "adiado" ? "adiado" : "pronto",
+        human_only: item.humanOnly,
+        objective: item.title,
+        scope_in: [],
+        scope_out: [],
+        versao_criterio: 1,
+        criterios_aceite: [],
+        dependencias: [],
+        reserva: null,
+        motivo_bloqueio: null,
+        version: item.mcVersion ?? 1,
+        created_at: agora,
+        updated_at: agora,
+      });
+      if (!saveRes.ok) {
+        mcRecordError = saveRes.error;
+        return;
+      }
+      if (alsoReserve) {
+        const resRes = await McBridge.reservar(
+          item.id,
+          "hub-dono",
+          "manual",
+          saveRes.value.version,
+        );
+        if (!resRes.ok) {
+          mcRecordError = resRes.error;
+          await loadMc();
+          return;
+        }
+      }
+      mcRecordFormItem = null;
+      announce(
+        alsoReserve
+          ? t("Reservation updated.")
+          : t("Technical record created."),
+      );
+      await loadMc();
+    } finally {
+      mcRecordBusy = false;
+      draw();
+    }
+  }
+
+  async function toggleReserve(item: TechCardProjection) {
+    if (mcRecordBusy || item.mcVersion == null) return;
+    mcRecordBusy = true;
+    try {
+      const res = item.holderId
+        ? await McBridge.liberar(item.id, item.holderId, item.mcVersion)
+        : await McBridge.reservar(item.id, "hub-dono", "manual", item.mcVersion);
+      if (res.ok) {
+        announce(t("Reservation updated."));
+        await loadMc();
+      } else {
+        note.show(res.error);
+      }
+    } finally {
+      mcRecordBusy = false;
+      draw();
+    }
+  }
+
+  async function requestDelegarPreview() {
+    if (!mcDelegarItem || mcDelegarBusy) return;
+    if (!mcDelegarPrompt.trim()) {
+      mcDelegarError = t("Enter a prompt before previewing.");
+      mcDelegarCanPlanFallback = false;
+      draw();
+      return;
+    }
+    mcDelegarBusy = true;
+    mcDelegarError = null;
+    mcDelegarCanPlanFallback = false;
+    draw();
+    try {
+      const res = await McDelegarBridge.preparar({
+        task_id: mcDelegarItem.id,
+        agente: mcDelegarAgente,
+        modo: mcDelegarModo,
+        prompt: mcDelegarPrompt,
+      });
+      if (!res.ok) {
+        const parsed = parseMcDelegarError(res.error);
+        mcDelegarError = parsed.motivo;
+        mcDelegarCanPlanFallback = parsed.pode_planejar;
+        mcPrevia = null;
+      } else {
+        mcPrevia = res.value;
+      }
+    } finally {
+      mcDelegarBusy = false;
+      draw();
+    }
+  }
+
+  async function confirmDelegarLaunch() {
+    if (!mcPrevia || mcDelegarBusy) return;
+    const previa = mcPrevia;
+    mcDelegarBusy = true;
+    mcDelegarError = null;
+    draw();
+    try {
+      const res = await McDelegarBridge.confirmar(
+        previa.task_id,
+        previa.token,
+        previa.idempotency_key,
+      );
+      if (!res.ok) {
+        const parsed = parseMcDelegarError(res.error);
+        mcDelegarError = parsed.motivo;
+        mcDelegarCanPlanFallback = parsed.pode_planejar;
+        mcPrevia = null;
+      } else {
+        mcPrevia = null;
+        mcDelegarItem = null;
+        mcDelegarPrompt = "";
+        announce(t("Delegation launched in isolated mode."));
+        await loadMc();
+      }
+    } finally {
+      mcDelegarBusy = false;
+      draw();
+    }
+  }
+
+  async function reconcileDelegacao(delegacaoId: string) {
+    if (mcDelegarBusy) return;
+    mcDelegarBusy = true;
+    try {
+      const res = await McDelegarBridge.reconciliar(delegacaoId);
+      if (res.ok) {
+        announce(t("Uncertain delegation reconciled manually."));
+        await loadMc();
+      } else {
+        const parsed = parseMcDelegarError(res.error);
+        note.show(parsed.motivo);
+      }
+    } finally {
+      mcDelegarBusy = false;
+      draw();
+    }
+  }
+
+  function renderMcPanels(): HTMLElement | null {
+    if (mcRecordFormItem) {
+      const item = mcRecordFormItem;
+      const defaultRepo = item.project.includes("/") ? item.project : "";
+      const repoInput = h("input", {
+        type: "text",
+        class: "kb-tech-input",
+        "data-focus-key": "kb-mc-repo",
+        placeholder: "dono/repo",
+        value: defaultRepo,
+      }) as HTMLInputElement;
+      repoInput.value = defaultRepo;
+      const pastaInput = h("input", {
+        type: "text",
+        class: "kb-tech-input",
+        "data-focus-key": "kb-mc-pasta",
+        placeholder: "C:\\projetos\\repo",
+      }) as HTMLInputElement;
+      const branchInput = h("input", {
+        type: "text",
+        class: "kb-tech-input",
+        "data-focus-key": "kb-mc-branch",
+        placeholder: "main",
+      }) as HTMLInputElement;
+
+      const saveBtn = withFocusKey(
+        button(
+          t("Save technical record"),
+          () =>
+            void submitRecordForm(
+              item,
+              repoInput.value,
+              pastaInput.value,
+              branchInput.value,
+              false,
+            ),
+          "",
+          true,
+        ),
+        "kb-mc-save",
+      );
+      const reserveBtn = withFocusKey(
+        button(
+          t("Save and reserve"),
+          () =>
+            void submitRecordForm(
+              item,
+              repoInput.value,
+              pastaInput.value,
+              branchInput.value,
+              true,
+            ),
+          "primary",
+          true,
+        ),
+        "kb-mc-save-reserve",
+      );
+      const cancelBtn = withFocusKey(
+        button(
+          t("Cancel"),
+          () => {
+            mcRecordFormItem = null;
+            mcRecordError = null;
+            draw();
+          },
+          "subtle",
+          true,
+        ),
+        "kb-mc-cancel",
+      );
+      saveBtn.disabled = mcRecordBusy;
+      reserveBtn.disabled = mcRecordBusy;
+
+      return h(
+        "div",
+        { class: "kb-tech-panel", role: "region" },
+        h("div", {
+          class: "kb-title",
+          text: t("Technical record: {title}", { title: item.title }),
+        }),
+        mcRecordError
+          ? alertBanner(
+              { class: "kb-tech-panel-alert" },
+              h("span", { text: mcRecordError }),
+            )
+          : null,
+        h(
+          "div",
+          { class: "kb-tech-form-grid" },
+          h(
+            "label",
+            { class: "kb-tech-label kb-tech-field" },
+            h("span", { text: t("Repository (owner/repo)") }),
+            repoInput,
+          ),
+          h(
+            "label",
+            { class: "kb-tech-label kb-tech-field" },
+            h("span", { text: t("Local folder (optional)") }),
+            pastaInput,
+          ),
+          h(
+            "label",
+            { class: "kb-tech-label kb-tech-field" },
+            h("span", { text: t("Base branch (optional)") }),
+            branchInput,
+          ),
+        ),
+        h("div", { class: "kb-actions" }, reserveBtn, saveBtn, cancelBtn),
+      );
+    }
+
+    if (mcDelegarItem) {
+      const item = mcDelegarItem;
+      if (mcPrevia) {
+        const previa = mcPrevia;
+        const confirmBtn = withFocusKey(
+          button(
+            t("Confirm and launch"),
+            () => void confirmDelegarLaunch(),
+            "primary",
+            true,
+          ),
+          "kb-mc-delegar-confirm",
+        );
+        confirmBtn.disabled = mcDelegarBusy;
+        const cancelPreviewBtn = withFocusKey(
+          button(
+            t("Cancel preview"),
+            () => {
+              mcPrevia = null;
+              mcDelegarError = null;
+              draw();
+            },
+            "subtle",
+            true,
+          ),
+          "kb-mc-delegar-cancel-preview",
+        );
+        return h(
+          "div",
+          { class: "kb-tech-panel", role: "region" },
+          h("div", {
+            class: "kb-title",
+            text: t("Confirm delegation"),
+          }),
+          h(
+            "div",
+            { class: "kb-tech-preview-meta" },
+            h("div", { text: `${t("Project")}: ${previa.project_repo}` }),
+            h("div", { text: `${t("Base folder")}: ${previa.base_path}` }),
+            h("div", { text: `${t("Base branch")}: ${previa.base_branch}` }),
+            previa.worktree_preview
+              ? h("div", {
+                  text: `${t("Target worktree")}: ${previa.worktree_preview}`,
+                })
+              : null,
+            h("div", { text: `${t("Agent")}: ${previa.agente}` }),
+            h("div", {
+              text: `${t("Mode")}: ${previa.modo === "planejar" ? t("Plan only (read-only)") : t("Write (isolated worktree)")}`,
+            }),
+            h("div", { text: `${t("Permissions")}: ${previa.permissoes}` }),
+            h("div", {
+              class: "hub-note",
+              text: `${t("Idempotency key")}: ${previa.idempotency_key}`,
+            }),
+          ),
+          previa.aviso_conta
+            ? statusBanner(
+                { class: "kb-tech-panel-alert", silent: true },
+                h("span", { text: previa.aviso_conta }),
+              )
+            : null,
+          previa.aviso_base_suja
+            ? alertBanner(
+                { class: "kb-tech-panel-alert" },
+                h("span", {
+                  text: t(
+                    "Dirty base detected. Writing was refused; switch to plan only.",
+                  ),
+                }),
+              )
+            : null,
+          mcDelegarError
+            ? alertBanner(
+                { class: "kb-tech-panel-alert" },
+                h("span", { text: mcDelegarError }),
+              )
+            : null,
+          h("div", { class: "kb-actions" }, confirmBtn, cancelPreviewBtn),
+        );
+      }
+
+      const agentSelect = h("select", {
+        class: "kb-account",
+        "data-focus-key": "kb-mc-delegar-agent",
+        "aria-label": t("Agent"),
+      }) as HTMLSelectElement;
+      for (const ag of ["claude", "codex", "antigravity"] as McAgente[]) {
+        agentSelect.append(h("option", { value: ag, text: ag }));
+      }
+      agentSelect.value = mcDelegarAgente;
+      agentSelect.addEventListener("change", () => {
+        mcDelegarAgente = agentSelect.value as McAgente;
+      });
+
+      const modeSelect = h("select", {
+        class: "kb-account",
+        "data-focus-key": "kb-mc-delegar-mode",
+        "aria-label": t("Mode"),
+      }) as HTMLSelectElement;
+      modeSelect.append(
+        h("option", { value: "planejar", text: t("Plan only (read-only)") }),
+        h("option", { value: "escrever", text: t("Write (isolated worktree)") }),
+      );
+      modeSelect.value = mcDelegarModo;
+      modeSelect.addEventListener("change", () => {
+        mcDelegarModo = modeSelect.value as McModoDelegacao;
+      });
+
+      const promptInput = h("textarea", {
+        class: "kb-draft kb-tech-prompt",
+        rows: "3",
+        "data-focus-key": "kb-mc-delegar-prompt",
+        "aria-label": t("Prompt (literal, no flags)"),
+      }) as HTMLTextAreaElement;
+      promptInput.value = mcDelegarPrompt;
+      promptInput.addEventListener("input", () => {
+        mcDelegarPrompt = promptInput.value;
+      });
+
+      const previewBtn = withFocusKey(
+        button(
+          t("Preview delegation"),
+          () => void requestDelegarPreview(),
+          "primary",
+          true,
+        ),
+        "kb-mc-delegar-preview",
+      );
+      previewBtn.disabled = mcDelegarBusy;
+
+      const fallbackBtn = mcDelegarCanPlanFallback
+        ? withFocusKey(
+            button(
+              t("Switch to plan only"),
+              () => {
+                mcDelegarModo = "planejar";
+                mcDelegarCanPlanFallback = false;
+                mcDelegarError = null;
+                draw();
+              },
+              "",
+              true,
+            ),
+            "kb-mc-delegar-fallback-plan",
+          )
+        : null;
+
+      const closeBtn = withFocusKey(
+        button(
+          t("Cancel"),
+          () => {
+            mcDelegarItem = null;
+            mcPrevia = null;
+            mcDelegarError = null;
+            mcDelegarCanPlanFallback = false;
+            draw();
+          },
+          "subtle",
+          true,
+        ),
+        "kb-mc-delegar-close",
+      );
+
+      return h(
+        "div",
+        { class: "kb-tech-panel", role: "region" },
+        h("div", {
+          class: "kb-title",
+          text: t("Isolated delegation: {title}", { title: item.title }),
+        }),
+        mcDelegarError
+          ? alertBanner(
+              { class: "kb-tech-panel-alert" },
+              h("span", { text: mcDelegarError }),
+            )
+          : null,
+        h(
+          "div",
+          { class: "kb-tech-form-grid" },
+          h(
+            "label",
+            { class: "kb-tech-label kb-tech-field" },
+            h("span", { text: t("Agent") }),
+            agentSelect,
+          ),
+          h(
+            "label",
+            { class: "kb-tech-label kb-tech-field" },
+            h("span", { text: t("Mode") }),
+            modeSelect,
+          ),
+        ),
+        h(
+          "label",
+          { class: "kb-tech-label kb-tech-field" },
+          h("span", { text: t("Prompt (literal, no flags)") }),
+          promptInput,
+        ),
+        h("div", { class: "kb-actions" }, previewBtn, fallbackBtn, closeBtn),
+      );
+    }
+
+    return null;
+  }
+
   function drawTechBar(
     projects: readonly string[],
     wip: { count: number; limit: number; exceeded: boolean },
@@ -2173,6 +2740,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             ),
           }),
         );
+        const mcPanel = renderMcPanels();
+        if (mcPanel) techBar.append(mcPanel);
       },
       { fallback: () => searchInput },
     );
@@ -2251,6 +2820,81 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         })
       : null;
 
+    const incerta = hasIncertaDelegacao(item.id);
+    const activeWriter = hasActiveWriter(item.id);
+    const latestDel = latestDelegacaoFor(item.id);
+    const incertaTag = incerta
+      ? h("span", {
+          class: "hub-tag kb-tech-block-tag",
+          text: t("Uncertain launch"),
+        })
+      : activeWriter
+        ? h("span", {
+            class: "hub-tag kb-tech-holder is-claimed",
+            text: t("Active writer"),
+          })
+        : null;
+
+    const createRecordBtn =
+      item.mcVersion == null
+        ? withFocusKey(
+            contextualButton(
+              t("Create technical record"),
+              item.title,
+              () => openRecordForm(item),
+              "subtle",
+              true,
+            ),
+            `kb-mc-create-${item.id}`,
+          )
+        : null;
+
+    const reserveBtn =
+      item.mcVersion != null
+        ? withFocusKey(
+            contextualButton(
+              item.holderId ? t("Release") : t("Reserve"),
+              item.title,
+              () => void toggleReserve(item),
+              "subtle",
+              true,
+            ),
+            `kb-mc-reserve-${item.id}`,
+          )
+        : null;
+    if (reserveBtn) reserveBtn.disabled = mcRecordBusy || item.executionBlocked;
+
+    const reconcileBtn = incerta
+      ? withFocusKey(
+          contextualButton(
+            t("Reconcile"),
+            item.title,
+            () => void reconcileDelegacao(incerta.id),
+            "primary",
+            true,
+          ),
+          `kb-mc-reconcile-${item.id}`,
+        )
+      : null;
+
+    const delegateBtn =
+      item.mcVersion != null && !incerta
+        ? withFocusKey(
+            contextualButton(
+              t("Delegate"),
+              item.title,
+              () => openDelegarForm(item),
+              "primary",
+              true,
+            ),
+            `kb-mc-delegate-${item.id}`,
+          )
+        : null;
+    if (delegateBtn) {
+      delegateBtn.disabled =
+        item.executionBlocked || Boolean(latestDel?.estado === "incerta");
+    }
+
     const blockReasonEl =
       item.executionBlocked && item.blockReason
         ? h("div", {
@@ -2287,6 +2931,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         h("span", { class: "hub-tag", text: sourceLabel }),
         blockBadge,
         holderTag,
+        incertaTag,
         h("span", {
           class: "kb-tech-origin",
           text: t("Origin: {column}", {
@@ -2298,7 +2943,15 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       h(
         "div",
         { class: "kb-foot" },
-        reopenBtn ? h("div", { class: "kb-actions" }, reopenBtn) : null,
+        h(
+          "div",
+          { class: "kb-actions" },
+          createRecordBtn,
+          reserveBtn,
+          reconcileBtn,
+          delegateBtn,
+          reopenBtn,
+        ),
         select,
       ),
     );
@@ -3715,12 +4368,21 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   };
 
   async function loadMc() {
-    const r = await McBridge.ler();
+    const [r, d] = await Promise.all([
+      McBridge.ler(),
+      McDelegarBridge.listar(),
+    ]);
     if (left) return;
+    let changed = false;
     if (r.ok && r.value && Array.isArray(r.value.tarefas)) {
       mcVisao = r.value;
-      if (viewMode === "tecnico") draw();
+      changed = true;
     }
+    if (d.ok && Array.isArray(d.value)) {
+      mcDelegacoes = d.value;
+      changed = true;
+    }
+    if (changed && viewMode === "tecnico") draw();
   }
 
   draw();

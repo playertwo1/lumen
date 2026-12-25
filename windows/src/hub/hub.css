@@ -9755,6 +9755,46 @@ input.phone-mono-input {
 .kb-tech-reopen {
   white-space: nowrap;
 }
+.kb-tech-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--hub-line);
+  border-radius: 10px;
+  background: var(--hub-surface);
+}
+.kb-tech-field {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+.kb-tech-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+}
+.kb-tech-input,
+.kb-tech-prompt {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--control-border);
+  border-radius: 8px;
+  padding: 6px 8px;
+  background: var(--hub-field);
+  color: var(--hub-text);
+  font-size: 12.5px;
+}
+.kb-tech-preview-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--hub-secondary);
+}
+.kb-tech-panel-alert {
+  margin: 0;
+}
 @media (prefers-reduced-motion: reduce) {
   .kb-view-pill {
     transition: none;
