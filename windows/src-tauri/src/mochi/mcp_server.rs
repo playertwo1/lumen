@@ -32,6 +32,8 @@ pub const MCP_ENDPOINT_FILE_NAME: &str = "mochi-mcp-endpoint.json";
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const PROPOR_DELEGACAO_ID: &str = "propor_delegacao";
 pub const STATUS_DELEGACAO_ID: &str = "status_delegacao";
+pub const PROPOR_INSTRUCAO_SESSAO_ID: &str = "propor_instrucao_sessao";
+pub const ENCERRAR_SESSAO_AGENTE_ID: &str = "encerrar_sessao_agente";
 pub const MC_LISTAR_TAREFAS_ID: &str = "mc_listar_tarefas";
 pub const MC_LER_TAREFA_ID: &str = "mc_ler_tarefa";
 pub const MC_RESERVAR_TAREFA_ID: &str = "mc_reservar_tarefa";
@@ -56,7 +58,13 @@ impl McpClientScope {
     fn allows_tool(self, name: &str) -> bool {
         match self {
             Self::Full => true,
-            Self::DelegacaoOnly => name == PROPOR_DELEGACAO_ID,
+            Self::DelegacaoOnly => matches!(
+                name,
+                PROPOR_DELEGACAO_ID
+                    | STATUS_DELEGACAO_ID
+                    | PROPOR_INSTRUCAO_SESSAO_ID
+                    | ENCERRAR_SESSAO_AGENTE_ID
+            ),
         }
     }
 }
@@ -82,6 +90,21 @@ pub struct RegistroProposta {
     pub estado: EstadoProposta,
     pub motivo: &'static str,
     pub atualizada_em: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sessao_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sessao_estado: Option<crate::sessao_agente::EstadoSessao>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ultimo_resultado: Option<String>,
+}
+
+/// Tipo de ação exibida no cartão inline de delegação/sessão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DelegacaoAcao {
+    Abrir,
+    Instrucao,
+    Encerrar,
 }
 
 /// Estado estruturado emitido para a UI sobre o ciclo de vida de uma delegação externa.
@@ -109,10 +132,15 @@ pub struct DelegacaoStatusEvent {
     pub tarefa: String,
     pub status: DelegacaoStatus,
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sessao_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub acao: Option<DelegacaoAcao>,
 }
 
 type DesfechoCallback = Arc<dyn Fn(&RegistroProposta) + Send + Sync>;
 type StatusCallback = Arc<dyn Fn(DelegacaoStatusEvent) + Send + Sync>;
+type NotaSessaoCallback = Arc<dyn Fn(&str) + Send + Sync>;
 
 fn agora_ms() -> i64 {
     SystemTime::now()
@@ -161,18 +189,32 @@ struct PropostaDelegacaoValidada {
 
 #[cfg(test)]
 type LaunchDelegacaoFn = Arc<dyn Fn(&str, &str, &str) -> Result<String, String> + Send + Sync>;
+#[cfg(test)]
+type TurnRunnerFn = Arc<
+    dyn Fn(&crate::sessao_agente::TurnoPreparado, &str) -> crate::sessao_agente::ResultadoTurno
+        + Send
+        + Sync,
+>;
+#[cfg(test)]
+type EncerrarQuadroFn = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 
 #[derive(Clone)]
 struct DelegacaoExternaState {
     pendente: Arc<AtomicBool>,
     next_id: Arc<AtomicU64>,
     propostas: Arc<Mutex<VecDeque<RegistroProposta>>>,
+    sessoes: crate::sessao_agente::GerenciadorSessoes,
     on_desfecho: Option<DesfechoCallback>,
     on_status: Option<StatusCallback>,
+    on_nota: Option<NotaSessaoCallback>,
     #[cfg(test)]
     projetos_override: Option<Vec<String>>,
     #[cfg(test)]
     launcher: LaunchDelegacaoFn,
+    #[cfg(test)]
+    turn_runner: TurnRunnerFn,
+    #[cfg(test)]
+    encerrar_quadro_cb: Option<EncerrarQuadroFn>,
     #[cfg(test)]
     pausado_override: Option<Arc<AtomicBool>>,
 }
@@ -186,6 +228,13 @@ impl DelegacaoExternaState {
             });
             cb
         });
+        let on_nota: Option<NotaSessaoCallback> = app.as_ref().map(|app_handle| {
+            let app_clone = app_handle.clone();
+            let cb: NotaSessaoCallback = Arc::new(move |texto: &str| {
+                crate::nanobot::registrar_nota_sessao(&app_clone, texto);
+            });
+            cb
+        });
         let on_status: Option<StatusCallback> = app.map(|app_handle| {
             let cb: StatusCallback = Arc::new(move |evento: DelegacaoStatusEvent| {
                 crate::nanobot::emit_delegacao_status(&app_handle, evento);
@@ -196,12 +245,18 @@ impl DelegacaoExternaState {
             pendente: Arc::new(AtomicBool::new(false)),
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
+            sessoes: crate::sessao_agente::global().clone(),
             on_desfecho,
             on_status,
+            on_nota,
             #[cfg(test)]
             projetos_override: None,
             #[cfg(test)]
             launcher: Arc::new(crate::delegar::abrir_por_clique),
+            #[cfg(test)]
+            turn_runner: Arc::new(crate::sessao_agente::executar_turno_cli),
+            #[cfg(test)]
+            encerrar_quadro_cb: None,
             #[cfg(test)]
             pausado_override: None,
         }
@@ -210,6 +265,12 @@ impl DelegacaoExternaState {
     fn emitir_status(&self, evento: DelegacaoStatusEvent) {
         if let Some(ref cb) = self.on_status {
             cb(evento);
+        }
+    }
+
+    fn emitir_nota(&self, texto: &str) {
+        if let Some(ref cb) = self.on_nota {
+            cb(texto);
         }
     }
 
@@ -222,6 +283,16 @@ impl DelegacaoExternaState {
     }
 
     fn registrar(&self, agente: &str, estado: EstadoProposta, motivo: &'static str) -> String {
+        self.registrar_com_sessao(agente, estado, motivo, None)
+    }
+
+    fn registrar_com_sessao(
+        &self,
+        agente: &str,
+        estado: EstadoProposta,
+        motivo: &'static str,
+        sessao_id: Option<String>,
+    ) -> String {
         let seq = self.next_id.fetch_add(1, Ordering::Relaxed);
         let proposta_id = format!("prop-{seq}");
         let registro = RegistroProposta {
@@ -230,6 +301,9 @@ impl DelegacaoExternaState {
             estado,
             motivo,
             atualizada_em: agora_ms(),
+            sessao_id,
+            sessao_estado: None,
+            ultimo_resultado: None,
         };
         if let Ok(mut hist) = self.propostas.lock() {
             hist.push_back(registro);
@@ -241,37 +315,80 @@ impl DelegacaoExternaState {
     }
 
     fn atualizar(&self, proposta_id: &str, estado: EstadoProposta, motivo: &'static str) {
-        let atualizado = {
-            let Ok(mut hist) = self.propostas.lock() else {
-                return;
-            };
-            let Some(item) = hist.iter_mut().find(|p| p.proposta_id == proposta_id) else {
-                return;
-            };
-            item.estado = estado;
-            item.motivo = motivo;
-            item.atualizada_em = agora_ms();
-            item.clone()
-        };
-        if let Some(ref cb) = self.on_desfecho {
-            cb(&atualizado);
+        let atualizado = self.atualizar_interno(proposta_id, estado, motivo, None);
+        if let (Some(reg), Some(ref cb)) = (atualizado, self.on_desfecho.as_ref()) {
+            cb(&reg);
         }
     }
 
-    fn consultar(&self, proposta_id: Option<&str>) -> Result<Option<RegistroProposta>, String> {
-        let hist = self
-            .propostas
-            .lock()
-            .map_err(|_| "histórico de propostas indisponível.".to_string())?;
-        match proposta_id {
-            None => Ok(hist.back().cloned()),
-            Some(id) => hist
-                .iter()
-                .find(|p| p.proposta_id == id)
-                .cloned()
-                .map(Some)
-                .ok_or_else(|| "proposta_id não encontrado.".to_string()),
+    fn atualizar_com_sessao(
+        &self,
+        proposta_id: &str,
+        estado: EstadoProposta,
+        motivo: &'static str,
+        sessao_id: Option<&str>,
+    ) {
+        let atualizado = self.atualizar_interno(proposta_id, estado, motivo, sessao_id);
+        if let (Some(reg), Some(ref cb)) = (atualizado, self.on_desfecho.as_ref()) {
+            cb(&reg);
         }
+    }
+
+    fn atualizar_silencioso(
+        &self,
+        proposta_id: &str,
+        estado: EstadoProposta,
+        motivo: &'static str,
+        sessao_id: Option<&str>,
+    ) {
+        let _ = self.atualizar_interno(proposta_id, estado, motivo, sessao_id);
+    }
+
+    fn atualizar_interno(
+        &self,
+        proposta_id: &str,
+        estado: EstadoProposta,
+        motivo: &'static str,
+        sessao_id: Option<&str>,
+    ) -> Option<RegistroProposta> {
+        let mut hist = self.propostas.lock().ok()?;
+        let item = hist.iter_mut().find(|p| p.proposta_id == proposta_id)?;
+        item.estado = estado;
+        item.motivo = motivo;
+        item.atualizada_em = agora_ms();
+        if let Some(sid) = sessao_id {
+            item.sessao_id = Some(sid.to_string());
+        }
+        Some(item.clone())
+    }
+
+    fn enriquecer_registro(&self, mut reg: RegistroProposta) -> RegistroProposta {
+        if let Some(ref sid) = reg.sessao_id {
+            if let Some(snap) = self.sessoes.snapshot(sid) {
+                reg.sessao_estado = Some(snap.estado);
+                reg.ultimo_resultado = snap.ultimo_resultado;
+            }
+        }
+        reg
+    }
+
+    fn consultar(&self, proposta_id: Option<&str>) -> Result<Option<RegistroProposta>, String> {
+        let raw = {
+            let hist = self
+                .propostas
+                .lock()
+                .map_err(|_| "histórico de propostas indisponível.".to_string())?;
+            match proposta_id {
+                None => Ok(hist.back().cloned()),
+                Some(id) => hist
+                    .iter()
+                    .find(|p| p.proposta_id == id)
+                    .cloned()
+                    .map(Some)
+                    .ok_or_else(|| "proposta_id não encontrado.".to_string()),
+            }
+        }?;
+        Ok(raw.map(|r| self.enriquecer_registro(r)))
     }
 
     fn projetos(&self) -> Vec<String> {
@@ -290,6 +407,61 @@ impl DelegacaoExternaState {
         #[cfg(not(test))]
         {
             crate::delegar::abrir_por_clique(pasta, tarefa, agente_delegar)
+        }
+    }
+
+    fn registrar_sessao_aberta(
+        &self,
+        agente_mcp: &str,
+        agente_delegar: &str,
+        pasta: &str,
+        proposta_id: &str,
+    ) -> Result<String, String> {
+        let quadro_id = {
+            #[cfg(test)]
+            {
+                let _ = agente_delegar;
+                None
+            }
+            #[cfg(not(test))]
+            {
+                crate::delegar_quadro::ultimo_cartao_aberto(agente_delegar, pasta)
+            }
+        };
+        let snap = self
+            .sessoes
+            .registrar(agente_mcp, pasta, proposta_id, quadro_id)?;
+        Ok(snap.sessao_id)
+    }
+
+    fn executar_turno(
+        &self,
+        turno: &crate::sessao_agente::TurnoPreparado,
+        instrucao: &str,
+    ) -> crate::sessao_agente::ResultadoTurno {
+        #[cfg(test)]
+        {
+            (self.turn_runner)(turno, instrucao)
+        }
+        #[cfg(not(test))]
+        {
+            crate::sessao_agente::executar_turno_cli(turno, instrucao)
+        }
+    }
+
+    fn encerrar_quadro(&self, quadro_id: &str) -> bool {
+        #[cfg(test)]
+        if let Some(ref cb) = self.encerrar_quadro_cb {
+            return cb(quadro_id);
+        }
+        #[cfg(test)]
+        {
+            let _ = quadro_id;
+            false
+        }
+        #[cfg(not(test))]
+        {
+            crate::delegar_quadro::encerrar_cartao(quadro_id)
         }
     }
 }
@@ -586,7 +758,7 @@ fn propor_delegacao_descriptor() -> Value {
 fn status_delegacao_descriptor() -> Value {
     json!({
         "name": STATUS_DELEGACAO_ID,
-        "description": "Consulta (somente leitura) o desfecho da última proposta de delegação ou de uma proposta específica pelo proposta_id. Não aprova, não nega e não lança agentes.",
+        "description": "Consulta (somente leitura) o desfecho da última proposta de delegação ou de uma proposta específica pelo proposta_id, incluindo estado da sessão e último resultado sanitizado quando disponíveis. Não aprova, não nega e não lança agentes.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -601,10 +773,66 @@ fn status_delegacao_descriptor() -> Value {
     })
 }
 
+fn propor_instrucao_sessao_descriptor() -> Value {
+    json!({
+        "name": PROPOR_INSTRUCAO_SESSAO_ID,
+        "description": "Propõe enviar a próxima instrução para uma sessão aberta de agente pelo sessao_id. Exige aprovação do dono no cartão (risco alto, sem lembrar).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "sessao_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                },
+                "instrucao": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": crate::delegar::MAX_PEDIDO
+                }
+            },
+            "required": ["sessao_id", "instrucao"],
+            "additionalProperties": false
+        }
+    })
+}
+
+fn encerrar_sessao_agente_descriptor() -> Value {
+    json!({
+        "name": ENCERRAR_SESSAO_AGENTE_ID,
+        "description": "Encerra uma sessão aberta de agente pelo sessao_id, interrompendo qualquer processo em execução e impedindo novas instruções nessa sessão.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "sessao_id": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                }
+            },
+            "required": ["sessao_id"],
+            "additionalProperties": false
+        }
+    })
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct StatusDelegacaoArgs {
     proposta_id: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProporInstrucaoSessaoArgs {
+    sessao_id: String,
+    instrucao: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EncerrarSessaoAgenteArgs {
+    sessao_id: String,
 }
 
 fn validar_proposta_delegacao(
@@ -1245,21 +1473,28 @@ async fn handle_propor_delegacao(
         tarefa: tarefa.clone(),
         status: DelegacaoStatus::Pending,
         error: None,
+        sessao_id: None,
+        acao: Some(DelegacaoAcao::Abrir),
     });
 
     tokio::spawn(async move {
         let _guard = guard;
         let _run_guard = run_guard;
-        let build_status = |status: DelegacaoStatus, error: Option<String>| DelegacaoStatusEvent {
-            proposta_id: proposta_id_task.clone(),
-            request_id: request_id_task.clone(),
-            agente: agente_mcp.to_string(),
-            rotulo: rotulo.to_string(),
-            pasta: pasta.clone(),
-            tarefa: tarefa.clone(),
-            status,
-            error,
-        };
+        let build_status =
+            |status: DelegacaoStatus, error: Option<String>, sessao_id: Option<String>| {
+                DelegacaoStatusEvent {
+                    proposta_id: proposta_id_task.clone(),
+                    request_id: request_id_task.clone(),
+                    agente: agente_mcp.to_string(),
+                    rotulo: rotulo.to_string(),
+                    pasta: pasta.clone(),
+                    tarefa: tarefa.clone(),
+                    status,
+                    error,
+                    sessao_id,
+                    acao: Some(DelegacaoAcao::Abrir),
+                }
+            };
 
         let request_id_req = request_id_task.clone();
         let reply = tokio::select! {
@@ -1272,7 +1507,7 @@ async fn handle_propor_delegacao(
                     &format!("delegação externa ({agente_mcp}): cancelada"),
                 );
                 delegacao_clone.atualizar(&proposta_id_task, EstadoProposta::Cancelada, "cancelada");
-                delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None));
+                delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None, None));
                 return;
             }
             _ = super::wait_for_cancel(&mut run_cancel_rx) => {
@@ -1289,7 +1524,7 @@ async fn handle_propor_delegacao(
                         EstadoProposta::BloqueadaPausa,
                         "bloqueada pela pausa",
                     );
-                    delegacao_clone.emitir_status(build_status(DelegacaoStatus::Paused, None));
+                    delegacao_clone.emitir_status(build_status(DelegacaoStatus::Paused, None, None));
                 } else {
                     let _ = runtime_clone.audit.record(
                         PROPOR_DELEGACAO_ID,
@@ -1303,7 +1538,7 @@ async fn handle_propor_delegacao(
                         EstadoProposta::Cancelada,
                         "cancelada",
                     );
-                    delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None));
+                    delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None, None));
                 }
                 return;
             }
@@ -1319,7 +1554,7 @@ async fn handle_propor_delegacao(
                 &format!("delegação externa ({agente_mcp}): cancelada"),
             );
             delegacao_clone.atualizar(&proposta_id_task, EstadoProposta::Cancelada, "cancelada");
-            delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None));
+            delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None, None));
             return;
         }
 
@@ -1336,7 +1571,7 @@ async fn handle_propor_delegacao(
                 EstadoProposta::BloqueadaPausa,
                 "bloqueada pela pausa",
             );
-            delegacao_clone.emitir_status(build_status(DelegacaoStatus::Paused, None));
+            delegacao_clone.emitir_status(build_status(DelegacaoStatus::Paused, None, None));
             return;
         }
 
@@ -1349,7 +1584,7 @@ async fn handle_propor_delegacao(
                 &format!("delegação externa ({agente_mcp}): cancelada"),
             );
             delegacao_clone.atualizar(&proposta_id_task, EstadoProposta::Cancelada, "cancelada");
-            delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None));
+            delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None, None));
             return;
         }
 
@@ -1365,6 +1600,14 @@ async fn handle_propor_delegacao(
                 .await;
                 match exec_res {
                     Ok(Ok(_)) => {
+                        let sessao_id = delegacao_clone
+                            .registrar_sessao_aberta(
+                                agente_mcp,
+                                agente_delegar,
+                                &pasta,
+                                &proposta_id_task,
+                            )
+                            .ok();
                         let _ = runtime_clone.audit.record(
                             PROPOR_DELEGACAO_ID,
                             RiskLevel::High,
@@ -1372,12 +1615,17 @@ async fn handle_propor_delegacao(
                             AuditResult::Success,
                             &format!("delegação externa ({agente_mcp}): sessão aberta"),
                         );
-                        delegacao_clone.atualizar(
+                        delegacao_clone.atualizar_com_sessao(
                             &proposta_id_task,
                             EstadoProposta::AprovadaAberta,
                             "sessão aberta",
+                            sessao_id.as_deref(),
                         );
-                        delegacao_clone.emitir_status(build_status(DelegacaoStatus::Started, None));
+                        delegacao_clone.emitir_status(build_status(
+                            DelegacaoStatus::Started,
+                            None,
+                            sessao_id,
+                        ));
                     }
                     Ok(Err(err)) => {
                         let erro_limpo = err.trim().to_string();
@@ -1405,6 +1653,7 @@ async fn handle_propor_delegacao(
                             } else {
                                 erro_limpo
                             }),
+                            None,
                         ));
                     }
                     Err(join_err) => {
@@ -1421,8 +1670,11 @@ async fn handle_propor_delegacao(
                             EstadoProposta::AprovadaFalhou,
                             "falha ao abrir sessão",
                         );
-                        delegacao_clone
-                            .emitir_status(build_status(DelegacaoStatus::Failed, Some(msg)));
+                        delegacao_clone.emitir_status(build_status(
+                            DelegacaoStatus::Failed,
+                            Some(msg),
+                            None,
+                        ));
                     }
                 }
             }
@@ -1439,7 +1691,7 @@ async fn handle_propor_delegacao(
                     EstadoProposta::Expirada,
                     "expirou sem clique",
                 );
-                delegacao_clone.emitir_status(build_status(DelegacaoStatus::TimedOut, None));
+                delegacao_clone.emitir_status(build_status(DelegacaoStatus::TimedOut, None, None));
             }
             UserApprovalReply::Deny
             | UserApprovalReply::Declined
@@ -1456,7 +1708,7 @@ async fn handle_propor_delegacao(
                     EstadoProposta::Negada,
                     "negada ou sem clique",
                 );
-                delegacao_clone.emitir_status(build_status(DelegacaoStatus::Denied, None));
+                delegacao_clone.emitir_status(build_status(DelegacaoStatus::Denied, None, None));
             }
         }
     });
@@ -1466,6 +1718,519 @@ async fn handle_propor_delegacao(
         "status": "aguardando_aprovacao",
         "agente": agente_mcp,
         "mensagem": "Pedido enviado para aprovação do dono."
+    });
+    rpc_ok(
+        id,
+        json!({
+            "content": [{ "type": "text", "text": payload.to_string() }],
+            "isError": false,
+        }),
+    )
+}
+
+async fn handle_propor_instrucao_sessao(
+    id: Value,
+    arguments: Value,
+    runtime: &MochiRuntime,
+    requester_source: &McpRequesterSource,
+    delegacao: &DelegacaoExternaState,
+    shutdown_rx: &watch::Receiver<bool>,
+) -> Value {
+    let err_reply = |msg: String| {
+        rpc_ok(
+            id.clone(),
+            json!({
+                "content": [{ "type": "text", "text": msg }],
+                "isError": true,
+            }),
+        )
+    };
+
+    if delegacao.esta_pausado() {
+        return err_reply("O assistente está em pausa; nenhuma instrução pode ser enviada.".into());
+    }
+
+    let parsed: ProporInstrucaoSessaoArgs = match serde_json::from_value(arguments) {
+        Ok(a) => a,
+        Err(e) => {
+            return err_reply(format!(
+                "argumentos inválidos para {PROPOR_INSTRUCAO_SESSAO_ID}: {e}"
+            ))
+        }
+    };
+    let sessao_id = parsed.sessao_id.trim().to_string();
+    if sessao_id.is_empty() {
+        return err_reply("sessao_id inválido.".into());
+    }
+    let instrucao = match crate::delegar::validar_pedido(&parsed.instrucao) {
+        Ok(i) => i,
+        Err(e) => return err_reply(e.to_string()),
+    };
+    let snap = match delegacao.sessoes.validar_para_instrucao(&sessao_id) {
+        Ok(s) => s,
+        Err(e) => return err_reply(e),
+    };
+    let pasta = delegacao.sessoes.pasta(&sessao_id).unwrap_or_default();
+    let Some(agente_enum) = crate::sessao_agente::AgenteSessao::from_str_id(&snap.agente) else {
+        return err_reply("agente da sessão inválido.".into());
+    };
+    let agente_mcp = agente_enum.as_str();
+    let rotulo = agente_enum.rotulo();
+
+    if delegacao
+        .pendente
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return err_reply("Já existe um pedido externo aguardando aprovação.".into());
+    }
+    let guard = PropostaPendenteGuard(Arc::clone(&delegacao.pendente));
+    let (run_id, mut run_cancel_rx) = runtime.begin_side_run();
+    let run_guard = RunFinishGuard {
+        runtime: runtime.clone(),
+        run_id,
+    };
+    let proposta_id = delegacao.registrar_com_sessao(
+        agente_mcp,
+        EstadoProposta::AguardandoAprovacao,
+        "aguardando aprovação do dono",
+        Some(sessao_id.clone()),
+    );
+    let request_id = crate::pipe::next_mochi_request_id();
+    let instrucao_linha = instrucao
+        .replace("\r\n", " / ")
+        .replace(['\n', '\r'], " / ");
+    let prompt = ApprovalPromptRequest {
+        tool_id: PROPOR_INSTRUCAO_SESSAO_ID.to_string(),
+        summary: format!(
+            "Próxima instrução para {rotulo} na sessão \"{sessao_id}\": \"{instrucao_linha}\""
+        ),
+        // Sempre risco alto e sem "lembrar": nenhuma configuração pode dispensar o clique.
+        risk: RiskLevel::High,
+        allow_always: false,
+    };
+
+    let requester_arc: Arc<dyn ApprovalRequester> = match requester_source {
+        McpRequesterSource::App(app_handle) => Arc::new(TauriApprovalRequester::for_run(
+            app_handle.clone(),
+            runtime.clone(),
+            run_id,
+        )),
+        McpRequesterSource::Custom(req) => Arc::clone(req),
+        #[cfg(test)]
+        McpRequesterSource::Factory(factory) => factory(runtime, run_id),
+    };
+
+    let runtime_clone = runtime.clone();
+    let delegacao_clone = delegacao.clone();
+    let mut shutdown_watch = shutdown_rx.clone();
+    let proposta_id_task = proposta_id.clone();
+    let request_id_task = request_id.clone();
+    let sessao_id_task = sessao_id.clone();
+
+    delegacao.emitir_status(DelegacaoStatusEvent {
+        proposta_id: proposta_id.clone(),
+        request_id: request_id.clone(),
+        agente: agente_mcp.to_string(),
+        rotulo: rotulo.to_string(),
+        pasta: pasta.clone(),
+        tarefa: instrucao.clone(),
+        status: DelegacaoStatus::Pending,
+        error: None,
+        sessao_id: Some(sessao_id.clone()),
+        acao: Some(DelegacaoAcao::Instrucao),
+    });
+
+    tokio::spawn(async move {
+        let _guard = guard;
+        let _run_guard = run_guard;
+        let build_status = |status: DelegacaoStatus, error: Option<String>| DelegacaoStatusEvent {
+            proposta_id: proposta_id_task.clone(),
+            request_id: request_id_task.clone(),
+            agente: agente_mcp.to_string(),
+            rotulo: rotulo.to_string(),
+            pasta: pasta.clone(),
+            tarefa: instrucao.clone(),
+            status,
+            error,
+            sessao_id: Some(sessao_id_task.clone()),
+            acao: Some(DelegacaoAcao::Instrucao),
+        };
+
+        let reply = tokio::select! {
+            _ = super::wait_for_cancel(&mut shutdown_watch) => {
+                let _ = runtime_clone.audit.record(
+                    PROPOR_INSTRUCAO_SESSAO_ID,
+                    RiskLevel::High,
+                    AuditDecision::Cancelled,
+                    AuditResult::Cancelled,
+                    &format!("instrução de sessão ({agente_mcp}): cancelada"),
+                );
+                delegacao_clone.atualizar_silencioso(
+                    &proposta_id_task,
+                    EstadoProposta::Cancelada,
+                    "cancelada",
+                    Some(&sessao_id_task),
+                );
+                delegacao_clone.emitir_nota(&format!(
+                    "Instrução para {rotulo} ({sessao_id_task}): cancelada."
+                ));
+                delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None));
+                return;
+            }
+            _ = super::wait_for_cancel(&mut run_cancel_rx) => {
+                if delegacao_clone.esta_pausado() {
+                    let _ = runtime_clone.audit.record(
+                        PROPOR_INSTRUCAO_SESSAO_ID,
+                        RiskLevel::High,
+                        AuditDecision::BlockedPaused,
+                        AuditResult::Blocked,
+                        &format!("instrução de sessão ({agente_mcp}): bloqueada pela pausa"),
+                    );
+                    delegacao_clone.atualizar_silencioso(
+                        &proposta_id_task,
+                        EstadoProposta::BloqueadaPausa,
+                        "bloqueada pela pausa",
+                        Some(&sessao_id_task),
+                    );
+                    delegacao_clone.emitir_nota(&format!(
+                        "Instrução para {rotulo} ({sessao_id_task}): bloqueada pela pausa."
+                    ));
+                    delegacao_clone.emitir_status(build_status(DelegacaoStatus::Paused, None));
+                } else {
+                    let _ = runtime_clone.audit.record(
+                        PROPOR_INSTRUCAO_SESSAO_ID,
+                        RiskLevel::High,
+                        AuditDecision::Cancelled,
+                        AuditResult::Cancelled,
+                        &format!("instrução de sessão ({agente_mcp}): cancelada"),
+                    );
+                    delegacao_clone.atualizar_silencioso(
+                        &proposta_id_task,
+                        EstadoProposta::Cancelada,
+                        "cancelada",
+                        Some(&sessao_id_task),
+                    );
+                    delegacao_clone.emitir_nota(&format!(
+                        "Instrução para {rotulo} ({sessao_id_task}): cancelada."
+                    ));
+                    delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None));
+                }
+                return;
+            }
+            r = requester_arc.request_with_id(request_id_task.clone(), prompt) => r,
+        };
+
+        if *shutdown_watch.borrow() {
+            let _ = runtime_clone.audit.record(
+                PROPOR_INSTRUCAO_SESSAO_ID,
+                RiskLevel::High,
+                AuditDecision::Cancelled,
+                AuditResult::Cancelled,
+                &format!("instrução de sessão ({agente_mcp}): cancelada"),
+            );
+            delegacao_clone.atualizar_silencioso(
+                &proposta_id_task,
+                EstadoProposta::Cancelada,
+                "cancelada",
+                Some(&sessao_id_task),
+            );
+            delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None));
+            return;
+        }
+        if delegacao_clone.esta_pausado() {
+            let _ = runtime_clone.audit.record(
+                PROPOR_INSTRUCAO_SESSAO_ID,
+                RiskLevel::High,
+                AuditDecision::BlockedPaused,
+                AuditResult::Blocked,
+                &format!("instrução de sessão ({agente_mcp}): bloqueada pela pausa"),
+            );
+            delegacao_clone.atualizar_silencioso(
+                &proposta_id_task,
+                EstadoProposta::BloqueadaPausa,
+                "bloqueada pela pausa",
+                Some(&sessao_id_task),
+            );
+            delegacao_clone.emitir_nota(&format!(
+                "Instrução para {rotulo} ({sessao_id_task}): bloqueada pela pausa."
+            ));
+            delegacao_clone.emitir_status(build_status(DelegacaoStatus::Paused, None));
+            return;
+        }
+        if *run_cancel_rx.borrow() {
+            let _ = runtime_clone.audit.record(
+                PROPOR_INSTRUCAO_SESSAO_ID,
+                RiskLevel::High,
+                AuditDecision::Cancelled,
+                AuditResult::Cancelled,
+                &format!("instrução de sessão ({agente_mcp}): cancelada"),
+            );
+            delegacao_clone.atualizar_silencioso(
+                &proposta_id_task,
+                EstadoProposta::Cancelada,
+                "cancelada",
+                Some(&sessao_id_task),
+            );
+            delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None));
+            return;
+        }
+
+        match reply {
+            UserApprovalReply::AllowOnce | UserApprovalReply::AllowAlways => {
+                let turno = match delegacao_clone.sessoes.preparar_turno(&sessao_id_task) {
+                    Ok(t) => t,
+                    Err(err) => {
+                        let _ = runtime_clone.audit.record(
+                            PROPOR_INSTRUCAO_SESSAO_ID,
+                            RiskLevel::High,
+                            AuditDecision::AllowedOnce,
+                            AuditResult::Failed,
+                            &format!("instrução de sessão ({agente_mcp}): sessão indisponível"),
+                        );
+                        delegacao_clone.atualizar_silencioso(
+                            &proposta_id_task,
+                            EstadoProposta::AprovadaFalhou,
+                            "sessão indisponível",
+                            Some(&sessao_id_task),
+                        );
+                        delegacao_clone
+                            .emitir_status(build_status(DelegacaoStatus::Failed, Some(err)));
+                        return;
+                    }
+                };
+                let delegacao_exec = delegacao_clone.clone();
+                let instrucao_exec = instrucao.clone();
+                let exec_res = tokio::task::spawn_blocking(move || {
+                    delegacao_exec.executar_turno(&turno, &instrucao_exec)
+                })
+                .await;
+                match exec_res {
+                    Ok(res) => {
+                        let snap_pos = delegacao_clone
+                            .sessoes
+                            .finalizar_turno(&sessao_id_task, &res);
+                        let resumo = snap_pos
+                            .and_then(|s| s.ultimo_resultado)
+                            .unwrap_or_else(|| {
+                                crate::sessao_agente::sanitizar_resultado(
+                                    &res.resumo,
+                                    crate::sessao_agente::MAX_RESULTADO_CHARS,
+                                )
+                            });
+                        if res.cancelado {
+                            let _ = runtime_clone.audit.record(
+                                PROPOR_INSTRUCAO_SESSAO_ID,
+                                RiskLevel::High,
+                                AuditDecision::Cancelled,
+                                AuditResult::Cancelled,
+                                &format!("instrução de sessão ({agente_mcp}): cancelada"),
+                            );
+                            delegacao_clone.atualizar_silencioso(
+                                &proposta_id_task,
+                                EstadoProposta::Cancelada,
+                                "cancelada",
+                                Some(&sessao_id_task),
+                            );
+                            delegacao_clone
+                                .emitir_status(build_status(DelegacaoStatus::Cancelled, None));
+                        } else if res.ok {
+                            let _ = runtime_clone.audit.record(
+                                PROPOR_INSTRUCAO_SESSAO_ID,
+                                RiskLevel::High,
+                                AuditDecision::AllowedOnce,
+                                AuditResult::Success,
+                                &format!("instrução de sessão ({agente_mcp}): concluída"),
+                            );
+                            delegacao_clone.atualizar_silencioso(
+                                &proposta_id_task,
+                                EstadoProposta::AprovadaAberta,
+                                "instrução concluída",
+                                Some(&sessao_id_task),
+                            );
+                            delegacao_clone.emitir_nota(&format!(
+                                "Resultado da sessão {sessao_id_task} ({rotulo}): {resumo}"
+                            ));
+                            delegacao_clone
+                                .emitir_status(build_status(DelegacaoStatus::Started, None));
+                        } else {
+                            let _ = runtime_clone.audit.record(
+                                PROPOR_INSTRUCAO_SESSAO_ID,
+                                RiskLevel::High,
+                                AuditDecision::AllowedOnce,
+                                AuditResult::Failed,
+                                &format!("instrução de sessão ({agente_mcp}): falhou"),
+                            );
+                            delegacao_clone.atualizar_silencioso(
+                                &proposta_id_task,
+                                EstadoProposta::AprovadaFalhou,
+                                "falha na instrução",
+                                Some(&sessao_id_task),
+                            );
+                            delegacao_clone.emitir_nota(&format!(
+                                "Resultado da sessão {sessao_id_task} ({rotulo}): falhou — {resumo}"
+                            ));
+                            delegacao_clone.emitir_status(build_status(
+                                DelegacaoStatus::Failed,
+                                Some(resumo),
+                            ));
+                        }
+                    }
+                    Err(join_err) => {
+                        let msg = format!("falha interna ao executar instrução: {join_err}");
+                        let _ = delegacao_clone.sessoes.finalizar_turno(
+                            &sessao_id_task,
+                            &crate::sessao_agente::ResultadoTurno {
+                                ok: false,
+                                cancelado: false,
+                                resumo: msg.clone(),
+                                cli_session_id: None,
+                            },
+                        );
+                        let _ = runtime_clone.audit.record(
+                            PROPOR_INSTRUCAO_SESSAO_ID,
+                            RiskLevel::High,
+                            AuditDecision::AllowedOnce,
+                            AuditResult::Failed,
+                            &format!("instrução de sessão ({agente_mcp}): falha interna"),
+                        );
+                        delegacao_clone.atualizar_silencioso(
+                            &proposta_id_task,
+                            EstadoProposta::AprovadaFalhou,
+                            "falha na instrução",
+                            Some(&sessao_id_task),
+                        );
+                        delegacao_clone
+                            .emitir_status(build_status(DelegacaoStatus::Failed, Some(msg)));
+                    }
+                }
+            }
+            UserApprovalReply::Timeout => {
+                let _ = runtime_clone.audit.record(
+                    PROPOR_INSTRUCAO_SESSAO_ID,
+                    RiskLevel::High,
+                    AuditDecision::TimedOut,
+                    AuditResult::Blocked,
+                    &format!("instrução de sessão ({agente_mcp}): expirou sem clique"),
+                );
+                delegacao_clone.atualizar_silencioso(
+                    &proposta_id_task,
+                    EstadoProposta::Expirada,
+                    "expirou sem clique",
+                    Some(&sessao_id_task),
+                );
+                delegacao_clone.emitir_nota(&format!(
+                    "Instrução para {rotulo} ({sessao_id_task}): expirou sem clique."
+                ));
+                delegacao_clone.emitir_status(build_status(DelegacaoStatus::TimedOut, None));
+            }
+            UserApprovalReply::Deny
+            | UserApprovalReply::Declined
+            | UserApprovalReply::NoResponse => {
+                let _ = runtime_clone.audit.record(
+                    PROPOR_INSTRUCAO_SESSAO_ID,
+                    RiskLevel::High,
+                    AuditDecision::Denied,
+                    AuditResult::Blocked,
+                    &format!("instrução de sessão ({agente_mcp}): recusada ou sem clique"),
+                );
+                delegacao_clone.atualizar_silencioso(
+                    &proposta_id_task,
+                    EstadoProposta::Negada,
+                    "negada ou sem clique",
+                    Some(&sessao_id_task),
+                );
+                delegacao_clone.emitir_nota(&format!(
+                    "Instrução para {rotulo} ({sessao_id_task}): negada ou sem clique."
+                ));
+                delegacao_clone.emitir_status(build_status(DelegacaoStatus::Denied, None));
+            }
+        }
+    });
+
+    let payload = json!({
+        "proposta_id": proposta_id,
+        "sessao_id": sessao_id,
+        "status": "aguardando_aprovacao",
+        "agente": agente_mcp,
+        "mensagem": "Instrução enviada para aprovação do dono."
+    });
+    rpc_ok(
+        id,
+        json!({
+            "content": [{ "type": "text", "text": payload.to_string() }],
+            "isError": false,
+        }),
+    )
+}
+
+fn handle_encerrar_sessao_agente(
+    id: Value,
+    arguments: Value,
+    runtime: &MochiRuntime,
+    delegacao: &DelegacaoExternaState,
+) -> Value {
+    let err_reply = |msg: String| {
+        rpc_ok(
+            id.clone(),
+            json!({
+                "content": [{ "type": "text", "text": msg }],
+                "isError": true,
+            }),
+        )
+    };
+
+    let parsed: EncerrarSessaoAgenteArgs = match serde_json::from_value(arguments) {
+        Ok(a) => a,
+        Err(e) => {
+            return err_reply(format!(
+                "argumentos inválidos para {ENCERRAR_SESSAO_AGENTE_ID}: {e}"
+            ))
+        }
+    };
+    let sessao_id = parsed.sessao_id.trim();
+    if sessao_id.is_empty() {
+        return err_reply("sessao_id inválido.".into());
+    }
+
+    let (snap, transicionou, quadro_id) = match delegacao.sessoes.encerrar(sessao_id) {
+        Ok(res) => res,
+        Err(e) => return err_reply(e),
+    };
+    if transicionou {
+        if let Some(ref qid) = quadro_id {
+            let _ = delegacao.encerrar_quadro(qid);
+        }
+        let rotulo = crate::sessao_agente::AgenteSessao::from_str_id(&snap.agente)
+            .map(crate::sessao_agente::AgenteSessao::rotulo)
+            .unwrap_or("agente");
+        let _ = runtime.audit.record(
+            ENCERRAR_SESSAO_AGENTE_ID,
+            RiskLevel::Low,
+            AuditDecision::AutoLow,
+            AuditResult::Success,
+            &format!("sessão encerrada ({})", snap.agente),
+        );
+        delegacao.emitir_nota(&format!("Sessão {} ({rotulo}) encerrada.", snap.sessao_id));
+        delegacao.emitir_status(DelegacaoStatusEvent {
+            proposta_id: snap.proposta_id.clone(),
+            request_id: String::new(),
+            agente: snap.agente.clone(),
+            rotulo: rotulo.to_string(),
+            pasta: String::new(),
+            tarefa: String::new(),
+            status: DelegacaoStatus::Cancelled,
+            error: None,
+            sessao_id: Some(snap.sessao_id.clone()),
+            acao: Some(DelegacaoAcao::Encerrar),
+        });
+    }
+
+    let payload = json!({
+        "sessao_id": snap.sessao_id,
+        "agente": snap.agente,
+        "estado": "encerrada",
+        "ja_estava_encerrada": !transicionou,
     });
     rpc_ok(
         id,
@@ -1790,7 +2555,17 @@ async fn dispatch_rpc_request(
         "ping" => rpc_ok(id, json!({})),
         "tools/list" => {
             if sessao.scope == McpClientScope::DelegacaoOnly {
-                return rpc_ok(id, json!({ "tools": [propor_delegacao_descriptor()] }));
+                return rpc_ok(
+                    id,
+                    json!({
+                        "tools": [
+                            propor_delegacao_descriptor(),
+                            status_delegacao_descriptor(),
+                            propor_instrucao_sessao_descriptor(),
+                            encerrar_sessao_agente_descriptor(),
+                        ]
+                    }),
+                );
             }
             let mut tools: Vec<Value> = runtime
                 .list_available(
@@ -1808,6 +2583,8 @@ async fn dispatch_rpc_request(
                 .collect();
             tools.push(propor_delegacao_descriptor());
             tools.push(status_delegacao_descriptor());
+            tools.push(propor_instrucao_sessao_descriptor());
+            tools.push(encerrar_sessao_agente_descriptor());
             tools.push(mc_listar_tarefas_descriptor());
             tools.push(mc_ler_tarefa_descriptor());
             tools.push(mc_reservar_tarefa_descriptor());
@@ -1863,6 +2640,20 @@ async fn dispatch_rpc_request(
             }
             if name == STATUS_DELEGACAO_ID {
                 return handle_status_delegacao(id, arguments, delegacao);
+            }
+            if name == PROPOR_INSTRUCAO_SESSAO_ID {
+                return handle_propor_instrucao_sessao(
+                    id,
+                    arguments,
+                    runtime,
+                    requester_source,
+                    delegacao,
+                    shutdown_rx,
+                )
+                .await;
+            }
+            if name == ENCERRAR_SESSAO_AGENTE_ID {
+                return handle_encerrar_sessao_agente(id, arguments, runtime, delegacao);
             }
             if name == MC_LISTAR_TAREFAS_ID {
                 return handle_mc_listar_tarefas(id, arguments, mc_state);
@@ -2234,6 +3025,8 @@ mod tests {
                     "ping",
                     "propor_delegacao",
                     "status_delegacao",
+                    "propor_instrucao_sessao",
+                    "encerrar_sessao_agente",
                     "mc_listar_tarefas",
                     "mc_ler_tarefa",
                     "mc_reservar_tarefa",
@@ -2245,6 +3038,8 @@ mod tests {
                     "ping",
                     "propor_delegacao",
                     "status_delegacao",
+                    "propor_instrucao_sessao",
+                    "encerrar_sessao_agente",
                     "mc_listar_tarefas",
                     "mc_ler_tarefa",
                     "mc_reservar_tarefa",
@@ -2744,8 +3539,10 @@ mod tests {
             pendente: Arc::new(AtomicBool::new(false)),
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
+            sessoes: crate::sessao_agente::GerenciadorSessoes::default(),
             on_desfecho: None,
             on_status: None,
+            on_nota: None,
             projetos_override: Some(vec![pasta.clone()]),
             launcher: Arc::new(move |p, t, a| {
                 chamadas_clone
@@ -2754,6 +3551,8 @@ mod tests {
                     .push((p.to_string(), t.to_string(), a.to_string()));
                 Ok("Antigravity".to_string())
             }),
+            turn_runner: Arc::new(crate::sessao_agente::executar_turno_cli),
+            encerrar_quadro_cb: None,
             pausado_override: None,
         };
 
@@ -2883,13 +3682,17 @@ mod tests {
                 pendente: Arc::new(AtomicBool::new(false)),
                 next_id: Arc::new(AtomicU64::new(1)),
                 propostas: Arc::new(Mutex::new(VecDeque::new())),
+                sessoes: crate::sessao_agente::GerenciadorSessoes::default(),
                 on_desfecho: None,
                 on_status: None,
+                on_nota: None,
                 projetos_override: Some(vec![pasta.clone()]),
                 launcher: Arc::new(move |_, _, _| {
                     execs_clone.fetch_add(1, Ordering::SeqCst);
                     Ok("Claude Code".to_string())
                 }),
+                turn_runner: Arc::new(crate::sessao_agente::executar_turno_cli),
+                encerrar_quadro_cb: None,
                 pausado_override: None,
             };
 
@@ -2984,13 +3787,17 @@ mod tests {
             pendente: Arc::new(AtomicBool::new(false)),
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
+            sessoes: crate::sessao_agente::GerenciadorSessoes::default(),
             on_desfecho: None,
             on_status: None,
+            on_nota: None,
             projetos_override: Some(vec![pasta.clone()]),
             launcher: Arc::new(move |_, _, _| {
                 execs_clone.fetch_add(1, Ordering::SeqCst);
                 Ok("Codex".to_string())
             }),
+            turn_runner: Arc::new(crate::sessao_agente::executar_turno_cli),
+            encerrar_quadro_cb: None,
             pausado_override: None,
         };
 
@@ -3067,13 +3874,17 @@ mod tests {
             pendente: Arc::new(AtomicBool::new(false)),
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
+            sessoes: crate::sessao_agente::GerenciadorSessoes::default(),
             on_desfecho: None,
             on_status: None,
+            on_nota: None,
             projetos_override: Some(vec![pasta.clone()]),
             launcher: Arc::new(move |_, _, _| {
                 execs_clone.fetch_add(1, Ordering::SeqCst);
                 Ok("Claude Code".to_string())
             }),
+            turn_runner: Arc::new(crate::sessao_agente::executar_turno_cli),
+            encerrar_quadro_cb: None,
             pausado_override: None,
         };
 
@@ -3270,10 +4081,12 @@ mod tests {
                 pendente: Arc::new(AtomicBool::new(false)),
                 next_id: Arc::new(AtomicU64::new(1)),
                 propostas: Arc::new(Mutex::new(VecDeque::new())),
+                sessoes: crate::sessao_agente::GerenciadorSessoes::default(),
                 on_desfecho: Some(Arc::new(move |r: &RegistroProposta| {
                     desfechos_c.lock().unwrap().push(r.estado);
                 })),
                 on_status: None,
+                on_nota: None,
                 projetos_override: Some(vec![pasta.clone()]),
                 launcher: Arc::new(move |_, _, _| {
                     execs_c.fetch_add(1, Ordering::SeqCst);
@@ -3283,6 +4096,8 @@ mod tests {
                         Err("ERRO_CRU_SECRETO_DO_SISTEMA".to_string())
                     }
                 }),
+                turn_runner: Arc::new(crate::sessao_agente::executar_turno_cli),
+                encerrar_quadro_cb: None,
                 pausado_override: None,
             };
             let h = McpServerHandle::start_with_source(
@@ -3413,13 +4228,17 @@ mod tests {
             pendente: Arc::new(AtomicBool::new(false)),
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
+            sessoes: crate::sessao_agente::GerenciadorSessoes::default(),
             on_desfecho: None,
             on_status: None,
+            on_nota: None,
             projetos_override: Some(vec![pasta.clone()]),
             launcher: Arc::new(move |_, _, _| {
                 execs_c.fetch_add(1, Ordering::SeqCst);
                 Ok("Claude".to_string())
             }),
+            turn_runner: Arc::new(crate::sessao_agente::executar_turno_cli),
+            encerrar_quadro_cb: None,
             pausado_override: None,
         };
         let h = McpServerHandle::start_with_source(
@@ -3480,13 +4299,17 @@ mod tests {
             pendente: Arc::new(AtomicBool::new(false)),
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
+            sessoes: crate::sessao_agente::GerenciadorSessoes::default(),
             on_desfecho: None,
             on_status: None,
+            on_nota: None,
             projetos_override: Some(vec![pasta.clone()]),
             launcher: Arc::new(move |_, _, _| {
                 execs2_c.fetch_add(1, Ordering::SeqCst);
                 Ok("Claude".to_string())
             }),
+            turn_runner: Arc::new(crate::sessao_agente::executar_turno_cli),
+            encerrar_quadro_cb: None,
             pausado_override: Some(Arc::clone(&pausado_flag)),
         };
         let h2 = McpServerHandle::start_with_source(
@@ -4312,12 +5135,16 @@ mod tests {
             pendente: Arc::new(AtomicBool::new(false)),
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
+            sessoes: crate::sessao_agente::GerenciadorSessoes::default(),
             on_desfecho: None,
             on_status: Some(Arc::new(move |ev: DelegacaoStatusEvent| {
                 status_events_c.lock().unwrap().push(ev);
             })),
+            on_nota: None,
             projetos_override: Some(vec![pasta.clone()]),
             launcher: Arc::new(move |_, _, _| Err(erro_c.clone())),
+            turn_runner: Arc::new(crate::sessao_agente::executar_turno_cli),
+            encerrar_quadro_cb: None,
             pausado_override: None,
         };
 
@@ -4442,15 +5269,19 @@ mod tests {
             pendente: Arc::new(AtomicBool::new(false)),
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
+            sessoes: crate::sessao_agente::GerenciadorSessoes::default(),
             on_desfecho: None,
             on_status: Some(Arc::new(move |ev: DelegacaoStatusEvent| {
                 status_events_c.lock().unwrap().push(ev);
             })),
+            on_nota: None,
             projetos_override: Some(vec![pasta.clone()]),
             launcher: Arc::new(move |_, _, _| {
                 execs_c.fetch_add(1, Ordering::SeqCst);
                 Ok("Claude Code".to_string())
             }),
+            turn_runner: Arc::new(crate::sessao_agente::executar_turno_cli),
+            encerrar_quadro_cb: None,
             pausado_override: Some(Arc::clone(&pausado_flag)),
         };
 
@@ -4526,7 +5357,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn delegacao_only_token_lists_only_propor_delegacao_and_rejects_other_tools() {
+    async fn delegacao_only_token_lists_exact_four_tools_and_rejects_other_tools() {
         let dir = TestDir::new("delegacao-only-scope");
         let endpoint_path = dir.path.join(MCP_ENDPOINT_FILE_NAME);
         let runtime = test_runtime(&dir.path, ToolRegistry::with_default_tools());
@@ -4553,11 +5384,19 @@ mod tests {
             .iter()
             .filter_map(|t| t["name"].as_str())
             .collect();
-        assert_eq!(names, vec![PROPOR_DELEGACAO_ID]);
+        assert_eq!(
+            names,
+            vec![
+                PROPOR_DELEGACAO_ID,
+                STATUS_DELEGACAO_ID,
+                PROPOR_INSTRUCAO_SESSAO_ID,
+                ENCERRAR_SESSAO_AGENTE_ID,
+            ]
+        );
 
         for (idx, blocked_tool) in [
             "ping",
-            STATUS_DELEGACAO_ID,
+            crate::delegar::ID,
             MC_LISTAR_TAREFAS_ID,
             "whatsapp_listar_conversas",
             "mail_listar_mensagens",
@@ -4583,7 +5422,7 @@ mod tests {
             assert!(resp.get("result").is_none());
         }
 
-        // `propor_delegacao` continua acessível (validando argumentos normalmente, sem erro de escopo).
+        // As 4 ferramentas do escopo continuam acessíveis (validando argumentos sem erro de escopo).
         let prop_resp = rpc_roundtrip(
             &mut reader,
             &mut writer,
@@ -4600,6 +5439,381 @@ mod tests {
         .await;
         assert!(prop_resp.get("error").is_none());
         assert_eq!(prop_resp["result"]["isError"], true);
+
+        let st_resp = rpc_roundtrip(
+            &mut reader,
+            &mut writer,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 100,
+                "method": "tools/call",
+                "params": {
+                    "name": STATUS_DELEGACAO_ID,
+                    "arguments": {}
+                }
+            }),
+        )
+        .await;
+        assert!(st_resp.get("error").is_none());
+        assert_eq!(st_resp["result"]["isError"], false);
+
+        let inst_resp = rpc_roundtrip(
+            &mut reader,
+            &mut writer,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 101,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_INSTRUCAO_SESSAO_ID,
+                    "arguments": { "sessao_id": "ses-inexistente", "instrucao": "rodar teste" }
+                }
+            }),
+        )
+        .await;
+        assert!(inst_resp.get("error").is_none());
+        assert_eq!(inst_resp["result"]["isError"], true);
+
+        let enc_resp = rpc_roundtrip(
+            &mut reader,
+            &mut writer,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 102,
+                "method": "tools/call",
+                "params": {
+                    "name": ENCERRAR_SESSAO_AGENTE_ID,
+                    "arguments": { "sessao_id": "ses-inexistente" }
+                }
+            }),
+        )
+        .await;
+        assert!(enc_resp.get("error").is_none());
+        assert_eq!(enc_resp["result"]["isError"], true);
+
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn propor_instrucao_sessao_e_encerrar_sessao_agente_fluxo_completo() {
+        use crate::mochi::permissions::{ApprovalFuture, ApprovalPromptRequest, UserApprovalReply};
+
+        struct RecordingRequester {
+            reply: Arc<Mutex<UserApprovalReply>>,
+            prompts: Arc<Mutex<Vec<ApprovalPromptRequest>>>,
+        }
+        impl ApprovalRequester for RecordingRequester {
+            fn request<'a>(&'a self, prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                self.prompts.lock().unwrap().push(prompt);
+                let r = *self.reply.lock().unwrap();
+                Box::pin(async move { r })
+            }
+        }
+
+        let dir = TestDir::new("nb4-sessao-fluxo");
+        let projeto_dir = dir.path.join("repo-nb4");
+        std::fs::create_dir_all(&projeto_dir).unwrap();
+        let pasta = projeto_dir.to_string_lossy().into_owned();
+        let ep = dir.path.join(MCP_ENDPOINT_FILE_NAME);
+        let runtime = test_runtime(&dir.path, ToolRegistry::with_default_tools());
+
+        let reply = Arc::new(Mutex::new(UserApprovalReply::AllowOnce));
+        let prompts = Arc::new(Mutex::new(Vec::<ApprovalPromptRequest>::new()));
+        let notas = Arc::new(Mutex::new(Vec::<String>::new()));
+        let notas_c = Arc::clone(&notas);
+        let eventos = Arc::new(Mutex::new(Vec::<DelegacaoStatusEvent>::new()));
+        let eventos_c = Arc::clone(&eventos);
+        let turnos = Arc::new(Mutex::new(Vec::<String>::new()));
+        let turnos_c = Arc::clone(&turnos);
+        let quadro_encerrados = Arc::new(Mutex::new(Vec::<String>::new()));
+        let quadro_encerrados_c = Arc::clone(&quadro_encerrados);
+        let pausado = Arc::new(AtomicBool::new(false));
+        let sessoes = crate::sessao_agente::GerenciadorSessoes::default();
+
+        let delegacao = DelegacaoExternaState {
+            pendente: Arc::new(AtomicBool::new(false)),
+            next_id: Arc::new(AtomicU64::new(1)),
+            propostas: Arc::new(Mutex::new(VecDeque::new())),
+            sessoes: sessoes.clone(),
+            on_desfecho: None,
+            on_status: Some(Arc::new(move |ev| {
+                eventos_c.lock().unwrap().push(ev);
+            })),
+            on_nota: Some(Arc::new(move |txt| {
+                notas_c.lock().unwrap().push(txt.to_string());
+            })),
+            projetos_override: Some(vec![pasta.clone()]),
+            launcher: Arc::new(|_, _, _| Ok("Codex".to_string())),
+            turn_runner: Arc::new(move |_turno, instrucao| {
+                turnos_c.lock().unwrap().push(instrucao.to_string());
+                crate::sessao_agente::ResultadoTurno {
+                    ok: true,
+                    cancelado: false,
+                    resumo: "Testes unitários passaram (10/10).".to_string(),
+                    cli_session_id: Some("cli-sid-1".to_string()),
+                }
+            }),
+            encerrar_quadro_cb: Some(Arc::new(move |qid| {
+                quadro_encerrados_c.lock().unwrap().push(qid.to_string());
+                true
+            })),
+            pausado_override: Some(Arc::clone(&pausado)),
+        };
+
+        let handle = McpServerHandle::start_with_source(
+            runtime,
+            McpRequesterSource::Custom(Arc::new(RecordingRequester {
+                reply: Arc::clone(&reply),
+                prompts: Arc::clone(&prompts),
+            })),
+            ep.clone(),
+            delegacao.clone(),
+            McMcpState::production(),
+        )
+        .await
+        .unwrap();
+        let endpoint: McpEndpoint = serde_json::from_slice(&std::fs::read(&ep).unwrap()).unwrap();
+        let (mut r, mut w) = connect_and_auth(endpoint.port, &endpoint.delegacao_only_token).await;
+
+        // 1) Abre sessão via propor_delegacao.
+        let open_resp = rpc_roundtrip(
+            &mut r,
+            &mut w,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_DELEGACAO_ID,
+                    "arguments": { "agente": "codex", "pasta": pasta, "tarefa": "Tarefa inicial" }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(open_resp["result"]["isError"], false);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while delegacao.pendente.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        let st_after_open = rpc_roundtrip(
+            &mut r,
+            &mut w,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": { "name": STATUS_DELEGACAO_ID, "arguments": {} }
+            }),
+        )
+        .await;
+        let st_json: Value =
+            serde_json::from_str(st_after_open["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        let sessao_id = st_json["sessao_id"].as_str().unwrap().to_string();
+        assert_eq!(st_json["sessao_estado"], "aguardando_instrucao");
+        assert!(!st_json.to_string().contains(&pasta));
+        assert!(!st_json.to_string().contains("Tarefa inicial"));
+
+        // 2) Recusa instrução inválida e campos desconhecidos sem chamar requester.
+        let prompts_antes = prompts.lock().unwrap().len();
+        for bad_args in [
+            json!({ "sessao_id": sessao_id, "instrucao": "--flag" }),
+            json!({ "sessao_id": sessao_id, "instrucao": "/slash" }),
+            json!({ "sessao_id": sessao_id, "instrucao": "ok", "extra": 1 }),
+        ] {
+            let resp = rpc_roundtrip(
+                &mut r,
+                &mut w,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 3,
+                    "method": "tools/call",
+                    "params": { "name": PROPOR_INSTRUCAO_SESSAO_ID, "arguments": bad_args }
+                }),
+            )
+            .await;
+            assert_eq!(resp["result"]["isError"], true);
+        }
+        assert_eq!(prompts.lock().unwrap().len(), prompts_antes);
+
+        // 3) Pausa global bloqueia propor_instrucao_sessao.
+        pausado.store(true, Ordering::Relaxed);
+        let pausa_resp = rpc_roundtrip(
+            &mut r,
+            &mut w,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 4,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_INSTRUCAO_SESSAO_ID,
+                    "arguments": { "sessao_id": sessao_id, "instrucao": "Rode os testes" }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(pausa_resp["result"]["isError"], true);
+        pausado.store(false, Ordering::Relaxed);
+
+        // 4) Negação nunca executa o turno.
+        *reply.lock().unwrap() = UserApprovalReply::Deny;
+        let deny_resp = rpc_roundtrip(
+            &mut r,
+            &mut w,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_INSTRUCAO_SESSAO_ID,
+                    "arguments": { "sessao_id": sessao_id, "instrucao": "Não deve rodar" }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(deny_resp["result"]["isError"], false);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while delegacao.pendente.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert!(turnos.lock().unwrap().is_empty());
+
+        // 5) Aprovação (mesmo com AllowAlways) exige RiskLevel::High + allow_always=false e grava nota + ultimo_resultado.
+        *reply.lock().unwrap() = UserApprovalReply::AllowAlways;
+        let ok_resp = rpc_roundtrip(
+            &mut r,
+            &mut w,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_INSTRUCAO_SESSAO_ID,
+                    "arguments": { "sessao_id": sessao_id, "instrucao": "Rode os testes finais" }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(ok_resp["result"]["isError"], false);
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while delegacao.pendente.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            turnos.lock().unwrap().as_slice(),
+            ["Rode os testes finais"]
+        );
+        let last_prompt = prompts.lock().unwrap().last().unwrap().clone();
+        assert_eq!(last_prompt.tool_id, PROPOR_INSTRUCAO_SESSAO_ID);
+        assert_eq!(last_prompt.risk, RiskLevel::High);
+        assert!(!last_prompt.allow_always);
+
+        let st_after_turn = rpc_roundtrip(
+            &mut r,
+            &mut w,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": { "name": STATUS_DELEGACAO_ID, "arguments": {} }
+            }),
+        )
+        .await;
+        let st_turn_json: Value = serde_json::from_str(
+            st_after_turn["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(st_turn_json["sessao_id"], sessao_id);
+        assert_eq!(st_turn_json["sessao_estado"], "aguardando_instrucao");
+        assert_eq!(
+            st_turn_json["ultimo_resultado"],
+            "Testes unitários passaram (10/10)."
+        );
+        assert!(!st_turn_json.to_string().contains(&pasta));
+        assert!(!st_turn_json.to_string().contains("Rode os testes finais"));
+        assert!(notas
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|n| n.contains("Resultado da sessão") && n.contains("10/10")));
+
+        // 6) Evento de cartão trouxe sessao_id e acao: "instrucao".
+        assert!(eventos.lock().unwrap().iter().any(|ev| {
+            ev.acao == Some(DelegacaoAcao::Instrucao)
+                && ev.sessao_id.as_deref() == Some(sessao_id.as_str())
+        }));
+
+        // 7) encerrar_sessao_agente recusa campo extra, encerra a sessão e bloqueia instrução posterior.
+        let bad_enc = rpc_roundtrip(
+            &mut r,
+            &mut w,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 8,
+                "method": "tools/call",
+                "params": {
+                    "name": ENCERRAR_SESSAO_AGENTE_ID,
+                    "arguments": { "sessao_id": sessao_id, "forcar": true }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(bad_enc["result"]["isError"], true);
+
+        let enc_resp = rpc_roundtrip(
+            &mut r,
+            &mut w,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 9,
+                "method": "tools/call",
+                "params": {
+                    "name": ENCERRAR_SESSAO_AGENTE_ID,
+                    "arguments": { "sessao_id": sessao_id }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(enc_resp["result"]["isError"], false);
+        let enc_json: Value =
+            serde_json::from_str(enc_resp["result"]["content"][0]["text"].as_str().unwrap())
+                .unwrap();
+        assert_eq!(enc_json["estado"], "encerrada");
+        assert!(notas
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|n| n.contains(&sessao_id) && n.contains("encerrada")));
+
+        let after_enc = rpc_roundtrip(
+            &mut r,
+            &mut w,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 10,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_INSTRUCAO_SESSAO_ID,
+                    "arguments": { "sessao_id": sessao_id, "instrucao": "Depois de encerrar" }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(after_enc["result"]["isError"], true);
+        assert_eq!(turnos.lock().unwrap().len(), 1);
+        assert!(quadro_encerrados.lock().unwrap().is_empty());
 
         handle.shutdown();
     }

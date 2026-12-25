@@ -94,6 +94,10 @@ function toolCallItem(tc: NanobotToolCall): HTMLElement {
   );
 }
 
+function sessaoIdCurto(sessaoId: string): string {
+  return sessaoId.length > 16 ? `${sessaoId.slice(0, 14)}…` : sessaoId;
+}
+
 function delegationSignature(card: NanobotDelegationCard): string {
   return JSON.stringify([
     card.propostaId,
@@ -104,15 +108,39 @@ function delegationSignature(card: NanobotDelegationCard): string {
     card.tarefa,
     card.status,
     card.error ?? "",
+    card.sessaoId ?? "",
+    card.acao ?? "",
     card.shownAt,
   ]);
+}
+
+function delegationStatusLabel(card: NanobotDelegationCard): string {
+  if (card.acao === "instrucao" && card.status === "started") {
+    return "Instrução enviada";
+  }
+  if (card.acao === "encerrar" && card.status === "started") {
+    return "Sessão encerrada";
+  }
+  return DELEGATION_STATUS_LABELS[card.status] ?? card.status;
 }
 
 function delegationCard(
   card: NanobotDelegationCard,
   cb: NanobotPaneCallbacks,
 ): HTMLElement {
-  const statusLabel = DELEGATION_STATUS_LABELS[card.status] ?? card.status;
+  const statusLabel = delegationStatusLabel(card);
+  const titleText =
+    card.acao === "instrucao"
+      ? "Próxima instrução na sessão"
+      : card.acao === "encerrar"
+        ? "Encerramento de sessão"
+        : "Pedido de delegação";
+  const taskLabel =
+    card.acao === "instrucao"
+      ? "Instrução:"
+      : card.acao === "encerrar"
+        ? "Detalhe:"
+        : "Tarefa:";
   const guarded = (action: ((requestId: string) => void) | undefined) => () => {
     if (!action || card.status !== "pending") return;
     if (performance.now() - card.shownAt < DELEGATION_CLICK_GUARD_MS) return;
@@ -147,14 +175,49 @@ function delegationCard(
         })
       : null;
 
+  const sessionMeta = card.sessaoId
+    ? h(
+        "div",
+        { class: "pn-nb-delegation-meta" },
+        h("span", { class: "pn-nb-delegation-label", text: "Sessão: " }),
+        h("code", {
+          class: "pn-nb-delegation-session",
+          title: card.sessaoId,
+          text: sessaoIdCurto(card.sessaoId),
+        }),
+      )
+    : null;
+
+  const folderMeta = card.pasta
+    ? h(
+        "div",
+        { class: "pn-nb-delegation-meta" },
+        h("span", { class: "pn-nb-delegation-label", text: "Pasta: " }),
+        h("code", { class: "pn-nb-delegation-folder", text: card.pasta }),
+      )
+    : null;
+
+  const taskWrap = card.tarefa
+    ? h(
+        "div",
+        { class: "pn-nb-delegation-task-wrap" },
+        h("div", { class: "pn-nb-delegation-label", text: taskLabel }),
+        h("div", { class: "pn-nb-delegation-task", text: card.tarefa }),
+      )
+    : null;
+
+  const cardAttrs: Record<string, string> = {
+    class: `pn-nb-delegation pn-nb-delegation-${card.status}`,
+    "data-proposta-id": card.propostaId,
+    "data-request-id": card.requestId,
+    "data-status": card.status,
+  };
+  if (card.sessaoId) cardAttrs["data-sessao-id"] = card.sessaoId;
+  if (card.acao) cardAttrs["data-acao"] = card.acao;
+
   return h(
     "div",
-    {
-      class: `pn-nb-delegation pn-nb-delegation-${card.status}`,
-      "data-proposta-id": card.propostaId,
-      "data-request-id": card.requestId,
-      "data-status": card.status,
-    },
+    cardAttrs,
     h(
       "div",
       { class: "pn-nb-delegation-head" },
@@ -163,12 +226,14 @@ function delegationCard(
         { class: "pn-nb-delegation-head-left" },
         h("span", {
           class: "pn-nb-delegation-title",
-          text: "Pedido de delegação",
+          text: titleText,
         }),
-        h("span", {
-          class: "pn-nb-delegation-risk",
-          text: "Risco alto",
-        }),
+        card.acao === "encerrar"
+          ? null
+          : h("span", {
+              class: "pn-nb-delegation-risk",
+              text: "Risco alto",
+            }),
       ),
       h("span", {
         class: "pn-nb-delegation-status",
@@ -181,21 +246,22 @@ function delegationCard(
       h("span", { class: "pn-nb-delegation-label", text: "Agente: " }),
       h("span", { class: "pn-nb-delegation-agent", text: card.rotulo }),
     ),
-    h(
-      "div",
-      { class: "pn-nb-delegation-meta" },
-      h("span", { class: "pn-nb-delegation-label", text: "Pasta: " }),
-      h("code", { class: "pn-nb-delegation-folder", text: card.pasta }),
-    ),
-    h(
-      "div",
-      { class: "pn-nb-delegation-task-wrap" },
-      h("div", { class: "pn-nb-delegation-label", text: "Tarefa:" }),
-      h("div", { class: "pn-nb-delegation-task", text: card.tarefa }),
-    ),
+    sessionMeta,
+    folderMeta,
+    taskWrap,
     errorEl,
     actions,
   );
+}
+
+function classifyNoteKind(
+  content: string,
+): "resultado" | "encerramento" | "desfecho" {
+  if (content.startsWith("Resultado da sessão")) return "resultado";
+  if (content.startsWith("Sessão ") && content.includes("encerrada")) {
+    return "encerramento";
+  }
+  return "desfecho";
 }
 
 function messageBubble(
@@ -205,9 +271,16 @@ function messageBubble(
   streamingId: string | null = null,
 ): HTMLElement {
   if (role === "note") {
+    const kind = classifyNoteKind(content);
+    const noteCls =
+      kind === "resultado"
+        ? "pn-nb-msg note note-result"
+        : kind === "encerramento"
+          ? "pn-nb-msg note note-closed"
+          : "pn-nb-msg note";
     return h(
       "div",
-      { class: "pn-nb-msg note", "data-role": "note" },
+      { class: noteCls, "data-role": "note", "data-note-kind": kind },
       h("div", { class: "pn-nb-msg-text", text: content }),
     );
   }

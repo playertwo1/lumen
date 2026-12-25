@@ -611,7 +611,12 @@ fn enforce_hardening(root: &mut Map<String, Value>, hook_exe: &Path) {
             "command": hook_exe.to_string_lossy().to_string(),
             "args": ["--mcp", "--scope", "delegacao_only"],
             // O servidor também impõe esta lista via token do escopo `delegacao_only`.
-            "enabledTools": ["propor_delegacao"],
+            "enabledTools": [
+                "propor_delegacao",
+                "status_delegacao",
+                "propor_instrucao_sessao",
+                "encerrar_sessao_agente",
+            ],
         }),
     );
     tools.insert("mcpServers".to_string(), Value::Object(mcp_servers));
@@ -2285,6 +2290,35 @@ pub fn registrar_desfecho_proposta(
     );
 }
 
+/// Grava uma nota curta cifrada de resultado/encerramento de sessão sem abrir turno do modelo.
+pub fn registrar_nota_sessao(app: &AppHandle, texto: &str) {
+    let Some(nb) = app.try_state::<Nanobot>() else {
+        return;
+    };
+    let nota = crate::sessao_agente::sanitizar_resultado(
+        texto,
+        crate::sessao_agente::MAX_RESULTADO_CHARS + 64,
+    );
+    let msg = {
+        let Ok(mut store) = nb.store.lock() else {
+            return;
+        };
+        store.append("note", &nota)
+    };
+    emit_event(
+        app,
+        NanobotStreamEvent {
+            kind: "note",
+            message_id: Some(msg.id),
+            text: Some(msg.content),
+            stop_reason: None,
+            error: None,
+            tool_call: None,
+            delegation: None,
+        },
+    );
+}
+
 /// Atualiza o cartão inline de delegação na aba Agentes (mantido apenas em memória).
 pub fn emit_delegacao_status(
     app: &AppHandle,
@@ -2547,7 +2581,12 @@ mod tests {
         );
         assert_eq!(
             parsed.pointer("/tools/mcpServers/lumen/enabledTools"),
-            Some(&json!(["propor_delegacao"]))
+            Some(&json!([
+                "propor_delegacao",
+                "status_delegacao",
+                "propor_instrucao_sessao",
+                "encerrar_sessao_agente"
+            ]))
         );
 
         // Simula o usuário trocando o modelo e alguém tentando ligar shell/canal.
@@ -3791,7 +3830,12 @@ rl.on('line', (line) => {
         );
         assert_eq!(
             after.pointer("/tools/mcpServers/lumen/enabledTools"),
-            Some(&json!(["propor_delegacao"]))
+            Some(&json!([
+                "propor_delegacao",
+                "status_delegacao",
+                "propor_instrucao_sessao",
+                "encerrar_sessao_agente"
+            ]))
         );
 
         // Segunda chamada sem entradas extras não cria backup duplicado.
@@ -4062,5 +4106,33 @@ rl.on('line', (line) => {
             .find("spawn_login_console(")
             .expect("chamada a spawn_login_console em nanobot_login");
         assert!(pause_pos < spawn_pos);
+    }
+
+    #[test]
+    fn nota_sessao_grava_role_note_cifrada_no_store_sem_texto_em_claro_em_disco() {
+        let dir = TempDir::new("nb4-nota-cifrada");
+        let key = [0x42u8; 32];
+        let mut store = NanobotStore::open_with_key(dir.path.clone(), Some(key));
+        let texto = "Resultado da sessão ses-1 (Codex): Testes passaram.";
+        let msg = store.append("note", texto);
+        assert_eq!(msg.role, "note");
+        assert_eq!(msg.content, texto);
+
+        let encerramento = "Sessão ses-1 (Codex) encerrada.";
+        let msg2 = store.append("note", encerramento);
+        assert_eq!(msg2.role, "note");
+        assert_eq!(msg2.content, encerramento);
+
+        let enc_bytes = std::fs::read(dir.path.join(HISTORY_FILE)).unwrap();
+        let enc_text = String::from_utf8_lossy(&enc_bytes);
+        assert!(!enc_text.contains("Testes passaram"));
+        assert!(!enc_text.contains("encerrada"));
+
+        let reopened = NanobotStore::open_with_key(dir.path.clone(), Some(key));
+        assert_eq!(reopened.messages().len(), 2);
+        assert_eq!(reopened.messages()[0].role, "note");
+        assert_eq!(reopened.messages()[0].content, texto);
+        assert_eq!(reopened.messages()[1].role, "note");
+        assert_eq!(reopened.messages()[1].content, encerramento);
     }
 }

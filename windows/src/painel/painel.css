@@ -4246,6 +4246,17 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   text-align: center;
 }
 
+.pn-nb-msg.note-result {
+  border-radius: var(--radius-md);
+  color: var(--hub-body);
+  text-align: left;
+}
+
+.pn-nb-msg.note-closed {
+  border-style: dashed;
+  color: var(--hub-muted);
+}
+
 .pn-nb-msg.streaming {
   border-color: rgba(233, 154, 61, 0.34);
 }
@@ -4391,7 +4402,8 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   color: var(--hub-muted);
 }
 
-.pn-nb-delegation-folder {
+.pn-nb-delegation-folder,
+.pn-nb-delegation-session {
   font-family: var(--mono);
   font-size: 11.5px;
   padding: 1px 5px;

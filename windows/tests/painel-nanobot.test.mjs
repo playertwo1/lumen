@@ -1954,6 +1954,137 @@ test("cartão de delegação é reaproveitado por propostaId e mantém foco em A
   assert.equal(document.activeElement, approveBtnBefore);
 });
 
+test("NB4 (parte 2): cartão de continuação com sessaoId, guarda de 600ms, notas de resultado e encerramento", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  const decisions = [];
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [],
+      delegations: [],
+    }),
+    approval_decision: (args) => {
+      decisions.push(args);
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const originalNow = performance.now.bind(performance);
+  let fakeNow = 20_000;
+  performance.now = () => fakeNow;
+  t.after(() => {
+    performance.now = originalNow;
+  });
+
+  // Cartão de continuação com sessaoId longo (exibido curto no texto e completo no data-sessao-id/title).
+  const longSessaoId = "ses-1234567890abcdef";
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: {
+      propostaId: "prop-inst-1",
+      requestId: "mochi-inst-1",
+      agente: "codex",
+      rotulo: "Codex",
+      pasta: "C:\\sintetico\\repo-demo",
+      tarefa: "Rode os testes de regressão.",
+      status: "pending",
+      error: null,
+      sessaoId: longSessaoId,
+      acao: "instrucao",
+    },
+  });
+  await flush();
+
+  const card = page.find(".pn-nb-delegation")[0];
+  assert.ok(card);
+  assert.equal(card.getAttribute("data-acao"), "instrucao");
+  assert.equal(card.getAttribute("data-sessao-id"), longSessaoId);
+  assert.match(card.textContent, /Próxima instrução na sessão/);
+  assert.match(card.textContent, /Instrução:/);
+  assert.match(card.textContent, /Rode os testes de regressão\./);
+  const sesEl = card.find(".pn-nb-delegation-session")[0];
+  assert.ok(sesEl);
+  assert.equal(sesEl.getAttribute("title"), longSessaoId);
+  assert.equal(sesEl.textContent, "ses-1234567890…");
+
+  // Nunca existe botão "lembrar" / "always".
+  assert.ok(!card.textContent.toLowerCase().includes("lembrar"));
+
+  // Guarda anti-clique acidental de 600 ms.
+  page.find(".pn-nb-delegation-approve")[0].fire("click");
+  await flush();
+  assert.equal(decisions.length, 0);
+
+  fakeNow += 650;
+  page.find(".pn-nb-delegation-approve")[0].fire("click");
+  await flush();
+  assert.deepEqual(decisions, [
+    { requestId: "mochi-inst-1", decision: "allow" },
+  ]);
+
+  // Atualiza status para started -> rótulo "Instrução enviada".
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: {
+      propostaId: "prop-inst-1",
+      requestId: "mochi-inst-1",
+      agente: "codex",
+      rotulo: "Codex",
+      pasta: "C:\\sintetico\\repo-demo",
+      tarefa: "Rode os testes de regressão.",
+      status: "started",
+      error: null,
+      sessaoId: longSessaoId,
+      acao: "instrucao",
+    },
+  });
+  await flush();
+  assert.match(
+    page.find(".pn-nb-delegation")[0].textContent,
+    /Instrução enviada/,
+  );
+
+  // Notas curtas distintas para resultado e encerramento.
+  emit("nanobot:event", {
+    kind: "note",
+    messageId: "n-res-1",
+    text: "Resultado da sessão ses-1234567890abcdef (Codex): Testes passaram.",
+    stopReason: null,
+    error: null,
+  });
+  emit("nanobot:event", {
+    kind: "note",
+    messageId: "n-enc-1",
+    text: "Sessão ses-1234567890abcdef (Codex) encerrada.",
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+
+  const notes = page
+    .find(".pn-nb-msg")
+    .filter((el) => el.getAttribute("data-role") === "note");
+  assert.equal(notes.length, 2);
+  assert.equal(notes[0].getAttribute("data-note-kind"), "resultado");
+  assert.ok(notes[0].classList.contains("note-result"));
+  assert.equal(notes[1].getAttribute("data-note-kind"), "encerramento");
+  assert.ok(notes[1].classList.contains("note-closed"));
+});
+
 function stubAnimationFrames(t) {
   const origRaf = globalThis.requestAnimationFrame;
   const origCancel = globalThis.cancelAnimationFrame;
