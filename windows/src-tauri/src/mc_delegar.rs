@@ -774,6 +774,12 @@ impl StoreDelegar {
                 "A chave de idempotência não corresponde à prévia gerada.",
             ));
         }
+        if pendente.task_id != tarefa.task_id {
+            return Err(ErroDelegar::novo(
+                "task_mismatch",
+                "A tarefa não corresponde à prévia gerada.",
+            ));
+        }
 
         // Revalida idempotência, bloqueios e escritor único dentro do lock dos registros.
         let reg_id = {
@@ -862,9 +868,13 @@ impl StoreDelegar {
                 atualizado_em: agora,
             };
             registros.push(reg);
-            salvar_registros(&self.dir, &registros).map_err(|_| {
-                ErroDelegar::novo("persistencia_falhou", "Falha ao persistir o disparo.")
-            })?;
+            if salvar_registros(&self.dir, &registros).is_err() {
+                registros.pop();
+                return Err(ErroDelegar::novo(
+                    "persistencia_falhou",
+                    "Falha ao persistir o disparo.",
+                ));
+            }
             id
         };
 
@@ -1628,5 +1638,89 @@ mod tests {
             .as_deref()
             .unwrap_or("")
             .contains("conta logada"));
+    }
+
+    #[test]
+    fn confirmar_recusa_task_mismatch() {
+        let ctx = TempCtx::novo("task-mismatch");
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+
+        let previa = store
+            .preparar(
+                &tarefa_ok("t-a"),
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-a".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Planejar,
+                    prompt: "Analisar tarefa A".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_000,
+            )
+            .unwrap();
+
+        let err = store
+            .confirmar(
+                &previa.token,
+                &previa.idempotency_key,
+                &tarefa_ok("t-b"),
+                Some(&proj),
+                false,
+                &env,
+                1_001,
+            )
+            .unwrap_err();
+        assert_eq!(err.codigo, "task_mismatch");
+        assert!(env.worktrees_criadas.borrow().is_empty());
+        assert!(env.lancamentos.borrow().is_empty());
+        assert!(store.listar().is_empty());
+    }
+
+    #[test]
+    fn falha_ao_persistir_preparando_remove_registro_da_memoria() {
+        let ctx = TempCtx::novo("persist-fail");
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+
+        let previa = store
+            .preparar(
+                &tarefa_ok("t-fail"),
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-fail".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Planejar,
+                    prompt: "Falhar ao gravar".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_000,
+            )
+            .unwrap();
+
+        // Cria um diretório onde o arquivo JSON deveria ficar para forçar falha de gravação.
+        std::fs::create_dir_all(ctx.dir.join(ARQUIVO)).unwrap();
+
+        let err = store
+            .confirmar(
+                &previa.token,
+                &previa.idempotency_key,
+                &tarefa_ok("t-fail"),
+                Some(&proj),
+                false,
+                &env,
+                1_001,
+            )
+            .unwrap_err();
+        assert_eq!(err.codigo, "persistencia_falhou");
+        assert!(store.listar().is_empty());
+        assert!(env.lancamentos.borrow().is_empty());
     }
 }

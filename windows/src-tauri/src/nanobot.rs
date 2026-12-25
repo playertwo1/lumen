@@ -373,15 +373,25 @@ fn validate_model(model: &str) -> Result<String, String> {
     if trimmed.starts_with('-') {
         return Err("nome do modelo inválido.".to_string());
     }
-    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
-        return Err(
-            "nome do modelo não pode conter espaços ou caracteres de controle.".to_string(),
-        );
+    if !trimmed
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/' | ':' | '@' | '+'))
+    {
+        return Err("nome do modelo contém caracteres não permitidos.".to_string());
     }
     Ok(trimmed.to_string())
 }
 
-fn validate_api_base(url: Option<&str>, required: bool) -> Result<Option<String>, String> {
+fn is_loopback_host(host: &str) -> bool {
+    let h = host.trim().trim_matches(['[', ']']).to_ascii_lowercase();
+    h == "localhost" || h == "127.0.0.1" || h == "::1"
+}
+
+fn validate_api_base(
+    url: Option<&str>,
+    required: bool,
+    require_https_remote: bool,
+) -> Result<Option<String>, String> {
     let trimmed = url.unwrap_or("").trim();
     if trimmed.is_empty() {
         if required {
@@ -392,11 +402,17 @@ fn validate_api_base(url: Option<&str>, required: bool) -> Result<Option<String>
     if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
         return Err("endereço da API inválido.".to_string());
     }
+    if trimmed.contains(['@', '?', '#']) {
+        return Err("endereço da API inválido.".to_string());
+    }
     if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
         return Err("endereço da API deve começar com http:// ou https://.".to_string());
     }
-    if host_port_from_url(trimmed).is_none() {
+    let Some((host, _port)) = host_port_from_url(trimmed) else {
         return Err("endereço da API inválido.".to_string());
+    };
+    if require_https_remote && trimmed.starts_with("http://") && !is_loopback_host(&host) {
+        return Err("use https:// para endereços remotos.".to_string());
     }
     Ok(Some(trimmed.to_string()))
 }
@@ -544,6 +560,18 @@ fn write_config_root(cfg_path: &Path, root: &Map<String, Value>) -> Result<(), S
     write_atomic(cfg_path, format!("{serialized}\n").as_bytes())
 }
 
+fn check_provider_ready(def: &ProviderDef, has_key: bool, has_oauth: bool) -> Result<(), String> {
+    match def.kind {
+        ProviderKind::ApiKey if !has_key => {
+            Err("salve a chave de API antes de ativar este provedor.".to_string())
+        }
+        ProviderKind::Oauth if !has_oauth => {
+            Err("faça login neste provedor antes de ativá-lo.".to_string())
+        }
+        _ => Ok(()),
+    }
+}
+
 fn apply_provider_config_at(
     home: &Path,
     hook_exe: &Path,
@@ -554,7 +582,14 @@ fn apply_provider_config_at(
 ) -> Result<PathBuf, String> {
     let def = find_provider(provider).ok_or_else(|| "provedor não suportado.".to_string())?;
     let clean_model = validate_model(model)?;
-    let clean_base = validate_api_base(api_base, def.requires_api_base)?;
+    let clean_base = validate_api_base(
+        api_base,
+        def.requires_api_base,
+        def.kind == ProviderKind::ApiKey,
+    )?;
+    let has_oauth =
+        def.kind == ProviderKind::Oauth && oauth_token_path(def, home).is_some_and(|p| p.exists());
+    check_provider_ready(def, has_key, has_oauth)?;
 
     let cfg_path = ensure_config_at(home, hook_exe)?;
     let mut root = read_root_config(&cfg_path);
@@ -625,30 +660,30 @@ fn collect_child_env_from_config(
     read_secret: impl Fn(&str) -> Option<String>,
 ) -> Vec<(String, String)> {
     let root = read_root_config(cfg_path);
+    let (active_provider, _, _, _) = read_provider_model_and_base(cfg_path);
     let Some(providers) = root.get("providers").and_then(Value::as_object) else {
         return Vec::new();
     };
-    let mut envs = Vec::new();
-    for def in PROVIDERS {
-        if def.kind != ProviderKind::ApiKey || def.env_var.is_empty() || def.secret_key.is_empty() {
-            continue;
-        }
-        let expected_ref = format!("${{{}}}", def.env_var);
-        let has_ref = providers
-            .get(def.id)
-            .and_then(Value::as_object)
-            .and_then(|o| o.get("apiKey").or_else(|| o.get("api_key")))
-            .and_then(Value::as_str)
-            .is_some_and(|v| v.trim() == expected_ref);
-        if has_ref {
-            if let Some(value) = read_secret(def.secret_key) {
-                if !value.is_empty() {
-                    envs.push((def.env_var.to_string(), value));
-                }
-            }
-        }
+    let Some(def) = find_provider(&active_provider) else {
+        return Vec::new();
+    };
+    if def.kind != ProviderKind::ApiKey || def.env_var.is_empty() || def.secret_key.is_empty() {
+        return Vec::new();
     }
-    envs
+    let expected_ref = format!("${{{}}}", def.env_var);
+    let has_ref = providers
+        .get(def.id)
+        .and_then(Value::as_object)
+        .and_then(|o| o.get("apiKey").or_else(|| o.get("api_key")))
+        .and_then(Value::as_str)
+        .is_some_and(|v| v.trim() == expected_ref);
+    if !has_ref {
+        return Vec::new();
+    }
+    match read_secret(def.secret_key) {
+        Some(value) if !value.is_empty() => vec![(def.env_var.to_string(), value)],
+        _ => Vec::new(),
+    }
 }
 
 fn oauth_token_path(def: &ProviderDef, home: &Path) -> Option<PathBuf> {
@@ -998,6 +1033,11 @@ impl AcpSession {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        for def in PROVIDERS {
+            if !def.env_var.is_empty() {
+                cmd.env_remove(def.env_var);
+            }
+        }
         for (k, v) in envs {
             cmd.env(k, v);
         }
@@ -1331,6 +1371,13 @@ impl Nanobot {
         }
     }
 
+    fn ensure_idle(&self) -> Result<(), String> {
+        if self.busy.load(Ordering::SeqCst) {
+            return Err("o nanobot ainda está respondendo.".to_string());
+        }
+        Ok(())
+    }
+
     async fn ensure_session(&self) -> Result<Arc<AcpSession>, String> {
         let mut guard = self.session.lock().await;
         if let Some(existing) = guard.as_ref() {
@@ -1533,6 +1580,7 @@ pub async fn nanobot_set_model(
     api_base: Option<String>,
 ) -> Result<NanobotStatus, String> {
     window_guard::only_hub(&window)?;
+    nanobot.ensure_idle()?;
     let def = find_provider(&provider).ok_or_else(|| "provedor não suportado.".to_string())?;
     let has_key = match def.kind {
         ProviderKind::ApiKey => secrets::get_internal(def.secret_key).is_some(),
@@ -1561,6 +1609,7 @@ pub async fn nanobot_save_key(
     api_key: String,
 ) -> Result<NanobotStatus, String> {
     window_guard::only_hub(&window)?;
+    nanobot.ensure_idle()?;
     let def = find_provider(&provider)
         .filter(|p| p.kind == ProviderKind::ApiKey)
         .ok_or_else(|| "provedor não aceita chave de API.".to_string())?;
@@ -1581,6 +1630,7 @@ pub async fn nanobot_delete_key(
     provider: String,
 ) -> Result<NanobotStatus, String> {
     window_guard::only_hub(&window)?;
+    nanobot.ensure_idle()?;
     let def = find_provider(&provider)
         .filter(|p| p.kind == ProviderKind::ApiKey)
         .ok_or_else(|| "provedor não aceita chave de API.".to_string())?;
@@ -1601,6 +1651,7 @@ pub async fn nanobot_login(
     model: Option<String>,
 ) -> Result<NanobotStatus, String> {
     window_guard::only_hub(&window)?;
+    nanobot.ensure_idle()?;
     let def = find_provider(&provider)
         .filter(|p| p.kind == ProviderKind::Oauth)
         .ok_or_else(|| "provedor não usa login por assinatura.".to_string())?;
@@ -2149,5 +2200,106 @@ rl.on('line', (line) => {
                 );
             }
         }
+    }
+
+    #[test]
+    fn child_env_only_includes_active_provider_key() {
+        let dir = TempDir::new("child-env-active");
+        let hook_exe = PathBuf::from(r"C:\sintetico\coucou-hook.exe");
+        let cfg_path = apply_provider_config_at(
+            &dir.path,
+            &hook_exe,
+            "anthropic",
+            "anthropic/claude-sonnet-4-5",
+            None,
+            true,
+        )
+        .unwrap();
+        // Outra chave também referenciada no config.json não deve vazar.
+        set_provider_key_ref_at(&dir.path, &hook_exe, "openai", true).unwrap();
+
+        let envs = collect_child_env_from_config(&cfg_path, |key| match key {
+            "nanobot-anthropic-api-key" => Some("sk-ant-sintetica".to_string()),
+            "nanobot-openai-api-key" => Some("sk-oai-sintetica".to_string()),
+            _ => None,
+        });
+        assert_eq!(
+            envs,
+            vec![(
+                "ANTHROPIC_API_KEY".to_string(),
+                "sk-ant-sintetica".to_string()
+            )]
+        );
+    }
+
+    #[test]
+    fn ensure_idle_rejects_when_busy() {
+        let dir = TempDir::new("busy");
+        let nb = Nanobot {
+            store: Mutex::new(NanobotStore::open_with_key(dir.path.clone(), None)),
+            session: Arc::new(AsyncMutex::new(None)),
+            busy: Arc::new(AtomicBool::new(false)),
+            last_error: Arc::new(Mutex::new(None)),
+        };
+        assert!(nb.ensure_idle().is_ok());
+        nb.busy.store(true, Ordering::SeqCst);
+        assert!(nb.ensure_idle().is_err());
+    }
+
+    #[test]
+    fn cannot_activate_api_key_without_key_or_oauth_without_login() {
+        let dir = TempDir::new("require-auth");
+        let hook_exe = PathBuf::from(r"C:\sintetico\coucou-hook.exe");
+
+        // api_key sem chave salva é recusada.
+        assert!(apply_provider_config_at(
+            &dir.path,
+            &hook_exe,
+            "anthropic",
+            "anthropic/claude-sonnet-4-5",
+            None,
+            false,
+        )
+        .is_err());
+
+        // oauth sem arquivo de token é recusada.
+        assert!(apply_provider_config_at(
+            &dir.path,
+            &hook_exe,
+            "xai_grok",
+            "xai-grok/grok-4.6",
+            None,
+            false,
+        )
+        .is_err());
+
+        // check_provider_ready aceita oauth quando o token existe.
+        let codex = find_provider("openai_codex").unwrap();
+        assert!(check_provider_ready(codex, false, false).is_err());
+        assert!(check_provider_ready(codex, false, true).is_ok());
+    }
+
+    #[test]
+    fn validate_model_uses_allowlist() {
+        assert_eq!(
+            validate_model("openrouter/anthropic/claude-sonnet-4.5:free@v1+fast_2").unwrap(),
+            "openrouter/anthropic/claude-sonnet-4.5:free@v1+fast_2"
+        );
+        assert!(validate_model("modelo;rm -rf /").is_err());
+        assert!(validate_model("modelo$(id)").is_err());
+        assert!(validate_model("modelo com espaco").is_err());
+        assert!(validate_model("modelo'aspas").is_err());
+    }
+
+    #[test]
+    fn validate_api_base_rejects_userinfo_query_fragment_and_remote_http() {
+        assert!(validate_api_base(Some("https://user:pass@example.test/v1"), true, true).is_err());
+        assert!(validate_api_base(Some("https://example.test/v1?key=1"), true, true).is_err());
+        assert!(validate_api_base(Some("https://example.test/v1#frag"), true, true).is_err());
+        assert!(validate_api_base(Some("http://example.test/v1"), true, true).is_err());
+        assert!(validate_api_base(Some("https://example.test/v1"), true, true).is_ok());
+        assert!(validate_api_base(Some("http://localhost:11434/v1"), true, true).is_ok());
+        assert!(validate_api_base(Some("http://127.0.0.1:1234/v1"), true, true).is_ok());
+        assert!(validate_api_base(Some("http://[::1]:1234/v1"), true, true).is_ok());
     }
 }
