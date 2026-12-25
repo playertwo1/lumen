@@ -25,17 +25,106 @@ const { State } = await import("../src/core/state.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const originalInvoke = internals.invoke;
 
+const sampleProviders = (over = {}) => [
+  {
+    id: "openai_codex",
+    cliName: "openai-codex",
+    label: "ChatGPT / Codex",
+    kind: "oauth",
+    defaultModel: "openai-codex/gpt-5.6-sol",
+    defaultApiBase: "",
+    apiBase: "",
+    requiresApiBase: false,
+    configured: false,
+    ...(over.openai_codex ?? {}),
+  },
+  {
+    id: "xai_grok",
+    cliName: "xai-grok",
+    label: "xAI Grok",
+    kind: "oauth",
+    defaultModel: "xai-grok/grok-4.6",
+    defaultApiBase: "",
+    apiBase: "",
+    requiresApiBase: false,
+    configured: false,
+    ...(over.xai_grok ?? {}),
+  },
+  {
+    id: "github_copilot",
+    cliName: "github-copilot",
+    label: "GitHub Copilot",
+    kind: "oauth",
+    defaultModel: "github-copilot/gpt-5.4-mini",
+    defaultApiBase: "",
+    apiBase: "",
+    requiresApiBase: false,
+    configured: false,
+    ...(over.github_copilot ?? {}),
+  },
+  {
+    id: "anthropic",
+    cliName: "anthropic",
+    label: "Anthropic",
+    kind: "api_key",
+    defaultModel: "anthropic/claude-sonnet-4-5",
+    defaultApiBase: "",
+    apiBase: "",
+    requiresApiBase: false,
+    configured: false,
+    ...(over.anthropic ?? {}),
+  },
+  {
+    id: "custom",
+    cliName: "custom",
+    label: "OpenAI-compatible",
+    kind: "api_key",
+    defaultModel: "custom/model",
+    defaultApiBase: "",
+    apiBase: "",
+    requiresApiBase: true,
+    configured: false,
+    ...(over.custom ?? {}),
+  },
+  {
+    id: "ollama",
+    cliName: "ollama",
+    label: "Ollama",
+    kind: "local",
+    defaultModel: "ollama/llama3.2",
+    defaultApiBase: "http://127.0.0.1:11434/v1",
+    apiBase: "http://127.0.0.1:11434/v1",
+    requiresApiBase: false,
+    configured: true,
+    ...(over.ollama ?? {}),
+  },
+  {
+    id: "lm_studio",
+    cliName: "lm_studio",
+    label: "LM Studio",
+    kind: "local",
+    defaultModel: "lm_studio/local-model",
+    defaultApiBase: "http://127.0.0.1:1234/v1",
+    apiBase: "http://127.0.0.1:1234/v1",
+    requiresApiBase: false,
+    configured: true,
+    ...(over.lm_studio ?? {}),
+  },
+];
+
 const readyStatus = (over = {}) => ({
   nanobotInstalled: true,
   ollamaReachable: true,
   usesLocalOllama: true,
   provider: "ollama",
   model: "ollama/llama3.2",
+  apiBase: "http://127.0.0.1:11434/v1",
   configPath: "C:\\sintetico\\nanobot\\home\\config.json",
   running: false,
   busy: false,
   ephemeral: false,
   error: null,
+  providers: sampleProviders(),
   ...over,
 });
 
@@ -312,4 +401,114 @@ test("NB1: sem nanobot instalado ou sem Ollama, explica como instalar e desabili
       page.find(".pn-nb-send")[0].hasAttribute("disabled"),
     "envio desabilitado",
   );
+});
+
+test("seletor de modelo: abre painel com os três tipos, salva chave/modelo, apaga chave e inicia login", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  let currentStatus = readyStatus({
+    providers: sampleProviders({ openai_codex: { configured: true } }),
+  });
+  const calls = [];
+
+  fakeRust({
+    nanobot_state: () => ({ status: currentStatus, messages: [] }),
+    nanobot_save_key: (args) => {
+      calls.push(["save_key", args.provider]);
+      assert.equal(args.apiKey, "sk-sintetico-123");
+      currentStatus = readyStatus({
+        providers: sampleProviders({
+          openai_codex: { configured: true },
+          anthropic: { configured: true },
+        }),
+      });
+      return currentStatus;
+    },
+    nanobot_delete_key: (args) => {
+      calls.push(["delete_key", args.provider]);
+      currentStatus = readyStatus({
+        providers: sampleProviders({ openai_codex: { configured: true } }),
+      });
+      return currentStatus;
+    },
+    nanobot_set_model: (args) => {
+      calls.push(["set_model", args.provider, args.model, args.apiBase]);
+      currentStatus = readyStatus({
+        provider: args.provider,
+        model: args.model,
+        usesLocalOllama: false,
+        providers: sampleProviders({
+          openai_codex: { configured: true },
+          anthropic: { configured: true },
+        }),
+      });
+      return currentStatus;
+    },
+    nanobot_login: (args) => {
+      calls.push(["login", args.provider, args.model]);
+      return currentStatus;
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  page.find(".pn-nb-model-btn")[0].fire("click");
+  await flush();
+
+  const pickerText = page.find(".pn-nb-picker")[0].textContent;
+  assert.match(pickerText, /Assinatura \(login\)/);
+  assert.match(
+    pickerText,
+    /Claude por assinatura não existe no nanobot: só chave de API/,
+  );
+  assert.match(pickerText, /Chave de API/);
+  assert.match(pickerText, /Local/);
+  assert.match(pickerText, /Pronto/);
+
+  // Seleciona Anthropic, salva chave e garante que o valor não fica no DOM.
+  page
+    .find(".pn-nb-provider")
+    .find((el) => el.getAttribute("data-provider") === "anthropic")
+    .fire("click");
+  await flush();
+  const keyInput = page.find(".pn-nb-key-input")[0];
+  keyInput.value = "sk-sintetico-123";
+  page.find(".pn-nb-save-key-btn")[0].fire("click");
+  await flush();
+  assert.ok(
+    !page.find(".pn-nb-picker")[0].textContent.includes("sk-sintetico-123"),
+  );
+  assert.equal(page.find(".pn-nb-delete-key-btn").length, 1);
+
+  // Salva o modelo.
+  const modelInput = page.find(".pn-nb-model-input")[0];
+  modelInput.value = "anthropic/claude-sonnet-4-5";
+  modelInput.fire("input");
+  page.find(".pn-nb-save-model-btn")[0].fire("click");
+  await flush();
+
+  // Apaga a chave.
+  page.find(".pn-nb-delete-key-btn")[0].fire("click");
+  await flush();
+  assert.equal(page.find(".pn-nb-delete-key-btn").length, 0);
+
+  // Inicia login OAuth para ChatGPT / Codex.
+  page
+    .find(".pn-nb-provider")
+    .find((el) => el.getAttribute("data-provider") === "openai_codex")
+    .fire("click");
+  await flush();
+  page.find(".pn-nb-login-btn")[0].fire("click");
+  await flush();
+
+  assert.deepEqual(calls, [
+    ["save_key", "anthropic"],
+    ["set_model", "anthropic", "anthropic/claude-sonnet-4-5", null],
+    ["delete_key", "anthropic"],
+    ["login", "openai-codex", "openai-codex/gpt-5.6-sol"],
+  ]);
 });

@@ -2,8 +2,9 @@
 // Todo texto entra via textContent; nunca HTML cru. Sem nanobot ou Ollama, mostra
 // apenas instruções manuais e nunca instala nem baixa nada.
 
-import type { NanobotMessage } from "../core/bridge";
+import type { NanobotMessage, NanobotProviderStatus } from "../core/bridge";
 import {
+  findNanobotProvider,
   isNanobotBusy,
   isNanobotReady,
   type NanobotViewState,
@@ -17,6 +18,14 @@ export interface NanobotPaneCallbacks {
   onClear: () => void;
   onRetry: () => void;
   onDraftChange: (draft: string) => void;
+  onTogglePicker: () => void;
+  onSelectProvider: (provider: string) => void;
+  onPickerModelChange: (model: string) => void;
+  onPickerApiBaseChange: (apiBase: string) => void;
+  onSaveModel: (provider: string, model: string, apiBase: string) => void;
+  onSaveKey: (provider: string, apiKey: string) => void;
+  onDeleteKey: (provider: string) => void;
+  onLogin: (provider: string, model: string) => void;
 }
 
 function messageBubble(
@@ -77,6 +86,244 @@ function setupNotice(
   );
 }
 
+function providerLabel(p: NanobotProviderStatus): string {
+  return p.id === "custom" ? t("OpenAI-compatible") : p.label;
+}
+
+function modelPickerPanel(
+  state: NanobotViewState,
+  cb: NanobotPaneCallbacks,
+): HTMLElement {
+  const providers = state.status?.providers ?? [];
+  const selected = findNanobotProvider(state.status, state.pickerProvider);
+  const groups: Array<{
+    kind: NanobotProviderStatus["kind"];
+    title: string;
+    note?: string;
+  }> = [
+    {
+      kind: "oauth",
+      title: t("Subscription (login)"),
+      note: t("Claude subscription is not available in nanobot: API key only."),
+    },
+    { kind: "api_key", title: t("API key") },
+    { kind: "local", title: t("Local") },
+  ];
+
+  const groupEls = groups.map((g) => {
+    const items = providers.filter((p) => p.kind === g.kind);
+    return h(
+      "div",
+      { class: "pn-nb-picker-group", "data-group": g.kind },
+      h("div", { class: "pn-nb-picker-group-label", text: g.title }),
+      g.note ? h("p", { class: "pn-nb-picker-note", text: g.note }) : null,
+      h(
+        "div",
+        {
+          class: "pn-nb-provider-list",
+          role: "radiogroup",
+          "aria-label": g.title,
+        },
+        ...items.map((p) => {
+          const active = selected?.id === p.id;
+          const badge =
+            p.kind !== "local"
+              ? h("span", {
+                  class: p.configured
+                    ? "pn-nb-provider-badge ready"
+                    : "pn-nb-provider-badge",
+                  text: p.configured ? t("Ready") : t("Set up"),
+                })
+              : null;
+          return h(
+            "button",
+            {
+              type: "button",
+              role: "radio",
+              "aria-checked": String(active),
+              class: active ? "pn-nb-provider on" : "pn-nb-provider",
+              "data-provider": p.id,
+              disabled: state.pickerBusy,
+              onclick: () => cb.onSelectProvider(p.id),
+            },
+            h("span", { text: providerLabel(p) }),
+            badge,
+          );
+        }),
+      ),
+    );
+  });
+
+  const modelInput = h("input", {
+    type: "text",
+    class: "pn-nb-field-input pn-nb-model-input",
+    placeholder: selected?.defaultModel ?? "",
+    "aria-label": t("Model"),
+    disabled: state.pickerBusy,
+  }) as HTMLInputElement;
+  modelInput.value = state.pickerModel;
+  modelInput.addEventListener("input", () => {
+    cb.onPickerModelChange(modelInput.value);
+  });
+
+  const needsBase = Boolean(
+    selected && (selected.requiresApiBase || selected.kind === "local"),
+  );
+  let baseInput: HTMLInputElement | null = null;
+  if (needsBase && selected) {
+    baseInput = h("input", {
+      type: "url",
+      class: "pn-nb-field-input pn-nb-base-input",
+      placeholder: selected.defaultApiBase || "https://api.example.com/v1",
+      "aria-label": t("API address"),
+      disabled: state.pickerBusy,
+    }) as HTMLInputElement;
+    baseInput.value = state.pickerApiBase;
+    const ref = baseInput;
+    ref.addEventListener("input", () => {
+      cb.onPickerApiBaseChange(ref.value);
+    });
+  }
+
+  let keyInput: HTMLInputElement | null = null;
+  if (selected?.kind === "api_key") {
+    keyInput = h("input", {
+      type: "password",
+      autocomplete: "off",
+      class: "pn-nb-field-input pn-nb-key-input",
+      placeholder: selected.configured
+        ? t("API key stored in Credential Manager")
+        : t("API key"),
+      "aria-label": t("API key"),
+      disabled: state.pickerBusy,
+    }) as HTMLInputElement;
+  }
+
+  const actions: Array<HTMLElement | null> = [];
+  if (selected?.kind === "oauth") {
+    actions.push(
+      h("button", {
+        type: "button",
+        class: "pn-btn pn-nb-login-btn",
+        text: t("Sign in"),
+        disabled: state.pickerBusy || !state.status?.nanobotInstalled,
+        onclick: () => cb.onLogin(selected.cliName, modelInput.value),
+      }),
+    );
+  }
+  if (selected?.kind === "api_key" && keyInput) {
+    const ref = keyInput;
+    actions.push(
+      h("button", {
+        type: "button",
+        class: "pn-btn pn-nb-save-key-btn",
+        text: t("Save key"),
+        disabled: state.pickerBusy,
+        onclick: () => {
+          const val = ref.value;
+          ref.value = "";
+          cb.onSaveKey(selected.id, val);
+        },
+      }),
+    );
+    if (selected.configured) {
+      actions.push(
+        h("button", {
+          type: "button",
+          class: "pn-btn pn-nb-delete-key-btn",
+          text: t("Delete key"),
+          disabled: state.pickerBusy,
+          onclick: () => cb.onDeleteKey(selected.id),
+        }),
+      );
+    }
+  }
+  if (selected) {
+    actions.push(
+      h("button", {
+        type: "button",
+        class: "pn-btn primary pn-nb-save-model-btn",
+        text: t("Save"),
+        disabled: state.pickerBusy,
+        onclick: () =>
+          cb.onSaveModel(
+            selected.id,
+            modelInput.value,
+            baseInput ? baseInput.value : "",
+          ),
+      }),
+    );
+  }
+
+  return h(
+    "div",
+    {
+      class: "pn-nb-picker",
+      role: "region",
+      "aria-label": t("Choose model and account"),
+    },
+    h(
+      "div",
+      { class: "pn-nb-picker-head" },
+      h("div", {
+        class: "pn-nb-picker-title",
+        text: t("Choose model and account"),
+      }),
+      h("button", {
+        type: "button",
+        class: "pn-btn",
+        text: t("Close"),
+        onclick: cb.onTogglePicker,
+      }),
+    ),
+    ...groupEls,
+    selected
+      ? h(
+          "div",
+          { class: "pn-nb-picker-form" },
+          h(
+            "label",
+            { class: "pn-nb-field" },
+            h("span", { class: "pn-nb-field-label", text: t("Model") }),
+            modelInput,
+          ),
+          baseInput
+            ? h(
+                "label",
+                { class: "pn-nb-field" },
+                h("span", {
+                  class: "pn-nb-field-label",
+                  text: t("API address"),
+                }),
+                baseInput,
+              )
+            : null,
+          keyInput
+            ? h(
+                "label",
+                { class: "pn-nb-field" },
+                h("span", { class: "pn-nb-field-label", text: t("API key") }),
+                keyInput,
+              )
+            : null,
+          state.pickerMessage
+            ? h("div", {
+                class: "pn-nb-picker-msg",
+                text: state.pickerMessage,
+              })
+            : null,
+          state.pickerError
+            ? h("div", {
+                class: "pn-nb-picker-err",
+                text: state.pickerError,
+              })
+            : null,
+          h("div", { class: "pn-nb-picker-actions" }, ...actions),
+        )
+      : null,
+  );
+}
+
 export function nanobotPane(
   state: NanobotViewState,
   cb: NanobotPaneCallbacks,
@@ -86,6 +333,9 @@ export function nanobotPane(
   const ready = isNanobotReady(status);
   const hasMessages = state.messages.length > 0 || state.streamingId !== null;
 
+  const modelButtonText = status?.model
+    ? `${t("Model")}: ${status.model}`
+    : t("Model");
   const head = h(
     "div",
     { class: "pn-nb-head" },
@@ -93,9 +343,16 @@ export function nanobotPane(
       "div",
       { class: "pn-nb-head-left" },
       h("h2", { class: "pn-title pn-nb-title", text: "nanobot" }),
-      status?.model
-        ? h("span", { class: "pn-chip pn-nb-model", text: status.model })
-        : null,
+      h("button", {
+        type: "button",
+        class: state.pickerOpen
+          ? "pn-btn primary pn-nb-model-btn"
+          : "pn-btn pn-nb-model-btn",
+        "aria-expanded": String(state.pickerOpen),
+        "aria-label": t("Choose model and account"),
+        text: modelButtonText,
+        onclick: cb.onTogglePicker,
+      }),
     ),
     hasMessages
       ? h("button", {
@@ -107,6 +364,8 @@ export function nanobotPane(
         })
       : null,
   );
+
+  const picker = state.pickerOpen ? modelPickerPanel(state, cb) : null;
 
   const banners: HTMLElement[] = [];
   if (status?.ephemeral) {
@@ -256,6 +515,7 @@ export function nanobotPane(
       "aria-label": t("Conversation with nanobot"),
     },
     head,
+    picker,
     ...banners,
     log,
     errorBanner,
