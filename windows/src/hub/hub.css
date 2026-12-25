@@ -839,6 +839,25 @@ button.hub-icon:focus-visible,
   color: var(--hub-secondary);
 }
 
+.hub-control-stack {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 6px;
+}
+
+.hub-control-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+input.hub-input.hub-key-input,
+.hub-key-input {
+  width: 220px;
+}
+
 .hub-field {
   display: flex;
   flex-direction: column;
@@ -893,9 +912,20 @@ button.hub-btn:active:not(:disabled):not([aria-disabled="true"]) {
   transform: translateY(1px);
 }
 
+button.hub-btn:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
 button.hub-btn[aria-disabled="true"] {
   opacity: 0.45;
   cursor: progress;
+}
+
+button.hub-btn[aria-busy="true"],
+button.hub-btn[aria-busy="true"]:disabled {
+  opacity: 0.52;
+  cursor: wait;
 }
 
 button.hub-btn.primary {
