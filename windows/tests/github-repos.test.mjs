@@ -102,6 +102,7 @@ test("quando mostra a data e a hora de um instante válido, e vazio para lixo", 
 
 test("a vista Repositórios lista os favoritos no topo, com estrela apertável e link", () => {
   const favoritados = [];
+  const selecionados = [];
   const view = githubTab(
     base({
       view: "repositorios",
@@ -109,25 +110,41 @@ test("a vista Repositórios lista os favoritos no topo, com estrela apertável e
       repos: { kind: "ready", inv: inv() },
       favoritos: new Set(["sintetico/beta"]),
       onFavorito: (nome) => favoritados.push(nome),
+      select: (key) => selecionados.push(key),
       query: "",
     }),
   );
   assert.match(view.textContent, /Repositórios encontrados: 3/);
   const linhas = view.querySelectorAll(".pn-repo-row");
   assert.equal(linhas.length, 3);
+  const selectBtn = linhas[0].querySelector(".pn-repo-select");
+  assert.ok(selectBtn);
+  assert.equal(selectBtn.tagName, "BUTTON");
+  assert.equal(selectBtn.getAttribute("type"), "button");
   assert.equal(
-    linhas[0].find(".pn-row-title")[0].textContent,
+    selectBtn.getAttribute("data-focus-key"),
+    "gh:repo:sintetico/beta",
+  );
+  assert.equal(selectBtn.find("button").length, 0, "sem botões aninhados");
+  assert.equal(
+    selectBtn.find(".pn-row-title")[0].textContent,
     "sintetico/beta",
   );
-  const estrela = linhas[0].find("button")[0];
+  const acoes0 = linhas[0].querySelector(".pn-repo-actions");
+  const acoes1 = linhas[1].querySelector(".pn-repo-actions");
+  const estrela = acoes0.find("button")[0];
   assert.equal(estrela.getAttribute("aria-pressed"), "true");
-  assert.equal(
-    linhas[1].find("button")[0].getAttribute("aria-pressed"),
-    "false",
-  );
+  assert.equal(acoes1.find("button")[0].getAttribute("aria-pressed"), "false");
   estrela.fire("click");
   assert.deepEqual(favoritados, ["sintetico/beta"]);
-  const abrir = linhas[0].find("button").map((b) => b.textContent);
+  assert.deepEqual(
+    selecionados,
+    [],
+    "clicar em botão de ação não seleciona a linha",
+  );
+  selectBtn.fire("click");
+  assert.deepEqual(selecionados, [repoInventoryKey("sintetico/beta")]);
+  const abrir = acoes0.find("button").map((b) => b.textContent);
   assert.ok(abrir.includes(t("Open on GitHub")));
   assert.match(linhas[0].textContent, /Atualizado em/);
 });
@@ -147,7 +164,8 @@ test("um link que não é de github.com não vira botão de abrir", () => {
     }),
   );
   const linha = view.querySelectorAll(".pn-repo-row")[0];
-  assert.equal(linha.find("button").length, 1, "só a estrela, sem Abrir");
+  const acoes = linha.querySelector(".pn-repo-actions");
+  assert.equal(acoes.find("button").length, 1, "só a estrela, sem Abrir");
 });
 
 test("dado antigo (a leitura de agora falhou) mostra a hora e o erro", () => {
@@ -337,7 +355,11 @@ test("selecionar um repositório marca a linha ativa e mostra ações rápidas n
 
   const activeRow = view.querySelector(".pn-repo-row.on");
   assert.ok(activeRow, "linha selecionada recebe classe .on");
-  assert.equal(activeRow.getAttribute("aria-current"), "true");
+  assert.equal(activeRow.getAttribute("tabindex"), null);
+  assert.equal(activeRow.getAttribute("aria-current"), null);
+  const activeSelect = activeRow.querySelector(".pn-repo-select");
+  assert.ok(activeSelect);
+  assert.equal(activeSelect.getAttribute("aria-current"), "true");
 
   const detail = view.querySelector(".pn-gh-detail");
   assert.ok(detail);
@@ -374,12 +396,25 @@ test("wireMasterList move o foco nas linhas de repositório e reload fica desabi
     }),
   );
   const rows = view.querySelectorAll(".pn-repo-row");
-  assert.equal(rows[0].getAttribute("tabindex"), "0");
-  assert.equal(rows[1].getAttribute("tabindex"), "-1");
-  rows[0].focus();
+  const selects = view.querySelectorAll(".pn-repo-select");
+  assert.equal(rows[0].getAttribute("tabindex"), null);
+  assert.equal(rows[1].getAttribute("tabindex"), null);
+  assert.equal(selects[0].getAttribute("tabindex"), "0");
+  assert.equal(selects[1].getAttribute("tabindex"), "-1");
+  selects[0].focus();
   rows[0].parentElement.fire("keydown", { key: "ArrowDown" });
-  assert.equal(document.activeElement, rows[1]);
-  assert.equal(rows[1].getAttribute("tabindex"), "0");
+  assert.equal(document.activeElement, selects[1]);
+  assert.equal(selects[1].getAttribute("tabindex"), "0");
+
+  const favBtn = rows[1].querySelector(".pn-repo-actions").find("button")[0];
+  favBtn.focus();
+  rows[0].parentElement.fire("keydown", { key: "ArrowDown" });
+  assert.equal(
+    document.activeElement,
+    favBtn,
+    "ArrowDown em botão de ação não sequestra o foco",
+  );
+  assert.equal(selects[1].getAttribute("tabindex"), "0");
 
   const loadingView = githubTab(
     base({
