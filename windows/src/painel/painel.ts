@@ -1745,7 +1745,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     caption: string;
     load: () => Promise<AskResult<PanelMedia | boolean>>;
   }): HTMLElement {
-    const content = h("div", { class: "pn-media-content" });
     const statusSlot = liveBannerSlot({
       class: "pn-media-status",
       hideWhenEmpty: true,
@@ -1755,9 +1754,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       {
         class: "pn-media-slot",
         "data-media-key": o.key,
-        tabindex: "-1",
       },
-      content,
       statusSlot.el,
     );
     const doc = o.kind === "document";
@@ -1774,34 +1771,42 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     };
     const button = (text: string) =>
       actionButton(text, () => request(true), "plain", undefined, false);
+    const clearSlotContent = () => {
+      for (const child of Array.from(slot.childNodes)) {
+        if (child !== statusSlot.el) slot.removeChild(child);
+      }
+    };
     const paint = (initial = false) => {
       const entry = st.media.get(o.key);
       const loading = entry?.state === "loading";
       const anchoredOnSlot = document.activeElement === slot;
-      if (loading) slot.setAttribute("aria-busy", "true");
-      else slot.removeAttribute("aria-busy");
+      if (loading) {
+        slot.setAttribute("aria-busy", "true");
+        slot.setAttribute("tabindex", "-1");
+      } else {
+        slot.removeAttribute("aria-busy");
+        slot.removeAttribute("tabindex");
+      }
 
       preserveFocusAroundRedraw(
         slot,
         () => {
-          clear(content);
+          clearSlotContent();
           if (entry?.state === "ok" && !doc) {
             const node = mediaNode(o.key, o.kind);
-            if (node) content.append(node);
+            if (node) slot.append(node);
             if (o.caption)
-              content.append(
-                h("div", { class: "pn-caption", text: o.caption }),
-              );
+              slot.append(h("div", { class: "pn-caption", text: o.caption }));
             statusSlot.clear();
             return;
           }
           if (o.label)
-            content.append(h("div", { class: "pn-wtext", text: o.label }));
+            slot.append(h("div", { class: "pn-wtext", text: o.label }));
           // A transcrição de um áudio aparece mesmo antes de o player carregar.
           const heard =
             o.kind === "audio" || o.kind === "voice" ? o.caption : "";
           if (heard && heard !== o.label)
-            content.append(h("div", { class: "pn-caption", text: heard }));
+            slot.append(h("div", { class: "pn-caption", text: heard }));
           if (loading) {
             statusSlot.show(doc ? "Salvando…" : "Carregando…", {
               politeness: "polite",
@@ -1818,7 +1823,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
                 silent: initial || !entry.userInitiated,
               },
             );
-            content.append(button("Tentar de novo"));
+            slot.append(button("Tentar de novo"));
           } else if (doc) {
             if (entry) {
               statusSlot.show("Salvo.", {
@@ -1829,19 +1834,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             } else {
               statusSlot.clear();
             }
-            content.append(button("Salvar como"));
+            slot.append(button("Salvar como"));
           } else {
             statusSlot.clear();
-            content.append(button(LOAD_LABELS[o.kind] ?? "Carregar"));
+            slot.append(button(LOAD_LABELS[o.kind] ?? "Carregar"));
             if (autoMedia(o.kind)) whenVisible(slot, () => request(false));
           }
         },
         { fallback: slot },
       );
 
-      if (anchoredOnSlot && !loading && document.activeElement === slot) {
-        const next = getFocusable(content)[0];
-        if (next && typeof next.focus === "function") next.focus();
+      if (anchoredOnSlot && !loading) {
+        const next = getFocusable(slot)[0];
+        if (next && typeof next.focus === "function") {
+          next.focus();
+        } else if (entry?.state === "ok" && !doc) {
+          slot.setAttribute("tabindex", "-1");
+          slot.focus();
+        }
       }
     };
     mediaSlots.set(slot, () => paint(false));
@@ -3082,7 +3092,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         mine.media.set(key, { state: "fail", url: "", el: null });
         return;
       }
-      mine.media.set(key, { state: "ok", url: mediaUrl(r.value), el: null });
+      try {
+        mine.media.set(key, { state: "ok", url: mediaUrl(r.value), el: null });
+      } catch {
+        mine.media.set(key, { state: "fail", url: "", el: null });
+        return;
+      }
       for (const node of body.querySelectorAll<HTMLElement>(".pn-avatar"))
         if (node.getAttribute("data-avatar") === chat) paintAvatar(node, chat);
     });
@@ -7244,6 +7259,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     clearBoardHighlight();
     quadroTriage.reset();
     markOpen(null);
+    mediaObserver?.disconnect();
+    mediaObserver = null;
+    threadPin?.destroy();
+    threadPin = null;
     dropMedia(st.media);
     st = createPainelState(nav);
     clear(body);
