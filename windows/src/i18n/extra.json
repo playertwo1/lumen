@@ -9393,6 +9393,21 @@
       "ko": "진행 중: {count}/{limit}",
       "ja": "進行中: {count}/{limit}"
     },
+    "{visible} shown here · {global}/{limit} executing globally (WIP limit is global)": {
+      "pt-BR": "{visible} aqui · {global}/{limit} executando no total (o limite WIP é global)",
+      "zh-Hans": "此处显示 {visible} 项 · 全局进行中 {global}/{limit}（WIP 上限为全局生效）",
+      "hi": "यहाँ {visible} दिखाई दे रहे हैं · कुल प्रगति पर {global}/{limit} (WIP सीमा वैश्विक है)",
+      "es": "{visible} aquí · {global}/{limit} en curso en total (el límite WIP es global)",
+      "ar": "{visible} معروضة هنا · {global}/{limit} قيد التنفيذ إجمالاً (حد WIP عام)",
+      "fr": "{visible} ici · {global}/{limit} en cours au total (la limite WIP est globale)",
+      "bn": "এখানে {visible}টি দেখানো হচ্ছে · মোট চলমান {global}/{limit} (WIP সীমা বিশ্বব্যাপী)",
+      "ru": "Здесь показано {visible} · всего в работе {global}/{limit} (лимит WIP глобальный)",
+      "id": "{visible} ditampilkan di sini · {global}/{limit} berjalan secara global (batas WIP bersifat global)",
+      "de": "{visible} hier sichtbar · {global}/{limit} insgesamt in Bearbeitung (WIP-Limit gilt global)",
+      "tr": "Burada {visible} gösteriliyor · toplamda {global}/{limit} devam ediyor (WIP sınırı geneldir)",
+      "ko": "여기에 {visible}개 표시 · 전체 진행 중 {global}/{limit} (WIP 한도는 전체 적용)",
+      "ja": "ここに {visible} 件表示 · 全体の進行中 {global}/{limit}（WIP 上限は全体適用）"
+    },
     "WIP limit exceeded": {
       "pt-BR": "Limite WIP excedido",
       "zh-Hans": "已超出 WIP 上限",
@@ -9423,20 +9438,50 @@
       "ko": "투영 되돌리기",
       "ja": "投影を戻す"
     },
-    "Projection reverted. Original cards and order preserved.": {
-      "pt-BR": "Projeção revertida. Cartões e ordem originais preservados.",
-      "zh-Hans": "视图已还原，原卡片与顺序已保留。",
-      "hi": "प्रोजेक्शन वापस किया गया। मूल कार्ड और क्रम सुरक्षित हैं।",
-      "es": "Proyección revertida. Tarjetas y orden originales preservados.",
-      "ar": "تم إلغاء الإسقاط. تم الحفاظ على البطاقات والترتيب الأصلي.",
-      "fr": "Projection annulée. Cartes et ordre d'origine conservés.",
-      "bn": "প্রজেকশন ফিরিয়ে নেওয়া হয়েছে। মূল কার্ড ও ক্রম সংরক্ষিত।",
-      "ru": "Проекция сброшена. Исходные карточки и порядок сохранены.",
-      "id": "Proyeksi dibatalkan. Kartu dan urutan asli tetap terjaga.",
-      "de": "Projektion zurückgesetzt. Ursprüngliche Karten und Reihenfolge erhalten.",
-      "tr": "Görünüm geri alındı. Orijinal kartlar ve sıra korundu.",
-      "ko": "투영을 되돌렸습니다. 원래 카드와 순서가 유지됩니다.",
-      "ja": "投影を戻しました。元のカードと順序は保持されます。"
+    "Projection reverted. Only projection positions were undone; saved changes stay saved.": {
+      "pt-BR": "Projeção revertida. Só as posições da projeção foram desfeitas; o que já foi salvo continua salvo.",
+      "zh-Hans": "视图已还原。仅撤销了视图中的位置；已保存的更改保持不变。",
+      "hi": "प्रोजेक्शन वापस किया गया। केवल प्रोजेक्शन की स्थितियाँ हटाई गईं; सहेजे गए बदलाव सहेजे रहते हैं।",
+      "es": "Proyección revertida. Solo se deshicieron las posiciones de la proyección; los cambios ya guardados siguen guardados.",
+      "ar": "تم إلغاء الإسقاط. تم التراجع عن مواضع الإسقاط فقط؛ التغييرات المحفوظة تبقى محفوظة.",
+      "fr": "Projection annulée. Seules les positions de la projection ont été annulées ; les modifications enregistrées le restent.",
+      "bn": "প্রজেকশন ফিরিয়ে নেওয়া হয়েছে। শুধু প্রজেকশনের অবস্থান বাতিল হয়েছে; সংরক্ষিত পরিবর্তনগুলো সংরক্ষিত আছে।",
+      "ru": "Проекция сброшена. Отменены только позиции в проекции; сохранённые изменения остаются сохранёнными.",
+      "id": "Proyeksi dibatalkan. Hanya posisi proyeksi yang dibatalkan; perubahan yang sudah disimpan tetap tersimpan.",
+      "de": "Projektion zurückgesetzt. Nur die Projektionspositionen wurden rückgängig gemacht; gespeicherte Änderungen bleiben gespeichert.",
+      "tr": "Görünüm geri alındı. Yalnızca görünüm konumları geri alındı; kaydedilen değişiklikler kayıtlı kalır.",
+      "ko": "투영을 되돌렸습니다. 투영 위치만 되돌렸으며 이미 저장된 변경 사항은 유지됩니다.",
+      "ja": "投影を戻しました。投影上の位置のみ元に戻し、保存済みの変更はそのまま残ります。"
+    },
+    "Orbit items already completed or deferred cannot be moved here.": {
+      "pt-BR": "Itens do Orbit já concluídos ou adiados não podem ser movidos aqui.",
+      "zh-Hans": "已完成或延期的 Orbit 项目无法在此移动。",
+      "hi": "पहले से पूर्ण या स्थगित Orbit आइटम यहाँ नहीं बदले जा सकते।",
+      "es": "Los elementos de Orbit ya completados o pospuestos no se pueden mover aquí.",
+      "ar": "لا يمكن نقل عناصر Orbit المكتملة أو المؤجلة هنا.",
+      "fr": "Les éléments Orbit déjà terminés ou reportés ne peuvent pas être déplacés ici.",
+      "bn": "ইতিমধ্যে সম্পন্ন বা স্থগিত Orbit আইটেম এখানে সরানো যাবে না।",
+      "ru": "Уже завершённые или отложенные элементы Orbit нельзя перемещать здесь.",
+      "id": "Item Orbit yang sudah selesai atau ditunda tidak dapat dipindahkan di sini.",
+      "de": "Bereits erledigte oder verschobene Orbit-Einträge können hier nicht verschoben werden.",
+      "tr": "Tamamlanmış veya ertelenmiş Orbit öğeleri buradan taşınamaz.",
+      "ko": "이미 완료되거나 보류된 Orbit 항목은 여기에서 이동할 수 없습니다.",
+      "ja": "完了済みまたは延期済みの Orbit 項目はここでは移動できません。"
+    },
+    "Technical record saved, but the personal board could not be updated: {error}": {
+      "pt-BR": "O registro técnico foi salvo, mas o quadro pessoal não pôde ser atualizado: {error}",
+      "zh-Hans": "技术记录已保存，但个人看板无法更新：{error}",
+      "hi": "तकनीकी रिकॉर्ड सहेजा गया, लेकिन व्यक्तिगत बोर्ड अपडेट नहीं हो सका: {error}",
+      "es": "El registro técnico se guardó, pero el tablero personal no se pudo actualizar: {error}",
+      "ar": "تم حفظ السجل التقني، لكن تعذّر تحديث اللوحة الشخصية: {error}",
+      "fr": "Le dossier technique a été enregistré, mais le tableau personnel n'a pas pu être mis à jour : {error}",
+      "bn": "প্রযুক্তিগত রেকর্ড সংরক্ষিত হয়েছে, কিন্তু ব্যক্তিগত বোর্ড আপডেট করা যায়নি: {error}",
+      "ru": "Техническая запись сохранена, но личную доску не удалось обновить: {error}",
+      "id": "Catatan teknis tersimpan, tetapi papan pribadi tidak dapat diperbarui: {error}",
+      "de": "Der technische Eintrag wurde gespeichert, aber das persönliche Board konnte nicht aktualisiert werden: {error}",
+      "tr": "Teknik kayıt kaydedildi, ancak kişisel pano güncellenemedi: {error}",
+      "ko": "기술 기록은 저장되었지만 개인 보드를 업데이트할 수 없습니다: {error}",
+      "ja": "技術記録は保存されましたが、個人ボードを更新できませんでした: {error}"
     },
     "Projection only (no execution and no second persistent board). Keys: 1–5 move · R reopen · D done": {
       "pt-BR": "Só projeção (sem execução e sem segundo quadro persistente). Teclas: 1–5 mover · R reabrir · D concluir",
@@ -10347,6 +10392,9 @@
     "Join": {
       "pt-BR": "Entrar"
     },
+    "Record meeting": {
+      "pt-BR": "Gravar reunião"
+    },
     "Waiting conversations": {
       "pt-BR": "Conversas esperando"
     },
@@ -10946,6 +10994,21 @@
     },
     "Discard": {
       "pt-BR": "Descartar"
+    },
+    "Draft saved": {
+      "zh-Hans": "草稿已保存",
+      "hi": "ड्राफ्ट सहेजा गया",
+      "es": "Borrador guardado",
+      "ar": "تم حفظ المسودة",
+      "fr": "Brouillon enregistré",
+      "bn": "ড্রাফ্ট সংরক্ষিত",
+      "pt-BR": "Rascunho salvo",
+      "ru": "Черновик сохранён",
+      "id": "Draf disimpan",
+      "de": "Entwurf gespeichert",
+      "tr": "Taslak kaydedildi",
+      "ko": "초안 저장됨",
+      "ja": "下書きを保存しました"
     },
     "Every day at {time}": {
       "pt-BR": "Todo dia às {time}"
@@ -15513,6 +15576,51 @@
       "ko": "대화 지우기",
       "ja": "会話をクリア"
     },
+    "Confirm: clear conversation": {
+      "pt-BR": "Confirmar: limpar conversa",
+      "zh-Hans": "确认：清空对话",
+      "hi": "पुष्टि करें: बातचीत साफ़ करें",
+      "es": "Confirmar: limpiar conversación",
+      "ar": "تأكيد: مسح المحادثة",
+      "fr": "Confirmer : effacer la conversation",
+      "bn": "নিশ্চিত করুন: কথোপকথন মুছুন",
+      "ru": "Подтвердить: очистить диалог",
+      "id": "Konfirmasi: hapus percakapan",
+      "de": "Bestätigen: Unterhaltung leeren",
+      "tr": "Onayla: sohbeti temizle",
+      "ko": "확인: 대화 지우기",
+      "ja": "確認：会話をクリア"
+    },
+    "Could not load nanobot.": {
+      "pt-BR": "Não foi possível carregar o nanobot.",
+      "zh-Hans": "无法加载 nanobot。",
+      "hi": "nanobot लोड नहीं हो सका।",
+      "es": "No se pudo cargar nanobot.",
+      "ar": "تعذّر تحميل nanobot.",
+      "fr": "Impossible de charger nanobot.",
+      "bn": "nanobot লোড করা যায়নি।",
+      "ru": "Не удалось загрузить nanobot.",
+      "id": "Tidak dapat memuat nanobot.",
+      "de": "nanobot konnte nicht geladen werden.",
+      "tr": "nanobot yüklenemedi.",
+      "ko": "nanobot을 불러올 수 없습니다.",
+      "ja": "nanobot を読み込めませんでした。"
+    },
+    "Stop and clear": {
+      "pt-BR": "Parar e limpar",
+      "zh-Hans": "停止并清空",
+      "hi": "रोकें और साफ़ करें",
+      "es": "Detener y limpiar",
+      "ar": "إيقاف ومسح",
+      "fr": "Arrêter et effacer",
+      "bn": "থামান এবং মুছুন",
+      "ru": "Остановить и очистить",
+      "id": "Hentikan dan hapus",
+      "de": "Stoppen und leeren",
+      "tr": "Durdur ve temizle",
+      "ko": "중지하고 지우기",
+      "ja": "停止してクリア"
+    },
     "nanobot is not installed": {
       "pt-BR": "O nanobot não está instalado",
       "zh-Hans": "尚未安装 nanobot",
@@ -16622,6 +16730,21 @@
       "tr": "Önizlemeden önce bir istem girin.",
       "ko": "미리보기 전에 프롬프트를 입력하세요.",
       "ja": "プレビュー前にプロンプトを入力してください。"
+    },
+    "Enter the repository in owner/repo format.": {
+      "pt-BR": "Informe o repositório no formato dono/repo.",
+      "zh-Hans": "请按 owner/repo 格式输入仓库。",
+      "hi": "रिपॉज़िटरी को owner/repo प्रारूप में दर्ज करें।",
+      "es": "Introduce el repositorio en formato owner/repo.",
+      "ar": "أدخل المستودع بصيغة owner/repo.",
+      "fr": "Saisissez le dépôt au format owner/repo.",
+      "bn": "owner/repo ফরম্যাটে রিপোজিটরি লিখুন।",
+      "ru": "Укажите репозиторий в формате owner/repo.",
+      "id": "Masukkan repositori dalam format owner/repo.",
+      "de": "Geben Sie das Repository im Format owner/repo ein.",
+      "tr": "Depoyu owner/repo biçiminde girin.",
+      "ko": "저장소를 owner/repo 형식으로 입력하세요.",
+      "ja": "リポジトリを owner/repo 形式で入力してください。"
     },
     "Confirm the session has ended before reconciling.": {
       "pt-BR": "Confirme que a sessão terminou antes de reconciliar.",
@@ -18183,9 +18306,6 @@
       "ko": "리뷰 대기",
       "ja": "レビュー待ち"
     },
-    "Changes requested": {
-      "pt-BR": "Mudanças pedidas"
-    },
     "Board tasks": {
       "pt-BR": "Tarefas no quadro técnico",
       "zh-Hans": "技术看板任务",
@@ -18290,6 +18410,108 @@
       "tr": "PR'yi aç",
       "ko": "PR 열기",
       "ja": "PR を開く"
+    },
+    "Favorites only": {
+      "pt-BR": "Somente favoritos"
+    },
+    "Copy clone command": {
+      "pt-BR": "Copiar comando clone"
+    },
+    "Clone command copied": {
+      "pt-BR": "Comando clone copiado"
+    },
+    "Ask an agent": {
+      "pt-BR": "Pedir a um agente"
+    },
+    "Open session": {
+      "pt-BR": "Abrir sessão",
+      "zh-Hans": "打开会话",
+      "hi": "सत्र खोलें",
+      "es": "Abrir sesión",
+      "ar": "فتح الجلسة",
+      "fr": "Ouvrir la session",
+      "bn": "সেশন খুলুন",
+      "ru": "Открыть сессию",
+      "id": "Buka sesi",
+      "de": "Sitzung öffnen",
+      "tr": "Oturumu aç",
+      "ko": "세션 열기",
+      "ja": "セッションを開く"
+    },
+    "Inspect summary": {
+      "pt-BR": "Ver resumo",
+      "zh-Hans": "查看摘要",
+      "hi": "सारांश देखें",
+      "es": "Ver resumen",
+      "ar": "عرض الملخص",
+      "fr": "Voir le résumé",
+      "bn": "সারাংশ দেখুন",
+      "ru": "Показать сводку",
+      "id": "Lihat ringkasan",
+      "de": "Zusammenfassung ansehen",
+      "tr": "Özeti incele",
+      "ko": "요약 보기",
+      "ja": "概要を見る"
+    },
+    "Hide summary": {
+      "pt-BR": "Ocultar resumo",
+      "zh-Hans": "隐藏摘要",
+      "hi": "सारांश छिपाएँ",
+      "es": "Ocultar resumen",
+      "ar": "إخفاء الملخص",
+      "fr": "Masquer le résumé",
+      "bn": "সারাংশ লুকান",
+      "ru": "Скрыть сводку",
+      "id": "Sembunyikan ringkasan",
+      "de": "Zusammenfassung ausblenden",
+      "tr": "Özeti gizle",
+      "ko": "요약 숨기기",
+      "ja": "概要を隠す"
+    },
+    "GitHub triage item: read-only": {
+      "pt-BR": "Item de triagem do GitHub: somente leitura",
+      "zh-Hans": "GitHub 分诊项：只读",
+      "hi": "GitHub ट्राइएज आइटम: केवल पढ़ने के लिए",
+      "es": "Elemento de triaje de GitHub: solo lectura",
+      "ar": "عنصر فرز GitHub: للقراءة فقط",
+      "fr": "Élément de triage GitHub : lecture seule",
+      "bn": "GitHub ট্রায়াজ আইটেম: শুধু পড়ার জন্য",
+      "ru": "Элемент триажа GitHub: только чтение",
+      "id": "Item triase GitHub: hanya baca",
+      "de": "GitHub-Triage-Eintrag: schreibgeschützt",
+      "tr": "GitHub triyaj öğesi: salt okunur",
+      "ko": "GitHub 분류 항목: 읽기 전용",
+      "ja": "GitHub トリアージ項目: 読み取り専用"
+    },
+    "GitHub triage items are read-only.": {
+      "pt-BR": "Itens de triagem do GitHub são somente leitura.",
+      "zh-Hans": "GitHub 分诊项为只读。",
+      "hi": "GitHub ट्राइएज आइटम केवल पढ़ने के लिए हैं।",
+      "es": "Los elementos de triaje de GitHub son de solo lectura.",
+      "ar": "عناصر فرز GitHub للقراءة فقط.",
+      "fr": "Les éléments de triage GitHub sont en lecture seule.",
+      "bn": "GitHub ট্রায়াজ আইটেমগুলো শুধু পড়ার জন্য।",
+      "ru": "Элементы триажа GitHub доступны только для чтения.",
+      "id": "Item triase GitHub bersifat hanya baca.",
+      "de": "GitHub-Triage-Einträge sind schreibgeschützt.",
+      "tr": "GitHub triyaj öğeleri salt okunurdur.",
+      "ko": "GitHub 분류 항목은 읽기 전용입니다.",
+      "ja": "GitHub のトリアージ項目は読み取り専用です。"
+    },
+    "No extra details.": {
+      "pt-BR": "Sem detalhes extras.",
+      "zh-Hans": "无更多详情。",
+      "hi": "कोई अतिरिक्त विवरण नहीं।",
+      "es": "Sin detalles adicionales.",
+      "ar": "لا توجد تفاصيل إضافية.",
+      "fr": "Aucun détail supplémentaire.",
+      "bn": "কোনো অতিরিক্ত বিবরণ নেই।",
+      "ru": "Дополнительных сведений нет.",
+      "id": "Tidak ada detail tambahan.",
+      "de": "Keine weiteren Details.",
+      "tr": "Ek ayrıntı yok.",
+      "ko": "추가 세부 정보가 없습니다.",
+      "ja": "追加の詳細はありません。"
     }
   }
 }

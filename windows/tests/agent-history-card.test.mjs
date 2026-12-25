@@ -37,7 +37,9 @@ document.documentElement = { dataset: {} };
 globalThis.window ??= globalThis;
 window.addEventListener = () => {};
 const { setLanguage } = await import("../src/i18n/i18n.ts");
-const { sessionHistoryCard } = await import("../src/hub/pages/insights.ts");
+const { insightsPage, sessionHistoryCard } = await import(
+  "../src/hub/pages/insights.ts"
+);
 
 const NOW = Date.parse("2026-11-29T12:00:00Z");
 const hoursAgo = (hours) => new Date(NOW - hours * 3_600_000).toISOString();
@@ -250,4 +252,256 @@ test("the card drops a session when its 24 h end passes while it stays open", ()
   assert.equal(second.cleared, true);
   assert.deepEqual(groups(), ["Orbit", "Garden"]);
   assert.equal(pending.at(-1), second);
+});
+
+test("registered cleanup cancels the pending expiry timer and detaches the search listener", () => {
+  setLanguage("en");
+  let now = NOW;
+  const pending = [];
+  const timers = {
+    set: (fn, ms) => {
+      const timer = { fn, ms, cleared: false };
+      pending.push(timer);
+      return timer;
+    },
+    clear: (timer) => {
+      timer.cleared = true;
+    },
+  };
+  const cleanups = [];
+  const history = [
+    row("fresh", "Orbit", "codex", "active", hoursAgo(3)),
+    row("older", "Garden", "codex", "done", hoursAgo(10)),
+  ];
+  const card = sessionHistoryCard(
+    history,
+    async () => true,
+    () => now,
+    timers,
+    (fn) => cleanups.push(fn),
+  );
+  assert.equal(cleanups.length, 1);
+  const first = pending.at(-1);
+  assert.equal(first.cleared, false);
+
+  cleanups[0]();
+  assert.equal(first.cleared, true, "cleanup cancels active expiry timer");
+
+  // Even if a stale timer callback fires after cleanup, it must not redraw or schedule another timer.
+  now += first.ms;
+  first.fn();
+  assert.equal(pending.length, 1);
+  assert.match(card.textContent, /Garden/);
+
+  // Typing in search after cleanup must not trigger a redraw or schedule a new timer.
+  const [search] = card.find("INPUT");
+  search.value = "orbit";
+  search.fire("input");
+  assert.equal(pending.length, 1);
+  assert.match(card.textContent, /Garden/);
+});
+
+test("toggling Week, Month, and All updates stats without resetting sessionHistoryCard state and cleans up timers on leave", async () => {
+  setLanguage("en");
+  const prevTauri = window.__TAURI_INTERNALS__;
+  const prevSetTimeout = globalThis.setTimeout;
+  const prevClearTimeout = globalThis.clearTimeout;
+  const scheduled = [];
+  let nextTimerId = 1;
+  globalThis.setTimeout = (fn, ms) => {
+    const entry = { id: nextTimerId++, fn, ms, cleared: false };
+    scheduled.push(entry);
+    return entry.id;
+  };
+  globalThis.clearTimeout = (id) => {
+    const entry = scheduled.find((item) => item.id === id);
+    if (entry) entry.cleared = true;
+  };
+
+  const recentAt = new Date(Date.now() - 3_600_000).toISOString();
+  const ancientAt = new Date(Date.now() - 72 * 3_600_000).toISOString();
+  window.__TAURI_INTERNALS__ = {
+    invoke: async (cmd) => {
+      if (cmd === "flow_stats") {
+        return {
+          week: {
+            words: 111,
+            seconds: 60,
+            dictations: 3,
+            wordsPerMinute: 70,
+            minutesSaved: 2,
+          },
+          month: {
+            words: 222,
+            seconds: 120,
+            dictations: 6,
+            wordsPerMinute: 80,
+            minutesSaved: 4,
+          },
+          all: {
+            words: 333,
+            seconds: 180,
+            dictations: 9,
+            wordsPerMinute: 90,
+            minutesSaved: 6,
+          },
+          daily: [
+            ["2026-11-22", 10],
+            ["2026-11-23", 20],
+            ["2026-11-24", 30],
+            ["2026-11-25", 40],
+            ["2026-11-26", 50],
+            ["2026-11-27", 60],
+            ["2026-11-28", 70],
+            ["2026-11-29", 80],
+          ],
+          apps: { Code: 250, Browser: 83 },
+        };
+      }
+      if (cmd === "agent_usage_read") {
+        return {
+          sourceAvailable: true,
+          partial: false,
+          daily: [{ date: "2026-11-29", tokens: 1500 }],
+          projects: [{ project: "Orbit", tokens: 1500 }],
+          sessions: [
+            {
+              sessionId: "orbit-recent",
+              date: "2026-11-29",
+              project: "Orbit",
+              tokens: 1500,
+            },
+          ],
+          history: [
+            {
+              sessionId: "orbit-recent",
+              agent: "codex",
+              project: "Orbit",
+              state: "done",
+              lastActiveAt: recentAt,
+            },
+            {
+              sessionId: "orbit-ancient",
+              agent: "codex",
+              project: "Orbit",
+              state: "done",
+              lastActiveAt: ancientAt,
+            },
+          ],
+        };
+      }
+      if (cmd === "agent_open_codex_session") {
+        return false;
+      }
+      return null;
+    },
+  };
+
+  try {
+    const cleanups = [];
+    const ctx = {
+      status: { prefs: {} },
+      navigate: () => {},
+      refresh: async () => ({ prefs: {} }),
+      setPrefs: async () => {},
+      hero: (_page, title, _subtitle, actions = []) => {
+        const hero = document.createElement("header");
+        const h1 = document.createElement("h1");
+        h1.textContent = title;
+        hero.append(h1, ...actions);
+        return hero;
+      },
+      addCleanup: (fn) => cleanups.push(fn),
+    };
+    const page = document.createElement("div");
+    await insightsPage(page, ctx);
+
+    // Verify distinct H3 headings and no static inline styles.
+    const h3s = page.find("H3").map((el) => el.textContent);
+    assert.deepEqual(h3s, [
+      "By day",
+      "By project",
+      "Recent sessions",
+      "History",
+    ]);
+    const styled = [...page.walk()].filter((el) => el.getAttribute("style"));
+    assert.ok(
+      styled.every(
+        (el) =>
+          el.tagName === "I" &&
+          /^width:[\d.]+%$/.test(el.getAttribute("style")),
+      ),
+      "only dynamic app-bar track fills may use inline style attributes",
+    );
+
+    // An expiry timer was scheduled for the recent 24 h session.
+    assert.equal(scheduled.length, 1);
+    assert.equal(scheduled[0].cleared, false);
+
+    // Mutate search, agent filter, state filter, time window, and trigger error status banner.
+    const [search] = page.find("INPUT");
+    const [agentSelect, stateSelect] = page.find("SELECT");
+    search.value = "orbit";
+    search.fire("input");
+    agentSelect.value = "codex";
+    agentSelect.fire("change");
+    stateSelect.value = "done";
+    stateSelect.fire("change");
+    const openBtn = page
+      .find("BUTTON")
+      .find((b) => b.textContent === "Open Orbit");
+    assert.ok(openBtn);
+    openBtn.fire("click");
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.match(page.textContent, /Could not open session\./);
+
+    // Toggle period Week -> All -> Month; stats update while sessionHistoryCard state stays intact.
+    const weekBtn = page.find("BUTTON").find((b) => b.textContent === "Week");
+    const allBtn = page.find("BUTTON").find((b) => b.textContent === "All");
+    const monthBtn = page.find("BUTTON").find((b) => b.textContent === "Month");
+    assert.match(page.find(".hub-stat-row")[0].textContent, /222/);
+
+    weekBtn.fire("click");
+    assert.match(page.find(".hub-stat-row")[0].textContent, /111/);
+    assert.equal(page.find("INPUT")[0], search);
+    assert.equal(search.value, "orbit");
+    assert.equal(agentSelect.value, "codex");
+    assert.equal(stateSelect.value, "done");
+    assert.match(page.textContent, /Could not open session\./);
+
+    allBtn.fire("click");
+    assert.match(page.find(".hub-stat-row")[0].textContent, /333/);
+    assert.equal(page.find("INPUT")[0], search);
+    assert.equal(search.value, "orbit");
+    assert.match(page.textContent, /Could not open session\./);
+
+    monthBtn.fire("click");
+    assert.match(page.find(".hub-stat-row")[0].textContent, /222/);
+    assert.equal(page.find("INPUT")[0], search);
+
+    // Calling the registered ctx.addCleanup callback cancels the active expiry timer.
+    assert.equal(cleanups.length, 1);
+    const activeTimer = scheduled.at(-1);
+    assert.equal(activeTimer.cleared, false);
+    cleanups[0]();
+    assert.equal(activeTimer.cleared, true);
+
+    // Also verify ctx.onLeave fallback when ctx.addCleanup is absent.
+    const fallbackCtx = {
+      ...ctx,
+      addCleanup: undefined,
+      onLeave: undefined,
+    };
+    const fallbackPage = document.createElement("div");
+    await insightsPage(fallbackPage, fallbackCtx);
+    assert.equal(typeof fallbackCtx.onLeave, "function");
+    const fallbackTimer = scheduled.at(-1);
+    assert.equal(fallbackTimer.cleared, false);
+    fallbackCtx.onLeave();
+    assert.equal(fallbackTimer.cleared, true);
+  } finally {
+    window.__TAURI_INTERNALS__ = prevTauri;
+    globalThis.setTimeout = prevSetTimeout;
+    globalThis.clearTimeout = prevClearTimeout;
+  }
 });

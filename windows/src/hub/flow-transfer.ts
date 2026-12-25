@@ -91,17 +91,41 @@ export function createAssetTransfer(
         }
         previewEl.hidden = false;
 
-        const badges = h(
-          "div",
-          { class: "hub-import-badges" },
-          h("span", {
-            class: "hub-import-badge is-new",
-            text: plural(p.added, "novo", "novos"),
-          }),
-          h("span", {
-            class: "hub-import-badge is-dup",
-            text: plural(p.duplicates, "duplicado", "duplicados"),
-          }),
+        const hasBundledModes =
+          p.modesAdded !== undefined && p.stylesAdded !== undefined;
+        const badges = h("div", { class: "hub-import-badges" });
+        if (hasBundledModes) {
+          badges.append(
+            h("span", {
+              class: "hub-import-badge is-new",
+              text: plural(p.modesAdded ?? 0, "modo novo", "modos novos"),
+            }),
+            h("span", {
+              class: "hub-import-badge is-new",
+              text: plural(p.stylesAdded ?? 0, "estilo novo", "estilos novos"),
+            }),
+          );
+          if (p.duplicates > 0) {
+            badges.append(
+              h("span", {
+                class: "hub-import-badge is-dup",
+                text: plural(p.duplicates, "duplicado", "duplicados"),
+              }),
+            );
+          }
+        } else {
+          badges.append(
+            h("span", {
+              class: "hub-import-badge is-new",
+              text: plural(p.added, "novo", "novos"),
+            }),
+            h("span", {
+              class: "hub-import-badge is-dup",
+              text: plural(p.duplicates, "duplicado", "duplicados"),
+            }),
+          );
+        }
+        badges.append(
           h("span", {
             class:
               p.collisions > 0
@@ -131,6 +155,15 @@ export function createAssetTransfer(
           badges,
         );
         previewEl.append(head);
+
+        if (hasBundledModes) {
+          previewEl.append(
+            h("p", {
+              class: "hub-import-summary",
+              text: "Os modos personalizados incluídos serão importados antes das associações de estilo por app.",
+            }),
+          );
+        }
 
         if (p.issues.length > 0) {
           const issuesList = h("ul", { class: "hub-import-issues" });

@@ -592,12 +592,10 @@ test("AV4.4: pílula atualiza araraStyle ao vivo (v3 -> pixel -> none -> v3) via
   resetMascotPreferences();
 });
 
-test("pill defaults data-pill-theme to system and preserves explicit theme overrides", async (context) => {
+test("pill keeps data-pill-theme as system and styles light theme via prefers-color-scheme", async (context) => {
   await bootPill(context, { ...IDLE, enabled: true, edge: "bottom" });
   assert.equal(root.dataset.pillTheme, "system");
 
-  // Explicit theme override set before render is preserved
-  root.dataset.pillTheme = "light";
   emit("pill-state", {
     ...IDLE,
     enabled: true,
@@ -605,11 +603,16 @@ test("pill defaults data-pill-theme to system and preserves explicit theme overr
     phase: "listening",
     mascot: "caninde",
   });
-  assert.equal(root.dataset.pillTheme, "light");
+  assert.equal(root.dataset.pillTheme, "system");
 
   const pillCss = readFileSync(
     new URL("../src/pill/pill.css", import.meta.url),
     "utf8",
+  );
+  assert.doesNotMatch(pillCss, /data-pill-theme="light"/);
+  assert.match(
+    pillCss,
+    /@media \(prefers-color-scheme: light\)\s*\{\s*#pill\[data-pill-theme="system"\]\s*\{/,
   );
   assert.match(
     pillCss,

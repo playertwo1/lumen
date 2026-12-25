@@ -46,8 +46,10 @@ import {
 import { Bridge, emitToWindow, onEvent, TasksBridge } from "../../core/bridge";
 import {
   buildPreparedActionChatContext,
+  canDismissAction,
+  dispatchPreparedActionRoute,
   EsperandoVoceBridge,
-  isActionExpired,
+  isActionPending,
   type PreparedActionView,
   type SourceFilter,
 } from "../../core/esperando-voce";
@@ -416,12 +418,21 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                   preparedFeedback =
                     res.value.card.receipt?.message ?? "Ação preparada pronta.";
                   void reloadEsperando();
-                  if (
-                    res.value.nextRoute === "kanban" ||
-                    res.value.nextRoute === "vigia"
-                  ) {
-                    ctx.navigate(res.value.nextRoute);
-                  }
+                  dispatchPreparedActionRoute(res.value.nextRoute, {
+                    kanban: () => ctx.navigate("kanban"),
+                    vigia: () => ctx.navigate("vigia"),
+                    tasks: () => ctx.navigate("tasks"),
+                    agenda: () => {
+                      const proposalId =
+                        res.value.card.receipt?.targetRef ??
+                        item.agendaProposal?.proposalId;
+                      ctx.navigate(
+                        "agenda",
+                        proposalId ? { proposalId } : undefined,
+                      );
+                    },
+                    integrations: () => ctx.navigate("integrations"),
+                  });
                 })
                 .finally(() => {
                   preparedBusy.delete(item.id);
@@ -439,9 +450,13 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               void Bridge.triggerShortcut("openChat");
             },
             onDismiss: (item) => {
-              const expired = isActionExpired(item, Date.now());
+              if (
+                !canDismissAction(item, Date.now()) ||
+                preparedBusy.has(item.id)
+              ) {
+                return;
+              }
               const token = item.decisionToken ?? "";
-              if ((!expired && !token) || preparedBusy.has(item.id)) return;
               preparedBusy.add(item.id);
               drawEsperando();
               void EsperandoVoceBridge.dismiss(item.id, token)
@@ -590,6 +605,37 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     return buscarEsperando(showLoading);
   }
 
+  function queuedNoticeMatchers(): {
+    exact: Set<string>;
+    prefixes: string[];
+  } {
+    const now = Date.now();
+    const exact = new Set<string>();
+    const prefixes: string[] = [];
+    for (const item of preparedItems) {
+      if (!isActionPending(item, now)) continue;
+      if (item.sourceNoticeId) {
+        if (item.sourceNoticeId.endsWith(":")) {
+          prefixes.push(item.sourceNoticeId);
+        } else {
+          exact.add(item.sourceNoticeId);
+        }
+      }
+      if (item.agendaProposal?.proposalId) {
+        exact.add(`sug:agenda:${item.agendaProposal.proposalId}`);
+      }
+    }
+    return { exact, prefixes };
+  }
+
+  function isNoticeQueued(
+    a: Aviso,
+    matchers: { exact: Set<string>; prefixes: string[] },
+  ): boolean {
+    if (matchers.exact.has(a.id)) return true;
+    return matchers.prefixes.some((p) => a.id.startsWith(p));
+  }
+
   function buscarEsperando(showLoading = false) {
     if (left) return Promise.resolve();
     if (showLoading) {
@@ -599,6 +645,8 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     }
     return EsperandoVoceBridge.list().then((res) => {
       if (left) return;
+      const before = queuedNoticeMatchers();
+      const beforeSig = `${[...before.exact].sort().join("|")}::${[...before.prefixes].sort().join("|")}`;
       preparedLoading = false;
       if (res.ok) {
         preparedItems = res.value;
@@ -607,6 +655,11 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         preparedError = res.error;
       }
       drawEsperando();
+      if (view) {
+        const after = queuedNoticeMatchers();
+        const afterSig = `${[...after.exact].sort().join("|")}::${[...after.prefixes].sort().join("|")}`;
+        if (beforeSig !== afterSig) draw();
+      }
     });
   }
 
@@ -965,12 +1018,21 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       actions.append(openBoardBtn);
     }
     if (a.kind === "followUp") {
+      const isEmail = a.channel === "email";
       const followBtn = button(
         t("Follow up"),
         () =>
           void AvisosBridge.followUpDraft(a.id).then((res) => {
             show(res);
-            if (res.ok) ctx.navigate("kanban");
+            if (left || !res.ok) return;
+            if (isEmail) {
+              preparedFeedback =
+                "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado.";
+              drawEsperando();
+              void reloadEsperando();
+            } else {
+              ctx.navigate("kanban");
+            }
           }),
         "primary",
         true,
@@ -1005,6 +1067,28 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       );
       routineBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
       actions.append(routineBtn);
+    }
+    if (a.kind === "promise") {
+      const promiseBtn = contextualButton(
+        "Ver promessa",
+        context,
+        () => {
+          void Bridge.proativoRegistrar("promise", "clicou");
+          if (a.promiseId) {
+            focusPromise(a.promiseId);
+          } else {
+            const firstPromise = getFocusable(promisesBox)[0];
+            if (firstPromise) {
+              scrollIntoViewRespectingMotion(firstPromise, { block: "center" });
+              firstPromise.focus?.();
+            }
+          }
+        },
+        "primary",
+        true,
+      );
+      promiseBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
+      actions.append(promiseBtn);
     }
     const hasFeedbackDisclosure =
       a.kind === "waiting" ||
@@ -1287,15 +1371,18 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       "Preparar resposta",
       context,
       () => {
+        const isEmail = p.channel === "email";
         prepareReplyBtn.disabled = true;
         void AvisosBridge.preparePromiseReply(p.id).then((res) => {
           prepareReplyBtn.disabled = false;
           show(res);
-          if (res.ok) {
-            preparedFeedback =
-              "Rascunho preparado para aprovação no Quadro de conversas. Nada foi enviado.";
+          if (!left && res.ok) {
+            preparedFeedback = isEmail
+              ? "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado."
+              : "Rascunho preparado para aprovação no Quadro de conversas. Nada foi enviado.";
+            drawEsperando();
             void reloadEsperando();
-            ctx.navigate("kanban");
+            if (!isEmail) ctx.navigate("kanban");
           }
         });
       },
@@ -1547,6 +1634,11 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     redrawPreservingFocus(
       noticesBox,
       () => {
+        const queued = queuedNoticeMatchers();
+        const visibleAvisos = v.avisos.filter(
+          (a) => !isNoticeQueued(a, queued),
+        );
+        noticesBox.hidden = v.avisos.length > 0 && visibleAvisos.length === 0;
         noticesHeadingEl = sectionHeading(t("Notices"), "av-title");
         noticesHeadingEl.tabIndex = -1;
         noticesBox.append(noticesHeadingEl);
@@ -1566,7 +1658,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           emptyCard.classList.add("hub-state-compact");
           noticesBox.append(emptyCard);
         }
-        for (const a of v.avisos) noticesBox.append(noticeCard(a));
+        for (const a of visibleAvisos) noticesBox.append(noticeCard(a));
       },
       {
         fallback: () =>

@@ -466,23 +466,27 @@ function agentBlock(initial: AgentHookStatus): HTMLElement {
     // Looked up once, when the page opens: no timer.
     const t3 = h("div", { class: "stack-8" });
     block.append(t3);
-    void t3AccountsInto(t3);
+    void t3AccountsInto(t3, initial.hookReady);
   }
   return block;
 }
 
 /** Settings → Agents → Antigravity → T3 accounts (agy_t3.rs): the same diff dialog as every agent, per account. */
-async function t3AccountsInto(box: HTMLElement) {
+async function t3AccountsInto(box: HTMLElement, hookReady: boolean) {
   const accounts = await Bridge.agyT3Accounts();
   if (accounts.length === 0) return;
   box.append(
     h("div", { class: "hint", text: TEXT.t3Title }),
     h("div", { class: "hint", text: TEXT.t3Intro }),
   );
-  for (const account of accounts) box.append(t3AccountBlock(account));
+  for (const account of accounts)
+    box.append(t3AccountBlock(account, hookReady));
 }
 
-function t3AccountBlock(initial: AgyT3Account): HTMLElement {
+function t3AccountBlock(
+  initial: AgyT3Account,
+  hookReady: boolean,
+): HTMLElement {
   return diffManagedBlock({
     initial,
     name: (account) => account.name,
@@ -492,6 +496,7 @@ function t3AccountBlock(initial: AgyT3Account): HTMLElement {
       account.installed ? TEXT.t3Installed : TEXT.t3NotInstalled,
     primaryLabel: (account) =>
       account.installed ? DIFF_REVIEW_TEXT.reinstall : TEXT.t3Install,
+    primaryDisabled: () => !hookReady,
     canRemove: (account) => account.installed,
     removeLabel: () => TEXT.t3Remove,
     preview: (account, install) => Bridge.agyT3Preview(account.folder, install),

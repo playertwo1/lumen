@@ -1777,6 +1777,7 @@ export interface NanobotStatus {
 export interface NanobotStatePayload {
   status: NanobotStatus;
   messages: NanobotMessage[];
+  delegations?: NanobotDelegationEvent[];
 }
 
 export interface NanobotSendAck {
@@ -1784,16 +1785,53 @@ export interface NanobotSendAck {
   assistantMessageId: string;
 }
 
+export interface NanobotToolCallEvent {
+  toolCallId: string;
+  title: string | null;
+  status: string | null;
+  kind: string | null;
+}
+
+export type NanobotDelegationStatus =
+  | "pending"
+  | "started"
+  | "failed"
+  | "denied"
+  | "timed_out"
+  | "cancelled"
+  | "paused";
+
+export interface NanobotDelegationEvent {
+  propostaId: string;
+  requestId: string;
+  agente: string;
+  rotulo: string;
+  pasta: string;
+  tarefa: string;
+  status: NanobotDelegationStatus;
+  error: string | null;
+}
+
 export interface NanobotStreamEvent {
-  kind: "start" | "delta" | "done" | "error" | "note";
+  kind:
+    | "start"
+    | "delta"
+    | "done"
+    | "error"
+    | "note"
+    | "tool_call"
+    | "tool_call_update"
+    | "delegation_status";
   messageId: string | null;
   text: string | null;
   stopReason: string | null;
   error: string | null;
+  toolCall?: NanobotToolCallEvent | null;
+  delegation?: NanobotDelegationEvent | null;
 }
 
 export const NanobotBridge = {
-  state: () => call<NanobotStatePayload>("nanobot_state"),
+  state: () => callOrThrow<NanobotStatePayload>("nanobot_state"),
   send: (text: string) => callOrThrow<NanobotSendAck>("nanobot_send", { text }),
   stop: () => callOrThrow<void>("nanobot_stop"),
   clear: () => callOrThrow<void>("nanobot_clear"),

@@ -972,3 +972,276 @@ test("promise-focus rola até o cartão da promessa aberta e move o foco para el
   );
   ctx.onLeave?.();
 });
+
+test("followUp de e-mail não navega para kanban e mostra confirmação de rascunho pessoal", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  const emailFollowUp = {
+    id: "em-follow:em-abc123",
+    kind: "followUp",
+    sub: "",
+    atMs: 2,
+    name: "Carla Sintética",
+    text: "Proposta revisada — enviado há 4 dias",
+    hasDraft: true,
+    promiseId: "",
+    channel: "email",
+  };
+  const calls = [];
+  const navigated = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view")
+      return view({ avisos: [emailFollowUp], promises: [] });
+    if (cmd === "proativo_followup_draft")
+      return view({ avisos: [], promises: [] });
+    if (cmd === "prepared_actions_list") return [];
+    return view();
+  };
+  const page = root();
+  const ctx = { ...makeCtx(), navigate: (id) => navigated.push(id) };
+  await avisosPage(page, ctx);
+  await flush();
+
+  const cobrar = page.find("button").find((b) => b.textContent === "Cobrar");
+  assert.ok(cobrar, "botão Cobrar presente no cartão FollowUp de e-mail");
+  cobrar.fire("click");
+  await flush();
+
+  assert.ok(
+    calls.some(
+      ([cmd, args]) =>
+        cmd === "proativo_followup_draft" && args?.id === "em-follow:em-abc123",
+    ),
+    "dispara proativo_followup_draft para aviso de e-mail",
+  );
+  assert.deepEqual(navigated, [], "não deve navegar para kanban em e-mail");
+  assert.ok(
+    page.textContent.includes(
+      "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado.",
+    ),
+    "mostra confirmação de rascunho salvo na conta pessoal",
+  );
+  ctx.onLeave?.();
+});
+
+test("promessa de e-mail pula kanban e mostra feedback de e-mail; promessa de WhatsApp mantém kanban", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  const emailPromise = {
+    id: "pr-em-1",
+    name: "Bruno Sintético",
+    date: "2026-12-12",
+    why: null,
+    state: "open",
+    said: "Envio o contrato amanhã.",
+    context: [{ who: "me", text: "Assunto: Contrato Q4" }],
+    channel: "email",
+  };
+  const waPromise = {
+    id: "pr-wa-1",
+    name: "Ana Sintética",
+    date: null,
+    why: null,
+    state: "open",
+    said: "Te mando o resumo hoje.",
+    context: [],
+    channel: "whatsapp",
+  };
+  const calls = [];
+  const navigated = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view")
+      return view({ avisos: [], promises: [emailPromise, waPromise] });
+    if (cmd === "proativo_promise_prepare_reply")
+      return view({ avisos: [], promises: [emailPromise, waPromise] });
+    if (cmd === "prepared_actions_list") return [];
+    return view();
+  };
+  const page = root();
+  const ctx = { ...makeCtx(), navigate: (id) => navigated.push(id) };
+  await avisosPage(page, ctx);
+  await flush();
+
+  const emailCard = page.querySelector('[data-promise-id="pr-em-1"]');
+  const emailReplyBtn = emailCard
+    .find("button")
+    .find((b) => b.textContent === "Preparar resposta");
+  assert.ok(
+    emailReplyBtn,
+    "botão Preparar resposta presente na promessa de e-mail",
+  );
+  emailReplyBtn.fire("click");
+  await flush();
+
+  assert.ok(
+    calls.some(
+      ([cmd, args]) =>
+        cmd === "proativo_promise_prepare_reply" && args?.id === "pr-em-1",
+    ),
+  );
+  assert.deepEqual(navigated, [], "promessa de e-mail não navega para kanban");
+  assert.ok(
+    page.textContent.includes(
+      "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado.",
+    ),
+    "mostra feedback de rascunho pessoal para promessa de e-mail",
+  );
+
+  const waCard = page.querySelector('[data-promise-id="pr-wa-1"]');
+  const waReplyBtn = waCard
+    .find("button")
+    .find((b) => b.textContent === "Preparar resposta");
+  assert.ok(
+    waReplyBtn,
+    "botão Preparar resposta presente na promessa de WhatsApp",
+  );
+  waReplyBtn.fire("click");
+  await flush();
+
+  assert.deepEqual(
+    navigated,
+    ["kanban"],
+    "promessa de WhatsApp continua navegando para kanban",
+  );
+  assert.ok(
+    page.textContent.includes(
+      "Rascunho preparado para aprovação no Quadro de conversas. Nada foi enviado.",
+    ),
+    "mostra feedback de Quadro de conversas para promessa de WhatsApp",
+  );
+  ctx.onLeave?.();
+});
+
+test("noticeCard exibe botão primário para aviso de promessa e foca o cartão correspondente", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  const calls = [];
+  const promiseNotice = {
+    id: "prom:pr-1",
+    kind: "promise",
+    sub: "",
+    atMs: 2,
+    name: "Ana Sintetica",
+    text: "te envio o contrato dia 11",
+    hasDraft: false,
+    promiseId: "pr-1",
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view") return view({ avisos: [promiseNotice] });
+    return undefined;
+  };
+  const page = root();
+  const ctx = makeCtx();
+  await avisosPage(page, ctx);
+  await flush();
+
+  const primaryBtn = page
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "aviso-prom:pr-1-primary",
+    );
+  assert.ok(primaryBtn, "aviso de promessa deve renderizar CTA primário");
+  assert.equal(primaryBtn.textContent, "Ver promessa");
+
+  const promiseCard = page.querySelector('[data-promise-id="pr-1"]');
+  assert.ok(promiseCard, "cartão de promessa pr-1 deve existir");
+  let focused = false;
+  promiseCard.focus = () => {
+    focused = true;
+  };
+  primaryBtn.fire("click");
+  await flush();
+  assert.equal(
+    focused,
+    true,
+    "clicar em Ver promessa foca o cartão da promessa",
+  );
+  assert.ok(
+    calls.some(
+      ([cmd, args]) =>
+        cmd === "proativo_registrar" &&
+        args?.alertType === "promise" &&
+        args?.outcome === "clicou",
+    ),
+    "registra clique de promessa na política",
+  );
+  ctx.onLeave?.();
+});
+
+test("avisos já presentes como cartões pendentes em Esperando você são deduplicados da lista passiva", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  const agendaNotice = {
+    id: "sug:agenda:ev-1111222233334444",
+    kind: "suggestion",
+    sub: "agenda",
+    atMs: 3,
+    name: "",
+    text: "",
+    hasDraft: false,
+    promiseId: "",
+  };
+  const queuedWaiting = {
+    id: "pa-w1",
+    source: "daily_briefing",
+    kind: "whats_app_approval_draft",
+    title: "Responder Ana Sintetica",
+    context: "“Pode mandar o contrato?”",
+    actionLabel: "Preparar resposta",
+    state: "awaiting",
+    quotaState: "ready",
+    createdAtMs: Date.now() - 10_000,
+    expiresAtMs: Date.now() + 86_400_000,
+    decisionToken: "tok-w1",
+    draftPreview: "Envio ainda hoje!",
+    draftFull: "Envio ainda hoje!",
+    taskDraft: null,
+    sourceNoticeId: "espera:c1:m1",
+    receipt: null,
+  };
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_view")
+      return view({ avisos: [waiting, agendaNotice] });
+    if (cmd === "prepared_actions_list") return [queuedWaiting];
+    return undefined;
+  };
+  const page = root();
+  const ctx = makeCtx();
+  await avisosPage(page, ctx);
+  await flush();
+
+  const openBoardPassive = page
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "aviso-espera:c1:m1-primary",
+    );
+  assert.equal(
+    openBoardPassive,
+    undefined,
+    "aviso waiting já na fila Esperando você não duplica botão passivo",
+  );
+  const preparedPrimary = page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "ev-primary-pa-w1");
+  assert.ok(preparedPrimary, "cartão preparado aparece em Esperando você");
+  const agendaPassive = page
+    .find("button")
+    .find(
+      (b) =>
+        b.getAttribute("data-focus-key") ===
+        "aviso-sug:agenda:ev-1111222233334444-primary",
+    );
+  assert.ok(agendaPassive, "aviso fora da fila continua visível em Avisos");
+  ctx.onLeave?.();
+});

@@ -189,6 +189,7 @@ impl History {
     }
 
     /// What the list shows: pinned first, then by recency.
+    #[cfg(test)]
     pub fn display_order(&self) -> Vec<&Item> {
         let mut out = Vec::with_capacity(self.items.len());
         out.extend(self.items.iter().filter(|item| item.pinned));

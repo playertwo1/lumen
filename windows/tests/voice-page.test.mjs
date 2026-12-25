@@ -297,3 +297,163 @@ test("voiceOutput switches to ElevenLabs in place preserving focus and elevenKey
   assert.equal(errSlot.hidden, false);
   assert.ok(errSlot.textContent.trim().length > 0);
 });
+
+test("elevenKey guards save/Enter and remove against concurrent IPC calls, restores controls on error, and uses no inline styles", async () => {
+  let secretStored = false;
+  let setCalls = 0;
+  let clearCalls = 0;
+  let pendingSet = null;
+  let pendingClear = null;
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "secret_present") return secretStored;
+    if (cmd === "secret_set") {
+      setCalls += 1;
+      return await new Promise((resolve, reject) => {
+        pendingSet = { resolve, reject };
+      });
+    }
+    if (cmd === "secret_clear") {
+      clearCalls += 1;
+      return await new Promise((resolve, reject) => {
+        pendingClear = { resolve, reject };
+      });
+    }
+    return originalInvoke(cmd, args);
+  };
+
+  const navigated = [];
+  const status = {
+    prefs: {
+      voice: false,
+      voiceViaChat: true,
+      voiceOutput: "elevenlabs",
+      voiceGender: "female",
+    },
+    hasClaudeKey: true,
+    models: {
+      whisper: { state: "ready" },
+      whisperMb: 1066,
+    },
+  };
+  const page = root();
+  document.body.append(page);
+  await voicePage(page, makeCtx(status, navigated));
+  await flush();
+  await flush();
+
+  const stack = page.querySelector(".hub-control-stack");
+  const controlRow = page.querySelector(".hub-control-row");
+  const input = page.querySelector('[data-focus-key="voice-elevenlabs-input"]');
+  const saveBtn = page.querySelector(
+    '[data-focus-key="voice-elevenlabs-save"]',
+  );
+  assert.ok(stack && controlRow && input && saveBtn);
+  assert.ok(input.classList.contains("hub-key-input"));
+
+  // Zero inline style attributes inside elevenKey() unsaved state
+  const unsavedStyled = [stack, ...stack.walk()].filter((el) =>
+    el.hasAttribute("style"),
+  );
+  assert.deepEqual(
+    unsavedStyled,
+    [],
+    "elevenKey unsaved state must have zero inline style attributes",
+  );
+
+  // Start save via click, then double-click save and press Enter repeatedly while pending
+  const originalSaveText = saveBtn.textContent;
+  input.value = "sk-concurrent-key";
+  saveBtn.fire("click");
+  saveBtn.fire("click");
+  input.fire("keydown", { key: "Enter" });
+  input.fire("keydown", { key: "Enter" });
+  await flush();
+
+  assert.equal(setCalls, 1, "secret_set must be invoked only once while busy");
+  assert.equal(saveBtn.disabled, true);
+  assert.equal(input.disabled, true);
+  assert.equal(saveBtn.getAttribute("aria-busy"), "true");
+  assert.equal(saveBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(saveBtn.textContent, "Salvando…");
+
+  // Reject secret_set -> controls restore before error notice and focus returns to input
+  pendingSet.reject(new Error("keyring unavailable"));
+  await flush();
+  await flush();
+
+  assert.equal(saveBtn.disabled, false);
+  assert.equal(input.disabled, false);
+  assert.equal(saveBtn.getAttribute("aria-busy"), null);
+  assert.equal(saveBtn.getAttribute("aria-disabled"), null);
+  assert.equal(saveBtn.textContent, originalSaveText);
+  assert.equal(document.activeElement, input);
+  assert.ok(input.classList.contains("err"));
+  const errSlot = stack.querySelector(".ac-error");
+  assert.ok(errSlot);
+  assert.equal(errSlot.hidden, false);
+
+  // Trigger save via Enter, then press Enter again and click save while pending
+  input.fire("keydown", { key: "Enter" });
+  input.fire("keydown", { key: "Enter" });
+  saveBtn.fire("click");
+  await flush();
+
+  assert.equal(
+    setCalls,
+    2,
+    "Enter starts one secret_set and blocks re-entry until settled",
+  );
+  assert.equal(saveBtn.disabled, true);
+  assert.equal(input.disabled, true);
+
+  secretStored = true;
+  pendingSet.resolve(undefined);
+  await flush();
+  await flush();
+
+  // Saved state uses .hub-note.is-ready and zero inline style attributes
+  const readyNote = stack.querySelector(".hub-note.is-ready");
+  const removeBtn = page.querySelector(
+    '[data-focus-key="voice-elevenlabs-remove"]',
+  );
+  assert.ok(readyNote, "saved status uses .hub-note.is-ready");
+  assert.ok(removeBtn, "saved state renders Remove button");
+  const savedStyled = [stack, ...stack.walk()].filter((el) =>
+    el.hasAttribute("style"),
+  );
+  assert.deepEqual(
+    savedStyled,
+    [],
+    "elevenKey saved state must have zero inline style attributes",
+  );
+
+  // Double-clicking removeBtn while secret_clear is pending invokes it once
+  const originalRemoveText = removeBtn.textContent;
+  removeBtn.fire("click");
+  removeBtn.fire("click");
+  await flush();
+
+  assert.equal(
+    clearCalls,
+    1,
+    "secret_clear must be invoked only once while busy",
+  );
+  assert.equal(removeBtn.disabled, true);
+  assert.equal(removeBtn.getAttribute("aria-busy"), "true");
+  assert.equal(removeBtn.getAttribute("aria-disabled"), "true");
+  assert.equal(removeBtn.textContent, "Removendo…");
+
+  // Reject secret_clear -> removeBtn restores, clears busy attrs, focuses, and shows error
+  pendingClear.reject(new Error("Windows Credential Manager error 1312"));
+  await flush();
+  await flush();
+
+  assert.equal(removeBtn.disabled, false);
+  assert.equal(removeBtn.getAttribute("aria-busy"), null);
+  assert.equal(removeBtn.getAttribute("aria-disabled"), null);
+  assert.equal(removeBtn.textContent, originalRemoveText);
+  assert.equal(document.activeElement, removeBtn);
+  assert.equal(errSlot.hidden, false);
+});

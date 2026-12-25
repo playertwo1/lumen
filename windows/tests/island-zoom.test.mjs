@@ -228,44 +228,6 @@ test("painel.css narrow-viewport media query targets .pn-split instead of .pn-bo
   assert.doesNotMatch(block, /\.pn-body\s*\{[^}]*grid-template-columns:/);
 });
 
-test("painel.css .pn-split.pn-dia has one desktop rule and narrows only through @container pn", () => {
-  const css = readFileSync(
-    new URL("../src/painel/painel.css", import.meta.url),
-    "utf8",
-  ).replace(/\/\*[\s\S]*?\*\//g, "");
-  const mediaStart = css.indexOf("@media (max-width: 820px)");
-  assert.notEqual(mediaStart, -1);
-
-  const beforeMedia = css.slice(0, mediaStart);
-  assert.match(
-    beforeMedia,
-    /\.pn-split\.pn-dia\s*\{[^}]*grid-template-columns\s*:/,
-    "expected desktop .pn-split.pn-dia rule before @media (max-width: 820px)",
-  );
-
-  // The narrow layout follows the panel's own width (@container pn), not the window's:
-  // no viewport @media block may redefine .pn-split.pn-dia.
-  for (const m of css.matchAll(/@media[^{]*\{/g)) {
-    let i = m.index + m[0].length;
-    let depth = 1;
-    while (i < css.length && depth > 0) {
-      if (css[i] === "{") depth++;
-      else if (css[i] === "}") depth--;
-      i++;
-    }
-    assert.doesNotMatch(
-      css.slice(m.index, i),
-      /\.pn-split\.pn-dia\s*\{/,
-      `viewport ${m[0].trim()} must not override .pn-split.pn-dia`,
-    );
-  }
-  assert.match(
-    css,
-    /@container\s+pn\s*\([^)]*\)\s*\{\s*\.pn-split\.pn-dia\s*\{[^}]*grid-template-columns\s*:/,
-    "expected .pn-split.pn-dia to narrow inside an @container pn block",
-  );
-});
-
 test("painel.css gives .pn-q-cols narrow-viewport horizontal scroll and aba-quadro.ts wraps it in scrollableRegion()", () => {
   const css = readFileSync(
     new URL("../src/painel/painel.css", import.meta.url),

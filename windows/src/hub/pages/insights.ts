@@ -46,10 +46,20 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
   const [stats, agentUsage]: [FlowStats | null, AgentUsageSnapshot | null] =
     await Promise.all([FlowBridge.stats(), Bridge.agentUsageRead()] as const);
   let period: Period = "month";
-  const body = h("div", {
-    style: "display:flex;flex-direction:column;gap:14px",
-  });
+  const body = h("div", { class: "hub-insights-body" });
   body.dataset.anchor = "flow.insights";
+  const statsSection = h("div", { class: "hub-insights-stats" });
+  const registerCleanup = (fn: () => void) => {
+    if (ctx.addCleanup) {
+      ctx.addCleanup(fn);
+    } else {
+      const prevLeave = ctx.onLeave;
+      ctx.onLeave = () => {
+        fn();
+        prevLeave?.();
+      };
+    }
+  };
   const picker = segmented<Period>(
     [
       ["week", t("Week")],
@@ -84,7 +94,7 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function draw() {
-    clear(body);
+    clear(statsSection);
     const totals: Totals = stats?.[period] ?? {
       words: 0,
       seconds: 0,
@@ -92,7 +102,7 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
       wordsPerMinute: 0,
       minutesSaved: 0,
     };
-    body.append(
+    statsSection.append(
       h(
         "div",
         { class: "hub-stat-row" },
@@ -198,7 +208,7 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
             h(
               "div",
               { class: "top" },
-              h("b", { text: name, style: "font-weight:500" }),
+              h("b", { text: name }),
               h("span", { text: `${Math.round(share * 100)} %` }),
             ),
             h(
@@ -210,21 +220,23 @@ export async function insightsPage(page: HTMLElement, ctx: HubContext) {
         );
       }
     }
-    body.append(h("div", { class: "hub-chart-row" }, chart, appsCard));
-    body.append(agentUsageCard(agentUsage, () => ctx.navigate("agents")));
-    body.append(
-      h("div", {
-        class: "hub-note",
-        text: t("Counted on this computer, never sent anywhere."),
-      }),
-    );
+    statsSection.append(h("div", { class: "hub-chart-row" }, chart, appsCard));
   }
+  body.append(
+    statsSection,
+    agentUsageCard(agentUsage, () => ctx.navigate("agents"), registerCleanup),
+    h("div", {
+      class: "hub-note",
+      text: t("Counted on this computer, never sent anywhere."),
+    }),
+  );
   draw();
 }
 
 export function agentUsageCard(
   usage: AgentUsageSnapshot | null,
   onOpenAgents?: () => void,
+  registerCleanup?: (fn: () => void) => void,
 ): HTMLElement {
   const card = h(
     "div",
@@ -257,7 +269,7 @@ export function agentUsageCard(
         h(
           "div",
           { class: "top" },
-          h("b", { text: label, style: "font-weight:500" }),
+          h("b", { text: label }),
           h("span", { text: value }),
         ),
       );
@@ -303,8 +315,12 @@ export function agentUsageCard(
     card.append(
       daily,
       sessions,
-      sessionHistoryCard(usage.history, (sessionId) =>
-        Bridge.openCodexSession(sessionId),
+      sessionHistoryCard(
+        usage.history,
+        (sessionId) => Bridge.openCodexSession(sessionId),
+        undefined,
+        undefined,
+        registerCleanup,
       ),
     );
   }
@@ -316,7 +332,7 @@ export function agentUsageCard(
         h(
           "div",
           { class: "top" },
-          h("b", { text: agent, style: "font-weight:500" }),
+          h("b", { text: agent }),
           h("span", { text: t("Unavailable") }),
         ),
       ),
@@ -357,6 +373,7 @@ export function sessionHistoryCard(
     set: (fn, ms) => setTimeout(fn, ms),
     clear: (id) => clearTimeout(id as ReturnType<typeof setTimeout>),
   },
+  registerCleanup?: (fn: () => void) => void,
 ): HTMLElement {
   const filter: HistoryFilter = { ...DEFAULT_HISTORY_FILTER };
   const search = h("input", {
@@ -365,17 +382,13 @@ export function sessionHistoryCard(
     placeholder: t("Search"),
     "aria-label": t("Search"),
   }) as HTMLInputElement;
-  const controls = h("div", {
-    style: "display:flex;flex-wrap:wrap;gap:8px;align-items:center",
-  });
-  const results = h("div", {
-    style: "display:flex;flex-direction:column;gap:8px",
-  });
+  const controls = h("div", { class: "hub-session-history-controls" });
+  const results = h("div", { class: "hub-session-history-results" });
   const status = h("div", { class: "hub-note", hidden: true });
   const card = h(
     "div",
     { class: "hub-card" },
-    cardHeading(t("Recent sessions")),
+    cardHeading(t("History")),
     search,
     controls,
     results,
@@ -449,16 +462,21 @@ export function sessionHistoryCard(
   }
 
   let expiry: unknown = null;
+  let disposed = false;
 
   /** The 24 h window keeps moving while the card stays open: redraw when the next visible session expires. */
   function scheduleExpiry(visible: HistorySession[]) {
-    if (filter.window !== "day") return;
+    if (disposed || filter.window !== "day") return;
     const wait = nextHistoryExpiry(visible, now());
     if (wait === null) return;
     expiry = timers.set(
       () => {
         expiry = null;
-        if ((card as { isConnected?: boolean }).isConnected === false) return;
+        if (
+          disposed ||
+          (card as { isConnected?: boolean }).isConnected === false
+        )
+          return;
         draw();
       },
       Math.min(wait, 2_147_483_647),
@@ -468,6 +486,7 @@ export function sessionHistoryCard(
   function draw() {
     if (expiry !== null) timers.clear(expiry);
     expiry = null;
+    if (disposed) return;
     filter.query = search.value;
     clear(results);
     const { sessions: matches, hidden } = filterAgentHistory(
@@ -495,9 +514,9 @@ export function sessionHistoryCard(
       const list = h(
         "div",
         {
+          class: "hub-session-history-group",
           role: "group",
           "aria-label": project,
-          style: "display:flex;flex-direction:column;gap:4px",
         },
         h("h4", {
           class: "hub-sub-heading",
@@ -551,5 +570,13 @@ export function sessionHistoryCard(
   search.addEventListener("input", draw);
   drawControls();
   draw();
+  registerCleanup?.(() => {
+    disposed = true;
+    if (expiry !== null) {
+      timers.clear(expiry);
+      expiry = null;
+    }
+    search.removeEventListener("input", draw);
+  });
   return card;
 }

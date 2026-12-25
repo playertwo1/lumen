@@ -295,7 +295,7 @@ fn backup_name(path: &Path, stamp: &str, n: u32) -> PathBuf {
 /// Copies `bytes` — the very bytes the change was computed from — beside
 /// `path`. A backup that already exists is never written over, and one that
 /// could not be written whole is removed rather than left looking faithful.
-fn back_up(path: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
+pub(crate) fn back_up(path: &Path, bytes: &[u8]) -> std::io::Result<PathBuf> {
     let stamp = stamp();
     for n in 0..100 {
         let copy = backup_name(path, &stamp, n);

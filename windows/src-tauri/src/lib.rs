@@ -1741,7 +1741,6 @@ pub fn run() {
             capture_cancel,
             capture_copy,
             capture_paste,
-            clipboard::clipboard_list,
             clipboard::clipboard_search,
             clipboard::clipboard_get_item,
             clipboard::clipboard_get_image,
@@ -2133,7 +2132,6 @@ pub fn run() {
             proativo::proativo_open_promise,
             proativo::proativo_set_limit,
             proativo::proativo_set_followup_days,
-            proativo::proativo_set_quiet,
             proativo::proativo_feedback,
             proativo::silencio::proativo_silencio_estado,
             proativo::silencio::proativo_silencio_definir,
@@ -2513,7 +2511,10 @@ pub fn run() {
                 fullscreen::shutdown();
                 phone_link::stop_on_exit(app);
                 mochi::shutdown(app);
-                nanobot::shutdown(app);
+                // Fechando o app: espera a limpeza, senão o texto da conversa ficaria no disco.
+                if let Some(limpeza) = nanobot::shutdown(app) {
+                    let _ = limpeza.join();
+                }
                 google::shutdown(app);
                 notes::shutdown(app);
                 tasks::shutdown(app);

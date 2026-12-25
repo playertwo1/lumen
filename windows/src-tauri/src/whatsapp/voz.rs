@@ -85,6 +85,8 @@ impl Job {
 pub struct Queue {
     short: VecDeque<Job>,
     long: VecDeque<Job>,
+    /// O áudio atualmente em transcrição pelo trabalhador (já saiu da fila, mas ainda não terminou).
+    in_flight: Option<(String, String)>,
     /// Já enfileirados (ou tentados) nesta sessão: um áudio não é tentado duas vezes.
     seen: HashSet<(String, String)>,
 }
@@ -110,7 +112,30 @@ impl Queue {
     }
 
     pub fn pop(&mut self) -> Option<Job> {
-        self.short.pop_back().or_else(|| self.long.pop_back())
+        let job = self.short.pop_back().or_else(|| self.long.pop_back());
+        self.in_flight = job.as_ref().map(|j| (j.chat.clone(), j.id.clone()));
+        job
+    }
+
+    /// Marca que o áudio em transcrição terminou (com sucesso ou falha).
+    pub fn finish(&mut self, chat: &str, id: &str) {
+        if self
+            .in_flight
+            .as_ref()
+            .is_some_and(|(c, m)| c == chat && m == id)
+        {
+            self.in_flight = None;
+        }
+    }
+
+    /// Instantâneo das chaves `(chat, id)` na fila ou em transcrição ativa.
+    pub fn pending_keys(&self) -> HashSet<(String, String)> {
+        self.short
+            .iter()
+            .chain(self.long.iter())
+            .map(|j| (j.chat.clone(), j.id.clone()))
+            .chain(self.in_flight.iter().cloned())
+            .collect()
     }
 
     pub fn len(&self) -> usize {
@@ -125,6 +150,7 @@ impl Queue {
     pub fn clear(&mut self) {
         self.short.clear();
         self.long.clear();
+        self.in_flight = None;
         self.seen.clear();
     }
 }
@@ -508,6 +534,37 @@ pub(super) mod tests {
         );
         q.clear();
         assert!(q.push(job("longo", Some(SHORT_SECS + 1))));
+    }
+
+    #[test]
+    fn queue_tracks_pending_while_queued_and_in_flight_until_finish() {
+        let job = |id: &str, seconds: Option<u32>| Job {
+            chat: "c".into(),
+            id: id.into(),
+            seconds,
+        };
+        let mut q = Queue::default();
+        assert!(q.push(job("a1", Some(10))));
+        assert!(q.push(job("a2", Some(20))));
+        let keys = q.pending_keys();
+        assert!(keys.contains(&("c".into(), "a1".into())));
+        assert!(keys.contains(&("c".into(), "a2".into())));
+        assert_eq!(keys.len(), 2);
+
+        let first = q.pop().unwrap();
+        assert_eq!(first.id, "a2");
+        let keys = q.pending_keys();
+        assert!(
+            keys.contains(&("c".into(), "a2".into())),
+            "continua pendente enquanto está em transcrição"
+        );
+        assert!(keys.contains(&("c".into(), "a1".into())));
+
+        q.finish("c", "a2");
+        let keys = q.pending_keys();
+        assert!(!keys.contains(&("c".into(), "a2".into())));
+        assert!(keys.contains(&("c".into(), "a1".into())));
+        assert_eq!(keys.len(), 1);
     }
 
     #[test]

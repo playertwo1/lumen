@@ -34,6 +34,7 @@ import {
   card,
   contextualLabel,
   copyIconButton,
+  createAsyncActionGuard,
   emptyState,
   type FieldErrorSlot,
   fieldErrorSlot,
@@ -166,17 +167,33 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   const key = keyLabel(flowKeyId(status.prefs), status.platform);
 
   const captureNotice = sectionNoticeSlot();
+  const captureGuard = createAsyncActionGuard(() => [
+    recordMeeting,
+    recordIdea,
+  ]);
   const startCapture = (mode: "meeting" | "idea") => {
+    if (captureGuard.busy) return;
     captureNotice.clear();
-    void FlowBridge.startNote(mode).then(
-      () => ctx.navigate("notes"),
-      (err) =>
+    const activeBtn = mode === "meeting" ? recordMeeting : recordIdea;
+    void captureGuard
+      .run(
+        async () => {
+          await FlowBridge.startNote(mode);
+          await ctx.navigate("notes");
+        },
+        {
+          button: activeBtn,
+          pendingText: "Iniciando…",
+        },
+      )
+      .catch((err) => {
         captureNotice.show(
           userErrorText(err, "Não foi possível iniciar a gravação da nota.", {
             context: "hub.dictation.startCapture",
           }),
-        ),
-    );
+          { force: true },
+        );
+      });
   };
   const recordMeeting = button(
     "Gravar reunião",

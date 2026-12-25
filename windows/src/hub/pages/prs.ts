@@ -49,6 +49,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
   });
   const aviso = liveBannerSlot({ class: "hub-note", politeness: "polite" });
   const erro = sectionNoticeSlot();
+  const erroForm = sectionNoticeSlot({ idPrefix: "pr-ask-err" });
   const corpo = h("div", { class: "pr-body" });
   const askScope = createInlineEditorScope();
   let extraInput: HTMLInputElement | null = null;
@@ -88,6 +89,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     if (lendo) return;
     lendo = true;
     erro.clear();
+    erroForm.clear();
     desenhar();
     const r = await PrsBridge.abertas();
     lendo = false;
@@ -106,6 +108,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
   async function abrirPedido(pr: PrAberta) {
     if (aberta?.pr.id === pr.id) {
       aberta = null;
+      erroForm.clear();
       askScope.close(true);
       desenhar();
       return;
@@ -121,11 +124,12 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     };
     aberta = pedido;
     erro.clear();
+    erroForm.clear();
     desenhar();
     const r = await PrsBridge.pasta(pr.repo);
     if (saiu || aberta !== pedido) return;
     pedido.pasta = r.ok ? r.value : null;
-    if (!r.ok) erro.show(r.error, { force: true });
+    if (!r.ok) erroForm.show(r.error, { force: true });
     desenhar();
   }
 
@@ -143,10 +147,10 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
         : r;
       if (saiu || aberta !== pedido) return;
       if (!salva.ok) {
-        erro.show(salva.error, { force: true });
+        erroForm.show(salva.error, { force: true });
         return;
       }
-      erro.clear();
+      erroForm.clear();
       if (r.ok) pedido.pasta = r.value;
     } finally {
       pedido.escolhendo = false;
@@ -156,9 +160,18 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
 
   async function abrirAgente() {
     const pedido = aberta;
-    if (!pedido || pedido.abrindo || !pedido.pasta) return;
+    if (!pedido || pedido.abrindo) return;
+    if (!pedido.pasta) {
+      erroForm.show(
+        pedido.pasta === undefined
+          ? "Procurando a cópia deste repositório no computador…"
+          : "Escolha a pasta deste repositório antes de abrir o agente.",
+        { force: true },
+      );
+      return;
+    }
     if (pedido.tarefa === "livre" && !pedido.extra.trim()) {
-      erro.show("Escreva o que o agente deve fazer.", {
+      erroForm.show("Escreva o que o agente deve fazer.", {
         force: true,
         controls: extraInput ? [extraInput] : undefined,
         focusFirst: true,
@@ -168,6 +181,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     }
     pedido.abrindo = true;
     erro.clear();
+    erroForm.clear();
     desenhar();
     const { pr, tarefa, extra, agente } = pedido;
     const r = await PrsBridge.agente(pr, { tarefa, extra, agente });
@@ -176,29 +190,36 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     if (r.ok) {
       if (aberta === pedido) {
         aberta = null;
+        erroForm.clear();
         askScope.close(true);
       }
       aviso.show(
         `${r.value} aberto na PR #${pr.number} de ${shortRepo(pr.repo)}. Acompanhe na ilha ou no terminal.`,
         { force: true },
       );
-    } else erro.show(r.error, { force: true });
+    } else if (aberta === pedido) {
+      erroForm.show(r.error, { force: true });
+    } else {
+      erro.show(r.error, { force: true });
+    }
     desenhar();
   }
 
   function formulario(pedido: NonNullable<typeof aberta>): HTMLElement {
     const { pr } = pedido;
+    const obrigatorio = pedido.tarefa === "livre";
+    const pastaStatusId = `pr-ask-${pr.id}-folder`;
     const extra = h("input", {
       type: "text",
       class: "hub-input",
       maxlength: String(MAX_EXTRA),
       value: pedido.extra,
-      placeholder:
-        pedido.tarefa === "livre"
-          ? "O que o agente deve fazer?"
-          : "Algo a mais? (opcional)",
+      placeholder: obrigatorio
+        ? "O que o agente deve fazer?"
+        : "Algo a mais? (opcional)",
       "aria-label": `Instrução para o agente na PR #${pr.number}`,
       "data-focus-key": `pr-${pr.id}-extra`,
+      ...(obrigatorio ? { required: true, "aria-required": "true" } : {}),
     }) as HTMLInputElement;
     extraInput = extra;
     extra.addEventListener("input", () => {
@@ -221,6 +242,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
         text: nome,
         onclick: () => {
           pedido.tarefa = id;
+          erroForm.clear();
           desenhar();
         },
       });
@@ -257,6 +279,9 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     );
     abrir.setAttribute("data-focus-key", `pr-${pr.id}-abrir`);
     abrir.disabled = !pedido.pasta;
+    if (!pedido.pasta) {
+      abrir.setAttribute("aria-describedby", pastaStatusId);
+    }
     if (pedido.abrindo) {
       abrir.setAttribute("aria-disabled", "true");
       abrir.setAttribute("aria-busy", "true");
@@ -271,10 +296,12 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
       },
       tarefas,
       h("div", { class: "pr-ask-row" }, extra, agente, abrir),
+      erroForm.el,
       h(
         "div",
         { class: "pr-ask-row pr-ask-folder" },
         h("span", {
+          id: pastaStatusId,
           title: pedido.pasta ?? "",
           text:
             pedido.pasta === undefined
@@ -303,6 +330,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
         autoFocus: false,
         onEscape: () => {
           aberta = null;
+          erroForm.clear();
           askScope.close(true);
           desenhar();
         },
@@ -367,8 +395,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
           titulo,
           h("span", { class: "pr-sub", text: detalhes.join(" · ") }),
         ),
-        github,
-        pedir,
+        h("div", { class: "pr-actions" }, github, pedir),
       ),
       askForm,
     );
@@ -508,6 +535,7 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     el,
     leave: () => {
       saiu = true;
+      erroForm.clear();
       askScope.close(false);
     },
   };

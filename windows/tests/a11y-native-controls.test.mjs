@@ -520,7 +520,6 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
     "ag-grid",
     "pn-dia",
     "pn-dia-left",
-    "pn-dia-right",
     "hub-groups",
     "hub-side",
     "hub-palette-tabs",

@@ -45,6 +45,7 @@ export interface HubDraftStoreOptions {
 
 export interface HubDraftStore {
   load<T>(key: string): T | null;
+  list<T>(prefix: string): Record<string, T>;
   save<T>(key: string, data: T): void;
   schedule<T>(key: string, getData: () => T | null, delayMs?: number): void;
   flush(key?: string): void;
@@ -59,6 +60,16 @@ function defaultStorage(): DraftStorageLike | null {
   } catch {
     return null;
   }
+}
+
+/** Só na memória do app: para texto que não pode ir ao disco sem cifra (conversas do WhatsApp). */
+export function memoryDraftStorage(): DraftStorageLike {
+  const map = new Map<string, string>();
+  return {
+    getItem: (key) => map.get(key) ?? null,
+    setItem: (key, value) => void map.set(key, value),
+    removeItem: (key) => void map.delete(key),
+  };
 }
 
 function emptyPayload(): DraftStorePayload {
@@ -172,6 +183,18 @@ export function createHubDraftStore(
     return entry ? (entry.data as T) : null;
   }
 
+  function list<T>(prefix: string): Record<string, T> {
+    const { payload, mutated } = readPayload();
+    if (mutated) writePayload(payload);
+    const out: Record<string, T> = {};
+    for (const [k, entry] of Object.entries(payload.entries)) {
+      if (k.startsWith(prefix)) {
+        out[k.slice(prefix.length)] = entry.data as T;
+      }
+    }
+    return out;
+  }
+
   function save<T>(key: string, data: T): void {
     cancelPending(key);
     commitValue(key, data);
@@ -243,6 +266,7 @@ export function createHubDraftStore(
 
   return {
     load,
+    list,
     save,
     schedule,
     flush,

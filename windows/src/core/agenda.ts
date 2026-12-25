@@ -22,6 +22,8 @@ export interface AgendaEvent {
   allDay: boolean;
   /** O fuso do próprio evento (IANA ou deslocamento); `null` quando a fonte não diz. */
   tz: string | null;
+  /** O link de videochamada (Meet, Zoom, Teams), quando o evento traz um. */
+  link?: string;
 }
 
 export interface SourceStatus {
@@ -114,6 +116,7 @@ export interface CreateInput {
 export const AgendaBridge = {
   view: (view: "day" | "week", date: string | null) =>
     ask<AgendaView>("agenda_view", { view, date }),
+  join: (url: string) => ask<void>("agenda_join", { url }),
   proposals: () => ask<Proposal[]>("agenda_proposals"),
   /** J4.6: uma frase do Anotador vira um cartão já preenchido. Nada é criado. */
   proposeText: (text: string) => ask<Proposal>("agenda_propose_text", { text }),

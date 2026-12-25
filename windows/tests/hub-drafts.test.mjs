@@ -266,8 +266,40 @@ test("HubDraftStore: tolera JSON corrompido ou localStorage bloqueado", () => {
     }),
   });
   assert.equal(throwingStore.load("x"), null);
+  assert.deepEqual(throwingStore.list("live:"), {});
   assert.doesNotThrow(() => throwingStore.save("x", { a: 1 }));
   assert.doesNotThrow(() => throwingStore.clear("x"));
+});
+
+test("HubDraftStore: list(prefix) devolve apenas entradas vivas do prefixo sem o prefixo", () => {
+  const mem = makeMemoryStorage();
+  let clock = 1_700_000_000_000;
+  const store = createHubDraftStore({
+    storageKey: "lumen.painel.wa.drafts.v1",
+    storage: () => mem,
+    now: () => clock,
+  });
+
+  store.save("live:chat-a", "Rascunho A");
+  store.save("card:card-1", "Edição cartão 1");
+  clock += 1000;
+  store.save("live:chat-b", "Rascunho B");
+
+  assert.deepEqual(store.list("live:"), {
+    "chat-a": "Rascunho A",
+    "chat-b": "Rascunho B",
+  });
+  assert.deepEqual(store.list("card:"), {
+    "card-1": "Edição cartão 1",
+  });
+  assert.deepEqual(store.list("other:"), {});
+
+  // Expira apenas chat-a e card-1 (mais antigos que chat-b).
+  clock = 1_700_000_000_000 + HUB_DRAFT_TTL_MS + 1;
+  assert.deepEqual(store.list("live:"), {
+    "chat-b": "Rascunho B",
+  });
+  assert.deepEqual(store.list("card:"), {});
 });
 
 // ── Hub Tasks integration tests ───────────────────────────────────────────────

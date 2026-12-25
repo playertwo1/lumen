@@ -7,11 +7,11 @@ import {
   ALL_SOURCES,
   buildPreparedActionChatContext,
   buildQueueSummary,
+  canDismissAction,
   canEditDraft,
   filterActions,
   formatPreparedActionPrompt,
   isActionExpired,
-  isActionFailed,
   isActionPending,
   MAX_DRAFT_CHARS,
   quotaBadgeText,
@@ -271,11 +271,21 @@ function buildActionCard(
     item.kind === "routine_step" ? (item.routineStep ?? null) : null;
   const routineRecovery =
     item.kind === "routine_recovery" ? (item.routineRecovery ?? null) : null;
+  const agendaProposal =
+    item.kind === "agenda_proposal" ? (item.agendaProposal ?? null) : null;
 
   const meta = h(
     "div",
     { class: "ev-meta" },
     h("span", { class: "ev-badge", text: sourceLabel(item.source) }),
+    agendaProposal
+      ? h("span", {
+          class: "ev-badge",
+          text: agendaProposal.complete
+            ? t("Agenda")
+            : `${t("Agenda")} · completar`,
+        })
+      : null,
     routineStep
       ? h("span", {
           class: `ev-badge ev-risk ev-risk-${routineStep.risk}`,
@@ -543,11 +553,7 @@ function buildActionCard(
       );
     }
     card.append(actionsRow, draftSlot, snoozeSlot, formSlot);
-  } else if (
-    (expired || isActionFailed(item)) &&
-    item.state !== "confirmed" &&
-    item.state !== "denied"
-  ) {
+  } else if (canDismissAction(item, nowMs)) {
     const actionsRow = h("div", {
       class: compact ? "pn-dia-acts" : "av-actions",
     });

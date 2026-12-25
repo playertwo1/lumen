@@ -33,6 +33,8 @@ export interface LearnedRule {
   name: string;
 }
 
+export type AvisoChannel = "whatsapp" | "email";
+
 export interface Aviso {
   id: string;
   kind: AvisoKind;
@@ -43,6 +45,8 @@ export interface Aviso {
   text: string;
   hasDraft: boolean;
   promiseId: string;
+  /** Canal de origem ("email" ou "whatsapp"). */
+  channel?: AvisoChannel;
 }
 
 export interface ContextMessage {
@@ -59,6 +63,8 @@ export interface PromiseCard {
   state: PromiseState;
   said: string;
   context: ContextMessage[];
+  /** Canal de origem ("email" ou "whatsapp"). */
+  channel?: AvisoChannel;
 }
 
 export interface ChatLimit {
@@ -119,8 +125,6 @@ export const AvisosBridge = {
     ask<AvisosView>("proativo_set_limit", { chatId, hours }),
   setFollowupDays: (days: number) =>
     ask<AvisosView>("proativo_set_followup_days", { days }),
-  setQuiet: (start: number, end: number) =>
-    ask<AvisosView>("proativo_set_quiet", { start, end }),
   feedback: (id: string, action: FeedbackAction) =>
     ask<AvisosView>("proativo_feedback", { id, action }),
   deleteRule: async (id: string): Promise<AvisosResult<AvisosView>> => {

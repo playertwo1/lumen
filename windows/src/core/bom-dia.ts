@@ -101,6 +101,31 @@ const COUNT_KEY = "lumen.falas.cutucadas";
 const INSTRUCOES_KEY = "lumen.falas.instrucoes.ultimas";
 const TENTATIVAS_KEY = "lumen.falas.instrucoes.tentativas";
 const ADIADAS_KEY = "lumen.falas.adiadas";
+const AUTO_PAUSA_PENDENTE_KEY = "lumen.falas.autoPausa.pendente";
+
+/** Trava opaca em memória quando localStorage não está disponível (zero PII). */
+let autoPausaSemArmazenamento = false;
+
+function readAutoPausaPendente(): boolean {
+  try {
+    return (
+      localStorage.getItem(AUTO_PAUSA_PENDENTE_KEY) === "1" ||
+      autoPausaSemArmazenamento
+    );
+  } catch {
+    return autoPausaSemArmazenamento;
+  }
+}
+
+function writeAutoPausaPendente(pending: boolean) {
+  try {
+    if (pending) localStorage.setItem(AUTO_PAUSA_PENDENTE_KEY, "1");
+    else localStorage.removeItem(AUTO_PAUSA_PENDENTE_KEY);
+    autoPausaSemArmazenamento = false;
+  } catch {
+    autoPausaSemArmazenamento = pending;
+  }
+}
 
 /** Entrada opaca persistida em localStorage para falas adiadas (zero texto pessoal). */
 interface AdiadaPersistida {
@@ -288,6 +313,13 @@ class FalasController {
           next = null;
           if (!LUMEN_WINDOWS || State.paused) break;
           const ts = current.now ?? new Date();
+          if (await this.checkAutoPausaPendente(current.host)) {
+            if (this.pendingRun) {
+              next = this.pendingRun;
+              this.pendingRun = null;
+            }
+            continue;
+          }
           await this.checkAdiadas(current.host, ts);
           await this.checkBomDia(current.host, ts);
           await this.checkFecharDia(current.host, ts);
@@ -363,8 +395,10 @@ class FalasController {
       if (!exists) fila.push({ ...p });
     }
 
-    const item = fila.find((entry) => entry.untilMs <= nowMs);
-    if (!item) return;
+    const vencidas = fila
+      .filter((entry) => entry.untilMs <= nowMs)
+      .sort((a, b) => a.untilMs - b.untilMs);
+    if (vencidas.length === 0) return;
     if (this.checking || !IS_TAURI || !this.quiet()) return;
 
     const removerAdiada = (
@@ -382,28 +416,45 @@ class FalasController {
 
     this.checking = true;
     try {
-      let falaParaMostrar: Fala | null = null;
-      if (item.fala) {
-        const aindaValida = await this.adiadaAindaValida(item.fala, now);
-        if (!aindaValida) {
-          removerAdiada(item.kind, item.targetHash);
-          return;
-        }
-        falaParaMostrar = item.fala;
-      } else {
-        falaParaMostrar = await this.reidratarAdiada(item, now);
-        if (!falaParaMostrar) {
-          removerAdiada(item.kind, item.targetHash);
-          return;
-        }
-      }
-      if (await this.emSilencio(item.kind)) return;
       if (await this.emSilencioOs()) return;
-      if (!(await this.permitidoPelaPolitica(host, item.kind, item.targetHash)))
-        return;
       if (!this.quiet()) return;
-      removerAdiada(item.kind, item.targetHash);
-      this.show(host, falaParaMostrar);
+
+      for (const item of vencidas) {
+        if (!this.quiet()) return;
+        let falaParaMostrar: Fala | null = null;
+        if (item.fala) {
+          const aindaValida = await this.adiadaAindaValida(item.fala, now);
+          if (!aindaValida) {
+            removerAdiada(item.kind, item.targetHash);
+            continue;
+          }
+          falaParaMostrar = item.fala;
+        } else {
+          falaParaMostrar = await this.reidratarAdiada(item, now);
+          if (!falaParaMostrar) {
+            removerAdiada(item.kind, item.targetHash);
+            continue;
+          }
+        }
+        if (await this.emSilencio(item.kind)) continue;
+        const decision = await this.consultarPolitica(
+          item.kind,
+          item.targetHash,
+        );
+        if (decision.resumeNotice) {
+          await this.receberAutoPausa(host);
+          return;
+        }
+        if (decision.muted) {
+          removerAdiada(item.kind, item.targetHash);
+          continue;
+        }
+        if (!decision.allowed) continue;
+        if (!this.quiet()) return;
+        if (!this.show(host, falaParaMostrar)) return;
+        removerAdiada(item.kind, item.targetHash);
+        break;
+      }
     } finally {
       this.checking = false;
     }
@@ -614,7 +665,7 @@ class FalasController {
             fala.instrucaoId,
           );
           if (decision?.resumeNotice) {
-            this.show(host, falaAutoPausa());
+            await this.receberAutoPausa(host);
             return;
           }
           if (decision && !decision.allowed) {
@@ -1109,16 +1160,58 @@ class FalasController {
     );
   }
 
-  /** Confere a política adaptativa do Rust. Se a pausa automática disparar, mostra o aviso único de "Religar". */
+  /** Consulta a política adaptativa do Rust mantendo os campos estruturados da decisão. */
+  private async consultarPolitica(
+    kind: string,
+    targetHash?: string | null,
+  ): Promise<{ allowed: boolean; muted: boolean; resumeNotice: boolean }> {
+    const decision = await Bridge.proativoPodeAvisar(kind, targetHash);
+    if (!decision) {
+      return { allowed: true, muted: false, resumeNotice: false };
+    }
+    return {
+      allowed: decision.allowed,
+      muted: Boolean(decision.muted),
+      resumeNotice: decision.resumeNotice,
+    };
+  }
+
+  /** Indica se há aviso único de pausa automática aguardando o próximo ciclo elegível. */
+  temAutoPausaPendente(): boolean {
+    return readAutoPausaPendente();
+  }
+
+  /**
+   * Recebe o aviso único de pausa automática (`proativo-pausa` ou `decision.resumeNotice`).
+   * Grava apenas uma trava booleana opaca em armazenamento local e exibe imediatamente se o app
+   * não estiver pausado, fora do silêncio e com a ilha livre; caso contrário, drena no próximo ciclo.
+   */
+  async receberAutoPausa(host?: FalaHost): Promise<boolean> {
+    writeAutoPausaPendente(true);
+    return await this.checkAutoPausaPendente(host);
+  }
+
+  /** Drena a trava pendente de pausa automática quando a ilha está livre, despausada e fora do silêncio. */
+  async checkAutoPausaPendente(host?: FalaHost): Promise<boolean> {
+    if (!this.temAutoPausaPendente()) return false;
+    if (!host || typeof host.alert !== "function") return false;
+    if (State.paused || !this.quiet()) return false;
+    if ((await this.emSilencio()) || (await this.emSilencioOs())) return false;
+    if (!this.temAutoPausaPendente() || State.paused || !this.quiet()) {
+      return false;
+    }
+    return this.show(host, falaAutoPausa());
+  }
+
+  /** Confere a política adaptativa do Rust. Se a pausa automática disparar, enfileira/mostra o aviso único de "Religar". */
   private async permitidoPelaPolitica(
     host: FalaHost,
     kind: string,
     targetHash?: string | null,
   ): Promise<boolean> {
-    const decision = await Bridge.proativoPodeAvisar(kind, targetHash);
-    if (!decision) return true;
+    const decision = await this.consultarPolitica(kind, targetHash);
     if (decision.resumeNotice) {
-      this.show(host, falaAutoPausa());
+      await this.receberAutoPausa(host);
       return false;
     }
     return decision.allowed;
@@ -1193,8 +1286,9 @@ class FalasController {
     this.registrarResultado("calou");
   }
 
-  /** "Religar": encerra a pausa automática global e restaura os avisos. */
+  /** "Religar": encerra a pausa automática global, limpa a trava pendente e restaura os avisos. */
   religar() {
+    writeAutoPausaPendente(false);
     void Bridge.proativoReligar();
   }
 
@@ -1206,6 +1300,9 @@ class FalasController {
     this.current = fala;
     this.version++;
     const abriu = Boolean(host.alert("fala"));
+    if (abriu && fala.kind === "autoPausa") {
+      writeAutoPausaPendente(false);
+    }
     if (abriu && isFalaSilenciavel(fala.kind)) {
       this.pendenteResultado = fala.kind;
       const targetHash =

@@ -574,6 +574,16 @@ export function registerHookHandlers(island: Island) {
   });
 }
 
+function isWindowActiveForInlineApproval(): boolean {
+  if (typeof document === "undefined") return true;
+  const visible =
+    typeof document.visibilityState !== "string" ||
+    document.visibilityState === "visible";
+  const focused =
+    typeof document.hasFocus !== "function" || document.hasFocus();
+  return visible && focused;
+}
+
 function handleMochiPermissionRequest(island: Island, payload: HookPayload) {
   const requestId = payload.request_id ?? "";
   if (
@@ -631,20 +641,27 @@ function handleMochiPermissionRequest(island: Island, payload: HookPayload) {
     }
   };
 
+  const inlineInNanobot =
+    tool === "propor_delegacao" &&
+    State.painelNanobotVisible &&
+    isWindowActiveForInlineApproval();
+
   armRequestTimeout(island, requestId);
   Sound.play("approval");
   if (State.pendingApproval) {
     State.approvalQueue.push(info);
     if (requestId) void Bridge.approvalAck(requestId);
-    offerToast();
+    if (!inlineInNanobot) offerToast();
     State.notify();
     return;
   }
 
   State.beginApproval(info);
   if (requestId) void Bridge.approvalAck(requestId);
-  offerToast();
-  island.alert("approval");
+  if (!inlineInNanobot) {
+    offerToast();
+    island.alert("approval");
+  }
   State.notify();
 }
 

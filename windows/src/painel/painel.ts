@@ -16,6 +16,7 @@
 // de conversa e de e-mail entra na tela como texto (textContent), nunca como HTML.
 
 import "./painel.css";
+import { createHubDraftStore, memoryDraftStorage } from "../hub/drafts";
 import {
   delegatedSessions,
   historyStateLabel,
@@ -64,6 +65,7 @@ import {
   githubAttentionCount,
   githubConnection,
   lerFavoritos,
+  repoInventoryKey,
   type GhView,
   type ReposEstado,
 } from "../core/aba-github";
@@ -112,11 +114,17 @@ import {
 import {
   applyNanobotEvent,
   createNanobotViewState,
+  hydrateNanobotDelegations,
+  isNanobotBusy,
   type NanobotViewState,
   openNanobotPicker,
   selectNanobotProvider,
 } from "../core/nanobot";
-import { nanobotPane } from "./nanobot";
+import {
+  createNanobotPaneController,
+  type NanobotPaneCallbacks,
+  type NanobotPaneController,
+} from "./nanobot";
 import {
   countdown,
   eventTime,
@@ -309,8 +317,9 @@ import {
 } from "./aba-agentes-hoje";
 import {
   buildPreparedActionChatContext,
+  canDismissAction,
+  dispatchPreparedActionRoute,
   EsperandoVoceBridge,
-  isActionExpired,
   type PreparedActionView,
   type SourceFilter,
 } from "../core/esperando-voce";
@@ -340,6 +349,13 @@ const LOAD_LABELS: Record<string, string> = {
   audio: "Carregar áudio",
   voice: "Carregar áudio",
   video: "Carregar vídeo",
+};
+const LOADED_LABELS: Record<string, string> = {
+  image: "Foto carregada.",
+  sticker: "Figurinha carregada.",
+  audio: "Áudio carregado.",
+  voice: "Áudio carregado.",
+  video: "Vídeo carregado.",
 };
 const GITHUB_ID = "integration_github";
 const MEDIA_PILL_IDS = new Set([
@@ -442,9 +458,10 @@ interface PainelPayloadState {
   /** Os cartões do Orbit com data, hora e token de uso único, por id do cartão (botões do Quadro). */
   orbit: Record<string, OrbitCard>;
   waMessages: AsyncPaneState<PanelMessages>;
-  waDraft: string;
-  /** O texto da resposta que o dono escreve a uma conversa da ligação (nada vai sem o clique em Enviar). */
-  waReply: string;
+  /** Rascunhos editados nos cartões de conversa do quadro, por id do cartão. */
+  waCardDrafts: Map<string, string>;
+  /** O texto da resposta que o dono escreve por conversa da ligação (nada vai sem o clique em Enviar). */
+  waReplies: Map<string, string>;
   /** Silenciar na conversa aberta: "Silenciar conversa" já pediu confirmação, e a escolha de tempo está aberta. */
   waIgnoreArmed: boolean;
   /** "Marcar todas como lidas no Lumen" já pediu confirmação (o segundo clique zera os não lidos da caixa). */
@@ -602,8 +619,8 @@ function initialPayloadState(): PainelPayloadState {
     quadroActionError: "",
     orbit: {},
     waMessages: paneLoading(),
-    waDraft: "",
-    waReply: "",
+    waCardDrafts: new Map<string, string>(),
+    waReplies: new Map<string, string>(),
     waIgnoreArmed: false,
     waReadAllArmed: false,
     waSilenceOpen: false,
@@ -703,6 +720,11 @@ function createPainelState(nav: PainelNavState): PainelState {
 }
 
 export function buildPainel(actions: PainelActions): PainelHandle {
+  const WA_LIVE_DRAFT_PREFIX = "live:";
+  const WA_CARD_DRAFT_PREFIX = "card:";
+  // Conversa do WhatsApp não vai ao disco em texto aberto: o rascunho vale até fechar o Lumen.
+  const waMemory = memoryDraftStorage();
+  const waDraftStore = createHubDraftStore({ storage: () => waMemory });
   const nav: PainelNavState = initialNavState();
   let area: PainelArea = nav.area;
   let shown = false;
@@ -736,6 +758,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     nav.mailFilter = st.mailFilter;
     nav.mailFrom = st.mailFrom;
     nav.githubQuery = st.githubQuery;
+    nav.githubReposQuery = st.githubReposQuery;
+    nav.githubReposOnlyFavorites = st.githubReposOnlyFavorites;
     nav.waSelected = st.waSelected;
     nav.mailSelected = st.mailSelected;
     nav.agentSelected = st.agentSelected;
@@ -754,6 +778,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     } else if (area === "github") {
       if (st.githubQuery.trim())
         details.push(`busca "${st.githubQuery.trim()}"`);
+      if (st.githubReposQuery.trim())
+        details.push(`repositórios "${st.githubReposQuery.trim()}"`);
+      if (st.githubReposOnlyFavorites) details.push("somente favoritos");
     }
     if (area === "dia" && details.length === 0) return "";
     const base = `Contexto restaurado em ${AREA_NAMES[area]()}`;
@@ -1096,6 +1123,55 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let nanobotUnlisten: (() => void) | null = null;
   let nanobotListenSeq = 0;
   let nanobotSeq = 0;
+  let nanobotSendSeq = 0;
+  let nanobotController: NanobotPaneController | null = null;
+
+  function destroyNanobotController() {
+    nanobotController?.destroy();
+    nanobotController = null;
+  }
+
+  function syncNanobotPane(stick = false) {
+    if (area !== "agentes") return;
+    if (nanobotController) {
+      nanobotController.sync(st.nanobot);
+      if (stick) nanobotController.stickToBottom();
+    } else if (!typing()) {
+      draw();
+    }
+  }
+
+  function nanobotCallbacks(): NanobotPaneCallbacks {
+    return {
+      onSend: (text) => void sendNanobot(text),
+      onStop: stopNanobot,
+      onClear: () => void clearNanobot(),
+      onRetry: () => void loadNanobot(),
+      onDraftChange: (draft) => {
+        st.nanobot = { ...st.nanobot, draft };
+      },
+      onTogglePicker: toggleNanobotPicker,
+      onSelectProvider: (provider) => {
+        st.nanobot = selectNanobotProvider(st.nanobot, provider);
+        syncNanobotPane(false);
+      },
+      onPickerModelChange: (pickerModel) => {
+        st.nanobot = { ...st.nanobot, pickerModel };
+      },
+      onPickerApiBaseChange: (pickerApiBase) => {
+        st.nanobot = { ...st.nanobot, pickerApiBase };
+      },
+      onSaveModel: (provider, model, apiBase) =>
+        void saveNanobotModel(provider, model, apiBase),
+      onSaveKey: (provider, apiKey) => void saveNanobotKey(provider, apiKey),
+      onDeleteKey: (provider) => void deleteNanobotKey(provider),
+      onLogin: (provider, model) => void loginNanobot(provider, model),
+      onApproveDelegation: (requestId) =>
+        void Bridge.approvalDecision(requestId, "allow"),
+      onDenyDelegation: (requestId) =>
+        void Bridge.approvalDecision(requestId, "deny"),
+    };
+  }
 
   function startNanobotListener() {
     stopNanobotListener();
@@ -1103,7 +1179,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     void onEvent<NanobotStreamEvent>("nanobot:event", (ev) => {
       if (!shown || seq !== nanobotListenSeq) return;
       st.nanobot = applyNanobotEvent(st.nanobot, ev);
-      if (area === "agentes") draw();
+      if (area === "agentes" && nanobotController) {
+        nanobotController.applyEvent(st.nanobot, ev);
+      }
     }).then((unlisten) => {
       if (!shown || seq !== nanobotListenSeq) unlisten();
       else nanobotUnlisten = unlisten;
@@ -1120,32 +1198,50 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const mine = st;
     const seq = ++nanobotSeq;
     st.nanobot = { ...st.nanobot, loading: true };
-    const payload = await NanobotBridge.state().catch(() => null);
-    if (!shown || st !== mine || seq !== nanobotSeq) return;
-    if (!payload) {
+    try {
+      const payload = await NanobotBridge.state();
+      if (!shown || st !== mine || seq !== nanobotSeq) return;
+      if (!payload?.status) {
+        st.nanobot = {
+          ...st.nanobot,
+          loaded: true,
+          loading: false,
+          error: t("Could not load nanobot."),
+        };
+      } else {
+        st.nanobot = {
+          ...st.nanobot,
+          loaded: true,
+          loading: false,
+          status: payload.status,
+          messages: payload.messages,
+          delegations: hydrateNanobotDelegations(
+            st.nanobot.delegations,
+            payload.delegations,
+          ),
+          error: payload.status.error,
+        };
+      }
+    } catch (err) {
+      if (!shown || st !== mine || seq !== nanobotSeq) return;
       st.nanobot = {
         ...st.nanobot,
         loaded: true,
         loading: false,
-      };
-    } else {
-      st.nanobot = {
-        ...st.nanobot,
-        loaded: true,
-        loading: false,
-        status: payload.status,
-        messages: payload.messages,
-        error: payload.status.error,
+        error: failureText(err) || t("Could not load nanobot."),
       };
     }
-    if (area === "agentes" && !typing()) draw();
+    syncNanobotPane(st.nanobot.messages.length > 0);
   }
 
   async function sendNanobot(text: string) {
+    if (isNanobotBusy(st.nanobot)) return;
     const clean = text.trim();
     if (!clean) return;
     const mine = st;
+    const sendSeq = ++nanobotSendSeq;
     const tempId = `local-${Date.now()}`;
+    const prevIds = new Set(st.nanobot.messages.map((m) => m.id));
     st.nanobot = {
       ...st.nanobot,
       messages: [
@@ -1155,30 +1251,54 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       error: null,
       status: st.nanobot.status ? { ...st.nanobot.status, busy: true } : null,
     };
-    draw();
+    syncNanobotPane(true);
     try {
       const ack = await NanobotBridge.send(clean);
-      if (!shown || st !== mine) return;
+      if (!shown || st !== mine || sendSeq !== nanobotSendSeq) return;
       st.nanobot = {
         ...st.nanobot,
         messages: st.nanobot.messages.map((m) =>
           m.id === tempId ? ack.userMessage : m,
         ),
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     } catch (err) {
-      if (!shown || st !== mine) return;
-      st.nanobot = {
-        ...st.nanobot,
-        messages: st.nanobot.messages.filter((m) => m.id !== tempId),
-        error: failureText(err),
-        streamingId: null,
-        streamingText: "",
-        status: st.nanobot.status
-          ? { ...st.nanobot.status, busy: false }
-          : null,
-      };
-      if (area === "agentes") draw();
+      if (!shown || st !== mine || sendSeq !== nanobotSendSeq) return;
+      const sendErr = failureText(err);
+      const latest = await NanobotBridge.state().catch(() => null);
+      if (!shown || st !== mine || sendSeq !== nanobotSendSeq) return;
+      const persisted = Boolean(
+        latest?.messages?.some(
+          (m) => !prevIds.has(m.id) && m.role === "user" && m.content === clean,
+        ),
+      );
+      if (persisted && latest) {
+        st.nanobot = {
+          ...st.nanobot,
+          status: latest.status
+            ? { ...latest.status, busy: false }
+            : st.nanobot.status
+              ? { ...st.nanobot.status, busy: false }
+              : null,
+          messages: latest.messages,
+          error: sendErr,
+          streamingId: null,
+          streamingText: "",
+        };
+      } else {
+        st.nanobot = {
+          ...st.nanobot,
+          messages: st.nanobot.messages.filter((m) => m.id !== tempId),
+          draft: st.nanobot.draft.trim() ? st.nanobot.draft : clean,
+          error: sendErr,
+          streamingId: null,
+          streamingText: "",
+          status: st.nanobot.status
+            ? { ...st.nanobot.status, busy: false }
+            : null,
+        };
+      }
+      syncNanobotPane(false);
     }
   }
 
@@ -1186,18 +1306,21 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     void NanobotBridge.stop().catch((err) => {
       if (!shown) return;
       st.nanobot = { ...st.nanobot, error: failureText(err) };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     });
   }
 
   async function clearNanobot() {
     const mine = st;
+    nanobotSendSeq++;
     try {
       await NanobotBridge.clear();
       if (!shown || st !== mine) return;
       st.nanobot = {
         ...st.nanobot,
         messages: [],
+        delegations: [],
+        toolCalls: [],
         streamingId: null,
         streamingText: "",
         error: null,
@@ -1205,16 +1328,17 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           ? { ...st.nanobot.status, busy: false }
           : null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     } catch (err) {
       if (!shown || st !== mine) return;
       st.nanobot = { ...st.nanobot, error: failureText(err) };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     }
   }
 
   function toggleNanobotPicker() {
-    if (st.nanobot.pickerOpen) {
+    const closing = st.nanobot.pickerOpen;
+    if (closing) {
       st.nanobot = {
         ...st.nanobot,
         pickerOpen: false,
@@ -1224,7 +1348,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     } else {
       st.nanobot = openNanobotPicker(st.nanobot);
     }
-    if (area === "agentes") draw();
+    resetBannerDedupe("nanobot-picker-msg", "polite");
+    resetBannerDedupe("nanobot-picker-err", "assertive");
+    syncNanobotPane(false);
+    if (closing && area === "agentes") {
+      focusByKey("nanobot:model-btn");
+    }
   }
 
   async function saveNanobotModel(
@@ -1235,12 +1364,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const mine = st;
     const cleanModel = model.trim();
     if (!cleanModel) {
+      resetBannerDedupe("nanobot-picker-err", "assertive");
       st.nanobot = {
         ...st.nanobot,
         pickerError: t("Enter the model name."),
         pickerMessage: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
       return;
     }
     const cleanBase = apiBase.trim();
@@ -1250,7 +1380,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pickerError: null,
       pickerMessage: null,
     };
-    if (area === "agentes") draw();
+    syncNanobotPane(false);
     try {
       const status = await NanobotBridge.setModel(
         provider,
@@ -1267,7 +1397,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerMessage: t("Model saved. The next message uses the new model."),
         pickerError: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     } catch (err) {
       if (!shown || st !== mine) return;
       st.nanobot = {
@@ -1276,19 +1406,20 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerError: failureText(err),
         pickerMessage: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     }
   }
 
   async function saveNanobotKey(provider: string, apiKey: string) {
     const mine = st;
     if (!apiKey.trim()) {
+      resetBannerDedupe("nanobot-picker-err", "assertive");
       st.nanobot = {
         ...st.nanobot,
         pickerError: t("Enter the API key first."),
         pickerMessage: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
       return;
     }
     st.nanobot = {
@@ -1297,7 +1428,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pickerError: null,
       pickerMessage: null,
     };
-    if (area === "agentes") draw();
+    syncNanobotPane(false);
     try {
       const status = await NanobotBridge.saveKey(provider, apiKey);
       if (!shown || st !== mine) return;
@@ -1308,7 +1439,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerMessage: t("Key saved in Credential Manager."),
         pickerError: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     } catch (err) {
       if (!shown || st !== mine) return;
       st.nanobot = {
@@ -1317,7 +1448,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerError: failureText(err),
         pickerMessage: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     }
   }
 
@@ -1329,7 +1460,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pickerError: null,
       pickerMessage: null,
     };
-    if (area === "agentes") draw();
+    syncNanobotPane(false);
     try {
       const status = await NanobotBridge.deleteKey(provider);
       if (!shown || st !== mine) return;
@@ -1340,7 +1471,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerMessage: t("Key deleted."),
         pickerError: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     } catch (err) {
       if (!shown || st !== mine) return;
       st.nanobot = {
@@ -1349,7 +1480,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerError: failureText(err),
         pickerMessage: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     }
   }
 
@@ -1361,7 +1492,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       pickerError: null,
       pickerMessage: null,
     };
-    if (area === "agentes") draw();
+    syncNanobotPane(false);
     try {
       const cleanModel = model.trim();
       const status = await NanobotBridge.login(
@@ -1378,7 +1509,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ),
         pickerError: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     } catch (err) {
       if (!shown || st !== mine) return;
       st.nanobot = {
@@ -1387,7 +1518,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerError: failureText(err),
         pickerMessage: null,
       };
-      if (area === "agentes") draw();
+      syncNanobotPane(false);
     }
   }
 
@@ -1470,12 +1601,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       !waitingLiveChats &&
       !wa.some((id) => id === st.waSelected)
     ) {
+      waDraftStore.flush();
       st.waSelected = wa[0] ?? null;
       st.scrollEnd = true;
       st.messagesKey = "";
       st.waMessages = paneLoading();
-      st.waDraft = "";
-      st.waReply = "";
       st.waIgnoreArmed = false;
       st.waSilenceOpen = false;
       resetLive();
@@ -1609,8 +1739,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function loadMedia(card: KanbanCard, view: PanelMessages) {
     for (const m of view.messages) {
       if (autoMedia(m.media))
-        queueMedia(`${card.id}/${m.id}`, () =>
-          PainelBridge.waMedia(card, m.id),
+        queueMedia(
+          `${card.id}/${m.id}`,
+          () => PainelBridge.waMedia(card, m.id),
+          false,
+          m.media,
         );
     }
     pumpMedia();
@@ -1622,8 +1755,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       .filter((m) => autoMedia(liveMediaKind(m)))
       .slice(-MAX_LIVE_MEDIA);
     for (const m of wanted)
-      queueMedia(liveMediaKey(chat, m.id), () =>
-        PainelBridge.waLiveMedia(chat, m.id),
+      queueMedia(
+        liveMediaKey(chat, m.id),
+        () => PainelBridge.waLiveMedia(chat, m.id),
+        false,
+        liveMediaKind(m) ?? undefined,
       );
     pumpMedia();
   }
@@ -1645,10 +1781,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function queueMedia(
     key: string,
     load: () => Promise<AskResult<PanelMedia | boolean>>,
+    userInitiated = false,
+    kind?: string,
   ) {
     if (st.media.has(key)) return;
-    st.media.set(key, { state: "loading", url: "", el: null });
-    st.mediaQueue.push(() => void fetchMedia(key, load));
+    st.media.set(key, { state: "loading", url: "", el: null, userInitiated });
+    st.mediaQueue.push(() => void fetchMedia(key, load, userInitiated, kind));
   }
 
   function pumpMedia() {
@@ -1663,6 +1801,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   async function fetchMedia(
     key: string,
     load: () => Promise<AskResult<PanelMedia | boolean>>,
+    userInitiated = false,
+    kind?: string,
   ) {
     const mine = st;
     const r = await load();
@@ -1675,12 +1815,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       url: "",
       el: null,
       error: r.ok ? undefined : r.error,
+      userInitiated,
     };
     if (r.ok && r.value === true) {
-      entry = { state: "ok", url: "", el: null }; // documento salvo
+      entry = { state: "ok", url: "", el: null, userInitiated }; // documento salvo
     } else if (r.ok && typeof r.value === "object") {
       try {
-        entry = { state: "ok", url: mediaUrl(r.value), el: null };
+        entry = {
+          state: "ok",
+          url: mediaUrl(r.value),
+          el: null,
+          userInitiated,
+        };
       } catch {
         // continua "fail"
       }
@@ -1688,6 +1834,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // "Salvar como" cancelado: volta ao botão.
     if (r.ok && r.value === false) mine.media.delete(key);
     else mine.media.set(key, entry);
+    if (userInitiated && entry.state === "ok" && entry.url) {
+      announce((kind && LOADED_LABELS[kind]) || "Mídia carregada.", {
+        politeness: "polite",
+      });
+    }
     pumpMedia();
     // Só o balão da mídia muda: a rolagem e o que se digita ficam como estão.
     repaintMedia(key);
@@ -1710,53 +1861,115 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     caption: string;
     load: () => Promise<AskResult<PanelMedia | boolean>>;
   }): HTMLElement {
-    const slot = h("div", { class: "pn-media-slot", "data-media-key": o.key });
+    const statusSlot = liveBannerSlot({
+      class: "pn-media-status",
+      hideWhenEmpty: true,
+    });
+    const slot = h(
+      "div",
+      {
+        class: "pn-media-slot",
+        "data-media-key": o.key,
+      },
+      statusSlot.el,
+    );
     const doc = o.kind === "document";
-    const request = () => {
+    const request = (userInitiated: boolean) => {
+      if (userInitiated) {
+        statusSlot.clear();
+      }
       if (st.media.get(o.key)?.state !== "loading") st.media.delete(o.key);
-      queueMedia(o.key, o.load);
-      paint();
+      queueMedia(o.key, o.load, userInitiated, o.kind);
+      paint(false);
       pumpMedia();
     };
     const button = (text: string) =>
-      actionButton(text, request, "plain", undefined, false);
-    const status = (text: string) =>
-      h("div", { class: "pn-media-status", text });
-    const paint = () => {
-      clear(slot);
-      const entry = st.media.get(o.key);
-      if (entry?.state === "ok" && !doc) {
-        const node = mediaNode(o.key, o.kind);
-        if (node) slot.append(node);
-        if (o.caption)
-          slot.append(h("div", { class: "pn-caption", text: o.caption }));
-        return;
-      }
-      if (o.label) slot.append(h("div", { class: "pn-wtext", text: o.label }));
-      // A transcrição de um áudio aparece mesmo antes de o player carregar.
-      const heard = o.kind === "audio" || o.kind === "voice" ? o.caption : "";
-      if (heard && heard !== o.label)
-        slot.append(h("div", { class: "pn-caption", text: heard }));
-      if (entry?.state === "loading")
-        slot.append(status(doc ? "Salvando…" : "Carregando…"));
-      else if (entry?.state === "fail")
-        slot.append(
-          status(
-            entry.error ??
-              "Não consegui carregar. A mídia pode ter expirado no WhatsApp.",
-          ),
-          button("Tentar de novo"),
-        );
-      else if (doc) {
-        if (entry) slot.append(status("Salvo."));
-        slot.append(button("Salvar como"));
-      } else {
-        slot.append(button(LOAD_LABELS[o.kind] ?? "Carregar"));
-        if (autoMedia(o.kind)) whenVisible(slot, request);
+      actionButton(text, () => request(true), "plain", undefined, false);
+    const clearSlotContent = () => {
+      for (const child of Array.from(slot.childNodes)) {
+        if (child !== statusSlot.el) slot.removeChild(child);
       }
     };
-    mediaSlots.set(slot, paint);
-    paint();
+    const paint = (initial = false) => {
+      const entry = st.media.get(o.key);
+      const loading = entry?.state === "loading";
+      const anchoredOnSlot = document.activeElement === slot;
+      if (loading) {
+        slot.setAttribute("aria-busy", "true");
+        slot.setAttribute("tabindex", "-1");
+      } else {
+        slot.removeAttribute("aria-busy");
+        slot.removeAttribute("tabindex");
+      }
+
+      preserveFocusAroundRedraw(
+        slot,
+        () => {
+          clearSlotContent();
+          if (entry?.state === "ok" && !doc) {
+            const node = mediaNode(o.key, o.kind);
+            if (node) slot.append(node);
+            if (o.caption)
+              slot.append(h("div", { class: "pn-caption", text: o.caption }));
+            statusSlot.clear();
+            return;
+          }
+          if (o.label)
+            slot.append(h("div", { class: "pn-wtext", text: o.label }));
+          // A transcrição de um áudio aparece mesmo antes de o player carregar.
+          const heard =
+            o.kind === "audio" || o.kind === "voice" ? o.caption : "";
+          if (heard && heard !== o.label)
+            slot.append(h("div", { class: "pn-caption", text: heard }));
+          if (loading) {
+            statusSlot.show(doc ? "Salvando…" : "Carregando…", {
+              politeness: "polite",
+              class: "pn-media-status",
+              silent: initial || !entry.userInitiated,
+            });
+          } else if (entry?.state === "fail") {
+            statusSlot.show(
+              entry.error ??
+                "Não consegui carregar. A mídia pode ter expirado no WhatsApp.",
+              {
+                politeness: "assertive",
+                class: "pn-media-status is-error",
+                silent: initial || !entry.userInitiated,
+              },
+            );
+            slot.append(button("Tentar de novo"));
+          } else if (doc) {
+            if (entry) {
+              statusSlot.show("Salvo.", {
+                politeness: "polite",
+                class: "pn-media-status",
+                silent: initial || !entry.userInitiated,
+              });
+            } else {
+              statusSlot.clear();
+            }
+            slot.append(button("Salvar como"));
+          } else {
+            statusSlot.clear();
+            slot.append(button(LOAD_LABELS[o.kind] ?? "Carregar"));
+            if (autoMedia(o.kind)) whenVisible(slot, () => request(false));
+          }
+        },
+        { fallback: slot },
+      );
+
+      if (anchoredOnSlot && !loading) {
+        const next = getFocusable(slot)[0];
+        if (next && typeof next.focus === "function") {
+          next.focus();
+        } else if (entry?.state === "ok" && !doc) {
+          slot.setAttribute("tabindex", "-1");
+          slot.focus();
+        }
+      }
+    };
+    mediaSlots.set(slot, () => paint(false));
+    paint(true);
     return slot;
   }
 
@@ -2719,31 +2932,100 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return list;
   }
 
+  function hydrateWaDrafts() {
+    st.waReplies.clear();
+    for (const [id, text] of Object.entries(
+      waDraftStore.list<string>(WA_LIVE_DRAFT_PREFIX),
+    )) {
+      if (typeof text === "string" && text.trim()) {
+        st.waReplies.set(id, text);
+      }
+    }
+    st.waCardDrafts.clear();
+    for (const [id, text] of Object.entries(
+      waDraftStore.list<string>(WA_CARD_DRAFT_PREFIX),
+    )) {
+      if (typeof text === "string" && text.trim()) {
+        st.waCardDrafts.set(id, text);
+      }
+    }
+  }
+
+  function liveDraft(chatId: string): string {
+    return st.waReplies.get(chatId) ?? "";
+  }
+
+  function setLiveDraft(chatId: string, text: string, immediate = false) {
+    if (!text.trim()) {
+      st.waReplies.delete(chatId);
+      waDraftStore.clear(WA_LIVE_DRAFT_PREFIX + chatId);
+      return;
+    }
+    const mine = st;
+    st.waReplies.set(chatId, text);
+    if (immediate) {
+      waDraftStore.save(WA_LIVE_DRAFT_PREFIX + chatId, text);
+    } else {
+      waDraftStore.schedule(WA_LIVE_DRAFT_PREFIX + chatId, () => {
+        const cur = mine.waReplies.get(chatId);
+        return cur?.trim() ? cur : null;
+      });
+    }
+  }
+
+  function clearLiveDraft(chatId: string) {
+    st.waReplies.delete(chatId);
+    waDraftStore.clear(WA_LIVE_DRAFT_PREFIX + chatId);
+  }
+
+  function setCardDraft(card: KanbanCard, text: string) {
+    const base = shownDraft(card);
+    if (!text.trim() || text === base) {
+      st.waCardDrafts.delete(card.id);
+      waDraftStore.clear(WA_CARD_DRAFT_PREFIX + card.id);
+      return;
+    }
+    const mine = st;
+    st.waCardDrafts.set(card.id, text);
+    waDraftStore.schedule(WA_CARD_DRAFT_PREFIX + card.id, () => {
+      const cur = mine.waCardDrafts.get(card.id);
+      return cur?.trim() && cur !== base ? cur : null;
+    });
+  }
+
+  function clearCardDraft(cardId: string) {
+    st.waCardDrafts.delete(cardId);
+    waDraftStore.clear(WA_CARD_DRAFT_PREFIX + cardId);
+  }
+
   function draftView(card: KanbanCard): HTMLElement | null {
     const draft = shownDraft(card);
     if (draft === null) {
       const why = statusNote(card);
       return why ? h("div", { class: "pn-suggest note", text: why }) : null;
     }
-    if (!st.waDraft) st.waDraft = draft;
+    const current = st.waCardDrafts.get(card.id) ?? draft;
     const field = h("textarea", {
       class: "pn-draft",
       rows: 2,
       "aria-label": t("Suggested reply"),
       spellcheck: false,
     }) as HTMLTextAreaElement;
-    field.value = st.waDraft;
+    field.value = current;
     const approve = actionButton(
       t("Approve"),
-      () => void approveCard(card, st.waDraft),
+      () => void approveCard(card, field.value),
       "primary",
     );
     const sync = () => {
-      st.waDraft = field.value;
-      approve.disabled = !canApprove(card, st.waDraft) || busy;
+      setCardDraft(card, field.value);
+      approve.disabled = !canApprove(card, field.value) || busy;
     };
     field.addEventListener("input", sync);
-    approve.disabled = !canApprove(card, st.waDraft) || busy;
+    field.addEventListener("blur", () => {
+      waDraftStore.flush(WA_CARD_DRAFT_PREFIX + card.id);
+    });
+    approve.disabled = !canApprove(card, current) || busy;
     return h(
       "div",
       { class: "pn-suggest" },
@@ -2783,7 +3065,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** "Enviar": o mesmo caminho do cartão da ilha; só com a ligação conectada e só pelo clique. */
   async function sendLive(conv: PanelConversation) {
-    const text = st.waReply;
+    const text = liveDraft(conv.id);
     if (st.sendingLive || !canSendNow(text)) return;
     st.sendingLive = true;
     if (st.liveSendBtn) st.liveSendBtn.disabled = true;
@@ -2793,9 +3075,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         (await sendReply(
           conv.id,
           text,
-          () => shown && st.waReply === text,
+          () => shown && liveDraft(conv.id) === text,
           () => {
-            st.waReply = "";
+            clearLiveDraft(conv.id);
           },
         )) ?? null;
     } finally {
@@ -2812,13 +3094,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function liveReplyView(conv: PanelConversation): HTMLElement {
     const connected = WhatsApp.view.link.state === "connected";
+    const current = liveDraft(conv.id);
     const field = h("textarea", {
       class: "pn-draft",
       rows: 2,
       "aria-label": "Responder no WhatsApp",
       spellcheck: true,
     }) as HTMLTextAreaElement;
-    field.value = st.waReply;
+    field.value = current;
     const send = actionButton(
       "Enviar",
       () => void sendLive(conv),
@@ -2827,23 +3110,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       true,
     );
     st.liveSendBtn = send;
-    const sync = () => {
-      st.waReply = field.value;
-      send.disabled =
-        st.sendingLive ||
-        !connected ||
-        !canSend(st.waReply, WhatsApp.view.sending);
-    };
-    field.addEventListener("input", sync);
-    // A mudança que chegou enquanto o dono digitava aparece quando ele sai do campo (a não ser que vá para outro controle do painel, que já redesenha).
-    field.addEventListener("blur", (e) => {
-      const next = (e as FocusEvent).relatedTarget as Node | null;
-      if (st.waDirty && shown && !(next && body.contains(next))) {
-        keepSelection();
-        draw();
-      }
-    });
-    sync();
     // "Gerar resposta" só põe o texto no campo: o dono edita e clica em Enviar. Nada é enviado sozinho.
     const generate = actionButton(
       st.generating ? t("Generating…") : t("Generate reply"),
@@ -2852,12 +3118,54 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       PATHS.sparkle,
       st.generating || conv.messages.length === 0,
     );
+    const discard = h("button", {
+      type: "button",
+      class: "pn-draft-discard",
+      text: t("Discard"),
+      onclick: () => {
+        clearLiveDraft(conv.id);
+        draw();
+        (
+          body.querySelector(".pn-draft") as HTMLTextAreaElement | null
+        )?.focus();
+      },
+    });
+    const draftBar = h(
+      "div",
+      { class: "pn-draft-bar" },
+      h("span", { class: "pn-draft-status", text: t("Draft saved") }),
+      discard,
+    );
     const box = h(
       "div",
       { class: "pn-suggest" },
       h("div", { class: "pn-suggest-main" }, field),
       h("div", { class: "pn-suggest-side" }, generate, send),
     );
+    const updateControls = (text: string) => {
+      if (text.trim().length > 0) {
+        if (!draftBar.parentNode) box.prepend(draftBar);
+      } else if (draftBar.parentNode) {
+        draftBar.remove();
+      }
+      send.disabled =
+        st.sendingLive || !connected || !canSend(text, WhatsApp.view.sending);
+    };
+    const sync = () => {
+      setLiveDraft(conv.id, field.value);
+      updateControls(field.value);
+    };
+    field.addEventListener("input", sync);
+    // A mudança que chegou enquanto o dono digitava aparece quando ele sai do campo (a não ser que vá para outro controle do painel, que já redesenha).
+    field.addEventListener("blur", (e) => {
+      waDraftStore.flush(WA_LIVE_DRAFT_PREFIX + conv.id);
+      const next = (e as FocusEvent).relatedTarget as Node | null;
+      if (st.waDirty && shown && !(next && body.contains(next))) {
+        keepSelection();
+        draw();
+      }
+    });
+    updateControls(current);
     const err = WhatsApp.view.sendError;
     const note = connected
       ? err
@@ -2904,25 +3212,38 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!shown || st !== mine) return;
     st.generating = false;
     if (r.ok && typeof r.value === "string" && r.value.trim()) {
-      if (selectedLiveChat() === conv.id) st.waReply = r.value;
+      setLiveDraft(conv.id, r.value, true);
     } else {
       st.genError = r.ok ? "O modelo não devolveu uma resposta." : r.error;
     }
     draw();
-    if (!st.genError)
+    if (!st.genError && selectedLiveChat() === conv.id)
       (body.querySelector(".pn-draft") as HTMLTextAreaElement | null)?.focus();
   }
 
-  /** Uma linha da lista de conversas ao vivo: iniciais, nome, hora, prévia e a bolinha de não lidas. */
+  /** Uma linha da lista de conversas ao vivo: iniciais, nome, hora, prévia (ou rascunho) e a bolinha de não lidas. */
   function chatRow(r: PanelChatRow): HTMLElement {
     const on = LIVE_PREFIX + r.id === st.waSelected;
     const avatar = avatarOf(r.name, r.id, r.isGroup, r.id);
+    const draft = liveDraft(r.id).trim().replace(/\s+/g, " ");
+    const hasDraft = draft.length > 0;
     const line = r.last ? preview(r.last, r.isGroup) : "";
+    const sub = hasDraft
+      ? h(
+          "div",
+          { class: "pn-row-sub" },
+          h("span", {
+            class: "pn-chat-draft-prefix",
+            text: `${t("Draft")}: `,
+          }),
+          draft,
+        )
+      : h("div", { class: "pn-row-sub", text: line });
     return h(
       "button",
       {
         type: "button",
-        class: `pn-row pn-chat${on ? " on" : ""}${r.unread > 0 ? " unread" : ""}`,
+        class: `pn-row pn-chat${on ? " on" : ""}${r.unread > 0 ? " unread" : ""}${hasDraft ? " has-draft" : ""}`,
         "aria-current": on ? "true" : undefined,
         "data-focus-key": `wa:chat:${r.id}`,
         onclick: () => pickLive(r),
@@ -2940,7 +3261,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         h(
           "div",
           { class: "pn-chat-bottom" },
-          h("div", { class: "pn-row-sub", text: line }),
+          sub,
           r.unread > 0
             ? h(
                 "span",
@@ -2958,10 +3279,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function pickLive(r: PanelChatRow) {
+    waDraftStore.flush();
     st.waSelected = LIVE_PREFIX + r.id;
     st.waMessages = paneLoading();
-    st.waDraft = "";
-    st.waReply = "";
     st.waIgnoreArmed = false;
     st.waSilenceOpen = false;
     st.scrollEnd = true;
@@ -2993,7 +3313,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         mine.media.set(key, { state: "fail", url: "", el: null });
         return;
       }
-      mine.media.set(key, { state: "ok", url: mediaUrl(r.value), el: null });
+      try {
+        mine.media.set(key, { state: "ok", url: mediaUrl(r.value), el: null });
+      } catch {
+        mine.media.set(key, { state: "fail", url: "", el: null });
+        return;
+      }
       for (const node of body.querySelectorAll<HTMLElement>(".pn-avatar"))
         if (node.getAttribute("data-avatar") === chat) paintAvatar(node, chat);
     });
@@ -3025,11 +3350,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     key: string,
     last: number,
     chat?: string,
+    group = false,
   ): HTMLElement {
     return h(
       "div",
       { class: "pn-chat-head" },
-      avatarOf(name, key, false, chat),
+      avatarOf(name, key, group, chat),
       h(
         "div",
         { class: "pn-chat-head-text" },
@@ -3057,7 +3383,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         "data-focus-key": `wa:card:${c.id}`,
         onclick: () => pickCard(c),
       },
-      avatarOf(c.title, c.id),
+      avatarOf(c.title, c.id, c.group),
       h(
         "div",
         { class: "pn-row-text" },
@@ -3087,12 +3413,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function pickCard(c: KanbanCard) {
+    waDraftStore.flush();
     st.waSelected = c.id;
     st.scrollEnd = true;
     st.waMessages = paneLoading();
     st.messagesKey = "";
-    st.waDraft = "";
-    st.waReply = "";
     st.waIgnoreArmed = false;
     st.waSilenceOpen = false;
     resetLive();
@@ -3241,10 +3566,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Silencia uma conversa (já confirmada): sai da lista e da ilha; o aviso traz o Desfazer. */
   async function silenceChat(id: string) {
+    clearLiveDraft(id);
     st.waSelected = null;
     st.waMessages = paneLoading();
-    st.waDraft = "";
-    st.waReply = "";
     st.waSilenceOpen = false;
     resetLive();
     markOpen(null);
@@ -3503,7 +3827,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
     const detail = h("div", { class: "pn-pane pn-detail" });
     if (card) {
-      detail.append(chatHead(card.title, card.id, card.lastTs), messagesView());
+      detail.append(
+        chatHead(card.title, card.id, card.lastTs, undefined, card.group),
+        messagesView(),
+      );
       if (card.receipt)
         detail.append(
           h("div", { class: "pn-small", text: receiptLine(card.receipt) }),
@@ -3523,6 +3850,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           conv.id,
           conv.messages[conv.messages.length - 1]?.date ?? 0,
           conv.id,
+          conv.isGroup,
         ),
         liveSilenceView(conv),
         liveMessagesView(conv),
@@ -4399,55 +4727,48 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       list.push(sectionHeading(t("Sessions today"), deHoje.length));
       for (const s of deHoje) list.push(historyRow(s));
     }
-    const detail = scrollableRegion(
-      h("div", { class: "pn-pane pn-detail pn-detail-scroll" }),
-      "Detalhes do agente",
-    );
+    const fixedNanobotDetail = showingNanobot && !st.launchOpen;
+    const detail = fixedNanobotDetail
+      ? h("div", { class: "pn-pane pn-detail" })
+      : scrollableRegion(
+          h("div", { class: "pn-pane pn-detail pn-detail-scroll" }),
+          "Detalhes do agente",
+        );
     // O formulário abre sob demanda; a aprovação continua explícita.
     if (st.launchOpen) {
       const launch = launchCard();
       launch.sync();
       detail.append(launch.el);
     }
-    if (row) detail.append(...agentDetail(row));
-    else if (sessaoDeHoje) detail.append(...historyDetail(sessaoDeHoje));
-    else if (st.agentToday)
-      detail.append(
-        ...todayAgentsDetail({
-          today: st.todayUsage,
-          delegated: delegatedSessions(currentBoard()?.cards ?? []),
-          onOpenDelegated: openDelegatedSession,
-        }),
-      );
-    else
-      detail.append(
-        nanobotPane(st.nanobot, {
-          onSend: (text) => void sendNanobot(text),
-          onStop: stopNanobot,
-          onClear: () => void clearNanobot(),
-          onRetry: () => void loadNanobot(),
-          onDraftChange: (draft) => {
-            st.nanobot = { ...st.nanobot, draft };
-          },
-          onTogglePicker: toggleNanobotPicker,
-          onSelectProvider: (provider) => {
-            st.nanobot = selectNanobotProvider(st.nanobot, provider);
-            if (area === "agentes") draw();
-          },
-          onPickerModelChange: (pickerModel) => {
-            st.nanobot = { ...st.nanobot, pickerModel };
-          },
-          onPickerApiBaseChange: (pickerApiBase) => {
-            st.nanobot = { ...st.nanobot, pickerApiBase };
-          },
-          onSaveModel: (provider, model, apiBase) =>
-            void saveNanobotModel(provider, model, apiBase),
-          onSaveKey: (provider, apiKey) =>
-            void saveNanobotKey(provider, apiKey),
-          onDeleteKey: (provider) => void deleteNanobotKey(provider),
-          onLogin: (provider, model) => void loginNanobot(provider, model),
-        }),
-      );
+    if (showingNanobot) {
+      State.painelNanobotVisible = shown;
+      if (nanobotController) {
+        nanobotController.sync(st.nanobot);
+      } else {
+        nanobotController = createNanobotPaneController(
+          st.nanobot,
+          nanobotCallbacks(),
+        );
+      }
+      detail.append(nanobotController.el);
+      if (st.scrollEnd) {
+        nanobotController.stickToBottom();
+        st.scrollEnd = false;
+      }
+    } else {
+      State.painelNanobotVisible = false;
+      destroyNanobotController();
+      if (row) detail.append(...agentDetail(row));
+      else if (sessaoDeHoje) detail.append(...historyDetail(sessaoDeHoje));
+      else if (st.agentToday)
+        detail.append(
+          ...todayAgentsDetail({
+            today: st.todayUsage,
+            delegated: delegatedSessions(currentBoard()?.cards ?? []),
+            onOpenDelegated: openDelegatedSession,
+          }),
+        );
+    }
     const agentRows = scrollableRegion(
       h("div", { class: "pn-rows" }, ...list),
       "Sessões dos agentes",
@@ -4493,6 +4814,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       proposals: st.proposals,
       selected: st.githubSelected,
       select: (key) => {
+        fecharTriagemSilenciosa();
         st.githubSelected = key;
         draw();
       },
@@ -4592,6 +4914,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
    */
   function abrirTriagem(repo: string, filtro: FiltroPr = "todas") {
     const seq = ++triagemSeq;
+    st.githubSelected = repoInventoryKey(repo);
     st.githubTriagem = { repo, filtro, estado: { kind: "loading" } };
     draw();
     void GithubTriagemBridge.ler(repo).then((r) => {
@@ -4646,14 +4969,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     });
   }
 
-  /** "Copiar link" do PR: o link vai para a área de transferência (a mesma API do Markdown) e o aviso diz que copiou. */
-  function copyPrLink(url: string) {
-    const copied = navigator.clipboard?.writeText(url);
-    if (copied)
-      void copied.then(
-        () => setFlash(t("Link copied")),
-        () => undefined,
-      );
+  /** "Copiar link" do PR ou comando de clone: copia para a área de transferência e mostra o aviso correspondente. */
+  function copyPrLink(url: string, successMessage = t("Link copied")) {
+    let copied: Promise<void> | undefined;
+    try {
+      copied = navigator.clipboard?.writeText(url);
+    } catch {
+      setFlash(t("Could not copy"));
+      return;
+    }
+    if (!copied) {
+      setFlash(t("Could not copy"));
+      return;
+    }
+    void copied.then(
+      () => setFlash(successMessage),
+      () => setFlash(t("Could not copy")),
+    );
   }
 
   /** A aba Meu dia: central operacional com Precisa de você, Em andamento, Nova tarefa e Tarefas (só o que já está em memória). */
@@ -4931,11 +5263,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             st.esperandoFeedback =
               res.value.card.receipt?.message ?? "Ação preparada pronta.";
             void loadPreparedActions();
-            if (res.value.nextRoute === "kanban") {
-              select("whatsapp");
-            } else if (res.value.nextRoute === "vigia") {
-              void Bridge.openSettingsWindow("vigia");
-            }
+            dispatchPreparedActionRoute(res.value.nextRoute, {
+              kanban: () => select("whatsapp"),
+              tasks: () => select("dia"),
+              agenda: () => void Bridge.openSettingsWindow("agenda"),
+              vigia: () => void Bridge.openSettingsWindow("vigia"),
+              integrations: () =>
+                void Bridge.openSettingsWindow("integrations"),
+            });
           })
           .finally(() => {
             st.esperandoBusy.delete(item.id);
@@ -4947,9 +5282,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         openChat();
       },
       onEsperandoDismiss: (item) => {
-        const expired = isActionExpired(item, Date.now());
+        if (
+          !canDismissAction(item, Date.now()) ||
+          st.esperandoBusy.has(item.id)
+        ) {
+          return;
+        }
         const token = item.decisionToken ?? "";
-        if ((!expired && !token) || st.esperandoBusy.has(item.id)) return;
         st.esperandoBusy.add(item.id);
         draw();
         void EsperandoVoceBridge.dismiss(item.id, token)
@@ -5264,9 +5603,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
+  function isDisabledEl(el: HTMLElement): boolean {
+    return Boolean(
+      (el as HTMLButtonElement).disabled || el.hasAttribute("disabled"),
+    );
+  }
+
   function focusByKey(key: string): boolean {
     const el = findByFocusKey(key);
-    if (!el || (el as HTMLButtonElement).disabled) return false;
+    if (!el || isDisabledEl(el)) return false;
     el.focus();
     return true;
   }
@@ -6078,6 +6423,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function draw(explicitFocusKey?: string) {
+    State.painelNanobotVisible = false;
     st.waDirty = false;
     st.tabSignature = currentTabSignature();
     // Quem está no fim (ou acabou de abrir a conversa) continua no fim; quem subiu fica onde estava.
@@ -6087,6 +6433,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.scrollEnd ||
       !old ||
       old.scrollHeight - old.scrollTop - old.clientHeight < 80;
+    const oldNbLog = body.querySelector(".pn-nb-log") as HTMLElement | null;
+    const beforeNbLog = oldNbLog?.scrollTop ?? 0;
+    const stickNbLog =
+      st.scrollEnd ||
+      !oldNbLog ||
+      oldNbLog.scrollHeight -
+        oldNbLog.scrollTop -
+        (oldNbLog.clientHeight || 0) <
+        80;
     // O campo da nova sessão grande é reposto a cada desenho: quem digitava nele continua digitando.
     const active = document.activeElement as HTMLElement | null;
     const keepTabFocus = Boolean(active && tabs.contains(active));
@@ -6108,6 +6463,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     drawPills();
     drawFlash();
     mediaObserver?.disconnect();
+    if (area !== "agentes") destroyNanobotController();
     preserveFocusAroundRedraw(
       body,
       () => {
@@ -6128,7 +6484,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
         else if (keepFocusKey) {
           const restored = findByFocusKey(keepFocusKey);
-          if (restored && !(restored as HTMLButtonElement).disabled) {
+          if (restored && !isDisabledEl(restored)) {
             restored.focus();
           } else if (
             keepFocusKey.endsWith(":clear-filters") ||
@@ -6138,6 +6494,30 @@ export function buildPainel(actions: PainelActions): PainelHandle {
               body.querySelector<HTMLElement>(".pn-chip") ??
               body.querySelector<HTMLElement>(".pn-search")
             )?.focus();
+          } else if (
+            area === "agentes" &&
+            (keepFocusKey.startsWith("nanobot:picker:") ||
+              keepFocusKey.startsWith("nanobot:provider:"))
+          ) {
+            if (st.nanobot.pickerOpen) {
+              if (!focusByKey("nanobot:picker:close")) {
+                focusByKey("nanobot:model-btn");
+              }
+            } else {
+              focusByKey("nanobot:model-btn");
+            }
+          } else if (area === "agentes" && keepFocusKey === "nanobot:input") {
+            if (!focusByKey("nanobot:action")) {
+              focusByKey("nanobot:model-btn");
+            }
+          } else if (
+            area === "agentes" &&
+            (keepFocusKey === "nanobot:action" ||
+              keepFocusKey === "nanobot:clear")
+          ) {
+            if (!focusByKey("nanobot:input")) {
+              focusByKey("nanobot:model-btn");
+            }
           } else if (
             area === "dia" &&
             (keepFocusKey === "dia:needs:next" ||
@@ -6183,6 +6563,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         threadPin = pinToBottom(thread);
         threadPin.stick();
       } else thread.scrollTop = before;
+      st.scrollEnd = false;
+    }
+    const nbLog = body.querySelector(".pn-nb-log") as HTMLElement | null;
+    if (nbLog) {
+      if (stickNbLog) nbLog.scrollTop = nbLog.scrollHeight;
+      else nbLog.scrollTop = beforeNbLog;
       st.scrollEnd = false;
     }
     syncLiveTimer();
@@ -6259,7 +6645,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (r.ok) {
       st.board = paneReady(r.value);
       setFlash(t("Confirmation window opened. Confirm the sending there."));
-      st.waDraft = "";
+      clearCardDraft(card.id);
       keepSelection();
       draw();
     } else {
@@ -7083,6 +7469,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     isolate(next);
     if (next) {
       area = nav.area;
+      hydrateWaDrafts();
       if (hasClosedOnce) {
         const restored = restoredContextBanner();
         if (restored) {
@@ -7112,8 +7499,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       }
       return;
     }
-    // Escondido: nenhum timer e nenhum texto de conversa, e-mail ou mídia fica em memória ou no DOM;
-    // apenas o estado de navegação da sessão (aba, buscas, filtros e IDs selecionados) é preservado.
+    State.painelNanobotVisible = false;
+    // Escondido: nenhum timer e nenhuma conversa, e-mail ou mídia fica em memória ou no DOM; ficam só
+    // a navegação da sessão (aba, buscas, filtros e IDs selecionados) e os rascunhos do dono.
     saveNavState();
     // A triagem, a lista de repositórios e qualquer ação assíncrona desta sessão não podem voltar depois de fechar o painel.
     sessionEpoch++;
@@ -7128,10 +7516,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     stopPreparedActionsListener();
     stopTasksListener();
     stopNanobotListener();
+    destroyNanobotController();
     syncLiveTimer();
     clearBoardHighlight();
     quadroTriage.reset();
     markOpen(null);
+    mediaObserver?.disconnect();
+    mediaObserver = null;
+    threadPin?.destroy();
+    threadPin = null;
+    waDraftStore.flush();
     dropMedia(st.media);
     st = createPainelState(nav);
     clear(body);
@@ -7260,6 +7654,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ".pn-q-task-input",
       ) as HTMLInputElement | null;
       input?.focus();
+      return;
+    }
+    if (area === "agentes" && st.nanobot.pickerOpen) {
+      toggleNanobotPicker();
       return;
     }
     if (area === "agentes" && st.launchOpen) {
