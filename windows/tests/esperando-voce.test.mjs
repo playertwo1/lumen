@@ -26,6 +26,7 @@ const {
   formatExpiry,
   formatPreparedActionPrompt,
   groupBySource,
+  canDismissAction,
   isActionExpired,
   isActionPending,
   quotaBadgeText,
@@ -2653,4 +2654,178 @@ test("cartão agenda_proposal exibe selo da Agenda, prévia de data/hora/título
     ["agenda", { proposalId: "ev-aabbccdd11223344" }],
   ]);
   ctx.onLeave?.();
+});
+
+test("canDismissAction cobre estados falho, expirado, aguardando com/sem token, confirmado, negado e em execução sem alterar isActionExpired", () => {
+  const failedNoToken = makeItem({
+    id: "pa-fail",
+    state: "failed",
+    decisionToken: null,
+    expiresAtMs: null,
+    receipt: { outcome: "failed", message: "Falhou.", atMs: NOW - 1_000 },
+  });
+  const expiredByState = makeItem({
+    id: "pa-exp-state",
+    state: "expired",
+    quotaState: "expired",
+    decisionToken: null,
+    expiresAtMs: NOW - 1_000,
+  });
+  const expiredByTime = makeItem({
+    id: "pa-exp-time",
+    state: "awaiting",
+    decisionToken: null,
+    expiresAtMs: NOW - 1_000,
+  });
+  const awaitingWithToken = makeItem({
+    id: "pa-await-ok",
+    state: "awaiting",
+    decisionToken: "tok-valid",
+    expiresAtMs: NOW + DAY_MS,
+  });
+  const awaitingNoToken = makeItem({
+    id: "pa-await-no-tok",
+    state: "awaiting",
+    decisionToken: null,
+    expiresAtMs: NOW + DAY_MS,
+  });
+  const awaitingBlankToken = makeItem({
+    id: "pa-await-blank-tok",
+    state: "awaiting",
+    decisionToken: "   ",
+    expiresAtMs: NOW + DAY_MS,
+  });
+  const confirmed = makeItem({
+    id: "pa-confirmed",
+    state: "confirmed",
+    decisionToken: "tok-stale",
+    expiresAtMs: NOW - 1_000,
+  });
+  const denied = makeItem({
+    id: "pa-denied",
+    state: "denied",
+    decisionToken: "tok-stale",
+    expiresAtMs: NOW - 1_000,
+  });
+  const executing = makeItem({
+    id: "pa-executing",
+    state: "executing",
+    decisionToken: null,
+    expiresAtMs: NOW - 1_000,
+  });
+
+  assert.equal(canDismissAction(failedNoToken, NOW), true);
+  assert.equal(canDismissAction(expiredByState, NOW), true);
+  assert.equal(canDismissAction(expiredByTime, NOW), true);
+  assert.equal(canDismissAction(awaitingWithToken, NOW), true);
+  assert.equal(canDismissAction(awaitingNoToken, NOW), false);
+  assert.equal(canDismissAction(awaitingBlankToken, NOW), false);
+  assert.equal(canDismissAction(confirmed, NOW), false);
+  assert.equal(canDismissAction(denied, NOW), false);
+  assert.equal(canDismissAction(executing, NOW), false);
+
+  // isActionExpired e buildQueueSummary continuam sem classificar cartão falho como expirado.
+  assert.equal(isActionExpired(failedNoToken, NOW), false);
+  const summary = buildQueueSummary([failedNoToken, awaitingWithToken], NOW);
+  assert.equal(summary.expiredCount, 0);
+  assert.equal(summary.totalPending, 1);
+
+  // O renderizador compartilhado exibe Dispensar no cartão falho e omite em awaiting sem token / confirmed / denied.
+  const queue = buildEsperandoVoceQueue({
+    items: [failedNoToken, awaitingNoToken, confirmed, denied],
+    nowMs: NOW,
+    filter: "all",
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onConfirmTask: async () => {},
+  });
+  assert.ok(queue.querySelector('[data-focus-key="ev-dismiss-pa-fail"]'));
+  assert.equal(
+    queue.querySelector('[data-focus-key="ev-dismiss-pa-await-no-tok"]'),
+    null,
+  );
+  assert.equal(
+    queue.querySelector('[data-focus-key="ev-dismiss-pa-confirmed"]'),
+    null,
+  );
+  assert.equal(
+    queue.querySelector('[data-focus-key="ev-dismiss-pa-denied"]'),
+    null,
+  );
+});
+
+test("avisosPage permite dispensar cartão falho sem token, exibe recibo e remove cartão no reload", async () => {
+  const freshNow = Date.now();
+  let queueItems = [
+    makeItem({
+      id: "pa-hub-failed",
+      state: "failed",
+      decisionToken: null,
+      expiresAtMs: null,
+      createdAtMs: freshNow - 60_000,
+      receipt: {
+        outcome: "failed",
+        message: "Falha ao executar ação.",
+        atMs: freshNow - 30_000,
+      },
+    }),
+  ];
+  const dismissCalls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "prepared_actions_list") return queueItems;
+    if (cmd === "prepared_actions_dismiss") {
+      dismissCalls.push(args);
+      queueItems = [];
+      return makeItem({
+        id: args.id,
+        state: "denied",
+        decisionToken: null,
+        expiresAtMs: null,
+        receipt: {
+          outcome: "denied",
+          message: "Dispensado. Nada foi executado.",
+          atMs: freshNow,
+        },
+      });
+    }
+    if (cmd === "proativo_view") {
+      return {
+        avisos: [],
+        held: [],
+        promises: [],
+        chats: [],
+        quietStart: 22,
+        quietEnd: 7,
+        isQuiet: false,
+        autoPaused: false,
+        defaultHours: 4,
+        groupHours: 2,
+        brain: "ok",
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  document.body.append(page);
+  await avisosPage(page, makeCtx());
+  await flush();
+
+  const dismissBtn = page.querySelector(
+    '[data-focus-key="ev-dismiss-pa-hub-failed"]',
+  );
+  assert.ok(dismissBtn, "botão Dispensar presente no cartão falho do Hub");
+  dismissBtn.fire("click");
+  await flush();
+  await flush();
+
+  assert.deepEqual(dismissCalls, [{ id: "pa-hub-failed", token: "" }]);
+  assert.equal(
+    page.querySelector('[data-focus-key="ev-dismiss-pa-hub-failed"]'),
+    null,
+    "cartão falho dispensado desaparece da fila ativa do Hub",
+  );
+  assert.match(page.textContent, /Dispensado\. Nada foi executado\./);
 });

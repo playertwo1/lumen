@@ -8641,3 +8641,76 @@ test("GitHub Repositórios: copiar comando clone e link mostram aviso correto em
     /Não foi possível copiar/,
   );
 });
+
+test("painel/aba-dia: Dispensar em cartão falho sem token chama prepared_actions_dismiss com token vazio, exibe recibo e remove cartão no reload", async (t) => {
+  finish(t);
+  const now = Date.now();
+  let preparedList = [
+    {
+      id: "pa-ilha-failed",
+      source: "email",
+      kind: "open_mail_draft",
+      title: "Responder fatura",
+      context: "Falhou ao abrir rascunho.",
+      actionLabel: "Abrir rascunho",
+      state: "failed",
+      quotaState: "ready",
+      createdAtMs: now - 60_000,
+      expiresAtMs: null,
+      decisionToken: null,
+      draftPreview: null,
+      draftFull: null,
+      taskDraft: null,
+      receipt: {
+        outcome: "failed",
+        message: "Falhou ao abrir rascunho.",
+        atMs: now - 30_000,
+      },
+    },
+  ];
+  const dismissCalls = [];
+  fakeRust({
+    on: {
+      prepared_actions_list: () => preparedList,
+      prepared_actions_dismiss: (args) => {
+        dismissCalls.push(args);
+        const dismissed = preparedList[0];
+        preparedList = [];
+        return {
+          ...dismissed,
+          id: args.id,
+          state: "denied",
+          decisionToken: null,
+          expiresAtMs: null,
+          receipt: {
+            outcome: "denied",
+            message: "Dispensado. Nada foi executado.",
+            atMs: now,
+          },
+        };
+      },
+    },
+  });
+
+  const { painel, page } = mount();
+  t.after(() => painel.setShown(false));
+  painel.setShown(true);
+  await flush();
+  await flush();
+
+  const dismissBtn = page.querySelector(
+    '[data-focus-key="ev-dismiss-pa-ilha-failed"]',
+  );
+  assert.ok(dismissBtn, "botão Dispensar aparece no cartão falho da Ilha");
+  dismissBtn.fire("click");
+  await flush();
+  await flush();
+
+  assert.deepEqual(dismissCalls, [{ id: "pa-ilha-failed", token: "" }]);
+  assert.equal(
+    page.querySelector('[data-focus-key="ev-dismiss-pa-ilha-failed"]'),
+    null,
+    "cartão falho desaparece do painel após dispensa",
+  );
+  assert.match(page.textContent, /Dispensado\. Nada foi executado\./);
+});
