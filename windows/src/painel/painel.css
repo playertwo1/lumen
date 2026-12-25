@@ -4124,7 +4124,7 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   resize: vertical;
   padding: 8px 10px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--hub-line-strong);
+  border: 1px solid var(--control-border);
   background: rgba(0, 0, 0, 0.25);
   color: var(--hub-text);
   font: 400 13px/1.4 var(--hub-font);
@@ -4168,6 +4168,12 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   color: var(--hub-muted);
 }
 
+.pn-nb-radiogroup {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
 .pn-nb-picker-group {
   display: flex;
   flex-direction: column;
@@ -4193,7 +4199,7 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   gap: 6px;
   padding: 5px 9px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--hub-line);
+  border: 1px solid var(--control-border);
   background: rgba(0, 0, 0, 0.2);
   color: var(--hub-text);
   font: 500 12px/1.2 var(--hub-font);
@@ -4242,7 +4248,7 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   box-sizing: border-box;
   padding: 6px 9px;
   border-radius: var(--radius-md);
-  border: 1px solid var(--hub-line-strong);
+  border: 1px solid var(--control-border);
   background: rgba(0, 0, 0, 0.25);
   color: var(--hub-text);
   font: 400 12.5px/1.3 var(--hub-font);

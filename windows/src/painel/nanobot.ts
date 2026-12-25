@@ -4,6 +4,11 @@
 
 import type { NanobotMessage, NanobotProviderStatus } from "../core/bridge";
 import {
+  alertBanner,
+  resetBannerDedupe,
+  statusBanner,
+} from "../core/live-region";
+import {
   findNanobotProvider,
   isNanobotBusy,
   isNanobotReady,
@@ -86,6 +91,7 @@ function setupNotice(
       h("button", {
         type: "button",
         class: "pn-btn",
+        "data-focus-key": "nanobot:retry",
         text: t("Check again"),
         onclick: onRetry,
       }),
@@ -117,19 +123,25 @@ function modelPickerPanel(
     { kind: "local", title: t("Local") },
   ];
 
+  const radios: Array<{ id: string; el: HTMLButtonElement }> = [];
   const groupEls = groups.map((g) => {
     const items = providers.filter((p) => p.kind === g.kind);
+    const groupLabelId = `pn-nb-picker-group-${g.kind}`;
     return h(
       "div",
       { class: "pn-nb-picker-group", "data-group": g.kind },
-      h("div", { class: "pn-nb-picker-group-label", text: g.title }),
+      h("div", {
+        id: groupLabelId,
+        class: "pn-nb-picker-group-label",
+        text: g.title,
+      }),
       g.note ? h("p", { class: "pn-nb-picker-note", text: g.note }) : null,
       h(
         "div",
         {
           class: "pn-nb-provider-list",
-          role: "radiogroup",
-          "aria-label": g.title,
+          role: "group",
+          "aria-labelledby": groupLabelId,
         },
         ...items.map((p) => {
           const active = selected?.id === p.id;
@@ -142,28 +154,80 @@ function modelPickerPanel(
                   text: p.configured ? t("Ready") : t("Set up"),
                 })
               : null;
-          return h(
+          const btn = h(
             "button",
             {
               type: "button",
               role: "radio",
               "aria-checked": String(active),
+              tabindex: active ? "0" : "-1",
               class: active ? "pn-nb-provider on" : "pn-nb-provider",
               "data-provider": p.id,
+              "data-focus-key": `nanobot:provider:${p.id}`,
               disabled: state.pickerBusy,
               onclick: () => cb.onSelectProvider(p.id),
             },
             h("span", { text: providerLabel(p) }),
             badge,
-          );
+          ) as HTMLButtonElement;
+          radios.push({ id: p.id, el: btn });
+          return btn;
         }),
       ),
     );
   });
 
+  if (
+    radios.length > 0 &&
+    !radios.some((r) => r.el.getAttribute("tabindex") === "0")
+  ) {
+    radios[0].el.setAttribute("tabindex", "0");
+    radios[0].el.tabIndex = 0;
+  }
+
+  const radiogroup = h(
+    "div",
+    {
+      class: "pn-nb-radiogroup",
+      role: "radiogroup",
+      "aria-labelledby": "pn-nb-picker-title",
+    },
+    ...groupEls,
+  );
+  radiogroup.addEventListener("keydown", (ev: KeyboardEvent) => {
+    if (state.pickerBusy || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (radios.length === 0) return;
+    const activeEl = document.activeElement as HTMLElement | null;
+    const currentIndex = radios.findIndex(
+      (r) => r.el === activeEl || r.el === ev.target,
+    );
+    if (currentIndex === -1) return;
+    let nextIndex = -1;
+    if (ev.key === "ArrowRight" || ev.key === "ArrowDown") {
+      nextIndex = (currentIndex + 1) % radios.length;
+    } else if (ev.key === "ArrowLeft" || ev.key === "ArrowUp") {
+      nextIndex = (currentIndex - 1 + radios.length) % radios.length;
+    } else if (ev.key === "Home") {
+      nextIndex = 0;
+    } else if (ev.key === "End") {
+      nextIndex = radios.length - 1;
+    }
+    if (nextIndex === -1) return;
+    ev.preventDefault();
+    for (let i = 0; i < radios.length; i++) {
+      const isNext = i === nextIndex;
+      radios[i].el.setAttribute("tabindex", isNext ? "0" : "-1");
+      radios[i].el.tabIndex = isNext ? 0 : -1;
+    }
+    const next = radios[nextIndex];
+    next.el.focus();
+    cb.onSelectProvider(next.id);
+  });
+
   const modelInput = h("input", {
     type: "text",
     class: "pn-nb-field-input pn-nb-model-input",
+    "data-focus-key": "nanobot:picker:model",
     placeholder: selected?.defaultModel ?? "",
     "aria-label": t("Model"),
     disabled: state.pickerBusy,
@@ -181,6 +245,7 @@ function modelPickerPanel(
     baseInput = h("input", {
       type: "url",
       class: "pn-nb-field-input pn-nb-base-input",
+      "data-focus-key": "nanobot:picker:api-base",
       placeholder: selected.defaultApiBase || "https://api.example.com/v1",
       "aria-label": t("API address"),
       disabled: state.pickerBusy,
@@ -198,6 +263,7 @@ function modelPickerPanel(
       type: "password",
       autocomplete: "off",
       class: "pn-nb-field-input pn-nb-key-input",
+      "data-focus-key": "nanobot:picker:api-key",
       placeholder: selected.configured
         ? t("API key stored in Credential Manager")
         : t("API key"),
@@ -212,6 +278,7 @@ function modelPickerPanel(
       h("button", {
         type: "button",
         class: "pn-btn pn-nb-login-btn",
+        "data-focus-key": "nanobot:picker:login",
         text: t("Sign in"),
         disabled: state.pickerBusy || !state.status?.nanobotInstalled,
         onclick: () => cb.onLogin(selected.cliName, modelInput.value),
@@ -224,6 +291,7 @@ function modelPickerPanel(
       h("button", {
         type: "button",
         class: "pn-btn pn-nb-save-key-btn",
+        "data-focus-key": "nanobot:picker:save-key",
         text: t("Save key"),
         disabled: state.pickerBusy,
         onclick: () => {
@@ -238,6 +306,7 @@ function modelPickerPanel(
         h("button", {
           type: "button",
           class: "pn-btn pn-nb-delete-key-btn",
+          "data-focus-key": "nanobot:picker:delete-key",
           text: t("Delete key"),
           disabled: state.pickerBusy,
           onclick: () => cb.onDeleteKey(selected.id),
@@ -250,6 +319,7 @@ function modelPickerPanel(
       h("button", {
         type: "button",
         class: "pn-btn primary pn-nb-save-model-btn",
+        "data-focus-key": "nanobot:picker:save-model",
         text: t("Save"),
         disabled: state.pickerBusy,
         onclick: () =>
@@ -262,9 +332,17 @@ function modelPickerPanel(
     );
   }
 
-  return h(
+  if (!state.pickerMessage) {
+    resetBannerDedupe("nanobot-picker-msg", "polite");
+  }
+  if (!state.pickerError) {
+    resetBannerDedupe("nanobot-picker-err", "assertive");
+  }
+
+  const pickerEl = h(
     "div",
     {
+      id: "pn-nb-picker",
       class: "pn-nb-picker",
       role: "region",
       "aria-label": t("Choose model and account"),
@@ -273,17 +351,19 @@ function modelPickerPanel(
       "div",
       { class: "pn-nb-picker-head" },
       h("div", {
+        id: "pn-nb-picker-title",
         class: "pn-nb-picker-title",
         text: t("Choose model and account"),
       }),
       h("button", {
         type: "button",
         class: "pn-btn",
+        "data-focus-key": "nanobot:picker:close",
         text: t("Close"),
         onclick: cb.onTogglePicker,
       }),
     ),
-    ...groupEls,
+    radiogroup,
     selected
       ? h(
           "div",
@@ -314,21 +394,30 @@ function modelPickerPanel(
               )
             : null,
           state.pickerMessage
-            ? h("div", {
+            ? statusBanner({
                 class: "pn-nb-picker-msg",
                 text: state.pickerMessage,
+                dedupeKey: "nanobot-picker-msg",
               })
             : null,
           state.pickerError
-            ? h("div", {
+            ? alertBanner({
                 class: "pn-nb-picker-err",
                 text: state.pickerError,
+                dedupeKey: "nanobot-picker-err",
               })
             : null,
           h("div", { class: "pn-nb-picker-actions" }, ...actions),
         )
       : null,
   );
+  pickerEl.addEventListener("keydown", (ev: KeyboardEvent) => {
+    if (ev.key !== "Escape") return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    cb.onTogglePicker();
+  });
+  return pickerEl;
 }
 
 export function nanobotPane(
@@ -355,8 +444,9 @@ export function nanobotPane(
         class: state.pickerOpen
           ? "pn-btn primary pn-nb-model-btn"
           : "pn-btn pn-nb-model-btn",
+        "data-focus-key": "nanobot:model-btn",
         "aria-expanded": String(state.pickerOpen),
-        "aria-label": t("Choose model and account"),
+        "aria-controls": "pn-nb-picker",
         text: modelButtonText,
         onclick: cb.onTogglePicker,
       }),
@@ -365,6 +455,7 @@ export function nanobotPane(
       ? h("button", {
           type: "button",
           class: "pn-btn pn-nb-clear",
+          "data-focus-key": "nanobot:clear",
           text: t("Clear conversation"),
           disabled: busy,
           onclick: cb.onClear,
@@ -372,18 +463,25 @@ export function nanobotPane(
       : null,
   );
 
+  if (!state.pickerOpen) {
+    resetBannerDedupe("nanobot-picker-msg", "polite");
+    resetBannerDedupe("nanobot-picker-err", "assertive");
+  }
   const picker = state.pickerOpen ? modelPickerPanel(state, cb) : null;
 
   const banners: HTMLElement[] = [];
   if (status?.ephemeral) {
     banners.push(
-      h("div", {
+      statusBanner({
         class: "pn-nb-ephemeral",
         text: t(
           "System vault unavailable: this conversation stays in memory only.",
         ),
+        dedupeKey: "nanobot-ephemeral",
       }),
     );
+  } else {
+    resetBannerDedupe("nanobot-ephemeral", "polite");
   }
   if (status && !status.nanobotInstalled) {
     banners.push(
@@ -437,6 +535,7 @@ export function nanobotPane(
       "div",
       {
         class: "pn-nb-log",
+        "data-focus-key": "nanobot:log",
         role: "log",
         "aria-live": "polite",
       },
@@ -445,15 +544,20 @@ export function nanobotPane(
     t("Conversation with nanobot"),
   );
 
+  if (!state.error) {
+    resetBannerDedupe("nanobot-error", "assertive");
+  }
   const errorBanner = state.error
-    ? h("div", {
+    ? alertBanner({
         class: "pn-nb-error",
         text: state.error,
+        dedupeKey: "nanobot-error",
       })
     : null;
 
   const textarea = h("textarea", {
     class: "pn-nb-input",
+    "data-focus-key": "nanobot:input",
     rows: "2",
     placeholder: t("Ask nanobot or request work for your agents…"),
     "aria-label": t("nanobot message"),
@@ -483,12 +587,14 @@ export function nanobotPane(
     ? h("button", {
         type: "button",
         class: "pn-btn pn-nb-stop",
+        "data-focus-key": "nanobot:action",
         text: t("Stop"),
         onclick: cb.onStop,
       })
     : h("button", {
         type: "button",
         class: "pn-btn primary pn-nb-send",
+        "data-focus-key": "nanobot:action",
         text: t("Send"),
         disabled: !ready || !state.draft.trim(),
         onclick: submit,

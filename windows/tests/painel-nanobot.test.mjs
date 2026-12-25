@@ -574,3 +574,378 @@ test("NB4: nota de desfecho aparece na conversa distinta de fala do dono e do na
   assert.equal(users.length, 1);
   assert.equal(assistants.length, 0);
 });
+
+test("a11y: streaming delta patches in place without losing focus or resetting scrollTop, and falls back when streaming node is absent", async (t) => {
+  cleanup(t);
+  setLanguage("en");
+
+  let resolveSend;
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [
+        { id: "m-1", role: "user", content: "Hello", ts: 1 },
+        { id: "m-2", role: "assistant", content: "Hi there", ts: 2 },
+      ],
+    }),
+    nanobot_send: () =>
+      new Promise((resolve) => {
+        resolveSend = resolve;
+      }),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  // Focus textarea and press Enter -> input becomes disabled, focus routes to nanobot:action (Stop).
+  const input = page.find(".pn-nb-input")[0];
+  assert.equal(input.getAttribute("data-focus-key"), "nanobot:input");
+  input.focus();
+  input.value = "Stream test";
+  input.fire("input");
+  input.fire("keydown", { key: "Enter", shiftKey: false });
+  await flush();
+
+  const stopBtn = page.find(".pn-nb-stop")[0];
+  assert.ok(stopBtn, "Stop button should render while busy");
+  assert.equal(stopBtn.getAttribute("data-focus-key"), "nanobot:action");
+  assert.equal(
+    document.activeElement,
+    stopBtn,
+    "disabling nanobot:input on sendNanobot must move focus to nanobot:action",
+  );
+
+  // Start streaming -> mounts .pn-nb-msg.streaming.
+  emit("nanobot:event", {
+    kind: "start",
+    messageId: "m-3",
+    text: null,
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+
+  const logBefore = page.find(".pn-nb-log")[0];
+  const streamingMsgBefore = page
+    .find(".pn-nb-msg")
+    .find((el) => el.classList.contains("streaming"));
+  assert.ok(streamingMsgBefore, "streaming message bubble should exist");
+
+  // Simulate user scrolled up in log (not at bottom).
+  logBefore.scrollHeight = 500;
+  logBefore.clientHeight = 200;
+  logBefore.scrollTop = 90;
+
+  const stopBtnBeforeDelta = page.find(".pn-nb-stop")[0];
+  stopBtnBeforeDelta.focus();
+
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "m-3",
+    text: "Chunk 1 ",
+    stopReason: null,
+    error: null,
+  });
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "m-3",
+    text: "Chunk 2",
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+
+  // In-place patch: same DOM nodes, focus unchanged, scrollTop preserved.
+  assert.equal(page.find(".pn-nb-log")[0], logBefore);
+  assert.equal(document.activeElement, stopBtnBeforeDelta);
+  assert.equal(logBefore.scrollTop, 90);
+  assert.equal(
+    streamingMsgBefore.querySelector(".pn-nb-msg-text").textContent,
+    "Chunk 1 Chunk 2",
+  );
+
+  // When scrolled to bottom, delta sticks scrollTop to scrollHeight.
+  logBefore.scrollTop = 300;
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "m-3",
+    text: " Chunk 3",
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+  assert.equal(logBefore.scrollTop, 500);
+
+  // Resolve send ack (triggers draw) while scrolled up -> draw() preserves scrollTop.
+  logBefore.scrollTop = 75;
+  resolveSend({
+    userMessage: { id: "m-u", role: "user", content: "Stream test", ts: 3 },
+    assistantMessageId: "m-3",
+  });
+  await flush();
+  assert.equal(page.find(".pn-nb-log")[0].scrollTop, 75);
+
+  // Edge case: delta arrives when .pn-nb-msg.streaming is not in DOM -> falls back to draw().
+  const existingStreaming = page
+    .find(".pn-nb-msg")
+    .find((el) => el.classList.contains("streaming"));
+  existingStreaming.remove();
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "m-3",
+    text: " Chunk 4",
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+  const remountedStreaming = page
+    .find(".pn-nb-msg")
+    .find((el) => el.classList.contains("streaming"));
+  assert.ok(
+    remountedStreaming,
+    "delta must fall back to draw() when streaming bubble is missing",
+  );
+  assert.match(remountedStreaming.textContent, /Chunk 4/);
+});
+
+test("a11y: picker uses unified radiogroup with roving tabindex, arrow/Home/End navigation, Escape dismissal, and pickerBusy focus routing", async (t) => {
+  cleanup(t);
+  setLanguage("en");
+
+  let closePainelCount = 0;
+  let windowKeydown = null;
+  const origWinAdd = window.addEventListener;
+  window.addEventListener = (type, fn) => {
+    if (type === "keydown") windowKeydown = fn;
+  };
+  t.after(() => {
+    window.addEventListener = origWinAdd;
+  });
+
+  let resolveSaveModel;
+  fakeRust({
+    nanobot_state: () => ({ status: readyStatus(), messages: [] }),
+    nanobot_set_model: () =>
+      new Promise((resolve) => {
+        resolveSaveModel = resolve;
+      }),
+  });
+
+  const painel = buildPainel({
+    closePainel: () => {
+      closePainelCount++;
+    },
+    decide: () => {},
+    showCardFor: () => {},
+    openChat: () => {},
+  });
+  mounted.push(painel);
+  const page = painel.el;
+
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  // Model button accessible name matches visible text (no overriding aria-label) and sets aria-controls.
+  const modelBtn = page.find(".pn-nb-model-btn")[0];
+  assert.equal(modelBtn.getAttribute("aria-label"), null);
+  assert.equal(modelBtn.textContent, "Model: ollama/llama3.2");
+  assert.equal(modelBtn.getAttribute("aria-controls"), "pn-nb-picker");
+  assert.equal(modelBtn.getAttribute("data-focus-key"), "nanobot:model-btn");
+
+  modelBtn.focus();
+  modelBtn.fire("click");
+  await flush();
+
+  const picker = page.find(".pn-nb-picker")[0];
+  assert.equal(picker.id, "pn-nb-picker");
+
+  // Single unified role="radiogroup" labeled by .pn-nb-picker-title.
+  const radiogroups = picker.querySelectorAll('[role="radiogroup"]');
+  assert.equal(radiogroups.length, 1);
+  const titleEl = picker.querySelector(".pn-nb-picker-title");
+  assert.equal(radiogroups[0].getAttribute("aria-labelledby"), titleEl.id);
+
+  // Three category lists with role="group" labeled by their .pn-nb-picker-group-label.
+  const groups = picker.querySelectorAll('[role="group"]');
+  assert.equal(groups.length, 3);
+  for (const grp of groups) {
+    const labelId = grp.getAttribute("aria-labelledby");
+    assert.ok(labelId, "group must have aria-labelledby");
+    const labelEl = picker.querySelector(`#${labelId}`);
+    assert.ok(labelEl, `expected label #${labelId}`);
+    assert.ok(labelEl.classList.contains("pn-nb-picker-group-label"));
+  }
+
+  // Roving tabindex: only checked radio ("ollama") has tabindex="0".
+  const getRadios = () => page.find(".pn-nb-provider");
+  const initialRadios = getRadios();
+  assert.equal(initialRadios.length, 7);
+  for (const r of initialRadios) {
+    const isOllama = r.getAttribute("data-provider") === "ollama";
+    assert.equal(r.getAttribute("aria-checked"), isOllama ? "true" : "false");
+    assert.equal(r.getAttribute("tabindex"), isOllama ? "0" : "-1");
+    assert.equal(
+      r.getAttribute("data-focus-key"),
+      `nanobot:provider:${r.getAttribute("data-provider")}`,
+    );
+  }
+
+  // ArrowRight from ollama (index 5) -> lm_studio (index 6), then wraps to openai_codex (index 0).
+  const ollamaRadio = initialRadios.find(
+    (r) => r.getAttribute("data-provider") === "ollama",
+  );
+  ollamaRadio.focus();
+  ollamaRadio.fire("keydown", { key: "ArrowRight" });
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:provider:lm_studio",
+  );
+  assert.equal(document.activeElement.getAttribute("aria-checked"), "true");
+  assert.equal(document.activeElement.getAttribute("tabindex"), "0");
+
+  document.activeElement.fire("keydown", { key: "ArrowDown" });
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:provider:openai_codex",
+  );
+
+  // ArrowLeft wraps back to lm_studio (last item).
+  document.activeElement.fire("keydown", { key: "ArrowLeft" });
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:provider:lm_studio",
+  );
+
+  // Home -> first item, End -> last item.
+  document.activeElement.fire("keydown", { key: "Home" });
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:provider:openai_codex",
+  );
+  document.activeElement.fire("keydown", { key: "End" });
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:provider:lm_studio",
+  );
+
+  // pickerBusy keeps focus on nanobot:picker:close instead of falling back by prevIndex.
+  const saveBtn = page.find(".pn-nb-save-model-btn")[0];
+  saveBtn.focus();
+  saveBtn.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:picker:close",
+    "pickerBusy must route focus to nanobot:picker:close",
+  );
+
+  resolveSaveModel(readyStatus({ model: "lm_studio/local-model" }));
+  await flush();
+
+  // Escape inside picker closes only the picker and returns focus to nanobot:model-btn.
+  const modelInput = page.find(".pn-nb-model-input")[0];
+  modelInput.focus();
+  const escEv = modelInput.fire("keydown", { key: "Escape" });
+  await flush();
+  assert.equal(escEv.defaultPrevented, true);
+  assert.equal(page.find(".pn-nb-picker").length, 0);
+  assert.equal(closePainelCount, 0);
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:model-btn",
+  );
+
+  // Reopen picker and trigger window-level Escape: still closes only picker.
+  page.find(".pn-nb-model-btn")[0].fire("click");
+  await flush();
+  assert.equal(page.find(".pn-nb-picker").length, 1);
+  assert.ok(windowKeydown, "expected window keydown listener");
+  windowKeydown({
+    key: "Escape",
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopImmediatePropagation() {},
+  });
+  await flush();
+  assert.equal(page.find(".pn-nb-picker").length, 0);
+  assert.equal(closePainelCount, 0);
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "nanobot:model-btn",
+  );
+
+  // With picker closed, window Escape closes the Painel as before.
+  windowKeydown({
+    key: "Escape",
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopImmediatePropagation() {},
+  });
+  assert.equal(closePainelCount, 1);
+});
+
+test("a11y: Nanobot status and error banners use shared live-region roles", async (t) => {
+  cleanup(t);
+  setLanguage("en");
+
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus({ ephemeral: true, error: "Connection failed" }),
+      messages: [],
+    }),
+    nanobot_set_model: () => readyStatus({ ephemeral: true }),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const ephemeral = page.find(".pn-nb-ephemeral")[0];
+  assert.ok(ephemeral, "ephemeral banner should render");
+  assert.equal(ephemeral.getAttribute("role"), "status");
+  assert.equal(ephemeral.getAttribute("aria-live"), "off");
+
+  const errorBanner = page.find(".pn-nb-error")[0];
+  assert.ok(errorBanner, "error banner should render");
+  assert.equal(errorBanner.getAttribute("role"), "alert");
+  assert.equal(errorBanner.getAttribute("aria-live"), "off");
+
+  // Open picker and trigger validation error -> .pn-nb-picker-err uses role="alert".
+  page.find(".pn-nb-model-btn")[0].fire("click");
+  await flush();
+  const modelInput = page.find(".pn-nb-model-input")[0];
+  modelInput.value = "";
+  modelInput.fire("input");
+  page.find(".pn-nb-save-model-btn")[0].fire("click");
+  await flush();
+
+  const pickerErr = page.find(".pn-nb-picker-err")[0];
+  assert.ok(pickerErr, "picker error banner should render");
+  assert.equal(pickerErr.getAttribute("role"), "alert");
+  assert.equal(pickerErr.getAttribute("aria-live"), "off");
+
+  // Save valid model -> .pn-nb-picker-msg uses role="status".
+  const modelInput2 = page.find(".pn-nb-model-input")[0];
+  modelInput2.value = "ollama/llama3.2";
+  modelInput2.fire("input");
+  page.find(".pn-nb-save-model-btn")[0].fire("click");
+  await flush();
+
+  const pickerMsg = page.find(".pn-nb-picker-msg")[0];
+  assert.ok(pickerMsg, "picker status message should render");
+  assert.equal(pickerMsg.getAttribute("role"), "status");
+  assert.equal(pickerMsg.getAttribute("aria-live"), "off");
+});
