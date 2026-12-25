@@ -2580,6 +2580,32 @@ button.hub-correct-chip:focus-visible {
   font-size: 11px;
 }
 
+.hub-insights-body,
+.hub-insights-stats {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.hub-session-history-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.hub-session-history-results {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hub-session-history-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .hub-app-bar {
   display: flex;
   flex-direction: column;
@@ -2590,6 +2616,10 @@ button.hub-correct-chip:focus-visible {
   display: flex;
   justify-content: space-between;
   font-size: 13px;
+}
+
+.hub-app-bar .top b {
+  font-weight: 500;
 }
 
 .hub-app-bar .top span {

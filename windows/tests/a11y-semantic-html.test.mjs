@@ -248,7 +248,7 @@ test("Statistics page exposes continuous h1-h4 heading hierarchy and accessible 
       ["H3", "By day"],
       ["H3", "By project"],
       ["H3", "Recent sessions"],
-      ["H3", "Recent sessions"],
+      ["H3", "History"],
       ["H4", "lumen · 1"],
     ],
   );
