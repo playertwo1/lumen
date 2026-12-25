@@ -95,6 +95,7 @@ mod smtc;
 mod sounds;
 mod speech;
 mod spotify;
+mod sync_contract;
 mod sync_ext;
 mod tasks;
 mod text_fold;
@@ -2265,6 +2266,7 @@ pub fn run() {
             notes::notes_state,
             notes::notes_list,
             notes::notes_get,
+            notes::notes_search,
             notes::notes_start,
             notes::notes_idea,
             notes::notes_stop,

@@ -1,0 +1,362 @@
+[
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-001",
+    "device_id": "dev-syn-pc-01",
+    "origin_role": "pc",
+    "entity_type": "peer_info",
+    "entity_id": "dev-syn-pc-01",
+    "base_version": 0,
+    "new_version": 1,
+    "updated_at": "2027-01-10T12:00:00Z",
+    "payload": {
+      "id": "dev-syn-pc-01",
+      "app": "lumen",
+      "app_version": "0.0.0-syn",
+      "entity_types": [
+        "task",
+        "preference",
+        "persona",
+        "note_comment"
+      ],
+      "chunks": true,
+      "version": 1,
+      "deleted_at": null
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-002",
+    "device_id": "dev-syn-phone-01",
+    "origin_role": "phone",
+    "entity_type": "peer_info",
+    "entity_id": "dev-syn-phone-01",
+    "base_version": 0,
+    "new_version": 1,
+    "updated_at": "2027-01-10T12:01:00Z",
+    "payload": {
+      "id": "dev-syn-phone-01",
+      "app": "segundamente",
+      "app_version": "0.0.0-syn",
+      "entity_types": [
+        "task",
+        "preference",
+        "persona",
+        "note",
+        "note_comment"
+      ],
+      "chunks": true,
+      "version": 1,
+      "deleted_at": null
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-003",
+    "device_id": "dev-syn-phone-01",
+    "origin_role": "phone",
+    "entity_type": "preference",
+    "entity_id": "todo.shortcuts",
+    "base_version": 0,
+    "new_version": 1,
+    "updated_at": "2027-01-10T12:02:00Z",
+    "payload": {
+      "id": "todo.shortcuts",
+      "enabled_date_shortcuts": [
+        "today",
+        "tomorrow",
+        "nextMonday"
+      ],
+      "time_shortcuts_minutes": [
+        540,
+        840,
+        1200
+      ],
+      "default_alert_minutes": 20,
+      "version": 1,
+      "deleted_at": null
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-004",
+    "device_id": "dev-syn-pc-01",
+    "origin_role": "pc",
+    "entity_type": "preference",
+    "entity_id": "comment.settings",
+    "base_version": 1,
+    "new_version": 2,
+    "updated_at": "2027-01-10T12:03:00Z",
+    "payload": {
+      "id": "comment.settings",
+      "enable_character_comment": true,
+      "max_comment_characters": 4,
+      "version": 2,
+      "deleted_at": null
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-005",
+    "device_id": "dev-syn-phone-01",
+    "origin_role": "phone",
+    "entity_type": "persona",
+    "entity_id": "socio_tecnico",
+    "base_version": 0,
+    "new_version": 1,
+    "updated_at": "2027-01-10T12:04:00Z",
+    "payload": {
+      "id": "socio_tecnico",
+      "name": "Sócio técnico",
+      "persona": "Persona sintética: fala direta.\n\n## Política de comentários\nResponda quando:\n- Há uma decisão técnica.",
+      "tags": [
+        "produto",
+        "decisão"
+      ],
+      "enabled": true,
+      "avatar": "asset://characters/socio_tecnico.png",
+      "is_primary_companion": true,
+      "interest_filter": "Decisões técnicas.",
+      "first_message": "O que está na mesa hoje?",
+      "system_prompt_override": null,
+      "post_history_instructions": null,
+      "mes_example": null,
+      "version": 1,
+      "deleted_at": null
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-006",
+    "device_id": "dev-syn-pc-01",
+    "origin_role": "pc",
+    "entity_type": "persona",
+    "entity_id": "socio_tecnico",
+    "base_version": 1,
+    "new_version": 2,
+    "updated_at": "2027-01-10T12:05:00Z",
+    "payload": {
+      "id": "socio_tecnico",
+      "name": "Sócio técnico",
+      "persona": "Persona sintética: fala direta.\n\n## Política de comentários\nResponda quando:\n- Há uma decisão técnica.",
+      "tags": [
+        "produto",
+        "decisão"
+      ],
+      "enabled": false,
+      "avatar": "asset://characters/socio_tecnico.png",
+      "is_primary_companion": true,
+      "interest_filter": "Decisões técnicas.",
+      "first_message": "O que está na mesa hoje?",
+      "system_prompt_override": null,
+      "post_history_instructions": null,
+      "mes_example": null,
+      "version": 2,
+      "deleted_at": null,
+      "role": "Colega de produto",
+      "identity": "Persona sintética: fala direta.",
+      "user_profile": "",
+      "rules": "Responda quando:\n- Há uma decisão técnica.",
+      "color": "#6C5CE7"
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-007",
+    "device_id": "dev-syn-phone-01",
+    "origin_role": "phone",
+    "entity_type": "persona",
+    "entity_id": "6",
+    "base_version": 2,
+    "new_version": 3,
+    "updated_at": "2027-01-10T12:06:00Z",
+    "payload": {
+      "id": "6",
+      "version": 3,
+      "deleted_at": "2027-01-10T12:06:00Z"
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-008",
+    "device_id": "dev-syn-pc-01",
+    "origin_role": "pc",
+    "entity_type": "note",
+    "entity_id": "note-syn-001",
+    "base_version": 0,
+    "new_version": 1,
+    "updated_at": "2027-01-10T13:00:00Z",
+    "payload": {
+      "id": "note-syn-001",
+      "title": "Reunião sintética",
+      "title_edited": false,
+      "start": 1799582400000,
+      "end": 1799584200000,
+      "start_local": "2027-01-10 09:00",
+      "app": "Teams",
+      "status": "ready",
+      "speakers": [
+        {
+          "id": "s1",
+          "name": "Eu",
+          "color": 0,
+          "is_me": true
+        },
+        {
+          "id": "s2",
+          "name": "Pessoa Exemplo",
+          "color": 1,
+          "is_me": false
+        }
+      ],
+      "lines": [
+        {
+          "id": "l1",
+          "speaker": "s1",
+          "start": 0.0,
+          "end": 2.5,
+          "text": "Vamos começar."
+        },
+        {
+          "id": "l2",
+          "speaker": "s2",
+          "start": 2.5,
+          "end": 6.25,
+          "text": "A revisão ficou para amanhã."
+        }
+      ],
+      "summary": "A revisão ficou para amanhã.",
+      "key_points": [
+        "Revisão adiada"
+      ],
+      "todos": [
+        {
+          "id": "td1",
+          "text": "Marcar a revisão",
+          "owner": "Eu",
+          "due": null,
+          "done": false
+        }
+      ],
+      "version": 1,
+      "deleted_at": null
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-009",
+    "device_id": "dev-syn-pc-01",
+    "origin_role": "pc",
+    "entity_type": "note",
+    "entity_id": "note-syn-002",
+    "base_version": 0,
+    "new_version": 1,
+    "updated_at": "2027-01-10T13:01:00Z",
+    "payload": {
+      "part": "eyJpZCI6Im5vdGUtc3luLTAwMiIsInRpdGxlIjoiTm90YSBlbSBwYXJ0ZXMg4oCUIGHD"
+    },
+    "chunk": {
+      "index": 0,
+      "count": 2,
+      "sha256": "7b63548a718bd1e403a0b4283eba4ea5ca618efc077b99a23161b1e395bbfb8b"
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-009",
+    "device_id": "dev-syn-pc-01",
+    "origin_role": "pc",
+    "entity_type": "note",
+    "entity_id": "note-syn-002",
+    "base_version": 0,
+    "new_version": 1,
+    "updated_at": "2027-01-10T13:01:00Z",
+    "payload": {
+      "part": "p8OjbyBlIHJldmlzw6NvIiwidGl0bGVfZWRpdGVkIjpmYWxzZSwic3RhcnQiOjE3OTk1ODI0MDAwMDAsImVuZCI6bnVsbCwic3RhcnRfbG9jYWwiOiIyMDI3LTAxLTEwIDA5OjAwIiwiYXBwIjpudWxsLCJzdGF0dXMiOiJyZWFkeSIsInNwZWFrZXJzIjpbeyJpZCI6InMxIiwibmFtZSI6IkV1IiwiY29sb3IiOjAsImlzX21lIjp0cnVlfSx7ImlkIjoiczIiLCJuYW1lIjoiUGVzc29hIEV4ZW1wbG8iLCJjb2xvciI6MSwiaXNfbWUiOmZhbHNlfV0sImxpbmVzIjpbeyJpZCI6ImwxIiwic3BlYWtlciI6InMxIiwic3RhcnQiOjAuMCwiZW5kIjoyLjUsInRleHQiOiJWYW1vcyBjb21lw6dhci4ifSx7ImlkIjoibDIiLCJzcGVha2VyIjoiczIiLCJzdGFydCI6Mi41LCJlbmQiOjYuMjUsInRleHQiOiJBIHJldmlzw6NvIGZpY291IHBhcmEgYW1hbmjDoy4ifV0sInN1bW1hcnkiOm51bGwsImtleV9wb2ludHMiOltdLCJ0b2RvcyI6W10sInZlcnNpb24iOjEsImRlbGV0ZWRfYXQiOm51bGx9"
+    },
+    "chunk": {
+      "index": 1,
+      "count": 2,
+      "sha256": "7b63548a718bd1e403a0b4283eba4ea5ca618efc077b99a23161b1e395bbfb8b"
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-010",
+    "device_id": "dev-syn-pc-01",
+    "origin_role": "pc",
+    "entity_type": "note_comment",
+    "entity_id": "com-syn-001",
+    "base_version": 0,
+    "new_version": 1,
+    "updated_at": "2027-01-10T13:02:00Z",
+    "payload": {
+      "id": "com-syn-001",
+      "note_id": "note-syn-001",
+      "character_id": "socio_tecnico",
+      "character_name": "Sócio técnico",
+      "author_kind": "persona",
+      "content": "Quem decide a nova data?",
+      "reply_to_id": null,
+      "created_at": "2027-01-10T13:02:00Z",
+      "version": 1,
+      "deleted_at": null
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-011",
+    "device_id": "dev-syn-phone-01",
+    "origin_role": "phone",
+    "entity_type": "note_comment",
+    "entity_id": "com-syn-002",
+    "base_version": 0,
+    "new_version": 1,
+    "updated_at": "2027-01-10T13:10:00Z",
+    "payload": {
+      "id": "com-syn-002",
+      "note_id": "note-syn-001",
+      "character_id": "user",
+      "character_name": "Você",
+      "author_kind": "user",
+      "content": "Eu decido amanhã cedo.",
+      "reply_to_id": "com-syn-001",
+      "created_at": "2027-01-10T13:10:00Z",
+      "version": 1,
+      "deleted_at": null
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-012",
+    "device_id": "dev-syn-phone-01",
+    "origin_role": "phone",
+    "entity_type": "note_comment",
+    "entity_id": "com-syn-002",
+    "base_version": 1,
+    "new_version": 2,
+    "updated_at": "2027-01-10T13:20:00Z",
+    "payload": {
+      "id": "com-syn-002",
+      "note_id": "note-syn-001",
+      "version": 2,
+      "deleted_at": "2027-01-10T13:20:00Z"
+    }
+  },
+  {
+    "contract_version": 1,
+    "mutation_id": "mut-syn-v11-013",
+    "device_id": "dev-syn-pc-01",
+    "origin_role": "pc",
+    "entity_type": "note",
+    "entity_id": "note-syn-001",
+    "base_version": 1,
+    "new_version": 2,
+    "updated_at": "2027-01-10T13:30:00Z",
+    "payload": {
+      "id": "note-syn-001",
+      "version": 2,
+      "deleted_at": "2027-01-10T13:30:00Z"
+    }
+  }
+]

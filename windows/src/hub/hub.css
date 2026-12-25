@@ -3378,6 +3378,45 @@ input.hub-input.notes-search-input {
   padding-left: 32px;
 }
 
+.notes-filter-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 6px;
+}
+
+select.hub-input.notes-filter-origin,
+input.hub-input.notes-filter-date {
+  width: 100%;
+  min-width: 0;
+  padding: 5px 8px;
+  font-size: 12px;
+}
+
+.notes-search-snippet {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  font: 400 12px/1.4 var(--font);
+  color: var(--hub-muted);
+  word-break: break-word;
+}
+
+.notes-search-mark {
+  background: color-mix(in srgb, var(--hub-accent) 28%, transparent);
+  color: var(--hub-text);
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+.hub-line.is-search-match {
+  background: color-mix(in srgb, var(--hub-accent) 14%, transparent);
+  border-radius: var(--radius-md);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--hub-accent) 42%, transparent);
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
 .notes-items {
   display: flex;
   flex-direction: column;

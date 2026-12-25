@@ -7,7 +7,7 @@
 ## Checklist
 
 - [ ] **Anotador** (A0 e A1 feitas na 0.7.42; [spec](../superpowers/specs/2026-12-03-anotador-inbox-busca.md), [plano](../superpowers/plans/2026-12-03-anotador-inbox-busca.md), [histórico](../arquivadas/etapas/anotador-inbox-busca.md)). Cada uma num PR, com revisão independente, medição e o que ficou `NOT_RUN`. `código`
-  - [ ] **A2, busca local:** filtros, trechos e resultado que abre a origem; offline e com histórico, sem travar; validar no Windows. Encerra o MVP. `código`
+  - [ ] **A2, busca local:** filtros, trechos e resultado que abre a origem; offline e com histórico, sem travar; validar no Windows. Encerra o MVP. Código pronto em 25/12/2026 (`notes_search`, filtros combinados de origem/data, snippets com `<mark>`, debounce/`searchSeq` e salto por `lineId`; sintético Rust e JS PASS); teste real no Windows pendente. `teste do dono`
   - [ ] **A3, vínculos:** vínculos manuais e links de volta, com IDs estáveis, sem duplicar; renomear ou arquivar não quebra. Código na `main` (PR #540, 17/12/2026), sintético PASS; teste real pendente. `teste do dono`
   - [ ] **A6, busca semântica:** investigar notas relacionadas e só propor se mostrar ganho sobre a busca textual, com custo aceitável e fontes confiáveis. `código`
 
