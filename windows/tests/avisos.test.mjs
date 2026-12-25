@@ -972,3 +972,148 @@ test("promise-focus rola até o cartão da promessa aberta e move o foco para el
   );
   ctx.onLeave?.();
 });
+
+test("followUp de e-mail não navega para kanban e mostra confirmação de rascunho pessoal", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  const emailFollowUp = {
+    id: "em-follow:em-abc123",
+    kind: "followUp",
+    sub: "",
+    atMs: 2,
+    name: "Carla Sintética",
+    text: "Proposta revisada — enviado há 4 dias",
+    hasDraft: true,
+    promiseId: "",
+    channel: "email",
+  };
+  const calls = [];
+  const navigated = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view")
+      return view({ avisos: [emailFollowUp], promises: [] });
+    if (cmd === "proativo_followup_draft")
+      return view({ avisos: [], promises: [] });
+    if (cmd === "prepared_actions_list") return [];
+    return view();
+  };
+  const page = root();
+  const ctx = { ...makeCtx(), navigate: (id) => navigated.push(id) };
+  await avisosPage(page, ctx);
+  await flush();
+
+  const cobrar = page.find("button").find((b) => b.textContent === "Cobrar");
+  assert.ok(cobrar, "botão Cobrar presente no cartão FollowUp de e-mail");
+  cobrar.fire("click");
+  await flush();
+
+  assert.ok(
+    calls.some(
+      ([cmd, args]) =>
+        cmd === "proativo_followup_draft" && args?.id === "em-follow:em-abc123",
+    ),
+    "dispara proativo_followup_draft para aviso de e-mail",
+  );
+  assert.deepEqual(navigated, [], "não deve navegar para kanban em e-mail");
+  assert.ok(
+    page.textContent.includes(
+      "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado.",
+    ),
+    "mostra confirmação de rascunho salvo na conta pessoal",
+  );
+  ctx.onLeave?.();
+});
+
+test("promessa de e-mail pula kanban e mostra feedback de e-mail; promessa de WhatsApp mantém kanban", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  const emailPromise = {
+    id: "pr-em-1",
+    name: "Bruno Sintético",
+    date: "2026-12-12",
+    why: null,
+    state: "open",
+    said: "Envio o contrato amanhã.",
+    context: [{ who: "me", text: "Assunto: Contrato Q4" }],
+    channel: "email",
+  };
+  const waPromise = {
+    id: "pr-wa-1",
+    name: "Ana Sintética",
+    date: null,
+    why: null,
+    state: "open",
+    said: "Te mando o resumo hoje.",
+    context: [],
+    channel: "whatsapp",
+  };
+  const calls = [];
+  const navigated = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view")
+      return view({ avisos: [], promises: [emailPromise, waPromise] });
+    if (cmd === "proativo_promise_prepare_reply")
+      return view({ avisos: [], promises: [emailPromise, waPromise] });
+    if (cmd === "prepared_actions_list") return [];
+    return view();
+  };
+  const page = root();
+  const ctx = { ...makeCtx(), navigate: (id) => navigated.push(id) };
+  await avisosPage(page, ctx);
+  await flush();
+
+  const emailCard = page.querySelector('[data-promise-id="pr-em-1"]');
+  const emailReplyBtn = emailCard
+    .find("button")
+    .find((b) => b.textContent === "Preparar resposta");
+  assert.ok(
+    emailReplyBtn,
+    "botão Preparar resposta presente na promessa de e-mail",
+  );
+  emailReplyBtn.fire("click");
+  await flush();
+
+  assert.ok(
+    calls.some(
+      ([cmd, args]) =>
+        cmd === "proativo_promise_prepare_reply" && args?.id === "pr-em-1",
+    ),
+  );
+  assert.deepEqual(navigated, [], "promessa de e-mail não navega para kanban");
+  assert.ok(
+    page.textContent.includes(
+      "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado.",
+    ),
+    "mostra feedback de rascunho pessoal para promessa de e-mail",
+  );
+
+  const waCard = page.querySelector('[data-promise-id="pr-wa-1"]');
+  const waReplyBtn = waCard
+    .find("button")
+    .find((b) => b.textContent === "Preparar resposta");
+  assert.ok(
+    waReplyBtn,
+    "botão Preparar resposta presente na promessa de WhatsApp",
+  );
+  waReplyBtn.fire("click");
+  await flush();
+
+  assert.deepEqual(
+    navigated,
+    ["kanban"],
+    "promessa de WhatsApp continua navegando para kanban",
+  );
+  assert.ok(
+    page.textContent.includes(
+      "Rascunho preparado para aprovação no Quadro de conversas. Nada foi enviado.",
+    ),
+    "mostra feedback de Quadro de conversas para promessa de WhatsApp",
+  );
+  ctx.onLeave?.();
+});
