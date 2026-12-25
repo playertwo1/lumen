@@ -61,11 +61,14 @@ import {
   type McAgente,
   McBridge,
   McDelegarBridge,
+  McFilaBridge,
   type McModoDelegacao,
   type McPreviaDelegacao,
   type McPreviaTransferencia,
+  type McProjetoRegra,
   type McRegistroDelegacao,
   type McVisao,
+  type McVisaoFilaProjeto,
   moveTargets,
   openTodosCount,
   parseMcDelegarError,
@@ -948,6 +951,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let mcTransfPendencias = "";
   let mcPreviaTransf: McPreviaTransferencia | null = null;
   let mcTransfError: string | null = null;
+  let mcFilaVisao: McVisaoFilaProjeto | null = null;
+  let mcFilaLoading = false;
+  let mcFilaSaving = false;
+  let mcFilaSeq = 0;
+  let techCards: TechCardProjection[] = [];
+  let mcFilaError: string | null = null;
   const terminalOverrides = new Map<KanbanColumn, boolean>(
     savedState?.terminalOverrides ?? [],
   );
@@ -1254,6 +1263,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       viewMode = mode;
       persistState();
       syncViewPills();
+      if (viewMode === "tecnico") {
+        void loadFila(activeFilaRepo());
+      }
       draw();
     });
     viewButtons.set(mode, pill);
@@ -2204,7 +2216,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     draw();
   }
 
-  function openDelegarForm(item: TechCardProjection) {
+  function openDelegarForm(
+    item: TechCardProjection,
+    suggestedAgent?: McAgente,
+  ) {
     mcRecordFormItem = null;
     mcRecordError = null;
     mcTransfItem = null;
@@ -2212,10 +2227,349 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     mcPreviaTransf = null;
     mcTransfError = null;
     mcDelegarItem = item;
+    if (suggestedAgent) {
+      mcDelegarAgente = suggestedAgent;
+    }
     mcPrevia = null;
     mcDelegarError = null;
     mcDelegarCanPlanFallback = false;
     draw();
+  }
+
+  function activeFilaRepo(projects: readonly string[] = []): string | null {
+    if (techProjectFilter !== ALL_PROJECTS_FILTER) {
+      return techProjectFilter.includes("/") ? techProjectFilter : null;
+    }
+    const fromMc = mcVisao?.projetos.find((p) => p.repo.includes("/"))?.repo;
+    if (fromMc) return fromMc;
+    return projects.find((p) => p.includes("/")) ?? null;
+  }
+
+  async function loadFila(repo: string | null) {
+    // Uma leitura mais nova (ou uma mudança de configuração) descarta a anterior.
+    const seq = ++mcFilaSeq;
+    mcFilaLoading = false;
+    mcFilaError = null;
+    const projeto = filaProjeto(repo);
+    // Com a fila desligada, pausada ou em pausa global não consultamos leitura de cota.
+    if (
+      !repo ||
+      !projeto?.fila_habilitada ||
+      projeto.fila_pausada ||
+      mcVisao?.pausa_global
+    ) {
+      mcFilaVisao = null;
+      return;
+    }
+    mcFilaLoading = true;
+    const res = await McFilaBridge.ler(repo);
+    if (left || seq !== mcFilaSeq) return;
+    mcFilaLoading = false;
+    mcFilaVisao = res.ok ? res.value : null;
+    mcFilaError = res.ok ? null : res.error;
+    if (viewMode === "tecnico") draw();
+  }
+
+  function filaProjeto(repo: string | null): McProjetoRegra | null {
+    if (!repo) return null;
+    return (
+      mcVisao?.projetos.find(
+        (p) => p.repo.toLowerCase() === repo.toLowerCase(),
+      ) ?? null
+    );
+  }
+
+  async function saveFilaConfig(
+    repo: string,
+    patch: Partial<
+      Pick<
+        McProjetoRegra,
+        "fila_habilitada" | "fila_pausada" | "fila_limite" | "agente_preferido"
+      >
+    >,
+  ) {
+    if (mcFilaSaving) return;
+    mcFilaSaving = true;
+    // Descarta leitura em andamento: pausar ou desligar vale na hora.
+    mcFilaSeq += 1;
+    mcFilaLoading = false;
+    mcFilaError = null;
+    const anterior = filaProjeto(repo);
+    const novo = { ...anterior, ...patch };
+    const trocar = (regra: McProjetoRegra) => {
+      if (!mcVisao) return;
+      const idx = mcVisao.projetos.findIndex(
+        (p) => p.repo.toLowerCase() === repo.toLowerCase(),
+      );
+      if (idx >= 0) mcVisao.projetos[idx] = regra;
+      else mcVisao.projetos.push(regra);
+    };
+    if (anterior) trocar({ ...anterior, ...patch });
+    if (!novo.fila_habilitada || novo.fila_pausada) mcFilaVisao = null;
+    draw();
+    const res = await McFilaBridge.salvarConfig(
+      repo,
+      Boolean(novo.fila_habilitada),
+      Boolean(novo.fila_pausada),
+      novo.fila_limite ?? null,
+      novo.agente_preferido ?? null,
+    );
+    mcFilaSaving = false;
+    if (left) return;
+    if (res.ok) {
+      trocar(res.value);
+      void loadFila(activeFilaRepo());
+    } else {
+      // Não gravou: volta a mostrar o que está valendo.
+      if (anterior) trocar(anterior);
+      mcFilaError = res.error;
+    }
+    if (viewMode === "tecnico") draw();
+  }
+
+  function renderFilaPanel(projects: readonly string[]): HTMLElement | null {
+    const repo = activeFilaRepo(projects);
+    if (!repo) return null;
+    const projeto = filaProjeto(repo);
+    const habilitada = Boolean(projeto?.fila_habilitada);
+    const pausada = Boolean(projeto?.fila_pausada);
+    const limiteAtual = clampTechWipLimit(
+      projeto?.fila_limite ?? projeto?.wip_limit ?? techWipLimit,
+    );
+
+    const enableInput = h("input", {
+      type: "checkbox",
+      "data-focus-key": "kb-mc-fila-enable",
+      "aria-label": t("Enable recommendation queue"),
+    }) as HTMLInputElement;
+    enableInput.checked = habilitada;
+    enableInput.addEventListener("change", () => {
+      void saveFilaConfig(repo, { fila_habilitada: enableInput.checked });
+    });
+
+    const pauseBtn = withFocusKey(
+      button(
+        pausada ? t("Resume queue") : t("Pause queue now"),
+        () => {
+          void saveFilaConfig(repo, { fila_pausada: !pausada });
+        },
+        pausada ? "primary" : "subtle",
+        true,
+      ),
+      "kb-mc-fila-pause",
+    );
+    pauseBtn.disabled = !habilitada || mcFilaSaving;
+    enableInput.disabled = mcFilaSaving;
+
+    const limitInput = h("input", {
+      type: "number",
+      class: "kb-tech-wip-input",
+      "data-focus-key": "kb-mc-fila-limit",
+      min: String(MIN_TECH_WIP_LIMIT),
+      max: String(MAX_TECH_WIP_LIMIT),
+      value: String(limiteAtual),
+      "aria-label": t("Queue limit"),
+    }) as HTMLInputElement;
+    limitInput.value = String(limiteAtual);
+    limitInput.addEventListener("change", () => {
+      const parsed = clampTechWipLimit(Number.parseInt(limitInput.value, 10));
+      limitInput.value = String(parsed);
+      void saveFilaConfig(repo, { fila_limite: parsed });
+    });
+
+    limitInput.disabled = mcFilaSaving;
+
+    const preferSelect = h("select", {
+      class: "kb-account",
+      "data-focus-key": "kb-mc-fila-prefer",
+      "aria-label": t("Preferred agent"),
+    }) as HTMLSelectElement;
+    preferSelect.append(h("option", { value: "", text: t("No preference") }));
+    for (const ag of ["claude", "codex", "antigravity"] as McAgente[]) {
+      preferSelect.append(h("option", { value: ag, text: ag }));
+    }
+    preferSelect.value = projeto?.agente_preferido ?? "";
+    preferSelect.disabled = mcFilaSaving;
+    preferSelect.addEventListener("change", () => {
+      void saveFilaConfig(repo, {
+        agente_preferido: (preferSelect.value || null) as McAgente | null,
+      });
+    });
+
+    const panel = h(
+      "div",
+      { class: "kb-tech-mc-fila", "data-fila-repo": repo },
+      h("strong", {
+        class: "kb-tech-fila-title",
+        text: t("Queue for {repo}", { repo }),
+      }),
+      h(
+        "div",
+        { class: "kb-tech-controls" },
+        h(
+          "label",
+          { class: "kb-tech-label" },
+          enableInput,
+          h("span", { text: t("Enable recommendation queue") }),
+        ),
+        pauseBtn,
+        h(
+          "label",
+          { class: "kb-tech-label" },
+          h("span", { text: t("Queue limit") }),
+          limitInput,
+        ),
+        h(
+          "label",
+          { class: "kb-tech-label" },
+          h("span", { text: t("Preferred agent") }),
+          preferSelect,
+        ),
+      ),
+    );
+
+    if (mcFilaError) {
+      panel.append(
+        alertBanner(
+          { class: "kb-tech-panel-alert" },
+          h("span", { text: mcFilaError }),
+        ),
+      );
+    }
+
+    if (!habilitada) {
+      panel.append(
+        h("p", {
+          class: "kb-tech-hint",
+          text: t("Queue is off for this project. Quota is not checked."),
+        }),
+      );
+      return panel;
+    }
+
+    if (mcVisao?.pausa_global) {
+      panel.append(
+        statusBanner(
+          { class: "kb-filter-empty", silent: true },
+          h("span", {
+            text: t("Global pause active. Queue recommendations paused."),
+          }),
+        ),
+      );
+      return panel;
+    }
+
+    if (pausada) {
+      panel.append(
+        statusBanner(
+          { class: "kb-filter-empty", silent: true },
+          h("span", { text: t("Queue paused.") }),
+        ),
+      );
+      return panel;
+    }
+
+    // A visão guardada pode ser de outro projeto enquanto a nova carrega.
+    const visao =
+      mcFilaVisao?.repo.toLowerCase() === repo.toLowerCase()
+        ? mcFilaVisao
+        : null;
+    if (mcFilaError) return panel;
+    if (mcFilaLoading && !visao) {
+      panel.append(
+        h("p", { class: "kb-tech-hint", text: t("Checking queue…") }),
+      );
+      return panel;
+    }
+
+    const itens = visao?.itens ?? [];
+    if (itens.length === 0) {
+      panel.append(
+        h("p", {
+          class: "kb-tech-hint",
+          text: t("No eligible tasks in the queue right now."),
+        }),
+      );
+      return panel;
+    }
+
+    const list = h("div", { class: "kb-tech-fila-list" });
+    for (const item of itens) {
+      const rec = item.recomendacao;
+      const suggested = rec.recomendado;
+      const targetCard = techCards.find((c) => c.id === item.task_id);
+      const row = h("div", {
+        class: "kb-tech-fila-item",
+        "data-fila-task": item.task_id,
+      });
+      const header = h(
+        "div",
+        { class: "kb-tech-fila-head" },
+        h("span", { class: "hub-tag", text: `#${item.posicao}` }),
+        h("strong", { text: targetCard?.title ?? item.titulo }),
+        suggested
+          ? h("span", {
+              class: "hub-tag",
+              text: `${t("Suggested agent")}: ${suggested.agente}`,
+            })
+          : h("span", {
+              class: "hub-tag is-exceeded",
+              text: rec.recusados.some((r) => r.codigo.startsWith("cota_"))
+                ? t("No reliable quota")
+                : t("No agent available"),
+            }),
+      );
+      row.append(header);
+      row.append(
+        h("p", {
+          class: "kb-tech-hint",
+          text: suggested
+            ? `${t("Why this agent")}: ${rec.resumo_motivo}`
+            : rec.resumo_motivo,
+        }),
+      );
+      if (rec.alternativas.length > 0 || rec.recusados.length > 0) {
+        const details = h("details", { class: "kb-tech-fila-details" });
+        details.append(
+          h("summary", { text: t("Alternatives and skipped agents") }),
+        );
+        for (const alt of rec.alternativas) {
+          details.append(
+            h("p", {
+              class: "kb-tech-hint",
+              text: `${t("Alternative")}: ${alt.agente} — ${alt.motivo}`,
+            }),
+          );
+        }
+        for (const rej of rec.recusados) {
+          details.append(
+            h("p", {
+              class: "kb-tech-hint",
+              text: `${t("Skipped")}: ${rej.agente} — ${rej.motivo}`,
+            }),
+          );
+        }
+        row.append(details);
+      }
+
+      const reviewBtn = withFocusKey(
+        button(
+          t("Review and launch"),
+          () => {
+            if (!targetCard) return;
+            openDelegarForm(targetCard, suggested?.agente);
+          },
+          "subtle",
+          true,
+        ),
+        `kb-mc-fila-launch-${item.task_id}`,
+      );
+      reviewBtn.disabled = !targetCard;
+      row.append(h("div", { class: "kb-actions" }, reviewBtn));
+      list.append(row);
+    }
+    panel.append(list);
+    return panel;
   }
 
   function openTransfForm(
@@ -3143,6 +3497,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         projectSelect.addEventListener("change", () => {
           techProjectFilter = projectSelect.value || ALL_PROJECTS_FILTER;
           persistState();
+          void loadFila(activeFilaRepo(projects));
           draw();
         });
 
@@ -3208,6 +3563,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             ),
           }),
         );
+        const filaPanel = renderFilaPanel(projects);
+        if (filaPanel) techBar.append(filaPanel);
         const mcPanel = renderMcPanels();
         if (mcPanel) techBar.append(mcPanel);
       },
@@ -3944,6 +4301,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       mcVisao,
       techColumnOverrides,
     );
+    techCards = allProjected;
     const projects = collectTechProjects(allProjected);
     const activeProjectFilter =
       techProjectFilter === ALL_PROJECTS_FILTER ||
@@ -5362,7 +5720,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       mcDelegacoes = d.value;
       changed = true;
     }
-    if (changed && viewMode === "tecnico") draw();
+    if (changed && viewMode === "tecnico") {
+      void loadFila(activeFilaRepo());
+      draw();
+    }
   }
 
   draw();
