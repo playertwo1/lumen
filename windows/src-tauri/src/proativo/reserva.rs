@@ -17,11 +17,29 @@ pub const RESERVA_MAXIMA: u32 = 100;
 
 const ARQUIVO_RESERVA: &str = "reserva.json";
 
-/// Formato do arquivo. Campo ausente vira o padrão.
+/// Configuração de reserva persistida: base configurável e ajuste manual opcional (0 a 100, em % da janela).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ConfigReserva {
+    pub base: u32,
+    pub ajuste_manual: Option<u32>,
+}
+
+impl Default for ConfigReserva {
+    fn default() -> Self {
+        Self {
+            base: RESERVA_BASE_PADRAO,
+            ajuste_manual: None,
+        }
+    }
+}
+
+/// Formato do arquivo. Campo ausente vira o padrão (retrocompatível com `{"base":20}`).
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct ArquivoReserva {
     base: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ajuste_manual: Option<i64>,
 }
 
 /// Aceita só 0 a 100. A mensagem é a que a tela mostra.
@@ -32,23 +50,57 @@ pub fn validar(base: i64) -> Result<u32, String> {
     }
 }
 
-/// Lê a reserva base. Qualquer coisa fora do formato vira o padrão, nunca um valor inventado.
-pub fn carregar_de(dir: &Path) -> u32 {
-    std::fs::read(dir.join(ARQUIVO_RESERVA))
+/// Aceita `None` (automático) ou `0..=100`.
+pub fn validar_ajuste_manual(ajuste_manual: Option<i64>) -> Result<Option<u32>, String> {
+    match ajuste_manual {
+        None => Ok(None),
+        Some(v) => validar(v).map(Some),
+    }
+}
+
+/// Lê a configuração completa da reserva. Qualquer campo fora do formato vira o padrão/automático.
+pub fn carregar_config_de(dir: &Path) -> ConfigReserva {
+    let Some(arquivo) = std::fs::read(dir.join(ARQUIVO_RESERVA))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<ArquivoReserva>(&bytes).ok())
-        .and_then(|arquivo| arquivo.base)
-        .and_then(|base| validar(base).ok())
-        .unwrap_or(RESERVA_BASE_PADRAO)
+    else {
+        return ConfigReserva::default();
+    };
+    let base = arquivo
+        .base
+        .and_then(|v| validar(v).ok())
+        .unwrap_or(RESERVA_BASE_PADRAO);
+    let ajuste_manual = arquivo.ajuste_manual.and_then(|v| validar(v).ok());
+    ConfigReserva {
+        base,
+        ajuste_manual,
+    }
+}
+
+/// Lê a reserva base. Qualquer coisa fora do formato vira o padrão, nunca um valor inventado.
+pub fn carregar_de(dir: &Path) -> u32 {
+    carregar_config_de(dir).base
+}
+
+/// Grava a configuração completa por um temporário e uma troca. Sem ajuste manual, grava apenas `base`.
+pub fn salvar_config_em(dir: &Path, config: ConfigReserva) -> Result<(), String> {
+    let bytes = serde_json::to_vec(&ArquivoReserva {
+        base: Some(i64::from(config.base)),
+        ajuste_manual: config.ajuste_manual.map(i64::from),
+    })
+    .map_err(|e| e.to_string())?;
+    crate::tasks::store::write_atomic(&dir.join(ARQUIVO_RESERVA), &bytes)
 }
 
 /// Grava a reserva base por um temporário e uma troca. Só o número vai ao arquivo.
 pub fn salvar_em(dir: &Path, base: u32) -> Result<(), String> {
-    let bytes = serde_json::to_vec(&ArquivoReserva {
-        base: Some(i64::from(base)),
-    })
-    .map_err(|e| e.to_string())?;
-    crate::tasks::store::write_atomic(&dir.join(ARQUIVO_RESERVA), &bytes)
+    salvar_config_em(
+        dir,
+        ConfigReserva {
+            base,
+            ajuste_manual: None,
+        },
+    )
 }
 
 /// Pasta da reserva: a mesma do resto do pró-ativo.
@@ -59,20 +111,47 @@ pub fn dir() -> PathBuf {
 /// Serializa as gravações do app; leituras não precisam dela.
 static GRAVACAO: Mutex<()> = Mutex::new(());
 
-/// A reserva base que vale agora, lida do disco.
-pub fn base_no_app() -> u32 {
-    carregar_de(&dir())
+/// A configuração completa da reserva que vale agora, lida do disco.
+pub fn config_no_app() -> ConfigReserva {
+    carregar_config_de(&dir())
 }
 
-/// Confere o valor, grava e devolve a reserva nova. Falha de gravação não muda o arquivo e não derruba o app.
-pub fn definir_no_app(base: i64) -> Result<u32, String> {
-    let nova = validar(base)?;
+/// A reserva base que vale agora, lida do disco.
+pub fn base_no_app() -> u32 {
+    config_no_app().base
+}
+
+/// Confere base e ajuste manual, grava e devolve a configuração nova.
+pub fn definir_config_no_app(
+    base: i64,
+    ajuste_manual: Option<i64>,
+) -> Result<ConfigReserva, String> {
+    let nova = ConfigReserva {
+        base: validar(base)?,
+        ajuste_manual: validar_ajuste_manual(ajuste_manual)?,
+    };
     let _gravando = GRAVACAO.lock().unwrap_or_else(PoisonError::into_inner);
-    salvar_em(&dir(), nova).map_err(|_| {
-        crate::log::line("proativo: não foi possível gravar a reserva base");
+    salvar_config_em(&dir(), nova).map_err(|_| {
+        crate::log::line("proativo: não foi possível gravar a configuração de reserva");
         t("Could not save the reserve now. Try again.")
     })?;
     Ok(nova)
+}
+
+/// Confere o valor, grava e devolve a reserva nova (preservando `ajuste_manual` já salvo).
+pub fn definir_no_app(base: i64) -> Result<u32, String> {
+    let nova_base = validar(base)?;
+    let _gravando = GRAVACAO.lock().unwrap_or_else(PoisonError::into_inner);
+    let atual = carregar_config_de(&dir());
+    let nova = ConfigReserva {
+        base: nova_base,
+        ajuste_manual: atual.ajuste_manual,
+    };
+    salvar_config_em(&dir(), nova).map_err(|_| {
+        crate::log::line("proativo: não foi possível gravar a reserva base");
+        t("Could not save the reserve now. Try again.")
+    })?;
+    Ok(nova_base)
 }
 
 #[cfg(test)]
@@ -141,5 +220,50 @@ mod tests {
         assert!(salvar_em(&dir, 20).is_ok());
         let texto = std::fs::read_to_string(dir.join(ARQUIVO_RESERVA)).unwrap();
         assert_eq!(texto, r#"{"base":20}"#);
+    }
+
+    #[test]
+    fn arquivo_legado_sem_ajuste_manual_e_lido_como_automatico() {
+        let dir = pasta_de_teste("legado");
+        std::fs::write(dir.join(ARQUIVO_RESERVA), br#"{"base":20}"#).unwrap();
+        assert_eq!(
+            carregar_config_de(&dir),
+            ConfigReserva {
+                base: 20,
+                ajuste_manual: None,
+            }
+        );
+    }
+
+    #[test]
+    fn ajuste_manual_valido_grava_e_le_e_fora_da_faixa_e_recusado() {
+        let dir = pasta_de_teste("manual");
+        let cfg = ConfigReserva {
+            base: 15,
+            ajuste_manual: Some(25),
+        };
+        assert!(salvar_config_em(&dir, cfg).is_ok());
+        assert_eq!(carregar_config_de(&dir), cfg);
+
+        assert_eq!(validar_ajuste_manual(None), Ok(None));
+        assert_eq!(validar_ajuste_manual(Some(0)), Ok(Some(0)));
+        assert_eq!(validar_ajuste_manual(Some(100)), Ok(Some(100)));
+        for ruim in [-1, 101, i64::MAX, i64::MIN] {
+            assert!(validar_ajuste_manual(Some(ruim)).is_err(), "{ruim}");
+        }
+
+        // No disco, ajuste manual inválido é descartado sem inventar valor.
+        std::fs::write(
+            dir.join(ARQUIVO_RESERVA),
+            br#"{"base":15,"ajusteManual":150}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            carregar_config_de(&dir),
+            ConfigReserva {
+                base: 15,
+                ajuste_manual: None,
+            }
+        );
     }
 }
