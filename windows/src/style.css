@@ -784,6 +784,8 @@ body {
 }
 
 .header-actions .header-meu-dia:hover {
+  background: var(--hub-accent);
+  color: var(--hub-on-accent);
   filter: brightness(1.07);
 }
 
