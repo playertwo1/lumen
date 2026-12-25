@@ -86,6 +86,19 @@ pub struct Quadro {
     pub itens: Vec<Sessao>,
 }
 
+/// Resultado de `observar_detalhe`: avisa quando um cartão mudou e se uma sessão encerrou.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EventoObservado {
+    pub mudou: bool,
+    pub encerrada: Option<SessaoEncerrada>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessaoEncerrada {
+    pub card_id: String,
+    pub task_id: Option<String>,
+}
+
 impl Quadro {
     /// Um cartão novo em "Em andamento". Devolve o id.
     #[cfg_attr(not(test), allow(dead_code))]
@@ -140,6 +153,7 @@ impl Quadro {
     }
 
     /// Lê um evento do hook. Devolve `true` quando algum cartão mudou.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn observar(
         &mut self,
         evento: &str,
@@ -149,44 +163,80 @@ impl Quadro {
         motivo: &str,
         agora: i64,
     ) -> bool {
+        self.observar_detalhe(evento, sessao, agente, cwd, motivo, agora)
+            .mudou
+    }
+
+    /// Lê um evento do hook e informa quando uma sessão vinculada encerrou (MC06).
+    pub fn observar_detalhe(
+        &mut self,
+        evento: &str,
+        sessao: &str,
+        agente: &str,
+        cwd: &str,
+        motivo: &str,
+        agora: i64,
+    ) -> EventoObservado {
         if sessao.is_empty() || sessao.len() > 128 {
-            return false;
+            return EventoObservado::default();
         }
         match evento {
-            "SessionStart" => self.ligar(sessao, agente, cwd, agora),
+            "SessionStart" => EventoObservado {
+                mudou: self.ligar(sessao, agente, cwd, agora),
+                encerrada: None,
+            },
             // J11.7: o Antigravity não manda `SessionStart`; o primeiro pedido da conversa faz esse papel.
-            "UserPromptSubmit" if agente == AGENTE_ANTIGRAVITY => {
-                self.ligar(sessao, agente, cwd, agora)
-            }
+            "UserPromptSubmit" if agente == AGENTE_ANTIGRAVITY => EventoObservado {
+                mudou: self.ligar(sessao, agente, cwd, agora),
+                encerrada: None,
+            },
             "SessionEnd" => {
                 if matches!(motivo, "clear" | "resume") {
-                    return false;
+                    return EventoObservado::default();
                 }
-                self.encerrar(sessao, agora)
+                match self.encerrar(sessao, agora) {
+                    Some(enc) => EventoObservado {
+                        mudou: true,
+                        encerrada: Some(enc),
+                    },
+                    None => EventoObservado::default(),
+                }
             }
             // J11.7: o fim de rodada do Antigravity. `StopPending` e `StopInconclusive` não caem aqui.
             "Stop" | "StopFailure" | "Interrupt" if agente == AGENTE_ANTIGRAVITY => {
-                self.encerrar(sessao, agora)
+                match self.encerrar(sessao, agora) {
+                    Some(enc) => EventoObservado {
+                        mudou: true,
+                        encerrada: Some(enc),
+                    },
+                    None => EventoObservado::default(),
+                }
             }
-            _ => false,
+            _ => EventoObservado::default(),
         }
     }
 
-    /// Leva para Feito o cartão ligado àquela sessão, se ainda estiver em "Em andamento".
-    fn encerrar(&mut self, sessao: &str, agora: i64) -> bool {
-        let Some(item) = self
+    /// Encerra o cartão ligado àquela sessão, se ainda estiver em "Em andamento".
+    /// Sessão SEM `task_id`: comportamento atual intacto (`feito`).
+    /// Sessão COM `task_id` técnico (MC06): vai para `revisao`, nunca para `feito`.
+    fn encerrar(&mut self, sessao: &str, agora: i64) -> Option<SessaoEncerrada> {
+        let item = self
             .itens
             .iter_mut()
-            .find(|s| s.sessao.as_deref() == Some(sessao))
-        else {
-            return false;
-        };
+            .find(|s| s.sessao.as_deref() == Some(sessao))?;
         if item.coluna != "afazer" {
-            return false;
+            return None;
         }
-        item.coluna = "feito".into();
+        item.coluna = if item.task_id.is_some() {
+            "revisao".into()
+        } else {
+            "feito".into()
+        };
         item.fim = Some(agora);
-        true
+        Some(SessaoEncerrada {
+            card_id: item.id.clone(),
+            task_id: item.task_id.clone(),
+        })
     }
 
     fn ligar(&mut self, sessao: &str, agente: &str, cwd: &str, agora: i64) -> bool {
@@ -249,7 +299,9 @@ impl Quadro {
                     .entry(s.id.clone())
                     .or_insert_with(|| crate::action_cards::random_hex(16).unwrap_or_default())
                     .clone();
-                let sufixo = if s.so_planejar {
+                let sufixo = if s.coluna == "revisao" {
+                    " · Revisão"
+                } else if s.so_planejar {
                     " · Só planejar"
                 } else {
                     ""
@@ -416,6 +468,11 @@ pub fn relevante(evento: &str, repetida: bool) -> bool {
         )
 }
 
+/// O `Stop` do Antigravity só fecha a rodada: a sessão pode seguir aberta e escrevendo.
+fn fim_de_sessao_certo(evento: &str) -> bool {
+    evento == "SessionEnd"
+}
+
 /// Chamada pelo relay do hook a cada evento, depois do controle de rodadas (`repetida` é a decisão
 /// dele). Barata: sai logo quando não há cartão.
 pub fn observe(payload: &Value, evento: &str, repetida: bool) {
@@ -423,24 +480,37 @@ pub fn observe(payload: &Value, evento: &str, repetida: bool) {
         return;
     }
     let texto = |k: &str| payload.get(k).and_then(Value::as_str).unwrap_or_default();
-    let mudou = com_estado(|q| {
+    let ts = agora();
+    let obs = com_estado(|q| {
         if q.itens.is_empty() {
-            return false;
+            return EventoObservado::default();
         }
-        let mudou = q.observar(
+        let obs = q.observar_detalhe(
             evento,
             texto("session_id"),
             agente_do_hook(payload),
             texto("cwd"),
             texto("reason"),
-            agora(),
+            ts,
         );
-        if mudou {
+        if obs.mudou {
             salvar(&arquivo(), q);
         }
-        mudou
+        obs
     });
-    if mudou {
+    if let Some(enc) = obs.encerrada {
+        if let Some(task_id) = enc.task_id {
+            let fim_certo = fim_de_sessao_certo(evento);
+            crate::mc_quadro::store_global().registrar_fim_sessao(&task_id, fim_certo, ts);
+            crate::mc_delegar::store_global().encerrar_por_sessao(
+                &enc.card_id,
+                &task_id,
+                fim_certo,
+                ts,
+            );
+        }
+    }
+    if obs.mudou {
         avisar_hub();
     }
 }
@@ -899,6 +969,55 @@ mod tests {
         let id = q2.abrir_com_task("codex", "api", PASTA, false, Some("t-mc05".into()), T0 + 2);
         assert_eq!(q2.itens[0].id, id);
         assert_eq!(q2.itens[0].task_id.as_deref(), Some("t-mc05"));
+    }
+
+    #[test]
+    fn mc06_sessao_com_task_id_vai_para_revisao_e_sem_task_id_segue_para_feito() {
+        let mut q = Quadro::default();
+        let id_livre = q.abrir("claude", "livre", PASTA, false, T0);
+        let id_tec = q.abrir_com_task(
+            "codex",
+            "tec",
+            "C:\\sint\\tec",
+            false,
+            Some("t-mc06".into()),
+            T0 + 1,
+        );
+
+        assert!(q.observar("SessionStart", "s-livre", "claude", PASTA, "", T0 + 2));
+        assert!(q.observar(
+            "SessionStart",
+            "s-tec",
+            "codex",
+            "C:\\sint\\tec",
+            "",
+            T0 + 3
+        ));
+
+        let obs_livre = q.observar_detalhe("SessionEnd", "s-livre", "claude", "", "other", T0 + 10);
+        assert!(obs_livre.mudou);
+        assert_eq!(coluna(&q, &id_livre), "feito");
+        assert!(obs_livre.encerrada.unwrap().task_id.is_none());
+
+        let obs_tec = q.observar_detalhe("SessionEnd", "s-tec", "codex", "", "other", T0 + 11);
+        assert!(obs_tec.mudou);
+        assert_eq!(coluna(&q, &id_tec), "revisao");
+        assert_eq!(
+            obs_tec.encerrada.unwrap().task_id.as_deref(),
+            Some("t-mc06")
+        );
+        let cartoes = q.cartoes(&mut HashMap::new());
+        let cartao_tec = cartoes.iter().find(|c| c.id == id_tec).unwrap();
+        assert_eq!(cartao_tec.column, Column::ToDo);
+        assert!(cartao_tec.title.contains("Revisão"));
+    }
+
+    #[test]
+    fn mc06_so_session_end_e_fim_certo() {
+        assert!(fim_de_sessao_certo("SessionEnd"));
+        for evento in ["Stop", "StopFailure", "Interrupt"] {
+            assert!(!fim_de_sessao_certo(evento), "{evento}");
+        }
     }
 
     #[test]

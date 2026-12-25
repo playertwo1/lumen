@@ -51,6 +51,7 @@ pub enum EstadoDelegacao {
     Preparando,
     Lancando,
     Aberta,
+    Encerrada,
     Incerta,
     Recusada,
     Reconciliada,
@@ -1008,6 +1009,44 @@ impl StoreDelegar {
         })?;
         Ok(out)
     }
+
+    /// MC06: chamado quando uma sessão vinculada a `task_id` encerra no `delegar_quadro`.
+    /// Só deixa de contar como escritor ativo quando o fim da sessão é certo (`fim_certo == true`);
+    /// caso contrário marca `Incerta` para exigir reconciliação manual.
+    pub fn encerrar_por_sessao(
+        &self,
+        session_card_id: &str,
+        task_id: &str,
+        fim_certo: bool,
+        agora: i64,
+    ) -> bool {
+        let mut registros = self
+            .registros
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(reg) = registros.iter_mut().find(|r| {
+            r.task_id == task_id
+                && r.session_card_id.as_deref() == Some(session_card_id)
+                && matches!(
+                    r.estado,
+                    EstadoDelegacao::Preparando
+                        | EstadoDelegacao::Lancando
+                        | EstadoDelegacao::Aberta
+                )
+        }) else {
+            return false;
+        };
+        if fim_certo {
+            reg.estado = EstadoDelegacao::Encerrada;
+            reg.motivo_codigo = Some("sessao_encerrada".into());
+        } else {
+            reg.estado = EstadoDelegacao::Incerta;
+            reg.motivo_codigo = Some("fim_sessao_incerto".into());
+        }
+        reg.atualizado_em = agora;
+        let _ = salvar_registros(&self.dir, &registros);
+        true
+    }
 }
 
 fn agora_ms() -> i64 {
@@ -1017,7 +1056,7 @@ fn agora_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn store_global() -> &'static StoreDelegar {
+pub(crate) fn store_global() -> &'static StoreDelegar {
     static STORE: OnceLock<StoreDelegar> = OnceLock::new();
     STORE.get_or_init(|| {
         let dir = mc_quadro::dir();
@@ -1722,5 +1761,106 @@ mod tests {
         assert_eq!(err.codigo, "persistencia_falhou");
         assert!(store.listar().is_empty());
         assert!(env.lancamentos.borrow().is_empty());
+    }
+
+    #[test]
+    fn mc06_encerrar_por_sessao_libera_escritor_so_quando_fim_certo() {
+        let ctx = TempCtx::novo("mc06-fim-sessao");
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+
+        let p1 = store
+            .preparar(
+                &tarefa_ok("t-s"),
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-s".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Escritor 1".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_000,
+            )
+            .unwrap();
+        let r1 = store
+            .confirmar(
+                &p1.token,
+                &p1.idempotency_key,
+                &tarefa_ok("t-s"),
+                Some(&proj),
+                false,
+                &env,
+                1_001,
+            )
+            .unwrap();
+        let card1 = r1.session_card_id.clone().unwrap();
+
+        // Fim incerto vira Incerta e continua bloqueando.
+        assert!(store.encerrar_por_sessao(&card1, "t-s", false, 1_010));
+        assert_eq!(store.listar()[0].estado, EstadoDelegacao::Incerta);
+        let err = store
+            .preparar(
+                &tarefa_ok("t-s"),
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-s".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Escritor 2".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_011,
+            )
+            .unwrap_err();
+        assert_eq!(err.codigo, "disparo_incerto");
+
+        // Reconciliação manual libera.
+        store.reconciliar(&r1.id, 1_020).unwrap();
+        let p2 = store
+            .preparar(
+                &tarefa_ok("t-s"),
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-s".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Escritor 2".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_021,
+            )
+            .unwrap();
+        let r2 = store
+            .confirmar(
+                &p2.token,
+                &p2.idempotency_key,
+                &tarefa_ok("t-s"),
+                Some(&proj),
+                false,
+                &env,
+                1_022,
+            )
+            .unwrap();
+        let card2 = r2.session_card_id.clone().unwrap();
+
+        // Outra sessão da mesma tarefa não encerra um registro ainda sem cartão.
+        store.registros.lock().unwrap()[1].session_card_id = None;
+        assert!(!store.encerrar_por_sessao("outro-cartao", "t-s", true, 1_025));
+        store.registros.lock().unwrap()[1].session_card_id = Some(card2.clone());
+
+        // Fim certo marca Encerrada e deixa de bloquear escritor ativo.
+        assert!(store.encerrar_por_sessao(&card2, "t-s", true, 1_030));
+        assert!(store
+            .listar()
+            .iter()
+            .any(|r| r.id == r2.id && r.estado == EstadoDelegacao::Encerrada));
     }
 }
