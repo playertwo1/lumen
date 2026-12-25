@@ -11308,7 +11308,8 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .pr-filter:is([data-situacao="rodando"], [data-situacao="conflito"]) b { color: var(--hub-chip-pending-fg); }
 .pr-list { margin: 0; padding: 0; list-style: none; }
 .pr-row { border-bottom: 1px solid var(--hub-line); }
-.pr-line { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto auto; align-items: center; gap: 12px; min-height: 54px; padding: 6px 4px; }
+.pr-line { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; align-items: center; gap: 12px; min-height: 54px; padding: 6px 4px; }
+.pr-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
 .pr-chip { justify-self: start; padding: 3px 8px; border-radius: 999px; background: var(--hub-chip-unknown-bg); color: var(--hub-chip-unknown-fg); font-size: 11px; font-weight: 600; white-space: nowrap; }
 .pr-row[data-situacao="verde"] .pr-chip { background: var(--hub-chip-success-bg); color: var(--hub-chip-success-fg); }
 .pr-row[data-situacao="falhando"] .pr-chip { background: var(--hub-chip-fail-bg); color: var(--hub-chip-fail-fg); }
@@ -11323,9 +11324,15 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .pr-ask-row .hub-select { flex: 0 1 200px; }
 .pr-ask-folder { color: var(--hub-secondary); font-size: 12px; }
 .pr-ask .hub-note { margin: 0; }
-@media (max-width: 820px) {
-  .pr-line { grid-template-columns: minmax(0, 1fr) auto auto; }
+.pr-ask > .hub-note:empty { display: none; }
+@media (max-width: 1040px) {
+  .pr-line { grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 8px 12px; }
   .pr-text { grid-column: 1 / -1; grid-row: 1; }
+  .pr-chip { align-self: center; }
+}
+@media (max-width: 520px) {
+  .pr-line { grid-template-columns: minmax(0, 1fr); }
+  .pr-actions { justify-content: flex-start; }
 }
 
 /* Ajudantes: seus repositórios do GitHub, um clique para adicionar. */

@@ -277,3 +277,198 @@ test("trocar pasta fica desabilitado enquanto procura e ignora cliques concorren
   assert.ok(!botao("Escolher pasta").disabled);
   quadro.leave();
 });
+
+test("cada linha agrupa as ações em .pr-actions mantendo aria-label, data-focus-key e aria-expanded", async () => {
+  const { quadro, el, botao } = await montar();
+  const lines = el.find(".pr-line");
+  assert.equal(lines.length, 5);
+  const actions = lines[0].find(".pr-actions");
+  assert.equal(actions.length, 1);
+  const buttons = actions[0].find("BUTTON");
+  assert.equal(buttons.length, 2);
+  assert.equal(buttons[0].textContent, "Abrir no GitHub");
+  assert.equal(buttons[0].getAttribute("aria-label"), "Abrir no GitHub: PR #2");
+  assert.equal(
+    buttons[0].getAttribute("data-focus-key"),
+    "pr-sint/app#2-github",
+  );
+  assert.equal(buttons[1].textContent, "Pedir a um agente");
+  assert.equal(
+    buttons[1].getAttribute("aria-label"),
+    "Pedir a um agente: PR #2",
+  );
+  assert.equal(
+    buttons[1].getAttribute("data-focus-key"),
+    "pr-sint/app#2-pedir",
+  );
+  assert.equal(buttons[1].getAttribute("aria-expanded"), "false");
+
+  botao("Pedir a um agente").fire("click");
+  await flush();
+  const pedirAberto = el
+    .find(".pr-line")[0]
+    .find(".pr-actions")[0]
+    .find("BUTTON")[1];
+  assert.equal(pedirAberto.getAttribute("aria-expanded"), "true");
+  assert.equal(pedirAberto.getAttribute("aria-controls"), "pr-ask-sint/app#2");
+  quadro.leave();
+});
+
+test("erro de validação aparece dentro de .pr-ask, marca aria-required no modo livre e limpa ao trocar chip, fechar, Escape ou atualizar", async () => {
+  const { quadro, el, botao } = await montar();
+  const boardError = el.children.find((c) => c.classList.contains("ac-error"));
+  assert.ok(boardError);
+
+  botao("Pedir a um agente").fire("click");
+  await flush();
+
+  let ask = el.find(".pr-ask")[0];
+  let extra = ask.find("INPUT")[0];
+  assert.equal(extra.hasAttribute("required"), false);
+  assert.equal(extra.getAttribute("aria-required"), null);
+
+  // Seleciona a tarefa livre ("Outra coisa")
+  const chipLivre = ask
+    .find("BUTTON")
+    .find((b) => b.getAttribute("data-focus-key")?.endsWith("-tarefa-livre"));
+  assert.ok(chipLivre);
+  chipLivre.fire("click");
+
+  ask = el.find(".pr-ask")[0];
+  extra = ask.find("INPUT")[0];
+  assert.equal(extra.hasAttribute("required"), true);
+  assert.equal(extra.getAttribute("aria-required"), "true");
+
+  // Submete vazio: erro aparece dentro de .pr-ask, não no topo do quadro
+  botao("Abrir agente").fire("click");
+  const formError = ask.find(".ac-error")[0];
+  assert.ok(formError);
+  assert.equal(formError.textContent, "Escreva o que o agente deve fazer.");
+  assert.equal(boardError.textContent, "");
+  assert.equal(extra.getAttribute("aria-invalid"), "true");
+  assert.ok(
+    extra
+      .getAttribute("aria-describedby")
+      ?.includes(formError.getAttribute("id")),
+  );
+
+  // Trocar chip de tarefa limpa o erro do formulário
+  const chipRevisar = ask
+    .find("BUTTON")
+    .find((b) => b.getAttribute("data-focus-key")?.endsWith("-tarefa-revisar"));
+  assert.ok(chipRevisar);
+  chipRevisar.fire("click");
+  ask = el.find(".pr-ask")[0];
+  assert.equal(ask.find(".ac-error")[0].textContent, "");
+  assert.equal(ask.find("INPUT")[0].hasAttribute("required"), false);
+  assert.equal(ask.find("INPUT")[0].getAttribute("aria-required"), null);
+
+  // Provoca erro de novo e fecha clicando em Fechar -> erro limpo ao reabrir
+  ask
+    .find("BUTTON")
+    .find((b) => b.getAttribute("data-focus-key")?.endsWith("-tarefa-livre"))
+    .fire("click");
+  botao("Abrir agente").fire("click");
+  assert.equal(
+    el.find(".pr-ask")[0].find(".ac-error")[0].textContent,
+    "Escreva o que o agente deve fazer.",
+  );
+  botao("Fechar").fire("click");
+  assert.equal(el.find(".pr-ask").length, 0);
+  botao("Pedir a um agente").fire("click");
+  await flush();
+  assert.equal(el.find(".pr-ask")[0].find(".ac-error")[0].textContent, "");
+
+  // Provoca erro e pressiona Escape no formulário -> fecha e limpa erro
+  el.find(".pr-ask")[0]
+    .find("BUTTON")
+    .find((b) => b.getAttribute("data-focus-key")?.endsWith("-tarefa-livre"))
+    .fire("click");
+  botao("Abrir agente").fire("click");
+  assert.equal(
+    el.find(".pr-ask")[0].find(".ac-error")[0].textContent,
+    "Escreva o que o agente deve fazer.",
+  );
+  el.find(".pr-ask")[0].fire("keydown", { key: "Escape" });
+  assert.equal(el.find(".pr-ask").length, 0);
+  botao("Pedir a um agente").fire("click");
+  await flush();
+  assert.equal(el.find(".pr-ask")[0].find(".ac-error")[0].textContent, "");
+
+  // Provoca erro e clica em Atualizar -> limpa erro do formulário
+  el.find(".pr-ask")[0]
+    .find("BUTTON")
+    .find((b) => b.getAttribute("data-focus-key")?.endsWith("-tarefa-livre"))
+    .fire("click");
+  botao("Abrir agente").fire("click");
+  assert.equal(
+    el.find(".pr-ask")[0].find(".ac-error")[0].textContent,
+    "Escreva o que o agente deve fazer.",
+  );
+  botao("Atualizar").fire("click");
+  await flush();
+  assert.equal(el.find(".pr-ask")[0].find(".ac-error")[0].textContent, "");
+  quadro.leave();
+});
+
+test("sem pasta vincula aria-describedby no botão desabilitado e Enter no campo mostra aviso inline", async () => {
+  const { quadro, el, botao, calls } = await montar({
+    github_pr_pasta: () => null,
+    ajudantes_escolher_pasta: () => "C:\\sintetico\\local",
+    ajudantes_associar: () => ({ sessoes: [], associacoes: [], semPasta: [] }),
+  });
+  botao("Pedir a um agente").fire("click");
+  await flush();
+
+  const ask = el.find(".pr-ask")[0];
+  const folderSpan = ask.find(".pr-ask-folder")[0].find("SPAN")[0];
+  const folderId = folderSpan.getAttribute("id");
+  assert.equal(folderId, "pr-ask-sint/app#2-folder");
+
+  const abrirBtn = botao("Abrir agente");
+  assert.equal(abrirBtn.disabled, true);
+  assert.equal(abrirBtn.getAttribute("aria-describedby"), folderId);
+
+  // Enter no campo de instrução sem pasta exibe aviso inline dentro de .pr-ask
+  const extra = ask.find("INPUT")[0];
+  extra.fire("keydown", { key: "Enter" });
+  await flush();
+  assert.equal(
+    ask.find(".ac-error")[0].textContent,
+    "Escolha a pasta deste repositório antes de abrir o agente.",
+  );
+  assert.equal(calls.filter((c) => c[0] === "github_pr_agente").length, 0);
+
+  // Escolher a pasta limpa o aviso inline e remove aria-describedby do botão habilitado
+  botao("Escolher pasta").fire("click");
+  await flush();
+  const askDepois = el.find(".pr-ask")[0];
+  assert.equal(askDepois.find(".ac-error")[0].textContent, "");
+  const abrirDepois = botao("Abrir agente");
+  assert.equal(abrirDepois.disabled, false);
+  assert.equal(abrirDepois.getAttribute("aria-describedby"), null);
+  quadro.leave();
+});
+
+test("erro de lançamento com o formulário fechado cai no aviso do topo do quadro", async () => {
+  let rejectAgente;
+  const { quadro, el, botao } = await montar({
+    github_pr_agente: () =>
+      new Promise((_, reject) => {
+        rejectAgente = reject;
+      }),
+  });
+  const boardError = el.children.find((c) => c.classList.contains("ac-error"));
+  botao("Pedir a um agente").fire("click");
+  await flush();
+  botao("Abrir agente").fire("click");
+  await flush();
+  // Fecha o formulário enquanto o lançamento ainda está em andamento
+  botao("Fechar").fire("click");
+  assert.equal(el.find(".pr-ask").length, 0);
+
+  rejectAgente("falha sintética ao abrir agente");
+  await flush();
+  assert.match(boardError.textContent, /falha sintética ao abrir agente/);
+  quadro.leave();
+});
