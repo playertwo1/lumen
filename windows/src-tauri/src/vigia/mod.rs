@@ -2980,11 +2980,15 @@ pub fn vigia_add(
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_update_with_radar_validator<F>(
     state: &mut State,
     ci: &mut HashMap<String, CiInfo>,
     id: &str,
     raw_target: &str,
+    keywords: Option<&[String]>,
+    urgent: Option<bool>,
+    cooldown_min: Option<i64>,
     validate_radar: F,
 ) -> Result<bool, String>
 where
@@ -3007,9 +3011,38 @@ where
     {
         return Err("esse vigia já existe".into());
     }
+    let clean_kws = if kind == Kind::GroupKeyword {
+        match keywords {
+            Some(raw_kws) => Some(estado::clean_keywords(raw_kws).map_err(String::from)?),
+            None => None,
+        }
+    } else {
+        None
+    };
+    let clean_cooldown = if kind == Kind::GroupKeyword {
+        match cooldown_min {
+            Some(cd) => {
+                if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&cd) {
+                    return Err("espera inválida".into());
+                }
+                Some(cd)
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+    let clean_urgent = if kind == Kind::GroupKeyword {
+        urgent
+    } else {
+        None
+    };
     let Some(v) = state.vigia_mut(id) else {
         return Err("vigia não encontrado".into());
     };
+    let mut changed = false;
+    let mut target_changed = false;
+    let mut keywords_changed = false;
     if v.target != target {
         v.target = target;
         v.seen.clear();
@@ -3018,20 +3051,55 @@ where
         v.failures = 0;
         v.off_by_failures = false;
         v.next_ms = 0;
-        state.pending.retain(|p| p.who != id);
-        ci.remove(id);
-        return Ok(true);
+        v.last_alert_ms = 0;
+        target_changed = true;
+        changed = true;
     }
-    Ok(false)
+    if kind == Kind::GroupKeyword {
+        if let Some(new_kws) = clean_kws {
+            if v.keywords != new_kws {
+                v.keywords = new_kws;
+                v.seen.clear();
+                v.seeded = false;
+                v.last_alert_ms = 0;
+                v.next_ms = 0;
+                keywords_changed = true;
+                changed = true;
+            }
+        }
+        if let Some(new_urgent) = clean_urgent {
+            if v.urgent != new_urgent {
+                v.urgent = new_urgent;
+                changed = true;
+            }
+        }
+        if let Some(new_cd) = clean_cooldown {
+            if v.cooldown_min != new_cd {
+                v.cooldown_min = new_cd;
+                changed = true;
+            }
+        }
+    }
+    if target_changed || keywords_changed {
+        state.pending.retain(|p| p.who != id);
+    }
+    if target_changed {
+        ci.remove(id);
+    }
+    Ok(changed)
 }
 
-/// Atualiza o alvo de um vigia no lugar, mantendo o mesmo id estável para não quebrar rotinas ligadas.
+/// Atualiza o alvo (e opções de grupo) de um vigia no lugar, mantendo o mesmo id estável para não quebrar rotinas ligadas.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn vigia_update(
     window: WebviewWindow,
     app: AppHandle,
     id: String,
     target: String,
+    keywords: Option<Vec<String>>,
+    urgent: Option<bool>,
+    cooldown_min: Option<i64>,
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
     let maybe_radar_target = {
@@ -3058,7 +3126,16 @@ pub fn vigia_update(
             radar_last_text,
             ..
         } = &mut *rt;
-        let changed = apply_update_with_radar_validator(state, ci, &id, &target, |_| Ok(()))?;
+        let changed = apply_update_with_radar_validator(
+            state,
+            ci,
+            &id,
+            &target,
+            keywords.as_deref(),
+            urgent,
+            cooldown_min,
+            |_| Ok(()),
+        )?;
         if changed {
             radar_status.remove(&id);
             radar_changes.remove(&id);
@@ -3128,6 +3205,8 @@ pub async fn vigia_test(
     app: AppHandle,
     kind: Kind,
     target: String,
+    keywords: Option<Vec<String>>,
+    cooldown_min: Option<i64>,
 ) -> Result<teste::TestPreview, String> {
     crate::window_guard::only_hub(&window)?;
     let clean = estado::clean_target(kind, &target).map_err(String::from)?;
@@ -3164,6 +3243,12 @@ pub async fn vigia_test(
             teste::simulate_messages(&clean, &data.0, data.1, now)
         }
         Kind::GroupKeyword => {
+            let raw_kws = keywords.unwrap_or_default();
+            let clean_kws = estado::clean_keywords(&raw_kws).map_err(String::from)?;
+            let clean_cooldown = cooldown_min.unwrap_or(estado::DEFAULT_COOLDOWN_MIN);
+            if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&clean_cooldown) {
+                return Err("espera inválida".into());
+            }
             let data = crate::whatsapp::pessoal::with_store(|store| {
                 let chat = store
                     .chat_ids()
@@ -3173,7 +3258,7 @@ pub async fn vigia_test(
                 let incoming: Vec<(String, i64)> = copy
                     .messages
                     .iter()
-                    .filter(|m| !m.from_me)
+                    .filter(|m| !m.from_me && estado::message_matches_keywords(&m.text, &clean_kws))
                     .map(|m| (hash_id("m", &m.id), m.ts))
                     .collect();
                 Some((incoming, !copy.more.is_none()))
@@ -3182,7 +3267,7 @@ pub async fn vigia_test(
             .ok_or_else(|| {
                 "Grupo não encontrado na cópia cifrada do WhatsApp pessoal.".to_string()
             })?;
-            teste::simulate_messages(&clean, &data.0, data.1, now)
+            teste::simulate_group_keyword(&clean, &data.0, clean_cooldown, data.1, now)
         }
         Kind::Mail => {
             let snap = crate::mail::quadro::unread_from_with_dates(&clean).ok_or_else(|| {
@@ -3420,7 +3505,8 @@ mod tests {
         id: &str,
         raw_target: &str,
     ) -> Result<(), String> {
-        apply_update_with_radar_validator(state, ci, id, raw_target, |_| Ok(())).map(|_| ())
+        apply_update_with_radar_validator(state, ci, id, raw_target, None, None, None, |_| Ok(()))
+            .map(|_| ())
     }
 
     async fn gather_with<Fsync, Fci, CiFut, Fquota, QuotaFut, Fevents, EventsFut>(
@@ -4190,6 +4276,9 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             &mut ci,
             "vg-radar",
             "int-missing|https://example.com/other",
+            None,
+            None,
+            None,
             |t| validate_radar_target_with(t, |id| id == "int-1", |_| true),
         )
         .unwrap_err();
@@ -4205,6 +4294,9 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             &mut ci,
             "vg-radar",
             "int-1|https://blocked.example.org/feed",
+            None,
+            None,
+            None,
             |t| validate_radar_target_with(t, |id| id == "int-1", |h| h == "example.com"),
         )
         .unwrap_err();
@@ -4220,6 +4312,9 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             &mut ci,
             "vg-radar",
             " int-1 | https://example.com/news ",
+            None,
+            None,
+            None,
             |t| validate_radar_target_with(t, |id| id == "int-1", |h| h == "example.com"),
         )
         .unwrap();
@@ -4233,6 +4328,9 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             &mut ci,
             "vg-radar",
             "int-1|https://example.com/updates",
+            None,
+            None,
+            None,
             |t| validate_radar_target_with(t, |id| id == "int-1", |h| h == "example.com"),
         )
         .unwrap();
@@ -4241,6 +4339,132 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         assert!(state.vigias[0].seen.is_empty());
         assert!(!state.vigias[0].seeded);
         assert!(state.vigias[0].radar_ref.is_none());
+    }
+
+    #[test]
+    fn update_group_keyword_resets_cooldown_on_target_or_keyword_change_and_validates() {
+        let mut state = State::default();
+        state.vigias.push(Vigia {
+            id: "vg-grp".into(),
+            kind: Kind::GroupKeyword,
+            target: "0123456789abcdef".into(),
+            keywords: vec!["urgente".into()],
+            urgent: false,
+            cooldown_min: 15,
+            seen: vec!["m-old".into()],
+            seeded: true,
+            last_alert_ms: 9_000,
+            next_ms: 12_000,
+            enabled: true,
+            ..Vigia::default()
+        });
+        state.pending.push(Pend {
+            key: "a-1".into(),
+            what: What::Alert,
+            who: "vg-grp".into(),
+            at_ms: 9_000,
+            start_ms: 0,
+        });
+        let mut ci = HashMap::new();
+
+        // Invalid keywords or invalid cooldown are rejected without mutating state.
+        let empty_kws: Vec<String> = Vec::new();
+        assert!(apply_update_with_radar_validator(
+            &mut state,
+            &mut ci,
+            "vg-grp",
+            "0123456789abcdef",
+            Some(&empty_kws),
+            Some(true),
+            Some(10),
+            |_| Ok(()),
+        )
+        .is_err());
+        assert!(apply_update_with_radar_validator(
+            &mut state,
+            &mut ci,
+            "vg-grp",
+            "0123456789abcdef",
+            Some(&["urgente".to_string()]),
+            Some(true),
+            Some(0),
+            |_| Ok(()),
+        )
+        .is_err());
+        assert_eq!(state.vigias[0].last_alert_ms, 9_000);
+        assert_eq!(state.vigias[0].cooldown_min, 15);
+        assert!(!state.vigias[0].urgent);
+
+        // Updating only urgent and cooldown preserves seen, seeded, last_alert_ms, and pending.
+        let changed_opts = apply_update_with_radar_validator(
+            &mut state,
+            &mut ci,
+            "vg-grp",
+            "0123456789abcdef",
+            Some(&["URGENTE".to_string()]),
+            Some(true),
+            Some(30),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(changed_opts);
+        assert!(state.vigias[0].urgent);
+        assert_eq!(state.vigias[0].cooldown_min, 30);
+        assert_eq!(state.vigias[0].seen, vec!["m-old"]);
+        assert!(state.vigias[0].seeded);
+        assert_eq!(state.vigias[0].last_alert_ms, 9_000);
+        assert_eq!(state.pending.len(), 1);
+
+        // Changing keywords resets seen, seeded, last_alert_ms, next_ms, and pending.
+        let changed_kws = apply_update_with_radar_validator(
+            &mut state,
+            &mut ci,
+            "vg-grp",
+            "0123456789abcdef",
+            Some(&["urgente".to_string(), "fatura".to_string()]),
+            Some(true),
+            Some(30),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(changed_kws);
+        assert_eq!(state.vigias[0].keywords, vec!["urgente", "fatura"]);
+        assert!(state.vigias[0].seen.is_empty());
+        assert!(!state.vigias[0].seeded);
+        assert_eq!(state.vigias[0].last_alert_ms, 0);
+        assert_eq!(state.vigias[0].next_ms, 0);
+        assert!(state.pending.is_empty());
+
+        // Switching target group also resets last_alert_ms, seen, seeded, next_ms, and pending.
+        state.vigias[0].seen.push("m-new".into());
+        state.vigias[0].seeded = true;
+        state.vigias[0].last_alert_ms = 55_000;
+        state.vigias[0].next_ms = 60_000;
+        state.pending.push(Pend {
+            key: "a-2".into(),
+            what: What::Alert,
+            who: "vg-grp".into(),
+            at_ms: 55_000,
+            start_ms: 0,
+        });
+        let changed_target = apply_update_with_radar_validator(
+            &mut state,
+            &mut ci,
+            "vg-grp",
+            "fedcba9876543210",
+            None,
+            None,
+            None,
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(changed_target);
+        assert_eq!(state.vigias[0].target, "fedcba9876543210");
+        assert!(state.vigias[0].seen.is_empty());
+        assert!(!state.vigias[0].seeded);
+        assert_eq!(state.vigias[0].last_alert_ms, 0);
+        assert_eq!(state.vigias[0].next_ms, 0);
+        assert!(state.pending.is_empty());
     }
 
     #[test]

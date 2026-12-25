@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use serde::Serialize;
 
 use super::ci::{CiRun, CiState};
-use super::estado::{Kind, QUOTA_LOW_PCT};
+use super::estado::{clamp_interval, Kind, DEFAULT_COOLDOWN_MIN, MIN_MS, QUOTA_LOW_PCT};
 
 /// Janela fixa da simulação histórica: 7 dias.
 pub const WINDOW_DAYS: i64 = 7;
@@ -147,6 +147,69 @@ pub fn simulate_messages(
         window_days: WINDOW_DAYS,
         total,
         items: matched,
+        note,
+    }
+}
+
+/// Simula um vigia de palavra-chave em grupo do WhatsApp na janela de 7 dias.
+/// Recebe apenas `(id_em_hash, ts_ms)` das mensagens recebidas que casaram com as palavras-chave —
+/// nenhum texto de conversa nem palavra-chave entra aqui.
+/// Aplica deduplicação e espera mínima (`cooldown_min`) em ordem cronológica, devolvendo os
+/// alertas disparados do mais recente ao mais antigo.
+pub fn simulate_group_keyword(
+    target: &str,
+    matched_incoming: &[(String, i64)],
+    cooldown_min: i64,
+    partial_copy: bool,
+    now_ms: i64,
+) -> TestPreview {
+    let since = window_start(now_ms);
+    let cooldown_ms = if cooldown_min > 0 {
+        clamp_interval(cooldown_min)
+    } else {
+        DEFAULT_COOLDOWN_MIN
+    } * MIN_MS;
+
+    let mut recent: Vec<(&str, i64)> = matched_incoming
+        .iter()
+        .filter(|(_, ts)| *ts >= since)
+        .map(|(k, ts)| (k.as_str(), *ts))
+        .collect();
+    recent.sort_by_key(|(_, ts)| *ts);
+
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut last_alert_ms: Option<i64> = None;
+    let mut fired: Vec<TestItem> = Vec::new();
+    for (key, ts) in recent {
+        if key.is_empty() || !seen.insert(key) {
+            continue;
+        }
+        if let Some(last) = last_alert_ms {
+            if ts.saturating_sub(last) < cooldown_ms {
+                continue;
+            }
+        }
+        last_alert_ms = Some(ts);
+        fired.push(TestItem {
+            at_ms: ts,
+            sha: String::new(),
+            workflow: String::new(),
+            detail: "Palavra-chave detectada no grupo".to_string(),
+        });
+    }
+
+    fired.reverse();
+    let total = fired.len();
+    fired.truncate(MAX_PREVIEW_ITEMS);
+    let note = partial_copy
+        .then(|| "A cópia local cifrada desta conversa contém um recorte parcial.".to_string());
+
+    TestPreview {
+        kind: Kind::GroupKeyword,
+        target: target.to_string(),
+        window_days: WINDOW_DAYS,
+        total,
+        items: fired,
         note,
     }
 }
@@ -382,6 +445,53 @@ mod tests {
         assert_eq!(preview.items[1].at_ms, NOW - 3 * DAY_MS);
         assert_eq!(preview.items[0].detail, "Mensagem recebida");
         assert!(preview.note.as_deref().unwrap().contains("recorte parcial"));
+    }
+
+    #[test]
+    fn group_keyword_replay_filters_window_dedups_applies_cooldown_and_caps_at_10() {
+        let base = NOW - 5 * DAY_MS;
+        let mut entries = vec![
+            // Fora da janela de 7 dias: ignorada.
+            ("g-old".into(), NOW - 8 * DAY_MS),
+            // Primeiro alerta dispara em base.
+            ("g-1".into(), base),
+            // Duplicada de g-1: ignorada.
+            ("g-1".into(), base),
+            // 5 min depois (< 15 min de cooldown): suprimida.
+            ("g-2".into(), base + 5 * MIN_MS),
+            // 14 min depois (< 15 min): ainda suprimida.
+            ("g-3".into(), base + 14 * MIN_MS),
+            // 15 min depois (>= 15 min): dispara.
+            ("g-4".into(), base + 15 * MIN_MS),
+        ];
+        // Mais 10 mensagens espaçadas de 30 min -> total 12 alertas, prévia limitada a 10.
+        for i in 1..=10 {
+            entries.push((format!("g-extra-{i}"), base + (15 + i * 30) * MIN_MS));
+        }
+
+        let preview = simulate_group_keyword("0123456789abcdef", &entries, 15, true, NOW);
+        assert_eq!(preview.kind, Kind::GroupKeyword);
+        assert_eq!(preview.target, "0123456789abcdef");
+        assert_eq!(preview.window_days, 7);
+        assert_eq!(preview.total, 12);
+        assert_eq!(preview.items.len(), MAX_PREVIEW_ITEMS);
+        // Ordem decrescente (mais recente primeiro).
+        assert_eq!(preview.items[0].at_ms, base + (15 + 10 * 30) * MIN_MS);
+        assert!(preview.items[0].at_ms > preview.items[1].at_ms);
+        assert_eq!(preview.items[0].detail, "Palavra-chave detectada no grupo");
+        assert!(preview.note.as_deref().unwrap().contains("recorte parcial"));
+
+        // cooldown_min <= 0 cai no padrão DEFAULT_COOLDOWN_MIN (15 min).
+        let short_entries = vec![
+            ("k-1".into(), NOW - 20 * MIN_MS),
+            ("k-2".into(), NOW - 10 * MIN_MS),
+            ("k-3".into(), NOW - 5 * MIN_MS),
+        ];
+        let default_cd = simulate_group_keyword("0123456789abcdef", &short_entries, 0, false, NOW);
+        assert_eq!(default_cd.total, 2);
+        assert_eq!(default_cd.items[0].at_ms, NOW - 5 * MIN_MS);
+        assert_eq!(default_cd.items[1].at_ms, NOW - 20 * MIN_MS);
+        assert!(default_cd.note.is_none());
     }
 
     #[test]
