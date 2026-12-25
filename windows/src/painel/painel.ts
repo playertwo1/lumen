@@ -1324,7 +1324,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function toggleNanobotPicker() {
-    if (st.nanobot.pickerOpen) {
+    const closing = st.nanobot.pickerOpen;
+    if (closing) {
       st.nanobot = {
         ...st.nanobot,
         pickerOpen: false,
@@ -1334,7 +1335,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     } else {
       st.nanobot = openNanobotPicker(st.nanobot);
     }
+    resetBannerDedupe("nanobot-picker-msg", "polite");
+    resetBannerDedupe("nanobot-picker-err", "assertive");
     syncNanobotPane(false);
+    if (closing && area === "agentes") {
+      focusByKey("nanobot:model-btn");
+    }
   }
 
   async function saveNanobotModel(
@@ -1345,6 +1351,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const mine = st;
     const cleanModel = model.trim();
     if (!cleanModel) {
+      resetBannerDedupe("nanobot-picker-err", "assertive");
       st.nanobot = {
         ...st.nanobot,
         pickerError: t("Enter the model name."),
@@ -1393,6 +1400,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   async function saveNanobotKey(provider: string, apiKey: string) {
     const mine = st;
     if (!apiKey.trim()) {
+      resetBannerDedupe("nanobot-picker-err", "assertive");
       st.nanobot = {
         ...st.nanobot,
         pickerError: t("Enter the API key first."),
@@ -5582,9 +5590,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
+  function isDisabledEl(el: HTMLElement): boolean {
+    return Boolean(
+      (el as HTMLButtonElement).disabled || el.hasAttribute("disabled"),
+    );
+  }
+
   function focusByKey(key: string): boolean {
     const el = findByFocusKey(key);
-    if (!el || (el as HTMLButtonElement).disabled) return false;
+    if (!el || isDisabledEl(el)) return false;
     el.focus();
     return true;
   }
@@ -6405,6 +6419,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.scrollEnd ||
       !old ||
       old.scrollHeight - old.scrollTop - old.clientHeight < 80;
+    const oldNbLog = body.querySelector(".pn-nb-log") as HTMLElement | null;
+    const beforeNbLog = oldNbLog?.scrollTop ?? 0;
+    const stickNbLog =
+      st.scrollEnd ||
+      !oldNbLog ||
+      oldNbLog.scrollHeight -
+        oldNbLog.scrollTop -
+        (oldNbLog.clientHeight || 0) <
+        80;
     // O campo da nova sessão grande é reposto a cada desenho: quem digitava nele continua digitando.
     const active = document.activeElement as HTMLElement | null;
     const keepTabFocus = Boolean(active && tabs.contains(active));
@@ -6447,7 +6470,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         if (keepFocus && body.contains(keepFocus)) keepFocus.focus();
         else if (keepFocusKey) {
           const restored = findByFocusKey(keepFocusKey);
-          if (restored && !(restored as HTMLButtonElement).disabled) {
+          if (restored && !isDisabledEl(restored)) {
             restored.focus();
           } else if (
             keepFocusKey.endsWith(":clear-filters") ||
@@ -6457,6 +6480,30 @@ export function buildPainel(actions: PainelActions): PainelHandle {
               body.querySelector<HTMLElement>(".pn-chip") ??
               body.querySelector<HTMLElement>(".pn-search")
             )?.focus();
+          } else if (
+            area === "agentes" &&
+            (keepFocusKey.startsWith("nanobot:picker:") ||
+              keepFocusKey.startsWith("nanobot:provider:"))
+          ) {
+            if (st.nanobot.pickerOpen) {
+              if (!focusByKey("nanobot:picker:close")) {
+                focusByKey("nanobot:model-btn");
+              }
+            } else {
+              focusByKey("nanobot:model-btn");
+            }
+          } else if (area === "agentes" && keepFocusKey === "nanobot:input") {
+            if (!focusByKey("nanobot:action")) {
+              focusByKey("nanobot:model-btn");
+            }
+          } else if (
+            area === "agentes" &&
+            (keepFocusKey === "nanobot:action" ||
+              keepFocusKey === "nanobot:clear")
+          ) {
+            if (!focusByKey("nanobot:input")) {
+              focusByKey("nanobot:model-btn");
+            }
           } else if (
             area === "dia" &&
             (keepFocusKey === "dia:needs:next" ||
@@ -6502,6 +6549,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         threadPin = pinToBottom(thread);
         threadPin.stick();
       } else thread.scrollTop = before;
+      st.scrollEnd = false;
+    }
+    const nbLog = body.querySelector(".pn-nb-log") as HTMLElement | null;
+    if (nbLog) {
+      if (stickNbLog) nbLog.scrollTop = nbLog.scrollHeight;
+      else nbLog.scrollTop = beforeNbLog;
       st.scrollEnd = false;
     }
     syncLiveTimer();
@@ -7586,6 +7639,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         ".pn-q-task-input",
       ) as HTMLInputElement | null;
       input?.focus();
+      return;
+    }
+    if (area === "agentes" && st.nanobot.pickerOpen) {
+      toggleNanobotPicker();
       return;
     }
     if (area === "agentes" && st.launchOpen) {

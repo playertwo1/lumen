@@ -1584,3 +1584,56 @@ test("migrated Hub and Island view modules contain no raw hex inline styles or n
     );
   }
 });
+
+test("Nanobot interactive controls (.pn-nb-input, .pn-nb-provider, .pn-nb-field-input) use --control-border and meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () => {
+  const tokens = parseTokens(tokensCss);
+  const cleanPainel = stripComments(painelCss);
+
+  for (const selector of [
+    ".pn-nb-input",
+    ".pn-nb-provider",
+    ".pn-nb-field-input",
+  ]) {
+    const escaped = selector.replace(/\./g, "\\.");
+    const m = cleanPainel.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`));
+    assert.ok(m, `expected ${selector} rule in painel.css`);
+    assert.match(
+      m[1],
+      /border:\s*1px solid var\(--control-border\)/,
+      `${selector} must use border: 1px solid var(--control-border)`,
+    );
+  }
+
+  const providerOn = cleanPainel.match(/\.pn-nb-provider\.on\s*\{([^}]*)\}/);
+  assert.ok(providerOn, "expected .pn-nb-provider.on rule in painel.css");
+  assert.match(
+    providerOn[1],
+    /border-color:\s*var\(--hub-accent\)/,
+    ".pn-nb-provider.on must keep border-color: var(--hub-accent)",
+  );
+
+  const controlBorder = hexToRgb(resolveColor(tokens, "var(--control-border)"));
+  const paneHex = resolveColor(tokens, "var(--hub-panel)");
+  const paneRgb = hexToRgb(paneHex);
+  const pickerRgb = compositeOver([255, 255, 255, 0.03], paneHex);
+  const pickerHex = `#${pickerRgb.map((c) => c.toString(16).padStart(2, "0")).join("")}`;
+  const inputBgOnPane = compositeOver([0, 0, 0, 0.25], paneHex);
+  const fieldBgOnPicker = compositeOver([0, 0, 0, 0.25], pickerHex);
+  const providerBgOnPicker = compositeOver([0, 0, 0, 0.2], pickerHex);
+
+  const surfaces = [
+    [".pn-pane (#0e0f11)", paneRgb],
+    [".pn-nb-picker surface", pickerRgb],
+    [".pn-nb-input background", inputBgOnPane],
+    [".pn-nb-field-input background", fieldBgOnPicker],
+    [".pn-nb-provider background", providerBgOnPicker],
+  ];
+
+  for (const [label, bgRgb] of surfaces) {
+    const ratio = contrastRatio(controlBorder, bgRgb);
+    assert.ok(
+      ratio >= 3.0,
+      `--control-border vs ${label} has contrast ${ratio.toFixed(2)}:1 (< 3.0:1)`,
+    );
+  }
+});
