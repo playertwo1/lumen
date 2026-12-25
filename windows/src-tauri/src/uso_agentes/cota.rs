@@ -97,6 +97,17 @@ pub struct CodexQuotaPart {
     pub stale: bool,
 }
 
+/// Leitura bruta de cota do Codex com idade (`mtime_sec`) para a fila autorizada (MC09).
+/// Não aplica o zeramento automático de `resets_at <= now_sec` para que leitura velha nunca vire "livre".
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct CodexQuotaReading {
+    pub session_used_pct: Option<f64>,
+    pub session_resets_at: Option<u64>,
+    pub week_used_pct: Option<f64>,
+    pub week_resets_at: Option<u64>,
+    pub mtime_sec: Option<u64>,
+}
+
 pub fn parse_resets_at(val: &serde_json::Value) -> Option<u64> {
     if let Some(n) = val.as_u64() {
         if n > 1_000_000_000_000 {
@@ -483,11 +494,36 @@ impl CodexQuotaCache {
         self.read_with_stats(sessions_dir, now_sec).0
     }
 
-    pub(crate) fn read_with_stats(
+    pub fn read_with_age(&mut self, sessions_dir: &Path) -> CodexQuotaReading {
+        let (primary, secondary, _) = self.latest_windows(sessions_dir);
+        CodexQuotaReading {
+            session_used_pct: primary.and_then(|(w, _)| w.used_percent),
+            session_resets_at: primary.and_then(|(w, _)| w.resets_at),
+            week_used_pct: secondary.and_then(|(w, _)| w.used_percent),
+            week_resets_at: secondary.and_then(|(w, _)| w.resets_at),
+            // A mais velha das duas janelas decide a idade.
+            mtime_sec: [primary, secondary]
+                .into_iter()
+                .flatten()
+                .map(|(_, modified)| {
+                    modified
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |d| d.as_secs())
+                })
+                .min(),
+        }
+    }
+
+    /// Janelas mais recentes (5h, semanal), cada uma com o horário do arquivo de onde veio.
+    #[allow(clippy::type_complexity)]
+    fn latest_windows(
         &mut self,
         sessions_dir: &Path,
-        now_sec: u64,
-    ) -> (CodexQuotaPart, QuotaReadStats) {
+    ) -> (
+        Option<(RawCodexWindow, SystemTime)>,
+        Option<(RawCodexWindow, SystemTime)>,
+        QuotaReadStats,
+    ) {
         let mut files = Vec::new();
         collect_jsonl_files(sessions_dir, &mut files);
         // Sort descending by mtime (tie-break deterministically by path descending)
@@ -504,8 +540,8 @@ impl CodexQuotaCache {
         self.files
             .retain(|path, _| active_paths.contains(path.as_path()));
 
-        let mut primary: Option<RawCodexWindow> = None;
-        let mut secondary: Option<RawCodexWindow> = None;
+        let mut primary: Option<(RawCodexWindow, SystemTime)> = None;
+        let mut secondary: Option<(RawCodexWindow, SystemTime)> = None;
         let mut stats = QuotaReadStats::default();
 
         for file_meta in &files {
@@ -550,10 +586,10 @@ impl CodexQuotaCache {
 
             if let Some(entry) = self.files.get(&file_meta.path) {
                 if primary.is_none() {
-                    primary = entry.primary;
+                    primary = entry.primary.map(|w| (w, file_meta.modified));
                 }
                 if secondary.is_none() {
-                    secondary = entry.secondary;
+                    secondary = entry.secondary.map(|w| (w, file_meta.modified));
                 }
             }
 
@@ -562,10 +598,20 @@ impl CodexQuotaCache {
             }
         }
 
-        let (session_pct, session_reset_min) =
-            primary.map(|w| w.evaluate(now_sec)).unwrap_or((None, None));
+        (primary, secondary, stats)
+    }
+
+    pub(crate) fn read_with_stats(
+        &mut self,
+        sessions_dir: &Path,
+        now_sec: u64,
+    ) -> (CodexQuotaPart, QuotaReadStats) {
+        let (primary, secondary, stats) = self.latest_windows(sessions_dir);
+        let (session_pct, session_reset_min) = primary
+            .map(|(w, _)| w.evaluate(now_sec))
+            .unwrap_or((None, None));
         let (week_pct, week_reset_min) = secondary
-            .map(|w| w.evaluate(now_sec))
+            .map(|(w, _)| w.evaluate(now_sec))
             .unwrap_or((None, None));
         let stale = primary.is_none() && secondary.is_none();
 

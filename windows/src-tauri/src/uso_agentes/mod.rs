@@ -94,6 +94,26 @@ pub fn live_tokens(app: &AppHandle) -> Option<TokensSnapshot> {
         .map(|uso| build_live_tokens_snapshot(&uso))
 }
 
+/// Cópia do cache de cota do Claude (sem segurar lock após retornar).
+pub fn claude_quota_snapshot(app: &AppHandle) -> Option<ClaudeQuotaCache> {
+    app.try_state::<Arc<UsoAgentes>>().map(|uso| {
+        uso.claude_quota
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    })
+}
+
+/// Leitura bruta da cota do Codex com `mtime_sec` para avaliação de frescor (MC09).
+pub fn codex_quota_with_age(app: &AppHandle) -> Option<cota::CodexQuotaReading> {
+    app.try_state::<Arc<UsoAgentes>>().map(|uso| {
+        uso.codex_quota
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .read_with_age(&default_codex_sessions_dir())
+    })
+}
+
 pub fn note_claude_statusline(app: &AppHandle, rate_limits: &serde_json::Value) {
     if let Some(uso) = app.try_state::<Arc<UsoAgentes>>() {
         uso.claude_quota

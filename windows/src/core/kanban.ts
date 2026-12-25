@@ -1321,6 +1321,10 @@ export interface McProjetoRegra {
   wip_limit: number;
   restricoes: string[];
   mcp_habilitado?: boolean;
+  fila_habilitada?: boolean;
+  fila_pausada?: boolean;
+  fila_limite?: number | null;
+  agente_preferido?: McAgente | null;
 }
 
 export type McSessaoEstado = "nenhuma" | "aberta" | "encerrada" | "incerta";
@@ -1721,4 +1725,83 @@ export const McDelegarBridge = {
     }),
   descongelar: (delegacaoId: string) =>
     ask<McRegistroDelegacao>("mc_delegar_descongelar", { delegacaoId }),
+};
+
+// ── MC09: fila autorizada por projeto e escolha explicável pela cota ──
+
+export type McEstadoCota =
+  | "disponivel"
+  | "baixa_margem"
+  | "esgotada"
+  | "vencida"
+  | "desconhecida";
+
+export interface McCotaAgente {
+  agente: McAgente;
+  estado: McEstadoCota;
+  sessao_livre_pct: number | null;
+  semana_livre_pct: number | null;
+  lido_em_sec: number | null;
+  motivo: string;
+}
+
+export interface McCandidatoRecusado {
+  agente: McAgente;
+  codigo: string;
+  motivo: string;
+}
+
+export interface McCandidatoElegivel {
+  agente: McAgente;
+  cota: McCotaAgente;
+  pontuacao: number;
+  preferido_pelo_dono: boolean;
+  motivo: string;
+}
+
+export interface McRecomendacaoTarefa {
+  task_id: string;
+  project_repo: string;
+  recomendado: McCandidatoElegivel | null;
+  alternativas: McCandidatoElegivel[];
+  recusados: McCandidatoRecusado[];
+  bloqueio_tarefa: string | null;
+  resumo_motivo: string;
+}
+
+export interface McItemFilaProjeto {
+  posicao: number;
+  task_id: string;
+  titulo: string;
+  project_repo: string;
+  recomendacao: McRecomendacaoTarefa;
+  pronto_para_previa: boolean;
+}
+
+export interface McVisaoFilaProjeto {
+  repo: string;
+  habilitada: boolean;
+  pausada: boolean;
+  pausa_global: boolean;
+  limite_efetivo: number;
+  em_andamento: number;
+  itens: McItemFilaProjeto[];
+}
+
+export const McFilaBridge = {
+  ler: (repo: string) => ask<McVisaoFilaProjeto>("mc_fila_ler", { repo }),
+  salvarConfig: (
+    repo: string,
+    habilitada: boolean,
+    pausada: boolean,
+    limite: number | null,
+    preferido: McAgente | null,
+  ) =>
+    ask<McProjetoRegra>("mc_fila_salvar_config", {
+      repo,
+      habilitada,
+      pausada,
+      limite,
+      preferido,
+    }),
 };

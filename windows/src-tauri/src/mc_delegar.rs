@@ -2566,6 +2566,7 @@ mod tests {
             wip_limit: 2,
             restricoes: Vec::new(),
             mcp_habilitado: false,
+            ..ProjetoRegra::default()
         }
     }
 
