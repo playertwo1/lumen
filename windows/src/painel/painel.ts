@@ -341,6 +341,13 @@ const LOAD_LABELS: Record<string, string> = {
   voice: "Carregar áudio",
   video: "Carregar vídeo",
 };
+const LOADED_LABELS: Record<string, string> = {
+  image: "Foto carregada.",
+  sticker: "Figurinha carregada.",
+  audio: "Áudio carregado.",
+  voice: "Áudio carregado.",
+  video: "Vídeo carregado.",
+};
 const GITHUB_ID = "integration_github";
 const MEDIA_PILL_IDS = new Set([
   "integration_spotify",
@@ -1609,8 +1616,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function loadMedia(card: KanbanCard, view: PanelMessages) {
     for (const m of view.messages) {
       if (autoMedia(m.media))
-        queueMedia(`${card.id}/${m.id}`, () =>
-          PainelBridge.waMedia(card, m.id),
+        queueMedia(
+          `${card.id}/${m.id}`,
+          () => PainelBridge.waMedia(card, m.id),
+          false,
+          m.media,
         );
     }
     pumpMedia();
@@ -1622,8 +1632,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       .filter((m) => autoMedia(liveMediaKind(m)))
       .slice(-MAX_LIVE_MEDIA);
     for (const m of wanted)
-      queueMedia(liveMediaKey(chat, m.id), () =>
-        PainelBridge.waLiveMedia(chat, m.id),
+      queueMedia(
+        liveMediaKey(chat, m.id),
+        () => PainelBridge.waLiveMedia(chat, m.id),
+        false,
+        liveMediaKind(m) ?? undefined,
       );
     pumpMedia();
   }
@@ -1645,10 +1658,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function queueMedia(
     key: string,
     load: () => Promise<AskResult<PanelMedia | boolean>>,
+    userInitiated = false,
+    kind?: string,
   ) {
     if (st.media.has(key)) return;
-    st.media.set(key, { state: "loading", url: "", el: null });
-    st.mediaQueue.push(() => void fetchMedia(key, load));
+    st.media.set(key, { state: "loading", url: "", el: null, userInitiated });
+    st.mediaQueue.push(() => void fetchMedia(key, load, userInitiated, kind));
   }
 
   function pumpMedia() {
@@ -1663,6 +1678,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   async function fetchMedia(
     key: string,
     load: () => Promise<AskResult<PanelMedia | boolean>>,
+    userInitiated = false,
+    kind?: string,
   ) {
     const mine = st;
     const r = await load();
@@ -1675,12 +1692,18 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       url: "",
       el: null,
       error: r.ok ? undefined : r.error,
+      userInitiated,
     };
     if (r.ok && r.value === true) {
-      entry = { state: "ok", url: "", el: null }; // documento salvo
+      entry = { state: "ok", url: "", el: null, userInitiated }; // documento salvo
     } else if (r.ok && typeof r.value === "object") {
       try {
-        entry = { state: "ok", url: mediaUrl(r.value), el: null };
+        entry = {
+          state: "ok",
+          url: mediaUrl(r.value),
+          el: null,
+          userInitiated,
+        };
       } catch {
         // continua "fail"
       }
@@ -1688,6 +1711,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // "Salvar como" cancelado: volta ao botão.
     if (r.ok && r.value === false) mine.media.delete(key);
     else mine.media.set(key, entry);
+    if (userInitiated && entry.state === "ok" && entry.url) {
+      announce((kind && LOADED_LABELS[kind]) || "Mídia carregada.", {
+        politeness: "polite",
+      });
+    }
     pumpMedia();
     // Só o balão da mídia muda: a rolagem e o que se digita ficam como estão.
     repaintMedia(key);
@@ -1712,47 +1740,74 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }): HTMLElement {
     const slot = h("div", { class: "pn-media-slot", "data-media-key": o.key });
     const doc = o.kind === "document";
-    const request = () => {
+    const dedupeKey = `painel-media:${o.key}`;
+    const request = (userInitiated: boolean) => {
+      if (userInitiated) resetBannerDedupe(dedupeKey);
       if (st.media.get(o.key)?.state !== "loading") st.media.delete(o.key);
-      queueMedia(o.key, o.load);
+      queueMedia(o.key, o.load, userInitiated, o.kind);
       paint();
       pumpMedia();
     };
     const button = (text: string) =>
-      actionButton(text, request, "plain", undefined, false);
-    const status = (text: string) =>
-      h("div", { class: "pn-media-status", text });
+      actionButton(text, () => request(true), "plain", undefined, false);
+    const status = (text: string, silent: boolean) =>
+      statusBanner({ class: "pn-media-status", text, silent, dedupeKey });
+    const alert = (text: string, silent: boolean) =>
+      alertBanner({ class: "pn-media-status", text, silent, dedupeKey });
     const paint = () => {
-      clear(slot);
       const entry = st.media.get(o.key);
-      if (entry?.state === "ok" && !doc) {
-        const node = mediaNode(o.key, o.kind);
-        if (node) slot.append(node);
-        if (o.caption)
-          slot.append(h("div", { class: "pn-caption", text: o.caption }));
-        return;
-      }
-      if (o.label) slot.append(h("div", { class: "pn-wtext", text: o.label }));
-      // A transcrição de um áudio aparece mesmo antes de o player carregar.
-      const heard = o.kind === "audio" || o.kind === "voice" ? o.caption : "";
-      if (heard && heard !== o.label)
-        slot.append(h("div", { class: "pn-caption", text: heard }));
-      if (entry?.state === "loading")
-        slot.append(status(doc ? "Salvando…" : "Carregando…"));
-      else if (entry?.state === "fail")
-        slot.append(
-          status(
-            entry.error ??
-              "Não consegui carregar. A mídia pode ter expirado no WhatsApp.",
-          ),
-          button("Tentar de novo"),
-        );
-      else if (doc) {
-        if (entry) slot.append(status("Salvo."));
-        slot.append(button("Salvar como"));
-      } else {
-        slot.append(button(LOAD_LABELS[o.kind] ?? "Carregar"));
-        if (autoMedia(o.kind)) whenVisible(slot, request);
+      const loading = entry?.state === "loading";
+      const wasAnchored = document.activeElement === slot;
+      preserveFocusAroundRedraw(
+        slot,
+        () => {
+          clear(slot);
+          if (loading) {
+            slot.setAttribute("aria-busy", "true");
+            slot.setAttribute("tabindex", "-1");
+          } else {
+            slot.removeAttribute("aria-busy");
+            slot.removeAttribute("tabindex");
+          }
+          if (entry?.state === "ok" && !doc) {
+            const node = mediaNode(o.key, o.kind);
+            if (node) slot.append(node);
+            if (o.caption)
+              slot.append(h("div", { class: "pn-caption", text: o.caption }));
+            return;
+          }
+          if (o.label)
+            slot.append(h("div", { class: "pn-wtext", text: o.label }));
+          // A transcrição de um áudio aparece mesmo antes de o player carregar.
+          const heard =
+            o.kind === "audio" || o.kind === "voice" ? o.caption : "";
+          if (heard && heard !== o.label)
+            slot.append(h("div", { class: "pn-caption", text: heard }));
+          if (loading)
+            slot.append(
+              status(doc ? "Salvando…" : "Carregando…", !entry.userInitiated),
+            );
+          else if (entry?.state === "fail")
+            slot.append(
+              alert(
+                entry.error ??
+                  "Não consegui carregar. A mídia pode ter expirado no WhatsApp.",
+                !entry.userInitiated,
+              ),
+              button("Tentar de novo"),
+            );
+          else if (doc) {
+            if (entry) slot.append(status("Salvo.", !entry.userInitiated));
+            slot.append(button("Salvar como"));
+          } else {
+            slot.append(button(LOAD_LABELS[o.kind] ?? "Carregar"));
+            if (autoMedia(o.kind)) whenVisible(slot, () => request(false));
+          }
+        },
+        { fallback: slot },
+      );
+      if (wasAnchored && !loading) {
+        getFocusable(slot)[0]?.focus();
       }
     };
     mediaSlots.set(slot, paint);

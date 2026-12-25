@@ -15,10 +15,13 @@ window.addEventListener = () => {};
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { buildPainel, REFRESH_MS } = await import("../src/painel/painel.ts");
+const { ensureLiveRegions } = await import("../src/core/live-region.ts");
+const { getFocusable } = await import("../src/views/a11y.ts");
 const { State } = await import("../src/core/state.ts");
 const { WhatsApp } = await import("../src/core/whatsapp.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
+const waitLive = () => new Promise((resolve) => setTimeout(resolve, 75));
 const originalInvoke = internals.invoke;
 setLanguage("pt-BR");
 
@@ -68,6 +71,7 @@ function cleanup(t) {
     WhatsApp.view = before;
     mock.timers.reset();
     State.mode = "hidden";
+    document.activeElement = document.body;
   });
 }
 
@@ -482,4 +486,296 @@ test("abrir a aba GitHub pede o pulso e a sua atividade", async (t) => {
   painel.select("github");
   await flush();
   assert.deepEqual(sections.sort(), ["activity", "pulse"]);
+});
+
+test("getFocusable reconhece <audio controls> e <video controls>, ignorando mídia sem controls", () => {
+  const box = document.createElement("div");
+  const audioControls = document.createElement("audio");
+  audioControls.setAttribute("controls", "");
+  const audioPlain = document.createElement("audio");
+  const videoControls = document.createElement("video");
+  videoControls.setAttribute("controls", "");
+  const videoPlain = document.createElement("video");
+  box.append(audioControls, audioPlain, videoControls, videoPlain);
+  assert.deepEqual(getFocusable(box), [audioControls, videoControls]);
+});
+
+test("mediaSlot ancora o foco durante o carregamento, restaura no controle resultante e anuncia estados pedidos pelo usuário", async (t) => {
+  setup(t, [], () => null);
+  const regions = ensureLiveRegions(document);
+  assert.ok(regions);
+  regions.polite.textContent = "";
+  regions.assertive.textContent = "";
+
+  const chat = "5500000000009@s.whatsapp.net";
+  const live = (id, media) => ({
+    id,
+    chat,
+    sender: chat,
+    senderName: "Dora Sintetica",
+    text: "",
+    media,
+    date: 1_700_000_000_000 + Number(id.slice(1)),
+    fromMe: false,
+    mentionsMe: false,
+  });
+  const messages = [
+    live("m1", { kind: "video" }),
+    live("m2", { kind: "document", name: "nota.pdf" }),
+  ];
+
+  let videoFails = true;
+  let saveResult = false;
+  const pendingVideo = [];
+  const pendingDoc = [];
+  internals.invoke = async (cmd) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_wa_chats")
+      return [
+        {
+          id: chat,
+          name: "Dora Sintetica",
+          isGroup: false,
+          lastActivity: 1,
+          unread: 0,
+          last: null,
+        },
+      ];
+    if (cmd === "painel_wa_conversation")
+      return { id: chat, name: "Dora Sintetica", isGroup: false, messages };
+    if (cmd === "painel_wa_live_media") {
+      await new Promise((resolve) => pendingVideo.push(resolve));
+      if (videoFails) throw "expirou";
+      return { mime: "video/mp4", base64: "AAAA" };
+    }
+    if (cmd === "painel_wa_save_document") {
+      await new Promise((resolve) => pendingDoc.push(resolve));
+      return saveResult;
+    }
+    return undefined;
+  };
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 6; i++) await flush();
+
+  const button = (text) =>
+    page.find("button").find((b) => b.textContent === text);
+
+  // 1) Clique em "Carregar vídeo": foco ancora no slot com aria-busy e tabindex=-1, anuncia "Carregando…".
+  const loadVideoBtn = button("Carregar vídeo");
+  const videoSlot = loadVideoBtn.parentNode;
+  loadVideoBtn.focus();
+  loadVideoBtn.fire("click");
+
+  assert.equal(document.activeElement, videoSlot);
+  assert.equal(videoSlot.getAttribute("aria-busy"), "true");
+  assert.equal(videoSlot.getAttribute("tabindex"), "-1");
+  const loadingBanner = videoSlot.querySelector(".pn-media-status");
+  assert.equal(loadingBanner.getAttribute("role"), "status");
+  assert.equal(loadingBanner.getAttribute("aria-live"), "off");
+  await waitLive();
+  assert.equal(regions.polite.textContent, "Carregando…");
+
+  // 2) Falha: remove aria-busy/tabindex, mostra alertBanner e restaura foco em "Tentar de novo".
+  pendingVideo.shift()();
+  await flush();
+  await waitLive();
+
+  assert.equal(videoSlot.getAttribute("aria-busy"), null);
+  assert.equal(videoSlot.getAttribute("tabindex"), null);
+  const errBanner = videoSlot.querySelector(".pn-media-status");
+  assert.equal(errBanner.getAttribute("role"), "alert");
+  assert.equal(errBanner.getAttribute("aria-live"), "off");
+  assert.equal(regions.assertive.textContent, errBanner.textContent);
+  assert.match(regions.assertive.textContent, /expirou/);
+  const retryBtn = button("Tentar de novo");
+  assert.ok(retryBtn);
+  assert.equal(document.activeElement, retryBtn);
+
+  // 2b) Retry explícito que falha com o mesmo erro reanuncia graças a resetBannerDedupe.
+  regions.polite.textContent = "";
+  regions.assertive.textContent = "";
+  retryBtn.fire("click");
+  assert.equal(document.activeElement, videoSlot);
+  await waitLive();
+  assert.equal(regions.polite.textContent, "Carregando…");
+  pendingVideo.shift()();
+  await flush();
+  await waitLive();
+  assert.match(regions.assertive.textContent, /expirou/);
+  const retryBtn2 = button("Tentar de novo");
+  assert.equal(document.activeElement, retryBtn2);
+
+  // 3) Retry explícito com sucesso: ancora foco de novo, anuncia "Carregando…" e ao concluir foca <video controls> e anuncia sucesso.
+  regions.polite.textContent = "";
+  videoFails = false;
+  retryBtn2.fire("click");
+  assert.equal(document.activeElement, videoSlot);
+  assert.equal(videoSlot.getAttribute("aria-busy"), "true");
+  await waitLive();
+  assert.equal(regions.polite.textContent, "Carregando…");
+
+  pendingVideo.shift()();
+  await flush();
+  await waitLive();
+
+  const videoEl = videoSlot.find("video")[0];
+  assert.ok(videoEl);
+  assert.equal(videoSlot.getAttribute("aria-busy"), null);
+  assert.equal(videoSlot.getAttribute("tabindex"), null);
+  assert.equal(document.activeElement, videoEl);
+  assert.equal(regions.polite.textContent, "Vídeo carregado.");
+
+  // 4) Salvar documento cancelado: ancora no slot, anuncia "Salvando…", volta foco para "Salvar como" sem anunciar "Salvo.".
+  regions.polite.textContent = "";
+  const saveBtn = button("Salvar como");
+  const docSlot = saveBtn.parentNode;
+  saveBtn.focus();
+  saveBtn.fire("click");
+  assert.equal(document.activeElement, docSlot);
+  assert.equal(docSlot.getAttribute("aria-busy"), "true");
+  await waitLive();
+  assert.equal(regions.polite.textContent, "Salvando…");
+
+  regions.polite.textContent = "";
+  pendingDoc.shift()();
+  await flush();
+  await waitLive();
+
+  assert.equal(docSlot.getAttribute("aria-busy"), null);
+  assert.equal(docSlot.getAttribute("tabindex"), null);
+  assert.equal(docSlot.querySelector(".pn-media-status"), null);
+  assert.equal(document.activeElement, button("Salvar como"));
+  assert.equal(regions.polite.textContent, "");
+
+  // 5) Salvar documento confirmado: anuncia "Salvando…" e depois "Salvo." via statusBanner e mantém foco em "Salvar como".
+  saveResult = true;
+  button("Salvar como").fire("click");
+  assert.equal(document.activeElement, docSlot);
+  await waitLive();
+  assert.equal(regions.polite.textContent, "Salvando…");
+
+  pendingDoc.shift()();
+  await flush();
+  await waitLive();
+
+  const savedBanner = docSlot.querySelector(".pn-media-status");
+  assert.equal(savedBanner.getAttribute("role"), "status");
+  assert.equal(savedBanner.getAttribute("aria-live"), "off");
+  assert.equal(regions.polite.textContent, "Salvo.");
+  assert.equal(document.activeElement, button("Salvar como"));
+});
+
+test("mediaSlot não rouba o foco se o usuário saiu durante o carregamento nem em auto-loads do IntersectionObserver", async (t) => {
+  const seen = [];
+  globalThis.IntersectionObserver = class {
+    constructor(fn) {
+      this.fn = fn;
+    }
+    observe(el) {
+      seen.push(() => this.fn([{ isIntersecting: true, target: el }]));
+    }
+    unobserve() {}
+    disconnect() {}
+  };
+  t.after(() => delete globalThis.IntersectionObserver);
+
+  setup(t, [], () => null);
+  const regions = ensureLiveRegions(document);
+  assert.ok(regions);
+  regions.polite.textContent = "";
+  regions.assertive.textContent = "";
+
+  const chat = "5500000000009@s.whatsapp.net";
+  const live = (id, media) => ({
+    id,
+    chat,
+    sender: chat,
+    senderName: "Dora Sintetica",
+    text: "",
+    media,
+    date: 1_700_000_000_000 + Number(id.slice(1)),
+    fromMe: false,
+    mentionsMe: false,
+  });
+  const messages = [
+    live("m0", { kind: "image" }),
+    live("m1", { kind: "video" }),
+    live("m2", { kind: "document", name: "nota.pdf" }),
+    ...Array.from({ length: 12 }, (_, i) =>
+      live(`m${i + 3}`, { kind: "image" }),
+    ),
+  ];
+
+  const pendingVideo = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "painel_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "painel_wa_chats")
+      return [
+        {
+          id: chat,
+          name: "Dora Sintetica",
+          isGroup: false,
+          lastActivity: 1,
+          unread: 0,
+          last: null,
+        },
+      ];
+    if (cmd === "painel_wa_conversation")
+      return { id: chat, name: "Dora Sintetica", isGroup: false, messages };
+    if (cmd === "painel_wa_live_media") {
+      if (args.messageId === "m1") {
+        await new Promise((resolve) => pendingVideo.push(resolve));
+        return { mime: "video/mp4", base64: "AAAA" };
+      }
+      if (args.messageId === "m0") {
+        throw new Error("falha silenciosa");
+      }
+      return { mime: "image/png", base64: PNG };
+    }
+    return undefined;
+  };
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  for (let i = 0; i < 8; i++) await flush();
+  await waitLive();
+
+  // Auto-loads iniciais (12 fotos) não anunciam nada nas regiões vivas.
+  assert.equal(regions.polite.textContent, "");
+  assert.equal(regions.assertive.textContent, "");
+
+  const button = (text) =>
+    page.find("button").find((b) => b.textContent === text);
+  const saveBtn = button("Salvar como");
+  const loadVideoBtn = button("Carregar vídeo");
+
+  // Auto-load por IntersectionObserver (inclusive falha) não rouba foco nem anuncia.
+  saveBtn.focus();
+  for (const run of seen.splice(0)) run();
+  await flush();
+  await waitLive();
+  assert.equal(document.activeElement, saveBtn);
+  assert.equal(regions.polite.textContent, "");
+  assert.equal(regions.assertive.textContent, "");
+
+  // Usuário inicia carregamento do vídeo e move o foco para outro botão antes de terminar.
+  const videoSlot = loadVideoBtn.parentNode;
+  loadVideoBtn.focus();
+  loadVideoBtn.fire("click");
+  assert.equal(document.activeElement, videoSlot);
+
+  saveBtn.focus();
+  assert.equal(document.activeElement, saveBtn);
+
+  pendingVideo.shift()();
+  await flush();
+  await waitLive();
+  assert.equal(page.find("video").length, 1);
+  assert.equal(document.activeElement, saveBtn, "não rouba o foco de volta");
 });
