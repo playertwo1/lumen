@@ -53,6 +53,7 @@ import {
   parseKeywords,
   quotaSummaryValue,
   resultLabel,
+  safeExternalPrUrl,
   shortClock,
   targetError,
   testPreviewItemDetail,
@@ -743,6 +744,8 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   let loading = false;
   let savingEdit = false;
   let addingWatcher = false;
+  let savingMcPause = false;
+  let viewSeq = 0;
   const deleteConfirm = createInlineConfirmScope();
   // O que o dono está escrevendo no formulário de novo vigia; não se perde ao redesenhar.
   let draft: {
@@ -1356,6 +1359,42 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       let minute = v.summaryMin;
       const save = (on: boolean) =>
         void VigiaBridge.setSummary(on, hour, minute).then(show);
+      const mcPausado = Boolean(v.mcResumoPausado);
+      const mc = v.mcResumo ?? null;
+      const toggleMcResumo = () => {
+        if (!view || savingMcPause || left) return;
+        const prev = Boolean(view.mcResumoPausado);
+        const prevMc = view.mcResumo ?? null;
+        const next = !prev;
+        const seq = ++viewSeq;
+        savingMcPause = true;
+        view = {
+          ...view,
+          mcResumoPausado: next,
+          mcResumo: prevMc ? { ...prevMc, pausado: next } : null,
+        };
+        drawSummary(view);
+        void VigiaBridge.setMcResumoPausado(next).then((res) => {
+          savingMcPause = false;
+          if (left || seq !== viewSeq) return;
+          if (!res.ok || !isValidView(res.value)) {
+            if (view) {
+              view = {
+                ...view,
+                mcResumoPausado: prev,
+                mcResumo: prevMc,
+              };
+              drawSummary(view);
+            }
+            message.show(
+              (!res.ok && res.error) || t("Could not save pause setting."),
+              { force: true },
+            );
+            return;
+          }
+          show(res);
+        });
+      };
       const timeInput = h("input", {
         type: "time",
         class: "hub-input",
@@ -1421,6 +1460,106 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           ),
         );
       }
+      const mcBlock = h("div", { class: "vg-mc-resumo" });
+      const mcPauseBtn = button(
+        mcPausado ? t("Resume") : t("Pause"),
+        toggleMcResumo,
+        "",
+        true,
+      );
+      mcPauseBtn.setAttribute("data-focus-key", "vigia-mc-resumo-pause");
+      mcPauseBtn.disabled = savingMcPause;
+      mcBlock.append(
+        h(
+          "div",
+          { class: "vg-card-head" },
+          h("h3", {
+            class: "vg-brief-subhead",
+            text: t("GitHub and technical board"),
+          }),
+          mcPauseBtn,
+        ),
+        h("div", {
+          class: "hub-note",
+          text: t("Source: local GitHub and technical board reading (no AI)."),
+        }),
+      );
+      if (mcPausado) {
+        mcBlock.append(
+          h("div", {
+            class: "hub-note",
+            text: t("GitHub and technical board summary paused."),
+          }),
+        );
+      } else if (mc) {
+        const factsUl = h("ul", { class: "vg-brief-list vg-tabular" });
+        if (mc.lidoEmMs === null || mc.lidoEmMs === undefined) {
+          factsUl.append(h("li", { text: t("GitHub: no reading yet.") }));
+        } else {
+          factsUl.append(
+            h("li", {
+              text: `${t("Open PRs")}: ${countValue(mc.prsAbertas)}${mc.abertasParcial ? "+" : ""}`,
+            }),
+            h("li", {
+              text: `${t("Recently merged PRs")}: ${countValue(mc.prsIntegradas)}`,
+            }),
+            h("li", {
+              text: `${t("Recently closed PRs")}: ${countValue(mc.prsFechadas)}`,
+            }),
+            h("li", {
+              text: `${t("Failing checks")}: ${countValue(mc.ciFalho)}`,
+            }),
+            h("li", {
+              text: `${t("Conflicts")}: ${countValue(mc.conflitos)}`,
+            }),
+            h("li", {
+              text: `${t("Pending review")}: ${countValue(mc.revisaoPendente)}`,
+            }),
+            h("li", {
+              text: `${t("Changes requested")}: ${countValue(mc.mudancasPedidas)}`,
+            }),
+          );
+        }
+        factsUl.append(
+          h("li", {
+            text: `${t("Board tasks")}: ${countValue(mc.tarefasTotal)}`,
+          }),
+          h("li", {
+            text: `${t("Completed tasks")}: ${countValue(mc.tarefasConcluidas)}`,
+          }),
+          h("li", {
+            text: `${t("Blocked tasks")}: ${countValue(mc.tarefasBloqueadas)}`,
+          }),
+        );
+        const sugUl = h("ul", { class: "vg-brief-list" });
+        const sugs = mc.sugestoes ?? [];
+        if (sugs.length === 0) {
+          sugUl.append(h("li", { text: t("No suggestions right now.") }));
+        } else {
+          for (const s of sugs) {
+            sugUl.append(h("li", { text: s }));
+          }
+        }
+        mcBlock.append(
+          h("h4", {
+            class: "vg-brief-subhead",
+            text: mc.lidoEmMs
+              ? `${t("Facts")} · GitHub ${shortClock(mc.lidoEmMs)}`
+              : t("Facts"),
+          }),
+          factsUl,
+          h("h4", { class: "vg-brief-subhead", text: t("Suggestions") }),
+          sugUl,
+        );
+      } else {
+        mcBlock.append(
+          h("div", {
+            class: "hub-note",
+            text: t("GitHub: no reading yet."),
+          }),
+        );
+      }
+      summaryBox.append(mcBlock);
     });
   }
 
@@ -1678,7 +1817,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         editRow.append(interestSelect, urlInput);
       } else {
         const placeholder =
-          w.kind === "ci"
+          w.kind === "ci" || w.kind === "prStatus"
             ? t("Repository (owner/name)")
             : t("Sender address (part of it)");
         const input = h("input", {
@@ -2093,7 +2232,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           }
         } else {
           const placeholder =
-            draft.kind === "ci"
+            draft.kind === "ci" || draft.kind === "prStatus"
               ? t("Repository (owner/name)")
               : t("Sender address (part of it)");
           const input = h("input", {
@@ -2559,21 +2698,36 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     const title = t("Recent watcher alerts");
     const list = h("ul", { class: "vg-alert-list vg-tabular" });
     for (const alert of alerts) {
-      list.append(
-        h(
-          "li",
-          { class: "vg-alert-item" },
-          h("span", {
-            class: "vg-alert-time",
-            text: shortClock(alert.atMs),
-          }),
-          h("span", { class: "vg-alert-sep", text: " · " }),
-          h("span", {
-            class: "vg-alert-body",
-            text: alertBriefText(alert),
-          }),
-        ),
+      const li = h(
+        "li",
+        { class: "vg-alert-item" },
+        h("span", {
+          class: "vg-alert-time",
+          text: shortClock(alert.atMs),
+        }),
+        h("span", { class: "vg-alert-sep", text: " · " }),
+        h("span", {
+          class: "vg-alert-body",
+          text: alertBriefText(alert),
+        }),
       );
+      if (alert.kind === "prEvent") {
+        const safeUrl = safeExternalPrUrl(alert.sourceUrl);
+        if (safeUrl) {
+          const open = button(
+            t("Open PR"),
+            () => void Bridge.openUrl(safeUrl),
+            "subtle",
+            true,
+          );
+          open.setAttribute(
+            "data-focus-key",
+            `vigia-pr-${alert.repo}-${alert.prNumber ?? 0}-${alert.estado}`,
+          );
+          li.append(h("span", { class: "vg-alert-sep", text: " · " }), open);
+        }
+      }
+      list.append(li);
     }
     return h(
       "article",
@@ -2875,11 +3029,13 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   };
 
   const reload = () => {
-    if (left || loading) return Promise.resolve();
+    if (left || loading || savingMcPause) return Promise.resolve();
     loading = true;
+    const seq = viewSeq;
     return VigiaBridge.view()
       .then((r) => {
-        if (left) return;
+        // Pausou enquanto lia: a resposta da pausa traz a tela atual.
+        if (left || seq !== viewSeq) return;
         // Uma leitura nova não apaga o que o dono estava escrevendo no formulário.
         if (r.ok && isValidView(r.value) && !view)
           draft = {

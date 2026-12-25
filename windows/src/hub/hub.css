@@ -10596,6 +10596,14 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   gap: 6px;
   font-size: 13px;
 }
+.vg-mc-resumo {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid var(--hub-line);
+}
 .vg-alert-item {
   color: var(--hub-secondary);
   overflow-wrap: anywhere;

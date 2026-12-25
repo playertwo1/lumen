@@ -71,7 +71,7 @@ pub struct SummaryBrief {
     pub counts: Counts,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Default, Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AlertBrief {
     pub at_ms: i64,
@@ -85,6 +85,18 @@ pub struct AlertBrief {
     pub source_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub excerpt: Option<String>,
+    #[serde(skip_serializing_if = "is_zero_i64_view")]
+    pub pr_number: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub estado: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub prioridade: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub origem: String,
+    #[serde(skip_serializing_if = "is_zero_i64_view")]
+    pub idade_ms: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub acao_sugerida: String,
 }
 
 impl AlertBrief {
@@ -99,6 +111,7 @@ impl AlertBrief {
                 tema: String::new(),
                 source_url: None,
                 excerpt: None,
+                ..Self::default()
             },
             AlertLine::GroupKeyword => Self {
                 at_ms,
@@ -109,6 +122,7 @@ impl AlertBrief {
                 tema: String::new(),
                 source_url: None,
                 excerpt: None,
+                ..Self::default()
             },
             AlertLine::Mail => Self {
                 at_ms,
@@ -119,6 +133,7 @@ impl AlertBrief {
                 tema: String::new(),
                 source_url: None,
                 excerpt: None,
+                ..Self::default()
             },
             AlertLine::Ci {
                 repo,
@@ -133,6 +148,7 @@ impl AlertBrief {
                 tema: String::new(),
                 source_url: None,
                 excerpt: None,
+                ..Self::default()
             },
             AlertLine::Task => Self {
                 at_ms,
@@ -143,6 +159,7 @@ impl AlertBrief {
                 tema: String::new(),
                 source_url: None,
                 excerpt: None,
+                ..Self::default()
             },
             AlertLine::Quota => Self {
                 at_ms,
@@ -153,6 +170,7 @@ impl AlertBrief {
                 tema: String::new(),
                 source_url: None,
                 excerpt: None,
+                ..Self::default()
             },
             AlertLine::Radar {
                 tema,
@@ -167,6 +185,33 @@ impl AlertBrief {
                 tema: tema.clone(),
                 source_url: source_url.clone(),
                 excerpt: excerpt.clone(),
+                ..Self::default()
+            },
+            AlertLine::PrEvent {
+                repo,
+                pr_number,
+                sha,
+                estado,
+                prioridade,
+                origem,
+                idade_ms,
+                acao_sugerida,
+                url,
+            } => Self {
+                at_ms,
+                kind: "prEvent",
+                repo: repo.clone(),
+                sha: sha.clone(),
+                workflow: String::new(),
+                tema: String::new(),
+                source_url: (!url.trim().is_empty()).then(|| url.clone()),
+                excerpt: None,
+                pr_number: *pr_number,
+                estado: estado.clone(),
+                prioridade: (*prioridade).to_string(),
+                origem: (*origem).to_string(),
+                idade_ms: *idade_ms,
+                acao_sugerida: (*acao_sugerida).to_string(),
             },
             AlertLine::Disabled => Self {
                 at_ms,
@@ -177,6 +222,7 @@ impl AlertBrief {
                 tema: String::new(),
                 source_url: None,
                 excerpt: None,
+                ..Self::default()
             },
         }
     }
@@ -432,6 +478,238 @@ struct RadarChangeMeta {
 /// Intervalo mínimo entre execuções do minerador determinístico de sugestões do radar (15 min).
 const TOPIC_MINE_EVERY_MS: i64 = 15 * 60_000;
 
+/// Evento de PR extraído de uma leitura `github_triagem::Triagem` (sem título no log nem na chave).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct EventoPr {
+    pub repo: String,
+    pub pr_number: i64,
+    pub sha: String,
+    pub estado: &'static str,
+    pub prioridade: &'static str,
+    pub origem: &'static str,
+    pub idade_ms: i64,
+    pub acao_sugerida: &'static str,
+    pub url: String,
+    pub chave: String,
+}
+
+/// Chave canônica determinística de deduplicação para eventos de PR (MC10).
+/// Nunca depende de `at_ms` nem do texto livre do título.
+pub(crate) fn chave_evento_pr(
+    repo: &str,
+    pr_number: i64,
+    head_sha: Option<&str>,
+    evento: &str,
+) -> String {
+    let repo_lower = repo.trim().to_ascii_lowercase();
+    let sha_part = head_sha
+        .map(|s| s.trim().to_ascii_lowercase())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "sem-sha".to_string());
+    let estado_part = evento.trim().to_ascii_lowercase();
+    format!("mc:{repo_lower}:pr:{pr_number}:{sha_part}:{estado_part}")
+}
+
+fn prefixo_pr(repo: &str, pr_number: i64) -> String {
+    format!("mc:{}:pr:{pr_number}:", repo.trim().to_ascii_lowercase())
+}
+
+/// Indica se o ciclo está pausado por pausa global ou pausa de integrações.
+pub(crate) fn ciclo_pausado(integrations_paused: bool, global_paused: bool) -> bool {
+    integrations_paused || global_paused
+}
+
+/// Coleta eventos determinísticos de PR a partir de uma leitura `Triagem`, sem mutar `mc_quadro`.
+/// Estados desconhecidos ou `Checks::Nenhum`/`Pendente` nunca geram aviso nem "verde".
+/// PRs ausentes da lista nunca disparam `integrada`/`fechada_sem_merge`.
+pub(crate) fn coletar_eventos_pr(
+    triagem: &crate::github_triagem::Triagem,
+    agora_ms: i64,
+) -> Vec<EventoPr> {
+    use crate::github::ReviewState;
+    use crate::github_triagem::{Checks, EstadoPr};
+
+    let mut out = Vec::new();
+    for pr in &triagem.prs {
+        let sha_raw = pr.head_sha.as_deref().unwrap_or("");
+        let sha_clean = sha_raw.trim().to_ascii_lowercase();
+        let idade_ms = crate::whatsapp::gateway::rfc3339_ms(Some(pr.criada_em.as_str()))
+            .map(|c| agora_ms.saturating_sub(c).max(0))
+            .unwrap_or(0);
+        let mut push = |estado: &'static str,
+                        prioridade: &'static str,
+                        acao_sugerida: &'static str| {
+            let chave = chave_evento_pr(&triagem.repo, pr.number, pr.head_sha.as_deref(), estado);
+            out.push(EventoPr {
+                repo: triagem.repo.clone(),
+                pr_number: pr.number,
+                sha: sha_clean.clone(),
+                estado,
+                prioridade,
+                origem: "GitHub",
+                idade_ms,
+                acao_sugerida,
+                url: pr.url.clone(),
+                chave,
+            });
+        };
+        match pr.estado {
+            EstadoPr::Integrada => {
+                push(
+                    "integrada",
+                    "baixa",
+                    "Confirmar se a entrega foi concluída.",
+                );
+            }
+            EstadoPr::Fechada => {
+                push(
+                    "fechada_sem_merge",
+                    "media",
+                    "Verificar motivo do fechamento.",
+                );
+            }
+            EstadoPr::Aberta | EstadoPr::Rascunho => {
+                if pr.checks == Checks::Vermelho {
+                    push("ci_falhou", "alta", "Ver a falha de verificação na PR.");
+                }
+                if pr.conflito == Some(true) {
+                    push("conflito", "alta", "Resolver o conflito antes de seguir.");
+                }
+                match pr.revisao {
+                    ReviewState::ChangesRequested => {
+                        push(
+                            "mudancas_pedidas",
+                            "alta",
+                            "Atender às mudanças pedidas na revisão.",
+                        );
+                    }
+                    ReviewState::Pending => {
+                        push(
+                            "revisao_pendente",
+                            "media",
+                            "Solicitar ou concluir a revisão.",
+                        );
+                    }
+                    ReviewState::Approved | ReviewState::Unknown => {}
+                }
+            }
+        }
+    }
+    out
+}
+
+/// O GitHub devolve no máximo 50 PRs abertas por leitura: com 50, o total pode ser maior.
+const PRS_POR_LEITURA: usize = 50;
+
+/// Constrói o resumo determinístico de GitHub (só do que já foi lido) e quadro técnico (sem IA).
+pub(crate) fn montar_mc_resumo(
+    triagens: &[&crate::github_triagem::Triagem],
+    tarefas: Option<&[crate::mc_quadro::TarefaTecnica]>,
+    pausado: bool,
+) -> resumo::McResumoCounts {
+    use crate::github::ReviewState;
+    use crate::github_triagem::{Checks, EstadoPr};
+    use crate::mc_quadro::EstadoTarefa;
+
+    if pausado {
+        return resumo::McResumoCounts {
+            pausado: true,
+            ..resumo::McResumoCounts::default()
+        };
+    }
+    let mut mc = resumo::McResumoCounts {
+        pausado: false,
+        repos_lidos: triagens.len(),
+        ..resumo::McResumoCounts::default()
+    };
+    if !triagens.is_empty() {
+        let mut abertas = 0usize;
+        let mut fechadas = 0usize;
+        let mut integradas = 0usize;
+        let mut ci_falho = 0usize;
+        let mut conflitos = 0usize;
+        let mut revisao_pendente = 0usize;
+        let mut mudancas_pedidas = 0usize;
+        let mut ultimo_ms = 0i64;
+        for t in triagens {
+            ultimo_ms = ultimo_ms.max(t.lido_em as i64);
+            for pr in &t.prs {
+                match pr.estado {
+                    EstadoPr::Aberta | EstadoPr::Rascunho => {
+                        abertas += 1;
+                        if pr.checks == Checks::Vermelho {
+                            ci_falho += 1;
+                        }
+                        if pr.conflito == Some(true) {
+                            conflitos += 1;
+                        }
+                        match pr.revisao {
+                            ReviewState::ChangesRequested => mudancas_pedidas += 1,
+                            ReviewState::Pending => revisao_pendente += 1,
+                            ReviewState::Approved | ReviewState::Unknown => {}
+                        }
+                    }
+                    EstadoPr::Fechada => fechadas += 1,
+                    EstadoPr::Integrada => integradas += 1,
+                }
+            }
+        }
+        mc.lido_em_ms = Some(ultimo_ms);
+        mc.prs_abertas = Some(abertas);
+        mc.abertas_parcial = triagens.iter().any(|t| {
+            let abertas = t
+                .prs
+                .iter()
+                .filter(|pr| matches!(pr.estado, EstadoPr::Aberta | EstadoPr::Rascunho));
+            abertas.count() >= PRS_POR_LEITURA
+        });
+        mc.prs_fechadas = Some(fechadas);
+        mc.prs_integradas = Some(integradas);
+        mc.ci_falho = Some(ci_falho);
+        mc.conflitos = Some(conflitos);
+        mc.revisao_pendente = Some(revisao_pendente);
+        mc.mudancas_pedidas = Some(mudancas_pedidas);
+        if ci_falho > 0 {
+            mc.sugestoes.push(format!(
+                "Revisar {ci_falho} PR(s) com verificação falhando."
+            ));
+        }
+        if conflitos > 0 {
+            mc.sugestoes
+                .push(format!("Resolver conflito em {conflitos} PR(s)."));
+        }
+        if mudancas_pedidas > 0 {
+            mc.sugestoes.push(format!(
+                "Atender mudanças pedidas em {mudancas_pedidas} PR(s)."
+            ));
+        }
+        if revisao_pendente > 0 {
+            mc.sugestoes
+                .push(format!("Concluir revisão de {revisao_pendente} PR(s)."));
+        }
+    }
+    if let Some(tasks) = tarefas {
+        let total = tasks.len();
+        let concluidas = tasks
+            .iter()
+            .filter(|t| t.estado == EstadoTarefa::Concluido)
+            .count();
+        let bloqueadas = tasks
+            .iter()
+            .filter(|t| t.estado == EstadoTarefa::Bloqueado)
+            .count();
+        mc.tarefas_total = Some(total);
+        mc.tarefas_concluidas = Some(concluidas);
+        mc.tarefas_bloqueadas = Some(bloqueadas);
+        if bloqueadas > 0 {
+            mc.sugestoes.push(format!(
+                "Destravar {bloqueadas} tarefa(s) bloqueada(s) no quadro técnico."
+            ));
+        }
+    }
+    mc
+}
+
 struct Runtime {
     state: State,
     /// Os compromissos lidos por último (só em memória; o título nunca vai ao arquivo).
@@ -439,6 +717,10 @@ struct Runtime {
     events_ms: i64,
     /// O último resultado de CI de cada vigia (só em memória).
     ci: HashMap<String, CiInfo>,
+    /// Última triagem válida de cada vigia `Kind::PrStatus` (só em memória; nunca apagada em falha).
+    pr_triagens: HashMap<String, crate::github_triagem::Triagem>,
+    /// Eventos novos de cada vigia `Kind::PrStatus` à espera de entrega (só em memória).
+    pr_novos: HashMap<String, Vec<EventoPr>>,
     /// Status legível em pt-BR do último ciclo de cada vigia de radar (só em memória; nunca vai ao disco).
     radar_status: HashMap<String, String>,
     /// Último trecho higienizado e fonte permitida de cada mudança de radar (só em memória; nunca vai ao disco).
@@ -459,6 +741,8 @@ static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
         events: Vec::new(),
         events_ms: 0,
         ci: HashMap::new(),
+        pr_triagens: HashMap::new(),
+        pr_novos: HashMap::new(),
         radar_status: HashMap::new(),
         radar_changes: HashMap::new(),
         radar_last_text: HashMap::new(),
@@ -592,6 +876,8 @@ pub(crate) fn wanted(app: &AppHandle) -> bool {
 struct Gathered {
     readings: HashMap<String, Reading>,
     ci: HashMap<String, CiInfo>,
+    /// Leituras de PR que deram certo: vigia e o que veio.
+    pr_lidas: Vec<(Vigia, crate::github_triagem::Triagem, Vec<EventoPr>)>,
     radar_status: HashMap<String, String>,
     events: Vec<Evento>,
     in_flight_after_events: std::collections::HashSet<String>,
@@ -1177,6 +1463,128 @@ async fn read_radar(v: &Vigia, now: i64) -> (Reading, String) {
     (Reading::Radar(radar_reading), status)
 }
 
+/// Lê as PRs de um repositório (somente leitura) e separa os eventos.
+async fn ler_prs(
+    repo: &str,
+    now: i64,
+) -> (
+    Reading,
+    Option<(crate::github_triagem::Triagem, Vec<EventoPr>)>,
+) {
+    match crate::github_triagem::ler_repo_atual(repo.to_string()).await {
+        Ok(triagem) => {
+            let eventos = coletar_eventos_pr(&triagem, now);
+            (
+                Reading::PrStatus(leitura_de_prs(&triagem, &eventos)),
+                Some((triagem, eventos)),
+            )
+        }
+        Err(err) => (
+            Reading::PrStatus(motor::PrStatusReading {
+                failed: true,
+                rate_limited: err == crate::github_conta::E_LIMITE,
+                ..Default::default()
+            }),
+            None,
+        ),
+    }
+}
+
+fn leitura_de_prs(
+    triagem: &crate::github_triagem::Triagem,
+    eventos: &[EventoPr],
+) -> motor::PrStatusReading {
+    use crate::github_triagem::EstadoPr;
+    let prefixo = |pr: &crate::github_triagem::PrTriagem| prefixo_pr(&triagem.repo, pr.number);
+    motor::PrStatusReading {
+        event_keys: eventos.iter().map(|e| e.chave.clone()).collect(),
+        open_keys: triagem
+            .prs
+            .iter()
+            .filter(|pr| matches!(pr.estado, EstadoPr::Aberta | EstadoPr::Rascunho))
+            .map(|pr| format!("{}aberta", prefixo(pr)))
+            .collect(),
+        active_prefixes: triagem.prs.iter().map(prefixo).collect(),
+        ..Default::default()
+    }
+}
+
+/// Guarda a leitura e separa o que é novo, antes de o motor marcar tudo como visto. Os eventos
+/// ficam até a entrega: no silêncio, a próxima leitura não pode apagar os que estão retidos.
+fn guardar_leitura_pr(
+    rt: &mut Runtime,
+    lido: &Vigia,
+    triagem: crate::github_triagem::Triagem,
+    eventos: Vec<EventoPr>,
+) {
+    let Some(v) = rt
+        .state
+        .vigias
+        .iter()
+        .find(|v| v.id == lido.id && v.target == lido.target)
+    else {
+        return; // removido ou trocado de repositório durante a leitura
+    };
+    let chaves: Vec<String> = eventos.iter().map(|e| e.chave.clone()).collect();
+    let novas = motor::pr_novas(v, &chaves);
+    let fila = rt.pr_novos.entry(lido.id.clone()).or_default();
+    for e in eventos {
+        if novas.contains(&e.chave) && !fila.iter().any(|f| f.chave == e.chave) {
+            fila.push(e);
+        }
+    }
+    rt.pr_triagens.insert(lido.id.clone(), triagem);
+}
+
+fn esquecer_pr_novos(rt: &mut Runtime, released: &[Pend]) {
+    for p in released.iter().filter(|p| p.what == What::Alert) {
+        rt.pr_novos.remove(&p.who);
+    }
+}
+
+/// Máximo de avisos separados por repositório em uma entrega; o resto vira uma linha só.
+const MAX_LINHAS_PR: usize = 10;
+
+/// As linhas de um repositório, as urgentes primeiro. Sem detalhe em memória (o app reiniciou com o
+/// aviso retido), sai uma linha genérica em vez de nada.
+fn linhas_pr(repo: &str, mut novos: Vec<EventoPr>) -> Vec<AlertLine> {
+    novos.sort_by_key(|e| match e.prioridade {
+        "alta" => 0,
+        "media" => 1,
+        _ => 2,
+    });
+    let resto = novos.is_empty() || novos.len() > MAX_LINHAS_PR;
+    let mut linhas: Vec<AlertLine> = novos
+        .into_iter()
+        .take(MAX_LINHAS_PR)
+        .map(|ev| AlertLine::PrEvent {
+            repo: ev.repo,
+            pr_number: ev.pr_number,
+            sha: ev.sha,
+            estado: ev.estado.to_string(),
+            prioridade: ev.prioridade,
+            origem: ev.origem,
+            idade_ms: ev.idade_ms,
+            acao_sugerida: ev.acao_sugerida,
+            url: ev.url,
+        })
+        .collect();
+    if resto {
+        linhas.push(AlertLine::PrEvent {
+            repo: repo.to_string(),
+            pr_number: 0,
+            sha: String::new(),
+            estado: "mudanca".to_string(),
+            prioridade: "media",
+            origem: "GitHub",
+            idade_ms: 0,
+            acao_sugerida: "Há mais mudanças: abra a lista de PRs para conferir.",
+            url: format!("https://github.com/{repo}/pulls"),
+        });
+    }
+    linhas
+}
+
 async fn read_one(
     app: &AppHandle,
     v: &Vigia,
@@ -1195,6 +1603,13 @@ async fn read_one(
         Kind::Radar => {
             let (reading, status) = read_radar(v, now).await;
             (reading, None, Some(status))
+        }
+        Kind::PrStatus => {
+            let (reading, lida) = ler_prs(&v.target, now).await;
+            if let Some((triagem, eventos)) = lida {
+                guardar_leitura_pr(&mut runtime(), v, triagem, eventos);
+            }
+            (reading, None, None)
         }
     }
 }
@@ -1283,6 +1698,7 @@ where
                 sync_vigias.push(v)
             }
             Kind::Ci => ci_vigias.push(v),
+            Kind::PrStatus => {}
             Kind::Radar => radar_vigias.push(v.clone()),
             Kind::Quota => quota_ids.push(v.id.clone()),
         }
@@ -1364,6 +1780,13 @@ where
 }
 
 async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
+    let pr_vigias: Vec<Vigia> = plan
+        .read
+        .iter()
+        .filter(|v| v.kind == Kind::PrStatus)
+        .cloned()
+        .collect();
+    let pr_sem = tokio::sync::Semaphore::new(CI_CONCURRENCY.max(1));
     let mut gathered = gather_with_radar(
         plan,
         CI_CONCURRENCY,
@@ -1372,7 +1795,7 @@ async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
             Kind::GroupKeyword => read_group_keyword(&v.target, &v.keywords),
             Kind::Mail => read_mail(&v.target),
             Kind::TaskToday => read_tasks(app, now),
-            Kind::Ci | Kind::Quota | Kind::Radar => Reading::Failed,
+            Kind::Ci | Kind::Quota | Kind::Radar | Kind::PrStatus => Reading::Failed,
         },
         |repo| async move { ci::latest(&repo).await },
         |v| async move { read_radar(&v, now).await },
@@ -1380,6 +1803,25 @@ async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
         || refresh_events(app, now),
     )
     .await;
+    if !pr_vigias.is_empty() {
+        let futs: Vec<_> = pr_vigias
+            .into_iter()
+            .map(|v| {
+                let sem = &pr_sem;
+                async move {
+                    let _permit = sem.acquire().await.ok();
+                    let (reading, lida) = ler_prs(&v.target, now).await;
+                    (v, reading, lida)
+                }
+            })
+            .collect();
+        for (v, reading, lida) in join_all_local(futs).await {
+            gathered.readings.insert(v.id.clone(), reading);
+            if let Some((triagem, eventos)) = lida {
+                gathered.pr_lidas.push((v, triagem, eventos));
+            }
+        }
+    }
     if plan.events {
         for e in &gathered.events {
             if e.end_ms <= e.start_ms {
@@ -1441,8 +1883,11 @@ fn minerar_sugestoes_radar(app: &AppHandle, now: i64) -> bool {
 /// Um ciclo do agendador: lê o que é devido, roda o `tick` e entrega. Devolve quanto dormir, ou
 /// `None` quando não há mais nada ligado.
 pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
-    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
-        // Pausa rápida: nada é lido nem entregue; o laço só espera.
+    if ciclo_pausado(
+        crate::integrations::PAUSED.load(Ordering::Relaxed),
+        crate::pausa_global::is_paused(),
+    ) {
+        // Pausa global ou rápida: nada é lido nem entregue, nem conta falha.
         return wanted(app).then_some(MAX_SLEEP_MS as u64);
     }
     let now = SystemClock.now_ms();
@@ -1467,6 +1912,9 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
     let contexto = crate::proativo::silencio::contexto_atual();
     let out = {
         let mut rt = runtime();
+        for (v, triagem, eventos) in &gathered.pr_lidas {
+            guardar_leitura_pr(&mut rt, v, triagem.clone(), eventos.clone());
+        }
         let Runtime {
             state,
             ci,
@@ -1600,8 +2048,8 @@ pub fn toast_text_full(
 }
 
 fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
-    let rt = runtime();
-    released
+    let mut rt = runtime();
+    let mut lines: Vec<AlertLine> = released
         .iter()
         .filter_map(|p| match p.what {
             What::Disabled => Some(AlertLine::Disabled),
@@ -1639,11 +2087,26 @@ fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
                             excerpt,
                         }
                     }
+                    Kind::PrStatus => return None, // saem abaixo, várias por vigia
                 })
             }
             _ => None,
         })
-        .collect()
+        .collect();
+    let mut vistos = std::collections::HashSet::new();
+    for p in released.iter().filter(|p| p.what == What::Alert) {
+        let repo = rt
+            .state
+            .vigias
+            .iter()
+            .find(|v| v.id == p.who && v.kind == Kind::PrStatus)
+            .map(|v| v.target.clone());
+        if let Some(repo) = repo.filter(|_| vistos.insert(p.who.clone())) {
+            let novos = rt.pr_novos.remove(&p.who).unwrap_or_default();
+            lines.extend(linhas_pr(&repo, novos));
+        }
+    }
+    lines
 }
 
 /// O resumo, o aviso antes e o depois que saíram da fila mas não chegaram a sair (o plano veio vazio,
@@ -1707,6 +2170,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     if plan.is_empty() {
         {
             let mut rt = runtime();
+            esquecer_pr_novos(&mut rt, &out.released);
             if anotar_nao_entregues(&mut rt.state, &out.released, now) {
                 persist(&rt.state);
             }
@@ -1732,6 +2196,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     } else {
         Vec::new()
     };
+    esquecer_pr_novos(&mut runtime(), &out.released);
     let computed_befores: Vec<(Context, Vec<String>, Vec<String>)> = plan
         .befores
         .iter()
@@ -1794,7 +2259,14 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     }
     let _ = app.emit("vigia-changed", ());
     crate::prepared_actions::emit_changed(app);
-    let alerts_msg = (!lines.is_empty() && needs_text).then(|| resumo::alerts_text(&lines));
+    // Avisos de PR (MC10) ficam só dentro do Lumen: nunca vão ao WhatsApp ("Mensagem para você mesmo").
+    let non_pr_lines: Vec<AlertLine> = lines
+        .iter()
+        .filter(|l| !matches!(l, AlertLine::PrEvent { .. }))
+        .cloned()
+        .collect();
+    let alerts_msg =
+        (!non_pr_lines.is_empty() && needs_text).then(|| resumo::alerts_text(&non_pr_lines));
     let before_msgs: Vec<String> = if needs_text {
         computed_befores
             .iter()
@@ -1811,6 +2283,14 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     } else {
         Vec::new()
     };
+    if plan.surface == Some(Surface::SelfChat)
+        && summary_msg.is_none()
+        && alerts_msg.is_none()
+        && before_msgs.is_empty()
+        && after_msgs.is_empty()
+    {
+        return;
+    }
     let _ = broker::execute_vigia(
         app,
         &plan,
@@ -2567,6 +3047,7 @@ pub struct Defaults {
     pub task_today: i64,
     pub quota: i64,
     pub radar: i64,
+    pub pr_status: i64,
 }
 
 #[derive(Serialize)]
@@ -2578,6 +3059,10 @@ pub struct View {
     pub summary_day: String,
     pub before_on: bool,
     pub after_on: bool,
+    #[serde(default)]
+    pub mc_resumo_pausado: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mc_resumo: Option<resumo::McResumoCounts>,
     /// O chat "Mensagem para você mesmo" está ligado (para a tela dizer para onde vai).
     pub own_chat: bool,
     pub vigias: Vec<VigiaView>,
@@ -2676,6 +3161,8 @@ fn build_view_full(
         summary_day: state.summary_day.clone(),
         before_on: state.before_on,
         after_on: state.after_on,
+        mc_resumo_pausado: state.mc_resumo_pausado,
+        mc_resumo: None,
         own_chat,
         vigias,
         chats,
@@ -2703,6 +3190,7 @@ fn build_view_full(
             task_today: Kind::TaskToday.default_interval_min(),
             quota: Kind::Quota.default_interval_min(),
             radar: Kind::Radar.default_interval_min(),
+            pr_status: Kind::PrStatus.default_interval_min(),
         },
         running,
     }
@@ -2781,9 +3269,10 @@ fn current_view() -> View {
     let names = chat_names();
     let groups = chat_group_ids();
     let own_chat = crate::chat_proprio::enabled();
+    let mc_visao = crate::mc_quadro::store_global().visao(crate::pausa_global::is_paused());
     let mut view = {
         let rt = runtime();
-        build_view_full(
+        let mut v = build_view_full(
             &rt.state,
             &rt.ci,
             &rt.radar_status,
@@ -2791,7 +3280,24 @@ fn current_view() -> View {
             &rt.feed,
             own_chat,
             agendador::running(),
-        )
+        );
+        let mc_triagens: Vec<&crate::github_triagem::Triagem> = rt
+            .state
+            .vigias
+            .iter()
+            .filter(|vg| vg.enabled && vg.kind == Kind::PrStatus)
+            .filter_map(|vg| rt.pr_triagens.get(&vg.id))
+            .collect();
+        v.mc_resumo = Some(montar_mc_resumo(
+            &mc_triagens,
+            if mc_visao.corrompido {
+                None
+            } else {
+                Some(&mc_visao.tarefas)
+            },
+            rt.state.mc_resumo_pausado,
+        ));
+        v
     };
     for c in &mut view.chats {
         c.is_group = groups.contains(&c.chat_id);
@@ -2915,7 +3421,20 @@ fn validate_radar_target(target: &str) -> Result<(), String> {
     validate_radar_target_with(target, interesses::existe, |host| cfg.na_lista(host))
 }
 
-/// Cria um vigia do catálogo. Ele nasce ligado (o dono acabou de configurá-lo); sem nenhum criado, nada roda.
+#[tauri::command(async)]
+pub async fn vigia_set_mc_resumo_pausado(
+    window: WebviewWindow,
+    app: AppHandle,
+    pausado: bool,
+) -> Result<View, String> {
+    crate::window_guard::only_hub(&window)?;
+    change(&app, |state, _| {
+        state.mc_resumo_pausado = pausado;
+        Ok(())
+    })
+}
+
+/// Cria um vigia do catálogo. Vigias de PR (`Kind::PrStatus`) nascem desligados por padrão.
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub fn vigia_add(
@@ -2965,12 +3484,13 @@ pub fn vigia_add(
             return Err("esse vigia já existe".into());
         }
         let id = state.next_key("vg");
+        let enabled = kind != Kind::PrStatus;
         state.vigias.push(Vigia {
             id,
             kind,
             target,
             interval_min: interval,
-            enabled: true,
+            enabled,
             keywords: clean_kws,
             urgent: clean_urgent,
             cooldown_min: clean_cooldown,
@@ -3049,6 +3569,7 @@ where
         v.seeded = false;
         v.radar_ref = None;
         v.failures = 0;
+        v.backoff_until_ms = 0;
         v.off_by_failures = false;
         v.next_ms = 0;
         v.last_alert_ms = 0;
@@ -3124,6 +3645,8 @@ pub fn vigia_update(
             radar_status,
             radar_changes,
             radar_last_text,
+            pr_triagens,
+            pr_novos,
             ..
         } = &mut *rt;
         let changed = apply_update_with_radar_validator(
@@ -3140,6 +3663,8 @@ pub fn vigia_update(
             radar_status.remove(&id);
             radar_changes.remove(&id);
             radar_last_text.remove(&id);
+            pr_triagens.remove(&id);
+            pr_novos.remove(&id);
             persist(state);
         }
     }
@@ -3295,6 +3820,10 @@ pub async fn vigia_test(
             let (claude, chatgpt) = quota_pcts(&app).await.unwrap_or((None, None));
             teste::simulate_quota(claude, chatgpt, now)
         }
+        Kind::PrStatus => teste::simulate_prs(
+            &clean,
+            "A primeira leitura salva a referência inicial sem avisar do que já existia; depois avisa apenas mudanças novas.".to_string(),
+        ),
         Kind::Radar => {
             let (_, url) = estado::parse_radar_target(&clean).map_err(String::from)?;
             let cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
@@ -3405,6 +3934,7 @@ pub fn vigia_set_enabled(
             v.failures = 0;
             v.off_by_failures = false;
             v.next_ms = 0;
+            v.backoff_until_ms = 0;
         }
         Ok(())
     })
@@ -3444,6 +3974,8 @@ pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result
     })?;
     let mut rt = runtime();
     rt.ci.remove(&id);
+    rt.pr_triagens.remove(&id);
+    rt.pr_novos.remove(&id);
     rt.radar_status.remove(&id);
     rt.radar_changes.remove(&id);
     rt.radar_last_text.remove(&id);
@@ -3751,6 +4283,7 @@ mod tests {
             "vigia_set_summary",
             "vigia_set_before",
             "vigia_set_after",
+            "vigia_set_mc_resumo_pausado",
             "vigia_add",
             "vigia_update",
             "vigia_set_enabled",
@@ -3774,7 +4307,7 @@ mod tests {
         assert_eq!(
             code.matches("crate::window_guard::only_hub(&window)?;")
                 .count(),
-            12,
+            13,
             "todo comando, menos o dos builds, só atende o Hub"
         );
     }
@@ -5211,5 +5744,495 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             ambigua: false,
         }];
         assert!(notas_memoria_pauta(&itens, true).is_empty());
+    }
+
+    fn triagem_sintetica(
+        prs: Vec<crate::github_triagem::PrTriagem>,
+    ) -> crate::github_triagem::Triagem {
+        crate::github_triagem::Triagem {
+            repo: "dono/piloto".into(),
+            prs_total: prs.len(),
+            prs,
+            issues: Vec::new(),
+            issues_total: 0,
+            release: None,
+            lido_em: 1_700_000_000_000,
+        }
+    }
+
+    fn pr_sintetica(
+        number: i64,
+        estado: crate::github_triagem::EstadoPr,
+        checks: crate::github_triagem::Checks,
+        revisao: crate::github::ReviewState,
+        conflito: Option<bool>,
+        head_sha: Option<&str>,
+    ) -> crate::github_triagem::PrTriagem {
+        crate::github_triagem::PrTriagem {
+            number,
+            title: "Título sintético de teste".into(),
+            url: format!("https://github.com/dono/piloto/pull/{number}"),
+            autor: "autor-sintetico".into(),
+            estado,
+            checks,
+            revisao,
+            conflito,
+            criada_em: "2026-12-20T10:00:00Z".into(),
+            head_sha: head_sha.map(str::to_string),
+        }
+    }
+
+    #[test]
+    fn mc10_evento_pr_repetido_gera_um_unico_aviso() {
+        use crate::github::ReviewState;
+        use crate::github_triagem::{Checks, EstadoPr};
+
+        let agora = 1_700_000_000_000i64;
+        let t1 = triagem_sintetica(vec![pr_sintetica(
+            42,
+            EstadoPr::Aberta,
+            Checks::Vermelho,
+            ReviewState::Approved,
+            Some(false),
+            Some("abc123def456"),
+        )]);
+        let ev1 = coletar_eventos_pr(&t1, agora);
+        assert_eq!(ev1.len(), 1);
+        assert_eq!(ev1[0].estado, "ci_falhou");
+
+        let mut v = Vigia {
+            id: "vg-mc10".into(),
+            kind: Kind::PrStatus,
+            target: "dono/piloto".into(),
+            interval_min: 10,
+            enabled: true,
+            ..Vigia::default()
+        };
+        let reading1 = Reading::PrStatus(motor::PrStatusReading {
+            event_keys: ev1.iter().map(|e| e.chave.clone()).collect(),
+            active_prefixes: vec![prefixo_pr("dono/piloto", 42)],
+            ..Default::default()
+        });
+        // Primeira leitura só grava a referência inicial, sem avisar do que já existia.
+        let (res0, alert0, _) = motor::evaluate(&mut v, reading1.clone(), agora);
+        assert_eq!(res0, Res::Ok);
+        assert!(!alert0);
+        assert!(v.seeded);
+
+        // Nova PR com falha gera 1 aviso e 1 ação preparada com chave de idempotência estável.
+        let t2 = triagem_sintetica(vec![
+            pr_sintetica(
+                42,
+                EstadoPr::Aberta,
+                Checks::Vermelho,
+                ReviewState::Approved,
+                Some(false),
+                Some("abc123def456"),
+            ),
+            pr_sintetica(
+                43,
+                EstadoPr::Aberta,
+                Checks::Vermelho,
+                ReviewState::Approved,
+                Some(false),
+                Some("111222333444"),
+            ),
+        ]);
+        let ev2 = coletar_eventos_pr(&t2, agora + 600_000);
+        let reading2 = Reading::PrStatus(motor::PrStatusReading {
+            event_keys: ev2.iter().map(|e| e.chave.clone()).collect(),
+            active_prefixes: vec![prefixo_pr("dono/piloto", 42), prefixo_pr("dono/piloto", 43)],
+            ..Default::default()
+        });
+        let (res1, alert1, _) = motor::evaluate(&mut v, reading2.clone(), agora + 600_000);
+        assert_eq!(res1, Res::Alert);
+        assert!(alert1);
+
+        // Repetição exata do mesmo evento não reavisa.
+        let (res2, alert2, _) = motor::evaluate(&mut v, reading2, agora + 1_200_000);
+        assert_eq!(res2, Res::Ok);
+        assert!(!alert2);
+
+        // Trocar head_sha gera novo aviso.
+        let t3 = triagem_sintetica(vec![
+            pr_sintetica(
+                42,
+                EstadoPr::Aberta,
+                Checks::Vermelho,
+                ReviewState::Approved,
+                Some(false),
+                Some("novo-sha-999"),
+            ),
+            pr_sintetica(
+                43,
+                EstadoPr::Aberta,
+                Checks::Vermelho,
+                ReviewState::Approved,
+                Some(false),
+                Some("111222333444"),
+            ),
+        ]);
+        let ev3 = coletar_eventos_pr(&t3, agora + 1_800_000);
+        let reading3 = Reading::PrStatus(motor::PrStatusReading {
+            event_keys: ev3.iter().map(|e| e.chave.clone()).collect(),
+            active_prefixes: vec![prefixo_pr("dono/piloto", 42), prefixo_pr("dono/piloto", 43)],
+            ..Default::default()
+        });
+        let (res3, alert3, _) = motor::evaluate(&mut v, reading3, agora + 1_800_000);
+        assert_eq!(res3, Res::Alert);
+        assert!(alert3);
+
+        // `prepared_actions_for_alerts` usa a chave canônica de deduplicação.
+        let line = AlertLine::PrEvent {
+            repo: ev1[0].repo.clone(),
+            pr_number: ev1[0].pr_number,
+            sha: ev1[0].sha.clone(),
+            estado: ev1[0].estado.to_string(),
+            prioridade: ev1[0].prioridade,
+            origem: ev1[0].origem,
+            idade_ms: ev1[0].idade_ms,
+            acao_sugerida: ev1[0].acao_sugerida,
+            url: ev1[0].url.clone(),
+        };
+        let specs = resumo::prepared_actions_for_alerts(&[line], agora);
+        assert_eq!(specs.len(), 1);
+        assert_eq!(
+            specs[0].idempotency_key,
+            chave_evento_pr("dono/piloto", 42, Some("abc123def456"), "ci_falhou")
+        );
+
+        // PR ausente da lista não emite integrada/fechada_sem_merge, e Desconhecido nunca avisa.
+        let t_vazio = triagem_sintetica(vec![pr_sintetica(
+            44,
+            EstadoPr::Aberta,
+            Checks::Desconhecido,
+            ReviewState::Unknown,
+            None,
+            Some("ddd444"),
+        )]);
+        assert!(coletar_eventos_pr(&t_vazio, agora).is_empty());
+    }
+
+    #[test]
+    fn mc10_indisponibilidade_aplica_recuo_e_preserva_estado() {
+        let mut v = Vigia {
+            id: "vg-mc10-fail".into(),
+            kind: Kind::PrStatus,
+            target: "dono/piloto".into(),
+            interval_min: 10,
+            enabled: true,
+            seeded: true,
+            seen: vec!["mc:dono/piloto:pr:1:abc:ci_falhou".into()],
+            ..Vigia::default()
+        };
+        let seen_antes = v.seen.clone();
+        let fail_reading = |rate_limited: bool| {
+            Reading::PrStatus(motor::PrStatusReading {
+                failed: true,
+                rate_limited,
+                ..Default::default()
+            })
+        };
+        let mut now = 1_000_000i64;
+        // 1ª falha transitória: 10 min.
+        let (r1, a1, off1) = motor::evaluate(&mut v, fail_reading(false), now);
+        assert_eq!(r1, Res::Failed);
+        assert!(!a1 && !off1);
+        assert_eq!(v.seen, seen_antes);
+        assert_eq!(v.backoff_until_ms, now + 10 * estado::MIN_MS);
+
+        // Antes do recuo, `turn_of` retorna Wait (não Skip nem Run).
+        assert_eq!(
+            motor::turn_of(&v, now + 5 * estado::MIN_MS),
+            motor::Turn::Wait
+        );
+
+        // 2ª falha com limite de uso: mínimo 15 min, recuo exponencial 20 min.
+        now = v.backoff_until_ms;
+        let _ = motor::evaluate(&mut v, fail_reading(true), now);
+        assert_eq!(v.backoff_until_ms, now + 20 * estado::MIN_MS);
+
+        // Falha 1ª com intervalo 1 min e limite de uso: sobe para o piso de 15 min.
+        assert_eq!(motor::calcular_recuo_ms(1, 1, true), 15 * estado::MIN_MS);
+        // Teto máximo de 1 h.
+        assert_eq!(motor::calcular_recuo_ms(8, 10, false), 60 * estado::MIN_MS);
+
+        // Sucesso zera falhas e recuo.
+        let ok = Reading::PrStatus(motor::PrStatusReading {
+            event_keys: vec!["mc:dono/piloto:pr:1:abc:ci_falhou".into()],
+            active_prefixes: vec![prefixo_pr("dono/piloto", 1)],
+            ..Default::default()
+        });
+        let ok_at = v.backoff_until_ms;
+        let (rok, aok, _) = motor::evaluate(&mut v, ok, ok_at);
+        assert_eq!(rok, Res::Ok);
+        assert!(!aok);
+        assert_eq!(v.failures, 0);
+        assert_eq!(v.backoff_until_ms, 0);
+
+        // 10 falhas seguidas desligam o vigia.
+        for n in 1..=estado::MAX_FAILURES {
+            let (rn, _, offn) =
+                motor::evaluate(&mut v, fail_reading(false), now + i64::from(n) * 60_000);
+            if n == estado::MAX_FAILURES {
+                assert_eq!(rn, Res::Disabled);
+                assert!(offn);
+                assert!(!v.enabled && v.off_by_failures);
+            } else {
+                assert!(!offn);
+            }
+        }
+    }
+
+    #[test]
+    fn mc10_pausa_global_e_silencio_nao_leem_nem_entregam() {
+        assert!(ciclo_pausado(true, false));
+        assert!(ciclo_pausado(false, true));
+        assert!(ciclo_pausado(true, true));
+        assert!(!ciclo_pausado(false, false));
+
+        // Em modo silêncio/snooze, o motor não perde a deduplicação.
+        let mut v = Vigia {
+            id: "vg-mc10-sil".into(),
+            kind: Kind::PrStatus,
+            target: "dono/piloto".into(),
+            interval_min: 10,
+            enabled: true,
+            seeded: true,
+            ..Vigia::default()
+        };
+        let key = chave_evento_pr("dono/piloto", 7, Some("sha1"), "conflito");
+        let reading = Reading::PrStatus(motor::PrStatusReading {
+            event_keys: vec![key.clone()],
+            active_prefixes: vec![prefixo_pr("dono/piloto", 7)],
+            ..Default::default()
+        });
+        let (r1, a1, _) = motor::evaluate(&mut v, reading.clone(), 1000);
+        assert_eq!(r1, Res::Alert);
+        assert!(a1);
+        assert!(v.seen.contains(&key));
+        let (r2, a2, _) = motor::evaluate(&mut v, reading, 601_000);
+        assert_eq!(r2, Res::Ok);
+        assert!(!a2);
+        assert_eq!(v.failures, 0);
+    }
+
+    #[test]
+    fn mc10_desligado_nao_agenda_nada_e_preserva_preferencias() {
+        let settings_off = crate::settings::Settings {
+            fala_bom_dia: false,
+            fala_fechar_dia: false,
+            fala_instrucoes: Vec::new(),
+            ..crate::settings::Settings::default()
+        };
+        assert!(!wanted_with(false, false, &settings_off));
+
+        let mut state = State {
+            summary_on: false,
+            before_on: false,
+            after_on: false,
+            ..State::default()
+        };
+        state.vigias.push(Vigia {
+            id: "vg-pr".into(),
+            kind: Kind::PrStatus,
+            target: "dono/piloto".into(),
+            interval_min: 10,
+            enabled: false,
+            ..Vigia::default()
+        });
+        assert!(!state.active());
+        assert!(motor::next_wake_ms(&state, 1_000_000, ZONE).is_none());
+
+        // Desligar o vigia novo preserva preferências antigas e `seen` de vigias antigos.
+        state.summary_on = true;
+        state.before_on = true;
+        state.after_on = true;
+        state.vigias.push(Vigia {
+            id: "vg-ci".into(),
+            kind: Kind::Ci,
+            target: "dono/piloto".into(),
+            interval_min: 10,
+            enabled: true,
+            seen: vec!["ci-123".into()],
+            ..Vigia::default()
+        });
+        state.vigia_mut("vg-pr").unwrap().enabled = false;
+        assert!(state.summary_on && state.before_on && state.after_on);
+        assert_eq!(state.vigias[1].seen, vec!["ci-123"]);
+    }
+
+    #[test]
+    fn mc10_resumo_separa_fatos_de_sugestoes_e_mostra_origem() {
+        use crate::github::ReviewState;
+        use crate::github_triagem::{Checks, EstadoPr};
+
+        // Sem leitura do GitHub: não mostra zero como fato.
+        let sem_leitura = montar_mc_resumo(&[], None, false);
+        assert_eq!(sem_leitura.lido_em_ms, None);
+        assert_eq!(sem_leitura.prs_abertas, None);
+        assert_eq!(sem_leitura.tarefas_total, None);
+        assert!(sem_leitura.sugestoes.is_empty());
+
+        let pausado = montar_mc_resumo(&[], Some(&[]), true);
+        assert!(pausado.pausado && pausado.tarefas_total.is_none());
+
+        // Com leitura real: separa fatos e sugestões.
+        let t = triagem_sintetica(vec![pr_sintetica(
+            10,
+            EstadoPr::Aberta,
+            Checks::Vermelho,
+            ReviewState::ChangesRequested,
+            Some(true),
+            Some("sha10"),
+        )]);
+        let com_leitura = montar_mc_resumo(&[&t], None, false);
+        assert_eq!(com_leitura.prs_abertas, Some(1));
+        assert_eq!(com_leitura.ci_falho, Some(1));
+        assert!(!com_leitura.abertas_parcial);
+        assert!(com_leitura
+            .sugestoes
+            .contains(&"Revisar 1 PR(s) com verificação falhando.".to_string()));
+
+        // Lista cheia: o número é um piso, não o total.
+        let cheia = triagem_sintetica(
+            (0..50)
+                .map(|n| {
+                    pr_sintetica(
+                        n,
+                        EstadoPr::Aberta,
+                        Checks::Nenhum,
+                        ReviewState::Unknown,
+                        None,
+                        None,
+                    )
+                })
+                .collect(),
+        );
+        assert!(montar_mc_resumo(&[&cheia], None, false).abertas_parcial);
+    }
+
+    #[test]
+    fn mc10_aviso_traz_so_o_que_e_novo_e_sobrevive_ao_silencio() {
+        use crate::github::ReviewState;
+        use crate::github_triagem::{Checks, EstadoPr};
+        let falha = |n| {
+            pr_sintetica(
+                n,
+                EstadoPr::Aberta,
+                Checks::Vermelho,
+                ReviewState::Approved,
+                Some(false),
+                Some("abc"),
+            )
+        };
+        let fechada = |n| {
+            pr_sintetica(
+                n,
+                EstadoPr::Integrada,
+                Checks::Nenhum,
+                ReviewState::Approved,
+                None,
+                Some("abc"),
+            )
+        };
+        let id = "vg-mc10-novos";
+        let ler = |prs| {
+            let t = triagem_sintetica(prs);
+            let eventos = coletar_eventos_pr(&t, 1_000);
+            let leitura = Reading::PrStatus(leitura_de_prs(&t, &eventos));
+            let mut rt = runtime();
+            let v = rt.state.vigia_mut(id).unwrap().clone();
+            guardar_leitura_pr(&mut rt, &v, t, eventos);
+            motor::evaluate(rt.state.vigia_mut(id).unwrap(), leitura, 1_000).1
+        };
+        runtime().state.vigias.push(Vigia {
+            id: id.into(),
+            kind: Kind::PrStatus,
+            target: "dono/piloto".into(),
+            interval_min: 10,
+            enabled: true,
+            ..Vigia::default()
+        });
+        assert!(!ler(vec![falha(1)]), "a primeira leitura só marca");
+        assert!(ler(vec![falha(1), falha(2)]));
+        // No silêncio nada foi entregue: a leitura seguinte soma, não apaga.
+        assert!(ler(vec![falha(1), falha(2), falha(3)]));
+        // PR antiga que volta à lista já integrada não é novidade; a que estava aberta é.
+        assert!(!ler(vec![falha(1), falha(2), falha(3), fechada(99)]));
+        assert!(ler(vec![fechada(1), falha(2), falha(3), fechada(99)]));
+
+        let pend = |key: &str| Pend {
+            key: key.into(),
+            what: What::Alert,
+            who: id.into(),
+            at_ms: 1,
+            start_ms: 0,
+        };
+        let numeros: Vec<i64> = alert_lines(&[pend("a1"), pend("a2")])
+            .iter()
+            .map(|l| match l {
+                AlertLine::PrEvent { pr_number, .. } => *pr_number,
+                _ => panic!("linha inesperada"),
+            })
+            .collect();
+        assert_eq!(numeros, vec![2, 3, 1], "urgentes primeiro, sem repetir");
+        let mut rt = runtime();
+        assert!(!rt.pr_novos.contains_key(id));
+        rt.pr_triagens.remove(id);
+        rt.state.vigias.retain(|v| v.id != id);
+    }
+
+    #[test]
+    fn mc10_muitas_mudancas_viram_poucas_linhas() {
+        use crate::github::ReviewState;
+        use crate::github_triagem::{Checks, EstadoPr};
+        let t = triagem_sintetica(
+            (1..=30)
+                .map(|n| {
+                    pr_sintetica(
+                        n,
+                        EstadoPr::Aberta,
+                        Checks::Vermelho,
+                        ReviewState::Approved,
+                        None,
+                        Some("abc"),
+                    )
+                })
+                .collect(),
+        );
+        let linhas = linhas_pr("dono/piloto", coletar_eventos_pr(&t, 0));
+        assert_eq!(linhas.len(), MAX_LINHAS_PR + 1);
+        assert_eq!(linhas_pr("dono/piloto", Vec::new()).len(), 1);
+    }
+
+    #[test]
+    fn mc10_teto_de_vistos_nao_descarta_evento_atual() {
+        let mut v = Vigia {
+            seen: (0..300)
+                .map(|n| format!("mc:r:pr:1:velho{n}:conflito"))
+                .collect(),
+            ..Vigia::default()
+        };
+        v.seen.insert(0, "mc:r:pr:1:atual:ci_falhou".into());
+        v.reconcile_pr_seen(
+            &["mc:r:pr:1:".to_string()],
+            vec!["mc:r:pr:1:atual:ci_falhou".into()],
+        );
+        assert!(v.seen.len() <= 200);
+        assert!(v.seen.contains(&"mc:r:pr:1:atual:ci_falhou".to_string()));
+    }
+
+    #[test]
+    fn mc10_nao_chama_vincular_pr_nem_muta_gate() {
+        let code = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
+        assert!(
+            !code.contains("vincular_pr_lida"),
+            "vigia não pode chamar vincular_pr_lida"
+        );
+        assert!(
+            !code.contains("aplicar_leitura_pr_em_memoria"),
+            "vigia não pode chamar aplicar_leitura_pr_em_memoria"
+        );
     }
 }

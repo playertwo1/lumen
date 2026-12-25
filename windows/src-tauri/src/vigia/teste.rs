@@ -372,6 +372,18 @@ pub fn simulate_radar(target: &str, allowed: bool, note: String) -> TestPreview 
     }
 }
 
+/// O vigia de PRs não relê o passado: a prévia só explica o que vai acontecer.
+pub fn simulate_prs(target: &str, note: String) -> TestPreview {
+    TestPreview {
+        kind: Kind::PrStatus,
+        target: target.to_string(),
+        window_days: WINDOW_DAYS,
+        total: 0,
+        items: Vec::new(),
+        note: Some(note),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
