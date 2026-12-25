@@ -547,9 +547,9 @@ fn enforce_hardening(root: &mut Map<String, Value>, hook_exe: &Path) {
             "type": "stdio",
             "command": hook_exe.to_string_lossy().to_string(),
             "args": ["--mcp"],
-            // Só o pedido com cartão: as demais ferramentas leem conversas e e-mails, que não podem
-            // entrar na memória do nanobot.
-            "enabledTools": ["propor_delegacao"],
+            // Só o pedido com cartão e a leitura do desfecho: as demais ferramentas leem conversas
+            // e e-mails, que não podem entrar na memória do nanobot.
+            "enabledTools": ["propor_delegacao", "status_delegacao"],
         }),
     );
 }
@@ -1437,6 +1437,71 @@ fn emit_event(app: &AppHandle, event: NanobotStreamEvent) {
     let _ = app.emit(EVENT_NAME, event);
 }
 
+/// Texto curto em pt-BR para registrar o desfecho do cartão sem expor tarefa, pasta nem erro cru.
+pub fn formatar_nota_desfecho(
+    agente: &str,
+    estado: crate::mochi::mcp_server::EstadoProposta,
+    proposta_id: &str,
+) -> String {
+    use crate::mochi::mcp_server::EstadoProposta;
+    let rotulo = match agente {
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        "agy" => "Antigravity (agy)",
+        _ => "agente",
+    };
+    match estado {
+        EstadoProposta::AguardandoAprovacao => {
+            format!("Pedido para {rotulo} ({proposta_id}): aguardando aprovação.")
+        }
+        EstadoProposta::AprovadaAberta => {
+            format!("Pedido para {rotulo} ({proposta_id}): aprovado e sessão aberta.")
+        }
+        EstadoProposta::AprovadaFalhou => {
+            format!("Pedido para {rotulo} ({proposta_id}): aprovado, mas falhou ao abrir a sessão.")
+        }
+        EstadoProposta::Negada => {
+            format!("Pedido para {rotulo} ({proposta_id}): negado ou sem clique.")
+        }
+        EstadoProposta::Expirada => {
+            format!("Pedido para {rotulo} ({proposta_id}): expirou sem clique.")
+        }
+        EstadoProposta::Cancelada => {
+            format!("Pedido para {rotulo} ({proposta_id}): cancelado.")
+        }
+        EstadoProposta::BloqueadaPausa => {
+            format!("Pedido para {rotulo} ({proposta_id}): bloqueado pela pausa.")
+        }
+    }
+}
+
+/// Grava a nota curta de desfecho no histórico cifrado e avisa a aba Agentes, sem abrir turno do modelo.
+pub fn registrar_desfecho_proposta(
+    app: &AppHandle,
+    registro: &crate::mochi::mcp_server::RegistroProposta,
+) {
+    let Some(nb) = app.try_state::<Nanobot>() else {
+        return;
+    };
+    let nota = formatar_nota_desfecho(&registro.agente, registro.estado, &registro.proposta_id);
+    let msg = {
+        let Ok(mut store) = nb.store.lock() else {
+            return;
+        };
+        store.append("note", &nota)
+    };
+    emit_event(
+        app,
+        NanobotStreamEvent {
+            kind: "note",
+            message_id: Some(msg.id),
+            text: Some(msg.content),
+            stop_reason: None,
+            error: None,
+        },
+    );
+}
+
 // ── Comandos Tauri ───────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -1770,7 +1835,7 @@ mod tests {
         );
         assert_eq!(
             parsed.pointer("/tools/mcpServers/lumen/enabledTools"),
-            Some(&json!(["propor_delegacao"]))
+            Some(&json!(["propor_delegacao", "status_delegacao"]))
         );
 
         // Simula o usuário trocando o modelo e alguém tentando ligar shell/canal.
@@ -2301,5 +2366,52 @@ rl.on('line', (line) => {
         assert!(validate_api_base(Some("http://localhost:11434/v1"), true, true).is_ok());
         assert!(validate_api_base(Some("http://127.0.0.1:1234/v1"), true, true).is_ok());
         assert!(validate_api_base(Some("http://[::1]:1234/v1"), true, true).is_ok());
+    }
+
+    #[test]
+    fn outcome_note_is_short_pt_br_encrypted_and_contains_no_task_or_path() {
+        use crate::mochi::mcp_server::EstadoProposta;
+
+        let nota = formatar_nota_desfecho("agy", EstadoProposta::AprovadaAberta, "prop-7");
+        assert!(nota.contains("Antigravity (agy)"));
+        assert!(nota.contains("prop-7"));
+        assert!(nota.contains("aprovado"));
+        assert!(
+            formatar_nota_desfecho("claude", EstadoProposta::Negada, "prop-8").contains("negado")
+        );
+        assert!(
+            formatar_nota_desfecho("codex", EstadoProposta::Expirada, "prop-9").contains("expirou")
+        );
+        assert!(
+            formatar_nota_desfecho("codex", EstadoProposta::Cancelada, "prop-10")
+                .contains("cancelado")
+        );
+        assert!(
+            formatar_nota_desfecho("codex", EstadoProposta::BloqueadaPausa, "prop-11")
+                .contains("pausa")
+        );
+        assert!(
+            formatar_nota_desfecho("claude", EstadoProposta::AprovadaFalhou, "prop-12")
+                .contains("falhou")
+        );
+
+        let dir = TempDir::new("note-store");
+        let key = [0x55u8; 32];
+        let mut store = NanobotStore::open_with_key(dir.path.clone(), Some(key));
+        let msg = store.append("note", &nota);
+        assert_eq!(msg.role, "note");
+        assert!(!msg.content.contains("tarefa secreta"));
+
+        let raw = std::fs::read(dir.path.join(HISTORY_FILE)).unwrap();
+        assert!(raw.starts_with(MAGIC));
+        let lossy = String::from_utf8_lossy(&raw);
+        assert!(!lossy.contains("prop-7"));
+        assert!(!lossy.contains("Antigravity"));
+
+        let reopened = NanobotStore::open_with_key(dir.path.clone(), Some(key));
+        let msgs = reopened.messages();
+        assert_eq!(msgs.len(), 1);
+        assert_eq!(msgs[0].role, "note");
+        assert_eq!(msgs[0].content, nota);
     }
 }

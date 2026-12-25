@@ -25,6 +25,11 @@ pub enum Input {
     Pin(String),
     /// "q2": a opção 2 da pergunta pendente.
     QOption(usize),
+    /// "q1 3": a opção 3 da pergunta q1 (L-LB5).
+    QAnswer {
+        question: usize,
+        option: usize,
+    },
     Cancel,
     /// "Enviar agora": cancela o turno ativo e executa a próxima mensagem da fila (O7).
     SendNow,
@@ -48,6 +53,18 @@ pub fn fold(s: &str) -> String {
 
 fn is_pin(s: &str) -> bool {
     s.len() == 4 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+fn parse_positive_usize(s: &str) -> Option<usize> {
+    if s.is_empty() || s.len() > 2 || !s.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let n = s.parse::<usize>().ok()?;
+    (n >= 1).then_some(n)
+}
+
+fn parse_q_index(s: &str) -> Option<usize> {
+    s.strip_prefix('q').and_then(parse_positive_usize)
 }
 
 /// "1", "2", "1a", "2b": o dígito e a letra opcional.
@@ -109,6 +126,10 @@ pub fn parse(raw: &str) -> Option<Input> {
                     pin: (*second).to_string(),
                 });
             }
+        }
+        if let (Some(question), Some(option)) = (parse_q_index(first), parse_positive_usize(second))
+        {
+            return Some(Input::QAnswer { question, option });
         }
     }
     if is_pin(&core) {
@@ -220,6 +241,29 @@ mod tests {
         );
         assert_eq!(parse("q2"), Some(Input::QOption(2)));
         assert_eq!(parse("q0"), Some(Input::Free("q0".into())));
+        assert_eq!(
+            parse("q1 3"),
+            Some(Input::QAnswer {
+                question: 1,
+                option: 3
+            })
+        );
+        assert_eq!(parse("q0 1"), Some(Input::Free("q0 1".into())));
+        assert_eq!(parse("q1 0"), Some(Input::Free("q1 0".into())));
+        assert_eq!(
+            parse("q2 1"),
+            Some(Input::QAnswer {
+                question: 2,
+                option: 1
+            })
+        );
+        assert_eq!(
+            parse("1 4821"),
+            Some(Input::ChoicePin {
+                code: None,
+                pin: "4821".into()
+            })
+        );
         assert_eq!(parse("cancelar"), Some(Input::Cancel));
         assert_eq!(parse("Enviar agora"), Some(Input::SendNow));
         assert_eq!(parse("remover"), Some(Input::RemoveQueued));

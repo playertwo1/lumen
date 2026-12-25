@@ -15,7 +15,8 @@
 //! - Um escritor por tarefa/worktree; clique duplo não relança; reinício durante lançamento vira
 //!   `incerta` e bloqueia novo disparo até o dono reconciliar manualmente.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use std::sync::{Mutex, OnceLock, PoisonError};
@@ -29,7 +30,7 @@ use crate::delegar_contas;
 use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
 use crate::mc_quadro::{
     self, avaliar_precedencia, AgentePermitido, EstadoTarefa, ProjetoRegra, RegrasDono,
-    TarefaTecnica,
+    TarefaTecnica, TestesLocaisEstado,
 };
 use crate::tasks::store::write_atomic;
 
@@ -37,6 +38,10 @@ pub const ARQUIVO: &str = "mission-control-delegacoes.json";
 pub const VALIDADE_TOKEN_MS: i64 = 5 * 60 * 1000;
 const GIT_TIMEOUT: Duration = Duration::from_secs(30);
 const MAX_GIT_SAIDA: usize = 64 * 1024;
+const MAX_GIT_DIFF_SAIDA: usize = 1024 * 1024;
+pub const MAX_ARQUIVOS_RESUMO: usize = 50;
+pub const MAX_PENDENCIAS: usize = 10;
+pub const MAX_PENDENCIA_CHARS: usize = 140;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -51,9 +56,88 @@ pub enum EstadoDelegacao {
     Preparando,
     Lancando,
     Aberta,
+    Encerrada,
     Incerta,
     Recusada,
     Reconciliada,
+}
+
+/// Resumo sanitizado de um arquivo alterado (somente caminho relativo, nunca absoluto).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DiffArquivoResumo {
+    pub arquivo: String,
+    pub insercoes: u64,
+    pub remocoes: u64,
+    pub nao_rastreado: bool,
+}
+
+/// Resumo agregado do diff entre `base_sha` e a árvore capturada.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResumoDiff {
+    pub arquivos: Vec<DiffArquivoResumo>,
+    pub total_arquivos: usize,
+    pub total_insercoes: u64,
+    pub total_remocoes: u64,
+}
+
+/// Persistido em disco. Nunca inclui conversa, prompt, conteúdo de arquivo, segredo ou saída crua de git.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CheckpointDelegacao {
+    pub base_branch: String,
+    pub base_sha: String,
+    pub head_sha: String,
+    pub diff_resumo: ResumoDiff,
+    pub diff_hash: String,
+    pub estado_testes: TestesLocaisEstado,
+    pub pendencias: Vec<String>,
+    pub criado_em: i64,
+}
+
+impl Default for CheckpointDelegacao {
+    fn default() -> Self {
+        Self {
+            base_branch: String::new(),
+            base_sha: String::new(),
+            head_sha: String::new(),
+            diff_resumo: ResumoDiff::default(),
+            diff_hash: String::new(),
+            estado_testes: TestesLocaisEstado::Pendente,
+            pendencias: Vec::new(),
+            criado_em: 0,
+        }
+    }
+}
+
+/// Pedido do passo 1 da transferência supervisionada. O prompt fica somente em memória.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PedidoTransferencia {
+    pub task_id: String,
+    pub delegacao_origem_id: String,
+    pub novo_agente: AgentePermitido,
+    pub prompt: String,
+    #[serde(default)]
+    pub pendencias: Vec<String>,
+    #[serde(default)]
+    pub idempotency_key: Option<String>,
+}
+
+/// Resposta do passo 1 da transferência exibida para confirmação do dono.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PreviaTransferencia {
+    pub token: String,
+    pub idempotency_key: String,
+    pub task_id: String,
+    pub delegacao_origem_id: String,
+    pub agente_origem: AgentePermitido,
+    pub worktree_path: String,
+    pub novo_agente: AgentePermitido,
+    pub checkpoint: CheckpointDelegacao,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aviso_conta: Option<String>,
+    pub expira_em: i64,
 }
 
 /// Registro persistido em disco. Nunca inclui prompt, token de prévia nem stderr cru.
@@ -78,6 +162,11 @@ pub struct RegistroDelegacao {
     pub motivo_codigo: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub session_card_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub checkpoint: Option<CheckpointDelegacao>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transferido_de: Option<String>,
+    pub congelada: bool,
     pub criado_em: i64,
     pub atualizado_em: i64,
 }
@@ -98,6 +187,9 @@ impl Default for RegistroDelegacao {
             idempotency_key: String::new(),
             motivo_codigo: None,
             session_card_id: None,
+            checkpoint: None,
+            transferido_de: None,
+            congelada: false,
             criado_em: 0,
             atualizado_em: 0,
         }
@@ -178,6 +270,29 @@ struct PreviaPendente {
     agente: AgentePermitido,
     modo: ModoDelegacao,
     prompt: String,
+    titular_id: String,
+    version_reserva: u64,
+    geracao: u64,
+    expira_em: i64,
+}
+
+/// Estado em memória de uma prévia de transferência aguardando confirmação.
+/// Nunca é serializado para disco.
+#[derive(Clone, Debug)]
+struct PreviaTransferenciaPendente {
+    idempotency_key: String,
+    task_id: String,
+    delegacao_origem_id: String,
+    project_repo: String,
+    base_path: PathBuf,
+    worktree_path: PathBuf,
+    branch_criada: Option<String>,
+    novo_agente: AgentePermitido,
+    prompt: String,
+    checkpoint: CheckpointDelegacao,
+    titular_id: String,
+    version_reserva: u64,
+    geracao: u64,
     expira_em: i64,
 }
 
@@ -186,6 +301,15 @@ pub trait AmbienteDelegacao {
     fn agente_disponivel(&self, agente: LaunchAgent) -> bool;
     fn git_status_sujo(&self, base: &Path) -> Result<bool, String>;
     fn git_branch_atual(&self, base: &Path) -> Option<String>;
+    fn git_head_sha(&self, dir: &Path) -> Result<String, String>;
+    fn git_merge_base(&self, dir: &Path, base_ref: &str) -> Result<String, String>;
+    fn git_tree_fingerprint(&self, dir: &Path) -> Result<String, String>;
+    fn git_diff_resumo(
+        &self,
+        dir: &Path,
+        base_sha: &str,
+        tree_sha: &str,
+    ) -> Result<ResumoDiff, String>;
     fn criar_worktree(
         &self,
         base: &Path,
@@ -193,6 +317,10 @@ pub trait AmbienteDelegacao {
         branch: &str,
         base_ref: &str,
     ) -> Result<(), String>;
+    fn recarregar_tarefa(
+        &self,
+        task_id: &str,
+    ) -> Result<(TarefaTecnica, Option<ProjetoRegra>, bool), ErroDelegar>;
     fn lancar(
         &self,
         folder: &Path,
@@ -222,7 +350,12 @@ fn git_exe() -> Option<PathBuf> {
         .cloned()
 }
 
-fn rodar_git(dir: &Path, args: &[&str]) -> Result<crate::platform::subprocess::RunOutput, String> {
+fn rodar_git_com_env(
+    dir: &Path,
+    args: &[&str],
+    envs: &[(&str, &OsStr)],
+    max_output_bytes: usize,
+) -> Result<crate::platform::subprocess::RunOutput, String> {
     let git = git_exe().ok_or_else(|| "git_ausente".to_string())?;
     let nulo = if cfg!(windows) { "NUL" } else { "/dev/null" };
     let mut cmd = Command::new(git);
@@ -233,6 +366,9 @@ fn rodar_git(dir: &Path, args: &[&str]) -> Result<crate::platform::subprocess::R
         .args(args)
         .current_dir(dir)
         .env("GIT_TERMINAL_PROMPT", "0");
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
     crate::platform::no_console(&mut cmd);
     crate::platform::subprocess::run(
         cmd,
@@ -241,11 +377,94 @@ fn rodar_git(dir: &Path, args: &[&str]) -> Result<crate::platform::subprocess::R
             poll_interval: Duration::from_millis(100),
             stdin: None,
             capture_stderr: false,
-            max_output_bytes: Some(MAX_GIT_SAIDA),
+            max_output_bytes: Some(max_output_bytes),
             adopt_job: true,
         },
     )
     .map_err(|_| "git_falhou".to_string())
+}
+
+fn rodar_git(dir: &Path, args: &[&str]) -> Result<crate::platform::subprocess::RunOutput, String> {
+    rodar_git_com_env(dir, args, &[], MAX_GIT_SAIDA)
+}
+
+/// Remove sempre o diretório do índice temporário ao sair de escopo (inclusive em erro).
+struct TempIndexDir(PathBuf);
+
+impl Drop for TempIndexDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn sha_valido(s: &str) -> bool {
+    (40..=64).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn caminho_relativo_seguro(p: &str) -> bool {
+    !p.is_empty()
+        && !p.starts_with('/')
+        && !p.starts_with('\\')
+        && !p.chars().any(char::is_control)
+        && !(p.len() >= 2 && p.as_bytes()[1] == b':' && p.as_bytes()[0].is_ascii_alphabetic())
+}
+
+/// Interpreta saída de `git diff --numstat -z` preservando totais reais mesmo acima do teto da lista.
+fn parsear_numstat_z(bytes: &[u8], nao_rastreados: &HashSet<String>) -> ResumoDiff {
+    let mut resumo = ResumoDiff::default();
+    let partes: Vec<&[u8]> = bytes.split(|&b| b == 0).collect();
+    let mut i = 0;
+    while i < partes.len() {
+        let entry = partes[i];
+        i += 1;
+        if entry.is_empty() {
+            continue;
+        }
+        let s = String::from_utf8_lossy(entry);
+        let mut cols = s.splitn(3, '\t');
+        let (Some(ins_s), Some(rem_s), Some(path_raw)) = (cols.next(), cols.next(), cols.next())
+        else {
+            continue;
+        };
+        let insercoes = if ins_s == "-" {
+            0
+        } else {
+            ins_s.parse::<u64>().unwrap_or(0)
+        };
+        let remocoes = if rem_s == "-" {
+            0
+        } else {
+            rem_s.parse::<u64>().unwrap_or(0)
+        };
+        let arquivo_raw = if path_raw.is_empty() {
+            // Renomeação/cópia no formato -z: <ins>\t<rem>\t\0<antigo>\0<novo>\0
+            let _antigo = partes.get(i);
+            let novo = partes
+                .get(i + 1)
+                .map(|b| String::from_utf8_lossy(b).into_owned())
+                .unwrap_or_default();
+            i += 2;
+            novo
+        } else {
+            path_raw.to_string()
+        };
+        let arquivo = arquivo_raw.replace('\\', "/");
+        resumo.total_arquivos += 1;
+        resumo.total_insercoes = resumo.total_insercoes.saturating_add(insercoes);
+        resumo.total_remocoes = resumo.total_remocoes.saturating_add(remocoes);
+        if !caminho_relativo_seguro(&arquivo) {
+            continue;
+        }
+        if resumo.arquivos.len() < MAX_ARQUIVOS_RESUMO {
+            resumo.arquivos.push(DiffArquivoResumo {
+                nao_rastreado: nao_rastreados.contains(&arquivo),
+                arquivo,
+                insercoes,
+                remocoes,
+            });
+        }
+    }
+    resumo
 }
 
 impl AmbienteDelegacao for AmbienteReal {
@@ -272,6 +491,100 @@ impl AmbienteDelegacao for AmbienteReal {
         (!branch.is_empty() && branch != "HEAD").then_some(branch)
     }
 
+    fn git_head_sha(&self, dir: &Path) -> Result<String, String> {
+        let out = rodar_git(dir, &["rev-parse", "HEAD"])?;
+        if !out.status.success() {
+            return Err("git_head_falhou".into());
+        }
+        let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !sha_valido(&sha) {
+            return Err("git_head_invalido".into());
+        }
+        Ok(sha)
+    }
+
+    fn git_merge_base(&self, dir: &Path, base_ref: &str) -> Result<String, String> {
+        if base_ref == "HEAD" {
+            return self.git_head_sha(dir);
+        }
+        if !referencia_valida(base_ref) {
+            return Err("branch_base_invalida".into());
+        }
+        let out = rodar_git(dir, &["merge-base", "HEAD", base_ref])?;
+        if !out.status.success() {
+            return Err("git_merge_base_falhou".into());
+        }
+        let sha = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        if !sha_valido(&sha) {
+            return Err("git_merge_base_invalido".into());
+        }
+        Ok(sha)
+    }
+
+    fn git_tree_fingerprint(&self, dir: &Path) -> Result<String, String> {
+        let nonce = crate::action_cards::random_hex(8).unwrap_or_else(|_| "00000000".into());
+        let tmp_dir = TempIndexDir(
+            std::env::temp_dir().join(format!("lumen-mc08-idx-{}-{nonce}", std::process::id())),
+        );
+        std::fs::create_dir_all(&tmp_dir.0).map_err(|_| "git_indice_temp_falhou".to_string())?;
+        let idx_path = tmp_dir.0.join("index");
+        let envs = [("GIT_INDEX_FILE", idx_path.as_os_str())];
+
+        let r1 = rodar_git_com_env(dir, &["read-tree", "HEAD"], &envs, MAX_GIT_SAIDA)?;
+        if !r1.status.success() {
+            return Err("git_read_tree_falhou".into());
+        }
+        let r2 = rodar_git_com_env(dir, &["add", "-A"], &envs, MAX_GIT_SAIDA)?;
+        if !r2.status.success() {
+            return Err("git_add_temp_falhou".into());
+        }
+        let r3 = rodar_git_com_env(dir, &["write-tree"], &envs, MAX_GIT_SAIDA)?;
+        if !r3.status.success() {
+            return Err("git_write_tree_falhou".into());
+        }
+        let tree_sha = String::from_utf8_lossy(&r3.stdout).trim().to_string();
+        if !sha_valido(&tree_sha) {
+            return Err("git_tree_invalida".into());
+        }
+        Ok(tree_sha)
+    }
+
+    fn git_diff_resumo(
+        &self,
+        dir: &Path,
+        base_sha: &str,
+        tree_sha: &str,
+    ) -> Result<ResumoDiff, String> {
+        let nao_rastreados: HashSet<String> = rodar_git_com_env(
+            dir,
+            &["ls-files", "--others", "--exclude-standard", "-z"],
+            &[],
+            MAX_GIT_DIFF_SAIDA,
+        )
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            o.stdout
+                .split(|&b| b == 0)
+                .filter(|b| !b.is_empty())
+                .map(|b| String::from_utf8_lossy(b).replace('\\', "/"))
+                .collect()
+        })
+        .unwrap_or_default();
+
+        let out = rodar_git_com_env(
+            dir,
+            &["diff", "--numstat", "-z", base_sha, tree_sha],
+            &[],
+            MAX_GIT_DIFF_SAIDA,
+        )?;
+        // Saída cortada daria totais errados sem aviso: melhor recusar.
+        if !out.status.success() || out.stdout_truncated {
+            return Err("git_diff_resumo_falhou".into());
+        }
+        Ok(parsear_numstat_z(&out.stdout, &nao_rastreados))
+    }
+
     fn criar_worktree(
         &self,
         base: &Path,
@@ -288,6 +601,13 @@ impl AmbienteDelegacao for AmbienteReal {
             return Err("git_worktree_falhou".into());
         }
         Ok(())
+    }
+
+    fn recarregar_tarefa(
+        &self,
+        task_id: &str,
+    ) -> Result<(TarefaTecnica, Option<ProjetoRegra>, bool), ErroDelegar> {
+        carregar_tarefa_e_projeto(task_id)
     }
 
     fn lancar(
@@ -486,12 +806,17 @@ fn resolver_base_e_branch(
     Ok((base, branch))
 }
 
-fn carregar_registros(dir: &Path) -> Vec<RegistroDelegacao> {
+fn carregar_registros(dir: &Path) -> (Vec<RegistroDelegacao>, bool) {
     let path = dir.join(ARQUIVO);
-    let Ok(bytes) = std::fs::read(&path) else {
-        return Vec::new();
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Vec::new(), false),
+        Err(_) => return (Vec::new(), true),
     };
-    serde_json::from_slice::<Vec<RegistroDelegacao>>(&bytes).unwrap_or_default()
+    match serde_json::from_slice::<Vec<RegistroDelegacao>>(&bytes) {
+        Ok(registros) => (registros, false),
+        Err(_) => (Vec::new(), true),
+    }
 }
 
 fn salvar_registros(dir: &Path, registros: &[RegistroDelegacao]) -> Result<(), String> {
@@ -505,35 +830,72 @@ pub struct StoreDelegar {
     raiz_worktrees: PathBuf,
     registros: Mutex<Vec<RegistroDelegacao>>,
     previas: Mutex<HashMap<String, PreviaPendente>>,
+    previas_transf: Mutex<HashMap<String, PreviaTransferenciaPendente>>,
+    corrompido: Mutex<bool>,
 }
 
 impl StoreDelegar {
     /// Abre o store. Qualquer disparo persistido em `Preparando` ou `Lancando` vira `Incerta`
     /// (reinício durante o lançamento) e bloqueia novo disparo até reconciliação manual.
+    /// Quando o arquivo está corrompido ou ilegível, falha fechado sem sobrescrever o arquivo.
     pub fn abrir(dir: PathBuf, raiz_worktrees: PathBuf) -> Self {
-        let mut registros = carregar_registros(&dir);
-        let mut mudou = false;
-        let agora = agora_ms();
-        for reg in &mut registros {
-            if matches!(
-                reg.estado,
-                EstadoDelegacao::Preparando | EstadoDelegacao::Lancando
-            ) {
-                reg.estado = EstadoDelegacao::Incerta;
-                reg.motivo_codigo = Some("reinicio_durante_lancamento".into());
-                reg.atualizado_em = agora;
-                mudou = true;
+        let (mut registros, corrompido) = carregar_registros(&dir);
+        if !corrompido {
+            let mut mudou = false;
+            let agora = agora_ms();
+            for reg in &mut registros {
+                if matches!(
+                    reg.estado,
+                    EstadoDelegacao::Preparando | EstadoDelegacao::Lancando
+                ) {
+                    reg.estado = EstadoDelegacao::Incerta;
+                    reg.motivo_codigo = Some("reinicio_durante_lancamento".into());
+                    reg.atualizado_em = agora;
+                    mudou = true;
+                }
             }
-        }
-        if mudou {
-            let _ = salvar_registros(&dir, &registros);
+            if mudou {
+                let _ = salvar_registros(&dir, &registros);
+            }
         }
         Self {
             dir,
             raiz_worktrees,
             registros: Mutex::new(registros),
             previas: Mutex::new(HashMap::new()),
+            previas_transf: Mutex::new(HashMap::new()),
+            corrompido: Mutex::new(corrompido),
         }
+    }
+
+    pub fn corrompido(&self) -> bool {
+        *self
+            .corrompido
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Indica se existe delegação `Preparando`, `Lancando`, `Aberta` ou `Incerta` para a tarefa.
+    /// Tarefa congelada e arquivo corrompido também contam como bloqueantes (fail-closed).
+    pub fn tem_escritor_ou_incerto(&self, task_id: &str) -> bool {
+        if self.corrompido() {
+            return true;
+        }
+        let registros = self
+            .registros
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        registros.iter().any(|r| {
+            r.task_id == task_id
+                && (r.congelada
+                    || matches!(
+                        r.estado,
+                        EstadoDelegacao::Preparando
+                            | EstadoDelegacao::Lancando
+                            | EstadoDelegacao::Aberta
+                            | EstadoDelegacao::Incerta
+                    ))
+        })
     }
 
     pub fn listar(&self) -> Vec<RegistroDelegacao> {
@@ -562,6 +924,18 @@ impl StoreDelegar {
             return Err(ErroDelegar::novo(
                 "disparo_incerto",
                 "Há um lançamento incerto nesta tarefa. Reconcilie manualmente antes de disparar novamente.",
+            ));
+        }
+
+        // Tarefa congelada impede nova delegação de escrita até descongelar.
+        if modo == ModoDelegacao::Escrever
+            && registros
+                .iter()
+                .any(|r| r.task_id == tarefa.task_id && r.congelada)
+        {
+            return Err(ErroDelegar::novo(
+                "tarefa_congelada",
+                "A tarefa está congelada. Descongele antes de iniciar nova escrita ou transferência.",
             ));
         }
 
@@ -621,6 +995,18 @@ impl StoreDelegar {
             ));
         }
 
+        if modo == ModoDelegacao::Escrever
+            && tarefa
+                .reserva
+                .as_ref()
+                .is_some_and(|r| r.origem.eq_ignore_ascii_case("mcp"))
+        {
+            return Err(ErroDelegar::novo(
+                "reserva_externa",
+                "Tarefa reservada via MCP: delegação de escrita pelo Hub recusada.",
+            ));
+        }
+
         if !env.agente_disponivel(agente_para_launch(agente)) {
             return Err(ErroDelegar::novo(
                 "agente_ausente",
@@ -645,6 +1031,12 @@ impl StoreDelegar {
         env: &dyn AmbienteDelegacao,
         agora: i64,
     ) -> Result<PreviaDelegacao, ErroDelegar> {
+        if self.corrompido() {
+            return Err(ErroDelegar::novo(
+                "arquivo_corrompido",
+                "Arquivo de delegações corrompido: nada foi sobrescrito.",
+            ));
+        }
         let prompt = delegar::validar_pedido(&pedido.prompt)
             .map_err(|e| ErroDelegar::novo("prompt_invalido", e.to_string()))?;
 
@@ -707,6 +1099,9 @@ impl StoreDelegar {
             }
         };
 
+        let res_atual = tarefa.reserva.as_ref().ok_or_else(|| {
+            ErroDelegar::novo("sem_reserva", "Reserve a tarefa antes de delegar.")
+        })?;
         let pendente = PreviaPendente {
             idempotency_key: idempotency_key.clone(),
             task_id: tarefa.task_id.clone(),
@@ -716,6 +1111,9 @@ impl StoreDelegar {
             agente: pedido.agente,
             modo: pedido.modo,
             prompt,
+            titular_id: res_atual.titular_id.clone(),
+            version_reserva: res_atual.version_reserva,
+            geracao: res_atual.geracao,
             expira_em,
         };
 
@@ -753,6 +1151,12 @@ impl StoreDelegar {
         env: &dyn AmbienteDelegacao,
         agora: i64,
     ) -> Result<RegistroDelegacao, ErroDelegar> {
+        if self.corrompido() {
+            return Err(ErroDelegar::novo(
+                "arquivo_corrompido",
+                "Arquivo de delegações corrompido: nada foi sobrescrito.",
+            ));
+        }
         let token_limpo = token.trim();
         let idem_limpa = idempotency_key.trim();
 
@@ -778,6 +1182,19 @@ impl StoreDelegar {
             return Err(ErroDelegar::novo(
                 "task_mismatch",
                 "A tarefa não corresponde à prévia gerada.",
+            ));
+        }
+        let reserva_igual = |t: &TarefaTecnica| {
+            t.reserva.as_ref().is_some_and(|r| {
+                r.titular_id == pendente.titular_id
+                    && r.version_reserva == pendente.version_reserva
+                    && r.geracao == pendente.geracao
+            })
+        };
+        if !reserva_igual(tarefa) {
+            return Err(ErroDelegar::novo(
+                "reserva_mudou",
+                "A reserva da tarefa mudou desde a prévia. Gere uma nova prévia.",
             ));
         }
 
@@ -864,6 +1281,9 @@ impl StoreDelegar {
                 idempotency_key: pendente.idempotency_key.clone(),
                 motivo_codigo: None,
                 session_card_id: None,
+                checkpoint: None,
+                transferido_de: None,
+                congelada: false,
                 criado_em: agora,
                 atualizado_em: agora,
             };
@@ -917,6 +1337,99 @@ impl StoreDelegar {
             pendente.base_path.clone()
         };
 
+        self.revalidar_e_lancar(
+            &reg_id,
+            &pasta_execucao,
+            &pendente.task_id,
+            pendente.agente,
+            pendente.modo,
+            &pendente.prompt,
+            &pendente.titular_id,
+            pendente.version_reserva,
+            pendente.geracao,
+            None,
+            env,
+            agora,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn revalidar_e_lancar(
+        &self,
+        reg_id: &str,
+        pasta_execucao: &Path,
+        task_id: &str,
+        agente: AgentePermitido,
+        modo: ModoDelegacao,
+        prompt: &str,
+        titular_id: &str,
+        version_reserva: u64,
+        geracao: u64,
+        verificacao_extra: Option<&dyn Fn() -> Result<(), ErroDelegar>>,
+        env: &dyn AmbienteDelegacao,
+        agora: i64,
+    ) -> Result<RegistroDelegacao, ErroDelegar> {
+        let reserva_igual = |t: &TarefaTecnica| {
+            t.reserva.as_ref().is_some_and(|r| {
+                r.titular_id == titular_id
+                    && r.version_reserva == version_reserva
+                    && r.geracao == geracao
+            })
+        };
+
+        // Revalida o StoreMc imediatamente antes de lançar (evita TOCTOU reserva x confirmar).
+        let erro_antes_lancar = match env.recarregar_tarefa(task_id) {
+            Err(err) => Some(err),
+            Ok((tarefa_atual, projeto_atual, pausa_atual)) => {
+                if !reserva_igual(&tarefa_atual) {
+                    Some(ErroDelegar::novo(
+                        "reserva_mudou",
+                        "A reserva da tarefa mudou antes do lançamento.",
+                    ))
+                } else {
+                    let outros = {
+                        let regs = self
+                            .registros
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner);
+                        regs.iter()
+                            .filter(|r| r.id != reg_id)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    };
+                    self.validar_regras_comuns(
+                        &tarefa_atual,
+                        projeto_atual.as_ref(),
+                        agente,
+                        pausa_atual,
+                        modo,
+                        &outros,
+                        env,
+                    )
+                    .err()
+                    .or_else(|| verificacao_extra.and_then(|f| f().err()))
+                }
+            }
+        };
+        if let Some(err) = erro_antes_lancar {
+            let mut registros = self
+                .registros
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(r) = registros.iter_mut().find(|r| r.id == reg_id) {
+                r.estado = EstadoDelegacao::Recusada;
+                r.motivo_codigo = Some(err.codigo.clone());
+                r.atualizado_em = agora;
+            }
+            salvar_registros(&self.dir, &registros).map_err(|_| {
+                ErroDelegar::novo(
+                    "persistencia_falhou",
+                    "Falha ao persistir recusa antes do lançamento.",
+                )
+            })?;
+            return Err(err);
+        }
+
         // Marca `Lancando` antes de abrir o processo: um reinício aqui vira `Incerta`.
         {
             let mut registros = self
@@ -935,11 +1448,11 @@ impl StoreDelegar {
             })?;
         }
 
-        let so_planejar = pendente.modo == ModoDelegacao::Planejar;
+        let so_planejar = modo == ModoDelegacao::Planejar;
         let launch_res = env.lancar(
-            &pasta_execucao,
-            &pendente.prompt,
-            agente_para_launch(pendente.agente),
+            pasta_execucao,
+            prompt,
+            agente_para_launch(agente),
             so_planejar,
         );
 
@@ -958,11 +1471,11 @@ impl StoreDelegar {
             let projeto_nome =
                 crate::session_window::folder_name(&pasta_execucao.to_string_lossy()).to_string();
             let card_id = env.registrar_sessao(
-                agente_slug(pendente.agente),
+                agente_slug(agente),
                 &projeto_nome,
                 &pasta_execucao.to_string_lossy(),
                 so_planejar,
-                Some(&pendente.task_id),
+                Some(task_id),
             );
             reg.estado = EstadoDelegacao::Aberta;
             reg.session_card_id = Some(card_id);
@@ -983,12 +1496,485 @@ impl StoreDelegar {
         }
     }
 
+    fn validar_origem_transferencia(
+        &self,
+        registros: &[RegistroDelegacao],
+        task_id: &str,
+        delegacao_origem_id: &str,
+        exigir_nao_congelada: bool,
+    ) -> Result<(RegistroDelegacao, PathBuf, String), ErroDelegar> {
+        let Some(origem) = registros
+            .iter()
+            .find(|r| r.id == delegacao_origem_id.trim() && r.task_id == task_id)
+        else {
+            return Err(ErroDelegar::novo(
+                "nao_encontrada",
+                "Delegação de origem não encontrada para esta tarefa.",
+            ));
+        };
+        let Some(ultima_idx) = ultima_delegacao_idx(registros, task_id) else {
+            return Err(ErroDelegar::novo(
+                "nao_encontrada",
+                "Delegação de origem não encontrada para esta tarefa.",
+            ));
+        };
+        if registros[ultima_idx].id != origem.id {
+            return Err(ErroDelegar::novo(
+                "origem_antiga",
+                "Apenas a delegação mais recente da tarefa pode ser transferida.",
+            ));
+        }
+        if exigir_nao_congelada && origem.congelada {
+            return Err(ErroDelegar::novo(
+                "tarefa_congelada",
+                "A tarefa está congelada. Descongele antes de transferir.",
+            ));
+        }
+        if !matches!(
+            origem.estado,
+            EstadoDelegacao::Encerrada | EstadoDelegacao::Reconciliada
+        ) {
+            return Err(ErroDelegar::novo(
+                "escritor_nao_parado",
+                "A sessão de origem ainda não parou. Encerre ou reconcilie manualmente antes de transferir.",
+            ));
+        }
+        if origem.modo != ModoDelegacao::Escrever {
+            return Err(ErroDelegar::novo(
+                "sem_worktree",
+                "Apenas delegações de escrita com cópia isolada podem ser transferidas.",
+            ));
+        }
+        let wt_str = origem
+            .worktree_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                ErroDelegar::novo(
+                    "sem_worktree",
+                    "A delegação de origem não possui cópia isolada registrada.",
+                )
+            })?;
+        let wt = PathBuf::from(wt_str);
+        if !wt.is_absolute() || !esta_dentro(&wt, &self.raiz_worktrees) || !wt.is_dir() {
+            return Err(ErroDelegar::novo(
+                "sem_worktree",
+                "A cópia isolada de origem não existe mais ou está fora da pasta do Lumen.",
+            ));
+        }
+        let base_branch = origem
+            .base_branch
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .unwrap_or("HEAD")
+            .to_string();
+        Ok((origem.clone(), wt, base_branch))
+    }
+
+    /// MC08 passo 1: gera a prévia da transferência supervisionada com checkpoint e token único.
+    pub fn preparar_transferencia(
+        &self,
+        tarefa: &TarefaTecnica,
+        projeto: Option<&ProjetoRegra>,
+        pedido: &PedidoTransferencia,
+        pausa_global: bool,
+        env: &dyn AmbienteDelegacao,
+        agora: i64,
+    ) -> Result<PreviaTransferencia, ErroDelegar> {
+        if self.corrompido() {
+            return Err(ErroDelegar::novo(
+                "arquivo_corrompido",
+                "Arquivo de delegações corrompido: nada foi sobrescrito.",
+            ));
+        }
+        let prompt = delegar::validar_pedido(&pedido.prompt)
+            .map_err(|e| ErroDelegar::novo("prompt_invalido", e.to_string()))?;
+        let pendencias = validar_pendencias(&pedido.pendencias)?;
+
+        let registros = self
+            .registros
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+
+        self.validar_regras_comuns(
+            tarefa,
+            projeto,
+            pedido.novo_agente,
+            pausa_global,
+            ModoDelegacao::Escrever,
+            &registros,
+            env,
+        )?;
+
+        let (origem, wt_path, base_branch) = self.validar_origem_transferencia(
+            &registros,
+            &tarefa.task_id,
+            &pedido.delegacao_origem_id,
+            true,
+        )?;
+
+        let checkpoint = capturar_checkpoint(
+            &wt_path,
+            &base_branch,
+            tarefa.evidencias.testes_locais,
+            pendencias,
+            env,
+            agora,
+        )?;
+
+        let token = crate::action_cards::random_hex(16)
+            .map_err(|_| ErroDelegar::novo("token_falhou", "Falha ao gerar token de prévia."))?;
+        let idempotency_key = limpar_idempotency_key(pedido.idempotency_key.as_deref());
+        let expira_em = agora.saturating_add(VALIDADE_TOKEN_MS);
+        let aviso_conta =
+            (pedido.novo_agente == AgentePermitido::Antigravity).then(|| env.aviso_antigravity());
+
+        let res_atual = tarefa.reserva.as_ref().ok_or_else(|| {
+            ErroDelegar::novo("sem_reserva", "Reserve a tarefa antes de transferir.")
+        })?;
+
+        let pendente = PreviaTransferenciaPendente {
+            idempotency_key: idempotency_key.clone(),
+            task_id: tarefa.task_id.clone(),
+            delegacao_origem_id: origem.id.clone(),
+            project_repo: tarefa.project_repo.clone(),
+            base_path: PathBuf::from(&origem.base_path),
+            worktree_path: wt_path.clone(),
+            branch_criada: origem.branch_criada.clone(),
+            novo_agente: pedido.novo_agente,
+            prompt,
+            checkpoint: checkpoint.clone(),
+            titular_id: res_atual.titular_id.clone(),
+            version_reserva: res_atual.version_reserva,
+            geracao: res_atual.geracao,
+            expira_em,
+        };
+
+        let mut previas = self
+            .previas_transf
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        previas.retain(|_, p| p.expira_em > agora);
+        previas.insert(token.clone(), pendente);
+
+        Ok(PreviaTransferencia {
+            token,
+            idempotency_key,
+            task_id: tarefa.task_id.clone(),
+            delegacao_origem_id: origem.id,
+            agente_origem: origem.agente,
+            worktree_path: wt_path.to_string_lossy().into_owned(),
+            novo_agente: pedido.novo_agente,
+            checkpoint,
+            aviso_conta,
+            expira_em,
+        })
+    }
+
+    /// MC08 passo 2: consome o token, valida base/HEAD/árvore sem mudanças e abre o novo agente
+    /// na mesma cópia isolada.
+    #[allow(clippy::too_many_arguments)]
+    pub fn confirmar_transferencia(
+        &self,
+        token: &str,
+        idempotency_key: &str,
+        tarefa: &TarefaTecnica,
+        projeto: Option<&ProjetoRegra>,
+        pausa_global: bool,
+        env: &dyn AmbienteDelegacao,
+        agora: i64,
+    ) -> Result<RegistroDelegacao, ErroDelegar> {
+        if self.corrompido() {
+            return Err(ErroDelegar::novo(
+                "arquivo_corrompido",
+                "Arquivo de delegações corrompido: nada foi sobrescrito.",
+            ));
+        }
+        let token_limpo = token.trim();
+        let idem_limpa = idempotency_key.trim();
+
+        let pendente = {
+            let mut previas = self
+                .previas_transf
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            previas.retain(|_, p| p.expira_em > agora);
+            previas.remove(token_limpo)
+        };
+        let Some(pendente) = pendente else {
+            return Err(ErroDelegar::novo(
+                "token_invalido",
+                "Token de prévia inválido, expirado ou já utilizado.",
+            ));
+        };
+        if pendente.idempotency_key != idem_limpa {
+            return Err(ErroDelegar::novo(
+                "idempotency_mismatch",
+                "A chave de idempotência não corresponde à prévia gerada.",
+            ));
+        }
+        if pendente.task_id != tarefa.task_id {
+            return Err(ErroDelegar::novo(
+                "task_mismatch",
+                "A tarefa não corresponde à prévia gerada.",
+            ));
+        }
+        let reserva_ok = tarefa.reserva.as_ref().is_some_and(|r| {
+            r.titular_id == pendente.titular_id
+                && r.version_reserva == pendente.version_reserva
+                && r.geracao == pendente.geracao
+        });
+        if !reserva_ok {
+            return Err(ErroDelegar::novo(
+                "reserva_mudou",
+                "A reserva da tarefa mudou desde a prévia. Gere uma nova prévia.",
+            ));
+        }
+
+        let reg_id = {
+            let mut registros = self
+                .registros
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+
+            if registros
+                .iter()
+                .any(|r| r.idempotency_key == pendente.idempotency_key)
+            {
+                return Err(ErroDelegar::novo(
+                    "duplicado",
+                    "Este disparo já foi processado (clique duplo ignorado).",
+                ));
+            }
+
+            self.validar_regras_comuns(
+                tarefa,
+                projeto,
+                pendente.novo_agente,
+                pausa_global,
+                ModoDelegacao::Escrever,
+                &registros,
+                env,
+            )?;
+
+            let (_origem, wt_path, base_branch) = self.validar_origem_transferencia(
+                &registros,
+                &pendente.task_id,
+                &pendente.delegacao_origem_id,
+                true,
+            )?;
+
+            let wt_str = wt_path.to_string_lossy().into_owned();
+            if registros.iter().any(|r| {
+                r.worktree_path.as_deref() == Some(wt_str.as_str())
+                    && matches!(
+                        r.estado,
+                        EstadoDelegacao::Preparando
+                            | EstadoDelegacao::Lancando
+                            | EstadoDelegacao::Aberta
+                            | EstadoDelegacao::Incerta
+                    )
+            }) {
+                return Err(ErroDelegar::novo(
+                    "worktree_ocupada",
+                    "A cópia isolada de destino já está em uso por outra sessão.",
+                ));
+            }
+
+            verificar_checkpoint_inalterado(&wt_path, &base_branch, &pendente.checkpoint, env)?;
+
+            let id_curto = crate::action_cards::random_hex(6).unwrap_or_else(|_| "000000".into());
+            let id = format!("del-{id_curto}");
+
+            let reg = RegistroDelegacao {
+                id: id.clone(),
+                task_id: pendente.task_id.clone(),
+                project_repo: pendente.project_repo.clone(),
+                base_path: pendente.base_path.to_string_lossy().into_owned(),
+                base_branch: Some(base_branch),
+                worktree_path: Some(wt_str),
+                branch_criada: pendente.branch_criada.clone(),
+                agente: pendente.novo_agente,
+                modo: ModoDelegacao::Escrever,
+                estado: EstadoDelegacao::Preparando,
+                idempotency_key: pendente.idempotency_key.clone(),
+                motivo_codigo: None,
+                session_card_id: None,
+                checkpoint: Some(pendente.checkpoint.clone()),
+                transferido_de: Some(pendente.delegacao_origem_id.clone()),
+                congelada: false,
+                criado_em: agora,
+                atualizado_em: agora,
+            };
+            registros.push(reg);
+            if salvar_registros(&self.dir, &registros).is_err() {
+                registros.pop();
+                return Err(ErroDelegar::novo(
+                    "persistencia_falhou",
+                    "Falha ao persistir a transferência.",
+                ));
+            }
+            id
+        };
+
+        let verificacao_extra = || {
+            verificar_checkpoint_inalterado(
+                &pendente.worktree_path,
+                &pendente.checkpoint.base_branch,
+                &pendente.checkpoint,
+                env,
+            )
+        };
+
+        self.revalidar_e_lancar(
+            &reg_id,
+            &pendente.worktree_path,
+            &pendente.task_id,
+            pendente.novo_agente,
+            ModoDelegacao::Escrever,
+            &pendente.prompt,
+            &pendente.titular_id,
+            pendente.version_reserva,
+            pendente.geracao,
+            Some(&verificacao_extra),
+            env,
+            agora,
+        )
+    }
+
+    /// MC08: congela uma delegação parada, salvando o checkpoint atual e bloqueando nova escrita
+    /// ou transferência até o dono descongelar.
+    pub fn congelar(
+        &self,
+        delegacao_id: &str,
+        tarefa: &TarefaTecnica,
+        pendencias: Vec<String>,
+        env: &dyn AmbienteDelegacao,
+        agora: i64,
+    ) -> Result<RegistroDelegacao, ErroDelegar> {
+        if self.corrompido() {
+            return Err(ErroDelegar::novo(
+                "arquivo_corrompido",
+                "Arquivo de delegações corrompido: nada foi sobrescrito.",
+            ));
+        }
+        let mut pendencias_limpas = validar_pendencias(&pendencias)?;
+        let mut registros = self
+            .registros
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let idx = registros
+            .iter()
+            .position(|r| r.id == delegacao_id.trim() && r.task_id == tarefa.task_id)
+            .ok_or_else(|| {
+                ErroDelegar::novo("nao_encontrada", "Registro de delegação não encontrado.")
+            })?;
+        if !matches!(
+            registros[idx].estado,
+            EstadoDelegacao::Encerrada | EstadoDelegacao::Reconciliada
+        ) {
+            return Err(ErroDelegar::novo(
+                "escritor_nao_parado",
+                "A sessão ainda não parou. Encerre ou reconcilie manualmente antes de congelar.",
+            ));
+        }
+
+        // Congelar sem informar pendências mantém as já anotadas na transferência.
+        if pendencias_limpas.is_empty() {
+            if let Some(anterior) = &registros[idx].checkpoint {
+                pendencias_limpas = anterior.pendencias.clone();
+            }
+        }
+
+        let checkpoint = if registros[idx].modo == ModoDelegacao::Escrever {
+            let wt_str = registros[idx]
+                .worktree_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(wt_s) = wt_str {
+                let wt = PathBuf::from(wt_s);
+                if wt.is_absolute() && esta_dentro(&wt, &self.raiz_worktrees) && wt.is_dir() {
+                    let base_branch = registros[idx]
+                        .base_branch
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("HEAD");
+                    Some(capturar_checkpoint(
+                        &wt,
+                        base_branch,
+                        tarefa.evidencias.testes_locais,
+                        pendencias_limpas,
+                        env,
+                        agora,
+                    )?)
+                } else {
+                    registros[idx].checkpoint.clone()
+                }
+            } else {
+                registros[idx].checkpoint.clone()
+            }
+        } else {
+            registros[idx].checkpoint.clone()
+        };
+
+        registros[idx].checkpoint = checkpoint;
+        registros[idx].congelada = true;
+        registros[idx].atualizado_em = agora;
+        let out = registros[idx].clone();
+        salvar_registros(&self.dir, &registros).map_err(|_| {
+            ErroDelegar::novo("persistencia_falhou", "Falha ao gravar congelamento.")
+        })?;
+        Ok(out)
+    }
+
+    /// MC08: ação própria sem prévia que descongela a delegação e libera escrita/transferência.
+    pub fn descongelar(
+        &self,
+        delegacao_id: &str,
+        agora: i64,
+    ) -> Result<RegistroDelegacao, ErroDelegar> {
+        if self.corrompido() {
+            return Err(ErroDelegar::novo(
+                "arquivo_corrompido",
+                "Arquivo de delegações corrompido: nada foi sobrescrito.",
+            ));
+        }
+        let mut registros = self
+            .registros
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let reg = registros
+            .iter_mut()
+            .find(|r| r.id == delegacao_id.trim())
+            .ok_or_else(|| {
+                ErroDelegar::novo("nao_encontrada", "Registro de delegação não encontrado.")
+            })?;
+        reg.congelada = false;
+        reg.atualizado_em = agora;
+        let out = reg.clone();
+        salvar_registros(&self.dir, &registros).map_err(|_| {
+            ErroDelegar::novo("persistencia_falhou", "Falha ao gravar descongelamento.")
+        })?;
+        Ok(out)
+    }
+
     /// Reconciliação manual pelo dono: libera uma delegação `Incerta` ou `Aberta` sem apagar worktree.
     pub fn reconciliar(
         &self,
         delegacao_id: &str,
         agora: i64,
     ) -> Result<RegistroDelegacao, ErroDelegar> {
+        if self.corrompido() {
+            return Err(ErroDelegar::novo(
+                "arquivo_corrompido",
+                "Arquivo de delegações corrompido: nada foi sobrescrito.",
+            ));
+        }
         let mut registros = self
             .registros
             .lock()
@@ -1008,6 +1994,179 @@ impl StoreDelegar {
         })?;
         Ok(out)
     }
+
+    /// MC06: chamado quando uma sessão vinculada a `task_id` encerra no `delegar_quadro`.
+    /// Só deixa de contar como escritor ativo quando o fim da sessão é certo (`fim_certo == true`);
+    /// caso contrário marca `Incerta` para exigir reconciliação manual.
+    pub fn encerrar_por_sessao(
+        &self,
+        session_card_id: &str,
+        task_id: &str,
+        fim_certo: bool,
+        agora: i64,
+    ) -> bool {
+        if self.corrompido() {
+            return false;
+        }
+        let mut registros = self
+            .registros
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let Some(reg) = registros.iter_mut().find(|r| {
+            r.task_id == task_id
+                && r.session_card_id.as_deref() == Some(session_card_id)
+                && matches!(
+                    r.estado,
+                    EstadoDelegacao::Preparando
+                        | EstadoDelegacao::Lancando
+                        | EstadoDelegacao::Aberta
+                )
+        }) else {
+            return false;
+        };
+        if fim_certo {
+            reg.estado = EstadoDelegacao::Encerrada;
+            reg.motivo_codigo = Some("sessao_encerrada".into());
+        } else {
+            reg.estado = EstadoDelegacao::Incerta;
+            reg.motivo_codigo = Some("fim_sessao_incerto".into());
+        }
+        reg.atualizado_em = agora;
+        let _ = salvar_registros(&self.dir, &registros);
+        true
+    }
+}
+
+fn validar_pendencias(raw: &[String]) -> Result<Vec<String>, ErroDelegar> {
+    if raw.len() > MAX_PENDENCIAS {
+        return Err(ErroDelegar::novo(
+            "pendencia_invalida",
+            format!("Informe no máximo {MAX_PENDENCIAS} pendências curtas."),
+        ));
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    for item in raw {
+        if item.chars().any(char::is_control) {
+            return Err(ErroDelegar::novo(
+                "pendencia_invalida",
+                "As pendências não podem conter caracteres de controle ou quebras de linha.",
+            ));
+        }
+        let limpa = item.trim();
+        if limpa.is_empty() || limpa.chars().count() > MAX_PENDENCIA_CHARS {
+            return Err(ErroDelegar::novo(
+                "pendencia_invalida",
+                format!("Cada pendência deve ter entre 1 e {MAX_PENDENCIA_CHARS} caracteres."),
+            ));
+        }
+        out.push(limpa.to_string());
+    }
+    Ok(out)
+}
+
+/// Última delegação que de fato pode ter escrito: planejamentos e disparos recusados não contam,
+/// senão uma transferência que falhou ao abrir deixaria a cópia isolada sem como ser retomada.
+fn ultima_delegacao_idx(registros: &[RegistroDelegacao], task_id: &str) -> Option<usize> {
+    let mut best: Option<(usize, i64)> = None;
+    for (idx, reg) in registros.iter().enumerate() {
+        if reg.task_id != task_id
+            || reg.modo != ModoDelegacao::Escrever
+            || reg.estado == EstadoDelegacao::Recusada
+        {
+            continue;
+        }
+        match best {
+            None => best = Some((idx, reg.atualizado_em)),
+            Some((_, ts)) if reg.atualizado_em >= ts => best = Some((idx, reg.atualizado_em)),
+            _ => {}
+        }
+    }
+    best.map(|(idx, _)| idx)
+}
+
+fn capturar_checkpoint(
+    worktree: &Path,
+    base_branch: &str,
+    estado_testes: TestesLocaisEstado,
+    pendencias: Vec<String>,
+    env: &dyn AmbienteDelegacao,
+    agora: i64,
+) -> Result<CheckpointDelegacao, ErroDelegar> {
+    let base_sha = env.git_merge_base(worktree, base_branch).map_err(|_| {
+        ErroDelegar::novo(
+            "checkpoint_falhou",
+            "Não foi possível calcular a base comum das mudanças.",
+        )
+    })?;
+    let head_sha = env.git_head_sha(worktree).map_err(|_| {
+        ErroDelegar::novo(
+            "checkpoint_falhou",
+            "Não foi possível ler o ponto atual da cópia isolada.",
+        )
+    })?;
+    let diff_hash = env.git_tree_fingerprint(worktree).map_err(|_| {
+        ErroDelegar::novo(
+            "checkpoint_falhou",
+            "Não foi possível gerar a impressão das mudanças.",
+        )
+    })?;
+    let diff_resumo = env
+        .git_diff_resumo(worktree, &base_sha, &diff_hash)
+        .map_err(|_| {
+            ErroDelegar::novo(
+                "checkpoint_falhou",
+                "Não foi possível resumir as mudanças da cópia isolada.",
+            )
+        })?;
+    Ok(CheckpointDelegacao {
+        base_branch: base_branch.to_string(),
+        base_sha,
+        head_sha,
+        diff_resumo,
+        diff_hash,
+        estado_testes,
+        pendencias,
+        criado_em: agora,
+    })
+}
+
+fn verificar_checkpoint_inalterado(
+    worktree: &Path,
+    base_branch: &str,
+    esperado: &CheckpointDelegacao,
+    env: &dyn AmbienteDelegacao,
+) -> Result<(), ErroDelegar> {
+    let base_atual = env.git_merge_base(worktree, base_branch).map_err(|_| {
+        ErroDelegar::novo(
+            "checkpoint_falhou",
+            "Não foi possível verificar a base comum antes da transferência.",
+        )
+    })?;
+    if base_atual != esperado.base_sha {
+        return Err(ErroDelegar::novo(
+            "base_divergente",
+            "A base das mudanças divergiu desde a prévia. Gere uma nova prévia.",
+        ));
+    }
+    let head_atual = env.git_head_sha(worktree).map_err(|_| {
+        ErroDelegar::novo(
+            "checkpoint_falhou",
+            "Não foi possível verificar o ponto atual antes da transferência.",
+        )
+    })?;
+    let fp_atual = env.git_tree_fingerprint(worktree).map_err(|_| {
+        ErroDelegar::novo(
+            "checkpoint_falhou",
+            "Não foi possível gerar a impressão das mudanças antes da transferência.",
+        )
+    })?;
+    if head_atual != esperado.head_sha || fp_atual != esperado.diff_hash {
+        return Err(ErroDelegar::novo(
+            "diff_divergente",
+            "As mudanças da cópia isolada foram alteradas desde a prévia. Gere uma nova prévia.",
+        ));
+    }
+    Ok(())
 }
 
 fn agora_ms() -> i64 {
@@ -1017,7 +2176,7 @@ fn agora_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn store_global() -> &'static StoreDelegar {
+pub(crate) fn store_global() -> &'static StoreDelegar {
     static STORE: OnceLock<StoreDelegar> = OnceLock::new();
     STORE.get_or_init(|| {
         let dir = mc_quadro::dir();
@@ -1070,7 +2229,7 @@ pub fn mc_delegar_listar(window: WebviewWindow) -> Result<Vec<RegistroDelegacao>
     Ok(store_global().listar())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mc_delegar_preparar(
     window: WebviewWindow,
     pedido: PedidoPrevia,
@@ -1090,7 +2249,7 @@ pub fn mc_delegar_preparar(
         .map_err(erro_para_json)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 pub fn mc_delegar_confirmar(
     window: WebviewWindow,
     task_id: String,
@@ -1123,20 +2282,99 @@ pub fn mc_delegar_reconciliar(
         .map_err(erro_para_json)
 }
 
+#[tauri::command(async)]
+pub fn mc_delegar_preparar_transferencia(
+    window: WebviewWindow,
+    pedido: PedidoTransferencia,
+) -> Result<PreviaTransferencia, String> {
+    crate::window_guard::only_hub(&window)?;
+    let (tarefa, projeto, pausa) =
+        carregar_tarefa_e_projeto(&pedido.task_id).map_err(erro_para_json)?;
+    store_global()
+        .preparar_transferencia(
+            &tarefa,
+            projeto.as_ref(),
+            &pedido,
+            pausa,
+            &AmbienteReal,
+            agora_ms(),
+        )
+        .map_err(erro_para_json)
+}
+
+#[tauri::command(async)]
+pub fn mc_delegar_confirmar_transferencia(
+    window: WebviewWindow,
+    task_id: String,
+    token: String,
+    idempotency_key: String,
+) -> Result<RegistroDelegacao, String> {
+    crate::window_guard::only_hub(&window)?;
+    let (tarefa, projeto, pausa) = carregar_tarefa_e_projeto(&task_id).map_err(erro_para_json)?;
+    store_global()
+        .confirmar_transferencia(
+            &token,
+            &idempotency_key,
+            &tarefa,
+            projeto.as_ref(),
+            pausa,
+            &AmbienteReal,
+            agora_ms(),
+        )
+        .map_err(erro_para_json)
+}
+
+#[tauri::command(async)]
+pub fn mc_delegar_congelar(
+    window: WebviewWindow,
+    task_id: String,
+    delegacao_id: String,
+    pendencias: Vec<String>,
+) -> Result<RegistroDelegacao, String> {
+    crate::window_guard::only_hub(&window)?;
+    let (tarefa, _projeto, _pausa) = carregar_tarefa_e_projeto(&task_id).map_err(erro_para_json)?;
+    store_global()
+        .congelar(
+            &delegacao_id,
+            &tarefa,
+            pendencias,
+            &AmbienteReal,
+            agora_ms(),
+        )
+        .map_err(erro_para_json)
+}
+
+#[tauri::command]
+pub fn mc_delegar_descongelar(
+    window: WebviewWindow,
+    delegacao_id: String,
+) -> Result<RegistroDelegacao, String> {
+    crate::window_guard::only_hub(&window)?;
+    store_global()
+        .descongelar(&delegacao_id, agora_ms())
+        .map_err(erro_para_json)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::cell::{Cell, RefCell};
 
     type FakeSessao = (String, String, String, bool, Option<String>);
+    type RecargaOverride = Result<(TarefaTecnica, Option<ProjetoRegra>, bool), ErroDelegar>;
 
     struct FakeEnv {
         agente_ok: Cell<bool>,
         base_suja: Cell<bool>,
+        head_sha: RefCell<String>,
+        merge_base_sha: RefCell<String>,
+        tree_fp: RefCell<String>,
+        diff_resumo: RefCell<ResumoDiff>,
         worktrees_criadas: RefCell<Vec<(PathBuf, PathBuf, String, String)>>,
         lancamentos: RefCell<Vec<(PathBuf, String, LaunchAgent, bool)>>,
         sessoes: RefCell<Vec<FakeSessao>>,
         launch_ok: Cell<bool>,
+        recarregar_override: RefCell<Option<RecargaOverride>>,
     }
 
     impl Default for FakeEnv {
@@ -1144,10 +2382,25 @@ mod tests {
             Self {
                 agente_ok: Cell::new(true),
                 base_suja: Cell::new(false),
+                head_sha: RefCell::new("1111111111111111111111111111111111111111".into()),
+                merge_base_sha: RefCell::new("2222222222222222222222222222222222222222".into()),
+                tree_fp: RefCell::new("3333333333333333333333333333333333333333".into()),
+                diff_resumo: RefCell::new(ResumoDiff {
+                    arquivos: vec![DiffArquivoResumo {
+                        arquivo: "src/app.rs".into(),
+                        insercoes: 12,
+                        remocoes: 3,
+                        nao_rastreado: false,
+                    }],
+                    total_arquivos: 1,
+                    total_insercoes: 12,
+                    total_remocoes: 3,
+                }),
                 worktrees_criadas: RefCell::new(Vec::new()),
                 lancamentos: RefCell::new(Vec::new()),
                 sessoes: RefCell::new(Vec::new()),
                 launch_ok: Cell::new(true),
+                recarregar_override: RefCell::new(None),
             }
         }
     }
@@ -1161,6 +2414,23 @@ mod tests {
         }
         fn git_branch_atual(&self, _base: &Path) -> Option<String> {
             Some("main".into())
+        }
+        fn git_head_sha(&self, _dir: &Path) -> Result<String, String> {
+            Ok(self.head_sha.borrow().clone())
+        }
+        fn git_merge_base(&self, _dir: &Path, _base_ref: &str) -> Result<String, String> {
+            Ok(self.merge_base_sha.borrow().clone())
+        }
+        fn git_tree_fingerprint(&self, _dir: &Path) -> Result<String, String> {
+            Ok(self.tree_fp.borrow().clone())
+        }
+        fn git_diff_resumo(
+            &self,
+            _dir: &Path,
+            _base_sha: &str,
+            _tree_sha: &str,
+        ) -> Result<ResumoDiff, String> {
+            Ok(self.diff_resumo.borrow().clone())
         }
         fn criar_worktree(
             &self,
@@ -1176,6 +2446,15 @@ mod tests {
                 base_ref.to_string(),
             ));
             Ok(())
+        }
+        fn recarregar_tarefa(
+            &self,
+            task_id: &str,
+        ) -> Result<(TarefaTecnica, Option<ProjetoRegra>, bool), ErroDelegar> {
+            if let Some(res) = self.recarregar_override.borrow().clone() {
+                return res;
+            }
+            Ok((tarefa_ok(task_id), None, false))
         }
         fn lancar(
             &self,
@@ -1267,6 +2546,8 @@ mod tests {
                 origem: "manual".into(),
                 reservado_em: 1,
                 version_reserva: 1,
+                expira_em: None,
+                geracao: 0,
             }),
             ..TarefaTecnica::default()
         }
@@ -1284,6 +2565,7 @@ mod tests {
             ],
             wip_limit: 2,
             restricoes: Vec::new(),
+            mcp_habilitado: false,
         }
     }
 
@@ -1491,6 +2773,9 @@ mod tests {
             idempotency_key: "idem-rein".into(),
             motivo_codigo: None,
             session_card_id: None,
+            checkpoint: None,
+            transferido_de: None,
+            congelada: false,
             criado_em: 100,
             atualizado_em: 100,
         }];
@@ -1722,5 +3007,1109 @@ mod tests {
         assert_eq!(err.codigo, "persistencia_falhou");
         assert!(store.listar().is_empty());
         assert!(env.lancamentos.borrow().is_empty());
+    }
+
+    #[test]
+    fn mc06_encerrar_por_sessao_libera_escritor_so_quando_fim_certo() {
+        let ctx = TempCtx::novo("mc06-fim-sessao");
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+
+        let p1 = store
+            .preparar(
+                &tarefa_ok("t-s"),
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-s".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Escritor 1".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_000,
+            )
+            .unwrap();
+        let r1 = store
+            .confirmar(
+                &p1.token,
+                &p1.idempotency_key,
+                &tarefa_ok("t-s"),
+                Some(&proj),
+                false,
+                &env,
+                1_001,
+            )
+            .unwrap();
+        let card1 = r1.session_card_id.clone().unwrap();
+
+        // Fim incerto vira Incerta e continua bloqueando.
+        assert!(store.encerrar_por_sessao(&card1, "t-s", false, 1_010));
+        assert_eq!(store.listar()[0].estado, EstadoDelegacao::Incerta);
+        let err = store
+            .preparar(
+                &tarefa_ok("t-s"),
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-s".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Escritor 2".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_011,
+            )
+            .unwrap_err();
+        assert_eq!(err.codigo, "disparo_incerto");
+
+        // Reconciliação manual libera.
+        store.reconciliar(&r1.id, 1_020).unwrap();
+        let p2 = store
+            .preparar(
+                &tarefa_ok("t-s"),
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-s".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Escritor 2".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_021,
+            )
+            .unwrap();
+        let r2 = store
+            .confirmar(
+                &p2.token,
+                &p2.idempotency_key,
+                &tarefa_ok("t-s"),
+                Some(&proj),
+                false,
+                &env,
+                1_022,
+            )
+            .unwrap();
+        let card2 = r2.session_card_id.clone().unwrap();
+
+        // Outra sessão da mesma tarefa não encerra um registro ainda sem cartão.
+        store.registros.lock().unwrap()[1].session_card_id = None;
+        assert!(!store.encerrar_por_sessao("outro-cartao", "t-s", true, 1_025));
+        store.registros.lock().unwrap()[1].session_card_id = Some(card2.clone());
+
+        // Fim certo marca Encerrada e deixa de bloquear escritor ativo.
+        assert!(store.encerrar_por_sessao(&card2, "t-s", true, 1_030));
+        assert!(store
+            .listar()
+            .iter()
+            .any(|r| r.id == r2.id && r.estado == EstadoDelegacao::Encerrada));
+    }
+
+    #[test]
+    fn mc07_reserva_externa_recusa_escrita_e_permite_planejar() {
+        let ctx = TempCtx::novo("mc07-externa");
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+        let mut t = tarefa_ok("t-mcp");
+        t.reserva = Some(mc_quadro::Reserva {
+            titular_id: "mcp-1111222233334444".into(),
+            origem: "mcp".into(),
+            reservado_em: 100,
+            version_reserva: 2,
+            expira_em: Some(999_999),
+            geracao: 1,
+        });
+        let err = store
+            .preparar(
+                &t,
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-mcp".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Alterar arquivo".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                200,
+            )
+            .unwrap_err();
+        assert_eq!(err.codigo, "reserva_externa");
+        let previa = store
+            .preparar(
+                &t,
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-mcp".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Planejar,
+                    prompt: "Somente planejar".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                201,
+            )
+            .unwrap();
+        assert_eq!(previa.modo, ModoDelegacao::Planejar);
+    }
+
+    #[test]
+    fn mc07_reserva_mudou_ao_confirmar_e_antes_de_lancar() {
+        let ctx = TempCtx::novo("mc07-mudou");
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+        let t = tarefa_ok("t-m1");
+
+        // Caso 1: reserva mudou entre preparar e confirmar.
+        let p1 = store
+            .preparar(
+                &t,
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-m1".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Teste 1".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_000,
+            )
+            .unwrap();
+        let mut t_alterada = t.clone();
+        t_alterada.reserva.as_mut().unwrap().geracao = 9;
+        let err1 = store
+            .confirmar(
+                &p1.token,
+                &p1.idempotency_key,
+                &t_alterada,
+                Some(&proj),
+                false,
+                &env,
+                1_001,
+            )
+            .unwrap_err();
+        assert_eq!(err1.codigo, "reserva_mudou");
+        assert!(env.lancamentos.borrow().is_empty());
+
+        // Caso 2: snapshot de confirmar era válido, mas StoreMc mudou antes de lançar.
+        let p2 = store
+            .preparar(
+                &t,
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-m1".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Teste 2".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_002,
+            )
+            .unwrap();
+        let mut t_apos_wt = t.clone();
+        t_apos_wt.reserva.as_mut().unwrap().titular_id = "outro-titular".into();
+        *env.recarregar_override.borrow_mut() = Some(Ok((t_apos_wt, Some(proj.clone()), false)));
+        let err2 = store
+            .confirmar(
+                &p2.token,
+                &p2.idempotency_key,
+                &t,
+                Some(&proj),
+                false,
+                &env,
+                1_003,
+            )
+            .unwrap_err();
+        assert_eq!(err2.codigo, "reserva_mudou");
+        assert!(env.lancamentos.borrow().is_empty());
+    }
+
+    #[test]
+    fn mc07_delegacoes_corrompidas_falham_fechado_sem_sobrescrever() {
+        let ctx = TempCtx::novo("mc07-corrompido");
+        let path = ctx.dir.join(ARQUIVO);
+        let lixo = b"{json-corrompido-sintetico";
+        std::fs::write(&path, lixo).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        assert!(store.corrompido());
+        assert!(store.tem_escritor_ou_incerto("qualquer-tarefa"));
+
+        let env = FakeEnv::default();
+        let err = store
+            .preparar(
+                &tarefa_ok("t-c"),
+                Some(&projeto_ok(&ctx.base)),
+                &PedidoPrevia {
+                    task_id: "t-c".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Planejar,
+                    prompt: "Tentar".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_000,
+            )
+            .unwrap_err();
+        assert_eq!(err.codigo, "arquivo_corrompido");
+        assert_eq!(
+            store.reconciliar("del-1", 1_001).unwrap_err().codigo,
+            "arquivo_corrompido"
+        );
+        // Arquivo original permanece intacto.
+        assert_eq!(std::fs::read(&path).unwrap(), lixo);
+    }
+
+    fn criar_origem_parada(
+        ctx: &TempCtx,
+        id: &str,
+        task_id: &str,
+        wt_path: PathBuf,
+        estado: EstadoDelegacao,
+        atualizado_em: i64,
+    ) -> RegistroDelegacao {
+        if esta_dentro(&wt_path, &ctx.worktrees) {
+            std::fs::create_dir_all(&wt_path).unwrap();
+        }
+        RegistroDelegacao {
+            id: id.into(),
+            task_id: task_id.into(),
+            project_repo: "dono/piloto".into(),
+            base_path: ctx.base.to_string_lossy().into_owned(),
+            base_branch: Some("main".into()),
+            worktree_path: Some(wt_path.to_string_lossy().into_owned()),
+            branch_criada: Some(format!("lumen/mc-{task_id}-orig")),
+            agente: AgentePermitido::Claude,
+            modo: ModoDelegacao::Escrever,
+            estado,
+            idempotency_key: format!("idem-{id}"),
+            motivo_codigo: None,
+            session_card_id: Some("sess-orig".into()),
+            checkpoint: None,
+            transferido_de: None,
+            congelada: false,
+            criado_em: atualizado_em - 10,
+            atualizado_em,
+        }
+    }
+
+    #[test]
+    fn transf_limite_uso_com_alteracoes_locais_preserva_worktree() {
+        let ctx = TempCtx::novo("mc08-limite");
+        let wt = ctx.worktrees.join("wt-1");
+        let orig = criar_origem_parada(
+            &ctx,
+            "del-orig",
+            "t-tr1",
+            wt.clone(),
+            EstadoDelegacao::Encerrada,
+            100,
+        );
+        salvar_registros(&ctx.dir, &[orig]).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+        let t = tarefa_ok("t-tr1");
+
+        let previa = store
+            .preparar_transferencia(
+                &t,
+                Some(&proj),
+                &PedidoTransferencia {
+                    task_id: "t-tr1".into(),
+                    delegacao_origem_id: "del-orig".into(),
+                    novo_agente: AgentePermitido::Codex,
+                    prompt: "Continuar implementação sintética".into(),
+                    pendencias: vec!["Validar caso de borda".into()],
+                    idempotency_key: Some("idem-transf-1".into()),
+                },
+                false,
+                &env,
+                200,
+            )
+            .unwrap();
+        assert_eq!(previa.agente_origem, AgentePermitido::Claude);
+        assert_eq!(previa.novo_agente, AgentePermitido::Codex);
+        assert_eq!(previa.worktree_path, wt.to_string_lossy());
+        assert_eq!(previa.checkpoint.pendencias, vec!["Validar caso de borda"]);
+
+        let reg = store
+            .confirmar_transferencia(
+                &previa.token,
+                &previa.idempotency_key,
+                &t,
+                Some(&proj),
+                false,
+                &env,
+                201,
+            )
+            .unwrap();
+        assert_eq!(reg.estado, EstadoDelegacao::Aberta);
+        assert_eq!(reg.transferido_de.as_deref(), Some("del-orig"));
+        assert_eq!(
+            reg.worktree_path.as_deref(),
+            Some(wt.to_string_lossy().as_ref())
+        );
+        assert!(reg.checkpoint.is_some());
+        assert!(env.worktrees_criadas.borrow().is_empty());
+        assert_eq!(env.lancamentos.borrow().len(), 1);
+        assert_eq!(env.lancamentos.borrow()[0].0, wt);
+    }
+
+    #[test]
+    fn transf_diff_igual_antes_e_depois_confirma_e_diff_alterado_recusa() {
+        let ctx = TempCtx::novo("mc08-diff");
+        let wt = ctx.worktrees.join("wt-diff");
+        let orig = criar_origem_parada(
+            &ctx,
+            "del-d1",
+            "t-diff",
+            wt.clone(),
+            EstadoDelegacao::Encerrada,
+            100,
+        );
+        salvar_registros(&ctx.dir, &[orig]).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+        let t = tarefa_ok("t-diff");
+
+        // Caso 1: impressão muda entre prévia e confirmação -> diff_divergente.
+        let p1 = store
+            .preparar_transferencia(
+                &t,
+                Some(&proj),
+                &PedidoTransferencia {
+                    task_id: "t-diff".into(),
+                    delegacao_origem_id: "del-d1".into(),
+                    novo_agente: AgentePermitido::Codex,
+                    prompt: "Continuar".into(),
+                    pendencias: vec![],
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                200,
+            )
+            .unwrap();
+        *env.tree_fp.borrow_mut() = "4444444444444444444444444444444444444444".into();
+        let err = store
+            .confirmar_transferencia(
+                &p1.token,
+                &p1.idempotency_key,
+                &t,
+                Some(&proj),
+                false,
+                &env,
+                201,
+            )
+            .unwrap_err();
+        assert_eq!(err.codigo, "diff_divergente");
+        assert!(env.lancamentos.borrow().is_empty());
+
+        // Caso 2: HEAD muda entre prévia e confirmação -> diff_divergente.
+        let p2 = store
+            .preparar_transferencia(
+                &t,
+                Some(&proj),
+                &PedidoTransferencia {
+                    task_id: "t-diff".into(),
+                    delegacao_origem_id: "del-d1".into(),
+                    novo_agente: AgentePermitido::Codex,
+                    prompt: "Continuar".into(),
+                    pendencias: vec![],
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                202,
+            )
+            .unwrap();
+        *env.head_sha.borrow_mut() = "5555555555555555555555555555555555555555".into();
+        let err2 = store
+            .confirmar_transferencia(
+                &p2.token,
+                &p2.idempotency_key,
+                &t,
+                Some(&proj),
+                false,
+                &env,
+                203,
+            )
+            .unwrap_err();
+        assert_eq!(err2.codigo, "diff_divergente");
+        assert!(env.lancamentos.borrow().is_empty());
+
+        // Caso 3: tudo igual -> confirma.
+        let p3 = store
+            .preparar_transferencia(
+                &t,
+                Some(&proj),
+                &PedidoTransferencia {
+                    task_id: "t-diff".into(),
+                    delegacao_origem_id: "del-d1".into(),
+                    novo_agente: AgentePermitido::Codex,
+                    prompt: "Continuar".into(),
+                    pendencias: vec![],
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                204,
+            )
+            .unwrap();
+        let ok = store
+            .confirmar_transferencia(
+                &p3.token,
+                &p3.idempotency_key,
+                &t,
+                Some(&proj),
+                false,
+                &env,
+                205,
+            )
+            .unwrap();
+        assert_eq!(ok.estado, EstadoDelegacao::Aberta);
+        assert_eq!(env.lancamentos.borrow().len(), 1);
+    }
+
+    #[test]
+    fn transf_base_divergente_recusa() {
+        let ctx = TempCtx::novo("mc08-base");
+        let wt = ctx.worktrees.join("wt-base");
+        let orig = criar_origem_parada(
+            &ctx,
+            "del-b1",
+            "t-base",
+            wt,
+            EstadoDelegacao::Encerrada,
+            100,
+        );
+        salvar_registros(&ctx.dir, &[orig]).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+        let t = tarefa_ok("t-base");
+
+        let p = store
+            .preparar_transferencia(
+                &t,
+                Some(&proj),
+                &PedidoTransferencia {
+                    task_id: "t-base".into(),
+                    delegacao_origem_id: "del-b1".into(),
+                    novo_agente: AgentePermitido::Codex,
+                    prompt: "Continuar".into(),
+                    pendencias: vec![],
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                200,
+            )
+            .unwrap();
+        *env.merge_base_sha.borrow_mut() = "9999999999999999999999999999999999999999".into();
+        let err = store
+            .confirmar_transferencia(
+                &p.token,
+                &p.idempotency_key,
+                &t,
+                Some(&proj),
+                false,
+                &env,
+                201,
+            )
+            .unwrap_err();
+        assert_eq!(err.codigo, "base_divergente");
+        assert!(env.lancamentos.borrow().is_empty());
+    }
+
+    #[test]
+    fn transf_impede_dois_escritores_sem_parada_comprovada() {
+        for estado in [
+            EstadoDelegacao::Preparando,
+            EstadoDelegacao::Lancando,
+            EstadoDelegacao::Aberta,
+            EstadoDelegacao::Incerta,
+        ] {
+            let ctx = TempCtx::novo("mc08-parada");
+            let wt = ctx.worktrees.join("wt-p");
+            let orig = criar_origem_parada(&ctx, "del-p", "t-p", wt, estado, 100);
+            salvar_registros(&ctx.dir, &[orig]).unwrap();
+
+            // Ao reabrir, Preparando/Lancando viram Incerta; ainda assim bloqueia.
+            let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+            let env = FakeEnv::default();
+            let err = store
+                .preparar_transferencia(
+                    &tarefa_ok("t-p"),
+                    Some(&projeto_ok(&ctx.base)),
+                    &PedidoTransferencia {
+                        task_id: "t-p".into(),
+                        delegacao_origem_id: "del-p".into(),
+                        novo_agente: AgentePermitido::Codex,
+                        prompt: "Continuar".into(),
+                        pendencias: vec![],
+                        idempotency_key: None,
+                    },
+                    false,
+                    &env,
+                    200,
+                )
+                .unwrap_err();
+            assert!(
+                err.codigo == "escritor_ativo"
+                    || err.codigo == "disparo_incerto"
+                    || err.codigo == "escritor_nao_parado",
+                "estado {estado:?} retornou {}",
+                err.codigo
+            );
+
+            // Reconciliação manual libera.
+            store.reconciliar("del-p", 210).unwrap();
+            let ok = store.preparar_transferencia(
+                &tarefa_ok("t-p"),
+                Some(&projeto_ok(&ctx.base)),
+                &PedidoTransferencia {
+                    task_id: "t-p".into(),
+                    delegacao_origem_id: "del-p".into(),
+                    novo_agente: AgentePermitido::Codex,
+                    prompt: "Continuar".into(),
+                    pendencias: vec![],
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                211,
+            );
+            assert!(ok.is_ok());
+        }
+    }
+
+    #[test]
+    fn transf_reinicio_no_meio_vira_incerta_e_preserva_checkpoint() {
+        let ctx = TempCtx::novo("mc08-reinicio");
+        let wt = ctx.worktrees.join("wt-r");
+        std::fs::create_dir_all(&wt).unwrap();
+        let cp = CheckpointDelegacao {
+            base_branch: "main".into(),
+            base_sha: "2222222222222222222222222222222222222222".into(),
+            head_sha: "1111111111111111111111111111111111111111".into(),
+            diff_resumo: ResumoDiff::default(),
+            diff_hash: "3333333333333333333333333333333333333333".into(),
+            estado_testes: TestesLocaisEstado::Passou,
+            pendencias: vec!["Checar tela".into()],
+            criado_em: 50,
+        };
+        let mut reg = criar_origem_parada(
+            &ctx,
+            "del-tr-rein",
+            "t-r",
+            wt.clone(),
+            EstadoDelegacao::Lancando,
+            100,
+        );
+        reg.transferido_de = Some("del-ant".into());
+        reg.checkpoint = Some(cp.clone());
+        salvar_registros(&ctx.dir, &[reg]).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let lido = &store.listar()[0];
+        assert_eq!(lido.estado, EstadoDelegacao::Incerta);
+        assert_eq!(lido.checkpoint.as_ref(), Some(&cp));
+        assert!(wt.is_dir());
+    }
+
+    #[test]
+    fn transf_checkpoint_nao_persiste_prompt_conversa_nem_segredo() {
+        let ctx = TempCtx::novo("mc08-segredo");
+        let wt = ctx.worktrees.join("wt-s");
+        let orig = criar_origem_parada(&ctx, "del-s", "t-s", wt, EstadoDelegacao::Encerrada, 100);
+        salvar_registros(&ctx.dir, &[orig]).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let prompt = "PROMPT_SECRETO_MC08_XYZ";
+        let proj = projeto_ok(&ctx.base);
+        let t = tarefa_ok("t-s");
+
+        // Pendência com caractere de controle ou acima do limite recusa.
+        assert_eq!(
+            store
+                .preparar_transferencia(
+                    &t,
+                    Some(&proj),
+                    &PedidoTransferencia {
+                        task_id: "t-s".into(),
+                        delegacao_origem_id: "del-s".into(),
+                        novo_agente: AgentePermitido::Codex,
+                        prompt: prompt.into(),
+                        pendencias: vec!["linha\ninvalida".into()],
+                        idempotency_key: None,
+                    },
+                    false,
+                    &env,
+                    200,
+                )
+                .unwrap_err()
+                .codigo,
+            "pendencia_invalida"
+        );
+        assert_eq!(
+            store
+                .preparar_transferencia(
+                    &t,
+                    Some(&proj),
+                    &PedidoTransferencia {
+                        task_id: "t-s".into(),
+                        delegacao_origem_id: "del-s".into(),
+                        novo_agente: AgentePermitido::Codex,
+                        prompt: prompt.into(),
+                        pendencias: (0..=MAX_PENDENCIAS).map(|i| format!("p-{i}")).collect(),
+                        idempotency_key: None,
+                    },
+                    false,
+                    &env,
+                    200,
+                )
+                .unwrap_err()
+                .codigo,
+            "pendencia_invalida"
+        );
+
+        let p = store
+            .preparar_transferencia(
+                &t,
+                Some(&proj),
+                &PedidoTransferencia {
+                    task_id: "t-s".into(),
+                    delegacao_origem_id: "del-s".into(),
+                    novo_agente: AgentePermitido::Codex,
+                    prompt: prompt.into(),
+                    pendencias: vec!["Conferir margem".into()],
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                201,
+            )
+            .unwrap();
+        store
+            .confirmar_transferencia(
+                &p.token,
+                &p.idempotency_key,
+                &t,
+                Some(&proj),
+                false,
+                &env,
+                202,
+            )
+            .unwrap();
+
+        let disco = std::fs::read_to_string(ctx.dir.join(ARQUIVO)).unwrap();
+        assert!(!disco.contains(prompt));
+        assert!(!disco.contains(&p.token));
+    }
+
+    #[test]
+    fn transf_que_falha_ao_abrir_pode_ser_repetida() {
+        let ctx = TempCtx::novo("mc08-repetir");
+        let orig = criar_origem_parada(
+            &ctx,
+            "del-r",
+            "t-r",
+            ctx.worktrees.join("wt-r"),
+            EstadoDelegacao::Encerrada,
+            100,
+        );
+        salvar_registros(&ctx.dir, &[orig]).unwrap();
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+        let t = tarefa_ok("t-r");
+        let pedido = PedidoTransferencia {
+            task_id: "t-r".into(),
+            delegacao_origem_id: "del-r".into(),
+            novo_agente: AgentePermitido::Codex,
+            prompt: "Continuar".into(),
+            pendencias: vec![],
+            idempotency_key: None,
+        };
+
+        env.launch_ok.set(false);
+        *env.recarregar_override.borrow_mut() = Some(Ok((t.clone(), Some(proj.clone()), false)));
+        let previa = store
+            .preparar_transferencia(&t, Some(&proj), &pedido, false, &env, 200)
+            .unwrap();
+        assert!(store
+            .confirmar_transferencia(
+                &previa.token,
+                &previa.idempotency_key,
+                &t,
+                Some(&proj),
+                false,
+                &env,
+                201,
+            )
+            .is_err());
+        assert_eq!(store.listar()[1].estado, EstadoDelegacao::Recusada);
+
+        // A origem continua transferível.
+        assert!(store
+            .preparar_transferencia(&t, Some(&proj), &pedido, false, &env, 202)
+            .is_ok());
+    }
+
+    #[test]
+    fn transf_congelar_preserva_worktree_e_descongelar_libera() {
+        let ctx = TempCtx::novo("mc08-congelar");
+        let wt = ctx.worktrees.join("wt-c");
+        let orig = criar_origem_parada(
+            &ctx,
+            "del-c",
+            "t-c",
+            wt.clone(),
+            EstadoDelegacao::Encerrada,
+            100,
+        );
+        salvar_registros(&ctx.dir, &[orig]).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+        let t = tarefa_ok("t-c");
+
+        let cong = store
+            .congelar("del-c", &t, vec!["Esperando revisão".into()], &env, 200)
+            .unwrap();
+        assert!(cong.congelada);
+        assert!(cong.checkpoint.is_some());
+        assert!(wt.is_dir());
+        // Reserva por agente externo também fica bloqueada.
+        assert!(store.tem_escritor_ou_incerto("t-c"));
+
+        // Congelada bloqueia nova escrita e nova transferência.
+        assert_eq!(
+            store
+                .preparar(
+                    &t,
+                    Some(&proj),
+                    &PedidoPrevia {
+                        task_id: "t-c".into(),
+                        agente: AgentePermitido::Claude,
+                        modo: ModoDelegacao::Escrever,
+                        prompt: "Nova escrita".into(),
+                        idempotency_key: None,
+                    },
+                    false,
+                    &env,
+                    201,
+                )
+                .unwrap_err()
+                .codigo,
+            "tarefa_congelada"
+        );
+        assert_eq!(
+            store
+                .preparar_transferencia(
+                    &t,
+                    Some(&proj),
+                    &PedidoTransferencia {
+                        task_id: "t-c".into(),
+                        delegacao_origem_id: "del-c".into(),
+                        novo_agente: AgentePermitido::Codex,
+                        prompt: "Transferir".into(),
+                        pendencias: vec![],
+                        idempotency_key: None,
+                    },
+                    false,
+                    &env,
+                    202,
+                )
+                .unwrap_err()
+                .codigo,
+            "tarefa_congelada"
+        );
+
+        // Descongelar libera ambos.
+        let desc = store.descongelar("del-c", 210).unwrap();
+        assert!(!desc.congelada);
+        assert!(!store.tem_escritor_ou_incerto("t-c"));
+
+        // Congelar de novo sem informar pendências mantém as anotadas.
+        let de_novo = store.congelar("del-c", &t, vec![], &env, 210).unwrap();
+        assert_eq!(
+            de_novo.checkpoint.unwrap().pendencias,
+            vec!["Esperando revisão".to_string()]
+        );
+        store.descongelar("del-c", 210).unwrap();
+        assert!(store
+            .preparar_transferencia(
+                &t,
+                Some(&proj),
+                &PedidoTransferencia {
+                    task_id: "t-c".into(),
+                    delegacao_origem_id: "del-c".into(),
+                    novo_agente: AgentePermitido::Codex,
+                    prompt: "Transferir agora".into(),
+                    pendencias: vec![],
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                211,
+            )
+            .is_ok());
+    }
+
+    #[test]
+    fn transf_compatibilidade_json_antigo_sem_campos_novos() {
+        let ctx = TempCtx::novo("mc08-compat");
+        let legado = r#"[{
+            "id": "del-old",
+            "task_id": "t-old",
+            "project_repo": "dono/piloto",
+            "base_path": "C:/repo",
+            "agente": "claude",
+            "modo": "escrever",
+            "estado": "encerrada",
+            "idempotency_key": "idem-old",
+            "criado_em": 1,
+            "atualizado_em": 2
+        }]"#;
+        std::fs::write(ctx.dir.join(ARQUIVO), legado).unwrap();
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        assert!(!store.corrompido());
+        let reg = &store.listar()[0];
+        assert!(reg.checkpoint.is_none());
+        assert!(reg.transferido_de.is_none());
+        assert!(!reg.congelada);
+    }
+
+    #[test]
+    fn transf_caminho_fora_da_raiz_e_delegacao_antiga_recusados() {
+        let ctx = TempCtx::novo("mc08-guardas");
+        let fora = ctx.base.join("wt-fora");
+        std::fs::create_dir_all(&fora).unwrap();
+        let orig_fora = criar_origem_parada(
+            &ctx,
+            "del-fora",
+            "t-f",
+            fora,
+            EstadoDelegacao::Encerrada,
+            100,
+        );
+        let wt_ok = ctx.worktrees.join("wt-ok");
+        let antiga = criar_origem_parada(
+            &ctx,
+            "del-antiga",
+            "t-g",
+            wt_ok.clone(),
+            EstadoDelegacao::Encerrada,
+            100,
+        );
+        let recente = criar_origem_parada(
+            &ctx,
+            "del-recente",
+            "t-g",
+            wt_ok,
+            EstadoDelegacao::Encerrada,
+            200,
+        );
+        salvar_registros(&ctx.dir, &[orig_fora, antiga, recente]).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+
+        assert_eq!(
+            store
+                .preparar_transferencia(
+                    &tarefa_ok("t-f"),
+                    Some(&proj),
+                    &PedidoTransferencia {
+                        task_id: "t-f".into(),
+                        delegacao_origem_id: "del-fora".into(),
+                        novo_agente: AgentePermitido::Codex,
+                        prompt: "Tentar".into(),
+                        pendencias: vec![],
+                        idempotency_key: None,
+                    },
+                    false,
+                    &env,
+                    300,
+                )
+                .unwrap_err()
+                .codigo,
+            "sem_worktree"
+        );
+        assert_eq!(
+            store
+                .preparar_transferencia(
+                    &tarefa_ok("t-g"),
+                    Some(&proj),
+                    &PedidoTransferencia {
+                        task_id: "t-g".into(),
+                        delegacao_origem_id: "del-antiga".into(),
+                        novo_agente: AgentePermitido::Codex,
+                        prompt: "Tentar".into(),
+                        pendencias: vec![],
+                        idempotency_key: None,
+                    },
+                    false,
+                    &env,
+                    301,
+                )
+                .unwrap_err()
+                .codigo,
+            "origem_antiga"
+        );
+    }
+
+    #[test]
+    fn transf_reserva_mudou_recusa() {
+        let ctx = TempCtx::novo("mc08-reserva");
+        let wt = ctx.worktrees.join("wt-res");
+        let orig = criar_origem_parada(
+            &ctx,
+            "del-res",
+            "t-res",
+            wt,
+            EstadoDelegacao::Encerrada,
+            100,
+        );
+        salvar_registros(&ctx.dir, &[orig]).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+        let t = tarefa_ok("t-res");
+
+        let p = store
+            .preparar_transferencia(
+                &t,
+                Some(&proj),
+                &PedidoTransferencia {
+                    task_id: "t-res".into(),
+                    delegacao_origem_id: "del-res".into(),
+                    novo_agente: AgentePermitido::Codex,
+                    prompt: "Tentar".into(),
+                    pendencias: vec![],
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                200,
+            )
+            .unwrap();
+        let mut t2 = t.clone();
+        t2.reserva.as_mut().unwrap().version_reserva = 99;
+        assert_eq!(
+            store
+                .confirmar_transferencia(
+                    &p.token,
+                    &p.idempotency_key,
+                    &t2,
+                    Some(&proj),
+                    false,
+                    &env,
+                    201,
+                )
+                .unwrap_err()
+                .codigo,
+            "reserva_mudou"
+        );
+    }
+
+    #[test]
+    fn transf_lista_cortada_mantem_totais_corretos_e_binario() {
+        let mut raw = Vec::new();
+        for i in 0..60u64 {
+            raw.extend_from_slice(format!("{i}\t1\tsrc/f{i}.rs\0").as_bytes());
+        }
+        raw.extend_from_slice(b"-\t-\tassets/img.bin\0");
+        let nr: HashSet<String> = ["src/f59.rs".to_string()].into_iter().collect();
+        let resumo = parsear_numstat_z(&raw, &nr);
+        assert_eq!(resumo.arquivos.len(), MAX_ARQUIVOS_RESUMO);
+        assert_eq!(resumo.total_arquivos, 61);
+        assert_eq!(resumo.total_insercoes, (0..60).sum::<u64>());
+        assert_eq!(resumo.total_remocoes, 60);
+    }
+
+    #[test]
+    fn transf_git_real_indice_intacto_nao_rastreado_e_main_avancada() {
+        let ctx = TempCtx::novo("mc08-git-real");
+        let run = |dir: &Path, args: &[&str]| {
+            let out = rodar_git(dir, args).expect("git deve estar disponível");
+            assert!(out.status.success(), "git {:?} falhou", args);
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+
+        run(&ctx.base, &["init", "-b", "main"]);
+        run(&ctx.base, &["config", "user.name", "Teste"]);
+        run(&ctx.base, &["config", "user.email", "teste@example.com"]);
+        std::fs::write(ctx.base.join("a.txt"), "um\ndois\n").unwrap();
+        run(&ctx.base, &["add", "a.txt"]);
+        run(&ctx.base, &["commit", "-m", "inicial"]);
+
+        let wt = ctx.worktrees.join("wt-real");
+        run(
+            &ctx.base,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                "feat/wt",
+                wt.to_str().unwrap(),
+                "main",
+            ],
+        );
+        // Avança main depois da criação da worktree (merge-base continua igual).
+        std::fs::write(ctx.base.join("main-only.txt"), "avanco\n").unwrap();
+        run(&ctx.base, &["add", "main-only.txt"]);
+        run(&ctx.base, &["commit", "-m", "avanco main"]);
+
+        // Índice real da worktree antes da impressão digital.
+        let idx_antes = run(&wt, &["ls-files", "--stage"]);
+        let env = AmbienteReal;
+        let mb1 = env.git_merge_base(&wt, "main").unwrap();
+        let fp1 = env.git_tree_fingerprint(&wt).unwrap();
+        let idx_depois = run(&wt, &["ls-files", "--stage"]);
+        assert_eq!(idx_antes, idx_depois, "índice real não pode mudar");
+
+        // Arquivo novo não rastreado altera a impressão digital sem tocar no índice real.
+        std::fs::write(wt.join("novo.txt"), "conteudo\n").unwrap();
+        let fp2 = env.git_tree_fingerprint(&wt).unwrap();
+        assert_ne!(fp1, fp2);
+        let idx_final = run(&wt, &["ls-files", "--stage"]);
+        assert_eq!(idx_antes, idx_final, "índice real continua intacto");
+        let resumo = env.git_diff_resumo(&wt, &mb1, &fp2).unwrap();
+        assert_eq!(resumo.total_arquivos, 1);
+        assert!(resumo.arquivos[0].nao_rastreado);
+        assert_eq!(resumo.arquivos[0].arquivo, "novo.txt");
+
+        // Main avançando de novo NÃO muda merge-base.
+        std::fs::write(ctx.base.join("main-only-2.txt"), "avanco2\n").unwrap();
+        run(&ctx.base, &["add", "main-only-2.txt"]);
+        run(&ctx.base, &["commit", "-m", "avanco main 2"]);
+        let mb2 = env.git_merge_base(&wt, "main").unwrap();
+        assert_eq!(mb1, mb2);
     }
 }

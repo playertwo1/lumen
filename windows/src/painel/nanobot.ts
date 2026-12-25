@@ -33,6 +33,13 @@ function messageBubble(
   content: string,
   streaming = false,
 ): HTMLElement {
+  if (role === "note") {
+    return h(
+      "div",
+      { class: "pn-nb-msg note", "data-role": "note" },
+      h("div", { class: "pn-nb-msg-text", text: content }),
+    );
+  }
   const isUser = role === "user";
   const cls = streaming
     ? "pn-nb-msg assistant streaming"

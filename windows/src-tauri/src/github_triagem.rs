@@ -8,7 +8,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::WebviewWindow;
 
@@ -41,7 +41,7 @@ latestRelease { name tagName url publishedAt } } }";
 const JQ: &str = ".data.repository | tojson";
 
 /// Em que estado a PR está, do jeito que a tela escreve.
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum EstadoPr {
     Aberta,
@@ -52,7 +52,7 @@ pub enum EstadoPr {
 }
 
 /// O CI da PR, já conferido contra a cabeça dela.
-#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Checks {
     Pendente,
@@ -78,6 +78,9 @@ pub struct PrTriagem {
     pub conflito: Option<bool>,
     /// ISO 8601, como o GitHub manda.
     pub criada_em: String,
+    /// SHA da cabeça da PR (`headRefOid`), usado para prender evidências de CI e aceite (MC06).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_sha: Option<String>,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
@@ -174,6 +177,10 @@ fn ler_pr(no: &Value) -> Option<PrTriagem> {
         revisao: ReviewState::from_github(str_at(no, "reviewDecision")),
         conflito: conflito_de(str_at(no, "mergeable")),
         criada_em: str_at(no, "createdAt").unwrap_or("").to_string(),
+        head_sha: str_at(no, "headRefOid")
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string),
     })
 }
 
@@ -395,9 +402,7 @@ async fn ler_com_token(token: &str, agora: u64, repo: &str) -> Result<Triagem, S
     triagem_de_resposta_graphql(&root, repo, agora)
 }
 
-#[tauri::command]
-pub async fn github_triagem_ler(window: WebviewWindow, repo: String) -> Result<Triagem, String> {
-    crate::github_conta::hub_ou_ilha(&window)?;
+pub(crate) async fn ler_repo_atual(repo: String) -> Result<Triagem, String> {
     let dir = crate::github_conta::dir();
     if usa_gh_em(&dir) {
         return tokio::task::spawn_blocking(move || {
@@ -422,6 +427,12 @@ pub async fn github_triagem_ler(window: WebviewWindow, repo: String) -> Result<T
         return Err(E_DESLOGADO.into());
     };
     ler_com_token(&token, crate::github_conta::agora_ms(), &repo).await
+}
+
+#[tauri::command]
+pub async fn github_triagem_ler(window: WebviewWindow, repo: String) -> Result<Triagem, String> {
+    crate::github_conta::hub_ou_ilha(&window)?;
+    ler_repo_atual(repo).await
 }
 
 #[cfg(test)]
