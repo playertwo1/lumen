@@ -67,7 +67,35 @@ pub struct RegistroProposta {
     pub atualizada_em: i64,
 }
 
+/// Estado estruturado emitido para a UI sobre o ciclo de vida de uma delegação externa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DelegacaoStatus {
+    Pending,
+    Started,
+    Failed,
+    Denied,
+    TimedOut,
+    Cancelled,
+    Paused,
+}
+
+/// Evento estruturado emitido para a aba Agentes acompanhar e confirmar a delegação inline.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DelegacaoStatusEvent {
+    pub proposta_id: String,
+    pub request_id: String,
+    pub agente: String,
+    pub rotulo: String,
+    pub pasta: String,
+    pub tarefa: String,
+    pub status: DelegacaoStatus,
+    pub error: Option<String>,
+}
+
 type DesfechoCallback = Arc<dyn Fn(&RegistroProposta) + Send + Sync>;
+type StatusCallback = Arc<dyn Fn(DelegacaoStatusEvent) + Send + Sync>;
 
 fn agora_ms() -> i64 {
     SystemTime::now()
@@ -116,6 +144,7 @@ struct DelegacaoExternaState {
     next_id: Arc<AtomicU64>,
     propostas: Arc<Mutex<VecDeque<RegistroProposta>>>,
     on_desfecho: Option<DesfechoCallback>,
+    on_status: Option<StatusCallback>,
     #[cfg(test)]
     projetos_override: Option<Vec<String>>,
     #[cfg(test)]
@@ -126,9 +155,16 @@ struct DelegacaoExternaState {
 
 impl DelegacaoExternaState {
     fn production(app: Option<AppHandle>) -> Self {
-        let on_desfecho: Option<DesfechoCallback> = app.map(|app_handle| {
+        let on_desfecho: Option<DesfechoCallback> = app.as_ref().map(|app_handle| {
+            let app_clone = app_handle.clone();
             let cb: DesfechoCallback = Arc::new(move |registro: &RegistroProposta| {
-                crate::nanobot::registrar_desfecho_proposta(&app_handle, registro);
+                crate::nanobot::registrar_desfecho_proposta(&app_clone, registro);
+            });
+            cb
+        });
+        let on_status: Option<StatusCallback> = app.map(|app_handle| {
+            let cb: StatusCallback = Arc::new(move |evento: DelegacaoStatusEvent| {
+                crate::nanobot::emit_delegacao_status(&app_handle, evento);
             });
             cb
         });
@@ -137,12 +173,19 @@ impl DelegacaoExternaState {
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
             on_desfecho,
+            on_status,
             #[cfg(test)]
             projetos_override: None,
             #[cfg(test)]
             launcher: Arc::new(crate::delegar::abrir_por_clique),
             #[cfg(test)]
             pausado_override: None,
+        }
+    }
+
+    fn emitir_status(&self, evento: DelegacaoStatusEvent) {
+        if let Some(ref cb) = self.on_status {
+            cb(evento);
         }
     }
 
@@ -232,6 +275,17 @@ struct PropostaPendenteGuard(Arc<AtomicBool>);
 impl Drop for PropostaPendenteGuard {
     fn drop(&mut self) {
         self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+struct RunFinishGuard {
+    runtime: MochiRuntime,
+    run_id: u64,
+}
+
+impl Drop for RunFinishGuard {
+    fn drop(&mut self) {
+        self.runtime.finish_run(self.run_id);
     }
 }
 
@@ -1103,11 +1157,17 @@ async fn handle_propor_delegacao(
         return err_reply("Já existe um pedido externo de delegação aguardando aprovação.".into());
     }
     let guard = PropostaPendenteGuard(Arc::clone(&delegacao.pendente));
+    let (run_id, mut run_cancel_rx) = runtime.begin_run();
+    let run_guard = RunFinishGuard {
+        runtime: runtime.clone(),
+        run_id,
+    };
     let proposta_id = delegacao.registrar(
         proposta.agente_mcp,
         EstadoProposta::AguardandoAprovacao,
         "aguardando aprovação do dono",
     );
+    let request_id = crate::pipe::next_mochi_request_id();
 
     let prompt = ApprovalPromptRequest {
         tool_id: PROPOR_DELEGACAO_ID.to_string(),
@@ -1118,12 +1178,14 @@ async fn handle_propor_delegacao(
     };
 
     let requester_arc: Arc<dyn ApprovalRequester> = match requester_source {
-        McpRequesterSource::App(app_handle) => {
-            Arc::new(TauriApprovalRequester::new(app_handle.clone()))
-        }
+        McpRequesterSource::App(app_handle) => Arc::new(TauriApprovalRequester::for_run(
+            app_handle.clone(),
+            runtime.clone(),
+            run_id,
+        )),
         McpRequesterSource::Custom(req) => Arc::clone(req),
         #[cfg(test)]
-        McpRequesterSource::Factory(factory) => factory(runtime, 0),
+        McpRequesterSource::Factory(factory) => factory(runtime, run_id),
     };
 
     let runtime_clone = runtime.clone();
@@ -1131,12 +1193,38 @@ async fn handle_propor_delegacao(
     let mut shutdown_watch = shutdown_rx.clone();
     let agente_mcp = proposta.agente_mcp;
     let agente_delegar = proposta.agente_delegar;
+    let rotulo = proposta.rotulo;
     let pasta = proposta.pasta;
     let tarefa = proposta.tarefa;
     let proposta_id_task = proposta_id.clone();
+    let request_id_task = request_id.clone();
+
+    delegacao.emitir_status(DelegacaoStatusEvent {
+        proposta_id: proposta_id.clone(),
+        request_id: request_id.clone(),
+        agente: agente_mcp.to_string(),
+        rotulo: rotulo.to_string(),
+        pasta: pasta.clone(),
+        tarefa: tarefa.clone(),
+        status: DelegacaoStatus::Pending,
+        error: None,
+    });
 
     tokio::spawn(async move {
         let _guard = guard;
+        let _run_guard = run_guard;
+        let build_status = |status: DelegacaoStatus, error: Option<String>| DelegacaoStatusEvent {
+            proposta_id: proposta_id_task.clone(),
+            request_id: request_id_task.clone(),
+            agente: agente_mcp.to_string(),
+            rotulo: rotulo.to_string(),
+            pasta: pasta.clone(),
+            tarefa: tarefa.clone(),
+            status,
+            error,
+        };
+
+        let request_id_req = request_id_task.clone();
         let reply = tokio::select! {
             _ = super::wait_for_cancel(&mut shutdown_watch) => {
                 let _ = runtime_clone.audit.record(
@@ -1147,9 +1235,42 @@ async fn handle_propor_delegacao(
                     &format!("delegação externa ({agente_mcp}): cancelada"),
                 );
                 delegacao_clone.atualizar(&proposta_id_task, EstadoProposta::Cancelada, "cancelada");
+                delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None));
                 return;
             }
-            r = requester_arc.request(prompt) => r,
+            _ = super::wait_for_cancel(&mut run_cancel_rx) => {
+                if delegacao_clone.esta_pausado() {
+                    let _ = runtime_clone.audit.record(
+                        PROPOR_DELEGACAO_ID,
+                        RiskLevel::High,
+                        AuditDecision::BlockedPaused,
+                        AuditResult::Blocked,
+                        &format!("delegação externa ({agente_mcp}): bloqueada pela pausa"),
+                    );
+                    delegacao_clone.atualizar(
+                        &proposta_id_task,
+                        EstadoProposta::BloqueadaPausa,
+                        "bloqueada pela pausa",
+                    );
+                    delegacao_clone.emitir_status(build_status(DelegacaoStatus::Paused, None));
+                } else {
+                    let _ = runtime_clone.audit.record(
+                        PROPOR_DELEGACAO_ID,
+                        RiskLevel::High,
+                        AuditDecision::Cancelled,
+                        AuditResult::Cancelled,
+                        &format!("delegação externa ({agente_mcp}): cancelada"),
+                    );
+                    delegacao_clone.atualizar(
+                        &proposta_id_task,
+                        EstadoProposta::Cancelada,
+                        "cancelada",
+                    );
+                    delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None));
+                }
+                return;
+            }
+            r = requester_arc.request_with_id(request_id_req, prompt) => r,
         };
 
         if *shutdown_watch.borrow() {
@@ -1161,6 +1282,7 @@ async fn handle_propor_delegacao(
                 &format!("delegação externa ({agente_mcp}): cancelada"),
             );
             delegacao_clone.atualizar(&proposta_id_task, EstadoProposta::Cancelada, "cancelada");
+            delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None));
             return;
         }
 
@@ -1177,6 +1299,20 @@ async fn handle_propor_delegacao(
                 EstadoProposta::BloqueadaPausa,
                 "bloqueada pela pausa",
             );
+            delegacao_clone.emitir_status(build_status(DelegacaoStatus::Paused, None));
+            return;
+        }
+
+        if *run_cancel_rx.borrow() {
+            let _ = runtime_clone.audit.record(
+                PROPOR_DELEGACAO_ID,
+                RiskLevel::High,
+                AuditDecision::Cancelled,
+                AuditResult::Cancelled,
+                &format!("delegação externa ({agente_mcp}): cancelada"),
+            );
+            delegacao_clone.atualizar(&proposta_id_task, EstadoProposta::Cancelada, "cancelada");
+            delegacao_clone.emitir_status(build_status(DelegacaoStatus::Cancelled, None));
             return;
         }
 
@@ -1184,8 +1320,10 @@ async fn handle_propor_delegacao(
             // Mesmo que o solicitante devolva AllowAlways, nunca é salvo em alwaysAllow.
             UserApprovalReply::AllowOnce | UserApprovalReply::AllowAlways => {
                 let delegacao_exec = delegacao_clone.clone();
+                let pasta_exec = pasta.clone();
+                let tarefa_exec = tarefa.clone();
                 let exec_res = tokio::task::spawn_blocking(move || {
-                    delegacao_exec.lancar(&pasta, &tarefa, agente_delegar)
+                    delegacao_exec.lancar(&pasta_exec, &tarefa_exec, agente_delegar)
                 })
                 .await;
                 match exec_res {
@@ -1202,20 +1340,52 @@ async fn handle_propor_delegacao(
                             EstadoProposta::AprovadaAberta,
                             "sessão aberta",
                         );
+                        delegacao_clone.emitir_status(build_status(DelegacaoStatus::Started, None));
                     }
-                    Ok(Err(_)) | Err(_) => {
+                    Ok(Err(err)) => {
+                        let erro_limpo = err.trim().to_string();
+                        let resumo = if erro_limpo.is_empty() {
+                            format!("delegação externa ({agente_mcp}): falhou")
+                        } else {
+                            format!("delegação externa ({agente_mcp}): falhou — {erro_limpo}")
+                        };
                         let _ = runtime_clone.audit.record(
                             PROPOR_DELEGACAO_ID,
                             RiskLevel::High,
                             AuditDecision::AllowedOnce,
                             AuditResult::Failed,
-                            &format!("delegação externa ({agente_mcp}): falhou"),
+                            &resumo,
                         );
                         delegacao_clone.atualizar(
                             &proposta_id_task,
                             EstadoProposta::AprovadaFalhou,
                             "falha ao abrir sessão",
                         );
+                        delegacao_clone.emitir_status(build_status(
+                            DelegacaoStatus::Failed,
+                            Some(if erro_limpo.is_empty() {
+                                "falha ao abrir sessão".to_string()
+                            } else {
+                                erro_limpo
+                            }),
+                        ));
+                    }
+                    Err(join_err) => {
+                        let msg = format!("falha interna ao abrir sessão: {join_err}");
+                        let _ = runtime_clone.audit.record(
+                            PROPOR_DELEGACAO_ID,
+                            RiskLevel::High,
+                            AuditDecision::AllowedOnce,
+                            AuditResult::Failed,
+                            &format!("delegação externa ({agente_mcp}): {msg}"),
+                        );
+                        delegacao_clone.atualizar(
+                            &proposta_id_task,
+                            EstadoProposta::AprovadaFalhou,
+                            "falha ao abrir sessão",
+                        );
+                        delegacao_clone
+                            .emitir_status(build_status(DelegacaoStatus::Failed, Some(msg)));
                     }
                 }
             }
@@ -1232,6 +1402,7 @@ async fn handle_propor_delegacao(
                     EstadoProposta::Expirada,
                     "expirou sem clique",
                 );
+                delegacao_clone.emitir_status(build_status(DelegacaoStatus::TimedOut, None));
             }
             UserApprovalReply::Deny
             | UserApprovalReply::Declined
@@ -1248,6 +1419,7 @@ async fn handle_propor_delegacao(
                     EstadoProposta::Negada,
                     "negada ou sem clique",
                 );
+                delegacao_clone.emitir_status(build_status(DelegacaoStatus::Denied, None));
             }
         }
     });
@@ -2525,6 +2697,7 @@ mod tests {
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
             on_desfecho: None,
+            on_status: None,
             projetos_override: Some(vec![pasta.clone()]),
             launcher: Arc::new(move |p, t, a| {
                 chamadas_clone
@@ -2663,6 +2836,7 @@ mod tests {
                 next_id: Arc::new(AtomicU64::new(1)),
                 propostas: Arc::new(Mutex::new(VecDeque::new())),
                 on_desfecho: None,
+                on_status: None,
                 projetos_override: Some(vec![pasta.clone()]),
                 launcher: Arc::new(move |_, _, _| {
                     execs_clone.fetch_add(1, Ordering::SeqCst);
@@ -2763,6 +2937,7 @@ mod tests {
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
             on_desfecho: None,
+            on_status: None,
             projetos_override: Some(vec![pasta.clone()]),
             launcher: Arc::new(move |_, _, _| {
                 execs_clone.fetch_add(1, Ordering::SeqCst);
@@ -2845,6 +3020,7 @@ mod tests {
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
             on_desfecho: None,
+            on_status: None,
             projetos_override: Some(vec![pasta.clone()]),
             launcher: Arc::new(move |_, _, _| {
                 execs_clone.fetch_add(1, Ordering::SeqCst);
@@ -3049,6 +3225,7 @@ mod tests {
                 on_desfecho: Some(Arc::new(move |r: &RegistroProposta| {
                     desfechos_c.lock().unwrap().push(r.estado);
                 })),
+                on_status: None,
                 projetos_override: Some(vec![pasta.clone()]),
                 launcher: Arc::new(move |_, _, _| {
                     execs_c.fetch_add(1, Ordering::SeqCst);
@@ -3189,6 +3366,7 @@ mod tests {
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
             on_desfecho: None,
+            on_status: None,
             projetos_override: Some(vec![pasta.clone()]),
             launcher: Arc::new(move |_, _, _| {
                 execs_c.fetch_add(1, Ordering::SeqCst);
@@ -3255,6 +3433,7 @@ mod tests {
             next_id: Arc::new(AtomicU64::new(1)),
             propostas: Arc::new(Mutex::new(VecDeque::new())),
             on_desfecho: None,
+            on_status: None,
             projetos_override: Some(vec![pasta.clone()]),
             launcher: Arc::new(move |_, _, _| {
                 execs2_c.fetch_add(1, Ordering::SeqCst);
@@ -4056,6 +4235,242 @@ mod tests {
         }
         assert!(buf.is_empty(), "conexão excedente não deve receber dados");
         drop(conns);
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn propor_delegacao_reports_launch_failure_to_audit_and_status_event() {
+        use crate::mochi::permissions::{ApprovalFuture, ApprovalPromptRequest, UserApprovalReply};
+
+        struct AllowOnceRequester;
+        impl ApprovalRequester for AllowOnceRequester {
+            fn request<'a>(&'a self, _prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                Box::pin(async { UserApprovalReply::AllowOnce })
+            }
+        }
+
+        let dir = TestDir::new("propor-launch-fail");
+        let projeto_dir = dir.path.join("meu-repo");
+        std::fs::create_dir_all(&projeto_dir).unwrap();
+        let pasta = projeto_dir.to_string_lossy().into_owned();
+        let ep = dir.path.join(MCP_ENDPOINT_FILE_NAME);
+        let runtime = test_runtime(&dir.path, ToolRegistry::with_default_tools());
+
+        let status_events = Arc::new(Mutex::new(Vec::<DelegacaoStatusEvent>::new()));
+        let status_events_c = Arc::clone(&status_events);
+        let erro_esperado = "Codex CLI não encontrado no PATH".to_string();
+        let erro_c = erro_esperado.clone();
+        let delegacao = DelegacaoExternaState {
+            pendente: Arc::new(AtomicBool::new(false)),
+            next_id: Arc::new(AtomicU64::new(1)),
+            propostas: Arc::new(Mutex::new(VecDeque::new())),
+            on_desfecho: None,
+            on_status: Some(Arc::new(move |ev: DelegacaoStatusEvent| {
+                status_events_c.lock().unwrap().push(ev);
+            })),
+            projetos_override: Some(vec![pasta.clone()]),
+            launcher: Arc::new(move |_, _, _| Err(erro_c.clone())),
+            pausado_override: None,
+        };
+
+        let handle = McpServerHandle::start_with_source(
+            runtime.clone(),
+            McpRequesterSource::Custom(Arc::new(AllowOnceRequester)),
+            ep.clone(),
+            delegacao.clone(),
+            McMcpState::production(),
+        )
+        .await
+        .unwrap();
+        let endpoint: McpEndpoint = serde_json::from_slice(&std::fs::read(&ep).unwrap()).unwrap();
+        let (mut r, mut w) = connect_and_auth(endpoint.port, &endpoint.token).await;
+
+        let resp = rpc_roundtrip(
+            &mut r,
+            &mut w,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_DELEGACAO_ID,
+                    "arguments": {
+                        "agente": "codex",
+                        "pasta": pasta,
+                        "tarefa": "revisar cobertura de testes"
+                    }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(resp["result"]["isError"], false);
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while delegacao.pendente.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // Verifica que o erro exato foi emitido no evento estruturado para a UI.
+        let events = status_events.lock().unwrap().clone();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].status, DelegacaoStatus::Pending);
+        assert_eq!(events[0].pasta, pasta);
+        assert_eq!(events[0].tarefa, "revisar cobertura de testes");
+        assert!(!events[0].request_id.is_empty());
+        assert_eq!(events[1].status, DelegacaoStatus::Failed);
+        assert_eq!(events[1].request_id, events[0].request_id);
+        assert_eq!(events[1].error.as_deref(), Some(erro_esperado.as_str()));
+
+        // Verifica que a auditoria registrou AuditResult::Failed com o motivo redigido.
+        let entries = runtime.audit.list(Some(5));
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].tool_id, PROPOR_DELEGACAO_ID);
+        assert_eq!(entries[0].decision, AuditDecision::AllowedOnce);
+        assert_eq!(entries[0].result, AuditResult::Failed);
+        assert!(entries[0].summary.contains(&erro_esperado));
+        assert!(!runtime.has_active_run());
+
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn propor_delegacao_cancels_immediately_on_runtime_cancel_execution_for_global_pause() {
+        use crate::mochi::permissions::{ApprovalFuture, ApprovalPromptRequest, UserApprovalReply};
+        use tokio::sync::{oneshot, Mutex as AsyncMutex};
+
+        struct HangingRequester {
+            started_tx: Arc<AsyncMutex<Option<oneshot::Sender<String>>>>,
+            seen_run_id: Arc<AtomicU64>,
+            run_id: u64,
+        }
+        impl ApprovalRequester for HangingRequester {
+            fn request<'a>(&'a self, _prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                Box::pin(std::future::pending())
+            }
+            fn request_with_id<'a>(
+                &'a self,
+                request_id: String,
+                _prompt: ApprovalPromptRequest,
+            ) -> ApprovalFuture<'a> {
+                self.seen_run_id.store(self.run_id, Ordering::SeqCst);
+                Box::pin(async move {
+                    if let Some(tx) = self.started_tx.lock().await.take() {
+                        let _ = tx.send(request_id);
+                    }
+                    std::future::pending::<UserApprovalReply>().await
+                })
+            }
+        }
+
+        let dir = TestDir::new("propor-global-pause");
+        let projeto_dir = dir.path.join("proj-pausa");
+        std::fs::create_dir_all(&projeto_dir).unwrap();
+        let pasta = projeto_dir.to_string_lossy().into_owned();
+        let ep = dir.path.join(MCP_ENDPOINT_FILE_NAME);
+        let runtime = test_runtime(&dir.path, ToolRegistry::with_default_tools());
+
+        let (started_tx, started_rx) = oneshot::channel();
+        let started_holder = Arc::new(AsyncMutex::new(Some(started_tx)));
+        let seen_run_id = Arc::new(AtomicU64::new(0));
+        let seen_run_id_c = Arc::clone(&seen_run_id);
+
+        let factory: ApprovalRequesterFactory = Arc::new(move |_rt, run_id| {
+            Arc::new(HangingRequester {
+                started_tx: Arc::clone(&started_holder),
+                seen_run_id: Arc::clone(&seen_run_id_c),
+                run_id,
+            })
+        });
+
+        let execs = Arc::new(AtomicUsize::new(0));
+        let execs_c = Arc::clone(&execs);
+        let pausado_flag = Arc::new(AtomicBool::new(false));
+        let status_events = Arc::new(Mutex::new(Vec::<DelegacaoStatusEvent>::new()));
+        let status_events_c = Arc::clone(&status_events);
+        let delegacao = DelegacaoExternaState {
+            pendente: Arc::new(AtomicBool::new(false)),
+            next_id: Arc::new(AtomicU64::new(1)),
+            propostas: Arc::new(Mutex::new(VecDeque::new())),
+            on_desfecho: None,
+            on_status: Some(Arc::new(move |ev: DelegacaoStatusEvent| {
+                status_events_c.lock().unwrap().push(ev);
+            })),
+            projetos_override: Some(vec![pasta.clone()]),
+            launcher: Arc::new(move |_, _, _| {
+                execs_c.fetch_add(1, Ordering::SeqCst);
+                Ok("Claude Code".to_string())
+            }),
+            pausado_override: Some(Arc::clone(&pausado_flag)),
+        };
+
+        let handle = McpServerHandle::start_with_source(
+            runtime.clone(),
+            McpRequesterSource::Factory(factory),
+            ep.clone(),
+            delegacao.clone(),
+            McMcpState::production(),
+        )
+        .await
+        .unwrap();
+        let endpoint: McpEndpoint = serde_json::from_slice(&std::fs::read(&ep).unwrap()).unwrap();
+        let (mut r, mut w) = connect_and_auth(endpoint.port, &endpoint.token).await;
+
+        let resp = rpc_roundtrip(
+            &mut r,
+            &mut w,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_DELEGACAO_ID,
+                    "arguments": {
+                        "agente": "claude",
+                        "pasta": pasta,
+                        "tarefa": "executar diagnóstico"
+                    }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(resp["result"]["isError"], false);
+
+        let request_id = tokio::time::timeout(Duration::from_secs(2), started_rx)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(!request_id.is_empty());
+        assert!(seen_run_id.load(Ordering::SeqCst) > 0);
+        assert!(runtime.has_active_run());
+        assert!(delegacao.pendente.load(Ordering::SeqCst));
+
+        // Simula ativação da pausa global: sinaliza pausa e dispara MochiRuntime::cancel_execution.
+        pausado_flag.store(true, Ordering::SeqCst);
+        assert!(runtime.cancel_execution(None));
+
+        // A trava pendente deve ser liberada imediatamente, sem exigir nenhum clique.
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while delegacao.pendente.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        assert_eq!(execs.load(Ordering::SeqCst), 0);
+        assert!(!runtime.has_active_run());
+        assert_eq!(
+            delegacao.consultar(None).unwrap().unwrap().estado,
+            EstadoProposta::BloqueadaPausa
+        );
+        let events = status_events.lock().unwrap().clone();
+        assert_eq!(events.len(), 2);
+        assert_eq!(events[0].status, DelegacaoStatus::Pending);
+        assert_eq!(events[1].status, DelegacaoStatus::Paused);
+
         handle.shutdown();
     }
 }

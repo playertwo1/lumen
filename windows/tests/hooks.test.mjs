@@ -47,6 +47,7 @@ beforeEach(() => {
   State.pendingApproval = null;
   State.approvalQueue = [];
   State.focusBeforeApproval = null;
+  State.painelNanobotVisible = false;
   // Claude Code is no longer a main-tool choice: declare it so its pill is there, focused.
   State.settings = {
     ...DEFAULT_SETTINGS,
@@ -1685,4 +1686,41 @@ test("Antigravity StopPending and StopInconclusive never celebrate finished", ()
   } finally {
     sound.mock.restore();
   }
+});
+
+test("propor_delegacao fica no cartão inline com a aba Agentes visível e cai no modal da Ilha quando fechada", () => {
+  State.painelNanobotVisible = true;
+  hook({
+    hook_event_name: "PermissionRequest",
+    coucou_kind: "mochi_tool",
+    request_id: "mochi-deleg-inline",
+    tool_name: "propor_delegacao",
+    mochi_summary: "Delegar tarefa para claude em projeto-a",
+    mochi_risk: "high",
+    mochi_allow_always: false,
+  });
+  assert.deepEqual(sent("approval_ack"), [{ requestId: "mochi-deleg-inline" }]);
+  assert.equal(State.pendingApproval?.requestId, "mochi-deleg-inline");
+  assert.equal(State.pendingApproval?.allowAlways, false);
+  assert.deepEqual(asked, []);
+  assert.deepEqual(sent("permission_toast_show"), []);
+
+  emit("approval-decided", "mochi-deleg-inline");
+  assert.equal(State.pendingApproval, null);
+
+  calls.length = 0;
+  asked = [];
+  State.painelNanobotVisible = false;
+  hook({
+    hook_event_name: "PermissionRequest",
+    coucou_kind: "mochi_tool",
+    request_id: "mochi-deleg-modal",
+    tool_name: "propor_delegacao",
+    mochi_summary: "Delegar tarefa para codex em projeto-b",
+    mochi_risk: "high",
+    mochi_allow_always: false,
+  });
+  assert.deepEqual(sent("approval_ack"), [{ requestId: "mochi-deleg-modal" }]);
+  assert.equal(State.pendingApproval?.requestId, "mochi-deleg-modal");
+  assert.deepEqual(asked, ["alert:approval"]);
 });

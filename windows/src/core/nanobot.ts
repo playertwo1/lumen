@@ -1,17 +1,32 @@
 // Estado puro da conversa com o nanobot (NB1) para testar no Node sem DOM.
 
 import type {
+  NanobotDelegationEvent,
   NanobotMessage,
   NanobotProviderStatus,
   NanobotStatus,
   NanobotStreamEvent,
+  NanobotToolCallEvent,
 } from "./bridge";
+
+export interface NanobotDelegationCard extends NanobotDelegationEvent {
+  shownAt: number;
+}
+
+export interface NanobotToolCall {
+  toolCallId: string;
+  title: string;
+  status: string;
+  kind: string | null;
+}
 
 export interface NanobotViewState {
   loaded: boolean;
   loading: boolean;
   status: NanobotStatus | null;
   messages: NanobotMessage[];
+  delegations: NanobotDelegationCard[];
+  toolCalls: NanobotToolCall[];
   streamingId: string | null;
   streamingText: string;
   draft: string;
@@ -31,6 +46,8 @@ export function createNanobotViewState(): NanobotViewState {
     loading: false,
     status: null,
     messages: [],
+    delegations: [],
+    toolCalls: [],
     streamingId: null,
     streamingText: "",
     draft: "",
@@ -43,6 +60,70 @@ export function createNanobotViewState(): NanobotViewState {
     pickerMessage: null,
     pickerError: null,
   };
+}
+
+function nowTimestamp(): number {
+  return typeof performance !== "undefined" ? performance.now() : Date.now();
+}
+
+export function hydrateNanobotDelegations(
+  prev: NanobotDelegationCard[],
+  incoming: NanobotDelegationEvent[] | undefined,
+  now = nowTimestamp(),
+): NanobotDelegationCard[] {
+  if (!incoming?.length) return prev;
+  const shownById = new Map(prev.map((d) => [d.propostaId, d.shownAt]));
+  return incoming.map((ev) => ({
+    ...ev,
+    shownAt: shownById.get(ev.propostaId) ?? now,
+  }));
+}
+
+function upsertToolCall(
+  list: NanobotToolCall[],
+  ev: NanobotToolCallEvent,
+): NanobotToolCall[] {
+  const idx = list.findIndex((item) => item.toolCallId === ev.toolCallId);
+  if (idx >= 0) {
+    const existing = list[idx];
+    const updated: NanobotToolCall = {
+      toolCallId: existing.toolCallId,
+      title: ev.title ?? existing.title,
+      status: ev.status ?? existing.status,
+      kind: ev.kind ?? existing.kind,
+    };
+    const next = list.slice();
+    next[idx] = updated;
+    return next;
+  }
+  return [
+    ...list,
+    {
+      toolCallId: ev.toolCallId,
+      title: ev.title ?? "ferramenta",
+      status: ev.status ?? "pending",
+      kind: ev.kind ?? null,
+    },
+  ];
+}
+
+function upsertDelegation(
+  list: NanobotDelegationCard[],
+  ev: NanobotDelegationEvent,
+  now: number,
+): NanobotDelegationCard[] {
+  const idx = list.findIndex((item) => item.propostaId === ev.propostaId);
+  if (idx >= 0) {
+    const existing = list[idx];
+    const next = list.slice();
+    next[idx] = {
+      ...ev,
+      shownAt: existing.shownAt,
+    };
+    return next;
+  }
+  const next = [...list, { ...ev, shownAt: now }];
+  return next.length > 10 ? next.slice(next.length - 10) : next;
 }
 
 export function findNanobotProvider(
@@ -93,6 +174,7 @@ export function selectNanobotProvider(
 export function applyNanobotEvent(
   state: NanobotViewState,
   event: NanobotStreamEvent,
+  now = nowTimestamp(),
 ): NanobotViewState {
   const status = state.status ? { ...state.status } : null;
   if (event.kind === "start") {
@@ -100,6 +182,7 @@ export function applyNanobotEvent(
     return {
       ...state,
       status,
+      toolCalls: [],
       streamingId: event.messageId ?? "streaming",
       streamingText: "",
       error: null,
@@ -114,6 +197,22 @@ export function applyNanobotEvent(
       status,
       streamingId: event.messageId ?? state.streamingId ?? "streaming",
       streamingText: state.streamingText + chunk,
+    };
+  }
+  if (event.kind === "tool_call" || event.kind === "tool_call_update") {
+    if (!event.toolCall) return state;
+    if (status) status.busy = true;
+    return {
+      ...state,
+      status,
+      toolCalls: upsertToolCall(state.toolCalls, event.toolCall),
+    };
+  }
+  if (event.kind === "delegation_status") {
+    if (!event.delegation) return state;
+    return {
+      ...state,
+      delegations: upsertDelegation(state.delegations, event.delegation, now),
     };
   }
   if (event.kind === "done") {
@@ -132,6 +231,7 @@ export function applyNanobotEvent(
       ...state,
       status,
       messages,
+      toolCalls: [],
       streamingId: null,
       streamingText: "",
       error: null,
@@ -155,6 +255,7 @@ export function applyNanobotEvent(
     return {
       ...state,
       status,
+      toolCalls: [],
       streamingId: null,
       streamingText: "",
       error: event.error ?? "Erro no nanobot.",

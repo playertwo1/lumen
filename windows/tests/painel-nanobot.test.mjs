@@ -574,3 +574,219 @@ test("NB4: nota de desfecho aparece na conversa distinta de fala do dono e do na
   assert.equal(users.length, 1);
   assert.equal(assistants.length, 0);
 });
+
+test("delegação inline: transições de estado, tool_call/tool_call_update, guarda de clique e erro exato", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  // 1) Reducer: tool_call, tool_call_update e todas as transições de delegation_status.
+  let s = { ...createNanobotViewState(), status: readyStatus() };
+  s = applyNanobotEvent(s, {
+    kind: "tool_call",
+    messageId: "m-1",
+    text: null,
+    stopReason: null,
+    error: null,
+    toolCall: {
+      toolCallId: "tc-1",
+      title: "propor_delegacao",
+      status: "pending",
+      kind: "execute",
+    },
+  });
+  assert.equal(s.toolCalls.length, 1);
+  assert.equal(s.toolCalls[0].title, "propor_delegacao");
+  assert.equal(s.toolCalls[0].status, "pending");
+
+  s = applyNanobotEvent(s, {
+    kind: "tool_call_update",
+    messageId: "m-1",
+    text: null,
+    stopReason: null,
+    error: null,
+    toolCall: {
+      toolCallId: "tc-1",
+      title: null,
+      status: "completed",
+      kind: null,
+    },
+  });
+  assert.equal(s.toolCalls.length, 1);
+  assert.equal(s.toolCalls[0].title, "propor_delegacao");
+  assert.equal(s.toolCalls[0].status, "completed");
+
+  const baseCard = {
+    propostaId: "prop-10",
+    requestId: "mochi-99-1",
+    agente: "codex",
+    rotulo: "Codex",
+    pasta: "C:\\sintetico\\repo-demo",
+    tarefa: "Corrigir testes de integração completos sem truncar este texto.",
+    error: null,
+  };
+  s = applyNanobotEvent(
+    s,
+    {
+      kind: "delegation_status",
+      messageId: null,
+      text: null,
+      stopReason: null,
+      error: null,
+      delegation: { ...baseCard, status: "pending" },
+    },
+    1000,
+  );
+  assert.equal(s.delegations.length, 1);
+  assert.equal(s.delegations[0].status, "pending");
+  assert.equal(s.delegations[0].shownAt, 1000);
+
+  for (const status of [
+    "started",
+    "failed",
+    "denied",
+    "timed_out",
+    "cancelled",
+    "paused",
+  ]) {
+    s = applyNanobotEvent(
+      s,
+      {
+        kind: "delegation_status",
+        messageId: null,
+        text: null,
+        stopReason: null,
+        error: status === "failed" ? "CLI não encontrada" : null,
+        delegation: {
+          ...baseCard,
+          status,
+          error: status === "failed" ? "CLI não encontrada" : null,
+        },
+      },
+      2500,
+    );
+    assert.equal(s.delegations[0].status, status);
+    assert.equal(s.delegations[0].shownAt, 1000);
+  }
+
+  // 2) UI inline na aba Agentes: renderiza agente, pasta, tarefa completa, CLICK_GUARD_MS e approval_decision.
+  const decisions = [];
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [],
+      delegations: [],
+    }),
+    approval_decision: (args) => {
+      decisions.push(args);
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  assert.equal(State.painelNanobotVisible, true);
+
+  // tool_call aparece em contexto durante o turno.
+  emit("nanobot:event", {
+    kind: "tool_call",
+    messageId: "m-9",
+    text: null,
+    stopReason: null,
+    error: null,
+    toolCall: {
+      toolCallId: "tc-9",
+      title: "propor_delegacao",
+      status: "in_progress",
+      kind: "execute",
+    },
+  });
+  await flush();
+  assert.equal(page.find(".pn-nb-tool-call").length, 1);
+  assert.match(
+    page.find(".pn-nb-tool-call")[0].textContent,
+    /Ferramenta: propor_delegacao/,
+  );
+
+  // Cartão inline aparece com agente, pasta e tarefa completa.
+  const originalNow = performance.now.bind(performance);
+  let fakeNow = 10_000;
+  performance.now = () => fakeNow;
+  t.after(() => {
+    performance.now = originalNow;
+  });
+
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: { ...baseCard, status: "pending" },
+  });
+  await flush();
+
+  const card = page.find(".pn-nb-delegation")[0];
+  assert.ok(card, "cartão de delegação inline deve aparecer na conversa");
+  assert.match(card.textContent, /Codex/);
+  assert.match(card.textContent, /C:\\sintetico\\repo-demo/);
+  assert.match(card.textContent, /Corrigir testes de integração completos/);
+  assert.equal(card.getAttribute("data-request-id"), "mochi-99-1");
+
+  // Clique imediato (< 600ms) é bloqueado pela guarda contra clique acidental.
+  page.find(".pn-nb-delegation-approve")[0].fire("click");
+  await flush();
+  assert.equal(decisions.length, 0);
+
+  // Após CLICK_GUARD_MS (600ms), clique em Aprovar envia approval_decision com o requestId vinculado.
+  fakeNow += 650;
+  page.find(".pn-nb-delegation-approve")[0].fire("click");
+  await flush();
+  assert.deepEqual(decisions, [{ requestId: "mochi-99-1", decision: "allow" }]);
+
+  // Falha ao lançar exibe o motivo exato dentro do cartão e remove os botões.
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: "Codex CLI não encontrada no PATH",
+    delegation: {
+      ...baseCard,
+      status: "failed",
+      error: "Codex CLI não encontrada no PATH",
+    },
+  });
+  await flush();
+  assert.equal(page.find(".pn-nb-delegation-approve").length, 0);
+  assert.match(
+    page.find(".pn-nb-delegation-error")[0].textContent,
+    /Codex CLI não encontrada no PATH/,
+  );
+
+  // Pausa global muda o cartão para cancelado pela pausa sem botões.
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: {
+      ...baseCard,
+      propostaId: "prop-11",
+      requestId: "mochi-99-2",
+      status: "paused",
+      error: null,
+    },
+  });
+  await flush();
+  const pausedCard = page
+    .find(".pn-nb-delegation")
+    .find((el) => el.getAttribute("data-proposta-id") === "prop-11");
+  assert.ok(pausedCard);
+  assert.match(pausedCard.textContent, /Cancelado pela pausa/);
+
+  // Ao fechar o painel, State.painelNanobotVisible volta para false (fallback para modal da ilha).
+  painel.setShown(false);
+  assert.equal(State.painelNanobotVisible, false);
+});
