@@ -1570,6 +1570,53 @@ export type McEstadoDelegacao =
   | "recusada"
   | "reconciliada";
 
+export interface McDiffArquivoResumo {
+  arquivo: string;
+  insercoes: number;
+  remocoes: number;
+  nao_rastreado: boolean;
+}
+
+export interface McResumoDiff {
+  arquivos: McDiffArquivoResumo[];
+  total_arquivos: number;
+  total_insercoes: number;
+  total_remocoes: number;
+}
+
+export interface McCheckpointDelegacao {
+  base_branch: string;
+  base_sha: string;
+  head_sha: string;
+  diff_resumo: McResumoDiff;
+  diff_hash: string;
+  estado_testes: McTestesLocaisEstado;
+  pendencias: string[];
+  criado_em: number;
+}
+
+export interface McPedidoTransferencia {
+  task_id: string;
+  delegacao_origem_id: string;
+  novo_agente: McAgente;
+  prompt: string;
+  pendencias: string[];
+  idempotency_key?: string | null;
+}
+
+export interface McPreviaTransferencia {
+  token: string;
+  idempotency_key: string;
+  task_id: string;
+  delegacao_origem_id: string;
+  agente_origem: McAgente;
+  worktree_path: string;
+  novo_agente: McAgente;
+  checkpoint: McCheckpointDelegacao;
+  aviso_conta?: string | null;
+  expira_em: number;
+}
+
 export interface McRegistroDelegacao {
   id: string;
   task_id: string;
@@ -1584,6 +1631,9 @@ export interface McRegistroDelegacao {
   idempotency_key: string;
   motivo_codigo?: string | null;
   session_card_id?: string | null;
+  checkpoint?: McCheckpointDelegacao | null;
+  transferido_de?: string | null;
+  congelada?: boolean;
   criado_em: number;
   atualizado_em: number;
 }
@@ -1649,4 +1699,26 @@ export const McDelegarBridge = {
     }),
   reconciliar: (delegacaoId: string) =>
     ask<McRegistroDelegacao>("mc_delegar_reconciliar", { delegacaoId }),
+  prepararTransferencia: (pedido: McPedidoTransferencia) =>
+    ask<McPreviaTransferencia>("mc_delegar_preparar_transferencia", {
+      pedido,
+    }),
+  confirmarTransferencia: (
+    taskId: string,
+    token: string,
+    idempotencyKey: string,
+  ) =>
+    ask<McRegistroDelegacao>("mc_delegar_confirmar_transferencia", {
+      taskId,
+      token,
+      idempotencyKey,
+    }),
+  congelar: (taskId: string, delegacaoId: string, pendencias: string[]) =>
+    ask<McRegistroDelegacao>("mc_delegar_congelar", {
+      taskId,
+      delegacaoId,
+      pendencias,
+    }),
+  descongelar: (delegacaoId: string) =>
+    ask<McRegistroDelegacao>("mc_delegar_descongelar", { delegacaoId }),
 };
