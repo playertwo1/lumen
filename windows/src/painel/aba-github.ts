@@ -466,10 +466,7 @@ function repoRow(
     "aria-label": `${fav ? t("Unfavorite") : t("Favorite")}: ${r.nameWithOwner}`,
     "data-focus-key": `gh:fav:${r.nameWithOwner}`,
     text: fav ? "★" : "☆",
-    onclick: (e: Event) => {
-      e.stopPropagation();
-      o.onFavorito?.(r.nameWithOwner);
-    },
+    onclick: () => o.onFavorito?.(r.nameWithOwner),
   });
   const actions = h("div", { class: "pn-repo-actions" }, starBtn);
   if (o.onTriagem)
@@ -480,10 +477,7 @@ function repoRow(
         "aria-label": `${t("Triage")}: ${r.nameWithOwner}`,
         "data-focus-key": `gh:triage:${r.nameWithOwner}`,
         text: t("Triage"),
-        onclick: (e: Event) => {
-          e.stopPropagation();
-          o.onTriagem?.(r.nameWithOwner);
-        },
+        onclick: () => o.onTriagem?.(r.nameWithOwner),
       }),
     );
   if (link)
@@ -494,45 +488,36 @@ function repoRow(
         "aria-label": `${t("Open on GitHub")}: ${r.nameWithOwner}`,
         "data-focus-key": `gh:open:${r.nameWithOwner}`,
         text: t("Open on GitHub"),
-        onclick: (e: Event) => {
-          e.stopPropagation();
-          open(link);
-        },
+        onclick: () => open(link),
       }),
     );
-  const row = h(
-    "div",
+  const selectBtn = h(
+    "button",
     {
-      class: active ? "pn-row pn-repo-row on" : "pn-row pn-repo-row",
-      tabindex: "0",
+      type: "button",
+      class: "pn-repo-select pn-row-text",
       "data-focus-key": `gh:repo:${r.nameWithOwner}`,
       ...(active ? { "aria-current": "true" } : {}),
       onclick: () => o.select(key),
-      onkeydown: (e: Event) => {
-        const k = (e as KeyboardEvent).key;
-        if (k === "Enter" || k === " ") {
-          if (e.target !== row) return;
-          e.preventDefault();
-          o.select(key);
-        }
-      },
     },
-    h(
-      "div",
-      { class: "pn-row-text" },
-      h("div", {
-        class: "pn-row-title",
-        title: r.nameWithOwner,
-        text: r.nameWithOwner,
-      }),
-      h("div", {
-        class: "pn-row-sub",
-        text: t("Updated {when}", { when: quando(r.updatedAt) }),
-      }),
-    ),
+    h("span", {
+      class: "pn-row-title",
+      title: r.nameWithOwner,
+      text: r.nameWithOwner,
+    }),
+    h("span", {
+      class: "pn-row-sub",
+      text: t("Updated {when}", { when: quando(r.updatedAt) }),
+    }),
+  );
+  return h(
+    "div",
+    {
+      class: active ? "pn-row pn-repo-row on" : "pn-row pn-repo-row",
+    },
+    selectBtn,
     actions,
   );
-  return row;
 }
 
 /** Ações rápidas de um repositório (Abrir, subpáginas, copiar link/clone) para o painel de detalhe. */
@@ -871,7 +856,10 @@ function reposTab(o: GitHubTabOptions): HTMLElement {
     h("div", { class: "pn-rows" }),
     tl("Repositories"),
   );
-  const masterList = wireMasterList({ list: rows });
+  const masterList = wireMasterList({
+    list: rows,
+    itemSelector: ".pn-repo-select",
+  });
   const search = h("input", {
     type: "search",
     class: "pn-search",

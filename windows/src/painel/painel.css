@@ -712,6 +712,20 @@
   gap: 6px 8px;
 }
 
+.pn-repo-select {
+  all: unset;
+  box-sizing: border-box;
+  cursor: pointer;
+  display: block;
+  text-align: left;
+  border-radius: var(--radius-md);
+}
+
+.pn-repo-select .pn-row-title,
+.pn-repo-select .pn-row-sub {
+  display: block;
+}
+
 .pn-repo-row > .pn-row-text {
   flex: 1 1 140px;
   min-width: 0;
