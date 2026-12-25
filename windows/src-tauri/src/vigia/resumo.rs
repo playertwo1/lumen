@@ -216,6 +216,7 @@ pub fn summary_text(c: &Counts) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AlertLine {
     Message,
+    GroupKeyword,
     Mail,
     Ci {
         repo: String,
@@ -256,6 +257,7 @@ pub fn alerts_text(lines: &[AlertLine]) -> String {
         );
         match line {
             AlertLine::Message => out.push_str("Mensagem nova de uma pessoa vigiada."),
+            AlertLine::GroupKeyword => out.push_str("Palavra-chave detectada em um grupo vigiado."),
             AlertLine::Mail => out.push_str("E-mail novo de um remetente vigiado."),
             AlertLine::Ci {
                 repo,
@@ -596,6 +598,22 @@ pub fn prepared_actions_for_alerts(
                     kind: PreparedActionKind::InspectTarget,
                     title: "Mensagem nova de pessoa vigiada".to_string(),
                     context: "Abra o quadro para revisar o rascunho antes de aprovar.".to_string(),
+                    action_label: "Abrir conversas".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::InspectTarget {
+                        target: "whatsapp".to_string(),
+                        route: "kanban".to_string(),
+                    },
+                });
+            }
+            AlertLine::GroupKeyword => {
+                out.push(PreparedActionSpec {
+                    idempotency_key: format!("vigia:groupkw:{at_ms}:{idx}"),
+                    source: ActionSource::Watcher,
+                    kind: PreparedActionKind::InspectTarget,
+                    title: "Palavra-chave em grupo vigiado".to_string(),
+                    context: "Abra o quadro para verificar o grupo vigiado.".to_string(),
                     action_label: "Abrir conversas".to_string(),
                     quota_state: DraftQuotaState::Deterministic,
                     ttl_ms: None,

@@ -50,6 +50,7 @@ import {
   kindNote,
   needsTarget,
   nextLabel,
+  parseKeywords,
   quotaSummaryValue,
   resultLabel,
   shortClock,
@@ -749,12 +750,18 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     target: string;
     radarInterestId: string;
     radarUrl: string;
+    keywords: string;
+    urgent: boolean;
+    cooldownMin: number;
     interval: number;
   } = {
     kind: "message",
     target: "",
     radarInterestId: "",
     radarUrl: "",
+    keywords: "",
+    urgent: false,
+    cooldownMin: 15,
     interval: 5,
   };
   let editingId: string | null = null;
@@ -1568,6 +1575,18 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     if (w.radarStatus) {
       card.append(h("div", { class: "hub-note", text: w.radarStatus }));
     }
+    if (w.kind === "groupKeyword") {
+      const kwCount = w.keywords?.length ?? 0;
+      const cd = w.cooldownMin && w.cooldownMin > 0 ? w.cooldownMin : 15;
+      const parts = [
+        t("{n} keywords", { n: String(kwCount) }),
+        t("Cooldown: {min} min", { min: String(cd) }),
+      ];
+      if (w.urgent) parts.push(t("Urgent"));
+      card.append(
+        h("div", { class: "hub-note vg-tabular", text: parts.join(" · ") }),
+      );
+    }
     const actionBtns = h("div", { class: "vg-action-btns" });
     const confirmSlot = h("div", { class: "hub-confirm-slot" });
     const removeBtn = contextualButton(
@@ -1718,6 +1737,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
             target: "",
             radarInterestId: "",
             radarUrl: "",
+            keywords: "",
+            urgent: false,
+            cooldownMin: 15,
             interval: defaultInterval(v.defaults, k, draft.interval),
           };
           addTestSeq += 1;
@@ -1748,6 +1770,90 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           );
           chats.setAttribute("data-focus-key", "vigia-add-target");
           addBox.append(chats);
+        } else if (draft.kind === "groupKeyword") {
+          const groups = v.chats.filter((c) => c.isGroup);
+          const groupSelect = select(
+            [
+              ["", t("Choose the group")] as [string, string],
+              ...groups.map((c): [string, string] => [c.chatId, c.name]),
+            ],
+            draft.target,
+            (id) => {
+              draft.target = id;
+              message.clearControl(groupSelect, { clearSlotIfEmpty: true });
+            },
+            t("WhatsApp group"),
+          );
+          groupSelect.setAttribute("data-focus-key", "vigia-add-target");
+          const kwInput = h("input", {
+            type: "text",
+            class: "hub-input",
+            "data-focus-key": "vigia-add-keywords",
+            placeholder: t("Keywords separated by commas (up to 10)"),
+            "aria-label": t("Keywords separated by commas (up to 10)"),
+            value: draft.keywords,
+          }) as HTMLInputElement;
+          kwInput.value = draft.keywords;
+          kwInput.addEventListener("input", () => {
+            draft.keywords = kwInput.value;
+            message.clearControl(kwInput, { clearSlotIfEmpty: true });
+          });
+          kwInput.addEventListener("keydown", (e: KeyboardEvent) => {
+            if (e.key === "Enter") add();
+          });
+          const cdInput = h("input", {
+            type: "number",
+            class: "hub-input",
+            min: String(v.minInterval),
+            max: String(v.maxInterval),
+            "data-focus-key": "vigia-add-cooldown",
+            "aria-label": t("Wait between alerts (minutes)"),
+            value: String(draft.cooldownMin),
+          }) as HTMLInputElement;
+          cdInput.value = String(draft.cooldownMin);
+          cdInput.addEventListener("input", () => {
+            draft.cooldownMin = clampInterval(
+              Number(cdInput.value),
+              v.minInterval,
+              v.maxInterval,
+            );
+          });
+          const urgentRow = h(
+            "label",
+            { class: "vg-urgent-row" },
+            toggle(
+              draft.urgent,
+              (on) => {
+                draft.urgent = on;
+              },
+              t("Urgent (skip grouping)"),
+            ),
+            h("span", { class: "hub-note", text: t("Urgent (skip grouping)") }),
+          );
+          addBox.append(
+            groupSelect,
+            kwInput,
+            h(
+              "div",
+              { class: "vg-edit-row" },
+              h("label", {
+                class: "hub-note",
+                text: t("Wait between alerts (minutes)"),
+              }),
+              cdInput,
+              urgentRow,
+            ),
+          );
+          if (groups.length === 0) {
+            addBox.append(
+              h("div", {
+                class: "hub-note",
+                text: t(
+                  "No WhatsApp groups found in the local encrypted copy yet.",
+                ),
+              }),
+            );
+          }
         } else if (draft.kind === "radar") {
           const active = activeRadarInterests();
           if (
@@ -2485,6 +2591,33 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         return;
       }
     }
+    let groupOptions:
+      | { keywords?: string[]; urgent?: boolean; cooldownMin?: number }
+      | undefined;
+    if (draft.kind === "groupKeyword") {
+      const parsed = parseKeywords(draft.keywords);
+      if (parsed.error !== null) {
+        const kwControl = addBox.querySelector(
+          '[data-focus-key="vigia-add-keywords"]',
+        ) as HTMLElement | null;
+        message.show(parsed.error, {
+          force: true,
+          controls: kwControl ? [kwControl] : undefined,
+          clearOnInput: true,
+          focusFirst: true,
+        });
+        return;
+      }
+      groupOptions = {
+        keywords: parsed.keywords,
+        urgent: draft.urgent,
+        cooldownMin: clampInterval(
+          draft.cooldownMin,
+          view.minInterval,
+          view.maxInterval,
+        ),
+      };
+    }
     addingWatcher = true;
     message.clear();
     drawAdd(view);
@@ -2492,6 +2625,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       draft.kind,
       target,
       clampInterval(draft.interval, view.minInterval, view.maxInterval),
+      groupOptions,
     ).then((r) => {
       addingWatcher = false;
       if (left) return;
@@ -2502,6 +2636,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           target: "",
           radarInterestId: "",
           radarUrl: "",
+          keywords: "",
+          urgent: false,
+          cooldownMin: 15,
           interval: defaultInterval(
             r.value.defaults ?? view?.defaults,
             draft.kind,

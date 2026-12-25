@@ -10,6 +10,10 @@ use serde::{Deserialize, Serialize};
 pub const MIN_INTERVAL_MIN: i64 = 1;
 pub const MAX_INTERVAL_MIN: i64 = 1440;
 pub const MAX_VIGIAS: usize = 12;
+pub const MAX_KEYWORDS: usize = 10;
+pub const MIN_KEYWORD_CHARS: usize = 2;
+pub const MAX_KEYWORD_CHARS: usize = 40;
+pub const DEFAULT_COOLDOWN_MIN: i64 = 15;
 /// Falhas seguidas que desligam um vigia (D10).
 pub const MAX_FAILURES: u32 = 10;
 const MAX_SEEN: usize = 60;
@@ -30,6 +34,8 @@ pub const MIN_MS: i64 = 60_000;
 pub enum Kind {
     /// Mensagem nova de uma pessoa (uma conversa da cópia cifrada).
     Message,
+    /// Palavra-chave em um grupo do WhatsApp (cópia cifrada da J1, sem modelo).
+    GroupKeyword,
     /// E-mail novo de um remetente (leitura do MailCraft).
     Mail,
     /// CI falhou num repositório (pelo `gh` do dono).
@@ -45,7 +51,7 @@ pub enum Kind {
 impl Kind {
     pub fn default_interval_min(self) -> i64 {
         match self {
-            Kind::Message | Kind::Mail => 5,
+            Kind::Message | Kind::GroupKeyword | Kind::Mail => 5,
             Kind::Ci => 10,
             Kind::TaskToday => 30,
             Kind::Quota => 15,
@@ -53,9 +59,9 @@ impl Kind {
         }
     }
 
-    /// Mensagem e e-mail só marcam o que já existe na primeira leitura.
+    /// Mensagem, grupo com palavra-chave e e-mail só marcam o que já existe na primeira leitura.
     pub fn seeds_first(self) -> bool {
-        matches!(self, Kind::Message | Kind::Mail)
+        matches!(self, Kind::Message | Kind::GroupKeyword | Kind::Mail)
     }
 }
 
@@ -65,7 +71,7 @@ pub fn clean_target(kind: Kind, raw: &str) -> Result<String, &'static str> {
     let raw = raw.trim();
     match kind {
         Kind::TaskToday | Kind::Quota => Ok(String::new()),
-        Kind::Message => {
+        Kind::Message | Kind::GroupKeyword => {
             if raw.len() == 16
                 && raw
                     .bytes()
@@ -150,6 +156,76 @@ pub fn clamp_interval(min: i64) -> i64 {
     min.clamp(MIN_INTERVAL_MIN, MAX_INTERVAL_MIN)
 }
 
+fn is_zero_i64(n: &i64) -> bool {
+    *n == 0
+}
+
+/// Normaliza e valida até `MAX_KEYWORDS` palavras-chave (sem acento, minúsculas, sem duplicatas).
+pub fn clean_keywords(raw: &[String]) -> Result<Vec<String>, &'static str> {
+    let mut out = Vec::new();
+    for item in raw {
+        let folded = crate::text_fold::fold_pt_trimmed(item)
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        if folded.is_empty() {
+            continue;
+        }
+        let len = folded.chars().count();
+        if !(MIN_KEYWORD_CHARS..=MAX_KEYWORD_CHARS).contains(&len) {
+            return Err("cada palavra-chave deve ter entre 2 e 40 caracteres");
+        }
+        if !out.contains(&folded) {
+            out.push(folded);
+        }
+    }
+    if out.is_empty() {
+        return Err("informe ao menos uma palavra-chave");
+    }
+    if out.len() > MAX_KEYWORDS {
+        return Err("limite de 10 palavras-chave");
+    }
+    Ok(out)
+}
+
+/// Tokeniza em palavras alfanuméricas sem acento e minúsculas.
+fn tokenize_folded(text: &str) -> Vec<String> {
+    crate::text_fold::fold_pt(text)
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Verifica se o texto casa com alguma palavra-chave (palavra inteira, sem acento e sem maiúsculas).
+/// Nunca devolve a palavra casada nem trecho da mensagem.
+pub fn message_matches_keywords(text: &str, keywords: &[String]) -> bool {
+    if text.trim().is_empty() || keywords.is_empty() {
+        return false;
+    }
+    let msg_tokens = tokenize_folded(text);
+    if msg_tokens.is_empty() {
+        return false;
+    }
+    for kw in keywords {
+        let kw_tokens = tokenize_folded(kw);
+        if kw_tokens.is_empty() {
+            continue;
+        }
+        if kw_tokens.len() == 1 {
+            if msg_tokens.iter().any(|t| t == &kw_tokens[0]) {
+                return true;
+            }
+        } else if msg_tokens
+            .windows(kw_tokens.len())
+            .any(|w| w.iter().zip(kw_tokens.iter()).all(|(a, b)| a == b))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Vigia {
@@ -171,6 +247,18 @@ pub struct Vigia {
     /// Última referência boa do radar (só hash e timestamp; sem URL nem texto de página).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radar_ref: Option<RadarRef>,
+    /// Palavras-chave escolhidas pelo dono para `Kind::GroupKeyword` (normalizadas, até 10).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+    /// Quando verdadeiro em `Kind::GroupKeyword`, o aviso sai imediato pela dose (respeitando silêncio).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub urgent: bool,
+    /// Espera mínima entre avisos do mesmo grupo em minutos (0 = usa `DEFAULT_COOLDOWN_MIN`).
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub cooldown_min: i64,
+    /// Horário do último aviso emitido (ms) para aplicar a espera por grupo.
+    #[serde(default, skip_serializing_if = "is_zero_i64")]
+    pub last_alert_ms: i64,
 }
 
 impl Default for Vigia {
@@ -187,6 +275,10 @@ impl Default for Vigia {
             seeded: false,
             seen: Vec::new(),
             radar_ref: None,
+            keywords: Vec::new(),
+            urgent: false,
+            cooldown_min: 0,
+            last_alert_ms: 0,
         }
     }
 }
@@ -194,6 +286,15 @@ impl Default for Vigia {
 impl Vigia {
     pub fn interval_ms(&self) -> i64 {
         clamp_interval(self.interval_min) * MIN_MS
+    }
+
+    pub fn effective_cooldown_ms(&self) -> i64 {
+        let mins = if self.cooldown_min > 0 {
+            clamp_interval(self.cooldown_min)
+        } else {
+            DEFAULT_COOLDOWN_MIN
+        };
+        mins * MIN_MS
     }
 
     pub fn remember(&mut self, key: String) {
@@ -511,5 +612,42 @@ mod tests {
         // Duplicata não cresce a lista.
         s.told_after("ev-119");
         assert_eq!(s.after_told.len(), MAX_AFTER_TOLD);
+    }
+
+    #[test]
+    fn group_keyword_validation_and_whole_word_matching() {
+        assert_eq!(Kind::GroupKeyword.default_interval_min(), 5);
+        assert!(Kind::GroupKeyword.seeds_first());
+        assert!(clean_target(Kind::GroupKeyword, "0123456789abcdef").is_ok());
+        assert!(clean_target(Kind::GroupKeyword, "120363000000@g.us").is_err());
+
+        // Normalização, dedupe e limite de 10 palavras.
+        let cleaned = clean_keywords(&[
+            "  Reunião  ".into(),
+            "reuniao".into(),
+            "URGENTE".into(),
+            "".into(),
+            "  nota   fiscal ".into(),
+        ])
+        .unwrap();
+        assert_eq!(cleaned, vec!["reuniao", "urgente", "nota fiscal"]);
+
+        assert!(clean_keywords(&[]).is_err());
+        assert!(clean_keywords(&["a".into()]).is_err());
+        let too_many: Vec<String> = (1..=11).map(|i| format!("palavra{i}")).collect();
+        assert!(clean_keywords(&too_many).is_err());
+
+        // Casamento sem acento, sem maiúsculas e só palavra inteira.
+        let kws = clean_keywords(&["mar".into(), "reunião".into(), "nota fiscal".into()]).unwrap();
+        assert!(message_matches_keywords("REUNIAO às 14h!", &kws));
+        assert!(message_matches_keywords(
+            "Favor enviar a nota fiscal hoje.",
+            &kws
+        ));
+        assert!(!message_matches_keywords(
+            "Fui ao mercado comprar café.",
+            &kws
+        ));
+        assert!(!message_matches_keywords("   ", &kws));
     }
 }

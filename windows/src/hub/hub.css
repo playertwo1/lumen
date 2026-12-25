@@ -10039,8 +10039,8 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .rotinas-composer-slot,
 .rotinas-undo-slot { margin-bottom: 16px; }
 .rotinas-composer { gap: 10px; padding: 16px; }
-.rotinas-composer-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.rotinas-composer-input { flex: 1 1 260px; min-width: 0; }
+.rotinas-composer-row { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+.rotinas-composer-input { flex: 1 1 260px; min-width: 0; min-height: 52px; resize: vertical; }
 .rotinas-composer-status { margin: 0; }
 .rotinas-composer-status.rotinas-composer-ready { color: var(--hub-accent); }
 .rotinas-undo-bar {

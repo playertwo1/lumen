@@ -200,6 +200,15 @@ pub(crate) fn evaluate(v: &mut Vigia, reading: Reading, now_ms: i64) -> (Res, bo
                 v.remember(k);
             }
             if any && !first {
+                if v.kind == Kind::GroupKeyword
+                    && v.last_alert_ms > 0
+                    && now_ms - v.last_alert_ms < v.effective_cooldown_ms()
+                {
+                    return (Res::Ok, false, false);
+                }
+                if v.kind == Kind::GroupKeyword {
+                    v.last_alert_ms = now_ms;
+                }
                 (Res::Alert, true, false)
             } else {
                 (Res::Ok, false, false)
@@ -306,17 +315,24 @@ pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes
             || (after_on && p.start_ms <= now && now - p.start_ms <= AFTER_WINDOW_MS)
     });
 
-    // A dose da J6: só o "antes" passa na hora; o resto sai agrupado, e nada sai no silêncio.
+    // A dose da J6: só o "antes" e vigia de grupo marcado como urgente passam na hora; o resto sai agrupado, e nada sai no silêncio.
     let due: Vec<Due> = state
         .pending
         .iter()
-        .map(|p| Due {
-            key: p.key.clone(),
-            kind: if p.what == super::estado::What::Before {
-                DoseKind::Waiting
-            } else {
-                DoseKind::Suggestion
-            },
+        .map(|p| {
+            let is_urgent_group = p.what == super::estado::What::Alert
+                && state
+                    .vigias
+                    .iter()
+                    .any(|v| v.id == p.who && v.kind == Kind::GroupKeyword && v.urgent);
+            Due {
+                key: p.key.clone(),
+                kind: if p.what == super::estado::What::Before || is_urgent_group {
+                    DoseKind::Waiting
+                } else {
+                    DoseKind::Suggestion
+                },
+            }
         })
         .collect();
     let release = doser.release(due, now, env.zone, env.quiet);
@@ -1133,5 +1149,114 @@ mod tests {
         assert_eq!(out_ceiling.released[0].who, "ev-stalled");
         assert!(stall_state.after_told.contains(&"ev-stalled".to_string()));
         assert!(stall_state.pending.is_empty());
+    }
+
+    #[test]
+    fn group_keyword_seeds_first_respects_cooldown_quiet_and_urgent_dose() {
+        // Caso 1: não urgente — faz seed, respeita espera por grupo e respeita silêncio 22h-7h.
+        let clock = FakeClock::at(2026, 12, 7, 10, 0);
+        let mut state = State::default();
+        state.vigias.push(Vigia {
+            cooldown_min: 30,
+            urgent: false,
+            ..vigia("vg-g1", Kind::GroupKeyword, 10)
+        });
+        let mut doser = Doser::default();
+        let fake = Fake::default();
+
+        // Primeira leitura (10h00): seed sem alertar.
+        fake.set("vg-g1", Reading::Keys(vec!["k1".into()]));
+        assert!(tick(&mut state, &mut doser, &env(&clock), &fake)
+            .fired
+            .is_empty());
+
+        // Nova mensagem aos 10h10: dispara (primeiro grupo da dose sai imediato fora do silêncio).
+        clock.advance_min(10);
+        fake.set("vg-g1", Reading::Keys(vec!["k1".into(), "k2".into()]));
+        let out = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert_eq!(out.fired, vec![("vg-g1".to_string(), Kind::GroupKeyword)]);
+        assert_eq!(kinds(&out), vec![What::Alert]);
+
+        // Nova mensagem aos 10h20 e 10h30 (dentro da espera de 30 min): suprimidas.
+        clock.advance_min(10);
+        fake.set(
+            "vg-g1",
+            Reading::Keys(vec!["k1".into(), "k2".into(), "k3".into()]),
+        );
+        assert!(tick(&mut state, &mut doser, &env(&clock), &fake)
+            .fired
+            .is_empty());
+        clock.advance_min(10);
+        fake.set(
+            "vg-g1",
+            Reading::Keys(vec!["k1".into(), "k2".into(), "k3".into(), "k4".into()]),
+        );
+        assert!(tick(&mut state, &mut doser, &env(&clock), &fake)
+            .fired
+            .is_empty());
+
+        // Aos 10h40 (espera vencida): dispara novo alerta (entra no grupo da dose de 2h).
+        clock.advance_min(10);
+        fake.set(
+            "vg-g1",
+            Reading::Keys(vec![
+                "k1".into(),
+                "k2".into(),
+                "k3".into(),
+                "k4".into(),
+                "k5".into(),
+            ]),
+        );
+        let out_after_cd = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert_eq!(
+            out_after_cd.fired,
+            vec![("vg-g1".to_string(), Kind::GroupKeyword)]
+        );
+        assert!(
+            out_after_cd.released.is_empty(),
+            "não urgente espera grupo da dose"
+        );
+
+        // Caso 2: urgente — sai imediato fora do silêncio, mas respeita silêncio 22h-7h.
+        let urgent_clock = FakeClock::at(2026, 12, 7, 10, 0);
+        let mut u_state = State::default();
+        u_state.vigias.push(Vigia {
+            cooldown_min: 10,
+            urgent: true,
+            ..vigia("vg-u1", Kind::GroupKeyword, 1)
+        });
+        u_state.vigias.push(vigia("vg-q", Kind::Quota, 1));
+        let mut u_doser = Doser::default();
+        let u_fake = Fake::default();
+        u_fake.set("vg-u1", Reading::Keys(vec!["u0".into()]));
+        u_fake.set("vg-q", Reading::Quota(Some(10.0)));
+        // Consome o primeiro grupo com o vigia de cota às 10h00.
+        let first = tick(&mut u_state, &mut u_doser, &env(&urgent_clock), &u_fake);
+        assert_eq!(first.fired, vec![("vg-q".to_string(), Kind::Quota)]);
+
+        // Às 10h01, grupo urgente sai imediatamente mesmo com o grupo da dose ainda em espera.
+        urgent_clock.advance_min(1);
+        u_fake.set("vg-u1", Reading::Keys(vec!["u0".into(), "u1".into()]));
+        let urgent_out = tick(&mut u_state, &mut u_doser, &env(&urgent_clock), &u_fake);
+        assert_eq!(
+            urgent_out.fired,
+            vec![("vg-u1".to_string(), Kind::GroupKeyword)]
+        );
+        assert_eq!(kinds(&urgent_out), vec![What::Alert]);
+
+        // No horário de silêncio (23h00), mesmo urgente fica segurado até 7h00.
+        let night_clock = FakeClock::at(2026, 12, 7, 23, 0);
+        u_state.vigias[0].next_ms = night_clock.now_ms();
+        u_state.vigias[0].last_alert_ms = 0;
+        u_fake.set(
+            "vg-u1",
+            Reading::Keys(vec!["u0".into(), "u1".into(), "u2".into()]),
+        );
+        let night_out = tick(&mut u_state, &mut u_doser, &env(&night_clock), &u_fake);
+        assert_eq!(night_out.fired.len(), 1);
+        assert!(night_out.released.is_empty(), "silêncio segura até 7h");
+        let morning_clock = FakeClock::at(2026, 12, 8, 7, 0);
+        let morning_out = tick(&mut u_state, &mut u_doser, &env(&morning_clock), &u_fake);
+        assert_eq!(kinds(&morning_out), vec![What::Alert]);
     }
 }
