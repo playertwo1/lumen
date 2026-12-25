@@ -137,6 +137,19 @@ export function applyNanobotEvent(
       error: null,
     };
   }
+  if (event.kind === "note") {
+    const text = event.text ?? "";
+    const id = event.messageId ?? `nb-note-${Date.now()}`;
+    const alreadySaved = state.messages.some((m) => m.id === id);
+    if (!text || alreadySaved) return state;
+    return {
+      ...state,
+      messages: [
+        ...state.messages,
+        { id, role: "note", content: text, ts: Date.now() },
+      ],
+    };
+  }
   if (event.kind === "error") {
     if (status) status.busy = false;
     return {

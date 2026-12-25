@@ -1785,7 +1785,7 @@ export interface NanobotSendAck {
 }
 
 export interface NanobotStreamEvent {
-  kind: "start" | "delta" | "done" | "error";
+  kind: "start" | "delta" | "done" | "error" | "note";
   messageId: string | null;
   text: string | null;
   stopReason: string | null;
