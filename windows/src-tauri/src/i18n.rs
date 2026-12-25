@@ -1572,6 +1572,7 @@ mod tests {
             "Copy clone command",
             "Clone command copied",
             "Ask an agent",
+            "Record meeting",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

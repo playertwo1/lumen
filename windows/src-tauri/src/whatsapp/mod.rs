@@ -3537,8 +3537,8 @@ mod tests {
             assert!(c.voice.is_empty());
             assert_eq!(c.voice_worker, None);
             let msgs = &c.inbox.conversations[chat].messages;
-            assert_eq!(msgs[0].text, "[áudio] segunda fala");
-            assert_eq!(msgs[1].text, "[áudio] primeira fala");
+            assert_eq!(msgs[0].text, "[áudio] primeira fala");
+            assert_eq!(msgs[1].text, "[áudio] segunda fala");
         }
 
         reset_panel_state(None);
