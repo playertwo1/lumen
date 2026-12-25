@@ -94,6 +94,20 @@ function toolCallItem(tc: NanobotToolCall): HTMLElement {
   );
 }
 
+function delegationSignature(card: NanobotDelegationCard): string {
+  return JSON.stringify([
+    card.propostaId,
+    card.requestId,
+    card.agente,
+    card.rotulo,
+    card.pasta,
+    card.tarefa,
+    card.status,
+    card.error ?? "",
+    card.shownAt,
+  ]);
+}
+
 function delegationCard(
   card: NanobotDelegationCard,
   cb: NanobotPaneCallbacks,
@@ -640,13 +654,18 @@ export function createNanobotPaneController(
     },
   });
 
-  const stopClearBtn = h("button", {
-    type: "button",
-    class: "pn-btn pn-nb-clear",
-    "data-focus-key": "nanobot:clear",
-    text: t("Stop and clear"),
-    onclick: () => cb.onClear(),
-  }) as HTMLButtonElement;
+  const stopClearBtn = armedActionButton({
+    idleText: t("Stop and clear"),
+    armedText: t("Confirm: clear conversation"),
+    manageBusy: false,
+    attrs: {
+      class: "pn-btn pn-nb-clear",
+      "data-focus-key": "nanobot:clear",
+    },
+    onConfirm: () => {
+      cb.onClear();
+    },
+  });
 
   const head = h(
     "div",
@@ -673,7 +692,7 @@ export function createNanobotPaneController(
   let emptyEl: HTMLElement | null = null;
   const messageNodes = new Map<string, HTMLElement>();
   let toolCallEls: HTMLElement[] = [];
-  let delegationEls: HTMLElement[] = [];
+  const delegationNodes = new Map<string, { el: HTMLElement; sig: string }>();
   let streamingEl: HTMLElement | null = null;
   let streamingTextEl: HTMLElement | null = null;
 
@@ -828,10 +847,13 @@ export function createNanobotPaneController(
     if (busy) {
       clearBtn.disarm();
       if (clearBtn.el.parentNode) clearBtn.el.remove();
-      stopClearBtn.textContent = t("Stop and clear");
-      if (stopClearBtn.parentNode !== head) head.append(stopClearBtn);
+      if (stopClearBtn.el.parentNode !== head) head.append(stopClearBtn.el);
+      if (stopClearBtn.state === "idle") {
+        stopClearBtn.setIdleText(t("Stop and clear"));
+      }
     } else if (hasMessages) {
-      if (stopClearBtn.parentNode) stopClearBtn.remove();
+      stopClearBtn.disarm();
+      if (stopClearBtn.el.parentNode) stopClearBtn.el.remove();
       if (clearBtn.el.parentNode !== head) head.append(clearBtn.el);
       setDisabled(clearBtn.el, false);
       if (clearBtn.state === "idle") {
@@ -839,8 +861,9 @@ export function createNanobotPaneController(
       }
     } else {
       clearBtn.disarm();
+      stopClearBtn.disarm();
       if (clearBtn.el.parentNode) clearBtn.el.remove();
-      if (stopClearBtn.parentNode) stopClearBtn.remove();
+      if (stopClearBtn.el.parentNode) stopClearBtn.el.remove();
     }
   }
 
@@ -951,8 +974,8 @@ export function createNanobotPaneController(
       messageNodes.clear();
       for (const el of toolCallEls) el.remove();
       toolCallEls = [];
-      for (const el of delegationEls) el.remove();
-      delegationEls = [];
+      for (const entry of delegationNodes.values()) entry.el.remove();
+      delegationNodes.clear();
       removeStreamingBubble();
       ensureEmptyNotice();
       return;
@@ -970,8 +993,42 @@ export function createNanobotPaneController(
     for (const el of toolCallEls) el.remove();
     toolCallEls = state.toolCalls.map((tc) => toolCallItem(tc));
 
-    for (const el of delegationEls) el.remove();
-    delegationEls = state.delegations.map((card) => delegationCard(card, cb));
+    const nextDelegationIds = new Set(
+      state.delegations.map((c) => c.propostaId),
+    );
+    for (const [id, entry] of delegationNodes) {
+      if (!nextDelegationIds.has(id)) {
+        entry.el.remove();
+        delegationNodes.delete(id);
+      }
+    }
+    const delegationEls: HTMLElement[] = [];
+    for (const card of state.delegations) {
+      const sig = delegationSignature(card);
+      let entry = delegationNodes.get(card.propostaId);
+      if (!entry) {
+        entry = { el: delegationCard(card, cb), sig };
+        delegationNodes.set(card.propostaId, entry);
+      } else if (entry.sig !== sig) {
+        const active = document.activeElement as HTMLElement | null;
+        const focusCls =
+          active && entry.el.contains(active)
+            ? active.classList.contains("pn-nb-delegation-approve")
+              ? ".pn-nb-delegation-approve"
+              : active.classList.contains("pn-nb-delegation-deny")
+                ? ".pn-nb-delegation-deny"
+                : null
+            : null;
+        const nextEl = delegationCard(card, cb);
+        entry.el.replaceWith(nextEl);
+        if (focusCls) {
+          (nextEl.querySelector(focusCls) as HTMLElement | null)?.focus();
+        }
+        entry = { el: nextEl, sig };
+        delegationNodes.set(card.propostaId, entry);
+      }
+      delegationEls.push(entry.el);
+    }
 
     const expectedNodes: HTMLElement[] = [];
     for (const msg of messages) {
@@ -1171,9 +1228,10 @@ export function createNanobotPaneController(
       destroyed = true;
       pin.destroy();
       clearBtn.disarm();
+      stopClearBtn.disarm();
       messageNodes.clear();
       toolCallEls = [];
-      delegationEls = [];
+      delegationNodes.clear();
       streamingEl = null;
       streamingTextEl = null;
       pickerEl = null;

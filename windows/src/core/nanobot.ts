@@ -71,13 +71,16 @@ export function hydrateNanobotDelegations(
   incoming: NanobotDelegationEvent[] | undefined,
   now = nowTimestamp(),
 ): NanobotDelegationCard[] {
-  if (!incoming?.length) return prev;
+  if (incoming == null) return prev;
+  if (incoming.length === 0) return [];
   const shownById = new Map(prev.map((d) => [d.propostaId, d.shownAt]));
   return incoming.map((ev) => ({
     ...ev,
     shownAt: shownById.get(ev.propostaId) ?? now,
   }));
 }
+
+const MAX_TOOL_CALLS = 20;
 
 function upsertToolCall(
   list: NanobotToolCall[],
@@ -96,7 +99,7 @@ function upsertToolCall(
     next[idx] = updated;
     return next;
   }
-  return [
+  const next = [
     ...list,
     {
       toolCallId: ev.toolCallId,
@@ -105,6 +108,9 @@ function upsertToolCall(
       kind: ev.kind ?? null,
     },
   ];
+  return next.length > MAX_TOOL_CALLS
+    ? next.slice(next.length - MAX_TOOL_CALLS)
+    : next;
 }
 
 function upsertDelegation(

@@ -1319,6 +1319,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       st.nanobot = {
         ...st.nanobot,
         messages: [],
+        delegations: [],
+        toolCalls: [],
         streamingId: null,
         streamingText: "",
         error: null,

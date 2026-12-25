@@ -1194,7 +1194,7 @@ async fn handle_propor_delegacao(
         return err_reply("Já existe um pedido externo de delegação aguardando aprovação.".into());
     }
     let guard = PropostaPendenteGuard(Arc::clone(&delegacao.pendente));
-    let (run_id, mut run_cancel_rx) = runtime.begin_run();
+    let (run_id, mut run_cancel_rx) = runtime.begin_side_run();
     let run_guard = RunFinishGuard {
         runtime: runtime.clone(),
         run_id,
@@ -4492,7 +4492,10 @@ mod tests {
             .unwrap();
         assert!(!request_id.is_empty());
         assert!(seen_run_id.load(Ordering::SeqCst) > 0);
-        assert!(runtime.has_active_run());
+        assert!(
+            !runtime.has_active_run(),
+            "a proposta não ocupa o turno do chat"
+        );
         assert!(delegacao.pendente.load(Ordering::SeqCst));
 
         // Simula ativação da pausa global: sinaliza pausa e dispara MochiRuntime::cancel_execution.

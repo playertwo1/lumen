@@ -2511,7 +2511,10 @@ pub fn run() {
                 fullscreen::shutdown();
                 phone_link::stop_on_exit(app);
                 mochi::shutdown(app);
-                nanobot::shutdown(app);
+                // Fechando o app: espera a limpeza, senão o texto da conversa ficaria no disco.
+                if let Some(limpeza) = nanobot::shutdown(app) {
+                    let _ = limpeza.join();
+                }
                 google::shutdown(app);
                 notes::shutdown(app);
                 tasks::shutdown(app);

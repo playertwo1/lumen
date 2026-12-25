@@ -256,6 +256,7 @@ function messageText(): string | null {
 
 const MESSAGE_FONT = "500 12px system-ui, 'Segoe UI', sans-serif";
 const BADGE_FONT = "600 12px system-ui, 'Segoe UI', sans-serif";
+const MAX_MODE_BADGE_WIDTH = 140;
 
 function measure(text: string, font = MESSAGE_FONT): number {
   const c = document.createElement("canvas").getContext("2d");
@@ -301,8 +302,10 @@ function openLength(l: Look): number {
       }
       if (state.activeModeName) {
         if (vertical()) return 186;
-        const badgeWidth =
-          measure(modeBadgeLabel(state.activeModeName), BADGE_FONT) + 12;
+        const badgeWidth = Math.min(
+          MAX_MODE_BADGE_WIDTH,
+          measure(modeBadgeLabel(state.activeModeName), BADGE_FONT) + 12,
+        );
         return clampHorizontalLength(Math.max(204, 168 + badgeWidth));
       }
       return 158;
@@ -316,8 +319,10 @@ function openLength(l: Look): number {
       }
       if (state.activeModeName) {
         if (vertical()) return 146;
-        const badgeWidth =
-          measure(modeBadgeLabel(state.activeModeName), BADGE_FONT) + 12;
+        const badgeWidth = Math.min(
+          MAX_MODE_BADGE_WIDTH,
+          measure(modeBadgeLabel(state.activeModeName), BADGE_FONT) + 12,
+        );
         return clampHorizontalLength(Math.max(164, 128 + badgeWidth));
       }
       return 118;

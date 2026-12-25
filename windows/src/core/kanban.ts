@@ -1044,6 +1044,22 @@ function buildBlockState(
   return { executionBlocked: false, blockReason: null };
 }
 
+function isOrbitCanonicalLocked(
+  item: Pick<TechCardProjection, "origin" | "orbitCard" | "card">,
+): boolean {
+  if (item.origin === "orbit" && item.orbitCard) {
+    return (
+      item.orbitCard.done ||
+      item.orbitCard.column === "feito" ||
+      item.orbitCard.column === "nao"
+    );
+  }
+  if (item.origin === "card" && item.card && isOrbitCard(item.card)) {
+    return item.card.column === "feito" || item.card.column === "nao";
+  }
+  return false;
+}
+
 /**
  * Projeta os mesmos cartões, pendências do Orbit e tarefas do quadro pessoal no quadro técnico por projeto.
  * Não cria IDs novos, não grava em disco e não altera os objetos originais.
@@ -1145,7 +1161,9 @@ export function projectTechnicalBoard(
       humanOnly,
       executionBlocked,
       blockReason,
-      canReopen: techColumn === "concluido",
+      canReopen:
+        techColumn === "concluido" &&
+        !(isOrbitCard(card) && canonicalTerminalOrDeferred),
       originalIndex: idx++,
       summaryText: card.summary ?? null,
       card,
@@ -1187,7 +1205,7 @@ export function projectTechnicalBoard(
       humanOnly,
       executionBlocked,
       blockReason,
-      canReopen: techColumn === "concluido",
+      canReopen: !canonicalTerminalOrDeferred && techColumn === "concluido",
       originalIndex: idx++,
       orbitCard,
     });
@@ -1342,13 +1360,11 @@ function matchesProjectedTechItem(
   }
   if (item.origin === "github") {
     if (sourceFilter !== "all" && sourceFilter !== "github") return false;
-    const q = searchQuery.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      item.title.toLowerCase().includes(q) ||
-      item.project.toLowerCase().includes(q) ||
-      (item.summaryText ?? "").toLowerCase().includes(q)
-    );
+    return matchesSearch(searchQuery, [
+      item.title,
+      item.project,
+      item.summaryText,
+    ]);
   }
   return sourceFilter === "all" && searchQuery.trim() === "";
 }
@@ -1482,7 +1498,7 @@ export function techWipStatus(
 }
 
 export function techMoveTargets(item: TechCardProjection): TechColumn[] {
-  if (item.readOnly) return [];
+  if (item.readOnly || isOrbitCanonicalLocked(item)) return [];
   return TECH_COLUMN_ORDER.filter((col) => col !== item.techColumn);
 }
 
@@ -1504,6 +1520,14 @@ export function canMoveTechItem(
 ): TechMoveValidation {
   if (item.readOnly) {
     return { ok: false, reason: t("GitHub triage items are read-only.") };
+  }
+  if (isOrbitCanonicalLocked(item)) {
+    return {
+      ok: false,
+      reason: t(
+        "Orbit items already completed or deferred cannot be moved here.",
+      ),
+    };
   }
   if (item.techColumn === to) {
     return { ok: false, reason: t("The card is already in this column.") };
@@ -1843,7 +1867,7 @@ export function applyMcSnapshot(
     return {
       ...item,
       techColumn,
-      canReopen: techColumn === "concluido",
+      canReopen: techColumn === "concluido" && !isOrbitCanonicalLocked(item),
       humanOnly: item.humanOnly || tarefa.human_only,
       executionBlocked,
       blockReason,

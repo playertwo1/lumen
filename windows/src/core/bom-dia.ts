@@ -451,8 +451,8 @@ class FalasController {
         }
         if (!decision.allowed) continue;
         if (!this.quiet()) return;
+        if (!this.show(host, falaParaMostrar)) return;
         removerAdiada(item.kind, item.targetHash);
-        this.show(host, falaParaMostrar);
         break;
       }
     } finally {

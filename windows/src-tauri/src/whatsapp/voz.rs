@@ -79,8 +79,8 @@ impl Job {
     }
 }
 
-/// Os áudios por transcrever, um por vez (`pop`): os curtos na frente dos longos e, em cada fila,
-/// em ordem de chegada (FIFO) para não deixar áudios mais antigos para trás.
+/// Os áudios por transcrever, um por vez (`pop`): os curtos na frente dos longos e, em cada fila, o
+/// que chegou por último primeiro (é o que o dono está esperando ler).
 #[derive(Debug, Default)]
 pub struct Queue {
     short: VecDeque<Job>,
@@ -112,7 +112,7 @@ impl Queue {
     }
 
     pub fn pop(&mut self) -> Option<Job> {
-        let job = self.short.pop_front().or_else(|| self.long.pop_front());
+        let job = self.short.pop_back().or_else(|| self.long.pop_back());
         self.in_flight = job.as_ref().map(|j| (j.chat.clone(), j.id.clone()));
         job
     }
@@ -526,7 +526,7 @@ pub(super) mod tests {
         assert!(!q.push(job("curto1", Some(SHORT_SECS))));
         assert_eq!(q.len(), 4);
         let order: Vec<String> = std::iter::from_fn(|| q.pop()).map(|j| j.id).collect();
-        assert_eq!(order, ["curto1", "curto2", "longo", "sem-duracao"]);
+        assert_eq!(order, ["curto2", "curto1", "sem-duracao", "longo"]);
         assert!(q.is_empty());
         assert!(
             !q.push(job("longo", Some(SHORT_SECS + 1))),
@@ -552,18 +552,18 @@ pub(super) mod tests {
         assert_eq!(keys.len(), 2);
 
         let first = q.pop().unwrap();
-        assert_eq!(first.id, "a1");
+        assert_eq!(first.id, "a2");
         let keys = q.pending_keys();
         assert!(
-            keys.contains(&("c".into(), "a1".into())),
+            keys.contains(&("c".into(), "a2".into())),
             "continua pendente enquanto está em transcrição"
         );
-        assert!(keys.contains(&("c".into(), "a2".into())));
+        assert!(keys.contains(&("c".into(), "a1".into())));
 
-        q.finish("c", "a1");
+        q.finish("c", "a2");
         let keys = q.pending_keys();
-        assert!(!keys.contains(&("c".into(), "a1".into())));
-        assert!(keys.contains(&("c".into(), "a2".into())));
+        assert!(!keys.contains(&("c".into(), "a2".into())));
+        assert!(keys.contains(&("c".into(), "a1".into())));
         assert_eq!(keys.len(), 1);
     }
 

@@ -21,8 +21,12 @@ document.visibilityState = "hidden";
 window.addEventListener = () => {};
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
-const { applyNanobotEvent, createNanobotViewState, isNanobotReady } =
-  await import("../src/core/nanobot.ts");
+const {
+  applyNanobotEvent,
+  createNanobotViewState,
+  hydrateNanobotDelegations,
+  isNanobotReady,
+} = await import("../src/core/nanobot.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
 const { State } = await import("../src/core/state.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
@@ -1497,6 +1501,12 @@ test("usuário pode recuperar turno travado ou ocupado em nanobotPane usando Par
 
   clearBtn.fire("click");
   await flush();
+  assert.equal(cleared, 0, "primeiro clique em Parar e limpar só arma");
+  assert.ok(clearBtn.classList.contains("is-armed"));
+  assert.match(clearBtn.textContent, /Confirmar: limpar conversa/);
+
+  clearBtn.fire("click");
+  await flush();
 
   assert.equal(cleared, 1);
   assert.equal(page.find(".pn-nb-msg").length, 0);
@@ -1724,4 +1734,209 @@ test("delegação inline: transições de estado, tool_call/tool_call_update, gu
   // Ao fechar o painel, State.painelNanobotVisible volta para false (fallback para modal da ilha).
   painel.setShown(false);
   assert.equal(State.painelNanobotVisible, false);
+});
+
+test("limpar conversa zera delegations e toolCalls, hydrate distingue ausente de vazia e toolCalls limita a 20", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  const cardA = {
+    propostaId: "prop-a",
+    requestId: "mochi-a",
+    agente: "codex",
+    rotulo: "Codex",
+    pasta: "C:\\sintetico\\repo-a",
+    tarefa: "Tarefa A",
+    status: "pending",
+    error: null,
+  };
+  const hydrated = hydrateNanobotDelegations([], [cardA], 500);
+  assert.equal(hydrated.length, 1);
+  assert.equal(hydrated[0].shownAt, 500);
+
+  // Lista ausente (undefined) mantém o estado anterior.
+  assert.equal(hydrateNanobotDelegations(hydrated, undefined, 900), hydrated);
+
+  // Lista vazia ([]) limpa explicitamente.
+  assert.deepEqual(hydrateNanobotDelegations(hydrated, [], 900), []);
+
+  // upsertToolCall guarda no máximo os 20 últimos.
+  let s = { ...createNanobotViewState(), status: readyStatus() };
+  for (let i = 1; i <= 25; i++) {
+    s = applyNanobotEvent(s, {
+      kind: "tool_call",
+      messageId: "m-1",
+      text: null,
+      stopReason: null,
+      error: null,
+      toolCall: {
+        toolCallId: `tc-${i}`,
+        title: `tool-${i}`,
+        status: "pending",
+        kind: "execute",
+      },
+    });
+  }
+  assert.equal(s.toolCalls.length, 20);
+  assert.equal(s.toolCalls[0].toolCallId, "tc-6");
+  assert.equal(s.toolCalls[19].toolCallId, "tc-25");
+
+  // clearNanobot zera delegations e toolCalls no estado e na UI.
+  let cleared = 0;
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [{ id: "m-1", role: "user", content: "Oi", ts: 1 }],
+      delegations: [cardA],
+    }),
+    nanobot_clear: () => {
+      cleared++;
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  emit("nanobot:event", {
+    kind: "tool_call",
+    messageId: "m-1",
+    text: null,
+    stopReason: null,
+    error: null,
+    toolCall: {
+      toolCallId: "tc-clear",
+      title: "propor_delegacao",
+      status: "in_progress",
+      kind: "execute",
+    },
+  });
+  await flush();
+
+  assert.equal(page.find(".pn-nb-delegation").length, 1);
+  assert.equal(page.find(".pn-nb-tool-call").length, 1);
+
+  const clearBtn = page.find(".pn-nb-clear")[0];
+  clearBtn.fire("click");
+  await flush();
+  assert.equal(cleared, 0);
+  clearBtn.fire("click");
+  await flush();
+
+  assert.equal(cleared, 1);
+  assert.equal(page.find(".pn-nb-delegation").length, 0);
+  assert.equal(page.find(".pn-nb-tool-call").length, 0);
+  assert.equal(page.find(".pn-nb-msg").length, 0);
+});
+
+test("cartão de delegação é reaproveitado por propostaId e mantém foco em Aprovar/Negar em outros eventos", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  const card1 = {
+    propostaId: "prop-focus-1",
+    requestId: "mochi-f-1",
+    agente: "codex",
+    rotulo: "Codex",
+    pasta: "C:\\sintetico\\repo-1",
+    tarefa: "Primeira tarefa",
+    status: "pending",
+    error: null,
+  };
+  const card2 = {
+    propostaId: "prop-focus-2",
+    requestId: "mochi-f-2",
+    agente: "claude",
+    rotulo: "Claude Code",
+    pasta: "C:\\sintetico\\repo-2",
+    tarefa: "Segunda tarefa",
+    status: "pending",
+    error: null,
+  };
+
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [],
+      delegations: [card1],
+    }),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const card1Before = page
+    .find(".pn-nb-delegation")
+    .find((el) => el.getAttribute("data-proposta-id") === "prop-focus-1");
+  const approveBtnBefore = card1Before.find(".pn-nb-delegation-approve")[0];
+  approveBtnBefore.focus();
+  assert.equal(document.activeElement, approveBtnBefore);
+
+  // Eventos não relacionados (tool_call, note e outro cartão) não recriam card1 nem perdem o foco.
+  emit("nanobot:event", {
+    kind: "tool_call",
+    messageId: "m-1",
+    text: null,
+    stopReason: null,
+    error: null,
+    toolCall: {
+      toolCallId: "tc-1",
+      title: "status_delegacao",
+      status: "completed",
+      kind: "read",
+    },
+  });
+  emit("nanobot:event", {
+    kind: "note",
+    messageId: "n-1",
+    text: "Nota lateral",
+    stopReason: null,
+    error: null,
+  });
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: card2,
+  });
+  await flush();
+
+  const card1After = page
+    .find(".pn-nb-delegation")
+    .find((el) => el.getAttribute("data-proposta-id") === "prop-focus-1");
+  assert.equal(card1After, card1Before, "nó do cartão inalterado deve ser reaproveitado");
+  assert.equal(
+    document.activeElement,
+    approveBtnBefore,
+    "foco no botão Aprovar deve ser preservado",
+  );
+
+  // Mudança de status em card2 substitui apenas card2, mantendo card1 intacto.
+  const card2Before = page
+    .find(".pn-nb-delegation")
+    .find((el) => el.getAttribute("data-proposta-id") === "prop-focus-2");
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: { ...card2, status: "denied" },
+  });
+  await flush();
+
+  const card2After = page
+    .find(".pn-nb-delegation")
+    .find((el) => el.getAttribute("data-proposta-id") === "prop-focus-2");
+  const card1Final = page
+    .find(".pn-nb-delegation")
+    .find((el) => el.getAttribute("data-proposta-id") === "prop-focus-1");
+  assert.notEqual(card2After, card2Before, "cartão alterado deve atualizar o nó");
+  assert.equal(card1Final, card1Before, "cartão irmão inalterado segue o mesmo nó");
+  assert.equal(document.activeElement, approveBtnBefore);
 });

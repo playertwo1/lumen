@@ -1680,19 +1680,43 @@ pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, Strin
     res
 }
 
-/// Marca um aviso aberto como `Dismissed` sem gerar erro se já foi tratado (usado ao concluir uma
-/// ação preparada correspondente na fila "Esperando você").
-pub(crate) fn dismiss_notice_silently(key: &str) {
-    let mut rt = runtime();
-    if let Some(aviso) = rt
-        .state
+fn dismiss_notice_in(state: &mut State, key: &str) -> bool {
+    if key.is_empty() {
+        return false;
+    }
+    if key.ends_with(':') {
+        let mut changed = false;
+        for aviso in state
+            .avisos
+            .iter_mut()
+            .filter(|a| a.key.starts_with(key) && a.state == AState::New)
+        {
+            aviso.state = AState::Dismissed;
+            changed = true;
+        }
+        changed
+    } else if let Some(aviso) = state
         .avisos
         .iter_mut()
         .find(|a| a.key == key && a.state == AState::New)
     {
         aviso.state = AState::Dismissed;
+        true
+    } else {
+        false
+    }
+}
+
+/// Marca um aviso aberto como `Dismissed` sem gerar erro se já foi tratado (usado ao concluir uma
+/// ação preparada correspondente na fila "Esperando você"). Chaves terminadas em `:` (ex.:
+/// `cobrar:{mail_id}:`) descartam os avisos abertos com esse prefixo.
+pub(crate) fn dismiss_notice_silently(key: &str) -> bool {
+    let mut rt = runtime();
+    let changed = dismiss_notice_in(&mut rt.state, key);
+    if changed {
         persist(&rt.state);
     }
+    changed
 }
 
 /// Registra um resultado opaco vindo da ilha ou do Hub.
@@ -1984,7 +2008,6 @@ fn build_email_promise_reply_draft(
             s.sent
                 .iter()
                 .find(|m| m.thread_opaque_id == chat_id && m.msg_opaque_id == msg_id)
-                .or_else(|| s.sent.iter().find(|m| m.thread_opaque_id == chat_id))
         })
         .map(|m| promessa::clean_email_text(&m.preview))
         .unwrap_or_default();
@@ -4759,6 +4782,64 @@ mod tests {
         assert_eq!(
             fallback,
             "Olá! Passando para dar retorno sobre o que combinamos."
+        );
+        // Mensagem da promessa ausente com outra mensagem na mesma conversa: não cita outro e-mail.
+        let missing_msg =
+            build_email_promise_reply_draft(Some(&snap), "em-promchan000001", "em-msg-inexistente");
+        assert_eq!(
+            missing_msg,
+            "Olá! Passando para dar retorno sobre o que combinamos."
+        );
+    }
+
+    #[test]
+    fn dismiss_notice_in_matches_exact_key_or_colon_prefix_without_crossing_ids() {
+        let mut state = State::default();
+        let now = 1_700_000_000_000;
+        for (key, kind, chat_id) in [
+            ("espera:c1:m1", Kind::Waiting, "c1"),
+            ("cobrar:em-abc:em-1", Kind::FollowUp, "em-abc"),
+            ("cobrar:em-abcd:em-2", Kind::FollowUp, "em-abcd"),
+        ] {
+            state.push_aviso(Aviso {
+                key: key.into(),
+                kind,
+                chat_id: chat_id.into(),
+                ref_id: "r1".into(),
+                at_ms: now,
+                state: AState::New,
+            });
+        }
+        assert!(dismiss_notice_in(&mut state, "cobrar:em-abc:"));
+        assert!(!dismiss_notice_in(&mut state, "cobrar:em-abc:"));
+        assert_eq!(
+            state
+                .avisos
+                .iter()
+                .find(|a| a.key == "cobrar:em-abc:em-1")
+                .unwrap()
+                .state,
+            AState::Dismissed
+        );
+        assert_eq!(
+            state
+                .avisos
+                .iter()
+                .find(|a| a.key == "cobrar:em-abcd:em-2")
+                .unwrap()
+                .state,
+            AState::New
+        );
+        assert!(dismiss_notice_in(&mut state, "espera:c1:m1"));
+        assert!(!dismiss_notice_in(&mut state, "espera:c1:m2"));
+        assert_eq!(
+            state
+                .avisos
+                .iter()
+                .find(|a| a.key == "espera:c1:m1")
+                .unwrap()
+                .state,
+            AState::Dismissed
         );
     }
 }

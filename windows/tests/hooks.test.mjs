@@ -1724,3 +1724,56 @@ test("propor_delegacao fica no cartão inline com a aba Agentes visível e cai n
   assert.equal(State.pendingApproval?.requestId, "mochi-deleg-modal");
   assert.deepEqual(asked, ["alert:approval"]);
 });
+
+test("propor_delegacao só suprime alerta/toast quando a janela está visível e com foco", () => {
+  const prevDoc = globalThis.document;
+  try {
+    State.painelNanobotVisible = true;
+
+    // Janela oculta -> alerta não é suprimido.
+    globalThis.document = { visibilityState: "hidden", hasFocus: () => true };
+    hook({
+      hook_event_name: "PermissionRequest",
+      coucou_kind: "mochi_tool",
+      request_id: "mochi-deleg-hidden",
+      tool_name: "propor_delegacao",
+      mochi_summary: "Delegar com janela oculta",
+      mochi_risk: "high",
+      mochi_allow_always: false,
+    });
+    assert.deepEqual(asked, ["alert:approval"]);
+    emit("approval-decided", "mochi-deleg-hidden");
+
+    // Janela visível, mas sem foco -> alerta não é suprimido.
+    asked = [];
+    globalThis.document = { visibilityState: "visible", hasFocus: () => false };
+    hook({
+      hook_event_name: "PermissionRequest",
+      coucou_kind: "mochi_tool",
+      request_id: "mochi-deleg-unfocused",
+      tool_name: "propor_delegacao",
+      mochi_summary: "Delegar sem foco",
+      mochi_risk: "high",
+      mochi_allow_always: false,
+    });
+    assert.deepEqual(asked, ["alert:approval"]);
+    emit("approval-decided", "mochi-deleg-unfocused");
+
+    // Janela visível e com foco -> alerta é suprimido (fica inline no nanobot).
+    asked = [];
+    globalThis.document = { visibilityState: "visible", hasFocus: () => true };
+    hook({
+      hook_event_name: "PermissionRequest",
+      coucou_kind: "mochi_tool",
+      request_id: "mochi-deleg-active",
+      tool_name: "propor_delegacao",
+      mochi_summary: "Delegar com foco e visível",
+      mochi_risk: "high",
+      mochi_allow_always: false,
+    });
+    assert.deepEqual(asked, []);
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+});

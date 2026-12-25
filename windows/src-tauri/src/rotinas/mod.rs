@@ -1126,15 +1126,19 @@ fn dispensar_passo_pendente_na_loja(
     loja: &mut Loja,
     routine_id: &str,
     step_index: usize,
+    escopo_gatilho: Option<&str>,
     agora_ms: i64,
 ) -> bool {
     let Some(r) = loja.achar_mut(routine_id) else {
         return false;
     };
-    let corresponde = r
-        .pendente
-        .as_ref()
-        .is_some_and(|cp| cp.indice == step_index);
+    let corresponde = r.pendente.as_ref().is_some_and(|cp| {
+        cp.indice == step_index
+            && match escopo_gatilho.filter(|s| !s.is_empty()) {
+                Some(escopo) => cp.escopo_gatilho == escopo,
+                None => true,
+            }
+    });
     if !corresponde {
         return false;
     }
@@ -1150,10 +1154,21 @@ fn dispensar_passo_pendente_na_loja(
 
 /// Limpa o checkpoint pendente de uma rotina quando o dono dispensa o cartão `RoutineStep`,
 /// marca a última execução como `cancelada` e avisa o Hub.
-pub(crate) fn dispensar_passo_pendente(routine_id: &str, step_index: usize, agora_ms: i64) {
+pub(crate) fn dispensar_passo_pendente(
+    routine_id: &str,
+    step_index: usize,
+    escopo_gatilho: Option<&str>,
+    agora_ms: i64,
+) {
     let alterou = {
         let mut l = loja();
-        let alterou = dispensar_passo_pendente_na_loja(&mut l, routine_id, step_index, agora_ms);
+        let alterou = dispensar_passo_pendente_na_loja(
+            &mut l,
+            routine_id,
+            step_index,
+            escopo_gatilho,
+            agora_ms,
+        );
         if alterou {
             persistir(&l);
         }
@@ -3066,6 +3081,7 @@ mod tests {
             &mut recarregada,
             &rid,
             step_idx,
+            Some(dia.as_str()),
             t_restart + 1_000
         ));
         assert!(recarregada.achar(&id).unwrap().pendente.is_none());
@@ -3968,5 +3984,68 @@ mod tests {
                 "{fn_name} deve emitir prepared-actions-changed quando cartões mudarem"
             );
         }
+    }
+
+    #[test]
+    fn dispensar_passo_pendente_na_loja_preserva_checkpoint_de_outro_dia() {
+        let mut l = Loja::default();
+        let reg = modelo::testes::registro();
+        let t0 = 1_800_000_000_000;
+        let id = l
+            .salvar(
+                Entrada {
+                    id: None,
+                    nome: "Diária".into(),
+                    passos: vec![Passo {
+                        ferramenta: "t_medio".into(),
+                        argumentos: json!({ "etiqueta": "d-1" }),
+                    }],
+                    horario: Some(Horario {
+                        hora: 8,
+                        minuto: 0,
+                        ..Horario::default()
+                    }),
+                    vigia: None,
+                },
+                &reg,
+                t0,
+            )
+            .unwrap();
+        let imp = l.achar(&id).unwrap().impressao();
+        l.aprovar(&id, &imp, &reg, t0).unwrap();
+        l.achar_mut(&id).unwrap().pendente = Some(CheckpointPendente {
+            origem: crate::prepared_actions::ActionSource::ScheduledCheck,
+            escopo_gatilho: "2026-12-20".into(),
+            dia: "2026-12-20".into(),
+            impressao_aprovada: imp,
+            indice: 0,
+            ferramenta: "t_medio".into(),
+            argumentos: json!({ "etiqueta": "d-1" }),
+            risco: RiskLevel::Medium,
+            resumo_simulacao: "Ação".into(),
+            resumos_anteriores: Vec::new(),
+            criado_em_ms: t0,
+            expira_em_ms: t0 + crate::prepared_actions::DRAFT_TTL_MS,
+        });
+
+        // Cartão antigo do dia anterior no mesmo índice não pode cancelar o checkpoint novo.
+        assert!(!dispensar_passo_pendente_na_loja(
+            &mut l,
+            &id,
+            0,
+            Some("2026-12-19"),
+            t0 + 1_000
+        ));
+        assert!(l.achar(&id).unwrap().pendente.is_some());
+
+        // Mesmo dia/escopo cancela normalmente.
+        assert!(dispensar_passo_pendente_na_loja(
+            &mut l,
+            &id,
+            0,
+            Some("2026-12-20"),
+            t0 + 2_000
+        ));
+        assert!(l.achar(&id).unwrap().pendente.is_none());
     }
 }

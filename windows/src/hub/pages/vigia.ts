@@ -1733,14 +1733,23 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         }) as HTMLInputElement;
         cdInput.value = String(editCooldownMin);
         const updateCooldown = () => {
-          editCooldownMin = clampInterval(
-            Number(cdInput.value),
-            minInterval,
-            maxInterval,
-          );
+          const raw = cdInput.value.trim();
+          if (raw === "") return;
+          const parsed = Number(raw);
+          if (!Number.isFinite(parsed)) return;
+          editCooldownMin = clampInterval(parsed, minInterval, maxInterval);
+        };
+        const restoreEmptyCooldown = () => {
+          if (cdInput.value.trim() === "") {
+            cdInput.value = String(editCooldownMin);
+          }
         };
         cdInput.addEventListener("input", updateCooldown);
-        cdInput.addEventListener("change", updateCooldown);
+        cdInput.addEventListener("change", () => {
+          updateCooldown();
+          restoreEmptyCooldown();
+        });
+        cdInput.addEventListener("blur", restoreEmptyCooldown);
         const urgentToggle = toggle(
           editUrgent,
           (on) => {

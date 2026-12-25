@@ -574,6 +574,16 @@ export function registerHookHandlers(island: Island) {
   });
 }
 
+function isWindowActiveForInlineApproval(): boolean {
+  if (typeof document === "undefined") return true;
+  const visible =
+    typeof document.visibilityState !== "string" ||
+    document.visibilityState === "visible";
+  const focused =
+    typeof document.hasFocus !== "function" || document.hasFocus();
+  return visible && focused;
+}
+
 function handleMochiPermissionRequest(island: Island, payload: HookPayload) {
   const requestId = payload.request_id ?? "";
   if (
@@ -632,7 +642,9 @@ function handleMochiPermissionRequest(island: Island, payload: HookPayload) {
   };
 
   const inlineInNanobot =
-    tool === "propor_delegacao" && State.painelNanobotVisible;
+    tool === "propor_delegacao" &&
+    State.painelNanobotVisible &&
+    isWindowActiveForInlineApproval();
 
   armRequestTimeout(island, requestId);
   Sound.play("approval");

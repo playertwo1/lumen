@@ -1943,6 +1943,48 @@ test("named mode badges size horizontal capsules to measured label width, clamp 
   assert.equal(root.find(".command-badge")[0].textContent, "Edit");
 });
 
+test("openLength clamps mode badge width to .command-badge max-width (140px)", async (context) => {
+  const flushRaf = setupManualRaf(3000);
+  const createElement = document.createElement;
+  document.createElement = (tag) => {
+    const element = createElement(tag);
+    if (tag === "canvas") {
+      element.getContext = () => {
+        if (element.width) return null;
+        return {
+          font: "",
+          measureText: () => ({ width: 220 }),
+        };
+      };
+    }
+    return element;
+  };
+  window.innerWidth = 400;
+
+  await boot(
+    context,
+    {
+      ...idle,
+      edge: "bottom",
+      phase: "listening",
+      activeModeName: "WWWWWWWWWWWWWW",
+    },
+    "en",
+  );
+  flushRaf(16);
+  const capsule = () => root.find(".capsule")[0];
+  assert.equal(capsule().style.width, "268px");
+
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "locked",
+    activeModeName: "WWWWWWWWWWWWWW",
+  });
+  flushRaf(16);
+  assert.equal(capsule().style.width, "308px");
+});
+
 test("vertical mode badges render a single uppercase initial with full title/aria-label and handle emoji or whitespace safely", async (context) => {
   const flushRaf = setupManualRaf(3000);
   await boot(

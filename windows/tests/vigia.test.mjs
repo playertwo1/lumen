@@ -3089,6 +3089,100 @@ test("edição inline de groupKeyword exibe dropdown de grupos, pré-preenche ca
   }
 });
 
+test("edição inline de groupKeyword ignora cooldown vazio e restaura valor guardado ao sair do campo", async () => {
+  const byFocusKey = (node, key) =>
+    [
+      ...node.find("button"),
+      ...node.find("input"),
+      ...node.find("select"),
+    ].find((el) => el.getAttribute("data-focus-key") === key);
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  let current = view({
+    vigias: [
+      watcher({
+        id: "v-grp-cd",
+        kind: "groupKeyword",
+        target: "Família",
+        targetId: "aaaaaaaaaaaaaaaa",
+        intervalMin: 5,
+        enabled: true,
+        keywords: ["urgente"],
+        urgent: false,
+        cooldownMin: 20,
+        ci: null,
+      }),
+    ],
+    chats: [{ chatId: "aaaaaaaaaaaaaaaa", name: "Família", isGroup: true }],
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_update") {
+      current = view({
+        ...current,
+        vigias: current.vigias.map((w) =>
+          w.id === args.id
+            ? {
+                ...w,
+                keywords: args.keywords ?? w.keywords,
+                urgent: args.urgent ?? w.urgent,
+                cooldownMin: args.cooldownMin ?? w.cooldownMin,
+              }
+            : w,
+        ),
+      });
+      return current;
+    }
+    return current;
+  };
+
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    byFocusKey(page, "vigia-v-grp-cd-edit").fire("click");
+    await flush();
+
+    const cdInput = byFocusKey(page, "vigia-v-grp-cd-edit-cooldown");
+    assert.equal(cdInput.value, "20");
+
+    // Apagar o campo não altera o cooldown guardado para 1 min.
+    cdInput.value = "";
+    cdInput.fire("input");
+    assert.equal(cdInput.value, "");
+
+    // Ao sair do campo vazio, ele volta a exibir o valor guardado.
+    cdInput.fire("blur");
+    assert.equal(cdInput.value, "20");
+
+    // Também restaura no evento change se ficar vazio e salva 20.
+    cdInput.value = "";
+    cdInput.fire("change");
+    assert.equal(cdInput.value, "20");
+
+    byFocusKey(page, "vigia-v-grp-cd-edit-save").fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_update"),
+      [
+        "vigia_update",
+        {
+          id: "v-grp-cd",
+          target: "aaaaaaaaaaaaaaaa",
+          keywords: ["urgente"],
+          urgent: false,
+          cooldownMin: 20,
+        },
+      ],
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
 test("Testar no formulário de novo vigia groupKeyword valida palavras-chave e envia keywords e cooldownMin", async () => {
   const byFocusKey = (node, key) =>
     [

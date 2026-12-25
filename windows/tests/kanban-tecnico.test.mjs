@@ -498,7 +498,7 @@ test("página do Hub alterna para Técnico, filtra projeto, bloqueia movimento i
   await flush();
   assert.match(
     page.textContent,
-    /Projeção revertida\. Cartões e ordem originais preservados\./,
+    /Projeção revertida\. Só as posições da projeção foram desfeitas; o que já foi salvo continua salvo\./,
   );
   const needsPersonalCol = page
     .find("section")
@@ -1050,9 +1050,20 @@ test("projeção técnica inclui cartões do Orbit com ID canônico, humanOnly e
   assert.equal(byId.get("orbit-202").deferred, true);
   assert.equal(byId.get("orbit-202").humanOnly, true);
   assert.equal(byId.get("orbit-202").executionBlocked, true);
+  assert.equal(byId.get("orbit-202").canReopen, false);
+  assert.deepEqual(kanban.techMoveTargets(byId.get("orbit-202")), []);
+  assert.equal(
+    kanban.canMoveTechItem(byId.get("orbit-202"), "pronto", 0, 3).ok,
+    false,
+  );
 
   assert.equal(byId.get("orbit-303").techColumn, "concluido");
-  assert.equal(byId.get("orbit-303").canReopen, true);
+  assert.equal(byId.get("orbit-303").canReopen, false);
+  assert.deepEqual(kanban.techMoveTargets(byId.get("orbit-303")), []);
+  assert.equal(
+    kanban.canMoveTechItem(byId.get("orbit-303"), "pronto", 0, 3).ok,
+    false,
+  );
 
   // Busca por clientName e por dueOn encontra o cartão do Orbit correspondente.
   const byClient = kanban.projectTechnicalBoard({
@@ -1546,4 +1557,405 @@ test("Hub Técnico bloqueia WIP global sob filtro de origem/busca e mostra conta
   assert.ok(exceededFiltered.className.includes("is-exceeded"));
   assert.match(exceededFiltered.getAttribute("title") ?? "", /4\/3/);
   assert.match(exceededFiltered.getAttribute("aria-label") ?? "", /global/i);
+});
+
+test("applyTechMove preserva override em falha de conclusão e recarrega tarefas se toggleDone(false) passar mas snooze falhar", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  installMemoryStorage(t);
+
+  let todoState = [
+    makeTodo({
+      id: "t-exec",
+      text: "Tarefa em execucao",
+      tags: ["proj:lumen"],
+      due_date: "2026-12-24",
+    }),
+    makeTodo({
+      id: "t-done",
+      text: "Tarefa ja concluida",
+      tags: ["proj:lumen"],
+      done: true,
+      due_date: "2026-12-24",
+    }),
+  ];
+  const cardState = [
+    makeCard({
+      id: "s-exec",
+      kind: "sessao",
+      column: "afazer",
+      title: "Codex · lumen",
+    }),
+  ];
+  let tasksStateReads = 0;
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") {
+      return { available: true, brain: "ok", cards: cardState };
+    }
+    if (cmd === "kanban_move") {
+      throw new Error("falha no quadro pessoal");
+    }
+    if (cmd === "tasks_state") {
+      tasksStateReads += 1;
+      return {
+        items: todoState.map((item) => ({ ...item })),
+        shortcuts: null,
+        windows_notifications_available: false,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+      };
+    }
+    if (cmd === "tasks_toggle_done") {
+      if (args.id === "t-exec" && args.done === true) {
+        throw new Error("falha ao concluir tarefa");
+      }
+      todoState = todoState.map((item) =>
+        item.id === args.id ? { ...item, done: Boolean(args.done) } : item,
+      );
+      return {
+        item: todoState.find((i) => i.id === args.id),
+        next_occurrence: null,
+      };
+    }
+    if (cmd === "tasks_snooze") {
+      throw new Error("falha ao adiar");
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  await flush();
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-view-mode") === "tecnico")
+    .fire("click");
+  await flush();
+
+  // Move tarefa para executando (override em memória).
+  const selTask = page
+    .find("select")
+    .find((s) => s.getAttribute("data-focus-key") === "kb-tech-move-t-exec");
+  selTask.value = "executando";
+  selTask.fire("change");
+  await flush();
+  const findTechCard = (id) =>
+    page
+      .find("div")
+      .find(
+        (d) =>
+          d.getAttribute("data-tech-card") === "true" &&
+          d.getAttribute("data-origin-id") === id,
+      );
+  assert.equal(findTechCard("t-exec").getAttribute("data-tech-column"), "executando");
+  assert.equal(findTechCard("s-exec").getAttribute("data-tech-column"), "executando");
+
+  // Falha em TasksBridge.toggleDone(true): override em executando é mantido.
+  const selTaskDone = page
+    .find("select")
+    .find((s) => s.getAttribute("data-focus-key") === "kb-tech-move-t-exec");
+  selTaskDone.value = "concluido";
+  selTaskDone.fire("change");
+  await flush();
+  assert.equal(findTechCard("t-exec").getAttribute("data-tech-column"), "executando");
+
+  // Falha em KanbanBridge.move: override em executando é mantido.
+  const selCardDone = page
+    .find("select")
+    .find((s) => s.getAttribute("data-focus-key") === "kb-tech-move-s-exec");
+  selCardDone.value = "concluido";
+  selCardDone.fire("change");
+  await flush();
+  assert.equal(findTechCard("s-exec").getAttribute("data-tech-column"), "executando");
+
+  // Tarefa concluída -> adiar: toggleDone(false) salva e snooze falha -> recarrega tasks_state.
+  const readsBefore = tasksStateReads;
+  const selDoneDefer = page
+    .find("select")
+    .find((s) => s.getAttribute("data-focus-key") === "kb-tech-move-t-done");
+  selDoneDefer.value = "adiado";
+  selDoneDefer.fire("change");
+  await flush();
+  assert.ok(tasksStateReads > readsBefore, "deve recarregar tasks_state");
+  assert.equal(todoState.find((t) => t.id === "t-done").done, false);
+  assert.equal(findTechCard("t-done").getAttribute("data-tech-column"), "pronto");
+});
+
+test("Hub Técnico não oferece Reabrir nem seletor de mover para Orbit concluído/adiado e recusa atalho", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  installMemoryStorage(t);
+
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      return { available: true, brain: "ok", cards: [] };
+    }
+    if (cmd === "orbit_board") {
+      return {
+        state: "ok",
+        cards: [
+          makeOrbitCard({
+            id: "orbit-done",
+            orbitId: 10,
+            column: "feito",
+            done: true,
+            title: "Orbit concluido",
+          }),
+          makeOrbitCard({
+            id: "orbit-defer",
+            orbitId: 11,
+            column: "nao",
+            done: false,
+            title: "Orbit adiado",
+          }),
+        ],
+        createToken: "tok",
+        root: "C:\\sintetico\\orbit",
+      };
+    }
+    if (cmd === "tasks_state") {
+      return {
+        items: [],
+        shortcuts: null,
+        windows_notifications_available: false,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  await flush();
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-view-mode") === "tecnico")
+    .fire("click");
+  await flush();
+
+  for (const id of ["orbit-done", "orbit-defer"]) {
+    assert.equal(
+      page
+        .find("button")
+        .find((b) => b.getAttribute("data-focus-key") === `kb-tech-reopen-${id}`),
+      undefined,
+    );
+    assert.equal(
+      page
+        .find("select")
+        .find((s) => s.getAttribute("data-focus-key") === `kb-tech-move-${id}`),
+      undefined,
+    );
+  }
+
+  // Tentar mover por atalho ("1" = backlog) recusa sem anunciar sucesso.
+  const deferCard = page
+    .find("div")
+    .find((d) => d.getAttribute("data-origin-id") === "orbit-defer");
+  assert.ok(deferCard);
+  deferCard.fire("focus");
+  page.fire("keydown", { key: "1", target: deferCard });
+  await flush();
+  assert.match(
+    page.textContent,
+    /Itens do Orbit já concluídos ou adiados não podem ser movidos aqui\./,
+  );
+  assert.doesNotMatch(page.textContent, /movido para Backlog/i);
+  assert.equal(deferCard.getAttribute("data-tech-column"), "adiado");
+});
+
+test("applyTechMove com registro técnico avisa dessincronia e recarrega as duas lojas se quadro pessoal falhar", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  installMemoryStorage(t);
+
+  let mcReads = 0;
+  let tasksReads = 0;
+  let boardReads = 0;
+  let mcTaskState = "pronto";
+  let mcCardState = "pronto";
+
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      boardReads += 1;
+      return {
+        available: true,
+        brain: "ok",
+        cards: [
+          makeCard({
+            id: "c-mc",
+            kind: "sessao",
+            column: "precisa",
+            title: "Codex · lumen",
+          }),
+        ],
+      };
+    }
+    if (cmd === "tasks_state") {
+      tasksReads += 1;
+      return {
+        items: [
+          makeTodo({
+            id: "t-mc",
+            text: "Tarefa com MC",
+            tags: ["proj:lumen"],
+            due_date: "2026-12-24",
+          }),
+        ],
+        shortcuts: null,
+        windows_notifications_available: false,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+      };
+    }
+    if (cmd === "mc_quadro_ler") {
+      mcReads += 1;
+      return {
+        schema_version: 1,
+        updated_at: 1000,
+        corrompido: false,
+        pausa_global: false,
+        projetos: [],
+        tarefas: [
+          {
+            task_id: "t-mc",
+            project_repo: "playertwo1/lumen",
+            tipo: "feature",
+            estado: mcTaskState,
+            human_only: false,
+            objective: "Teste MC tarefa",
+            scope_in: [],
+            scope_out: [],
+            versao_criterio: 1,
+            criterios_aceite: [],
+            dependencias: [],
+            version: 1,
+            created_at: 1000,
+            updated_at: 1000,
+          },
+          {
+            task_id: "c-mc",
+            project_repo: "playertwo1/lumen",
+            tipo: "feature",
+            estado: mcCardState,
+            human_only: false,
+            objective: "Teste MC cartao",
+            scope_in: [],
+            scope_out: [],
+            versao_criterio: 1,
+            criterios_aceite: [],
+            dependencias: [],
+            version: 1,
+            created_at: 1000,
+            updated_at: 1000,
+          },
+        ],
+        bloqueios: {},
+        gates: {
+          "t-mc": { pode_concluir: true, pendencias: [], nao_bloqueantes: [] },
+          "c-mc": { pode_concluir: true, pendencias: [], nao_bloqueantes: [] },
+        },
+      };
+    }
+    if (cmd === "mc_delegar_listar") return [];
+    if (cmd === "mc_quadro_concluir") {
+      return { ok: true };
+    }
+    if (cmd === "tasks_toggle_done") {
+      mcTaskState = "concluido";
+      throw new Error("banco de tarefas indisponivel");
+    }
+    if (cmd === "kanban_move") {
+      mcCardState = "concluido";
+      throw new Error("erro no quadro");
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  await flush();
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-view-mode") === "tecnico")
+    .fire("click");
+  await flush();
+
+  const mcBeforeTask = mcReads;
+  const tasksBefore = tasksReads;
+  const selTask = page
+    .find("select")
+    .find((s) => s.getAttribute("data-focus-key") === "kb-tech-move-t-mc");
+  selTask.value = "concluido";
+  selTask.fire("change");
+  await flush();
+  assert.match(
+    page.textContent,
+    /O registro técnico foi salvo, mas o quadro pessoal não pôde ser atualizado/,
+  );
+  assert.ok(mcReads >= mcBeforeTask + 2, "recarrega MC após falha em tarefa");
+  assert.ok(tasksReads > tasksBefore, "recarrega tarefas após falha");
+
+  const mcBeforeCard = mcReads;
+  const boardBefore = boardReads;
+  const selCard = page
+    .find("select")
+    .find((s) => s.getAttribute("data-focus-key") === "kb-tech-move-c-mc");
+  selCard.value = "concluido";
+  selCard.fire("change");
+  await flush();
+  assert.match(
+    page.textContent,
+    /O registro técnico foi salvo, mas o quadro pessoal não pôde ser atualizado/,
+  );
+  assert.ok(mcReads >= mcBeforeCard + 2, "recarrega MC após falha em cartão");
+  assert.ok(boardReads > boardBefore, "recarrega quadro após falha");
+});
+
+test("buildTechnicalBoardSnapshot ignora acentos na busca de itens do GitHub", () => {
+  const snapshot = kanban.buildTechnicalBoardSnapshot({
+    cards: [],
+    todos: [],
+    todayIso: "2026-12-24",
+    wipLimit: 3,
+    sourceFilter: "github",
+    searchQuery: "revisao",
+    githubPulse: {
+      login: "dev-sintetico",
+      fetchedAt: 1_700_000_000_000,
+      myPRs: [],
+      toReview: [
+        {
+          id: "playertwo1/lumen#88",
+          title: "Revisão técnica do módulo",
+          url: "https://github.com/playertwo1/lumen/pull/88",
+          repo: "playertwo1/lumen",
+          number: 88,
+          isDraft: false,
+          ci: "success",
+          review: "pending",
+          headSha: "abc1234",
+        },
+      ],
+      mainCI: [],
+    },
+  });
+  assert.deepEqual(
+    snapshot.items.map((item) => item.id),
+    ["pr:playertwo1/lumen#88"],
+  );
 });

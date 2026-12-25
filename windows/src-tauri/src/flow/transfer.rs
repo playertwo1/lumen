@@ -856,9 +856,46 @@ fn parse_snippets_csv(input: &str) -> Result<(Vec<Snippet>, usize, Vec<String>),
 
 type ParsedStyles = (Vec<AppStyle>, Vec<DictationMode>, usize, Vec<String>);
 
+fn sanitize_mode_shortcut(
+    mode: &mut DictationMode,
+    existing_modes: &[DictationMode],
+    shortcuts_stored: &crate::shortcuts::Bindings,
+    issues: &mut Vec<String>,
+) {
+    let Some(keys) = mode
+        .shortcut
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+    else {
+        mode.shortcut = None;
+        return;
+    };
+    match crate::shortcuts::validate_mode_shortcut(
+        &keys,
+        &mode.id,
+        shortcuts_stored,
+        existing_modes,
+    ) {
+        Ok(()) => mode.shortcut = Some(keys),
+        Err(err) => {
+            push_issue(
+                issues,
+                format!(
+                    "Modo «{}»: {err} O modo será importado sem atalho.",
+                    mode.name
+                ),
+            );
+            mode.shortcut = None;
+        }
+    }
+}
+
 fn parse_styles_json(
     bytes: &[u8],
     existing_modes: &[DictationMode],
+    shortcuts_stored: &crate::shortcuts::Bindings,
 ) -> Result<ParsedStyles, String> {
     let value: Value =
         serde_json::from_slice(bytes).map_err(|_| "JSON inválido no arquivo de estilos.")?;
@@ -888,6 +925,7 @@ fn parse_styles_json(
     };
 
     let mut modes = Vec::new();
+    let mut seen_modes: Vec<DictationMode> = existing_modes.to_vec();
     let mut styles = Vec::new();
     let mut invalid = 0usize;
     let mut issues = Vec::new();
@@ -935,13 +973,18 @@ fn parse_styles_json(
             );
             continue;
         }
-        modes.push(DictationMode {
+        let mut mode = DictationMode {
             id,
             name: name.to_string(),
             prompt: prompt.to_string(),
             translate_to,
             shortcut,
-        });
+        };
+        sanitize_mode_shortcut(&mut mode, &seen_modes, shortcuts_stored, &mut issues);
+        if !seen_modes.iter().any(|m| m.id == mode.id) {
+            seen_modes.push(mode.clone());
+        }
+        modes.push(mode);
     }
 
     let known_mode_ids: HashSet<&str> = existing_modes
@@ -1091,11 +1134,28 @@ fn snippet_match_key(s: &Snippet) -> (SnippetMode, Vec<String>) {
     }
 }
 
+#[cfg(test)]
 pub fn preview_import_bytes(
     kind: FlowAssetKind,
     file_name: &str,
     bytes: &[u8],
     store: &Store,
+) -> Result<(FlowImportPreview, PendingImport), String> {
+    preview_import_bytes_with_shortcuts(
+        kind,
+        file_name,
+        bytes,
+        store,
+        &crate::shortcuts::Bindings::new(),
+    )
+}
+
+pub fn preview_import_bytes_with_shortcuts(
+    kind: FlowAssetKind,
+    file_name: &str,
+    bytes: &[u8],
+    store: &Store,
+    shortcuts_stored: &crate::shortcuts::Bindings,
 ) -> Result<(FlowImportPreview, PendingImport), String> {
     if bytes.len() as u64 > MAX_IMPORT_BYTES {
         return Err("O arquivo passa do limite de 2 MB.".into());
@@ -1136,7 +1196,8 @@ pub fn preview_import_bytes(
             (ParsedAssets::Snippets(snippets), invalid, issues)
         }
         (FlowAssetKind::Styles, "json") => {
-            let (styles, modes, invalid, issues) = parse_styles_json(bytes, &store.modes)?;
+            let (styles, modes, invalid, issues) =
+                parse_styles_json(bytes, &store.modes, shortcuts_stored)?;
             (ParsedAssets::Styles { styles, modes }, invalid, issues)
         }
         (FlowAssetKind::Styles, _) => {
@@ -1301,10 +1362,25 @@ fn count_diff(
     (added, duplicates, collisions, modes_added, styles_added)
 }
 
+#[cfg(test)]
 pub fn apply_import(
     pending: &PendingImport,
     resolution: ConflictResolution,
     store: &mut Store,
+) -> Result<FlowImportApplied, String> {
+    apply_import_with_shortcuts(
+        pending,
+        resolution,
+        store,
+        &crate::shortcuts::Bindings::new(),
+    )
+}
+
+pub fn apply_import_with_shortcuts(
+    pending: &PendingImport,
+    resolution: ConflictResolution,
+    store: &mut Store,
+    shortcuts_stored: &crate::shortcuts::Bindings,
 ) -> Result<FlowImportApplied, String> {
     let mut added = 0usize;
     let mut overwritten = 0usize;
@@ -1386,24 +1462,48 @@ pub fn apply_import(
             store.set_snippets(next)?;
         }
         ParsedAssets::Styles { styles, modes } => {
+            let prev_modes = store.modes.clone();
+            let mut modes_changed = false;
             if !modes.is_empty() {
                 let mut next_modes = store.modes.clone();
+                let mut ignored_issues = Vec::new();
                 for m in modes {
                     if let Some(pos) = next_modes.iter().position(|x| x.id == m.id) {
                         if next_modes[pos] == *m {
                             skipped += 1;
                         } else if resolution == ConflictResolution::Overwrite {
-                            next_modes[pos] = m.clone();
-                            overwritten += 1;
+                            let mut clean = m.clone();
+                            sanitize_mode_shortcut(
+                                &mut clean,
+                                &next_modes,
+                                shortcuts_stored,
+                                &mut ignored_issues,
+                            );
+                            if next_modes[pos] == clean {
+                                skipped += 1;
+                            } else {
+                                next_modes[pos] = clean;
+                                overwritten += 1;
+                            }
                         } else {
                             skipped += 1;
                         }
                     } else {
-                        next_modes.push(m.clone());
+                        let mut clean = m.clone();
+                        sanitize_mode_shortcut(
+                            &mut clean,
+                            &next_modes,
+                            shortcuts_stored,
+                            &mut ignored_issues,
+                        );
+                        next_modes.push(clean);
                         added += 1;
                     }
                 }
-                store.set_modes(next_modes)?;
+                if next_modes != prev_modes {
+                    store.set_modes(next_modes)?;
+                    modes_changed = true;
+                }
             }
 
             let mut next = store.app_styles.clone();
@@ -1430,7 +1530,12 @@ pub fn apply_import(
                     added += 1;
                 }
             }
-            store.set_styles(next)?;
+            if let Err(err) = store.set_styles(next) {
+                if modes_changed {
+                    let _ = store.set_modes(prev_modes);
+                }
+                return Err(err);
+            }
         }
     }
 
@@ -1765,6 +1870,163 @@ replacement,only-left,
         assert_eq!(stale_applied.invalid, 1);
         assert!(store.app_styles.iter().all(|s| s.id != "slack"));
 
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn styles_json_sanitizes_invalid_and_conflicting_mode_shortcuts_on_preview_and_apply() {
+        let (mut store, dir) = temp_store("styles-shortcuts");
+        store.set_styles(Vec::new()).unwrap();
+        store
+            .set_modes(vec![DictationMode {
+                id: "existing".into(),
+                name: "Existente".into(),
+                prompt: "Prompt existente.".into(),
+                translate_to: None,
+                shortcut: Some("Ctrl+Shift+Y".into()),
+            }])
+            .unwrap();
+
+        let json = r#"{
+            "modes": [
+                { "id": "bad", "name": "Invalido", "prompt": "P", "shortcut": "A" },
+                { "id": "global", "name": "Global", "prompt": "P", "shortcut": "Ctrl+Alt+A" },
+                { "id": "clash-existing", "name": "Choque existente", "prompt": "P", "shortcut": "ctrl+shift+y" },
+                { "id": "ok1", "name": "Primeiro ok", "prompt": "P", "shortcut": "Ctrl+Shift+M" },
+                { "id": "clash-file", "name": "Choque arquivo", "prompt": "P", "shortcut": "ctrl+shift+m" }
+            ],
+            "styles": []
+        }"#;
+        let bindings = crate::shortcuts::Bindings::new();
+        let (preview, pending) = preview_import_bytes_with_shortcuts(
+            FlowAssetKind::Styles,
+            "modes.json",
+            json.as_bytes(),
+            &store,
+            &bindings,
+        )
+        .unwrap();
+        assert_eq!(preview.added, 5);
+        assert_eq!(preview.invalid, 0);
+        assert_eq!(preview.issues.len(), 4);
+        assert!(preview.issues.iter().any(|s| s.contains("Invalido")));
+        assert!(preview.issues.iter().any(|s| s.contains("Global")));
+        assert!(preview
+            .issues
+            .iter()
+            .any(|s| s.contains("Choque existente")));
+        assert!(preview.issues.iter().any(|s| s.contains("Choque arquivo")));
+
+        if let ParsedAssets::Styles { modes, .. } = &pending.parsed {
+            let by_id = |id: &str| modes.iter().find(|m| m.id == id).unwrap();
+            assert_eq!(by_id("bad").shortcut, None);
+            assert_eq!(by_id("global").shortcut, None);
+            assert_eq!(by_id("clash-existing").shortcut, None);
+            assert_eq!(by_id("ok1").shortcut.as_deref(), Some("Ctrl+Shift+M"));
+            assert_eq!(by_id("clash-file").shortcut, None);
+        } else {
+            panic!("esperado ParsedAssets::Styles");
+        }
+
+        // Revalidação direta na aplicação (mesmo se PendingImport carregar atalhos inválidos/conflitantes).
+        let direct_pending = PendingImport {
+            preview_id: "direct".into(),
+            kind: FlowAssetKind::Styles,
+            invalid: 0,
+            parsed: ParsedAssets::Styles {
+                styles: Vec::new(),
+                modes: vec![
+                    DictationMode {
+                        id: "direct-bad".into(),
+                        name: "Direto invalido".into(),
+                        prompt: "P".into(),
+                        translate_to: None,
+                        shortcut: Some("Shift+B".into()),
+                    },
+                    DictationMode {
+                        id: "direct-ok".into(),
+                        name: "Direto ok".into(),
+                        prompt: "P".into(),
+                        translate_to: None,
+                        shortcut: Some("Ctrl+Shift+U".into()),
+                    },
+                    DictationMode {
+                        id: "direct-clash".into(),
+                        name: "Direto choque".into(),
+                        prompt: "P".into(),
+                        translate_to: None,
+                        shortcut: Some("ctrl+shift+u".into()),
+                    },
+                    DictationMode {
+                        id: "direct-global".into(),
+                        name: "Direto global".into(),
+                        prompt: "P".into(),
+                        translate_to: None,
+                        shortcut: Some("Ctrl+Alt+K".into()),
+                    },
+                ],
+            },
+        };
+        apply_import_with_shortcuts(
+            &direct_pending,
+            ConflictResolution::Skip,
+            &mut store,
+            &bindings,
+        )
+        .unwrap();
+        assert_eq!(store.mode_by_id("direct-bad").unwrap().shortcut, None);
+        assert_eq!(
+            store.mode_by_id("direct-ok").unwrap().shortcut.as_deref(),
+            Some("Ctrl+Shift+U")
+        );
+        assert_eq!(store.mode_by_id("direct-clash").unwrap().shortcut, None);
+        assert_eq!(store.mode_by_id("direct-global").unwrap().shortcut, None);
+
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn styles_apply_import_rolls_back_modes_when_set_styles_fails() {
+        let (mut store, dir) = temp_store("styles-rollback");
+        let initial_modes = vec![DictationMode {
+            id: "orig".into(),
+            name: "Original".into(),
+            prompt: "Prompt original.".into(),
+            translate_to: None,
+            shortcut: Some("Ctrl+Shift+O".into()),
+        }];
+        store.set_modes(initial_modes.clone()).unwrap();
+        store.set_styles(Vec::new()).unwrap();
+        let modes_before = std::fs::read(dir.join("modes.json")).unwrap();
+
+        let pending = PendingImport {
+            preview_id: "rollback".into(),
+            kind: FlowAssetKind::Styles,
+            invalid: 0,
+            parsed: ParsedAssets::Styles {
+                styles: vec![AppStyle {
+                    id: "notion".into(),
+                    name: "Notion".into(),
+                    style: Style::Custom("novo".into()),
+                }],
+                modes: vec![DictationMode {
+                    id: "novo".into(),
+                    name: "Novo".into(),
+                    prompt: "Prompt novo.".into(),
+                    translate_to: None,
+                    shortcut: None,
+                }],
+            },
+        };
+
+        std::fs::create_dir(dir.join("styles.json.tmp")).unwrap();
+        let err = apply_import(&pending, ConflictResolution::Skip, &mut store);
+        assert!(err.is_err());
+        assert_eq!(store.modes, initial_modes);
+        assert_eq!(std::fs::read(dir.join("modes.json")).unwrap(), modes_before);
+        assert!(store.app_styles.is_empty());
+
+        let _ = std::fs::remove_dir(dir.join("styles.json.tmp"));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

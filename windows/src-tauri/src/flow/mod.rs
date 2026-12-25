@@ -2783,6 +2783,12 @@ pub async fn flow_preview_import(
 ) -> Result<Option<transfer::FlowImportPreview>, String> {
     crate::window_guard::only_hub(&window)?;
     let title = kind.import_title().to_string();
+    let shortcuts_stored = app
+        .state::<crate::Shared>()
+        .settings
+        .lock_or_recover()
+        .shortcuts
+        .clone();
     let picked = tauri::async_runtime::spawn_blocking(move || {
         crate::platform::pick_flow_asset_file(&app, &title)
     })
@@ -2801,7 +2807,13 @@ pub async fn flow_preview_import(
         .map_err(|_| "Não consegui ler o arquivo selecionado.".to_string())??;
     let (preview, pending) = {
         let store = flow.store.lock_or_recover();
-        transfer::preview_import_bytes(kind, &file_name, &bytes, &store)?
+        transfer::preview_import_bytes_with_shortcuts(
+            kind,
+            &file_name,
+            &bytes,
+            &store,
+            &shortcuts_stored,
+        )?
     };
     *PENDING_IMPORT.lock_or_recover() = Some(pending);
     Ok(Some(preview))
@@ -2828,18 +2840,18 @@ pub fn flow_apply_import(
     {
         return Err("A prévia da importação expirou. Escolha o arquivo de novo.".into());
     }
+    let shortcuts_stored = app
+        .state::<crate::Shared>()
+        .settings
+        .lock_or_recover()
+        .shortcuts
+        .clone();
     let applied = {
         let mut store = flow.store.lock_or_recover();
-        transfer::apply_import(&pending, resolution, &mut store)?
+        transfer::apply_import_with_shortcuts(&pending, resolution, &mut store, &shortcuts_stored)?
     };
     *PENDING_IMPORT.lock_or_recover() = None;
     if kind == transfer::FlowAssetKind::Styles {
-        let shortcuts_stored = app
-            .state::<crate::Shared>()
-            .settings
-            .lock_or_recover()
-            .shortcuts
-            .clone();
         crate::shortcuts::apply(&app, &shortcuts_stored);
     }
     Ok(applied)

@@ -126,6 +126,12 @@ struct ActiveRun {
     silent_cancel: Arc<AtomicBool>,
 }
 
+#[derive(Debug)]
+struct SideRun {
+    cancel_tx: watch::Sender<bool>,
+    pending_request_ids: Vec<String>,
+}
+
 struct IdBoundRequester {
     inner: Arc<dyn ApprovalRequester>,
     request_id: String,
@@ -252,6 +258,7 @@ pub struct MochiRuntime {
     next_run_id: Arc<AtomicU64>,
     next_queue_id: Arc<AtomicU64>,
     active_run: Arc<Mutex<Option<ActiveRun>>>,
+    side_runs: Arc<Mutex<HashMap<u64, SideRun>>>,
     deferred_approvals: Arc<Mutex<HashMap<String, watch::Sender<bool>>>>,
 }
 
@@ -293,6 +300,7 @@ impl MochiRuntime {
             next_run_id: Arc::new(AtomicU64::new(1)),
             next_queue_id: Arc::new(AtomicU64::new(1)),
             active_run: Arc::new(Mutex::new(None)),
+            side_runs: Arc::new(Mutex::new(HashMap::new())),
             deferred_approvals: Arc::new(Mutex::new(HashMap::new())),
         }
     }
@@ -308,6 +316,7 @@ impl MochiRuntime {
             next_run_id: Arc::clone(&self.next_run_id),
             next_queue_id: Arc::clone(&self.next_queue_id),
             active_run: Arc::clone(&self.active_run),
+            side_runs: Arc::clone(&self.side_runs),
             deferred_approvals: Arc::clone(&self.deferred_approvals),
         }
     }
@@ -385,6 +394,24 @@ impl MochiRuntime {
             let _ = prev.cancel_tx.send(true);
         }
         (run_id, cancel_rx, silent_cancel)
+    }
+
+    /// Inicia o rastreamento de uma execução lateral cancelável (ex.: proposta de delegação)
+    /// sem substituir nem cancelar `active_run`.
+    pub fn begin_side_run(&self) -> (u64, watch::Receiver<bool>) {
+        let run_id = self.next_run_id.fetch_add(1, Ordering::Relaxed);
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        self.side_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(
+                run_id,
+                SideRun {
+                    cancel_tx,
+                    pending_request_ids: Vec::new(),
+                },
+            );
+        (run_id, cancel_rx)
     }
 
     /// Enfileira uma mensagem para entrar no próximo passo do turno ativo (FIFO, apenas em memória).
@@ -481,6 +508,15 @@ impl MochiRuntime {
         if active_pending {
             return true;
         }
+        let side_pending = self
+            .side_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .any(|side| !side.pending_request_ids.is_empty());
+        if side_pending {
+            return true;
+        }
         !self
             .deferred_approvals
             .lock()
@@ -488,7 +524,7 @@ impl MochiRuntime {
             .is_empty()
     }
 
-    /// Lista todos os IDs de pedidos de aprovação ativos ou adiados em aberto.
+    /// Lista todos os IDs de pedidos de aprovação ativos, laterais ou adiados em aberto.
     #[cfg(test)]
     pub fn pending_approval_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self
@@ -498,6 +534,18 @@ impl MochiRuntime {
             .as_ref()
             .map(|active| active.pending_request_ids.clone())
             .unwrap_or_default();
+        for side in self
+            .side_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+        {
+            for id in &side.pending_request_ids {
+                if !ids.iter().any(|existing| existing == id) {
+                    ids.push(id.clone());
+                }
+            }
+        }
         for id in self
             .deferred_approvals
             .lock()
@@ -511,51 +559,84 @@ impl MochiRuntime {
         ids
     }
 
-    /// Adiciona um pedido de aprovação em aberto à execução ativa (sem sobrescrever outros pedidos).
+    /// Adiciona um pedido de aprovação em aberto à execução ativa ou lateral (sem sobrescrever outros pedidos).
     pub fn add_pending_request(&self, run_id: u64, request_id: String) {
-        let mut guard = self
-            .active_run
+        {
+            let mut guard = self
+                .active_run
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(active) = guard.as_mut() {
+                if active.run_id == run_id {
+                    if !active
+                        .pending_request_ids
+                        .iter()
+                        .any(|id| id == &request_id)
+                    {
+                        active.pending_request_ids.push(request_id);
+                    }
+                    return;
+                }
+            }
+        }
+        let mut side_guard = self
+            .side_runs
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(active) = guard.as_mut() {
-            if active.run_id == run_id
-                && !active
-                    .pending_request_ids
-                    .iter()
-                    .any(|id| id == &request_id)
-            {
-                active.pending_request_ids.push(request_id);
+        if let Some(side) = side_guard.get_mut(&run_id) {
+            if !side.pending_request_ids.iter().any(|id| id == &request_id) {
+                side.pending_request_ids.push(request_id);
             }
         }
     }
 
-    /// Remove um pedido de aprovação específico da execução ativa.
+    /// Remove um pedido de aprovação específico da execução ativa ou lateral.
     pub fn remove_pending_request(&self, run_id: u64, request_id: &str) {
-        let mut guard = self
-            .active_run
+        {
+            let mut guard = self
+                .active_run
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(active) = guard.as_mut() {
+                if active.run_id == run_id {
+                    active.pending_request_ids.retain(|id| id != request_id);
+                    return;
+                }
+            }
+        }
+        let mut side_guard = self
+            .side_runs
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        if let Some(active) = guard.as_mut() {
-            if active.run_id == run_id {
-                active.pending_request_ids.retain(|id| id != request_id);
-            }
+        if let Some(side) = side_guard.get_mut(&run_id) {
+            side.pending_request_ids.retain(|id| id != request_id);
         }
     }
 
-    /// Registra ou limpa o pedido de aprovação em aberto da execução ativa.
+    /// Registra ou limpa o pedido de aprovação em aberto da execução ativa ou lateral.
     #[cfg(test)]
     pub fn set_pending_request(&self, run_id: u64, request_id: Option<String>) {
         match request_id {
             Some(id) => self.add_pending_request(run_id, id),
             None => {
-                let mut guard = self
-                    .active_run
+                {
+                    let mut guard = self
+                        .active_run
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner);
+                    if let Some(active) = guard.as_mut() {
+                        if active.run_id == run_id {
+                            active.pending_request_ids.clear();
+                            return;
+                        }
+                    }
+                }
+                let mut side_guard = self
+                    .side_runs
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner);
-                if let Some(active) = guard.as_mut() {
-                    if active.run_id == run_id {
-                        active.pending_request_ids.clear();
-                    }
+                if let Some(side) = side_guard.get_mut(&run_id) {
+                    side.pending_request_ids.clear();
                 }
             }
         }
@@ -563,13 +644,20 @@ impl MochiRuntime {
 
     /// Encerra o rastreamento quando a execução termina normalmente ou falha.
     pub fn finish_run(&self, run_id: u64) {
-        let mut guard = self
-            .active_run
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        if guard.as_ref().is_some_and(|active| active.run_id == run_id) {
-            *guard = None;
+        {
+            let mut guard = self
+                .active_run
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if guard.as_ref().is_some_and(|active| active.run_id == run_id) {
+                *guard = None;
+                return;
+            }
         }
+        self.side_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&run_id);
     }
 
     /// Cancela imediatamente a execução ativa (espera de modelo, espera de clique ou ferramenta)
@@ -618,6 +706,16 @@ impl MochiRuntime {
                 .unwrap_or_else(PoisonError::into_inner);
             guard.take()
         };
+        let side_taken: Vec<SideRun> = if silent {
+            Vec::new()
+        } else {
+            self.side_runs
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .drain()
+                .map(|(_, side)| side)
+                .collect()
+        };
         let deferred: Vec<(String, watch::Sender<bool>)> = {
             let mut guard = self
                 .deferred_approvals
@@ -625,7 +723,7 @@ impl MochiRuntime {
                 .unwrap_or_else(PoisonError::into_inner);
             guard.drain().collect()
         };
-        if taken.is_none() && deferred.is_empty() {
+        if taken.is_none() && side_taken.is_empty() && deferred.is_empty() {
             return false;
         }
         let mut pending_ids = Vec::new();
@@ -635,6 +733,14 @@ impl MochiRuntime {
             }
             let _ = active.cancel_tx.send(true);
             pending_ids.append(&mut active.pending_request_ids);
+        }
+        for mut side in side_taken {
+            let _ = side.cancel_tx.send(true);
+            for req_id in side.pending_request_ids.drain(..) {
+                if !pending_ids.iter().any(|existing| existing == &req_id) {
+                    pending_ids.push(req_id);
+                }
+            }
         }
         for (req_id, tx) in deferred {
             let _ = tx.send(true);
@@ -2731,6 +2837,73 @@ mod tests {
         assert!(*rx.borrow());
         assert!(silent_flag.load(Ordering::SeqCst));
         assert!(!runtime.has_active_run());
+        assert!(!runtime.has_pending_approval());
+    }
+
+    #[test]
+    fn side_run_is_isolated_from_active_run_and_interrupt_but_cancelled_by_general_cancel() {
+        let (_temp, runtime) =
+            runtime_with_valid_perms("side-run-isolation", ToolRegistry::with_default_tools());
+
+        // Proposta (side run) não cancela o chat ativo e não altera has_active_run.
+        let (chat1_id, chat1_rx) = runtime.begin_run();
+        let (prop_id, prop_rx) = runtime.begin_side_run();
+        assert_ne!(chat1_id, prop_id);
+        assert!(runtime.has_active_run());
+        assert!(!*chat1_rx.borrow());
+        assert!(!*prop_rx.borrow());
+
+        runtime.add_pending_request(prop_id, "mochi-prop-1".into());
+        assert!(runtime.has_pending_approval());
+        assert_eq!(
+            runtime.pending_approval_ids(),
+            vec!["mochi-prop-1".to_string()]
+        );
+
+        // Novo chat substitui o chat anterior, mas NÃO cancela a proposta.
+        let (chat2_id, chat2_rx) = runtime.begin_run();
+        assert!(*chat1_rx.borrow());
+        assert!(!*chat2_rx.borrow());
+        assert!(!*prop_rx.borrow());
+        assert!(runtime.has_pending_approval());
+        assert_eq!(
+            runtime.pending_approval_ids(),
+            vec!["mochi-prop-1".to_string()]
+        );
+
+        // interrupt_run ("Enviar agora") cancela o chat ativo, mas preserva a proposta.
+        runtime.add_pending_request(chat2_id, "mochi-chat-2".into());
+        let queued = runtime
+            .enqueue_message(None, "interrompe chat".into())
+            .expect("enfileira no chat ativo");
+        let selected = runtime.interrupt_run(None, Some(queued.id));
+        assert_eq!(selected, Some(queued));
+        assert!(*chat2_rx.borrow());
+        assert!(!*prop_rx.borrow());
+        assert!(!runtime.has_active_run());
+        assert!(runtime.has_pending_approval());
+        assert_eq!(
+            runtime.pending_approval_ids(),
+            vec!["mochi-prop-1".to_string()]
+        );
+
+        // Cancelamento geral (incluindo pausa global) cancela tanto o chat ativo quanto a proposta.
+        let (chat3_id, chat3_rx) = runtime.begin_run();
+        runtime.add_pending_request(chat3_id, "mochi-chat-3".into());
+        assert!(runtime.cancel_execution(None));
+        assert!(*chat3_rx.borrow());
+        assert!(*prop_rx.borrow());
+        assert!(!runtime.has_active_run());
+        assert!(!runtime.has_pending_approval());
+        assert!(runtime.pending_approval_ids().is_empty());
+
+        // finish_run remove execução lateral sem afetar o chat ativo.
+        let (_chat4_id, chat4_rx) = runtime.begin_run();
+        let (prop2_id, _prop2_rx) = runtime.begin_side_run();
+        runtime.add_pending_request(prop2_id, "mochi-prop-2".into());
+        runtime.finish_run(prop2_id);
+        assert!(runtime.has_active_run());
+        assert!(!*chat4_rx.borrow());
         assert!(!runtime.has_pending_approval());
     }
 

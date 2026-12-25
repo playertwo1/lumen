@@ -447,6 +447,46 @@ fn source_notice_id_from_key(idempotency_key: &str) -> Option<String> {
     None
 }
 
+/// Resolve a chave exata (ou prefixo terminado em `:`) do aviso proativo de origem a ser
+/// descartado silenciosamente quando a execução do cartão termina com sucesso.
+fn origin_notice_key_for_execute(
+    source_notice_id: Option<&str>,
+    payload: &PreparedPayload,
+) -> Option<String> {
+    let key = source_notice_id?.trim();
+    if key.is_empty() {
+        return None;
+    }
+    match payload {
+        PreparedPayload::OpenMailDraft { mail_card_id, .. } if mail_card_id.starts_with("em-") => {
+            let expected = format!("cobrar:{mail_card_id}:");
+            (key == expected).then_some(expected)
+        }
+        PreparedPayload::WhatsAppApprovalDraft { chat_id, .. } => {
+            let expected_prefix = format!("espera:{chat_id}:");
+            key.starts_with(&expected_prefix).then(|| key.to_string())
+        }
+        PreparedPayload::FollowUpDraft {
+            chat_id: Some(chat_id),
+            ..
+        } => {
+            let expected_prefix = format!("cobrar:{chat_id}:");
+            key.starts_with(&expected_prefix).then(|| key.to_string())
+        }
+        _ => None,
+    }
+}
+
+/// Efeitos colaterais seguros a propagar após dispensar um cartão (sem segurar o lock da fila).
+pub struct DismissEffects {
+    pub view: PreparedActionView,
+    /// `(routine_id, step_index, escopo_gatilho)` apenas quando não há cartão `Awaiting` mais novo
+    /// (ou do mesmo instante) para a mesma rotina e passo.
+    pub routine_step: Option<(String, usize, String)>,
+    /// `(proposal_id, proposal_token)` apenas quando não há outro cartão `Awaiting` com o mesmo `proposal_id`.
+    pub agenda_proposal: Option<(String, String)>,
+}
+
 fn decision_key_hash(idempotency_key: &str) -> String {
     hash_id("pa", idempotency_key)
 }
@@ -1079,24 +1119,107 @@ impl PreparedActionStore {
                             && is_within_expired_window(&r.view, now_ms)))
             }) {
                 // Mantém o token de uso único da proposta de agenda sincronizado enquanto aguarda.
+                // Se os campos exibidos mudaram, atualiza conteúdo/prévia e rotaciona o decision_token
+                // para recusar cliques sobre a visualização anterior.
+                let mut token_gen_err = false;
                 if existing.view.state == CardState::Awaiting {
-                    if let (
-                        PreparedPayload::AgendaProposal {
-                            proposal_token: stored_tok,
-                            ..
-                        },
-                        PreparedPayload::AgendaProposal {
-                            proposal_token: fresh_tok,
-                            ..
-                        },
-                    ) = (&mut existing.payload, &spec.payload)
-                    {
-                        if !fresh_tok.is_empty() && stored_tok != fresh_tok {
-                            *stored_tok = fresh_tok.clone();
+                    let agenda_update = match (&existing.payload, &spec.payload) {
+                        (
+                            PreparedPayload::AgendaProposal {
+                                proposal_token: stored_tok,
+                                title: stored_title,
+                                date: stored_date,
+                                time: stored_time,
+                                duration_min: stored_dur,
+                                zone: stored_zone,
+                                complete: stored_complete,
+                                ..
+                            },
+                            PreparedPayload::AgendaProposal {
+                                proposal_token: fresh_tok,
+                                title: fresh_title,
+                                date: fresh_date,
+                                time: fresh_time,
+                                duration_min: fresh_dur,
+                                zone: fresh_zone,
+                                complete: fresh_complete,
+                                ..
+                            },
+                        ) => {
+                            let same_fields = stored_title == fresh_title
+                                && stored_date == fresh_date
+                                && stored_time == fresh_time
+                                && stored_dur == fresh_dur
+                                && stored_zone == fresh_zone
+                                && stored_complete == fresh_complete;
+                            if same_fields {
+                                if !fresh_tok.is_empty() && stored_tok != fresh_tok {
+                                    Some(false)
+                                } else {
+                                    None
+                                }
+                            } else {
+                                Some(true)
+                            }
                         }
+                        _ => None,
+                    };
+                    match agenda_update {
+                        Some(false) => {
+                            if let (
+                                PreparedPayload::AgendaProposal {
+                                    proposal_token: stored_tok,
+                                    ..
+                                },
+                                PreparedPayload::AgendaProposal {
+                                    proposal_token: fresh_tok,
+                                    ..
+                                },
+                            ) = (&mut existing.payload, &spec.payload)
+                            {
+                                *stored_tok = fresh_tok.clone();
+                            }
+                        }
+                        Some(true) => {
+                            if let Ok(new_decision_tok) = random_hex(16) {
+                                let mut next_payload = spec.payload.clone();
+                                if let (
+                                    PreparedPayload::AgendaProposal {
+                                        proposal_token: stored_tok,
+                                        ..
+                                    },
+                                    PreparedPayload::AgendaProposal {
+                                        proposal_token: fresh_tok,
+                                        ..
+                                    },
+                                ) = (&existing.payload, &mut next_payload)
+                                {
+                                    if fresh_tok.is_empty() {
+                                        *fresh_tok = stored_tok.clone();
+                                    }
+                                }
+                                let previews = preview_from_payload(&next_payload);
+                                existing.payload = next_payload;
+                                existing.view.title = clean_text(&spec.title, MAX_TITLE_CHARS);
+                                existing.view.context =
+                                    clean_text(&spec.context, MAX_CONTEXT_CHARS);
+                                existing.view.action_label = clean_text(&spec.action_label, 48);
+                                existing.view.draft_preview = previews.draft_preview;
+                                existing.view.agenda_proposal = previews.agenda_proposal;
+                                existing.token = Some(new_decision_tok.clone());
+                                existing.view.decision_token = Some(new_decision_tok);
+                            } else {
+                                token_gen_err = true;
+                            }
+                        }
+                        None => {}
                     }
                 }
-                (Ok(existing.view.clone()), expired)
+                if token_gen_err {
+                    (Err(PreparedActionError::Internal), expired)
+                } else {
+                    (Ok(existing.view.clone()), expired)
+                }
             } else {
                 let kh = decision_key_hash(&spec.idempotency_key);
                 if inner.persisted.executed_keys.contains_key(&kh)
@@ -1148,6 +1271,21 @@ impl PreparedActionStore {
                         rec.set_state(CardState::Awaiting);
                         rec.view.decision_token = Some(token);
                         let view = rec.view.clone();
+                        // Remove cartão Failed anterior da mesma chave para evitar que "Dispensar"
+                        // antigo cancele a nova proposta ativa.
+                        let stale_failed_ids: Vec<String> = inner
+                            .items
+                            .iter()
+                            .filter(|(_, r)| {
+                                r.idempotency_key == rec.idempotency_key
+                                    && r.view.state == CardState::Failed
+                            })
+                            .map(|(existing_id, _)| existing_id.clone())
+                            .collect();
+                        for stale_id in stale_failed_ids {
+                            inner.items.remove(&stale_id);
+                            inner.order.retain(|existing_id| existing_id != &stale_id);
+                        }
                         inner.items.insert(id.clone(), rec);
                         inner.order.push(id);
                         Self::trim(&mut inner);
@@ -1467,30 +1605,97 @@ impl PreparedActionStore {
 
     /// Dispensa uma ação e devolve também `(routine_id, step_index)` quando for `RoutineStep`,
     /// para limpar o checkpoint persistido em `rotinas.json`.
+    #[cfg(test)]
     pub fn dismiss_with_routine_info(
         &self,
         id: &str,
         token: &str,
         now_ms: i64,
     ) -> Result<(PreparedActionView, Option<(String, usize)>), PreparedActionError> {
+        self.dismiss_with_effects(id, token, now_ms)
+            .map(|e| (e.view, e.routine_step.map(|(rid, idx, _)| (rid, idx))))
+    }
+
+    /// Dispensa uma ação e devolve os efeitos colaterais seguros a propagar para `rotinas` e
+    /// `agenda`, verificando sob o mesmo lock se há outro cartão `Awaiting` mais novo/ativo.
+    pub fn dismiss_with_effects(
+        &self,
+        id: &str,
+        token: &str,
+        now_ms: i64,
+    ) -> Result<DismissEffects, PreparedActionError> {
         let (result, expired) = {
             let mut inner = self.lock();
             let expired = Self::expire_due(&mut inner, now_ms);
             let res = (|| {
+                let (dismissed_hash, rec_created_at_ms, routine_raw, agenda_raw, idempotency_key) = {
+                    let rec = inner.items.get(id).ok_or(PreparedActionError::NotFound)?;
+                    let routine_raw = match &rec.payload {
+                        PreparedPayload::RoutineStep {
+                            routine_id,
+                            step_index,
+                            escopo_gatilho,
+                            ..
+                        } => Some((routine_id.clone(), *step_index, escopo_gatilho.clone())),
+                        _ => None,
+                    };
+                    let agenda_raw = match &rec.payload {
+                        PreparedPayload::AgendaProposal {
+                            proposal_id,
+                            proposal_token,
+                            ..
+                        } => Some((proposal_id.clone(), proposal_token.clone())),
+                        _ => None,
+                    };
+                    (
+                        decision_key_hash(&rec.idempotency_key),
+                        rec.view.created_at_ms,
+                        routine_raw,
+                        agenda_raw,
+                        rec.idempotency_key.clone(),
+                    )
+                };
+
+                let has_newer_awaiting_routine =
+                    routine_raw.as_ref().is_some_and(|(rid, idx, _)| {
+                        inner.items.iter().any(|(other_id, other)| {
+                            other_id != id
+                                && other.view.state == CardState::Awaiting
+                                && other.view.created_at_ms >= rec_created_at_ms
+                                && matches!(
+                                    &other.payload,
+                                    PreparedPayload::RoutineStep {
+                                        routine_id,
+                                        step_index,
+                                        ..
+                                    } if routine_id == rid && step_index == idx
+                                )
+                        })
+                    });
+                let has_other_awaiting_agenda = agenda_raw.as_ref().is_some_and(|(pid, _)| {
+                    inner.items.iter().any(|(other_id, other)| {
+                        other_id != id
+                            && other.view.state == CardState::Awaiting
+                            && matches!(
+                                &other.payload,
+                                PreparedPayload::AgendaProposal {
+                                    proposal_id,
+                                    ..
+                                } if proposal_id == pid
+                            )
+                    })
+                });
+                let has_other_awaiting_same_key = inner.items.iter().any(|(other_id, other)| {
+                    other_id != id
+                        && other.view.state == CardState::Awaiting
+                        && other.idempotency_key == idempotency_key
+                });
+
                 let rec = inner
                     .items
                     .get_mut(id)
                     .ok_or(PreparedActionError::NotFound)?;
-                let dismissed_hash = decision_key_hash(&rec.idempotency_key);
                 let target = rec.policy_target();
-                let routine_info = match &rec.payload {
-                    PreparedPayload::RoutineStep {
-                        routine_id,
-                        step_index,
-                        ..
-                    } => Some((routine_id.clone(), *step_index)),
-                    _ => None,
-                };
                 match rec.view.state {
                     CardState::Awaiting => {
                         let is_quota_expired = rec.view.quota_state == DraftQuotaState::Expired;
@@ -1531,22 +1736,38 @@ impl PreparedActionStore {
                     _ => return Err(PreparedActionError::AlreadyDecided),
                 }
                 let view = rec.view.clone();
-                inner.persisted.snoozed_keys.remove(&dismissed_hash);
-                inner
-                    .persisted
-                    .dismissed_keys
-                    .insert(dismissed_hash, now_ms);
-                inner.prune_decisions(now_ms);
-                self.persist_locked(&inner);
-                Ok((view, target, routine_info))
+                if !has_other_awaiting_same_key {
+                    inner.persisted.snoozed_keys.remove(&dismissed_hash);
+                    inner
+                        .persisted
+                        .dismissed_keys
+                        .insert(dismissed_hash, now_ms);
+                    inner.prune_decisions(now_ms);
+                    self.persist_locked(&inner);
+                }
+                let routine_step = if has_newer_awaiting_routine {
+                    None
+                } else {
+                    routine_raw
+                };
+                let agenda_proposal = if has_other_awaiting_agenda {
+                    None
+                } else {
+                    agenda_raw
+                };
+                Ok((view, target, routine_step, agenda_proposal))
             })();
             (res, expired)
         };
 
         self.record_expired_outcomes(&expired, now_ms);
-        let (view, target, routine_info) = result?;
+        let (view, target, routine_step, agenda_proposal) = result?;
         self.policy.record(&target, Outcome::Dispensou, now_ms);
-        Ok((view, routine_info))
+        Ok(DismissEffects {
+            view,
+            routine_step,
+            agenda_proposal,
+        })
     }
 
     /// Adia temporariamente uma ação em `CardState::Awaiting` ("Depois"), mantendo o cartão e o
@@ -1803,7 +2024,16 @@ impl PreparedActionStore {
         }
     }
 
+    /// Retorna a chave opaca do aviso proativo de origem (`source_notice_id`) do cartão, se houver.
+    pub fn source_notice_id(&self, id: &str) -> Option<String> {
+        self.lock()
+            .items
+            .get(id)
+            .and_then(|rec| rec.view.source_notice_id.clone())
+    }
+
     /// Retorna `(proposal_id, proposal_token)` quando o cartão é uma proposta de agenda.
+    #[cfg(test)]
     pub fn agenda_proposal_ref(&self, id: &str) -> Option<(String, String)> {
         let inner = self.lock();
         inner.items.get(id).and_then(|rec| match &rec.payload {
@@ -2180,6 +2410,8 @@ pub async fn prepared_actions_execute(
     let payload = global_store()
         .claim_for_execution_with_draft(&id, &token, validated_override.as_deref(), now)
         .map_err(|e| e.to_string())?;
+    let source_notice_id = global_store().source_notice_id(&id);
+    let origin_notice_key = origin_notice_key_for_execute(source_notice_id.as_deref(), &payload);
 
     let (outcome, message, target_ref, next_route) = match payload {
         PreparedPayload::OpenMailDraft {
@@ -2194,17 +2426,24 @@ pub async fn prepared_actions_execute(
                 )
                 .await
                 {
-                    Ok(res) => (
-                        CardState::Confirmed,
-                        if res.note.trim().is_empty() {
-                            "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado."
-                                .to_string()
-                        } else {
-                            res.note
-                        },
-                        Some(mail_card_id),
-                        None,
-                    ),
+                    Ok(res) => {
+                        if let Some(key) = origin_notice_key.as_deref() {
+                            if crate::proativo::dismiss_notice_silently(key) {
+                                let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
+                            }
+                        }
+                        (
+                            CardState::Confirmed,
+                            if res.note.trim().is_empty() {
+                                "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado."
+                                    .to_string()
+                            } else {
+                                res.note
+                            },
+                            Some(mail_card_id),
+                            None,
+                        )
+                    }
                     Err(err) => (CardState::Failed, err, Some(mail_card_id), None),
                 }
             } else {
@@ -2237,6 +2476,11 @@ pub async fn prepared_actions_execute(
             now,
         ) {
             Ok(()) => {
+                if let Some(key) = origin_notice_key.as_deref() {
+                    if crate::proativo::dismiss_notice_silently(key) {
+                        let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
+                    }
+                }
                 let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
                 let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
                 (
@@ -2258,6 +2502,11 @@ pub async fn prepared_actions_execute(
             if let Some(cid) = chat_id {
                 match crate::proativo::stage_whatsapp_draft_for_approval(&cid, &draft, None, now) {
                     Ok(()) => {
+                        if let Some(key) = origin_notice_key.as_deref() {
+                            if crate::proativo::dismiss_notice_silently(key) {
+                                let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
+                            }
+                        }
                         let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
                         let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
                         (
@@ -2555,18 +2804,18 @@ pub fn prepared_actions_dismiss(
         return Err("pedido inválido".into());
     }
     let now = now_ms();
-    let agenda_ref = global_store().agenda_proposal_ref(&id);
-    let (card, routine_info) = global_store()
-        .dismiss_with_routine_info(&id, &token, now)
+    let effects = global_store()
+        .dismiss_with_effects(&id, &token, now)
         .map_err(|e| e.to_string())?;
-    if let Some((routine_id, step_index)) = routine_info {
-        crate::rotinas::dispensar_passo_pendente(&routine_id, step_index, now);
+    if let Some((routine_id, step_index, escopo_gatilho)) = effects.routine_step {
+        let escopo = (!escopo_gatilho.is_empty()).then_some(escopo_gatilho.as_str());
+        crate::rotinas::dispensar_passo_pendente(&routine_id, step_index, escopo, now);
     }
-    if let Some((proposal_id, proposal_token)) = agenda_ref {
+    if let Some((proposal_id, proposal_token)) = effects.agenda_proposal {
         let _ = crate::agenda::dismiss_proposal_from_queue(&proposal_id, &proposal_token);
     }
     emit_changed(&app);
-    Ok(card)
+    Ok(effects.view)
 }
 
 /// Adia temporariamente uma ação preparada da fila "Esperando você" ("Depois") usando o token de
@@ -4845,5 +5094,270 @@ mod tests {
         let remaining = store.list(now + 20);
         assert_eq!(remaining.len(), 1);
         assert_eq!(remaining[0].id, f_card.id);
+    }
+
+    #[test]
+    fn origin_notice_key_for_execute_matches_expected_proativo_keys() {
+        let mail_payload = PreparedPayload::OpenMailDraft {
+            mail_card_id: "em-abc123".to_string(),
+            sender: "Ana".to_string(),
+            subject: "Proposta".to_string(),
+            draft: Some("Olá".to_string()),
+        };
+        assert_eq!(
+            origin_notice_key_for_execute(Some("cobrar:em-abc123:"), &mail_payload).as_deref(),
+            Some("cobrar:em-abc123:")
+        );
+        assert_eq!(
+            origin_notice_key_for_execute(Some("cobrar:em-outro:"), &mail_payload),
+            None
+        );
+
+        let mail_legacy = PreparedPayload::OpenMailDraft {
+            mail_card_id: "mail-legacy-1".to_string(),
+            sender: "Ana".to_string(),
+            subject: "Proposta".to_string(),
+            draft: Some("Olá".to_string()),
+        };
+        assert_eq!(
+            origin_notice_key_for_execute(Some("cobrar:mail-legacy-1:"), &mail_legacy),
+            None
+        );
+
+        let waiting_payload = PreparedPayload::WhatsAppApprovalDraft {
+            chat_id: "c1".to_string(),
+            contact: "Ana".to_string(),
+            draft: "Olá".to_string(),
+            promise_id: None,
+        };
+        assert_eq!(
+            origin_notice_key_for_execute(Some("espera:c1:m1"), &waiting_payload).as_deref(),
+            Some("espera:c1:m1")
+        );
+        assert_eq!(
+            origin_notice_key_for_execute(Some("espera:c2:m1"), &waiting_payload),
+            None
+        );
+
+        let followup_payload = PreparedPayload::FollowUpDraft {
+            chat_id: Some("c2".to_string()),
+            mail_card_id: None,
+            contact: "Bruno".to_string(),
+            draft: "Olá".to_string(),
+        };
+        assert_eq!(
+            origin_notice_key_for_execute(Some("cobrar:c2:m2"), &followup_payload).as_deref(),
+            Some("cobrar:c2:m2")
+        );
+        assert_eq!(
+            origin_notice_key_for_execute(Some("cobrar:c20:m2"), &followup_payload),
+            None
+        );
+    }
+
+    #[test]
+    fn agenda_proposal_removes_prior_failed_card_and_blocks_stale_dismiss_propagation() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "proativo:agenda:ev-transient".to_string(),
+            source: ActionSource::PreMeeting,
+            kind: PreparedActionKind::AgendaProposal,
+            title: "Alinhamento".to_string(),
+            context: "De Ana · 08/12/2026 às 15:00".to_string(),
+            action_label: "Criar na Agenda".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::AgendaProposal {
+                proposal_id: "ev-transient".to_string(),
+                proposal_token: "tok-1".to_string(),
+                title: "Alinhamento".to_string(),
+                date: Some("2026-12-08".to_string()),
+                time: Some("15:00".to_string()),
+                duration_min: 60,
+                zone: Some("America/Sao_Paulo".to_string()),
+                zone_label: Some("Brasília".to_string()),
+                date_note: None,
+                time_note: None,
+                complete: true,
+            },
+        };
+        let first = store.propose(spec.clone(), now).expect("first propose");
+        let tok1 = first.decision_token.clone().expect("token 1");
+        store
+            .claim_for_execution(&first.id, &tok1, now + 10)
+            .expect("claim");
+        store
+            .finish_execution_with_rollback(
+                &first.id,
+                CardState::Failed,
+                "Falha transitória".to_string(),
+                Some("ev-transient".to_string()),
+                true,
+                now + 20,
+            )
+            .expect("fail");
+
+        // Novo sync com a mesma idempotency_key cria novo Awaiting e remove o Failed anterior.
+        let mut retry_spec = spec.clone();
+        if let PreparedPayload::AgendaProposal {
+            ref mut proposal_token,
+            ..
+        } = retry_spec.payload
+        {
+            *proposal_token = "tok-2".to_string();
+        }
+        let second = store.propose(retry_spec, now + 30).expect("retry propose");
+        assert_ne!(second.id, first.id);
+        let active = store.list(now + 40);
+        assert_eq!(active.len(), 1);
+        assert_eq!(active[0].id, second.id);
+        assert_eq!(active[0].state, CardState::Awaiting);
+
+        // Mesmo se existir outro Failed antigo (ex.: outra chave) com o mesmo proposal_id,
+        // dispensá-lo não propaga descarte para a agenda enquanto houver Awaiting ativo.
+        let mut other_failed_spec = spec;
+        other_failed_spec.idempotency_key = "proativo:agenda:ev-transient-alt".to_string();
+        let alt = store.propose(other_failed_spec, now + 50).expect("alt");
+        let alt_tok = alt.decision_token.clone().expect("alt tok");
+        store
+            .claim_for_execution(&alt.id, &alt_tok, now + 60)
+            .expect("alt claim");
+        store
+            .finish_execution_with_rollback(
+                &alt.id,
+                CardState::Failed,
+                "Falha transitória".to_string(),
+                Some("ev-transient".to_string()),
+                true,
+                now + 70,
+            )
+            .expect("alt fail");
+        let effects = store
+            .dismiss_with_effects(&alt.id, "", now + 80)
+            .expect("dismiss alt failed");
+        assert_eq!(effects.view.state, CardState::Denied);
+        assert!(effects.agenda_proposal.is_none());
+    }
+
+    #[test]
+    fn agenda_proposal_rotates_decision_token_and_preview_when_displayed_fields_change() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "proativo:agenda:ev-changed".to_string(),
+            source: ActionSource::PreMeeting,
+            kind: PreparedActionKind::AgendaProposal,
+            title: "Café rápido".to_string(),
+            context: "De Ana · 08/12/2026 às 10:00".to_string(),
+            action_label: "Criar na Agenda".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::AgendaProposal {
+                proposal_id: "ev-changed".to_string(),
+                proposal_token: "tok-prop-1".to_string(),
+                title: "Café rápido".to_string(),
+                date: Some("2026-12-08".to_string()),
+                time: Some("10:00".to_string()),
+                duration_min: 30,
+                zone: Some("America/Sao_Paulo".to_string()),
+                zone_label: Some("Brasília".to_string()),
+                date_note: None,
+                time_note: None,
+                complete: true,
+            },
+        };
+        let card = store.propose(spec.clone(), now).expect("propose");
+        let old_decision_tok = card.decision_token.clone().expect("old decision token");
+
+        // Apenas proposal_token mudou: mantém decision_token.
+        let mut same_fields = spec.clone();
+        if let PreparedPayload::AgendaProposal {
+            ref mut proposal_token,
+            ..
+        } = same_fields.payload
+        {
+            *proposal_token = "tok-prop-2".to_string();
+        }
+        let unchanged = store.propose(same_fields, now + 10).expect("same fields");
+        assert_eq!(
+            unchanged.decision_token.as_deref(),
+            Some(old_decision_tok.as_str())
+        );
+
+        // Campo exibido mudou (horário): atualiza conteúdo, prévia e gira decision_token.
+        let mut changed = spec;
+        changed.context = "De Ana · 08/12/2026 às 16:00".to_string();
+        if let PreparedPayload::AgendaProposal {
+            ref mut proposal_token,
+            ref mut time,
+            ..
+        } = changed.payload
+        {
+            *proposal_token = "tok-prop-3".to_string();
+            *time = Some("16:00".to_string());
+        }
+        let updated = store.propose(changed, now + 20).expect("changed fields");
+        let new_decision_tok = updated.decision_token.clone().expect("new decision token");
+        assert_ne!(new_decision_tok, old_decision_tok);
+        assert_eq!(
+            updated.draft_preview.as_deref(),
+            Some("Café rápido · 08/12/2026 às 16:00")
+        );
+        assert_eq!(
+            updated
+                .agenda_proposal
+                .as_ref()
+                .and_then(|p| p.time.as_deref()),
+            Some("16:00")
+        );
+        // Clique sobre o conteúdo antigo é recusado.
+        assert_eq!(
+            store.claim_for_execution(&card.id, &old_decision_tok, now + 30),
+            Err(PreparedActionError::TokenMismatch)
+        );
+        assert_eq!(
+            store.agenda_proposal_ref(&card.id),
+            Some(("ev-changed".to_string(), "tok-prop-3".to_string()))
+        );
+    }
+
+    #[test]
+    fn dismiss_failed_routine_step_skips_propagation_when_newer_awaiting_exists() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let old_card = store
+            .propose(
+                spec_passo_de_rotina("routine_step:rt-dup:2026-12-19:1", "2026-12-19"),
+                t0,
+            )
+            .expect("old propose");
+        let old_tok = old_card.decision_token.clone().expect("old token");
+        store
+            .claim_for_execution(&old_card.id, &old_tok, t0 + 10)
+            .expect("old claim");
+        store
+            .finish_execution_with_rollback(
+                &old_card.id,
+                CardState::Failed,
+                "Falha transitória".to_string(),
+                None,
+                true,
+                t0 + 20,
+            )
+            .expect("old fail");
+
+        let _new_card = store
+            .propose(
+                spec_passo_de_rotina("routine_step:rt-dup:2026-12-20:1", "2026-12-20"),
+                t0 + 1_000,
+            )
+            .expect("new propose");
+
+        let effects = store
+            .dismiss_with_effects(&old_card.id, "", t0 + 1_050)
+            .expect("dismiss old failed");
+        assert_eq!(effects.view.state, CardState::Denied);
+        assert!(effects.routine_step.is_none());
     }
 }

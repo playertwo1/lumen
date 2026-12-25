@@ -9438,20 +9438,50 @@
       "ko": "투영 되돌리기",
       "ja": "投影を戻す"
     },
-    "Projection reverted. Original cards and order preserved.": {
-      "pt-BR": "Projeção revertida. Cartões e ordem originais preservados.",
-      "zh-Hans": "视图已还原，原卡片与顺序已保留。",
-      "hi": "प्रोजेक्शन वापस किया गया। मूल कार्ड और क्रम सुरक्षित हैं।",
-      "es": "Proyección revertida. Tarjetas y orden originales preservados.",
-      "ar": "تم إلغاء الإسقاط. تم الحفاظ على البطاقات والترتيب الأصلي.",
-      "fr": "Projection annulée. Cartes et ordre d'origine conservés.",
-      "bn": "প্রজেকশন ফিরিয়ে নেওয়া হয়েছে। মূল কার্ড ও ক্রম সংরক্ষিত।",
-      "ru": "Проекция сброшена. Исходные карточки и порядок сохранены.",
-      "id": "Proyeksi dibatalkan. Kartu dan urutan asli tetap terjaga.",
-      "de": "Projektion zurückgesetzt. Ursprüngliche Karten und Reihenfolge erhalten.",
-      "tr": "Görünüm geri alındı. Orijinal kartlar ve sıra korundu.",
-      "ko": "투영을 되돌렸습니다. 원래 카드와 순서가 유지됩니다.",
-      "ja": "投影を戻しました。元のカードと順序は保持されます。"
+    "Projection reverted. Only projection positions were undone; saved changes stay saved.": {
+      "pt-BR": "Projeção revertida. Só as posições da projeção foram desfeitas; o que já foi salvo continua salvo.",
+      "zh-Hans": "视图已还原。仅撤销了视图中的位置；已保存的更改保持不变。",
+      "hi": "प्रोजेक्शन वापस किया गया। केवल प्रोजेक्शन की स्थितियाँ हटाई गईं; सहेजे गए बदलाव सहेजे रहते हैं।",
+      "es": "Proyección revertida. Solo se deshicieron las posiciones de la proyección; los cambios ya guardados siguen guardados.",
+      "ar": "تم إلغاء الإسقاط. تم التراجع عن مواضع الإسقاط فقط؛ التغييرات المحفوظة تبقى محفوظة.",
+      "fr": "Projection annulée. Seules les positions de la projection ont été annulées ; les modifications enregistrées le restent.",
+      "bn": "প্রজেকশন ফিরিয়ে নেওয়া হয়েছে। শুধু প্রজেকশনের অবস্থান বাতিল হয়েছে; সংরক্ষিত পরিবর্তনগুলো সংরক্ষিত আছে।",
+      "ru": "Проекция сброшена. Отменены только позиции в проекции; сохранённые изменения остаются сохранёнными.",
+      "id": "Proyeksi dibatalkan. Hanya posisi proyeksi yang dibatalkan; perubahan yang sudah disimpan tetap tersimpan.",
+      "de": "Projektion zurückgesetzt. Nur die Projektionspositionen wurden rückgängig gemacht; gespeicherte Änderungen bleiben gespeichert.",
+      "tr": "Görünüm geri alındı. Yalnızca görünüm konumları geri alındı; kaydedilen değişiklikler kayıtlı kalır.",
+      "ko": "투영을 되돌렸습니다. 투영 위치만 되돌렸으며 이미 저장된 변경 사항은 유지됩니다.",
+      "ja": "投影を戻しました。投影上の位置のみ元に戻し、保存済みの変更はそのまま残ります。"
+    },
+    "Orbit items already completed or deferred cannot be moved here.": {
+      "pt-BR": "Itens do Orbit já concluídos ou adiados não podem ser movidos aqui.",
+      "zh-Hans": "已完成或延期的 Orbit 项目无法在此移动。",
+      "hi": "पहले से पूर्ण या स्थगित Orbit आइटम यहाँ नहीं बदले जा सकते।",
+      "es": "Los elementos de Orbit ya completados o pospuestos no se pueden mover aquí.",
+      "ar": "لا يمكن نقل عناصر Orbit المكتملة أو المؤجلة هنا.",
+      "fr": "Les éléments Orbit déjà terminés ou reportés ne peuvent pas être déplacés ici.",
+      "bn": "ইতিমধ্যে সম্পন্ন বা স্থগিত Orbit আইটেম এখানে সরানো যাবে না।",
+      "ru": "Уже завершённые или отложенные элементы Orbit нельзя перемещать здесь.",
+      "id": "Item Orbit yang sudah selesai atau ditunda tidak dapat dipindahkan di sini.",
+      "de": "Bereits erledigte oder verschobene Orbit-Einträge können hier nicht verschoben werden.",
+      "tr": "Tamamlanmış veya ertelenmiş Orbit öğeleri buradan taşınamaz.",
+      "ko": "이미 완료되거나 보류된 Orbit 항목은 여기에서 이동할 수 없습니다.",
+      "ja": "完了済みまたは延期済みの Orbit 項目はここでは移動できません。"
+    },
+    "Technical record saved, but the personal board could not be updated: {error}": {
+      "pt-BR": "O registro técnico foi salvo, mas o quadro pessoal não pôde ser atualizado: {error}",
+      "zh-Hans": "技术记录已保存，但个人看板无法更新：{error}",
+      "hi": "तकनीकी रिकॉर्ड सहेजा गया, लेकिन व्यक्तिगत बोर्ड अपडेट नहीं हो सका: {error}",
+      "es": "El registro técnico se guardó, pero el tablero personal no se pudo actualizar: {error}",
+      "ar": "تم حفظ السجل التقني، لكن تعذّر تحديث اللوحة الشخصية: {error}",
+      "fr": "Le dossier technique a été enregistré, mais le tableau personnel n'a pas pu être mis à jour : {error}",
+      "bn": "প্রযুক্তিগত রেকর্ড সংরক্ষিত হয়েছে, কিন্তু ব্যক্তিগত বোর্ড আপডেট করা যায়নি: {error}",
+      "ru": "Техническая запись сохранена, но личную доску не удалось обновить: {error}",
+      "id": "Catatan teknis tersimpan, tetapi papan pribadi tidak dapat diperbarui: {error}",
+      "de": "Der technische Eintrag wurde gespeichert, aber das persönliche Board konnte nicht aktualisiert werden: {error}",
+      "tr": "Teknik kayıt kaydedildi, ancak kişisel pano güncellenemedi: {error}",
+      "ko": "기술 기록은 저장되었지만 개인 보드를 업데이트할 수 없습니다: {error}",
+      "ja": "技術記録は保存されましたが、個人ボードを更新できませんでした: {error}"
     },
     "Projection only (no execution and no second persistent board). Keys: 1–5 move · R reopen · D done": {
       "pt-BR": "Só projeção (sem execução e sem segundo quadro persistente). Teclas: 1–5 mover · R reabrir · D concluir",
@@ -10363,7 +10393,19 @@
       "pt-BR": "Entrar"
     },
     "Record meeting": {
-      "pt-BR": "Gravar reunião"
+      "pt-BR": "Gravar reunião",
+      "zh-Hans": "录制会议",
+      "hi": "मीटिंग रिकॉर्ड करें",
+      "es": "Grabar reunión",
+      "ar": "تسجيل الاجتماع",
+      "fr": "Enregistrer la réunion",
+      "bn": "মিটিং রেকর্ড করুন",
+      "ru": "Записать встречу",
+      "id": "Rekam rapat",
+      "de": "Besprechung aufnehmen",
+      "tr": "Toplantıyı kaydet",
+      "ko": "회의 녹음",
+      "ja": "会議を録音"
     },
     "Waiting conversations": {
       "pt-BR": "Conversas esperando"

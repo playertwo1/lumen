@@ -16,7 +16,7 @@ use std::net::ToSocketAddrs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -903,6 +903,37 @@ fn purge_plaintext(home: &Path, workspace: &Path) {
     }
 }
 
+/// Igual a `purge_plaintext`, mas aborta imediatamente se uma sessão nova (ou limpeza mais recente)
+/// avançou `purge_gen`. O sleep acontece fora de `purge_lock` para nunca travar `ensure_session`.
+fn purge_plaintext_if_gen(
+    home: &Path,
+    workspace: &Path,
+    purge_gen: &AtomicU64,
+    expected_gen: u64,
+    purge_lock: &Mutex<()>,
+) {
+    for dir in [home.join("sessions"), workspace.join("memory")] {
+        for _ in 0..30 {
+            if purge_gen.load(Ordering::SeqCst) != expected_gen {
+                return;
+            }
+            let remove_result = {
+                let _guard = purge_lock.lock().unwrap_or_else(PoisonError::into_inner);
+                if purge_gen.load(Ordering::SeqCst) != expected_gen {
+                    return;
+                }
+                std::fs::remove_dir_all(&dir)
+            };
+            match remove_result {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                _ => break,
+            }
+        }
+    }
+}
+
 fn provider_from_model(model: &str) -> String {
     model
         .split_once('/')
@@ -1626,15 +1657,19 @@ impl AcpSession {
 }
 
 fn extract_tool_call_event(update: &Value, event_kind: &str) -> Option<NanobotToolCallEvent> {
-    let tool_call_id = update
+    let explicit_id = update
         .get("toolCallId")
         .or_else(|| update.get("tool_call_id"))
         .or_else(|| update.get("id"))
         .and_then(Value::as_str)
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| format!("tc-{}", MSG_SEQ.fetch_add(1, Ordering::Relaxed)));
+        .map(str::to_string);
+    let tool_call_id = match explicit_id {
+        Some(id) => id,
+        None if event_kind == "tool_call_update" => return None,
+        None => format!("tc-{}", MSG_SEQ.fetch_add(1, Ordering::Relaxed)),
+    };
     let title = update
         .get("title")
         .or_else(|| update.get("toolName"))
@@ -1698,6 +1733,8 @@ pub struct Nanobot {
     prompt_timeouts: PromptTimeouts,
     stop_grace: Duration,
     delegations: Mutex<VecDeque<crate::mochi::mcp_server::DelegacaoStatusEvent>>,
+    purge_gen: Arc<AtomicU64>,
+    purge_lock: Arc<Mutex<()>>,
 }
 
 impl Default for Nanobot {
@@ -1731,7 +1768,17 @@ impl Nanobot {
             prompt_timeouts,
             stop_grace,
             delegations: Mutex::new(VecDeque::new()),
+            purge_gen: Arc::new(AtomicU64::new(0)),
+            purge_lock: Arc::new(Mutex::new(())),
         }
+    }
+
+    fn cancel_pending_purge(&self) {
+        let _guard = self
+            .purge_lock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        self.purge_gen.fetch_add(1, Ordering::SeqCst);
     }
 
     fn claim_turn(&self) -> Result<u64, String> {
@@ -1867,6 +1914,7 @@ impl Nanobot {
             .ok_or_else(|| "nanobot não está instalado neste computador.".to_string())?;
         let home = home_dir();
         let workspace = workspace_dir();
+        self.cancel_pending_purge();
         std::fs::create_dir_all(&workspace).map_err(|e| e.to_string())?;
         let hook_exe = crate::settings::hook_exe_path();
         let cfg_path = ensure_config_at(&home, &hook_exe)?;
@@ -2001,6 +2049,20 @@ impl Nanobot {
                 if !still_active {
                     return Err("turno interrompido.".to_string());
                 }
+                if stop_reason.as_deref() == Some("cancelled") {
+                    let msg = "Turno interrompido.".to_string();
+                    self.set_error(Some(msg.clone()));
+                    emit(NanobotStreamEvent {
+                        kind: "error",
+                        message_id: Some(assistant_message_id),
+                        text: None,
+                        stop_reason,
+                        error: Some(msg.clone()),
+                        tool_call: None,
+                        delegation: None,
+                    });
+                    return Err(msg);
+                }
                 let user_message = {
                     let mut store = self
                         .store
@@ -2114,25 +2176,42 @@ impl Nanobot {
         if let Ok(mut delegations) = self.delegations.lock() {
             delegations.clear();
         }
+        self.cancel_pending_purge();
         purge_plaintext(home, workspace);
         self.set_error(None);
     }
 
-    pub fn shutdown_sync(&self) {
+    /// Mata o processo na hora e limpa os textos em segundo plano. Quem está fechando o app espera a
+    /// limpeza pelo retorno; a pausa global não.
+    pub fn shutdown_sync(&self) -> Option<std::thread::JoinHandle<()>> {
+        self.shutdown_sync_at(home_dir(), workspace_dir())
+    }
+
+    fn shutdown_sync_at(
+        &self,
+        home: PathBuf,
+        workspace: PathBuf,
+    ) -> Option<std::thread::JoinHandle<()>> {
         if let Ok(mut guard) = self.session.try_lock() {
             if let Some(session) = guard.take() {
                 session.kill_sync();
             }
         }
-        purge_plaintext(&home_dir(), &workspace_dir());
         self.force_clear_busy();
+        let expected_gen = self.purge_gen.fetch_add(1, Ordering::SeqCst) + 1;
+        let purge_gen = Arc::clone(&self.purge_gen);
+        let purge_lock = Arc::clone(&self.purge_lock);
+        std::thread::Builder::new()
+            .name("nanobot-purge".into())
+            .spawn(move || {
+                purge_plaintext_if_gen(&home, &workspace, &purge_gen, expected_gen, &purge_lock);
+            })
+            .ok()
     }
 }
 
-pub fn shutdown(app: &AppHandle) {
-    if let Some(nb) = app.try_state::<Nanobot>() {
-        nb.shutdown_sync();
-    }
+pub fn shutdown(app: &AppHandle) -> Option<std::thread::JoinHandle<()>> {
+    app.try_state::<Nanobot>()?.shutdown_sync()
 }
 
 fn emit_event(app: &AppHandle, event: NanobotStreamEvent) {
@@ -2344,6 +2423,11 @@ pub async fn nanobot_login(
     model: Option<String>,
 ) -> Result<NanobotStatus, String> {
     window_guard::only_hub(&window)?;
+    if crate::pausa_global::is_paused() {
+        return Err(
+            "O Lumen está em pausa global. Retome para conversar com o nanobot.".to_string(),
+        );
+    }
     nanobot.ensure_idle()?;
     let def = find_provider(&provider)
         .filter(|p| p.kind == ProviderKind::Oauth)
@@ -3828,5 +3912,155 @@ rl.on('line', (line) => {
             pause_pos < spawn_pos,
             "verificação de pausa global deve acontecer antes de ensure_session()"
         );
+    }
+
+    #[test]
+    fn shutdown_sync_purges_in_background_and_respects_newer_session_generation() {
+        let dir = TempDir::new("purge-bg");
+        let home = dir.path.join("home");
+        let workspace = dir.path.join("workspace");
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        std::fs::create_dir_all(workspace.join("memory")).unwrap();
+        let old_session = home.join("sessions").join("old.db");
+        let old_memory = workspace.join("memory").join("old.md");
+        std::fs::write(&old_session, "antigo").unwrap();
+        std::fs::write(&old_memory, "antigo").unwrap();
+
+        let nb = Nanobot::with_store_and_timing(
+            NanobotStore::open_with_key(dir.path.clone(), None),
+            PromptTimeouts::default(),
+            STOP_GRACE_PERIOD,
+        );
+
+        let started = std::time::Instant::now();
+        nb.shutdown_sync_at(home.clone(), workspace.clone());
+        assert!(
+            started.elapsed() < Duration::from_millis(500),
+            "shutdown_sync não deve bloquear esperando limpeza"
+        );
+
+        // A limpeza em segundo plano remove os diretórios antigos.
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while (old_session.exists() || old_memory.exists()) && std::time::Instant::now() < deadline
+        {
+            std::thread::sleep(Duration::from_millis(15));
+        }
+        assert!(!old_session.exists());
+        assert!(!old_memory.exists());
+
+        // Se uma sessão nova avançar purge_gen, uma limpeza atrasada NÃO apaga os arquivos novos.
+        let stale_gen = nb.purge_gen.load(Ordering::SeqCst);
+        nb.cancel_pending_purge();
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        let new_session = home.join("sessions").join("new.db");
+        std::fs::write(&new_session, "novo").unwrap();
+        purge_plaintext_if_gen(&home, &workspace, &nb.purge_gen, stale_gen, &nb.purge_lock);
+        assert!(
+            new_session.exists(),
+            "limpeza antiga não deve apagar arquivos da nova sessão"
+        );
+    }
+
+    #[tokio::test]
+    async fn send_turn_with_stop_reason_cancelled_does_not_persist_or_emit_done() {
+        let dir = TempDir::new("acp-stop-reason-cancelled");
+        let key = [0x88u8; 32];
+        let script = r#"
+const rl = require('readline').createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'fake-cancel', version: '0.1' } } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-cancel-1' } });
+  } else if (msg.method === 'session/prompt') {
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-cancel-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'texto parcial' } } } });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'cancelled' } });
+  } else if (msg.method === 'session/close') {
+    send({ jsonrpc: '2.0', id: msg.id, result: {} });
+    rl.close();
+  }
+});
+"#;
+        let script_path = dir.path.join("fake-cancel.cjs");
+        std::fs::write(&script_path, script).unwrap();
+
+        let nb = Nanobot::with_store_and_timing(
+            NanobotStore::open_with_key(dir.path.clone(), Some(key)),
+            PromptTimeouts::default(),
+            STOP_GRACE_PERIOD,
+        );
+        let events = Arc::new(Mutex::new(Vec::<NanobotStreamEvent>::new()));
+        let events_cb = Arc::clone(&events);
+        let emit: Arc<dyn Fn(NanobotStreamEvent) + Send + Sync> =
+            Arc::new(move |ev| events_cb.lock().unwrap().push(ev));
+
+        let err = nb
+            .send_turn_with(
+                "Pergunta cancelada",
+                || ensure_fake_session(&nb, &script_path, &dir.path),
+                emit,
+            )
+            .await
+            .expect_err("stopReason=cancelled deve ser tratado como cancelado");
+        assert_eq!(err, "Turno interrompido.");
+        assert!(nb.store.lock().unwrap().messages().is_empty());
+
+        let emitted = std::mem::take(&mut *events.lock().unwrap());
+        assert!(!emitted.iter().any(|e| e.kind == "done"));
+        assert!(emitted
+            .iter()
+            .any(|e| e.kind == "error" && e.stop_reason.as_deref() == Some("cancelled")));
+
+        nb.close_session().await;
+    }
+
+    #[test]
+    fn extract_tool_call_update_without_id_is_ignored() {
+        let update_no_id = json!({
+            "method": "session/update",
+            "params": {
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "status": "completed"
+                }
+            }
+        });
+        assert_eq!(extract_acp_update(&update_no_id), None);
+
+        let call_no_id = json!({
+            "method": "session/update",
+            "params": {
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "title": "propor_delegacao",
+                    "status": "pending"
+                }
+            }
+        });
+        assert!(matches!(
+            extract_acp_update(&call_no_id),
+            Some(AcpUpdate::ToolCall(_))
+        ));
+    }
+
+    #[test]
+    fn nanobot_login_checks_global_pause_static_guard() {
+        let src = include_str!("nanobot.rs").replace("\r\n", "\n");
+        let prod = src.split("mod tests {").next().expect("bloco de produção");
+        let start = prod
+            .find("pub async fn nanobot_login(")
+            .expect("pub async fn nanobot_login");
+        let after = &prod[start..];
+        let end = after.find("\n}\n").expect("fim de nanobot_login");
+        let body = &after[..end];
+        let pause_pos = body
+            .find("crate::pausa_global::is_paused()")
+            .expect("nanobot_login deve consultar crate::pausa_global::is_paused()");
+        let spawn_pos = body
+            .find("spawn_login_console(")
+            .expect("chamada a spawn_login_console em nanobot_login");
+        assert!(pause_pos < spawn_pos);
     }
 }

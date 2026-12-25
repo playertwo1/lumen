@@ -990,3 +990,59 @@ test("checkAdiadas ordena vencidas por untilMs crescente, entrega no máximo uma
     Falas.current = null;
   }
 });
+
+test("checkAdiadas mantém entrada e para a varredura quando host.alert devolve false", async () => {
+  const prevInvoke = internals.invoke;
+  let alertCalls = 0;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "avisos_quiet_state") return { locked: false, busy: null };
+    if (cmd === "proativo_em_silencio") return false;
+    if (cmd === "proativo_pode_avisar") {
+      return { allowed: true, resumeNotice: false, muted: false };
+    }
+    return prevInvoke(cmd, args);
+  };
+  try {
+    const busyHost = {
+      alert: () => {
+        alertCalls += 1;
+        return false;
+      },
+    };
+    const openHost = {
+      alert: () => true,
+    };
+    const t0 = new Date(2026, 11, 20, 9, 0, 0);
+    Falas.show(openHost, {
+      kind: "instrucao",
+      instrucaoId: "inst-busy-1",
+      title: "O Lumen deu uma olhada",
+      lines: ["Primeira adiada."],
+      actions: ["depois"],
+    });
+    Falas.adiarDepois(t0, 15 * 60 * 1000);
+
+    Falas.show(openHost, {
+      kind: "bomDia",
+      title: "Bom dia!",
+      lines: ["Segunda adiada."],
+      actions: ["verDia", "depois"],
+    });
+    Falas.adiarDepois(t0, 30 * 60 * 1000);
+
+    alertCalls = 0;
+    await Falas.checkAdiadas(busyHost, new Date(2026, 11, 20, 9, 35, 0));
+
+    assert.equal(alertCalls, 1, "deve parar a varredura após show devolver false");
+    assert.equal(Falas.adiadasEmMemoria.length, 2);
+    const persisted = JSON.parse(
+      localStorage.getItem("lumen.falas.adiadas") ?? "[]",
+    );
+    assert.equal(persisted.length, 2);
+    assert.equal(persisted[0].kind, "instrucao");
+    assert.equal(persisted[0].targetHash, "inst-busy-1");
+  } finally {
+    internals.invoke = prevInvoke;
+    Falas.current = null;
+  }
+});

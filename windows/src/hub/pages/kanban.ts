@@ -2095,6 +2095,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     // Com registro técnico, concluir e reabrir gravam nele antes de mudar a coluna.
+    let mcRecordSaved = false;
     if (
       item.mcVersion != null &&
       (to === "concluido" || item.techColumn === "concluido")
@@ -2110,6 +2111,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           message.show(res.error, { politeness: "assertive", force: true });
           return;
         }
+        mcRecordSaved = true;
         await loadMc();
       } finally {
         mcRecordBusy = false;
@@ -2122,51 +2124,96 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       const leavingCanonical =
         Boolean(opts?.isReopen) || todo.done || Boolean(todo.snoozed_until);
       if (to === "concluido") {
-        techColumnOverrides.delete(item.id);
         if (!todo.done) {
           try {
             await TasksBridge.toggleDone(todo.id, true);
           } catch (err) {
-            message.show(
-              userErrorText(err, "Não foi possível atualizar a tarefa.", {
-                context: "hub.kanban.techMoveTask",
-              }),
-              { politeness: "assertive", force: true },
+            const errText = userErrorText(
+              err,
+              "Não foi possível atualizar a tarefa.",
+              { context: "hub.kanban.techMoveTask" },
             );
+            if (mcRecordSaved) {
+              message.show(
+                t(
+                  "Technical record saved, but the personal board could not be updated: {error}",
+                  { error: errText },
+                ),
+                { politeness: "assertive", force: true },
+              );
+              await Promise.all([loadMc(), loadTasks()]);
+            } else {
+              message.show(errText, { politeness: "assertive", force: true });
+            }
             return;
           }
+          techColumnOverrides.delete(item.id);
           await loadTasks();
           void ctx.refreshCounters?.();
+        } else {
+          techColumnOverrides.delete(item.id);
         }
       } else if (to === "adiado") {
-        techColumnOverrides.delete(item.id);
+        let reopened = false;
         try {
-          if (todo.done) await TasksBridge.toggleDone(todo.id, false);
+          if (todo.done) {
+            await TasksBridge.toggleDone(todo.id, false);
+            reopened = true;
+          }
           if (!todo.snoozed_until) await TasksBridge.snooze(todo.id);
         } catch (err) {
-          message.show(
-            userErrorText(err, "Não foi possível atualizar a tarefa.", {
-              context: "hub.kanban.techMoveTask",
-            }),
-            { politeness: "assertive", force: true },
+          const errText = userErrorText(
+            err,
+            "Não foi possível atualizar a tarefa.",
+            { context: "hub.kanban.techMoveTask" },
           );
+          if (mcRecordSaved) {
+            message.show(
+              t(
+                "Technical record saved, but the personal board could not be updated: {error}",
+                { error: errText },
+              ),
+              { politeness: "assertive", force: true },
+            );
+            await Promise.all([loadMc(), loadTasks()]);
+          } else {
+            message.show(errText, { politeness: "assertive", force: true });
+            if (reopened) await loadTasks();
+          }
           return;
         }
+        techColumnOverrides.delete(item.id);
         await loadTasks();
         void ctx.refreshCounters?.();
       } else if (leavingCanonical) {
+        let reopened = false;
         try {
-          if (todo.done) await TasksBridge.toggleDone(todo.id, false);
+          if (todo.done) {
+            await TasksBridge.toggleDone(todo.id, false);
+            reopened = true;
+          }
           if (todo.snoozed_until) {
             await TasksBridge.update({ id: todo.id, clear_snooze: true });
           }
         } catch (err) {
-          message.show(
-            userErrorText(err, "Não foi possível atualizar a tarefa.", {
-              context: "hub.kanban.techMoveTask",
-            }),
-            { politeness: "assertive", force: true },
+          const errText = userErrorText(
+            err,
+            "Não foi possível atualizar a tarefa.",
+            { context: "hub.kanban.techMoveTask" },
           );
+          if (mcRecordSaved) {
+            message.show(
+              t(
+                "Technical record saved, but the personal board could not be updated: {error}",
+                { error: errText },
+              ),
+              { politeness: "assertive", force: true },
+            );
+            await Promise.all([loadMc(), loadTasks()]);
+          } else {
+            message.show(errText, { politeness: "assertive", force: true });
+            if (reopened) await loadTasks();
+          }
           return;
         }
         techColumnOverrides.set(item.id, to);
@@ -2182,42 +2229,79 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         card.column === "feito" ||
         card.column === "nao";
       if (to === "concluido") {
-        techColumnOverrides.delete(item.id);
         if (card.column !== "feito") {
           const r = await KanbanBridge.move(card, "feito");
           if (!r.ok) {
-            message.show(
-              t("Could not move the card: {error}", { error: r.error }),
-              { politeness: "assertive", force: true },
-            );
+            if (mcRecordSaved) {
+              message.show(
+                t(
+                  "Technical record saved, but the personal board could not be updated: {error}",
+                  { error: r.error },
+                ),
+                { politeness: "assertive", force: true },
+              );
+              await Promise.all([loadMc(), load()]);
+            } else {
+              message.show(
+                t("Could not move the card: {error}", { error: r.error }),
+                { politeness: "assertive", force: true },
+              );
+            }
             return;
           }
+          techColumnOverrides.delete(item.id);
           if (r.value && Array.isArray(r.value.cards)) board = r.value;
           void ctx.refreshCounters?.();
+        } else {
+          techColumnOverrides.delete(item.id);
         }
       } else if (to === "adiado") {
-        techColumnOverrides.delete(item.id);
         if (card.column !== "nao") {
           const r = await KanbanBridge.move(card, "nao");
           if (!r.ok) {
-            message.show(
-              t("Could not move the card: {error}", { error: r.error }),
-              { politeness: "assertive", force: true },
-            );
+            if (mcRecordSaved) {
+              message.show(
+                t(
+                  "Technical record saved, but the personal board could not be updated: {error}",
+                  { error: r.error },
+                ),
+                { politeness: "assertive", force: true },
+              );
+              await Promise.all([loadMc(), load()]);
+            } else {
+              message.show(
+                t("Could not move the card: {error}", { error: r.error }),
+                { politeness: "assertive", force: true },
+              );
+            }
             return;
           }
+          techColumnOverrides.delete(item.id);
           if (r.value && Array.isArray(r.value.cards)) board = r.value;
           void ctx.refreshCounters?.();
+        } else {
+          techColumnOverrides.delete(item.id);
         }
       } else if (leavingCanonical) {
         const targetPersonalCol: KanbanColumn =
           to === "pronto" ? "precisa" : "afazer";
         const r = await KanbanBridge.move(card, targetPersonalCol);
         if (!r.ok) {
-          message.show(
-            t("Could not move the card: {error}", { error: r.error }),
-            { politeness: "assertive", force: true },
-          );
+          if (mcRecordSaved) {
+            message.show(
+              t(
+                "Technical record saved, but the personal board could not be updated: {error}",
+                { error: r.error },
+              ),
+              { politeness: "assertive", force: true },
+            );
+            await Promise.all([loadMc(), load()]);
+          } else {
+            message.show(
+              t("Could not move the card: {error}", { error: r.error }),
+              { politeness: "assertive", force: true },
+            );
+          }
           return;
         }
         if (r.value && Array.isArray(r.value.cards)) board = r.value;
@@ -2264,7 +2348,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     persistState();
     syncViewPills();
     message.show(
-      t("Projection reverted. Original cards and order preserved."),
+      t(
+        "Projection reverted. Only projection positions were undone; saved changes stay saved.",
+      ),
       {
         politeness: "polite",
         force: true,
@@ -4352,16 +4438,18 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
               : item.source === "github"
                 ? "GitHub"
                 : "WhatsApp";
-    const select = item.readOnly
-      ? null
-      : (h("select", {
-          class: "kb-move",
-          "data-focus-key": `kb-tech-move-${item.id}`,
-          "aria-label": contextualLabel(t("Move to…"), item.title),
-        }) as HTMLSelectElement);
+    const moveTargetsList = techMoveTargets(item);
+    const select =
+      item.readOnly || moveTargetsList.length === 0
+        ? null
+        : (h("select", {
+            class: "kb-move",
+            "data-focus-key": `kb-tech-move-${item.id}`,
+            "aria-label": contextualLabel(t("Move to…"), item.title),
+          }) as HTMLSelectElement);
     if (select) {
       select.append(h("option", { value: "", text: t("Move to…") }));
-      for (const col of techMoveTargets(item)) {
+      for (const col of moveTargetsList) {
         select.append(h("option", { value: col, text: techColumnTitle(col) }));
       }
       select.addEventListener("change", () => {
