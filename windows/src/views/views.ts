@@ -1502,7 +1502,7 @@ function buildApproval(
   const code = h("div", { id: "approval-desc", class: "code" });
   // Pedido de um programa externo: o dono precisa ler o texto inteiro antes do clique.
   const fullText = scrollableRegion(
-    h("div", { class: "code full" }),
+    h("div", { id: "approval-desc-full", class: "code full" }),
     t("needs permission"),
   );
   fullText.hidden = true;
@@ -1589,7 +1589,14 @@ function buildApproval(
       const externo = isMochi && pending?.tool === "propor_delegacao";
       code.hidden = externo;
       fullText.hidden = !externo;
-      if (externo) fullText.textContent = pending.mochiSummary || "";
+      approvalCard.setAttribute(
+        "aria-describedby",
+        externo ? "approval-desc-full" : "approval-desc",
+      );
+      if (externo) {
+        fullText.textContent =
+          pending.mochiSummary || pending.command || pending.tool || "…";
+      }
       const isProativo =
         pending?.coucouKind === "proativo_passo" && pending.proativo != null;
       clear(who);
