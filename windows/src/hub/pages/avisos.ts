@@ -46,6 +46,7 @@ import {
 import { Bridge, emitToWindow, onEvent, TasksBridge } from "../../core/bridge";
 import {
   buildPreparedActionChatContext,
+  dispatchPreparedActionRoute,
   EsperandoVoceBridge,
   isActionExpired,
   type PreparedActionView,
@@ -416,12 +417,13 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                   preparedFeedback =
                     res.value.card.receipt?.message ?? "Ação preparada pronta.";
                   void reloadEsperando();
-                  if (
-                    res.value.nextRoute === "kanban" ||
-                    res.value.nextRoute === "vigia"
-                  ) {
-                    ctx.navigate(res.value.nextRoute);
-                  }
+                  dispatchPreparedActionRoute(res.value.nextRoute, {
+                    kanban: () => ctx.navigate("kanban"),
+                    vigia: () => ctx.navigate("vigia"),
+                    tasks: () => ctx.navigate("tasks"),
+                    agenda: () => ctx.navigate("agenda"),
+                    integrations: () => ctx.navigate("integrations"),
+                  });
                 })
                 .finally(() => {
                   preparedBusy.delete(item.id);

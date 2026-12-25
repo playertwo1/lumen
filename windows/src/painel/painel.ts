@@ -310,6 +310,7 @@ import {
 } from "./aba-agentes-hoje";
 import {
   buildPreparedActionChatContext,
+  dispatchPreparedActionRoute,
   EsperandoVoceBridge,
   isActionExpired,
   type PreparedActionView,
@@ -4948,11 +4949,14 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             st.esperandoFeedback =
               res.value.card.receipt?.message ?? "Ação preparada pronta.";
             void loadPreparedActions();
-            if (res.value.nextRoute === "kanban") {
-              select("whatsapp");
-            } else if (res.value.nextRoute === "vigia") {
-              void Bridge.openSettingsWindow("vigia");
-            }
+            dispatchPreparedActionRoute(res.value.nextRoute, {
+              kanban: () => select("whatsapp"),
+              tasks: () => select("dia"),
+              agenda: () => void Bridge.openSettingsWindow("agenda"),
+              vigia: () => void Bridge.openSettingsWindow("vigia"),
+              integrations: () =>
+                void Bridge.openSettingsWindow("integrations"),
+            });
           })
           .finally(() => {
             st.esperandoBusy.delete(item.id);

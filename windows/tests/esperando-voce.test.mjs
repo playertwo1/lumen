@@ -2344,3 +2344,210 @@ test("falha com cartão pendente: o principal abre o editor com o texto do dono;
   porChave(falhou, "ev-primary-ed-pend").fire("click");
   assert.deepEqual(executed, ["Texto do dono.", undefined]);
 });
+
+test("dispatchPreparedActionRoute normaliza rotas canônicas, alias legado integration e fallback", async () => {
+  const { normalizePreparedActionRoute, dispatchPreparedActionRoute } =
+    await import("../src/core/esperando-voce.ts");
+
+  assert.equal(normalizePreparedActionRoute("kanban"), "kanban");
+  assert.equal(normalizePreparedActionRoute("vigia"), "vigia");
+  assert.equal(normalizePreparedActionRoute("tasks"), "tasks");
+  assert.equal(normalizePreparedActionRoute("agenda"), "agenda");
+  assert.equal(normalizePreparedActionRoute("integrations"), "integrations");
+  assert.equal(normalizePreparedActionRoute("integration"), "integrations");
+  assert.equal(normalizePreparedActionRoute("desconhecida"), null);
+  assert.equal(normalizePreparedActionRoute(null), null);
+  assert.equal(normalizePreparedActionRoute(undefined), null);
+
+  const calls = [];
+  const handlers = {
+    kanban: () => calls.push("kanban"),
+    vigia: () => calls.push("vigia"),
+    tasks: () => calls.push("tasks"),
+    agenda: () => calls.push("agenda"),
+    integrations: () => calls.push("integrations"),
+    fallback: () => calls.push("fallback"),
+  };
+
+  assert.equal(dispatchPreparedActionRoute("kanban", handlers), true);
+  assert.equal(dispatchPreparedActionRoute("vigia", handlers), true);
+  assert.equal(dispatchPreparedActionRoute("tasks", handlers), true);
+  assert.equal(dispatchPreparedActionRoute("agenda", handlers), true);
+  assert.equal(dispatchPreparedActionRoute("integrations", handlers), true);
+  assert.equal(dispatchPreparedActionRoute("integration", handlers), true);
+  assert.equal(dispatchPreparedActionRoute(null, handlers), false);
+  assert.equal(dispatchPreparedActionRoute("outra", handlers), false);
+
+  assert.deepEqual(calls, [
+    "kanban",
+    "vigia",
+    "tasks",
+    "agenda",
+    "integrations",
+    "integrations",
+    "fallback",
+    "fallback",
+  ]);
+});
+
+test("Hub Avisos roteia nextRoute integrations e legado integration via ctx.navigate", async () => {
+  for (const nextRoute of ["integrations", "integration"]) {
+    const navigated = [];
+    const liveNow = Date.now();
+    const card = makeItem({
+      id: `pa-int-${nextRoute}`,
+      source: "integration",
+      kind: "inspect_target",
+      title: "GitHub: Falha no token",
+      actionLabel: "Abrir GitHub",
+      decisionToken: `tok-int-${nextRoute}`,
+      createdAtMs: liveNow - 60_000,
+      expiresAtMs: null,
+    });
+    internals.invoke = async (cmd, args) => {
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "proativo_view") {
+        return {
+          avisos: [],
+          held: [],
+          promises: [],
+          chats: [],
+          quietStart: 22,
+          quietEnd: 7,
+          isQuiet: false,
+          autoPaused: false,
+          defaultHours: 4,
+          groupHours: 2,
+          brain: "ok",
+        };
+      }
+      if (cmd === "prepared_actions_list") return [card];
+      if (cmd === "prepared_actions_execute") {
+        return {
+          card: { id: args.id, state: "confirmed", decisionToken: null },
+          nextRoute,
+        };
+      }
+      return undefined;
+    };
+
+    const page = root();
+    await avisosPage(page, {
+      ...makeCtx(),
+      navigate: (id) => navigated.push(id),
+    });
+    await flush();
+
+    page
+      .find("button")
+      .find((b) => b.textContent === "Abrir GitHub")
+      .fire("click");
+    await flush();
+    assert.deepEqual(navigated, ["integrations"]);
+  }
+});
+
+test("Painel grande roteia nextRoute integrations e legado integration para open_settings_window", async () => {
+  const { buildPainel } = await import("../src/painel/painel.ts");
+  for (const nextRoute of ["integrations", "integration"]) {
+    const openedSettings = [];
+    const liveNow = Date.now();
+    const card = makeItem({
+      id: `pa-pn-int-${nextRoute}`,
+      source: "integration",
+      kind: "inspect_target",
+      title: "GitHub: Falha no token",
+      actionLabel: "Abrir GitHub",
+      decisionToken: `tok-pn-int-${nextRoute}`,
+      createdAtMs: liveNow - 60_000,
+      expiresAtMs: null,
+    });
+    internals.invoke = async (cmd, args) => {
+      if (cmd.startsWith("plugin:")) return undefined;
+      if (cmd === "open_settings_window") {
+        openedSettings.push(args?.page);
+        return undefined;
+      }
+      if (cmd === "prepared_actions_list") return [card];
+      if (cmd === "prepared_actions_execute") {
+        return {
+          card: { id: args.id, state: "confirmed", decisionToken: null },
+          nextRoute,
+        };
+      }
+      if (cmd === "tasks_state") return { items: [] };
+      if (cmd === "painel_board") return { cards: [] };
+      return undefined;
+    };
+
+    const page = root();
+    const painel = buildPainel({
+      closePainel: () => {},
+      decide: () => {},
+      showCardFor: () => {},
+      openChat: () => {},
+    });
+    page.append(painel.el);
+    try {
+      painel.setShown(true);
+      await flush();
+
+      painel.el
+        .find("button")
+        .find((b) => b.textContent === "Abrir GitHub")
+        .fire("click");
+      await flush();
+      assert.deepEqual(openedSettings, ["integrations"]);
+    } finally {
+      painel.setShown(false);
+    }
+  }
+});
+
+test("Island Fala roteia nextRoute integrations e legado integration para openSettingsWindow e recolhe", async () => {
+  const { buildFalaView } = await import("../src/views/fala.ts");
+  const { Falas } = await import("../src/core/bom-dia.ts");
+
+  const collapsed = [];
+  const openedSettings = [];
+  const view = buildFalaView({
+    collapse: () => collapsed.push(true),
+    setView: () => {},
+    openPainelAt: () => {},
+    openSettingsWindow: (page) => openedSettings.push(page),
+  });
+  root().append(view.el);
+
+  const savedCurrent = Falas.current;
+  const savedVersion = Falas.version;
+  const savedConfirmar = Falas.confirmarAcao;
+  try {
+    Falas.current = {
+      kind: "bomDia",
+      title: "GitHub: Falha no token",
+      lines: ["Revise a integração."],
+      actions: ["confirmarAcao", "depois"],
+      actionId: "pa-fala-int",
+      decisionToken: "tok-fala-int",
+      confirmLabel: "Abrir GitHub",
+    };
+    Falas.version = savedVersion + 1;
+    view.sync();
+
+    for (const nextRoute of ["integrations", "integration"]) {
+      Falas.confirmarAcao = async () => ({ ok: true, nextRoute });
+      view.el
+        .find("button")
+        .find((b) => b.textContent === "Abrir GitHub")
+        .fire("click");
+      await flush();
+    }
+
+    assert.deepEqual(openedSettings, ["integrations", "integrations"]);
+    assert.equal(collapsed.length, 2);
+  } finally {
+    Falas.current = savedCurrent;
+    Falas.version = savedVersion;
+    Falas.confirmarAcao = savedConfirmar;
+  }
+});
