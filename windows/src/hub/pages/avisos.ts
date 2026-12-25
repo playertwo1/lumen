@@ -965,12 +965,21 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       actions.append(openBoardBtn);
     }
     if (a.kind === "followUp") {
+      const isEmail = a.channel === "email";
       const followBtn = button(
         t("Follow up"),
         () =>
           void AvisosBridge.followUpDraft(a.id).then((res) => {
             show(res);
-            if (res.ok) ctx.navigate("kanban");
+            if (left || !res.ok) return;
+            if (isEmail) {
+              preparedFeedback =
+                "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado.";
+              drawEsperando();
+              void reloadEsperando();
+            } else {
+              ctx.navigate("kanban");
+            }
           }),
         "primary",
         true,
@@ -1287,15 +1296,18 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       "Preparar resposta",
       context,
       () => {
+        const isEmail = p.channel === "email";
         prepareReplyBtn.disabled = true;
         void AvisosBridge.preparePromiseReply(p.id).then((res) => {
           prepareReplyBtn.disabled = false;
           show(res);
-          if (res.ok) {
-            preparedFeedback =
-              "Rascunho preparado para aprovação no Quadro de conversas. Nada foi enviado.";
+          if (!left && res.ok) {
+            preparedFeedback = isEmail
+              ? "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado."
+              : "Rascunho preparado para aprovação no Quadro de conversas. Nada foi enviado.";
+            drawEsperando();
             void reloadEsperando();
-            ctx.navigate("kanban");
+            if (!isEmail) ctx.navigate("kanban");
           }
         });
       },

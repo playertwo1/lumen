@@ -761,6 +761,8 @@ pub struct AvisoView {
     pub has_draft: bool,
     /// Em que semanas a mesma resposta se repete (só "rotina").
     pub promise_id: String,
+    /// Canal de origem ("email" ou "whatsapp").
+    pub channel: &'static str,
 }
 
 #[derive(Serialize)]
@@ -773,6 +775,8 @@ pub struct PromiseView {
     pub state: PState,
     pub said: String,
     pub context: Vec<Message>,
+    /// Canal de origem ("email" ou "whatsapp").
+    pub channel: &'static str,
 }
 
 #[derive(Serialize)]
@@ -898,6 +902,7 @@ fn promise_view(
             None => (String::new(), String::new(), Vec::new()),
         }
     };
+    let channel = promise_reply_channel(p.channel).as_str();
     PromiseView {
         id: p.id.clone(),
         name,
@@ -906,6 +911,7 @@ fn promise_view(
         state: p.state,
         said,
         context,
+        channel,
     }
 }
 
@@ -950,6 +956,7 @@ fn aviso_view(
     let mut text = String::new();
     let mut has_draft = false;
     let mut sub = "";
+    let mut channel = followup_draft_channel(&a.chat_id).as_str();
     match a.kind {
         Kind::FollowUp if a.chat_id.starts_with("em-") => {
             if let Some(f) = mail.and_then(|s| s.followups.iter().find(|f| f.id_opaco == a.chat_id))
@@ -1015,12 +1022,14 @@ fn aviso_view(
                     text,
                     has_draft: p.channel == estado::PromiseChannel::Email,
                     promise_id: p.id.clone(),
+                    channel: v.channel,
                 };
             }
         }
         Kind::Suggestion if a.key.starts_with("sug:agenda:") => sub = "agenda",
         Kind::Suggestion if a.key.starts_with("sug:rot-mail:") => {
             sub = "rotina";
+            channel = DraftChannel::Email.as_str();
             let found = mail.and_then(|s| {
                 s.sent
                     .iter()
@@ -1114,6 +1123,7 @@ fn aviso_view(
         text,
         has_draft,
         promise_id: String::new(),
+        channel,
     }
 }
 
@@ -1902,16 +1912,69 @@ pub fn proativo_promise_date(
     })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DraftChannel {
+    Email,
+    Whatsapp,
+}
+
+impl DraftChannel {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Email => "email",
+            Self::Whatsapp => "whatsapp",
+        }
+    }
+}
+
+fn followup_draft_channel(chat_id: &str) -> DraftChannel {
+    if chat_id.starts_with("em-") {
+        DraftChannel::Email
+    } else {
+        DraftChannel::Whatsapp
+    }
+}
+
+fn promise_reply_channel(channel: estado::PromiseChannel) -> DraftChannel {
+    match channel {
+        estado::PromiseChannel::Email => DraftChannel::Email,
+        estado::PromiseChannel::Whatsapp => DraftChannel::Whatsapp,
+    }
+}
+
+fn build_email_promise_reply_draft(
+    mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
+    chat_id: &str,
+    msg_id: &str,
+) -> String {
+    let said = mail
+        .and_then(|s| {
+            s.sent
+                .iter()
+                .find(|m| m.thread_opaque_id == chat_id && m.msg_opaque_id == msg_id)
+                .or_else(|| s.sent.iter().find(|m| m.thread_opaque_id == chat_id))
+        })
+        .map(|m| promessa::clean_email_text(&m.preview))
+        .unwrap_or_default();
+    let clean = crate::whatsapp::rascunho_tool::clean_single_line(&said, FOLLOWUP_EXCERPT_CHARS);
+    if clean.is_empty() {
+        "Olá! Passando para dar retorno sobre o que combinamos.".to_string()
+    } else {
+        format!("Olá! Passando para dar retorno sobre o que combinei (“{clean}”).")
+    }
+}
+
 /// "Preparar resposta" numa promessa: cria um rascunho de WhatsApp na cópia cifrada para o dono
-/// revisar e aprovar no Approval Gate local (`whatsapp/aprovar.rs`). Nunca envia sozinho.
+/// revisar e aprovar no Approval Gate local (`whatsapp/aprovar.rs`), ou abre um rascunho de e-mail
+/// pessoal quando a promessa veio de e-mail. Nunca envia sozinho.
 #[tauri::command]
-pub fn proativo_promise_prepare_reply(
+pub async fn proativo_promise_prepare_reply(
     app: AppHandle,
     window: WebviewWindow,
     id: String,
 ) -> Result<View, String> {
     crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
-    let (chat_id, msg_id) = {
+    let (channel, chat_id, msg_id) = {
         let rt = runtime();
         let p = rt
             .state
@@ -1919,9 +1982,25 @@ pub fn proativo_promise_prepare_reply(
             .iter()
             .find(|p| p.id == id)
             .ok_or("promessa não encontrada")?;
-        (p.chat_id.clone(), p.msg_id.clone())
+        (p.channel, p.chat_id.clone(), p.msg_id.clone())
     };
     let now = SystemClock.now_ms();
+    if promise_reply_channel(channel) == DraftChannel::Email {
+        let mail = crate::mail::nativo::followup::cached_snapshot();
+        let draft = build_email_promise_reply_draft(mail.as_ref(), &chat_id, &msg_id);
+        crate::mail::nativo::followup::abrir_rascunho_thread(&chat_id, Some(&draft)).await?;
+        politica::with_policy_mut(|policy| {
+            record_action_outcome(
+                policy,
+                politica::AlertType::Promise,
+                &chat_id,
+                politica::Outcome::Clicou,
+                now,
+            );
+        });
+        crate::prepared_actions::emit_changed(&app);
+        return Ok(current_view());
+    }
     let draft = crate::whatsapp::pessoal::with_store(|store| {
         let loc = locate(store, &chat_id)?;
         let said = loc
@@ -2444,10 +2523,11 @@ fn dismiss_aviso_in(state: &mut State, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// "Cobrar": cria o rascunho de cobrança no quadro sem enviar nenhuma mensagem.
+/// "Cobrar": cria o rascunho de cobrança no quadro (WhatsApp) ou na conta pessoal de e-mail
+/// (`em-`), sem enviar nenhuma mensagem.
 /// Aceita o Hub (por chave do aviso) e a ilha / Meu dia (por id opaco do cartão da conversa).
 #[tauri::command]
-pub fn proativo_followup_draft(
+pub async fn proativo_followup_draft(
     app: AppHandle,
     window: WebviewWindow,
     id: String,
@@ -2477,10 +2557,15 @@ pub fn proativo_followup_draft(
         }
     };
     let now = SystemClock.now_ms();
-    crate::whatsapp::pessoal::with_store_saved(|store| {
-        prepare_followup_draft(store, &chat_id, ref_id.as_deref(), now)
-    })
-    .ok_or_else(|| "A cópia das conversas não está aberta.".to_string())??;
+    let is_email = followup_draft_channel(&chat_id) == DraftChannel::Email;
+    if is_email {
+        crate::mail::nativo::followup::abrir_rascunho_thread(&chat_id, None).await?;
+    } else {
+        crate::whatsapp::pessoal::with_store_saved(|store| {
+            prepare_followup_draft(store, &chat_id, ref_id.as_deref(), now)
+        })
+        .ok_or_else(|| "A cópia das conversas não está aberta.".to_string())??;
+    }
     let res = if let Some(key) = dismiss_key {
         change(|state| dismiss_aviso_in(state, &key))
     } else {
@@ -2496,8 +2581,12 @@ pub fn proativo_followup_draft(
                 now,
             );
         });
-        let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
-        let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
+        if is_email {
+            crate::prepared_actions::emit_changed(&app);
+        } else {
+            let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
+            let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
+        }
     }
     res
 }
@@ -4370,5 +4459,161 @@ mod tests {
             let prop_id = crate::rotinas::propor_em_memoria(entrada).unwrap();
             assert!(prop_id.starts_with("prop-"));
         }
+    }
+
+    #[test]
+    fn email_views_serialize_channel_and_email_actions_bypass_whatsapp_store() {
+        use crate::mail::nativo::followup::{
+            EmailFollowUp, PersonalMailSnapshot, SentEmailPreview,
+        };
+        use crate::mail::nativo::Provedor;
+        use estado::{Promise, PromiseChannel};
+
+        let clock = FakeClock::at(2026, 12, 10, 10, 0);
+        let now = clock.now_ms();
+        let snap = PersonalMailSnapshot {
+            followups: vec![EmailFollowUp {
+                id_opaco: "em-followchan0001".into(),
+                entry_id: "gm:acct1:m1".into(),
+                conta_id: "acct1".into(),
+                provedor: Provedor::Gmail,
+                recipient_name: "Carla Sintética".into(),
+                recipient_address: "carla@sintetico.test".into(),
+                subject: "Proposta revisada".into(),
+                sent_ms: now - 4 * 86_400_000,
+                elapsed_days: 4,
+            }],
+            sent: vec![SentEmailPreview {
+                thread_opaque_id: "em-promchan000001".into(),
+                msg_opaque_id: "em-msgchan0000001".into(),
+                entry_id: "gm:acct1:mp1".into(),
+                conta_id: "acct1".into(),
+                provedor: Provedor::Gmail,
+                recipient_name: "Bruno Sintético".into(),
+                recipient_address: "bruno@sintetico.test".into(),
+                subject: "Contrato Q4".into(),
+                preview: "Encaminho o contrato assinado até amanhã.\n\n--\nAssinatura".into(),
+                sent_ms: now - 3_600_000,
+                has_attachment: false,
+            }],
+        };
+
+        let mut wa_store = store();
+        wa_store.upsert(
+            "5511999990001@s.whatsapp.net",
+            "Ana Sintética",
+            vec![msg(
+                "m-wa-1",
+                true,
+                "Te mando o resumo hoje",
+                now - 3_600_000,
+            )],
+        );
+        let wa_id = kanban::card_id("5511999990001@s.whatsapp.net");
+
+        let mut state = State::default();
+        state.promises.push(Promise {
+            id: "pr-em-chan".into(),
+            chat_id: "em-promchan000001".into(),
+            msg_id: "em-msgchan0000001".into(),
+            channel: PromiseChannel::Email,
+            date: Some("2026-12-12".into()),
+            why: None,
+            state: PState::Open,
+            at_ms: now - 3_600_000,
+        });
+        state.promises.push(Promise {
+            id: "pr-wa-chan".into(),
+            chat_id: wa_id.clone(),
+            msg_id: "m-wa-1".into(),
+            channel: PromiseChannel::Whatsapp,
+            date: None,
+            why: None,
+            state: PState::Open,
+            at_ms: now - 3_600_000,
+        });
+        state.avisos.push(Aviso {
+            key: "em-follow:em-followchan0001".into(),
+            kind: Kind::FollowUp,
+            chat_id: "em-followchan0001".into(),
+            ref_id: "em-followchan0001".into(),
+            at_ms: now,
+            state: AState::New,
+        });
+        state.avisos.push(Aviso {
+            key: format!("cobrar:{wa_id}:m-wa-1"),
+            kind: Kind::FollowUp,
+            chat_id: wa_id.clone(),
+            ref_id: "m-wa-1".into(),
+            at_ms: now,
+            state: AState::New,
+        });
+
+        let view = build_view_with_sources(
+            Some(&wa_store),
+            Some(&snap),
+            &state,
+            None,
+            &[],
+            now,
+            Status::Ok,
+        );
+        let serialized = serde_json::to_value(&view).expect("serializa View");
+        let em_aviso = serialized["avisos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == "em-follow:em-followchan0001")
+            .unwrap();
+        let wa_aviso = serialized["avisos"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == format!("cobrar:{wa_id}:m-wa-1"))
+            .unwrap();
+        assert_eq!(em_aviso["channel"], "email");
+        assert_eq!(wa_aviso["channel"], "whatsapp");
+
+        let em_promise = serialized["promises"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == "pr-em-chan")
+            .unwrap();
+        let wa_promise = serialized["promises"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|v| v["id"] == "pr-wa-chan")
+            .unwrap();
+        assert_eq!(em_promise["channel"], "email");
+        assert_eq!(wa_promise["channel"], "whatsapp");
+
+        // Roteamento por canal: e-mail nunca toca a cópia de WhatsApp.
+        assert_eq!(
+            followup_draft_channel("em-followchan0001"),
+            DraftChannel::Email
+        );
+        assert_eq!(followup_draft_channel(&wa_id), DraftChannel::Whatsapp);
+        assert_eq!(
+            promise_reply_channel(PromiseChannel::Email),
+            DraftChannel::Email
+        );
+        assert_eq!(
+            promise_reply_channel(PromiseChannel::Whatsapp),
+            DraftChannel::Whatsapp
+        );
+
+        // Rascunho de promessa por e-mail limpa assinatura e tem fallback sem snapshot.
+        let draft =
+            build_email_promise_reply_draft(Some(&snap), "em-promchan000001", "em-msgchan0000001");
+        assert!(draft.contains("Encaminho o contrato assinado até amanhã."));
+        assert!(!draft.contains("Assinatura"));
+        let fallback =
+            build_email_promise_reply_draft(None, "em-promchan000001", "em-msgchan0000001");
+        assert_eq!(
+            fallback,
+            "Olá! Passando para dar retorno sobre o que combinamos."
+        );
     }
 }
