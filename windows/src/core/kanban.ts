@@ -896,6 +896,12 @@ export interface TechCardProjection {
   canReopen: boolean;
   /** Ordem original antes da projeção. */
   originalIndex: number;
+  /** MC04: quem detém a reserva atômica (quando há registro técnico). */
+  holderId?: string | null;
+  /** MC04: versão CAS da tarefa no arquivo técnico. */
+  mcVersion?: number | null;
+  /** MC04: estado persistido no contrato técnico. */
+  mcState?: McEstadoTarefa | null;
   card?: KanbanCard;
   todo?: TodoItem;
 }
@@ -1238,3 +1244,156 @@ export function resolveTechShortcut(
   }
   return null;
 }
+
+// ── MC04: contrato técnico (schema v1), dependências e reserva atômica ──
+
+export type McTipoTarefa =
+  | "pesquisa"
+  | "docs"
+  | "bug"
+  | "feature"
+  | "release"
+  | "validacao";
+
+export type McEstadoTarefa =
+  | "backlog"
+  | "adiado"
+  | "pronto"
+  | "bloqueado"
+  | "executando"
+  | "revisao"
+  | "concluido"
+  | "cancelado";
+
+export type McAgente = "claude" | "codex" | "antigravity";
+
+export interface McCriterioAceite {
+  id: string;
+  texto: string;
+  exigido: boolean;
+}
+
+export interface McDependencia {
+  task_id: string;
+  modo: "concluido" | "dispensado";
+  motivo_dispensa?: string | null;
+}
+
+export interface McReserva {
+  titular_id: string;
+  origem: string;
+  reservado_em: number;
+  version_reserva: number;
+}
+
+export interface McProjetoRegra {
+  repo: string;
+  pasta_local?: string | null;
+  base_branch?: string | null;
+  agentes_permitidos: McAgente[];
+  wip_limit: number;
+  restricoes: string[];
+}
+
+export interface McTarefaTecnica {
+  task_id: string;
+  project_repo: string;
+  tipo: McTipoTarefa;
+  estado: McEstadoTarefa;
+  human_only: boolean;
+  objective: string;
+  scope_in: string[];
+  scope_out: string[];
+  versao_criterio: number;
+  criterios_aceite: McCriterioAceite[];
+  dependencias: McDependencia[];
+  reserva?: McReserva | null;
+  motivo_bloqueio?: string | null;
+  version: number;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface McVisao {
+  schema_version: number;
+  updated_at: number;
+  corrompido: boolean;
+  pausa_global: boolean;
+  projetos: McProjetoRegra[];
+  tarefas: McTarefaTecnica[];
+  bloqueios: Record<string, string>;
+}
+
+/**
+ * Sobrepõe o contrato técnico MC04 (titular da reserva, versão CAS e motivo de bloqueio)
+ * sobre a projeção MC03 em memória. Se `visao` for nula (reversão ou recurso ausente),
+ * preserva todos os cartões originais sem perda.
+ */
+export function applyMcSnapshot(
+  items: readonly TechCardProjection[],
+  visao: McVisao | null | undefined,
+): TechCardProjection[] {
+  if (!visao || !Array.isArray(visao.tarefas)) return [...items];
+  const byId = new Map<string, McTarefaTecnica>();
+  for (const tarefa of visao.tarefas) {
+    byId.set(tarefa.task_id, tarefa);
+  }
+  const bloqueios = visao.bloqueios ?? {};
+  return items.map((item) => {
+    const tarefa = byId.get(item.id);
+    if (!tarefa) return item;
+    const mcBlock = bloqueios[tarefa.task_id] ?? tarefa.motivo_bloqueio ?? null;
+    const executionBlocked = item.executionBlocked || Boolean(mcBlock);
+    const blockReason = mcBlock ?? item.blockReason;
+    return {
+      ...item,
+      humanOnly: item.humanOnly || tarefa.human_only,
+      executionBlocked,
+      blockReason,
+      holderId: tarefa.reserva?.titular_id ?? null,
+      mcVersion: tarefa.version,
+      mcState: tarefa.estado,
+    };
+  });
+}
+
+export const McBridge = {
+  ler: () => ask<McVisao>("mc_quadro_ler"),
+  salvarProjeto: (regra: McProjetoRegra) =>
+    ask<McProjetoRegra>("mc_quadro_salvar_projeto", { regra }),
+  salvarTarefa: (tarefa: McTarefaTecnica, expectedVersion?: number | null) =>
+    ask<McTarefaTecnica>("mc_quadro_salvar_tarefa", {
+      tarefa,
+      expectedVersion: expectedVersion ?? null,
+    }),
+  reservar: (
+    taskId: string,
+    titularId: string,
+    origem: string,
+    expectedVersion: number,
+  ) =>
+    ask<McTarefaTecnica>("mc_quadro_reservar", {
+      taskId,
+      titularId,
+      origem,
+      expectedVersion,
+    }),
+  liberar: (taskId: string, titularId: string, expectedVersion: number) =>
+    ask<McTarefaTecnica>("mc_quadro_liberar", {
+      taskId,
+      titularId,
+      expectedVersion,
+    }),
+  dispensarDependencia: (
+    taskId: string,
+    depId: string,
+    motivo: string,
+    expectedVersion: number,
+  ) =>
+    ask<McTarefaTecnica>("mc_quadro_dispensar_dep", {
+      taskId,
+      depId,
+      motivo,
+      expectedVersion,
+    }),
+};
