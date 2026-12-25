@@ -610,3 +610,244 @@ test("a releitura de 60 s não tira o foco de um botão de fonte", async (t) => 
   );
   ctx.onLeave();
 });
+
+test("linhas da Agenda exibem Entrar só com link e Gravar reunião em todas as linhas", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const calls = [];
+  const now = Date.now();
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push({ cmd, args });
+    if (cmd === "agenda_view") {
+      return {
+        fromMs: now - 86_400_000,
+        toMs: now + 86_400_000,
+        sources: [
+          { id: "google", label: "Google Agenda", state: "ok" },
+          { id: "orbit", label: "Orbit", state: "ok" },
+        ],
+        events: [
+          {
+            id: "google:call-1",
+            source: "google",
+            title: "Sync semanal",
+            startMs: now,
+            endMs: now + 1_800_000,
+            allDay: false,
+            tz: null,
+            link: "https://meet.google.com/abc-defg-hij",
+          },
+          {
+            id: "orbit:focus-1",
+            source: "orbit",
+            title: "Revisão de roadmap",
+            startMs: now + 3_600_000,
+            endMs: now + 5_400_000,
+            allDay: false,
+            tz: null,
+          },
+        ],
+      };
+    }
+    if (cmd === "agenda_proposals") return [];
+    if (cmd === "agenda_join") return undefined;
+    return undefined;
+  };
+  const page = root();
+  const ctx = makeCtx();
+  await agendaPage(page, ctx);
+  await flush();
+
+  const rows = page.find("div").filter((el) => el.className === "ag-event");
+  assert.equal(rows.length, 2);
+
+  const googleButtons = rows[0].find("button");
+  assert.deepEqual(
+    googleButtons.map((b) => b.textContent),
+    ["Entrar", "Gravar reunião"],
+  );
+  assert.equal(
+    googleButtons[0].getAttribute("aria-label"),
+    "Entrar: Sync semanal",
+  );
+  assert.equal(
+    googleButtons[1].getAttribute("aria-label"),
+    "Gravar reunião: Sync semanal",
+  );
+
+  const orbitButtons = rows[1].find("button");
+  assert.deepEqual(
+    orbitButtons.map((b) => b.textContent),
+    ["Gravar reunião"],
+    "evento sem link omite Entrar mas mantém Gravar reunião",
+  );
+
+  googleButtons[0].fire("click");
+  await flush();
+  assert.deepEqual(
+    calls.filter((c) => c.cmd === "agenda_join"),
+    [
+      {
+        cmd: "agenda_join",
+        args: { url: "https://meet.google.com/abc-defg-hij" },
+      },
+    ],
+  );
+  ctx.onLeave();
+});
+
+test("Gravar reunião inicia nota em modo meeting, renomeia com o título, navega para notes e evita duplo clique", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const calls = [];
+  const navigated = [];
+  const now = Date.now();
+  let resolveStart;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push({ cmd, args });
+    if (cmd === "agenda_view") {
+      return {
+        fromMs: now - 86_400_000,
+        toMs: now + 86_400_000,
+        sources: [{ id: "calcom", label: "Cal.com", state: "ok" }],
+        events: [
+          {
+            id: "calcom:1",
+            source: "calcom",
+            title: "Discovery com cliente",
+            startMs: now,
+            endMs: now + 3_600_000,
+            allDay: false,
+            tz: null,
+            link: "https://zoom.us/j/123456789",
+          },
+        ],
+      };
+    }
+    if (cmd === "agenda_proposals") return [];
+    if (cmd === "notes_start") {
+      return new Promise((resolve) => {
+        resolveStart = () => resolve("note-42");
+      });
+    }
+    if (cmd === "notes_rename") return undefined;
+    return undefined;
+  };
+  const page = root();
+  const ctx = {
+    ...makeCtx(),
+    navigate: (dest) => navigated.push(dest),
+  };
+  await agendaPage(page, ctx);
+  await flush();
+
+  const recordBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Gravar reunião");
+  assert.ok(recordBtn);
+
+  // Primeiro clique trava o botão; segundo clique enquanto pendente é ignorado.
+  recordBtn.fire("click");
+  assert.equal(recordBtn.disabled, true);
+  assert.equal(recordBtn.getAttribute("aria-disabled"), "true");
+  recordBtn.fire("click");
+  await flush();
+  assert.equal(
+    calls.filter((c) => c.cmd === "notes_start").length,
+    1,
+    "duplo clique não dispara segunda gravação",
+  );
+
+  resolveStart();
+  await flush();
+  assert.deepEqual(
+    calls.filter((c) => c.cmd === "notes_start" || c.cmd === "notes_rename"),
+    [
+      { cmd: "notes_start", args: { mode: "meeting" } },
+      {
+        cmd: "notes_rename",
+        args: { id: "note-42", title: "Discovery com cliente" },
+      },
+    ],
+  );
+  assert.deepEqual(navigated, ["notes"]);
+  assert.equal(recordBtn.disabled, false);
+  ctx.onLeave();
+});
+
+test("falhas em Entrar e Gravar reunião aparecem no banner ao vivo e reabilitam o botão", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const navigated = [];
+  const now = Date.now();
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "agenda_view") {
+      return {
+        fromMs: now - 86_400_000,
+        toMs: now + 86_400_000,
+        sources: [{ id: "google", label: "Google Agenda", state: "ok" }],
+        events: [
+          {
+            id: "google:err-1",
+            source: "google",
+            title: "Design Critique",
+            startMs: now,
+            endMs: now + 2_700_000,
+            allDay: false,
+            tz: null,
+            link: "https://meet.google.com/xyz-uvwx-yz",
+          },
+        ],
+      };
+    }
+    if (cmd === "agenda_proposals") return [];
+    if (cmd === "agenda_join") {
+      throw "Esse link não é de uma videochamada conhecida.";
+    }
+    if (cmd === "notes_start") {
+      throw "Baixe o modelo de voz primeiro, em Ajustes → Reconhecimento.";
+    }
+    return undefined;
+  };
+  const page = root();
+  const ctx = {
+    ...makeCtx(),
+    navigate: (dest) => navigated.push(dest),
+  };
+  await agendaPage(page, ctx);
+  await flush();
+
+  const joinBtn = page.find("button").find((b) => b.textContent === "Entrar");
+  const recordBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Gravar reunião");
+  assert.ok(joinBtn);
+  assert.ok(recordBtn);
+
+  joinBtn.fire("click");
+  await flush();
+  assert.equal(joinBtn.disabled, false);
+  assert.match(page.textContent, /videochamada conhecida/);
+
+  recordBtn.fire("click");
+  await flush();
+  assert.equal(recordBtn.disabled, false);
+  assert.equal(navigated.length, 0, "falha ao gravar não navega para notes");
+  assert.match(page.textContent, /modelo de voz primeiro/);
+  ctx.onLeave();
+});
