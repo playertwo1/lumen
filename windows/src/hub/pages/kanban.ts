@@ -20,21 +20,27 @@
 import { IS_TAURI, TasksBridge, onEvent } from "../../core/bridge";
 import { dictationModel, type FlowStatus, flowKeyId } from "../../core/flow";
 import {
+  ALL_PROJECTS_FILTER,
   approveHint,
   brainNote,
-  type CardSource,
-  type CleanupGroup,
-  type CleanupView,
   canApprove,
   canDropTodo,
+  canMoveTechItem,
+  type CardSource,
   checkedIds,
+  clampTechWipLimit,
+  type CleanupGroup,
+  type CleanupView,
   cleanupItemCount,
+  collectTechProjects,
   columnTitle,
+  DEFAULT_TECH_WIP_LIMIT,
   executeTodoColumnTransition,
   expiresLabel,
   groupByColumn,
-  groupTodosByColumn,
+  groupTechByColumn,
   groupTitle,
+  groupTodosByColumn,
   isMailCard,
   isSessionCard,
   type KanbanBoard,
@@ -42,22 +48,34 @@ import {
   type KanbanCard,
   type KanbanColumn,
   type KanbanSourceFilter,
+  type KanbanViewMode,
   lastLabel,
   type MailAccounts,
   mailNote,
+  MAX_TECH_WIP_LIMIT,
+  MIN_TECH_WIP_LIMIT,
   matchesKanbanCard,
   matchesOrbitCard,
   matchesTodoItem,
   moveTargets,
   openTodosCount,
   planTodoColumnTransition,
+  projectTechnicalBoard,
   receiptLine,
   receivedLabel,
+  reopenTargetForTechItem,
+  resolveTechShortcut,
   shortTime,
   shownDraft,
   sourceFor,
   statusNote,
   summaryPieces,
+  TECH_COLUMN_ORDER,
+  type TechCardProjection,
+  type TechColumn,
+  techColumnTitle,
+  techMoveTargets,
+  techWipStatus,
   TERMINAL_COLUMNS,
   todoMoveTargets,
   undoTodoColumnTransition,
@@ -164,6 +182,37 @@ export interface OnboardingStepState {
   detail: string;
   actionLabel: string;
   done: boolean;
+}
+
+const TECH_COLUMNS_KEY = "lumen.kanban.tecnico";
+
+function loadTechColumns(): Map<string, TechColumn> {
+  try {
+    const map = new Map<string, TechColumn>(
+      JSON.parse(localStorage.getItem(TECH_COLUMNS_KEY) ?? "[]"),
+    );
+    return map;
+  } catch {
+    return new Map();
+  }
+}
+
+function clearTechColumns() {
+  try {
+    localStorage.removeItem(TECH_COLUMNS_KEY);
+  } catch {
+    // sem armazenamento, não há o que apagar
+  }
+}
+
+function saveTechColumn(id: string, column: TechColumn) {
+  try {
+    const map = loadTechColumns();
+    map.set(id, column);
+    localStorage.setItem(TECH_COLUMNS_KEY, JSON.stringify([...map]));
+  } catch {
+    // sem armazenamento, a projeção vale só enquanto o Hub estiver aberto
+  }
 }
 
 export function computeOnboardingSteps(
@@ -763,6 +812,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     "aria-label": t("Tasks"),
   });
   const toolbar = h("div", { class: "kb-toolbar" });
+  const techBar = h("section", {
+    class: "kb-tech-bar",
+    "aria-label": t("Technical"),
+  });
+  techBar.hidden = true;
   const undoSlot = h("div", { class: "kb-undo-slot" });
   const note = liveBannerSlot({ class: "hub-note kb-note" });
   const message = liveBannerSlot({
@@ -789,6 +843,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   page.append(
     tasksBar,
     toolbar,
+    techBar,
     undoSlot,
     note.el,
     message.el,
@@ -804,6 +859,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     searchQuery: string;
     openDrawer: "mail" | "orbit" | null;
     terminalOverrides?: Array<[KanbanColumn, boolean]>;
+    viewMode?: KanbanViewMode;
+    techProjectFilter?: string;
+    techWipLimit?: number;
   }
 
   const navTarget = ctx.consumeNavigationTarget?.() ?? null;
@@ -848,6 +906,18 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let searchQuery = savedState?.searchQuery ?? "";
   let lastFilterEmptyKey = "";
   let openDrawer: "mail" | "orbit" | null = savedState?.openDrawer ?? null;
+  let viewMode: KanbanViewMode = savedState?.viewMode ?? "pessoal";
+  let techProjectFilter: string =
+    savedState?.techProjectFilter ?? ALL_PROJECTS_FILTER;
+  let techWipLimit: number = clampTechWipLimit(
+    savedState?.techWipLimit ?? DEFAULT_TECH_WIP_LIMIT,
+  );
+  /** Só a coluna escolhida de cada item (não é um segundo quadro). Reverter limpa. */
+  const techColumnOverrides = loadTechColumns();
+  let visibleTechColumns: Array<{ column: TechColumn; cardIds: string[] }> = [];
+  const visibleTechByTriageId = new Map<string, TechCardProjection>();
+  let focusedTechTriageId: string | null = null;
+  let lastTechExecutingCount = 0;
   const terminalOverrides = new Map<KanbanColumn, boolean>(
     savedState?.terminalOverrides ?? [],
   );
@@ -858,6 +928,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       searchQuery,
       openDrawer,
       terminalOverrides: [...terminalOverrides.entries()],
+      viewMode,
+      techProjectFilter,
+      techWipLimit,
     });
   }
   /** Os itens que o dono tirou de cada grupo antes do clique. */
@@ -1129,12 +1202,49 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
   });
 
+  const viewButtons = new Map<KanbanViewMode, HTMLButtonElement>();
+  const viewSwitch = h("div", {
+    class: "kb-view-switch",
+    role: "group",
+    "aria-label": t("Board view"),
+  });
+  for (const [mode, label] of [
+    ["pessoal", t("Personal")],
+    ["tecnico", t("Technical")],
+  ] as const) {
+    const pill = h("button", {
+      type: "button",
+      class: "kb-view-pill",
+      "data-view-mode": mode,
+      "data-focus-key": `kb-view-${mode}`,
+      text: label,
+    }) as HTMLButtonElement;
+    pill.addEventListener("click", () => {
+      if (viewMode === mode) return;
+      viewMode = mode;
+      persistState();
+      syncViewPills();
+      draw();
+    });
+    viewButtons.set(mode, pill);
+    viewSwitch.append(pill);
+  }
+  function syncViewPills() {
+    for (const [mode, pill] of viewButtons) {
+      const active = mode === viewMode;
+      pill.classList.toggle("is-active", active);
+      pill.setAttribute("aria-pressed", String(active));
+    }
+  }
+  syncViewPills();
+
   const terminalToggles = h("div", { class: "kb-terminal-toggles" });
 
   toolbar.append(
     h(
       "div",
       { class: "kb-toolbar-filters" },
+      viewSwitch,
       h("div", { class: "kb-search-wrap" }, icon("search"), searchInput),
       filterGroup,
     ),
@@ -1896,8 +2006,408 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     return el;
   }
 
+  function syncFocusedTechCard(
+    triageId: string | null,
+    shouldFocusDom = false,
+  ) {
+    focusedTechTriageId = triageId;
+    const firstId = visibleTechColumns.find((c) => c.cardIds.length > 0)
+      ?.cardIds[0];
+    const tabbableId =
+      triageId && cardElements.has(triageId) ? triageId : (firstId ?? null);
+    for (const [id, el] of cardElements) {
+      const focused = id === triageId;
+      el.classList.toggle("kb-card-focused", focused);
+      el.setAttribute("tabindex", id === tabbableId ? "0" : "-1");
+    }
+    if (shouldFocusDom && triageId) {
+      cardElements.get(triageId)?.focus?.();
+    }
+  }
+
+  function applyTechMove(
+    item: TechCardProjection,
+    to: TechColumn,
+    opts?: { isReopen?: boolean; restoreFocus?: boolean },
+  ) {
+    const check = canMoveTechItem(
+      item,
+      to,
+      lastTechExecutingCount,
+      techWipLimit,
+    );
+    if (!check.ok) {
+      message.show(check.reason, { politeness: "assertive", force: true });
+      return;
+    }
+    techColumnOverrides.set(item.id, to);
+    // Só itens técnicos vão para o disco: o ID de conversa ou e-mail pode trazer o contato.
+    if (!item.humanOnly) saveTechColumn(item.id, to);
+    const notice = opts?.isReopen
+      ? t('Reopened "{title}" in {column}', {
+          title: item.title,
+          column: techColumnTitle(to),
+        })
+      : t('Moved "{title}" to {column}', {
+          title: item.title,
+          column: techColumnTitle(to),
+        });
+    message.show(notice, { politeness: "polite", force: true });
+    draw();
+    if (opts?.restoreFocus) {
+      syncFocusedTechCard(item.triageId, true);
+    }
+  }
+
+  function revertTechProjection() {
+    techColumnOverrides.clear();
+    clearTechColumns();
+    techProjectFilter = ALL_PROJECTS_FILTER;
+    focusedTechTriageId = null;
+    viewMode = "pessoal";
+    persistState();
+    syncViewPills();
+    message.show(
+      t("Projection reverted. Original cards and order preserved."),
+      {
+        politeness: "polite",
+        force: true,
+      },
+    );
+    draw();
+  }
+
+  function drawTechBar(
+    projects: readonly string[],
+    wip: { count: number; limit: number; exceeded: boolean },
+  ) {
+    techBar.hidden = false;
+    redrawPreservingFocus(
+      techBar,
+      () => {
+        const projectSelect = h("select", {
+          class: "kb-account",
+          "data-focus-key": "kb-tech-project",
+          "aria-label": t("Project"),
+        }) as HTMLSelectElement;
+        projectSelect.append(
+          h("option", { value: ALL_PROJECTS_FILTER, text: t("All projects") }),
+        );
+        for (const proj of projects) {
+          projectSelect.append(h("option", { value: proj, text: proj }));
+        }
+        projectSelect.value =
+          techProjectFilter === ALL_PROJECTS_FILTER ||
+          projects.includes(techProjectFilter)
+            ? techProjectFilter
+            : ALL_PROJECTS_FILTER;
+        projectSelect.addEventListener("change", () => {
+          techProjectFilter = projectSelect.value || ALL_PROJECTS_FILTER;
+          persistState();
+          draw();
+        });
+
+        const wipInput = h("input", {
+          type: "number",
+          class: "kb-tech-wip-input",
+          "data-focus-key": "kb-tech-wip",
+          min: String(MIN_TECH_WIP_LIMIT),
+          max: String(MAX_TECH_WIP_LIMIT),
+          value: String(techWipLimit),
+          "aria-label": t("WIP limit"),
+        }) as HTMLInputElement;
+        wipInput.value = String(techWipLimit);
+        wipInput.addEventListener("change", () => {
+          const parsed = Number.parseInt(wipInput.value, 10);
+          techWipLimit = clampTechWipLimit(parsed);
+          wipInput.value = String(techWipLimit);
+          persistState();
+          draw();
+        });
+
+        const wipBadge = h("span", {
+          class: wip.exceeded
+            ? "hub-tag kb-tech-wip-badge is-exceeded"
+            : "hub-tag kb-tech-wip-badge",
+          "data-wip-exceeded": String(wip.exceeded),
+          text: wip.exceeded
+            ? `${t("Executing: {count}/{limit}", { count: String(wip.count), limit: String(wip.limit) })} · ${t("WIP limit exceeded")}`
+            : t("Executing: {count}/{limit}", {
+                count: String(wip.count),
+                limit: String(wip.limit),
+              }),
+        });
+
+        const revertBtn = withFocusKey(
+          button(t("Revert projection"), revertTechProjection, "subtle", true),
+          "kb-tech-revert",
+        );
+
+        techBar.append(
+          h(
+            "div",
+            { class: "kb-tech-controls" },
+            h(
+              "label",
+              { class: "kb-tech-label" },
+              h("span", { text: t("Project") }),
+              projectSelect,
+            ),
+            h(
+              "label",
+              { class: "kb-tech-label" },
+              h("span", { text: t("WIP limit") }),
+              wipInput,
+            ),
+            wipBadge,
+            revertBtn,
+          ),
+          h("p", {
+            class: "kb-tech-hint",
+            text: t(
+              "Projection only (no execution and no second persistent board). Keys: 1–5 move · R reopen · D done",
+            ),
+          }),
+        );
+      },
+      { fallback: () => searchInput },
+    );
+  }
+
+  function techCardView(
+    item: TechCardProjection,
+    opts: { isFocused: boolean; isTabbable: boolean; onFocus: () => void },
+  ): HTMLElement {
+    const sourceLabel =
+      item.source === "tarefas"
+        ? t("Tasks")
+        : item.source === "email"
+          ? t("E-mail")
+          : item.source === "orbit"
+            ? "Orbit"
+            : item.source === "sessao"
+              ? t("Sessions")
+              : "WhatsApp";
+    const select = h("select", {
+      class: "kb-move",
+      "data-focus-key": `kb-tech-move-${item.id}`,
+      "aria-label": contextualLabel(t("Move to…"), item.title),
+    }) as HTMLSelectElement;
+    select.append(h("option", { value: "", text: t("Move to…") }));
+    for (const col of techMoveTargets(item)) {
+      select.append(h("option", { value: col, text: techColumnTitle(col) }));
+    }
+    select.addEventListener("change", () => {
+      const to = select.value as TechColumn;
+      select.value = "";
+      if (to) applyTechMove(item, to, { restoreFocus: true });
+    });
+
+    const reopenBtn = item.canReopen
+      ? withFocusKey(
+          contextualButton(
+            t("Reopen"),
+            item.title,
+            () =>
+              applyTechMove(item, reopenTargetForTechItem(item), {
+                isReopen: true,
+                restoreFocus: true,
+              }),
+            "subtle",
+            true,
+          ),
+          `kb-tech-reopen-${item.id}`,
+        )
+      : null;
+    reopenBtn?.classList.add("kb-tech-reopen");
+
+    const blockBadge = item.executionBlocked
+      ? h("span", {
+          class: "hub-tag kb-tech-block-tag",
+          title: item.blockReason ?? "",
+          text: item.deferred
+            ? t("Deferred · blocked")
+            : t("Human only · blocked"),
+        })
+      : null;
+
+    const classes = ["kb-card", "kb-tech-card"];
+    if (opts.isFocused) classes.push("kb-card-focused");
+
+    const el = h(
+      "div",
+      {
+        class: classes.join(" "),
+        "data-tech-card": "true",
+        "data-card-id": item.triageId,
+        "data-origin-id": item.id,
+        "data-tech-column": item.techColumn,
+        "data-execution-blocked": String(item.executionBlocked),
+        "data-focus-key": `kb-tech-card-${item.id}`,
+        tabindex: opts.isTabbable ? "0" : "-1",
+      },
+      h(
+        "div",
+        { class: "kb-head" },
+        h("div", { class: "kb-title", text: item.title }),
+        h("span", { class: "hub-tag", text: item.project }),
+      ),
+      h(
+        "div",
+        { class: "kb-tech-meta" },
+        h("span", { class: "hub-tag", text: sourceLabel }),
+        blockBadge,
+        h("span", {
+          class: "kb-tech-origin",
+          text: t("Origin: {column}", {
+            column: columnTitle(item.originalColumn),
+          }),
+        }),
+      ),
+      h(
+        "div",
+        { class: "kb-foot" },
+        reopenBtn ? h("div", { class: "kb-actions" }, reopenBtn) : null,
+        select,
+      ),
+    );
+    el.addEventListener("focus", () => opts.onFocus());
+    el.addEventListener("focusin", () => opts.onFocus());
+    return el;
+  }
+
+  function drawTechnicalBoard(
+    boardCards: readonly KanbanCard[],
+    todayIso: string,
+  ) {
+    const allProjected = projectTechnicalBoard({
+      cards: boardCards,
+      todos: tasks,
+      todayIso,
+      overrides: techColumnOverrides,
+      sourceFilter,
+      searchQuery,
+      projectFilter: ALL_PROJECTS_FILTER,
+    });
+    const projects = collectTechProjects(allProjected);
+    const activeProjectFilter =
+      techProjectFilter === ALL_PROJECTS_FILTER ||
+      projects.includes(techProjectFilter)
+        ? techProjectFilter
+        : ALL_PROJECTS_FILTER;
+    const projected =
+      activeProjectFilter === ALL_PROJECTS_FILTER
+        ? allProjected
+        : allProjected.filter((item) => item.project === activeProjectFilter);
+    const groups = groupTechByColumn(projected);
+    const allExecuting = allProjected.filter(
+      (item) => item.techColumn === "executando",
+    ).length;
+    lastTechExecutingCount = allExecuting;
+    const wip = techWipStatus(allExecuting, techWipLimit);
+
+    redrawPreservingFocus(terminalToggles, () => {}, {
+      fallback: () => searchInput,
+    });
+    drawTechBar(projects, wip);
+    redrawPreservingFocus(
+      stateBox,
+      () => {
+        if (projected.length === 0) {
+          stateBox.append(
+            statusBanner(
+              { class: "kb-filter-empty", silent: true },
+              h("span", {
+                class: "kb-filter-empty-text",
+                text: t("No items in this project projection."),
+              }),
+            ),
+          );
+        }
+      },
+      { fallback: () => searchInput },
+    );
+
+    const nextCols: Array<{ column: TechColumn; cardIds: string[] }> =
+      TECH_COLUMN_ORDER.map((column) => ({
+        column,
+        cardIds: groups[column].map((item) => item.triageId),
+      }));
+
+    redrawPreservingFocus(
+      columns,
+      () => {
+        cardElements.clear();
+        visibleCardsById.clear();
+        visibleTodosById.clear();
+        visibleTechByTriageId.clear();
+        taskEditorEl = null;
+        visibleTriageColumns = [];
+        visibleTechColumns = nextCols;
+        for (const item of projected) {
+          visibleTechByTriageId.set(item.triageId, item);
+        }
+        const firstId =
+          nextCols.find((c) => c.cardIds.length > 0)?.cardIds[0] ?? null;
+        const activeId =
+          focusedTechTriageId && visibleTechByTriageId.has(focusedTechTriageId)
+            ? focusedTechTriageId
+            : null;
+        const tabbableId = activeId ?? firstId;
+
+        for (const column of TECH_COLUMN_ORDER) {
+          const items = groups[column];
+          const body = h("div", { class: "kb-cards" });
+          if (items.length === 0) {
+            body.append(
+              h("div", { class: "hub-note kb-empty", text: t("Nothing here") }),
+            );
+          }
+          for (const item of items) {
+            const el = techCardView(item, {
+              isFocused: item.triageId === activeId,
+              isTabbable: item.triageId === tabbableId,
+              onFocus: () => syncFocusedTechCard(item.triageId, false),
+            });
+            cardElements.set(item.triageId, el);
+            body.append(el);
+          }
+          const isExec = column === "executando";
+          const countText = isExec
+            ? `${items.length}/${wip.limit}`
+            : String(items.length);
+          const countClass =
+            isExec && wip.exceeded
+              ? "hub-tag kb-count kb-tech-wip-badge is-exceeded"
+              : column === "pronto" && items.length > 0
+                ? "hub-tag kb-count kb-count-accent"
+                : "hub-tag kb-count";
+          columns.append(
+            h(
+              "section",
+              {
+                class: "kb-column",
+                "data-tech-column": column,
+                "aria-label": techColumnTitle(column),
+              },
+              h(
+                "div",
+                { class: "kb-column-head" },
+                sectionHeading(techColumnTitle(column), "kb-col-title"),
+                h("span", { class: countClass, text: countText }),
+              ),
+              body,
+            ),
+          );
+        }
+      },
+      { fallback: () => searchInput },
+    );
+  }
+
   function draw() {
     syncDrawers();
+    syncViewPills();
     drawUndoBanner();
     drawOnboardingPrompt();
     drawTasksBar();
@@ -1911,6 +2421,13 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const now = Date.now();
     const todayIso = todayIsoLocal(new Date(now));
     lastDrawTodayIso = todayIso;
+    if (viewMode === "tecnico" && loaded) {
+      drawTechnicalBoard(boardCards, todayIso);
+      return;
+    }
+    techBar.hidden = true;
+    visibleTechColumns = [];
+    visibleTechByTriageId.clear();
     const filteredTodos = tasks.filter((item) =>
       matchesTodoItem(item, sourceFilter, searchQuery),
     );
@@ -2997,6 +3514,35 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     if (busy) return;
+    if (viewMode === "tecnico") {
+      const focusedItem = focusedTechTriageId
+        ? (visibleTechByTriageId.get(focusedTechTriageId) ?? null)
+        : null;
+      const techAction = resolveTechShortcut({
+        key: e.key,
+        ctrlKey: e.ctrlKey,
+        metaKey: e.metaKey,
+        altKey: e.altKey,
+        editable: isEditableTarget(e.target),
+        inBoardFocus: Boolean(e.target && columns.contains(e.target as Node)),
+        columns: visibleTechColumns,
+        focusedItem,
+      });
+      if (!techAction) return;
+      e.preventDefault();
+      if (techAction.kind === "focus") {
+        syncFocusedTechCard(techAction.cardId, true);
+      } else {
+        const target = visibleTechByTriageId.get(techAction.cardId);
+        if (target) {
+          applyTechMove(target, techAction.to, {
+            isReopen: techAction.kind === "reopen",
+            restoreFocus: true,
+          });
+        }
+      }
+      return;
+    }
     const focusedCard = triage.focusedCardId
       ? (visibleCardsById.get(triage.focusedCardId) ?? null)
       : null;

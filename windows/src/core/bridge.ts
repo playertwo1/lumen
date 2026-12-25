@@ -1739,3 +1739,48 @@ export const MochiBridge = {
   mcpApply: (agent: string, install: boolean, fingerprint: string) =>
     callOrThrow<string>("mochi_mcp_apply", { agent, install, fingerprint }),
 };
+
+export interface NanobotMessage {
+  id: string;
+  role: "user" | "assistant" | string;
+  content: string;
+  ts: number;
+}
+
+export interface NanobotStatus {
+  nanobotInstalled: boolean;
+  ollamaReachable: boolean;
+  usesLocalOllama: boolean;
+  provider: string;
+  model: string;
+  configPath: string;
+  running: boolean;
+  busy: boolean;
+  ephemeral: boolean;
+  error: string | null;
+}
+
+export interface NanobotStatePayload {
+  status: NanobotStatus;
+  messages: NanobotMessage[];
+}
+
+export interface NanobotSendAck {
+  userMessage: NanobotMessage;
+  assistantMessageId: string;
+}
+
+export interface NanobotStreamEvent {
+  kind: "start" | "delta" | "done" | "error";
+  messageId: string | null;
+  text: string | null;
+  stopReason: string | null;
+  error: string | null;
+}
+
+export const NanobotBridge = {
+  state: () => call<NanobotStatePayload>("nanobot_state"),
+  send: (text: string) => callOrThrow<NanobotSendAck>("nanobot_send", { text }),
+  stop: () => callOrThrow<void>("nanobot_stop"),
+  clear: () => callOrThrow<void>("nanobot_clear"),
+};

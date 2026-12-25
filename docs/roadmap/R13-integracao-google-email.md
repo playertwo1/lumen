@@ -8,8 +8,8 @@
 
 - [ ] **Integração Google e revisão de conflitos**, validadas com a Segunda Mente. Definição fechada em 2026-11-29; a parte do Bento foi descartada em 2026-12-07. [Spec](../superpowers/specs/2026-11-29-google-agenda-tasks-bento.md). `código`
 - [ ] **E-mail nativo e família Google** (pedido de 2026-12-12: o MailCraft "não está bom"; [spec](../superpowers/specs/2026-12-12-email-nativo-google.md), [plano](../superpowers/plans/2026-12-12-email-nativo-google.md)). Fonte "Contas conectadas" ao lado do MailCraft e do Outlook clássico; nada é enviado. `código`
-  - [ ] **PR 1, Outlook pela Microsoft Graph:** registrar o app na Microsoft (passo a passo na spec), conectar a conta, ver a caixa no painel, resumir, triar, Excluir com Desfazer e salvar rascunho sem enviar. `código` — A `main` tem commits de "contas conectadas Gmail/Outlook" (#352); conferir se cobrem este PR antes de começar.
-  - [ ] **PR 2, Gmail no login Google:** ativar a Gmail API e o escopo `gmail.modify` no projeto da Agenda, ligar o Gmail e repetir o teste do PR 1. `código`
+  - [ ] **PR 1, Outlook pela Microsoft Graph:** registrar o app na Microsoft (passo a passo na spec), conectar a conta, ver a caixa no painel, resumir, triar, Excluir com Desfazer e salvar rascunho sem enviar. `código` — A `main` tem commits de "contas conectadas Gmail/Outlook" (#352); conferir se cobrem este PR antes de começar. **Conferido em 24/12/2026:** código e testes prontos; falta só o teste do dono.
+  - [ ] **PR 2, Gmail no login Google:** ativar a Gmail API e o escopo `gmail.modify` no projeto da Agenda, ligar o Gmail e repetir o teste do PR 1. `código` **Conferido em 24/12/2026:** código e testes prontos; falta só o teste do dono.
   - [ ] **Depois:** Google Tasks, Contatos, Drive (leitura) e Docs como serviços do mesmo login, cada um com spec curta. Avaliar antes os servidores MCP oficiais do Google para Gmail, Drive, Docs e Tasks (pedem um cliente OAuth criado como "AI-powered agent"; informação de 2026-12-12, a conferir) contra a API direta que o Lumen já usa. `código`
 
 ## Checkpoint CP-R13
