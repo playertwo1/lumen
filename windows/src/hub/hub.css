@@ -9744,6 +9744,15 @@ input.phone-mono-input {
   line-height: 1.35;
   color: var(--hub-secondary);
 }
+.kb-tech-summary {
+  padding: 6px 8px;
+  border: 1px solid var(--hub-line);
+  border-radius: 8px;
+  background: var(--hub-surface);
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--hub-body);
+}
 .kb-tech-corrupt {
   margin-bottom: 8px;
 }
