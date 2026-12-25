@@ -1029,7 +1029,7 @@ fn agora_ms() -> i64 {
         .unwrap_or(0)
 }
 
-fn store_global() -> &'static StoreMc {
+pub(crate) fn store_global() -> &'static StoreMc {
     static STORE: std::sync::OnceLock<StoreMc> = std::sync::OnceLock::new();
     STORE.get_or_init(|| StoreMc::abrir(dir()))
 }

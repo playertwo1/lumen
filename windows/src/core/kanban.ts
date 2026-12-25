@@ -1397,3 +1397,93 @@ export const McBridge = {
       expectedVersion,
     }),
 };
+
+// ── MC05: delegação manual isolada em 2 passos ──
+
+export type McModoDelegacao = "planejar" | "escrever";
+
+export type McEstadoDelegacao =
+  | "preparando"
+  | "lancando"
+  | "aberta"
+  | "incerta"
+  | "recusada"
+  | "reconciliada";
+
+export interface McRegistroDelegacao {
+  id: string;
+  task_id: string;
+  project_repo: string;
+  base_path: string;
+  base_branch?: string | null;
+  worktree_path?: string | null;
+  branch_criada?: string | null;
+  agente: McAgente;
+  modo: McModoDelegacao;
+  estado: McEstadoDelegacao;
+  idempotency_key: string;
+  motivo_codigo?: string | null;
+  session_card_id?: string | null;
+  criado_em: number;
+  atualizado_em: number;
+}
+
+export interface McPedidoPrevia {
+  task_id: string;
+  agente: McAgente;
+  modo: McModoDelegacao;
+  prompt: string;
+  idempotency_key?: string | null;
+}
+
+export interface McPreviaDelegacao {
+  token: string;
+  idempotency_key: string;
+  task_id: string;
+  project_repo: string;
+  base_path: string;
+  base_branch: string;
+  worktree_preview?: string | null;
+  agente: McAgente;
+  modo: McModoDelegacao;
+  permissoes: string;
+  aviso_conta?: string | null;
+  aviso_base_suja: boolean;
+  expira_em: number;
+}
+
+export interface McErroDelegar {
+  codigo: string;
+  motivo: string;
+  pode_planejar: boolean;
+}
+
+export function parseMcDelegarError(raw: string): McErroDelegar {
+  try {
+    const parsed = JSON.parse(raw) as Partial<McErroDelegar>;
+    if (typeof parsed?.motivo === "string" && typeof parsed?.codigo === "string") {
+      return {
+        codigo: parsed.codigo,
+        motivo: parsed.motivo,
+        pode_planejar: Boolean(parsed.pode_planejar),
+      };
+    }
+  } catch {
+    // erro textual simples
+  }
+  return { codigo: "erro", motivo: raw, pode_planejar: false };
+}
+
+export const McDelegarBridge = {
+  listar: () => ask<McRegistroDelegacao[]>("mc_delegar_listar"),
+  preparar: (pedido: McPedidoPrevia) =>
+    ask<McPreviaDelegacao>("mc_delegar_preparar", { pedido }),
+  confirmar: (taskId: string, token: string, idempotencyKey: string) =>
+    ask<McRegistroDelegacao>("mc_delegar_confirmar", {
+      taskId,
+      token,
+      idempotencyKey,
+    }),
+  reconciliar: (delegacaoId: string) =>
+    ask<McRegistroDelegacao>("mc_delegar_reconciliar", { delegacaoId }),
+};

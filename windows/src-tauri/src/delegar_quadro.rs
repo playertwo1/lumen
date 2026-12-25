@@ -60,6 +60,9 @@ pub struct Sessao {
     pub fim: Option<i64>,
     #[serde(default)]
     pub so_planejar: bool,
+    /// Vínculo opcional com a tarefa técnica do Mission Control (MC05).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
 }
 
 pub const PREFIXO: &str = "sessao-";
@@ -85,12 +88,26 @@ pub struct Quadro {
 
 impl Quadro {
     /// Um cartão novo em "Em andamento". Devolve o id.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub fn abrir(
         &mut self,
         agente: &str,
         projeto: &str,
         pasta: &str,
         so_planejar: bool,
+        agora: i64,
+    ) -> String {
+        self.abrir_com_task(agente, projeto, pasta, so_planejar, None, agora)
+    }
+
+    /// Um cartão novo em "Em andamento", opcionalmente ligado a um `task_id` do Mission Control.
+    pub fn abrir_com_task(
+        &mut self,
+        agente: &str,
+        projeto: &str,
+        pasta: &str,
+        so_planejar: bool,
+        task_id: Option<String>,
         agora: i64,
     ) -> String {
         let pasta = sem_barra_final(pasta);
@@ -106,6 +123,10 @@ impl Quadro {
             coluna: "afazer".into(),
             fim: None,
             so_planejar,
+            task_id: task_id.and_then(|t| {
+                let s = t.trim();
+                (!s.is_empty()).then(|| s.to_string())
+            }),
         });
         self.podar(agora);
         id
@@ -336,11 +357,31 @@ fn avisar_hub() {
 
 /// A ferramenta abriu a sessão: nasce o cartão em "Em andamento".
 pub fn abrir(agente: &str, projeto: &str, pasta: &str, so_planejar: bool) {
-    com_estado(|q| {
-        q.abrir(agente, projeto, pasta, so_planejar, agora());
+    let _ = abrir_com_task(agente, projeto, pasta, so_planejar, None);
+}
+
+/// Abre um cartão de sessão em "Em andamento", opcionalmente vinculado a uma tarefa técnica (MC05).
+pub fn abrir_com_task(
+    agente: &str,
+    projeto: &str,
+    pasta: &str,
+    so_planejar: bool,
+    task_id: Option<&str>,
+) -> String {
+    let id = com_estado(|q| {
+        let id = q.abrir_com_task(
+            agente,
+            projeto,
+            pasta,
+            so_planejar,
+            task_id.map(str::to_string),
+            agora(),
+        );
         salvar(&arquivo(), q);
+        id
     });
     avisar_hub();
+    id
 }
 
 /// O agente que o hook diz ser: sem `coucou_agent` (ou o do app Claude) é o Claude Code.
@@ -852,6 +893,12 @@ mod tests {
         });
         let sessao: Sessao = serde_json::from_value(legado).unwrap();
         assert!(!sessao.so_planejar);
+        assert!(sessao.task_id.is_none());
+
+        let mut q2 = Quadro::default();
+        let id = q2.abrir_com_task("codex", "api", PASTA, false, Some("t-mc05".into()), T0 + 2);
+        assert_eq!(q2.itens[0].id, id);
+        assert_eq!(q2.itens[0].task_id.as_deref(), Some("t-mc05"));
     }
 
     #[test]
