@@ -1123,6 +1123,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let nanobotUnlisten: (() => void) | null = null;
   let nanobotListenSeq = 0;
   let nanobotSeq = 0;
+  let nanobotSendSeq = 0;
   let nanobotController: NanobotPaneController | null = null;
 
   function destroyNanobotController() {
@@ -1230,6 +1231,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const clean = text.trim();
     if (!clean) return;
     const mine = st;
+    const sendSeq = ++nanobotSendSeq;
     const tempId = `local-${Date.now()}`;
     const prevIds = new Set(st.nanobot.messages.map((m) => m.id));
     st.nanobot = {
@@ -1244,7 +1246,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     syncNanobotPane(true);
     try {
       const ack = await NanobotBridge.send(clean);
-      if (!shown || st !== mine) return;
+      if (!shown || st !== mine || sendSeq !== nanobotSendSeq) return;
       st.nanobot = {
         ...st.nanobot,
         messages: st.nanobot.messages.map((m) =>
@@ -1253,10 +1255,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       };
       syncNanobotPane(false);
     } catch (err) {
-      if (!shown || st !== mine) return;
+      if (!shown || st !== mine || sendSeq !== nanobotSendSeq) return;
       const sendErr = failureText(err);
       const latest = await NanobotBridge.state().catch(() => null);
-      if (!shown || st !== mine) return;
+      if (!shown || st !== mine || sendSeq !== nanobotSendSeq) return;
       const persisted = Boolean(
         latest?.messages?.some(
           (m) => !prevIds.has(m.id) && m.role === "user" && m.content === clean,
@@ -1279,7 +1281,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.nanobot = {
           ...st.nanobot,
           messages: st.nanobot.messages.filter((m) => m.id !== tempId),
-          draft: st.nanobot.draft || clean,
+          draft: st.nanobot.draft.trim() ? st.nanobot.draft : clean,
           error: sendErr,
           streamingId: null,
           streamingText: "",
@@ -1302,6 +1304,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   async function clearNanobot() {
     const mine = st;
+    nanobotSendSeq++;
     try {
       await NanobotBridge.clear();
       if (!shown || st !== mine) return;

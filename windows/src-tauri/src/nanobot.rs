@@ -23,7 +23,7 @@ use serde_json::{json, Map, Value};
 use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
-use tokio::sync::{oneshot, Mutex as AsyncMutex};
+use tokio::sync::{oneshot, Mutex as AsyncMutex, Notify};
 
 use crate::{sealed_store, secrets, window_guard};
 
@@ -218,9 +218,15 @@ const PROVIDERS: &[ProviderDef] = &[
 const HISTORY_FILE: &str = "conversa.enc";
 const CONFIG_FILE: &str = "config.json";
 const MAX_MESSAGES: usize = 200;
+const MAX_REPLAY_MESSAGES: usize = 20;
+const MAX_REPLAY_CHARS: usize = 8_000;
 const OLLAMA_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 const RPC_INIT_TIMEOUT: Duration = Duration::from_secs(20);
 const RPC_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
+const PROMPT_INACTIVITY_TIMEOUT: Duration = Duration::from_secs(90);
+const PROMPT_HARD_DEADLINE: Duration = Duration::from_secs(600);
+const STOP_GRACE_PERIOD: Duration = Duration::from_secs(2);
+const CANCEL_WRITE_TIMEOUT: Duration = Duration::from_millis(500);
 const KNOWN_CHANNELS: &[&str] = &[
     "whatsapp", "telegram", "discord", "email", "slack", "feishu", "dingtalk", "mochat", "qq",
     "matrix", "signal",
@@ -981,12 +987,117 @@ impl NanobotStore {
         msg
     }
 
+    pub fn append_turn(
+        &mut self,
+        user_id: String,
+        user_content: &str,
+        user_ts: i64,
+        assistant_id: String,
+        assistant_content: &str,
+    ) -> NanobotMessage {
+        let user_msg = NanobotMessage {
+            id: user_id,
+            role: "user".to_string(),
+            content: user_content.to_string(),
+            ts: user_ts,
+        };
+        self.messages.push(user_msg.clone());
+        if !assistant_content.is_empty() {
+            self.messages.push(NanobotMessage {
+                id: assistant_id,
+                role: "assistant".to_string(),
+                content: assistant_content.to_string(),
+                ts: now_ms(),
+            });
+        }
+        if self.messages.len() > MAX_MESSAGES {
+            let overflow = self.messages.len() - MAX_MESSAGES;
+            self.messages.drain(0..overflow);
+        }
+        self.persist();
+        user_msg
+    }
+
     pub fn clear(&mut self) {
         self.messages.clear();
         if self.key.is_some() {
             let _ = std::fs::remove_file(self.path());
         }
     }
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    let mut out: String = text.chars().take(max_chars).collect();
+    if text.chars().count() > max_chars && max_chars > 1 {
+        out.pop();
+        out.push('…');
+    }
+    out
+}
+
+fn format_replay_line(msg: &NanobotMessage) -> String {
+    let role_label = match msg.role.as_str() {
+        "user" => "Usuário",
+        "assistant" => "Assistente",
+        "note" => "Nota",
+        other => other,
+    };
+    format!("{role_label}: {}", msg.content.trim())
+}
+
+/// Monta um prefixo de contexto limitado em memória a partir do histórico cifrado (`conversa.enc`)
+/// para a primeira interação de uma sessão ACP recém-criada. Nunca grava texto puro em disco.
+fn build_replay_prompt(history: &[NanobotMessage], user_text: &str) -> String {
+    build_replay_prompt_with_limits(history, user_text, MAX_REPLAY_MESSAGES, MAX_REPLAY_CHARS)
+}
+
+fn build_replay_prompt_with_limits(
+    history: &[NanobotMessage],
+    user_text: &str,
+    max_messages: usize,
+    max_chars: usize,
+) -> String {
+    if history.is_empty() || max_messages == 0 || max_chars == 0 {
+        return user_text.to_string();
+    }
+
+    let mut selected: Vec<String> = Vec::new();
+    let mut used_chars = 0usize;
+
+    for msg in history.iter().rev() {
+        if selected.len() >= max_messages {
+            break;
+        }
+        let content = msg.content.trim();
+        if content.is_empty() {
+            continue;
+        }
+        let line = format_replay_line(msg);
+        let line_chars = line.chars().count();
+        let separator_chars = usize::from(!selected.is_empty());
+        if used_chars + separator_chars + line_chars <= max_chars {
+            used_chars += separator_chars + line_chars;
+            selected.push(line);
+        } else if selected.is_empty() {
+            let truncated = truncate_chars(&line, max_chars);
+            if !truncated.is_empty() {
+                selected.push(truncated);
+            }
+            break;
+        } else {
+            break;
+        }
+    }
+
+    if selected.is_empty() {
+        return user_text.to_string();
+    }
+
+    selected.reverse();
+    let transcript = selected.join("\n");
+    format!(
+        "[Contexto recente da conversa anterior (somente em memória):]\n{transcript}\n\n[Nova mensagem do usuário:]\n{user_text}"
+    )
 }
 
 fn next_msg_id() -> String {
@@ -1010,8 +1121,43 @@ struct PendingMap {
 
 type DeltaCallback = Arc<Mutex<Option<Box<dyn Fn(String) + Send>>>>;
 
+#[derive(Clone, Copy, Debug)]
+struct PromptTimeouts {
+    inactivity: Duration,
+    hard_deadline: Duration,
+}
+
+impl Default for PromptTimeouts {
+    fn default() -> Self {
+        Self {
+            inactivity: PROMPT_INACTIVITY_TIMEOUT,
+            hard_deadline: PROMPT_HARD_DEADLINE,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PromptError {
+    Timeout(String),
+    Transport(String),
+    Rpc(String),
+}
+
+impl PromptError {
+    fn message(&self) -> &str {
+        match self {
+            Self::Timeout(m) | Self::Transport(m) | Self::Rpc(m) => m,
+        }
+    }
+
+    fn requires_session_reset(&self) -> bool {
+        matches!(self, Self::Timeout(_) | Self::Transport(_))
+    }
+}
+
 struct AcpSession {
     session_id: String,
+    context_replayed: AtomicBool,
     stdin: AsyncMutex<ChildStdin>,
     pending: Arc<Mutex<PendingMap>>,
     delta_cb: DeltaCallback,
@@ -1107,6 +1253,7 @@ impl AcpSession {
 
         let mut session = Self {
             session_id: String::new(),
+            context_replayed: AtomicBool::new(false),
             stdin: AsyncMutex::new(stdin),
             pending,
             delta_cb,
@@ -1172,7 +1319,11 @@ impl AcpSession {
         Ok(())
     }
 
-    async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
+    async fn start_request(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<(u64, oneshot::Receiver<Value>), String> {
         let (id, rx) = {
             let mut map = self
                 .pending
@@ -1191,11 +1342,33 @@ impl AcpSession {
             "params": params,
         });
         if let Err(e) = self.send_raw(&payload).await {
-            if let Ok(mut map) = self.pending.lock() {
-                map.waiters.remove(&id);
-            }
+            self.cancel_pending_request(id);
             return Err(e);
         }
+        Ok((id, rx))
+    }
+
+    fn cancel_pending_request(&self, id: u64) {
+        if let Ok(mut map) = self.pending.lock() {
+            map.waiters.remove(&id);
+        }
+    }
+
+    fn drain_pending(&self, message: &str) {
+        if let Ok(mut guard) = self.delta_cb.lock() {
+            *guard = None;
+        }
+        if let Ok(mut map) = self.pending.lock() {
+            for (_, tx) in map.waiters.drain() {
+                let _ = tx.send(json!({
+                    "error": { "code": -1, "message": message }
+                }));
+            }
+        }
+    }
+
+    async fn request(&self, method: &str, params: Value) -> Result<Value, String> {
+        let (_id, rx) = self.start_request(method, params).await?;
         let resp = rx
             .await
             .map_err(|_| "resposta do nanobot interrompida".to_string())?;
@@ -1209,23 +1382,41 @@ impl AcpSession {
         Ok(resp.get("result").cloned().unwrap_or(Value::Null))
     }
 
+    #[cfg(test)]
     async fn prompt<F>(&self, text: &str, on_delta: F) -> Result<(String, Option<String>), String>
+    where
+        F: Fn(&str) + Send + 'static,
+    {
+        self.prompt_with_timeouts(text, PromptTimeouts::default(), on_delta)
+            .await
+            .map_err(|e| e.message().to_string())
+    }
+
+    async fn prompt_with_timeouts<F>(
+        &self,
+        text: &str,
+        timeouts: PromptTimeouts,
+        on_delta: F,
+    ) -> Result<(String, Option<String>), PromptError>
     where
         F: Fn(&str) + Send + 'static,
     {
         let accumulated = Arc::new(Mutex::new(String::new()));
         let acc_clone = Arc::clone(&accumulated);
+        let activity = Arc::new(Notify::new());
+        let activity_cb = Arc::clone(&activity);
         if let Ok(mut guard) = self.delta_cb.lock() {
             *guard = Some(Box::new(move |chunk: String| {
                 if let Ok(mut buf) = acc_clone.lock() {
                     buf.push_str(&chunk);
                 }
+                activity_cb.notify_one();
                 on_delta(&chunk);
             }));
         }
 
-        let res = self
-            .request(
+        let started = self
+            .start_request(
                 "session/prompt",
                 json!({
                     "sessionId": self.session_id,
@@ -1234,11 +1425,72 @@ impl AcpSession {
             )
             .await;
 
+        let (req_id, mut rx) = match started {
+            Ok(pair) => pair,
+            Err(e) => {
+                if let Ok(mut guard) = self.delta_cb.lock() {
+                    *guard = None;
+                }
+                return Err(PromptError::Transport(e));
+            }
+        };
+
+        let hard_sleep = tokio::time::sleep(timeouts.hard_deadline);
+        tokio::pin!(hard_sleep);
+        let inactivity_sleep = tokio::time::sleep(timeouts.inactivity);
+        tokio::pin!(inactivity_sleep);
+
+        let raw_resp = loop {
+            tokio::select! {
+                biased;
+                res = &mut rx => {
+                    break match res {
+                        Ok(val) => Ok(val),
+                        Err(_) => Err(PromptError::Transport(
+                            "resposta do nanobot interrompida".to_string(),
+                        )),
+                    };
+                }
+                _ = activity.notified() => {
+                    inactivity_sleep
+                        .as_mut()
+                        .reset(tokio::time::Instant::now() + timeouts.inactivity);
+                }
+                _ = &mut inactivity_sleep => {
+                    self.cancel_pending_request(req_id);
+                    break Err(PromptError::Timeout(
+                        "o nanobot parou de responder e a sessão foi encerrada.".to_string(),
+                    ));
+                }
+                _ = &mut hard_sleep => {
+                    self.cancel_pending_request(req_id);
+                    break Err(PromptError::Timeout(
+                        "o turno do nanobot excedeu o tempo limite e a sessão foi encerrada."
+                            .to_string(),
+                    ));
+                }
+            }
+        };
+
         if let Ok(mut guard) = self.delta_cb.lock() {
             *guard = None;
         }
 
-        let result = res?;
+        let resp = raw_resp?;
+        if let Some(err) = resp.get("error") {
+            let msg = err
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("erro no nanobot")
+                .to_string();
+            let code = err.get("code").and_then(Value::as_i64);
+            if code == Some(-1) || msg.contains("encerrado") || msg.contains("interrompida") {
+                return Err(PromptError::Transport(msg));
+            }
+            return Err(PromptError::Rpc(msg));
+        }
+
+        let result = resp.get("result").cloned().unwrap_or(Value::Null);
         let stop_reason = result
             .get("stopReason")
             .and_then(Value::as_str)
@@ -1248,14 +1500,18 @@ impl AcpSession {
     }
 
     async fn cancel(&self) -> Result<(), String> {
-        self.send_raw(&json!({
-            "jsonrpc": "2.0",
-            "method": "session/cancel",
-            "params": {
-                "sessionId": self.session_id,
-            }
-        }))
+        tokio::time::timeout(
+            CANCEL_WRITE_TIMEOUT,
+            self.send_raw(&json!({
+                "jsonrpc": "2.0",
+                "method": "session/cancel",
+                "params": {
+                    "sessionId": self.session_id,
+                }
+            })),
+        )
         .await
+        .map_err(|_| "tempo esgotado ao enviar cancelamento ao nanobot".to_string())?
     }
 
     async fn close(&self) {
@@ -1266,10 +1522,15 @@ impl AcpSession {
             )
             .await;
         }
+        self.terminate().await;
+    }
+
+    async fn terminate(&self) {
         let mut child = self.child.lock().await;
         let _ = child.start_kill();
         let _ = tokio::time::timeout(Duration::from_secs(1), child.wait()).await;
         self.reader_task.abort();
+        self.drain_pending("processo nanobot encerrado");
     }
 
     fn kill_sync(&self) {
@@ -1277,6 +1538,7 @@ impl AcpSession {
             let _ = child.start_kill();
         }
         self.reader_task.abort();
+        self.drain_pending("processo nanobot encerrado");
     }
 }
 
@@ -1304,7 +1566,12 @@ pub struct Nanobot {
     store: Mutex<NanobotStore>,
     session: Arc<AsyncMutex<Option<Arc<AcpSession>>>>,
     busy: Arc<AtomicBool>,
+    active_turn: Arc<AtomicU64>,
+    next_turn_seq: AtomicU64,
+    turn_done: Arc<Notify>,
     last_error: Arc<Mutex<Option<String>>>,
+    prompt_timeouts: PromptTimeouts,
+    stop_grace: Duration,
 }
 
 impl Default for Nanobot {
@@ -1315,11 +1582,66 @@ impl Default for Nanobot {
 
 impl Nanobot {
     pub fn new() -> Self {
+        Self::with_store_and_timing(
+            NanobotStore::open_default(),
+            PromptTimeouts::default(),
+            STOP_GRACE_PERIOD,
+        )
+    }
+
+    fn with_store_and_timing(
+        store: NanobotStore,
+        prompt_timeouts: PromptTimeouts,
+        stop_grace: Duration,
+    ) -> Self {
         Self {
-            store: Mutex::new(NanobotStore::open_default()),
+            store: Mutex::new(store),
             session: Arc::new(AsyncMutex::new(None)),
             busy: Arc::new(AtomicBool::new(false)),
+            active_turn: Arc::new(AtomicU64::new(0)),
+            next_turn_seq: AtomicU64::new(1),
+            turn_done: Arc::new(Notify::new()),
             last_error: Arc::new(Mutex::new(None)),
+            prompt_timeouts,
+            stop_grace,
+        }
+    }
+
+    fn claim_turn(&self) -> Result<u64, String> {
+        let turn_id = self.next_turn_seq.fetch_add(1, Ordering::SeqCst);
+        if self
+            .active_turn
+            .compare_exchange(0, turn_id, Ordering::SeqCst, Ordering::SeqCst)
+            .is_err()
+        {
+            return Err("o nanobot ainda está respondendo.".to_string());
+        }
+        self.busy.store(true, Ordering::SeqCst);
+        Ok(turn_id)
+    }
+
+    fn finish_turn(&self, turn_id: u64) -> bool {
+        let owned = self
+            .active_turn
+            .compare_exchange(turn_id, 0, Ordering::SeqCst, Ordering::SeqCst)
+            .is_ok();
+        if owned {
+            self.busy.store(false, Ordering::SeqCst);
+            self.turn_done.notify_waiters();
+        }
+        owned
+    }
+
+    fn force_clear_busy(&self) {
+        self.active_turn.store(0, Ordering::SeqCst);
+        self.busy.store(false, Ordering::SeqCst);
+        self.turn_done.notify_waiters();
+    }
+
+    async fn clear_session_if_same(&self, target: &Arc<AcpSession>) {
+        let mut guard = self.session.lock().await;
+        if guard.as_ref().is_some_and(|s| Arc::ptr_eq(s, target)) {
+            *guard = None;
         }
     }
 
@@ -1413,7 +1735,180 @@ impl Nanobot {
         if let Some(session) = old {
             session.close().await;
         }
-        self.busy.store(false, Ordering::SeqCst);
+        self.force_clear_busy();
+    }
+
+    async fn send_turn_with<F, Fut>(
+        &self,
+        text: &str,
+        ensure_session: F,
+        emit: Arc<dyn Fn(NanobotStreamEvent) + Send + Sync>,
+    ) -> Result<NanobotSendAck, String>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Result<Arc<AcpSession>, String>>,
+    {
+        let trimmed = text.trim();
+        if trimmed.is_empty() {
+            return Err("escreva uma mensagem antes de enviar.".to_string());
+        }
+        let turn_id = self.claim_turn()?;
+        self.set_error(None);
+
+        let session = match ensure_session().await {
+            Ok(s) => s,
+            Err(e) => {
+                self.finish_turn(turn_id);
+                self.set_error(Some(e.clone()));
+                return Err(e);
+            }
+        };
+
+        let prompt_payload = if !session.context_replayed.load(Ordering::SeqCst) {
+            let prior = self.store.lock().map(|s| s.messages()).unwrap_or_default();
+            build_replay_prompt(&prior, trimmed)
+        } else {
+            trimmed.to_string()
+        };
+
+        let user_message_id = next_msg_id();
+        let user_ts = now_ms();
+        let assistant_message_id = next_msg_id();
+
+        emit(NanobotStreamEvent {
+            kind: "start",
+            message_id: Some(assistant_message_id.clone()),
+            text: None,
+            stop_reason: None,
+            error: None,
+        });
+
+        let emit_delta = Arc::clone(&emit);
+        let msg_id_delta = assistant_message_id.clone();
+        let result = session
+            .prompt_with_timeouts(&prompt_payload, self.prompt_timeouts, move |chunk| {
+                emit_delta(NanobotStreamEvent {
+                    kind: "delta",
+                    message_id: Some(msg_id_delta.clone()),
+                    text: Some(chunk.to_string()),
+                    stop_reason: None,
+                    error: None,
+                });
+            })
+            .await;
+
+        let still_active = self.finish_turn(turn_id);
+
+        match result {
+            Ok((full_text, stop_reason)) => {
+                session.context_replayed.store(true, Ordering::SeqCst);
+                if !still_active {
+                    return Err("turno interrompido.".to_string());
+                }
+                let user_message = {
+                    let mut store = self
+                        .store
+                        .lock()
+                        .map_err(|_| "histórico indisponível".to_string())?;
+                    store.append_turn(
+                        user_message_id,
+                        trimmed,
+                        user_ts,
+                        assistant_message_id.clone(),
+                        &full_text,
+                    )
+                };
+                emit(NanobotStreamEvent {
+                    kind: "done",
+                    message_id: Some(assistant_message_id.clone()),
+                    text: Some(full_text),
+                    stop_reason,
+                    error: None,
+                });
+                Ok(NanobotSendAck {
+                    user_message,
+                    assistant_message_id,
+                })
+            }
+            Err(err) => {
+                let err_msg = err.message().to_string();
+                if err.requires_session_reset() {
+                    session.terminate().await;
+                    self.clear_session_if_same(&session).await;
+                }
+                if still_active {
+                    self.set_error(Some(err_msg.clone()));
+                    emit(NanobotStreamEvent {
+                        kind: "error",
+                        message_id: Some(assistant_message_id),
+                        text: None,
+                        stop_reason: None,
+                        error: Some(err_msg.clone()),
+                    });
+                }
+                Err(err_msg)
+            }
+        }
+    }
+
+    async fn stop_with(&self, emit: impl Fn(NanobotStreamEvent)) -> Result<(), String> {
+        let maybe = self.session.lock().await.clone();
+        if let Some(session) = maybe {
+            let notified = self.turn_done.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+
+            let _ = session.cancel().await;
+
+            if self.busy.load(Ordering::SeqCst) {
+                let _ = tokio::time::timeout(self.stop_grace, notified).await;
+            }
+
+            if self.busy.load(Ordering::SeqCst) {
+                self.force_clear_busy();
+                session.terminate().await;
+                self.clear_session_if_same(&session).await;
+                let msg = "Turno interrompido.".to_string();
+                self.set_error(Some(msg.clone()));
+                emit(NanobotStreamEvent {
+                    kind: "error",
+                    message_id: None,
+                    text: None,
+                    stop_reason: Some("cancelled".to_string()),
+                    error: Some(msg),
+                });
+            }
+        } else if self.busy.load(Ordering::SeqCst) {
+            self.force_clear_busy();
+            let msg = "Turno interrompido.".to_string();
+            self.set_error(Some(msg.clone()));
+            emit(NanobotStreamEvent {
+                kind: "error",
+                message_id: None,
+                text: None,
+                stop_reason: Some("cancelled".to_string()),
+                error: Some(msg),
+            });
+        }
+        Ok(())
+    }
+
+    async fn clear_with(&self, home: &Path, workspace: &Path) {
+        let was_busy = self.busy.load(Ordering::SeqCst);
+        self.force_clear_busy();
+        let old = self.session.lock().await.take();
+        if let Some(session) = old {
+            if was_busy {
+                session.terminate().await;
+            } else {
+                session.close().await;
+            }
+        }
+        if let Ok(mut store) = self.store.lock() {
+            store.clear();
+        }
+        purge_plaintext(home, workspace);
+        self.set_error(None);
     }
 
     pub fn shutdown_sync(&self) {
@@ -1423,7 +1918,7 @@ impl Nanobot {
             }
         }
         purge_plaintext(&home_dir(), &workspace_dir());
-        self.busy.store(false, Ordering::SeqCst);
+        self.force_clear_busy();
     }
 }
 
@@ -1515,124 +2010,21 @@ pub async fn nanobot_send(
     nanobot: State<'_, Nanobot>,
     text: String,
 ) -> Result<NanobotSendAck, String> {
-    let trimmed = text.trim();
-    if trimmed.is_empty() {
-        return Err("escreva uma mensagem antes de enviar.".to_string());
-    }
-    if nanobot.busy.swap(true, Ordering::SeqCst) {
-        return Err("o nanobot ainda está respondendo.".to_string());
-    }
-    nanobot.set_error(None);
-
-    let session = match nanobot.ensure_session().await {
-        Ok(s) => s,
-        Err(e) => {
-            nanobot.busy.store(false, Ordering::SeqCst);
-            nanobot.set_error(Some(e.clone()));
-            return Err(e);
-        }
-    };
-
-    let user_message = {
-        let mut store = nanobot.store.lock().map_err(|_| {
-            nanobot.busy.store(false, Ordering::SeqCst);
-            "histórico indisponível".to_string()
-        })?;
-        store.append("user", trimmed)
-    };
-    let assistant_message_id = next_msg_id();
-
-    emit_event(
-        &app,
-        NanobotStreamEvent {
-            kind: "start",
-            message_id: Some(assistant_message_id.clone()),
-            text: None,
-            stop_reason: None,
-            error: None,
-        },
-    );
-
-    let app_delta = app.clone();
-    let msg_id_delta = assistant_message_id.clone();
-    let result = session
-        .prompt(trimmed, move |chunk| {
-            emit_event(
-                &app_delta,
-                NanobotStreamEvent {
-                    kind: "delta",
-                    message_id: Some(msg_id_delta.clone()),
-                    text: Some(chunk.to_string()),
-                    stop_reason: None,
-                    error: None,
-                },
-            );
-        })
-        .await;
-
-    nanobot.busy.store(false, Ordering::SeqCst);
-
-    match result {
-        Ok((full_text, stop_reason)) => {
-            if !full_text.is_empty() {
-                if let Ok(mut store) = nanobot.store.lock() {
-                    store.append_with_id(assistant_message_id.clone(), "assistant", &full_text);
-                }
-            }
-            emit_event(
-                &app,
-                NanobotStreamEvent {
-                    kind: "done",
-                    message_id: Some(assistant_message_id.clone()),
-                    text: Some(full_text),
-                    stop_reason,
-                    error: None,
-                },
-            );
-            Ok(NanobotSendAck {
-                user_message,
-                assistant_message_id,
-            })
-        }
-        Err(err) => {
-            nanobot.set_error(Some(err.clone()));
-            emit_event(
-                &app,
-                NanobotStreamEvent {
-                    kind: "error",
-                    message_id: Some(assistant_message_id),
-                    text: None,
-                    stop_reason: None,
-                    error: Some(err.clone()),
-                },
-            );
-            // Se o processo morreu, limpa a sessão para reabrir na próxima tentativa.
-            if err.contains("encerrado") || err.contains("interrompida") {
-                let mut guard = nanobot.session.lock().await;
-                *guard = None;
-            }
-            Err(err)
-        }
-    }
+    let emit: Arc<dyn Fn(NanobotStreamEvent) + Send + Sync> =
+        Arc::new(move |ev| emit_event(&app, ev));
+    nanobot
+        .send_turn_with(&text, || nanobot.ensure_session(), emit)
+        .await
 }
 
 #[tauri::command]
-pub async fn nanobot_stop(nanobot: State<'_, Nanobot>) -> Result<(), String> {
-    let maybe = nanobot.session.lock().await.clone();
-    if let Some(session) = maybe {
-        session.cancel().await?;
-    }
-    Ok(())
+pub async fn nanobot_stop(app: AppHandle, nanobot: State<'_, Nanobot>) -> Result<(), String> {
+    nanobot.stop_with(|ev| emit_event(&app, ev)).await
 }
 
 #[tauri::command]
 pub async fn nanobot_clear(nanobot: State<'_, Nanobot>) -> Result<(), String> {
-    if let Ok(mut store) = nanobot.store.lock() {
-        store.clear();
-    }
-    nanobot.close_session().await;
-    purge_plaintext(&home_dir(), &workspace_dir());
-    nanobot.set_error(None);
+    nanobot.clear_with(&home_dir(), &workspace_dir()).await;
     Ok(())
 }
 
@@ -2300,12 +2692,11 @@ rl.on('line', (line) => {
     #[test]
     fn ensure_idle_rejects_when_busy() {
         let dir = TempDir::new("busy");
-        let nb = Nanobot {
-            store: Mutex::new(NanobotStore::open_with_key(dir.path.clone(), None)),
-            session: Arc::new(AsyncMutex::new(None)),
-            busy: Arc::new(AtomicBool::new(false)),
-            last_error: Arc::new(Mutex::new(None)),
-        };
+        let nb = Nanobot::with_store_and_timing(
+            NanobotStore::open_with_key(dir.path.clone(), None),
+            PromptTimeouts::default(),
+            STOP_GRACE_PERIOD,
+        );
         assert!(nb.ensure_idle().is_ok());
         nb.busy.store(true, Ordering::SeqCst);
         assert!(nb.ensure_idle().is_err());
@@ -2413,5 +2804,420 @@ rl.on('line', (line) => {
         assert_eq!(msgs.len(), 1);
         assert_eq!(msgs[0].role, "note");
         assert_eq!(msgs[0].content, nota);
+    }
+
+    async fn ensure_fake_session(
+        nb: &Nanobot,
+        script_path: &Path,
+        workspace: &Path,
+    ) -> Result<Arc<AcpSession>, String> {
+        let mut guard = nb.session.lock().await;
+        if let Some(existing) = guard.as_ref() {
+            return Ok(Arc::clone(existing));
+        }
+        let args = vec![script_path.as_os_str().to_os_string()];
+        let created = Arc::new(AcpSession::spawn(Path::new("node"), &args, workspace, &[]).await?);
+        *guard = Some(Arc::clone(&created));
+        Ok(created)
+    }
+
+    #[test]
+    fn replay_prompt_bounds_messages_and_chars_in_memory() {
+        assert_eq!(build_replay_prompt(&[], "olá"), "olá");
+
+        let history = vec![
+            NanobotMessage {
+                id: "1".to_string(),
+                role: "user".to_string(),
+                content: "primeira pergunta antiga".to_string(),
+                ts: 1,
+            },
+            NanobotMessage {
+                id: "2".to_string(),
+                role: "assistant".to_string(),
+                content: "primeira resposta".to_string(),
+                ts: 2,
+            },
+            NanobotMessage {
+                id: "3".to_string(),
+                role: "note".to_string(),
+                content: "Pedido para Codex (prop-1): aprovado.".to_string(),
+                ts: 3,
+            },
+            NanobotMessage {
+                id: "4".to_string(),
+                role: "user".to_string(),
+                content: "segunda pergunta com acentuação".to_string(),
+                ts: 4,
+            },
+        ];
+
+        // Limite de mensagens seleciona apenas as 2 mais recentes em ordem cronológica.
+        let bounded_msgs = build_replay_prompt_with_limits(&history, "continua", 2, 1000);
+        assert!(!bounded_msgs.contains("primeira pergunta antiga"));
+        assert!(!bounded_msgs.contains("primeira resposta"));
+        let note_pos = bounded_msgs
+            .find("Nota: Pedido para Codex (prop-1): aprovado.")
+            .unwrap();
+        let user_pos = bounded_msgs
+            .find("Usuário: segunda pergunta com acentuação")
+            .unwrap();
+        assert!(note_pos < user_pos);
+        assert!(bounded_msgs.ends_with("[Nova mensagem do usuário:]\ncontinua"));
+
+        // Limite de caracteres trunca com segurança em fronteira UTF-8.
+        let bounded_chars = build_replay_prompt_with_limits(&history, "oi", 10, 20);
+        assert!(bounded_chars.contains("…"));
+        assert!(bounded_chars.ends_with("[Nova mensagem do usuário:]\noi"));
+    }
+
+    #[tokio::test]
+    async fn context_replay_sent_once_per_fresh_session_after_restart() {
+        let dir = TempDir::new("acp-replay");
+        let key = [0x33u8; 32];
+        {
+            let mut prev_store = NanobotStore::open_with_key(dir.path.clone(), Some(key));
+            prev_store.append("user", "Contexto prévio sintético A");
+            prev_store.append("assistant", "Resposta prévia sintética B");
+        }
+
+        let script = r#"
+const rl = require('readline').createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'fake', version: '0.1' } } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-replay-1' } });
+  } else if (msg.method === 'session/prompt') {
+    const promptText = msg.params.prompt[0].text;
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-replay-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'ECHO::' + promptText } } } });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  } else if (msg.method === 'session/close') {
+    send({ jsonrpc: '2.0', id: msg.id, result: {} });
+    rl.close();
+  }
+});
+"#;
+        let script_path = dir.path.join("fake-replay.cjs");
+        std::fs::write(&script_path, script).unwrap();
+
+        // Simula reinício do Lumen abrindo novo Nanobot a partir do conversa.enc existente.
+        let nb = Nanobot::with_store_and_timing(
+            NanobotStore::open_with_key(dir.path.clone(), Some(key)),
+            PromptTimeouts::default(),
+            STOP_GRACE_PERIOD,
+        );
+        let events = Arc::new(Mutex::new(Vec::<NanobotStreamEvent>::new()));
+        let emit_ref = Arc::clone(&events);
+        let emit: Arc<dyn Fn(NanobotStreamEvent) + Send + Sync> =
+            Arc::new(move |ev| emit_ref.lock().unwrap().push(ev));
+
+        // 1º turno após reinício: recebe prefixo com histórico anterior.
+        nb.send_turn_with(
+            "Pergunta de continuação",
+            || ensure_fake_session(&nb, &script_path, &dir.path),
+            Arc::clone(&emit),
+        )
+        .await
+        .expect("primeiro turno deve concluir");
+
+        let first_reply = events
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| e.kind == "done")
+            .and_then(|e| e.text.clone())
+            .unwrap();
+        assert!(first_reply.contains("Contexto prévio sintético A"));
+        assert!(first_reply.contains("Resposta prévia sintética B"));
+        assert!(first_reply.contains("Pergunta de continuação"));
+
+        // 2º turno na mesma sessão: não repete o prefixo de contexto.
+        events.lock().unwrap().clear();
+        nb.send_turn_with(
+            "Segunda pergunta",
+            || ensure_fake_session(&nb, &script_path, &dir.path),
+            Arc::clone(&emit),
+        )
+        .await
+        .expect("segundo turno deve concluir");
+
+        let second_reply = events
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|e| e.kind == "done")
+            .and_then(|e| e.text.clone())
+            .unwrap();
+        assert_eq!(second_reply, "ECHO::Segunda pergunta");
+
+        // O histórico cifrado salva apenas a fala limpa do usuário, sem o prefixo.
+        let reopened = NanobotStore::open_with_key(dir.path.clone(), Some(key));
+        let user_msgs: Vec<_> = reopened
+            .messages()
+            .into_iter()
+            .filter(|m| m.role == "user")
+            .map(|m| m.content)
+            .collect();
+        assert_eq!(
+            user_msgs,
+            vec![
+                "Contexto prévio sintético A",
+                "Pergunta de continuação",
+                "Segunda pergunta"
+            ]
+        );
+        assert!(!dir.path.join("memory").exists());
+
+        nb.close_session().await;
+    }
+
+    #[tokio::test]
+    async fn watchdog_inactivity_timeout_kills_hung_process_and_resets_busy() {
+        let dir = TempDir::new("acp-hang");
+        let key = [0x44u8; 32];
+        let script = r#"
+const rl = require('readline').createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'fake-hang', version: '0.1' } } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-hang-1' } });
+  } else if (msg.method === 'session/prompt') {
+    // Trava propositalmente sem responder.
+  }
+});
+"#;
+        let script_path = dir.path.join("fake-hang.cjs");
+        std::fs::write(&script_path, script).unwrap();
+
+        let nb = Nanobot::with_store_and_timing(
+            NanobotStore::open_with_key(dir.path.clone(), Some(key)),
+            PromptTimeouts {
+                inactivity: Duration::from_millis(150),
+                hard_deadline: Duration::from_secs(5),
+            },
+            Duration::from_millis(100),
+        );
+        let session = ensure_fake_session(&nb, &script_path, &dir.path)
+            .await
+            .expect("deve abrir sessão falsa");
+        let emit: Arc<dyn Fn(NanobotStreamEvent) + Send + Sync> = Arc::new(|_| {});
+
+        let err = nb
+            .send_turn_with(
+                "Mensagem que trava",
+                || async { Ok(Arc::clone(&session)) },
+                emit,
+            )
+            .await
+            .expect_err("turno travado deve expirar por inatividade");
+        assert!(err.contains("parou de responder"));
+        assert!(!nb.busy.load(Ordering::SeqCst));
+        assert!(nb.session.lock().await.is_none());
+
+        // Processo filho foi encerrado (sem órfão).
+        let exit_status = session.child.lock().await.try_wait().unwrap();
+        assert!(exit_status.is_some(), "processo filho deve ter encerrado");
+
+        // Nenhum rastro fantasma em conversa.enc.
+        assert!(nb.store.lock().unwrap().messages().is_empty());
+        let reopened = NanobotStore::open_with_key(dir.path.clone(), Some(key));
+        assert!(reopened.messages().is_empty());
+    }
+
+    #[tokio::test]
+    async fn watchdog_resets_on_delta_and_enforces_hard_deadline() {
+        let dir = TempDir::new("acp-slow-stream");
+        let script = r#"
+const rl = require('readline').createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'fake-slow', version: '0.1' } } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-slow-1' } });
+  } else if (msg.method === 'session/prompt') {
+    setInterval(() => {
+      send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-slow-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: '.' } } } });
+    }, 50);
+  }
+});
+"#;
+        let script_path = dir.path.join("fake-slow.cjs");
+        std::fs::write(&script_path, script).unwrap();
+
+        let nb = Nanobot::with_store_and_timing(
+            NanobotStore::open_with_key(dir.path.clone(), None),
+            PromptTimeouts {
+                inactivity: Duration::from_millis(160),
+                hard_deadline: Duration::from_millis(380),
+            },
+            Duration::from_millis(100),
+        );
+        let session = ensure_fake_session(&nb, &script_path, &dir.path)
+            .await
+            .unwrap();
+        let deltas = Arc::new(AtomicU64::new(0));
+        let deltas_cb = Arc::clone(&deltas);
+        let emit: Arc<dyn Fn(NanobotStreamEvent) + Send + Sync> = Arc::new(move |ev| {
+            if ev.kind == "delta" {
+                deltas_cb.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+
+        let err = nb
+            .send_turn_with(
+                "Stream infinito",
+                || async { Ok(Arc::clone(&session)) },
+                emit,
+            )
+            .await
+            .expect_err("deve expirar no limite máximo do turno");
+        assert!(err.contains("tempo limite"));
+        assert!(
+            deltas.load(Ordering::Relaxed) >= 3,
+            "deltas devem ter renovado o watchdog de inatividade antes do limite máximo"
+        );
+        assert!(!nb.busy.load(Ordering::SeqCst));
+        assert!(nb.session.lock().await.is_none());
+        assert!(session.child.lock().await.try_wait().unwrap().is_some());
+    }
+
+    #[tokio::test]
+    async fn stop_escalates_from_cancel_to_process_kill_when_cancel_ignored() {
+        let dir = TempDir::new("acp-ignore-cancel");
+        let key = [0x66u8; 32];
+        let script = r#"
+const rl = require('readline').createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'fake-stubborn', version: '0.1' } } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-stubborn-1' } });
+  } else if (msg.method === 'session/prompt') {
+    // Ignora session/prompt e session/cancel.
+  } else if (msg.method === 'session/cancel') {
+    // Ignora propositalmente.
+  }
+});
+"#;
+        let script_path = dir.path.join("fake-stubborn.cjs");
+        std::fs::write(&script_path, script).unwrap();
+
+        let nb = Arc::new(Nanobot::with_store_and_timing(
+            NanobotStore::open_with_key(dir.path.clone(), Some(key)),
+            PromptTimeouts {
+                inactivity: Duration::from_secs(10),
+                hard_deadline: Duration::from_secs(20),
+            },
+            Duration::from_millis(120),
+        ));
+        let session = ensure_fake_session(&nb, &script_path, &dir.path)
+            .await
+            .unwrap();
+
+        let nb_send = Arc::clone(&nb);
+        let sess_send = Arc::clone(&session);
+        let send_task = tokio::spawn(async move {
+            let emit: Arc<dyn Fn(NanobotStreamEvent) + Send + Sync> = Arc::new(|_| {});
+            nb_send
+                .send_turn_with("Mensagem travada", || async { Ok(sess_send) }, emit)
+                .await
+        });
+
+        // Aguarda o turno ficar ativo.
+        for _ in 0..50 {
+            if nb.busy.load(Ordering::SeqCst) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(nb.busy.load(Ordering::SeqCst));
+
+        let stop_events = Arc::new(Mutex::new(Vec::<NanobotStreamEvent>::new()));
+        let stop_events_cb = Arc::clone(&stop_events);
+        nb.stop_with(move |ev| stop_events_cb.lock().unwrap().push(ev))
+            .await
+            .expect("stop deve concluir");
+
+        let send_res = send_task.await.unwrap();
+        assert!(send_res.is_err());
+        assert!(!nb.busy.load(Ordering::SeqCst));
+        assert!(nb.session.lock().await.is_none());
+        assert!(
+            session.child.lock().await.try_wait().unwrap().is_some(),
+            "processo filho deve ter sido encerrado sem órfão"
+        );
+        let emitted = stop_events.lock().unwrap();
+        assert!(emitted
+            .iter()
+            .any(|e| e.kind == "error" && e.stop_reason.as_deref() == Some("cancelled")));
+        assert!(nb.store.lock().unwrap().messages().is_empty());
+    }
+
+    #[tokio::test]
+    async fn rejected_prompt_leaves_conversa_enc_without_phantom_messages() {
+        let dir = TempDir::new("acp-reject");
+        let key = [0x77u8; 32];
+        {
+            let mut initial = NanobotStore::open_with_key(dir.path.clone(), Some(key));
+            initial.append("user", "Mensagem já salva");
+            initial.append("assistant", "Resposta já salva");
+        }
+
+        let script = r#"
+const rl = require('readline').createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'fake-err', version: '0.1' } } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-err-1' } });
+  } else if (msg.method === 'session/prompt') {
+    send({ jsonrpc: '2.0', id: msg.id, error: { code: -32000, message: 'falha simulada do provedor' } });
+  } else if (msg.method === 'session/close') {
+    send({ jsonrpc: '2.0', id: msg.id, result: {} });
+    rl.close();
+  }
+});
+"#;
+        let script_path = dir.path.join("fake-err.cjs");
+        std::fs::write(&script_path, script).unwrap();
+
+        let nb = Nanobot::with_store_and_timing(
+            NanobotStore::open_with_key(dir.path.clone(), Some(key)),
+            PromptTimeouts::default(),
+            STOP_GRACE_PERIOD,
+        );
+        let emit: Arc<dyn Fn(NanobotStreamEvent) + Send + Sync> = Arc::new(|_| {});
+
+        let err = nb
+            .send_turn_with(
+                "Mensagem que falha",
+                || ensure_fake_session(&nb, &script_path, &dir.path),
+                emit,
+            )
+            .await
+            .expect_err("prompt rejeitado deve falhar");
+        assert_eq!(err, "falha simulada do provedor");
+        assert!(!nb.busy.load(Ordering::SeqCst));
+
+        // Em memória e em disco (`conversa.enc`), zero mensagens fantasmas.
+        let in_mem = nb.store.lock().unwrap().messages();
+        let on_disk = NanobotStore::open_with_key(dir.path.clone(), Some(key)).messages();
+        assert_eq!(in_mem.len(), 2);
+        assert_eq!(in_mem, on_disk);
+        assert!(!in_mem.iter().any(|m| m.content == "Mensagem que falha"));
+
+        nb.close_session().await;
     }
 }

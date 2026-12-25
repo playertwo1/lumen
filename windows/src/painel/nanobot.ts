@@ -503,6 +503,14 @@ export function createNanobotPaneController(
     },
   });
 
+  const stopClearBtn = h("button", {
+    type: "button",
+    class: "pn-btn pn-nb-clear",
+    "data-focus-key": "nanobot:clear",
+    text: t("Stop and clear"),
+    onclick: () => cb.onClear(),
+  }) as HTMLButtonElement;
+
   const head = h(
     "div",
     { class: "pn-nb-head" },
@@ -674,20 +682,22 @@ export function createNanobotPaneController(
       : "pn-btn pn-nb-model-btn";
     modelBtn.setAttribute("aria-expanded", String(state.pickerOpen));
 
-    if (hasMessages) {
+    if (busy) {
+      clearBtn.disarm();
+      if (clearBtn.el.parentNode) clearBtn.el.remove();
+      stopClearBtn.textContent = t("Stop and clear");
+      if (stopClearBtn.parentNode !== head) head.append(stopClearBtn);
+    } else if (hasMessages) {
+      if (stopClearBtn.parentNode) stopClearBtn.remove();
       if (clearBtn.el.parentNode !== head) head.append(clearBtn.el);
-      if (busy) {
-        clearBtn.disarm();
-        setDisabled(clearBtn.el, true);
-      } else {
-        setDisabled(clearBtn.el, false);
-        if (clearBtn.state === "idle") {
-          clearBtn.setIdleText(t("Clear conversation"));
-        }
+      setDisabled(clearBtn.el, false);
+      if (clearBtn.state === "idle") {
+        clearBtn.setIdleText(t("Clear conversation"));
       }
     } else {
       clearBtn.disarm();
       if (clearBtn.el.parentNode) clearBtn.el.remove();
+      if (stopClearBtn.parentNode) stopClearBtn.remove();
     }
   }
 
