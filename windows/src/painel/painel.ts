@@ -1710,53 +1710,105 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     caption: string;
     load: () => Promise<AskResult<PanelMedia | boolean>>;
   }): HTMLElement {
-    const slot = h("div", { class: "pn-media-slot", "data-media-key": o.key });
+    const content = h("div", { class: "pn-media-content" });
+    const statusSlot = liveBannerSlot({
+      class: "pn-media-status",
+      hideWhenEmpty: true,
+    });
+    const slot = h(
+      "div",
+      {
+        class: "pn-media-slot",
+        "data-media-key": o.key,
+        tabindex: "-1",
+      },
+      content,
+      statusSlot.el,
+    );
     const doc = o.kind === "document";
     const request = () => {
       if (st.media.get(o.key)?.state !== "loading") st.media.delete(o.key);
       queueMedia(o.key, o.load);
-      paint();
+      paint(false);
       pumpMedia();
     };
     const button = (text: string) =>
       actionButton(text, request, "plain", undefined, false);
-    const status = (text: string) =>
-      h("div", { class: "pn-media-status", text });
-    const paint = () => {
-      clear(slot);
+    const paint = (initial = false) => {
       const entry = st.media.get(o.key);
-      if (entry?.state === "ok" && !doc) {
-        const node = mediaNode(o.key, o.kind);
-        if (node) slot.append(node);
-        if (o.caption)
-          slot.append(h("div", { class: "pn-caption", text: o.caption }));
-        return;
-      }
-      if (o.label) slot.append(h("div", { class: "pn-wtext", text: o.label }));
-      // A transcrição de um áudio aparece mesmo antes de o player carregar.
-      const heard = o.kind === "audio" || o.kind === "voice" ? o.caption : "";
-      if (heard && heard !== o.label)
-        slot.append(h("div", { class: "pn-caption", text: heard }));
-      if (entry?.state === "loading")
-        slot.append(status(doc ? "Salvando…" : "Carregando…"));
-      else if (entry?.state === "fail")
-        slot.append(
-          status(
-            entry.error ??
-              "Não consegui carregar. A mídia pode ter expirado no WhatsApp.",
-          ),
-          button("Tentar de novo"),
-        );
-      else if (doc) {
-        if (entry) slot.append(status("Salvo."));
-        slot.append(button("Salvar como"));
-      } else {
-        slot.append(button(LOAD_LABELS[o.kind] ?? "Carregar"));
-        if (autoMedia(o.kind)) whenVisible(slot, request);
+      const anchoredOnSlot = document.activeElement === slot;
+      if (entry?.state === "loading") slot.setAttribute("aria-busy", "true");
+      else slot.removeAttribute("aria-busy");
+
+      preserveFocusAroundRedraw(
+        slot,
+        () => {
+          clear(content);
+          if (entry?.state === "ok" && !doc) {
+            const node = mediaNode(o.key, o.kind);
+            if (node) content.append(node);
+            if (o.caption)
+              content.append(
+                h("div", { class: "pn-caption", text: o.caption }),
+              );
+            statusSlot.clear();
+            return;
+          }
+          if (o.label)
+            content.append(h("div", { class: "pn-wtext", text: o.label }));
+          // A transcrição de um áudio aparece mesmo antes de o player carregar.
+          const heard =
+            o.kind === "audio" || o.kind === "voice" ? o.caption : "";
+          if (heard && heard !== o.label)
+            content.append(h("div", { class: "pn-caption", text: heard }));
+          if (entry?.state === "loading") {
+            statusSlot.show(doc ? "Salvando…" : "Carregando…", {
+              politeness: "polite",
+              class: "pn-media-status",
+              silent: initial,
+            });
+          } else if (entry?.state === "fail") {
+            statusSlot.show(
+              entry.error ??
+                "Não consegui carregar. A mídia pode ter expirado no WhatsApp.",
+              {
+                politeness: "assertive",
+                class: "pn-media-status is-error",
+                silent: initial,
+              },
+            );
+            content.append(button("Tentar de novo"));
+          } else if (doc) {
+            if (entry) {
+              statusSlot.show("Salvo.", {
+                politeness: "polite",
+                class: "pn-media-status",
+                silent: initial,
+              });
+            } else {
+              statusSlot.clear();
+            }
+            content.append(button("Salvar como"));
+          } else {
+            statusSlot.clear();
+            content.append(button(LOAD_LABELS[o.kind] ?? "Carregar"));
+            if (autoMedia(o.kind)) whenVisible(slot, request);
+          }
+        },
+        { fallback: slot },
+      );
+
+      if (
+        anchoredOnSlot &&
+        entry?.state !== "loading" &&
+        document.activeElement === slot
+      ) {
+        const next = getFocusable(content)[0];
+        if (next && typeof next.focus === "function") next.focus();
       }
     };
-    mediaSlots.set(slot, paint);
-    paint();
+    mediaSlots.set(slot, () => paint(false));
+    paint(true);
     return slot;
   }
 
@@ -3025,11 +3077,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     key: string,
     last: number,
     chat?: string,
+    group = false,
   ): HTMLElement {
     return h(
       "div",
       { class: "pn-chat-head" },
-      avatarOf(name, key, false, chat),
+      avatarOf(name, key, group, chat),
       h(
         "div",
         { class: "pn-chat-head-text" },
@@ -3057,7 +3110,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         "data-focus-key": `wa:card:${c.id}`,
         onclick: () => pickCard(c),
       },
-      avatarOf(c.title, c.id),
+      avatarOf(c.title, c.id, c.group),
       h(
         "div",
         { class: "pn-row-text" },
@@ -3503,7 +3556,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
     const detail = h("div", { class: "pn-pane pn-detail" });
     if (card) {
-      detail.append(chatHead(card.title, card.id, card.lastTs), messagesView());
+      detail.append(
+        chatHead(card.title, card.id, card.lastTs, undefined, card.group),
+        messagesView(),
+      );
       if (card.receipt)
         detail.append(
           h("div", { class: "pn-small", text: receiptLine(card.receipt) }),
@@ -3523,6 +3579,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           conv.id,
           conv.messages[conv.messages.length - 1]?.date ?? 0,
           conv.id,
+          conv.isGroup,
         ),
         liveSilenceView(conv),
         liveMessagesView(conv),

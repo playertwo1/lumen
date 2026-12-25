@@ -147,6 +147,8 @@ function isFocusable(el: HTMLElement): boolean {
   if (tag === "BUTTON" || tag === "SELECT" || tag === "TEXTAREA") return true;
   if (tag === "INPUT") return el.getAttribute("type") !== "hidden";
   if (tag === "A" || tag === "AREA") return el.getAttribute("href") !== null;
+  if (tag === "AUDIO" || tag === "VIDEO")
+    return el.getAttribute("controls") !== null;
   return false;
 }
 
