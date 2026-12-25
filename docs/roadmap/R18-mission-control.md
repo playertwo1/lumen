@@ -17,7 +17,7 @@ Cada ficha divide o trabalho em fatias e exige as cinco rodadas do [Impeccable](
 - [ ] [MC04 · Contrato, dependências e reserva](../superpowers/plans/mission-control/MC04.md) (G) `código` **24/12/2026:** código pronto, sem rodadas do Impeccable nem teste no app.
 - [ ] [MC05 · Delegação manual isolada](../superpowers/plans/mission-control/MC05.md) (G) `código` **25/12/2026:** código pronto, sem rodadas do Impeccable nem teste com agente real.
 - [ ] [MC06 · Aceite técnico e aprovação](../superpowers/plans/mission-control/MC06.md) (G) `código` **25/12/2026:** código pronto, sem rodadas do Impeccable nem teste do dono.
-- [ ] [MC07 · MCP local e concorrência](../superpowers/plans/mission-control/MC07.md) (G) `código`
+- [ ] [MC07 · MCP local e concorrência](../superpowers/plans/mission-control/MC07.md) (G) `código` **25/12/2026:** código pronto, sem Impeccable nem teste no app.
 - [ ] [MC08 · Transferência supervisionada](../superpowers/plans/mission-control/MC08.md) (M) `código`
 - [ ] [MC09 · Fila autorizada e cotas](../superpowers/plans/mission-control/MC09.md) (M) `código`
 - [ ] [MC10 · Vigias e resumo](../superpowers/plans/mission-control/MC10.md) (M) `código`

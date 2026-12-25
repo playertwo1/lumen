@@ -179,6 +179,9 @@ struct PreviaPendente {
     agente: AgentePermitido,
     modo: ModoDelegacao,
     prompt: String,
+    titular_id: String,
+    version_reserva: u64,
+    geracao: u64,
     expira_em: i64,
 }
 
@@ -194,6 +197,10 @@ pub trait AmbienteDelegacao {
         branch: &str,
         base_ref: &str,
     ) -> Result<(), String>;
+    fn recarregar_tarefa(
+        &self,
+        task_id: &str,
+    ) -> Result<(TarefaTecnica, Option<ProjetoRegra>, bool), ErroDelegar>;
     fn lancar(
         &self,
         folder: &Path,
@@ -289,6 +296,13 @@ impl AmbienteDelegacao for AmbienteReal {
             return Err("git_worktree_falhou".into());
         }
         Ok(())
+    }
+
+    fn recarregar_tarefa(
+        &self,
+        task_id: &str,
+    ) -> Result<(TarefaTecnica, Option<ProjetoRegra>, bool), ErroDelegar> {
+        carregar_tarefa_e_projeto(task_id)
     }
 
     fn lancar(
@@ -487,12 +501,17 @@ fn resolver_base_e_branch(
     Ok((base, branch))
 }
 
-fn carregar_registros(dir: &Path) -> Vec<RegistroDelegacao> {
+fn carregar_registros(dir: &Path) -> (Vec<RegistroDelegacao>, bool) {
     let path = dir.join(ARQUIVO);
-    let Ok(bytes) = std::fs::read(&path) else {
-        return Vec::new();
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Vec::new(), false),
+        Err(_) => return (Vec::new(), true),
     };
-    serde_json::from_slice::<Vec<RegistroDelegacao>>(&bytes).unwrap_or_default()
+    match serde_json::from_slice::<Vec<RegistroDelegacao>>(&bytes) {
+        Ok(registros) => (registros, false),
+        Err(_) => (Vec::new(), true),
+    }
 }
 
 fn salvar_registros(dir: &Path, registros: &[RegistroDelegacao]) -> Result<(), String> {
@@ -506,35 +525,69 @@ pub struct StoreDelegar {
     raiz_worktrees: PathBuf,
     registros: Mutex<Vec<RegistroDelegacao>>,
     previas: Mutex<HashMap<String, PreviaPendente>>,
+    corrompido: Mutex<bool>,
 }
 
 impl StoreDelegar {
     /// Abre o store. Qualquer disparo persistido em `Preparando` ou `Lancando` vira `Incerta`
     /// (reinício durante o lançamento) e bloqueia novo disparo até reconciliação manual.
+    /// Quando o arquivo está corrompido ou ilegível, falha fechado sem sobrescrever o arquivo.
     pub fn abrir(dir: PathBuf, raiz_worktrees: PathBuf) -> Self {
-        let mut registros = carregar_registros(&dir);
-        let mut mudou = false;
-        let agora = agora_ms();
-        for reg in &mut registros {
-            if matches!(
-                reg.estado,
-                EstadoDelegacao::Preparando | EstadoDelegacao::Lancando
-            ) {
-                reg.estado = EstadoDelegacao::Incerta;
-                reg.motivo_codigo = Some("reinicio_durante_lancamento".into());
-                reg.atualizado_em = agora;
-                mudou = true;
+        let (mut registros, corrompido) = carregar_registros(&dir);
+        if !corrompido {
+            let mut mudou = false;
+            let agora = agora_ms();
+            for reg in &mut registros {
+                if matches!(
+                    reg.estado,
+                    EstadoDelegacao::Preparando | EstadoDelegacao::Lancando
+                ) {
+                    reg.estado = EstadoDelegacao::Incerta;
+                    reg.motivo_codigo = Some("reinicio_durante_lancamento".into());
+                    reg.atualizado_em = agora;
+                    mudou = true;
+                }
             }
-        }
-        if mudou {
-            let _ = salvar_registros(&dir, &registros);
+            if mudou {
+                let _ = salvar_registros(&dir, &registros);
+            }
         }
         Self {
             dir,
             raiz_worktrees,
             registros: Mutex::new(registros),
             previas: Mutex::new(HashMap::new()),
+            corrompido: Mutex::new(corrompido),
         }
+    }
+
+    pub fn corrompido(&self) -> bool {
+        *self
+            .corrompido
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Indica se existe delegação `Preparando`, `Lancando`, `Aberta` ou `Incerta` para a tarefa.
+    /// Arquivo corrompido também conta como bloqueante (fail-closed).
+    pub fn tem_escritor_ou_incerto(&self, task_id: &str) -> bool {
+        if self.corrompido() {
+            return true;
+        }
+        let registros = self
+            .registros
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        registros.iter().any(|r| {
+            r.task_id == task_id
+                && matches!(
+                    r.estado,
+                    EstadoDelegacao::Preparando
+                        | EstadoDelegacao::Lancando
+                        | EstadoDelegacao::Aberta
+                        | EstadoDelegacao::Incerta
+                )
+        })
     }
 
     pub fn listar(&self) -> Vec<RegistroDelegacao> {
@@ -622,6 +675,18 @@ impl StoreDelegar {
             ));
         }
 
+        if modo == ModoDelegacao::Escrever
+            && tarefa
+                .reserva
+                .as_ref()
+                .is_some_and(|r| r.origem.eq_ignore_ascii_case("mcp"))
+        {
+            return Err(ErroDelegar::novo(
+                "reserva_externa",
+                "Tarefa reservada via MCP: delegação de escrita pelo Hub recusada.",
+            ));
+        }
+
         if !env.agente_disponivel(agente_para_launch(agente)) {
             return Err(ErroDelegar::novo(
                 "agente_ausente",
@@ -646,6 +711,12 @@ impl StoreDelegar {
         env: &dyn AmbienteDelegacao,
         agora: i64,
     ) -> Result<PreviaDelegacao, ErroDelegar> {
+        if self.corrompido() {
+            return Err(ErroDelegar::novo(
+                "arquivo_corrompido",
+                "Arquivo de delegações corrompido: nada foi sobrescrito.",
+            ));
+        }
         let prompt = delegar::validar_pedido(&pedido.prompt)
             .map_err(|e| ErroDelegar::novo("prompt_invalido", e.to_string()))?;
 
@@ -708,6 +779,9 @@ impl StoreDelegar {
             }
         };
 
+        let res_atual = tarefa.reserva.as_ref().ok_or_else(|| {
+            ErroDelegar::novo("sem_reserva", "Reserve a tarefa antes de delegar.")
+        })?;
         let pendente = PreviaPendente {
             idempotency_key: idempotency_key.clone(),
             task_id: tarefa.task_id.clone(),
@@ -717,6 +791,9 @@ impl StoreDelegar {
             agente: pedido.agente,
             modo: pedido.modo,
             prompt,
+            titular_id: res_atual.titular_id.clone(),
+            version_reserva: res_atual.version_reserva,
+            geracao: res_atual.geracao,
             expira_em,
         };
 
@@ -754,6 +831,12 @@ impl StoreDelegar {
         env: &dyn AmbienteDelegacao,
         agora: i64,
     ) -> Result<RegistroDelegacao, ErroDelegar> {
+        if self.corrompido() {
+            return Err(ErroDelegar::novo(
+                "arquivo_corrompido",
+                "Arquivo de delegações corrompido: nada foi sobrescrito.",
+            ));
+        }
         let token_limpo = token.trim();
         let idem_limpa = idempotency_key.trim();
 
@@ -779,6 +862,19 @@ impl StoreDelegar {
             return Err(ErroDelegar::novo(
                 "task_mismatch",
                 "A tarefa não corresponde à prévia gerada.",
+            ));
+        }
+        let reserva_igual = |t: &TarefaTecnica| {
+            t.reserva.as_ref().is_some_and(|r| {
+                r.titular_id == pendente.titular_id
+                    && r.version_reserva == pendente.version_reserva
+                    && r.geracao == pendente.geracao
+            })
+        };
+        if !reserva_igual(tarefa) {
+            return Err(ErroDelegar::novo(
+                "reserva_mudou",
+                "A reserva da tarefa mudou desde a prévia. Gere uma nova prévia.",
             ));
         }
 
@@ -918,6 +1014,58 @@ impl StoreDelegar {
             pendente.base_path.clone()
         };
 
+        // Revalida o StoreMc imediatamente antes de lançar (evita TOCTOU reserva x confirmar).
+        let erro_antes_lancar = match env.recarregar_tarefa(&pendente.task_id) {
+            Err(err) => Some(err),
+            Ok((tarefa_atual, projeto_atual, pausa_atual)) => {
+                if !reserva_igual(&tarefa_atual) {
+                    Some(ErroDelegar::novo(
+                        "reserva_mudou",
+                        "A reserva da tarefa mudou antes do lançamento.",
+                    ))
+                } else {
+                    let outros = {
+                        let regs = self
+                            .registros
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner);
+                        regs.iter()
+                            .filter(|r| r.id != reg_id)
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    };
+                    self.validar_regras_comuns(
+                        &tarefa_atual,
+                        projeto_atual.as_ref(),
+                        pendente.agente,
+                        pausa_atual,
+                        pendente.modo,
+                        &outros,
+                        env,
+                    )
+                    .err()
+                }
+            }
+        };
+        if let Some(err) = erro_antes_lancar {
+            let mut registros = self
+                .registros
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if let Some(r) = registros.iter_mut().find(|r| r.id == reg_id) {
+                r.estado = EstadoDelegacao::Recusada;
+                r.motivo_codigo = Some(err.codigo.clone());
+                r.atualizado_em = agora;
+            }
+            salvar_registros(&self.dir, &registros).map_err(|_| {
+                ErroDelegar::novo(
+                    "persistencia_falhou",
+                    "Falha ao persistir recusa antes do lançamento.",
+                )
+            })?;
+            return Err(err);
+        }
+
         // Marca `Lancando` antes de abrir o processo: um reinício aqui vira `Incerta`.
         {
             let mut registros = self
@@ -990,6 +1138,12 @@ impl StoreDelegar {
         delegacao_id: &str,
         agora: i64,
     ) -> Result<RegistroDelegacao, ErroDelegar> {
+        if self.corrompido() {
+            return Err(ErroDelegar::novo(
+                "arquivo_corrompido",
+                "Arquivo de delegações corrompido: nada foi sobrescrito.",
+            ));
+        }
         let mut registros = self
             .registros
             .lock()
@@ -1020,6 +1174,9 @@ impl StoreDelegar {
         fim_certo: bool,
         agora: i64,
     ) -> bool {
+        if self.corrompido() {
+            return false;
+        }
         let mut registros = self
             .registros
             .lock()
@@ -1168,6 +1325,7 @@ mod tests {
     use std::cell::{Cell, RefCell};
 
     type FakeSessao = (String, String, String, bool, Option<String>);
+    type RecargaOverride = Result<(TarefaTecnica, Option<ProjetoRegra>, bool), ErroDelegar>;
 
     struct FakeEnv {
         agente_ok: Cell<bool>,
@@ -1176,6 +1334,7 @@ mod tests {
         lancamentos: RefCell<Vec<(PathBuf, String, LaunchAgent, bool)>>,
         sessoes: RefCell<Vec<FakeSessao>>,
         launch_ok: Cell<bool>,
+        recarregar_override: RefCell<Option<RecargaOverride>>,
     }
 
     impl Default for FakeEnv {
@@ -1187,6 +1346,7 @@ mod tests {
                 lancamentos: RefCell::new(Vec::new()),
                 sessoes: RefCell::new(Vec::new()),
                 launch_ok: Cell::new(true),
+                recarregar_override: RefCell::new(None),
             }
         }
     }
@@ -1215,6 +1375,15 @@ mod tests {
                 base_ref.to_string(),
             ));
             Ok(())
+        }
+        fn recarregar_tarefa(
+            &self,
+            task_id: &str,
+        ) -> Result<(TarefaTecnica, Option<ProjetoRegra>, bool), ErroDelegar> {
+            if let Some(res) = self.recarregar_override.borrow().clone() {
+                return res;
+            }
+            Ok((tarefa_ok(task_id), None, false))
         }
         fn lancar(
             &self,
@@ -1306,6 +1475,8 @@ mod tests {
                 origem: "manual".into(),
                 reservado_em: 1,
                 version_reserva: 1,
+                expira_em: None,
+                geracao: 0,
             }),
             ..TarefaTecnica::default()
         }
@@ -1323,6 +1494,7 @@ mod tests {
             ],
             wip_limit: 2,
             restricoes: Vec::new(),
+            mcp_habilitado: false,
         }
     }
 
@@ -1862,5 +2034,169 @@ mod tests {
             .listar()
             .iter()
             .any(|r| r.id == r2.id && r.estado == EstadoDelegacao::Encerrada));
+    }
+
+    #[test]
+    fn mc07_reserva_externa_recusa_escrita_e_permite_planejar() {
+        let ctx = TempCtx::novo("mc07-externa");
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+        let mut t = tarefa_ok("t-mcp");
+        t.reserva = Some(mc_quadro::Reserva {
+            titular_id: "mcp-1111222233334444".into(),
+            origem: "mcp".into(),
+            reservado_em: 100,
+            version_reserva: 2,
+            expira_em: Some(999_999),
+            geracao: 1,
+        });
+        let err = store
+            .preparar(
+                &t,
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-mcp".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Alterar arquivo".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                200,
+            )
+            .unwrap_err();
+        assert_eq!(err.codigo, "reserva_externa");
+        let previa = store
+            .preparar(
+                &t,
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-mcp".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Planejar,
+                    prompt: "Somente planejar".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                201,
+            )
+            .unwrap();
+        assert_eq!(previa.modo, ModoDelegacao::Planejar);
+    }
+
+    #[test]
+    fn mc07_reserva_mudou_ao_confirmar_e_antes_de_lancar() {
+        let ctx = TempCtx::novo("mc07-mudou");
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+        let t = tarefa_ok("t-m1");
+
+        // Caso 1: reserva mudou entre preparar e confirmar.
+        let p1 = store
+            .preparar(
+                &t,
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-m1".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Teste 1".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_000,
+            )
+            .unwrap();
+        let mut t_alterada = t.clone();
+        t_alterada.reserva.as_mut().unwrap().geracao = 9;
+        let err1 = store
+            .confirmar(
+                &p1.token,
+                &p1.idempotency_key,
+                &t_alterada,
+                Some(&proj),
+                false,
+                &env,
+                1_001,
+            )
+            .unwrap_err();
+        assert_eq!(err1.codigo, "reserva_mudou");
+        assert!(env.lancamentos.borrow().is_empty());
+
+        // Caso 2: snapshot de confirmar era válido, mas StoreMc mudou antes de lançar.
+        let p2 = store
+            .preparar(
+                &t,
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-m1".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Teste 2".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_002,
+            )
+            .unwrap();
+        let mut t_apos_wt = t.clone();
+        t_apos_wt.reserva.as_mut().unwrap().titular_id = "outro-titular".into();
+        *env.recarregar_override.borrow_mut() = Some(Ok((t_apos_wt, Some(proj.clone()), false)));
+        let err2 = store
+            .confirmar(
+                &p2.token,
+                &p2.idempotency_key,
+                &t,
+                Some(&proj),
+                false,
+                &env,
+                1_003,
+            )
+            .unwrap_err();
+        assert_eq!(err2.codigo, "reserva_mudou");
+        assert!(env.lancamentos.borrow().is_empty());
+    }
+
+    #[test]
+    fn mc07_delegacoes_corrompidas_falham_fechado_sem_sobrescrever() {
+        let ctx = TempCtx::novo("mc07-corrompido");
+        let path = ctx.dir.join(ARQUIVO);
+        let lixo = b"{json-corrompido-sintetico";
+        std::fs::write(&path, lixo).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        assert!(store.corrompido());
+        assert!(store.tem_escritor_ou_incerto("qualquer-tarefa"));
+
+        let env = FakeEnv::default();
+        let err = store
+            .preparar(
+                &tarefa_ok("t-c"),
+                Some(&projeto_ok(&ctx.base)),
+                &PedidoPrevia {
+                    task_id: "t-c".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Planejar,
+                    prompt: "Tentar".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                1_000,
+            )
+            .unwrap_err();
+        assert_eq!(err.codigo, "arquivo_corrompido");
+        assert_eq!(
+            store.reconciliar("del-1", 1_001).unwrap_err().codigo,
+            "arquivo_corrompido"
+        );
+        // Arquivo original permanece intacto.
+        assert_eq!(std::fs::read(&path).unwrap(), lixo);
     }
 }

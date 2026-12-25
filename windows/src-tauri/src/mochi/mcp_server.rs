@@ -4,7 +4,7 @@
 //! protegido por handshake de token aleatório de 32 bytes (comparado em tempo
 //! constante via `subtle`) para ser ponteado pelo `--mcp` do `coucou-hook`.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -18,7 +18,7 @@ use subtle::ConstantTimeEq;
 use tauri::AppHandle;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::watch;
+use tokio::sync::{watch, Semaphore};
 
 use super::approval_bridge::TauriApprovalRequester;
 use super::audit::{AuditDecision, AuditResult};
@@ -32,11 +32,17 @@ pub const MCP_ENDPOINT_FILE_NAME: &str = "mochi-mcp-endpoint.json";
 pub const MCP_PROTOCOL_VERSION: &str = "2025-06-18";
 pub const PROPOR_DELEGACAO_ID: &str = "propor_delegacao";
 pub const STATUS_DELEGACAO_ID: &str = "status_delegacao";
+pub const MC_LISTAR_TAREFAS_ID: &str = "mc_listar_tarefas";
+pub const MC_LER_TAREFA_ID: &str = "mc_ler_tarefa";
+pub const MC_RESERVAR_TAREFA_ID: &str = "mc_reservar_tarefa";
+pub const MC_RENOVAR_RESERVA_ID: &str = "mc_renovar_reserva";
+pub const MC_RELATAR_TAREFA_ID: &str = "mc_relatar_tarefa";
 
 const AUTH_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_AUTH_LINE_BYTES: usize = 4 * 1024;
 const MAX_RPC_LINE_BYTES: usize = 1024 * 1024;
 const MAX_PROPOSTAS_HIST: usize = 10;
+const MAX_MCP_CONNECTIONS: usize = 16;
 
 /// Estado de ciclo de vida de uma proposta externa de delegação.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -229,6 +235,247 @@ impl Drop for PropostaPendenteGuard {
     }
 }
 
+/// Identidade aleatória gerada no servidor para cada conexão MCP autenticada.
+#[derive(Clone, Debug)]
+struct SessaoMcp {
+    id: String,
+}
+
+impl SessaoMcp {
+    fn gerar() -> Result<Self, String> {
+        let rng = SystemRandom::new();
+        let mut raw = [0u8; 8];
+        rng.fill(&mut raw)
+            .map_err(|_| "falha ao gerar entropia para id de sessão MCP".to_string())?;
+        let mut id = String::with_capacity(4 + 16);
+        id.push_str("mcp-");
+        for byte in raw {
+            use std::fmt::Write as _;
+            let _ = write!(&mut id, "{byte:02x}");
+        }
+        Ok(Self { id })
+    }
+}
+
+/// Estado compartilhado das ferramentas MC07 (stores + conjunto de conexões ativas).
+#[derive(Clone)]
+struct McMcpState {
+    conexoes_ativas: Arc<Mutex<HashSet<String>>>,
+    #[cfg(test)]
+    store_mc_override: Option<Arc<crate::mc_quadro::StoreMc>>,
+    #[cfg(test)]
+    store_delegar_override: Option<Arc<crate::mc_delegar::StoreDelegar>>,
+    #[cfg(test)]
+    pausado_override: Option<Arc<AtomicBool>>,
+    #[cfg(test)]
+    agora_override: Option<Arc<std::sync::atomic::AtomicI64>>,
+}
+
+impl McMcpState {
+    fn production() -> Self {
+        Self {
+            conexoes_ativas: Arc::new(Mutex::new(HashSet::new())),
+            #[cfg(test)]
+            store_mc_override: None,
+            #[cfg(test)]
+            store_delegar_override: None,
+            #[cfg(test)]
+            pausado_override: None,
+            #[cfg(test)]
+            agora_override: None,
+        }
+    }
+
+    fn store_mc(&self) -> &crate::mc_quadro::StoreMc {
+        #[cfg(test)]
+        if let Some(ref s) = self.store_mc_override {
+            return s.as_ref();
+        }
+        crate::mc_quadro::store_global()
+    }
+
+    fn tem_delegacao_ativa(&self, task_id: &str) -> bool {
+        #[cfg(test)]
+        if let Some(ref s) = self.store_delegar_override {
+            return s.tem_escritor_ou_incerto(task_id);
+        }
+        crate::mc_delegar::store_global().tem_escritor_ou_incerto(task_id)
+    }
+
+    fn esta_pausado(&self) -> bool {
+        #[cfg(test)]
+        if let Some(ref flag) = self.pausado_override {
+            return flag.load(Ordering::Relaxed);
+        }
+        crate::pausa_global::is_paused()
+    }
+
+    fn agora(&self) -> i64 {
+        #[cfg(test)]
+        if let Some(ref rel) = self.agora_override {
+            return rel.load(Ordering::Relaxed);
+        }
+        agora_ms()
+    }
+
+    fn registrar_conexao(&self, sessao_id: &str) {
+        if let Ok(mut set) = self.conexoes_ativas.lock() {
+            set.insert(sessao_id.to_string());
+        }
+    }
+
+    fn remover_conexao(&self, sessao_id: &str) {
+        if let Ok(mut set) = self.conexoes_ativas.lock() {
+            set.remove(sessao_id);
+        }
+    }
+
+    fn conexao_ativa(&self, sessao_id: &str) -> bool {
+        self.conexoes_ativas
+            .lock()
+            .is_ok_and(|set| set.contains(sessao_id))
+    }
+}
+
+struct ConexaoAtivaGuard {
+    state: McMcpState,
+    sessao_id: String,
+}
+
+impl Drop for ConexaoAtivaGuard {
+    fn drop(&mut self) {
+        self.state.remover_conexao(&self.sessao_id);
+    }
+}
+
+fn mc_listar_tarefas_descriptor() -> Value {
+    json!({
+        "name": MC_LISTAR_TAREFAS_ID,
+        "description": "Lista tarefas técnicas de projetos liberados para MCP (somente leitura, projeção mínima sem dados pessoais nem caminhos locais).",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "repo": { "type": "string", "minLength": 1, "maxLength": 120 },
+                "estado": { "type": "string", "enum": ["backlog", "pronto", "bloqueado", "executando", "revisao"] },
+                "limite": { "type": "integer", "minimum": 1, "maximum": 50 }
+            },
+            "additionalProperties": false
+        }
+    })
+}
+
+fn mc_ler_tarefa_descriptor() -> Value {
+    json!({
+        "name": MC_LER_TAREFA_ID,
+        "description": "Lê o detalhe técnico sanitizado de uma tarefa de projeto liberado para MCP.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": { "type": "string", "minLength": 1, "maxLength": 80 }
+            },
+            "required": ["task_id"],
+            "additionalProperties": false
+        }
+    })
+}
+
+fn mc_reservar_tarefa_descriptor() -> Value {
+    json!({
+        "name": MC_RESERVAR_TAREFA_ID,
+        "description": "Reserva uma tarefa técnica com lease e geração monotônica vinculada à conexão MCP atual.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": { "type": "string", "minLength": 1, "maxLength": 80 },
+                "expected_version": { "type": "integer", "minimum": 0 },
+                "lease_segundos": { "type": "integer", "minimum": 60, "maximum": 3600 }
+            },
+            "required": ["task_id", "expected_version"],
+            "additionalProperties": false
+        }
+    })
+}
+
+fn mc_renovar_reserva_descriptor() -> Value {
+    json!({
+        "name": MC_RENOVAR_RESERVA_ID,
+        "description": "Renova a lease da reserva pertencente à conexão MCP atual.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": { "type": "string", "minLength": 1, "maxLength": 80 },
+                "geracao": { "type": "integer", "minimum": 1 },
+                "expected_version": { "type": "integer", "minimum": 1 },
+                "lease_segundos": { "type": "integer", "minimum": 60, "maximum": 3600 }
+            },
+            "required": ["task_id", "geracao", "expected_version"],
+            "additionalProperties": false
+        }
+    })
+}
+
+fn mc_relatar_tarefa_descriptor() -> Value {
+    json!({
+        "name": MC_RELATAR_TAREFA_ID,
+        "description": "Registra progresso, devolve para pronto ou sinaliza falha técnica com código na tarefa reservada pela conexão atual. Nunca aprova nem conclui.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "task_id": { "type": "string", "minLength": 1, "maxLength": 80 },
+                "geracao": { "type": "integer", "minimum": 1 },
+                "expected_version": { "type": "integer", "minimum": 1 },
+                "acao": { "type": "string", "enum": ["progresso", "devolver", "falha"] },
+                "resumo": { "type": "string", "minLength": 1, "maxLength": 280 },
+                "motivo_codigo": { "type": "string", "minLength": 1, "maxLength": 64 }
+            },
+            "required": ["task_id", "geracao", "expected_version", "acao"],
+            "additionalProperties": false
+        }
+    })
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct McListarTarefasArgs {
+    repo: Option<String>,
+    estado: Option<crate::mc_quadro::EstadoTarefa>,
+    limite: Option<usize>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct McLerTarefaArgs {
+    task_id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct McReservarTarefaArgs {
+    task_id: String,
+    expected_version: u64,
+    lease_segundos: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct McRenovarReservaArgs {
+    task_id: String,
+    geracao: u64,
+    expected_version: u64,
+    lease_segundos: Option<i64>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct McRelatarTarefaArgs {
+    task_id: String,
+    geracao: u64,
+    expected_version: u64,
+    acao: String,
+    resumo: Option<String>,
+    motivo_codigo: Option<String>,
+}
+
 fn propor_delegacao_descriptor() -> Value {
     json!({
         "name": PROPOR_DELEGACAO_ID,
@@ -356,7 +603,14 @@ impl McpServerHandle {
             Some(app_handle) => McpRequesterSource::App(app_handle),
             None => McpRequesterSource::Custom(Arc::new(DefaultDenyRequester)),
         };
-        Self::start_with_source(runtime, requester_source, endpoint_path, delegacao).await
+        Self::start_with_source(
+            runtime,
+            requester_source,
+            endpoint_path,
+            delegacao,
+            McMcpState::production(),
+        )
+        .await
     }
 
     /// Inicia o servidor com um `ApprovalRequester` explícito (isolando testes unitários da UI Tauri).
@@ -371,6 +625,7 @@ impl McpServerHandle {
             McpRequesterSource::Custom(requester),
             endpoint_path,
             DelegacaoExternaState::production(None),
+            McMcpState::production(),
         )
         .await
     }
@@ -386,6 +641,7 @@ impl McpServerHandle {
             McpRequesterSource::Factory(factory),
             endpoint_path,
             DelegacaoExternaState::production(None),
+            McMcpState::production(),
         )
         .await
     }
@@ -395,6 +651,7 @@ impl McpServerHandle {
         requester_source: McpRequesterSource,
         endpoint_path: PathBuf,
         delegacao: DelegacaoExternaState,
+        mc_state: McMcpState,
     ) -> Result<Self, String> {
         let token = generate_token_hex()?;
         let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
@@ -420,6 +677,7 @@ impl McpServerHandle {
             detached_runtime,
             requester_source,
             delegacao,
+            mc_state,
             token,
             shutdown_rx,
         ));
@@ -501,9 +759,11 @@ async fn accept_loop(
     runtime: MochiRuntime,
     requester_source: McpRequesterSource,
     delegacao: DelegacaoExternaState,
+    mc_state: McMcpState,
     expected_token: String,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
+    let conn_semaphore = Arc::new(Semaphore::new(MAX_MCP_CONNECTIONS));
     loop {
         if *shutdown_rx.borrow() {
             break;
@@ -527,17 +787,24 @@ async fn accept_loop(
                     drop(stream);
                     continue;
                 }
+                let Ok(permit) = conn_semaphore.clone().try_acquire_owned() else {
+                    drop(stream);
+                    continue;
+                };
                 let runtime_clone = runtime.clone();
                 let source_clone = requester_source.clone();
                 let delegacao_clone = delegacao.clone();
+                let mc_clone = mc_state.clone();
                 let token_clone = expected_token.clone();
                 let shutdown_clone = shutdown_rx.clone();
                 tokio::spawn(async move {
+                    let _permit = permit;
                     handle_connection(
                         stream,
                         runtime_clone,
                         source_clone,
                         delegacao_clone,
+                        mc_clone,
                         token_clone,
                         shutdown_clone,
                     )
@@ -553,6 +820,7 @@ async fn handle_connection(
     runtime: MochiRuntime,
     requester_source: McpRequesterSource,
     delegacao: DelegacaoExternaState,
+    mc_state: McMcpState,
     expected_token: String,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
@@ -575,6 +843,15 @@ async fn handle_connection(
     if !constant_time_str_eq(&auth.token, &expected_token) {
         return;
     }
+
+    let Ok(sessao) = SessaoMcp::gerar() else {
+        return;
+    };
+    mc_state.registrar_conexao(&sessao.id);
+    let _conn_guard = ConexaoAtivaGuard {
+        state: mc_state.clone(),
+        sessao_id: sessao.id.clone(),
+    };
 
     if write_half.write_all(b"{\"ok\":true}\n").await.is_err() {
         return;
@@ -616,8 +893,16 @@ async fn handle_connection(
             continue;
         }
 
-        if let Some(reply) =
-            process_rpc_bytes(&line, &runtime, &requester_source, &delegacao, &shutdown_rx).await
+        if let Some(reply) = process_rpc_bytes(
+            &line,
+            &runtime,
+            &requester_source,
+            &delegacao,
+            &mc_state,
+            &sessao,
+            &shutdown_rx,
+        )
+        .await
         {
             if write_json_line(&mut write_half, &reply).await.is_err() {
                 break;
@@ -710,6 +995,8 @@ async fn process_rpc_bytes(
     runtime: &MochiRuntime,
     requester_source: &McpRequesterSource,
     delegacao: &DelegacaoExternaState,
+    mc_state: &McMcpState,
+    sessao: &SessaoMcp,
     shutdown_rx: &watch::Receiver<bool>,
 ) -> Option<Value> {
     let req: Value = match serde_json::from_slice(bytes) {
@@ -772,6 +1059,8 @@ async fn process_rpc_bytes(
             runtime,
             requester_source,
             delegacao,
+            mc_state,
+            sessao,
             shutdown_rx,
         )
         .await,
@@ -1031,6 +1320,239 @@ fn handle_status_delegacao(
     }
 }
 
+fn mc_json_ok(id: Value, value: &impl Serialize) -> Value {
+    let text = serde_json::to_string(value).unwrap_or_else(|_| "{}".to_string());
+    rpc_ok(
+        id,
+        json!({
+            "content": [{ "type": "text", "text": text }],
+            "isError": false,
+        }),
+    )
+}
+
+fn mc_json_err(id: Value, err: &crate::mc_quadro::ErroMcp) -> Value {
+    let text = serde_json::to_string(err).unwrap_or_else(|_| "{}".to_string());
+    rpc_ok(
+        id,
+        json!({
+            "content": [{ "type": "text", "text": text }],
+            "isError": true,
+        }),
+    )
+}
+
+fn handle_mc_listar_tarefas(id: Value, arguments: Value, mc_state: &McMcpState) -> Value {
+    let parsed: McListarTarefasArgs = match serde_json::from_value(arguments) {
+        Ok(a) => a,
+        Err(_) => {
+            return mc_json_err(
+                id,
+                &crate::mc_quadro::ErroMcp::novo(
+                    "argumentos_invalidos",
+                    "Argumentos inválidos para mc_listar_tarefas.",
+                ),
+            );
+        }
+    };
+    let limite = parsed.limite.unwrap_or(20);
+    match mc_state.store_mc().listar_tarefas_mcp(
+        parsed.repo.as_deref(),
+        parsed.estado,
+        limite,
+        mc_state.esta_pausado(),
+        mc_state.agora(),
+    ) {
+        Ok(tarefas) => mc_json_ok(id, &json!({ "tarefas": tarefas })),
+        Err(err) => mc_json_err(id, &err),
+    }
+}
+
+fn handle_mc_ler_tarefa(id: Value, arguments: Value, mc_state: &McMcpState) -> Value {
+    let parsed: McLerTarefaArgs = match serde_json::from_value(arguments) {
+        Ok(a) => a,
+        Err(_) => {
+            return mc_json_err(
+                id,
+                &crate::mc_quadro::ErroMcp::novo(
+                    "argumentos_invalidos",
+                    "Argumentos inválidos para mc_ler_tarefa.",
+                ),
+            );
+        }
+    };
+    match mc_state.store_mc().ler_tarefa_mcp(
+        parsed.task_id.trim(),
+        mc_state.esta_pausado(),
+        mc_state.agora(),
+    ) {
+        Ok(detalhe) => mc_json_ok(id, &detalhe),
+        Err(err) => mc_json_err(id, &err),
+    }
+}
+
+fn handle_mc_reservar_tarefa(
+    id: Value,
+    arguments: Value,
+    mc_state: &McMcpState,
+    sessao: &SessaoMcp,
+) -> Value {
+    let parsed: McReservarTarefaArgs = match serde_json::from_value(arguments) {
+        Ok(a) => a,
+        Err(_) => {
+            return mc_json_err(
+                id,
+                &crate::mc_quadro::ErroMcp::novo(
+                    "argumentos_invalidos",
+                    "Argumentos inválidos para mc_reservar_tarefa.",
+                ),
+            );
+        }
+    };
+    let lease_ms = match parsed.lease_segundos {
+        Some(seg) => seg.saturating_mul(1000),
+        None => crate::mc_quadro::LEASE_MCP_PADRAO_MS,
+    };
+    let task_id = parsed.task_id.trim();
+    let delegacao_bloqueante = mc_state.tem_delegacao_ativa(task_id);
+    match mc_state.store_mc().reservar_mcp(
+        task_id,
+        &sessao.id,
+        parsed.expected_version,
+        lease_ms,
+        delegacao_bloqueante,
+        |titular| mc_state.conexao_ativa(titular),
+        mc_state.esta_pausado(),
+        mc_state.agora(),
+    ) {
+        Ok((reserva, version)) => mc_json_ok(
+            id,
+            &json!({
+                "task_id": task_id,
+                "version": version,
+                "reserva": reserva,
+            }),
+        ),
+        Err(err) => mc_json_err(id, &err),
+    }
+}
+
+fn handle_mc_renovar_reserva(
+    id: Value,
+    arguments: Value,
+    mc_state: &McMcpState,
+    sessao: &SessaoMcp,
+) -> Value {
+    let parsed: McRenovarReservaArgs = match serde_json::from_value(arguments) {
+        Ok(a) => a,
+        Err(_) => {
+            return mc_json_err(
+                id,
+                &crate::mc_quadro::ErroMcp::novo(
+                    "argumentos_invalidos",
+                    "Argumentos inválidos para mc_renovar_reserva.",
+                ),
+            );
+        }
+    };
+    let lease_ms = match parsed.lease_segundos {
+        Some(seg) => seg.saturating_mul(1000),
+        None => crate::mc_quadro::LEASE_MCP_PADRAO_MS,
+    };
+    let task_id = parsed.task_id.trim();
+    match mc_state.store_mc().renovar_mcp(
+        task_id,
+        &sessao.id,
+        parsed.geracao,
+        parsed.expected_version,
+        lease_ms,
+        mc_state.esta_pausado(),
+        mc_state.agora(),
+    ) {
+        Ok((reserva, version)) => mc_json_ok(
+            id,
+            &json!({
+                "task_id": task_id,
+                "version": version,
+                "reserva": reserva,
+            }),
+        ),
+        Err(err) => mc_json_err(id, &err),
+    }
+}
+
+fn handle_mc_relatar_tarefa(
+    id: Value,
+    arguments: Value,
+    mc_state: &McMcpState,
+    sessao: &SessaoMcp,
+) -> Value {
+    let parsed: McRelatarTarefaArgs = match serde_json::from_value(arguments) {
+        Ok(a) => a,
+        Err(_) => {
+            return mc_json_err(
+                id,
+                &crate::mc_quadro::ErroMcp::novo(
+                    "argumentos_invalidos",
+                    "Argumentos inválidos para mc_relatar_tarefa.",
+                ),
+            );
+        }
+    };
+    let task_id = parsed.task_id.trim();
+    let res = match parsed.acao.as_str() {
+        "progresso" => {
+            let Some(resumo) = parsed.resumo.as_deref() else {
+                return mc_json_err(
+                    id,
+                    &crate::mc_quadro::ErroMcp::novo(
+                        "argumentos_invalidos",
+                        "Informe o resumo para ação progresso.",
+                    ),
+                );
+            };
+            mc_state.store_mc().relatar_progresso_mcp(
+                task_id,
+                &sessao.id,
+                parsed.geracao,
+                parsed.expected_version,
+                resumo,
+                mc_state.esta_pausado(),
+                mc_state.agora(),
+            )
+        }
+        "devolver" => mc_state.store_mc().devolver_ou_falhar_mcp(
+            task_id,
+            &sessao.id,
+            parsed.geracao,
+            parsed.expected_version,
+            None,
+            false,
+            mc_state.esta_pausado(),
+            mc_state.agora(),
+        ),
+        "falha" => mc_state.store_mc().devolver_ou_falhar_mcp(
+            task_id,
+            &sessao.id,
+            parsed.geracao,
+            parsed.expected_version,
+            parsed.motivo_codigo.as_deref(),
+            true,
+            mc_state.esta_pausado(),
+            mc_state.agora(),
+        ),
+        _ => Err(crate::mc_quadro::ErroMcp::novo(
+            "argumentos_invalidos",
+            "Ação inválida para mc_relatar_tarefa.",
+        )),
+    };
+    match res {
+        Ok(resumo) => mc_json_ok(id, &resumo),
+        Err(err) => mc_json_err(id, &err),
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 async fn dispatch_rpc_request(
     id: Value,
     method: &str,
@@ -1038,6 +1560,8 @@ async fn dispatch_rpc_request(
     runtime: &MochiRuntime,
     requester_source: &McpRequesterSource,
     delegacao: &DelegacaoExternaState,
+    mc_state: &McMcpState,
+    sessao: &SessaoMcp,
     shutdown_rx: &watch::Receiver<bool>,
 ) -> Value {
     match method {
@@ -1072,6 +1596,11 @@ async fn dispatch_rpc_request(
                 .collect();
             tools.push(propor_delegacao_descriptor());
             tools.push(status_delegacao_descriptor());
+            tools.push(mc_listar_tarefas_descriptor());
+            tools.push(mc_ler_tarefa_descriptor());
+            tools.push(mc_reservar_tarefa_descriptor());
+            tools.push(mc_renovar_reserva_descriptor());
+            tools.push(mc_relatar_tarefa_descriptor());
             rpc_ok(id, json!({ "tools": tools }))
         }
         "tools/call" => {
@@ -1114,6 +1643,21 @@ async fn dispatch_rpc_request(
             }
             if name == STATUS_DELEGACAO_ID {
                 return handle_status_delegacao(id, arguments, delegacao);
+            }
+            if name == MC_LISTAR_TAREFAS_ID {
+                return handle_mc_listar_tarefas(id, arguments, mc_state);
+            }
+            if name == MC_LER_TAREFA_ID {
+                return handle_mc_ler_tarefa(id, arguments, mc_state);
+            }
+            if name == MC_RESERVAR_TAREFA_ID {
+                return handle_mc_reservar_tarefa(id, arguments, mc_state, sessao);
+            }
+            if name == MC_RENOVAR_RESERVA_ID {
+                return handle_mc_renovar_reserva(id, arguments, mc_state, sessao);
+            }
+            if name == MC_RELATAR_TAREFA_ID {
+                return handle_mc_relatar_tarefa(id, arguments, mc_state, sessao);
             }
 
             let (run_id, mut run_cancel_rx) = runtime.begin_run();
@@ -1470,9 +2014,23 @@ mod tests {
                     "ping",
                     "propor_delegacao",
                     "status_delegacao",
+                    "mc_listar_tarefas",
+                    "mc_ler_tarefa",
+                    "mc_reservar_tarefa",
+                    "mc_renovar_reserva",
+                    "mc_relatar_tarefa",
                 ]
             } else {
-                vec!["ping", "propor_delegacao", "status_delegacao"]
+                vec![
+                    "ping",
+                    "propor_delegacao",
+                    "status_delegacao",
+                    "mc_listar_tarefas",
+                    "mc_ler_tarefa",
+                    "mc_reservar_tarefa",
+                    "mc_renovar_reserva",
+                    "mc_relatar_tarefa",
+                ]
             }
         );
         let ping = tools.iter().find(|t| t["name"] == "ping").unwrap();
@@ -1983,6 +2541,7 @@ mod tests {
             McpRequesterSource::Custom(requester),
             endpoint_path.clone(),
             delegacao.clone(),
+            McMcpState::production(),
         )
         .await
         .unwrap();
@@ -2117,6 +2676,7 @@ mod tests {
                 McpRequesterSource::Custom(Arc::new(FixedRequester(reply))),
                 endpoint_path.clone(),
                 delegacao.clone(),
+                McMcpState::production(),
             )
             .await
             .unwrap();
@@ -2218,6 +2778,7 @@ mod tests {
             })),
             endpoint_path.clone(),
             delegacao.clone(),
+            McMcpState::production(),
         )
         .await
         .unwrap();
@@ -2297,6 +2858,7 @@ mod tests {
             McpRequesterSource::Custom(Arc::new(FailIfCalledRequester(Arc::clone(&pedidos)))),
             endpoint_path.clone(),
             delegacao,
+            McMcpState::production(),
         )
         .await
         .unwrap();
@@ -2389,6 +2951,7 @@ mod tests {
             McpRequesterSource::Custom(Arc::new(FixedReplyRequester(UserApprovalReply::Deny))),
             endpoint_path.clone(),
             delegacao.clone(),
+            McMcpState::production(),
         )
         .await
         .unwrap();
@@ -2502,6 +3065,7 @@ mod tests {
                 McpRequesterSource::Custom(Arc::new(FixedReplyRequester(reply))),
                 ep.clone(),
                 d.clone(),
+                McMcpState::production(),
             )
             .await
             .unwrap();
@@ -2640,6 +3204,7 @@ mod tests {
             })),
             ep.clone(),
             d.clone(),
+            McMcpState::production(),
         )
         .await
         .unwrap();
@@ -2705,6 +3270,7 @@ mod tests {
             })),
             ep2.clone(),
             d2.clone(),
+            McMcpState::production(),
         )
         .await
         .unwrap();
@@ -2744,5 +3310,752 @@ mod tests {
             EstadoProposta::BloqueadaPausa
         );
         h2.shutdown();
+    }
+
+    async fn start_mc_test_server(
+        dir: &Path,
+        store_mc: Arc<crate::mc_quadro::StoreMc>,
+        store_delegar: Arc<crate::mc_delegar::StoreDelegar>,
+        pausado: Arc<AtomicBool>,
+        agora: Arc<std::sync::atomic::AtomicI64>,
+    ) -> (McpServerHandle, McpEndpoint, McMcpState) {
+        let endpoint_path = dir.join(MCP_ENDPOINT_FILE_NAME);
+        let runtime = test_runtime(dir, ToolRegistry::with_default_tools());
+        let mc_state = McMcpState {
+            conexoes_ativas: Arc::new(Mutex::new(HashSet::new())),
+            store_mc_override: Some(store_mc),
+            store_delegar_override: Some(store_delegar),
+            pausado_override: Some(pausado),
+            agora_override: Some(agora),
+        };
+        let handle = McpServerHandle::start_with_source(
+            runtime,
+            McpRequesterSource::Custom(Arc::new(DefaultDenyRequester)),
+            endpoint_path.clone(),
+            DelegacaoExternaState::production(None),
+            mc_state.clone(),
+        )
+        .await
+        .unwrap();
+        let endpoint: McpEndpoint =
+            serde_json::from_slice(&std::fs::read(&endpoint_path).unwrap()).unwrap();
+        (handle, endpoint, mc_state)
+    }
+
+    fn tarefa_mc_teste(id: &str, repo: &str) -> crate::mc_quadro::TarefaTecnica {
+        crate::mc_quadro::TarefaTecnica {
+            task_id: id.into(),
+            project_repo: repo.into(),
+            tipo: crate::mc_quadro::TipoTarefa::Feature,
+            estado: crate::mc_quadro::EstadoTarefa::Pronto,
+            human_only: false,
+            objective: "Implementar algo sintético".into(),
+            scope_in: vec!["src/a.rs".into()],
+            scope_out: vec!["segredos".into()],
+            criterios_aceite: vec![crate::mc_quadro::CriterioAceite {
+                id: "c1".into(),
+                texto: "Compila".into(),
+                exigido: true,
+            }],
+            version: 1,
+            created_at: 100,
+            updated_at: 100,
+            ..crate::mc_quadro::TarefaTecnica::default()
+        }
+    }
+
+    async fn call_mc(
+        reader: &mut BufReader<tokio::net::tcp::OwnedReadHalf>,
+        writer: &mut tokio::net::tcp::OwnedWriteHalf,
+        id: i64,
+        name: &str,
+        arguments: Value,
+    ) -> (bool, Value) {
+        let resp = rpc_roundtrip(
+            reader,
+            writer,
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "method": "tools/call",
+                "params": { "name": name, "arguments": arguments }
+            }),
+        )
+        .await;
+        let is_err = resp["result"]["isError"].as_bool().unwrap();
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        (is_err, serde_json::from_str(text).unwrap())
+    }
+
+    #[tokio::test]
+    async fn mcp_dois_clientes_concorrendo_apenas_um_vence() {
+        let dir = TestDir::new("mc07-corrida");
+        let mc = Arc::new(crate::mc_quadro::StoreMc::abrir(dir.path.join("mc")));
+        let del = Arc::new(crate::mc_delegar::StoreDelegar::abrir(
+            dir.path.join("del"),
+            dir.path.join("wt"),
+        ));
+        mc.salvar_projeto(
+            crate::mc_quadro::ProjetoRegra {
+                repo: "dono/piloto".into(),
+                mcp_habilitado: true,
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+        mc.salvar_tarefa(tarefa_mc_teste("t-1", "dono/piloto"), None, 100)
+            .unwrap();
+        let (handle, ep, _) = start_mc_test_server(
+            &dir.path,
+            mc,
+            del,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::atomic::AtomicI64::new(1_000)),
+        )
+        .await;
+
+        let (mut r1, mut w1) = connect_and_auth(ep.port, &ep.token).await;
+        let (mut r2, mut w2) = connect_and_auth(ep.port, &ep.token).await;
+        let t1 = tokio::spawn(async move {
+            call_mc(
+                &mut r1,
+                &mut w1,
+                1,
+                MC_RESERVAR_TAREFA_ID,
+                json!({ "task_id": "t-1", "expected_version": 1 }),
+            )
+            .await
+        });
+        let t2 = tokio::spawn(async move {
+            call_mc(
+                &mut r2,
+                &mut w2,
+                2,
+                MC_RESERVAR_TAREFA_ID,
+                json!({ "task_id": "t-1", "expected_version": 1 }),
+            )
+            .await
+        });
+        let (e1, v1) = t1.await.unwrap();
+        let (e2, v2) = t2.await.unwrap();
+        assert_ne!(e1, e2, "apenas um cliente deve vencer");
+        let (ok, err) = if !e1 { (v1, v2) } else { (v2, v1) };
+        assert_eq!(ok["reserva"]["geracao"], 1);
+        assert!(
+            matches!(
+                err["codigo"].as_str(),
+                Some("version_mismatch" | "ja_reservada")
+            ),
+            "erro inesperado: {err}"
+        );
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn mcp_expiracao_permite_novo_titular_e_recusa_escritor_antigo() {
+        let dir = TestDir::new("mc07-expiracao");
+        let mc = Arc::new(crate::mc_quadro::StoreMc::abrir(dir.path.join("mc")));
+        let del = Arc::new(crate::mc_delegar::StoreDelegar::abrir(
+            dir.path.join("del"),
+            dir.path.join("wt"),
+        ));
+        mc.salvar_projeto(
+            crate::mc_quadro::ProjetoRegra {
+                repo: "dono/piloto".into(),
+                mcp_habilitado: true,
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+        mc.salvar_tarefa(tarefa_mc_teste("t-exp", "dono/piloto"), None, 100)
+            .unwrap();
+        let agora = Arc::new(std::sync::atomic::AtomicI64::new(10_000));
+        let (handle, ep, _) = start_mc_test_server(
+            &dir.path,
+            mc.clone(),
+            del,
+            Arc::new(AtomicBool::new(false)),
+            agora.clone(),
+        )
+        .await;
+
+        let (mut r1, mut w1) = connect_and_auth(ep.port, &ep.token).await;
+        let (e1, v1) = call_mc(
+            &mut r1,
+            &mut w1,
+            1,
+            MC_RESERVAR_TAREFA_ID,
+            json!({ "task_id": "t-exp", "expected_version": 1, "lease_segundos": 60 }),
+        )
+        .await;
+        assert!(!e1);
+        assert_eq!(v1["reserva"]["geracao"], 1);
+        let ver1 = v1["version"].as_u64().unwrap();
+
+        // Avança o relógio além do lease enquanto conexão 1 ainda está viva: deve bloquear com titular_conectado.
+        agora.store(100_000, Ordering::Relaxed);
+        let (mut r2, mut w2) = connect_and_auth(ep.port, &ep.token).await;
+        let (e_vivo, v_vivo) = call_mc(
+            &mut r2,
+            &mut w2,
+            2,
+            MC_RESERVAR_TAREFA_ID,
+            json!({ "task_id": "t-exp", "expected_version": ver1 }),
+        )
+        .await;
+        assert!(e_vivo);
+        assert_eq!(v_vivo["codigo"], "titular_conectado");
+
+        // Fecha conexão 1; agora conexão 2 assume com geração 2.
+        drop(r1);
+        drop(w1);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let (e2, v2) = call_mc(
+            &mut r2,
+            &mut w2,
+            3,
+            MC_RESERVAR_TAREFA_ID,
+            json!({ "task_id": "t-exp", "expected_version": ver1 }),
+        )
+        .await;
+        assert!(!e2);
+        assert_eq!(v2["reserva"]["geracao"], 2);
+        let ver2 = v2["version"].as_u64().unwrap();
+
+        // Escritor antigo com geração 1 falha com geracao_invalida.
+        let (e_old, v_old) = call_mc(
+            &mut r2,
+            &mut w2,
+            4,
+            MC_RENOVAR_RESERVA_ID,
+            json!({ "task_id": "t-exp", "geracao": 1, "expected_version": ver2 }),
+        )
+        .await;
+        assert!(e_old);
+        assert_eq!(v_old["codigo"], "geracao_invalida");
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn mcp_reserva_manual_do_dono_nao_expira() {
+        let dir = TestDir::new("mc07-manual");
+        let mc = Arc::new(crate::mc_quadro::StoreMc::abrir(dir.path.join("mc")));
+        let del = Arc::new(crate::mc_delegar::StoreDelegar::abrir(
+            dir.path.join("del"),
+            dir.path.join("wt"),
+        ));
+        mc.salvar_projeto(
+            crate::mc_quadro::ProjetoRegra {
+                repo: "dono/piloto".into(),
+                mcp_habilitado: true,
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+        mc.salvar_tarefa(tarefa_mc_teste("t-man", "dono/piloto"), None, 100)
+            .unwrap();
+        let t_res = mc
+            .reservar("t-man", "hub-dono", "manual", 1, false, 100)
+            .unwrap();
+        let agora = Arc::new(std::sync::atomic::AtomicI64::new(999_999_999));
+        let (handle, ep, _) =
+            start_mc_test_server(&dir.path, mc, del, Arc::new(AtomicBool::new(false)), agora).await;
+        let (mut r, mut w) = connect_and_auth(ep.port, &ep.token).await;
+        let (is_err, body) = call_mc(
+            &mut r,
+            &mut w,
+            1,
+            MC_RESERVAR_TAREFA_ID,
+            json!({ "task_id": "t-man", "expected_version": t_res.version }),
+        )
+        .await;
+        assert!(is_err);
+        assert_eq!(body["codigo"], "ja_reservada");
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn mcp_reinicio_recarrega_estado_e_mantem_bloqueio_incerto() {
+        let dir = TestDir::new("mc07-reinicio");
+        let mc_dir = dir.path.join("mc");
+        let del_dir = dir.path.join("del");
+        std::fs::create_dir_all(&del_dir).unwrap();
+        let mc = Arc::new(crate::mc_quadro::StoreMc::abrir(mc_dir.clone()));
+        mc.salvar_projeto(
+            crate::mc_quadro::ProjetoRegra {
+                repo: "dono/piloto".into(),
+                mcp_habilitado: true,
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+        let mut t = tarefa_mc_teste("t-inc", "dono/piloto");
+        t.reserva = Some(crate::mc_quadro::Reserva {
+            titular_id: "mcp-deadbeef00001111".into(),
+            origem: "mcp".into(),
+            reservado_em: 100,
+            version_reserva: 2,
+            expira_em: Some(200),
+            geracao: 1,
+        });
+        mc.salvar_tarefa(t, None, 100).unwrap();
+
+        let reg = vec![crate::mc_delegar::RegistroDelegacao {
+            id: "del-1".into(),
+            task_id: "t-inc".into(),
+            project_repo: "dono/piloto".into(),
+            estado: crate::mc_delegar::EstadoDelegacao::Lancando,
+            ..Default::default()
+        }];
+        std::fs::write(
+            del_dir.join(crate::mc_delegar::ARQUIVO),
+            serde_json::to_vec(&reg).unwrap(),
+        )
+        .unwrap();
+
+        let mc_reaberto = Arc::new(crate::mc_quadro::StoreMc::abrir(mc_dir));
+        let del_reaberto = Arc::new(crate::mc_delegar::StoreDelegar::abrir(
+            del_dir,
+            dir.path.join("wt"),
+        ));
+        assert_eq!(
+            del_reaberto.listar()[0].estado,
+            crate::mc_delegar::EstadoDelegacao::Incerta
+        );
+        let (handle, ep, _) = start_mc_test_server(
+            &dir.path,
+            mc_reaberto,
+            del_reaberto,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::atomic::AtomicI64::new(500)),
+        )
+        .await;
+        let (mut r, mut w) = connect_and_auth(ep.port, &ep.token).await;
+        let (is_err, body) = call_mc(
+            &mut r,
+            &mut w,
+            1,
+            MC_RESERVAR_TAREFA_ID,
+            json!({ "task_id": "t-inc", "expected_version": 1 }),
+        )
+        .await;
+        assert!(is_err);
+        assert_eq!(body["codigo"], "delegacao_bloqueante");
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn mcp_processo_ativo_em_mc_delegar_bloqueia_reserva_vencida() {
+        let dir = TestDir::new("mc07-estados-del");
+        for (i, estado) in [
+            crate::mc_delegar::EstadoDelegacao::Preparando,
+            crate::mc_delegar::EstadoDelegacao::Lancando,
+            crate::mc_delegar::EstadoDelegacao::Aberta,
+            crate::mc_delegar::EstadoDelegacao::Incerta,
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let sub = dir.path.join(format!("caso-{i}"));
+            let del_dir = sub.join("del");
+            std::fs::create_dir_all(&del_dir).unwrap();
+            let reg = vec![crate::mc_delegar::RegistroDelegacao {
+                id: format!("del-{i}"),
+                task_id: "t-bloq".into(),
+                estado,
+                ..Default::default()
+            }];
+            std::fs::write(
+                del_dir.join(crate::mc_delegar::ARQUIVO),
+                serde_json::to_vec(&reg).unwrap(),
+            )
+            .unwrap();
+            let del = crate::mc_delegar::StoreDelegar::abrir(del_dir, sub.join("wt"));
+            assert!(del.tem_escritor_ou_incerto("t-bloq"));
+        }
+    }
+
+    #[tokio::test]
+    async fn mcp_recusa_dado_pessoal_human_only_e_nao_registrado() {
+        let dir = TestDir::new("mc07-privacidade");
+        let mc = Arc::new(crate::mc_quadro::StoreMc::abrir(dir.path.join("mc")));
+        let del = Arc::new(crate::mc_delegar::StoreDelegar::abrir(
+            dir.path.join("del"),
+            dir.path.join("wt"),
+        ));
+        mc.salvar_projeto(
+            crate::mc_quadro::ProjetoRegra {
+                repo: "dono/piloto".into(),
+                pasta_local: Some("C:\\segredo\\pasta-dono".into()),
+                mcp_habilitado: true,
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+        mc.salvar_projeto(
+            crate::mc_quadro::ProjetoRegra {
+                repo: "dono/fechado".into(),
+                mcp_habilitado: false,
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+        let mut t_ok = tarefa_mc_teste("t-ok", "dono/piloto");
+        t_ok.motivo_bloqueio = Some("SEGREDO_BLOQUEIO_DONO".into());
+        mc.salvar_tarefa(t_ok, None, 100).unwrap();
+        let mut t_hum = tarefa_mc_teste("t-hum", "dono/piloto");
+        t_hum.human_only = true;
+        mc.salvar_tarefa(t_hum, None, 100).unwrap();
+        mc.salvar_tarefa(tarefa_mc_teste("t-fechado", "dono/fechado"), None, 100)
+            .unwrap();
+
+        let (handle, ep, _) = start_mc_test_server(
+            &dir.path,
+            mc,
+            del,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::atomic::AtomicI64::new(1_000)),
+        )
+        .await;
+        let (mut r, mut w) = connect_and_auth(ep.port, &ep.token).await;
+
+        let (e_list, v_list) = call_mc(&mut r, &mut w, 1, MC_LISTAR_TAREFAS_ID, json!({})).await;
+        assert!(!e_list);
+        let s_list = v_list.to_string();
+        assert!(s_list.contains("t-ok"));
+        assert!(!s_list.contains("t-hum"));
+        assert!(!s_list.contains("t-fechado"));
+        assert!(!s_list.contains("pasta-dono"));
+        assert!(!s_list.contains("SEGREDO_BLOQUEIO_DONO"));
+
+        let (e_ler, v_ler) = call_mc(
+            &mut r,
+            &mut w,
+            2,
+            MC_LER_TAREFA_ID,
+            json!({ "task_id": "t-ok" }),
+        )
+        .await;
+        assert!(!e_ler);
+        let s_ler = v_ler.to_string();
+        assert!(!s_ler.contains("SEGREDO_BLOQUEIO_DONO"));
+        assert!(!s_ler.contains("pasta-dono"));
+        assert!(!s_ler.contains("titular_id"));
+
+        // Inexistente, human_only e projeto não liberado devolvem EXATAMENTE o mesmo erro.
+        let (e_a, v_a) = call_mc(
+            &mut r,
+            &mut w,
+            3,
+            MC_LER_TAREFA_ID,
+            json!({ "task_id": "nao-existe" }),
+        )
+        .await;
+        let (e_b, v_b) = call_mc(
+            &mut r,
+            &mut w,
+            4,
+            MC_LER_TAREFA_ID,
+            json!({ "task_id": "t-hum" }),
+        )
+        .await;
+        let (e_c, v_c) = call_mc(
+            &mut r,
+            &mut w,
+            5,
+            MC_LER_TAREFA_ID,
+            json!({ "task_id": "t-fechado" }),
+        )
+        .await;
+        assert!(e_a && e_b && e_c);
+        assert_eq!(v_a, v_b);
+        assert_eq!(v_b, v_c);
+        assert_eq!(v_a["codigo"], "tarefa_nao_encontrada");
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn mcp_projeto_desligado_por_padrao_recusa_leitura_e_escrita() {
+        let dir = TestDir::new("mc07-desligado");
+        let mc = Arc::new(crate::mc_quadro::StoreMc::abrir(dir.path.join("mc")));
+        let del = Arc::new(crate::mc_delegar::StoreDelegar::abrir(
+            dir.path.join("del"),
+            dir.path.join("wt"),
+        ));
+        mc.salvar_projeto(
+            crate::mc_quadro::ProjetoRegra {
+                repo: "dono/piloto".into(),
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+        mc.salvar_tarefa(tarefa_mc_teste("t-1", "dono/piloto"), None, 100)
+            .unwrap();
+        let (handle, ep, _) = start_mc_test_server(
+            &dir.path,
+            mc,
+            del,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::atomic::AtomicI64::new(1_000)),
+        )
+        .await;
+        let (mut r, mut w) = connect_and_auth(ep.port, &ep.token).await;
+        let (e_list, v_list) = call_mc(
+            &mut r,
+            &mut w,
+            1,
+            MC_LISTAR_TAREFAS_ID,
+            json!({ "repo": "dono/piloto" }),
+        )
+        .await;
+        assert!(e_list);
+        assert_eq!(v_list["codigo"], "projeto_nao_autorizado");
+
+        let (e_res, v_res) = call_mc(
+            &mut r,
+            &mut w,
+            2,
+            MC_RESERVAR_TAREFA_ID,
+            json!({ "task_id": "t-1", "expected_version": 1 }),
+        )
+        .await;
+        assert!(e_res);
+        assert_eq!(v_res["codigo"], "tarefa_nao_encontrada");
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn mcp_identidade_gerada_pelo_servidor_recusa_a_do_cliente() {
+        let dir = TestDir::new("mc07-identidade");
+        let mc = Arc::new(crate::mc_quadro::StoreMc::abrir(dir.path.join("mc")));
+        let del = Arc::new(crate::mc_delegar::StoreDelegar::abrir(
+            dir.path.join("del"),
+            dir.path.join("wt"),
+        ));
+        mc.salvar_projeto(
+            crate::mc_quadro::ProjetoRegra {
+                repo: "dono/piloto".into(),
+                mcp_habilitado: true,
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+        mc.salvar_tarefa(tarefa_mc_teste("t-1", "dono/piloto"), None, 100)
+            .unwrap();
+        mc.salvar_tarefa(tarefa_mc_teste("t-2", "dono/piloto"), None, 100)
+            .unwrap();
+        let (handle, ep, _) = start_mc_test_server(
+            &dir.path,
+            mc.clone(),
+            del,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::atomic::AtomicI64::new(1_000)),
+        )
+        .await;
+        let (mut r1, mut w1) = connect_and_auth(ep.port, &ep.token).await;
+        let (mut r2, mut w2) = connect_and_auth(ep.port, &ep.token).await;
+        call_mc(
+            &mut r1,
+            &mut w1,
+            1,
+            MC_RESERVAR_TAREFA_ID,
+            json!({ "task_id": "t-1", "expected_version": 1 }),
+        )
+        .await;
+        call_mc(
+            &mut r2,
+            &mut w2,
+            2,
+            MC_RESERVAR_TAREFA_ID,
+            json!({ "task_id": "t-2", "expected_version": 1 }),
+        )
+        .await;
+        let t1 = mc.titular_da_reserva("t-1").unwrap();
+        let t2 = mc.titular_da_reserva("t-2").unwrap();
+        let (erro, _) = call_mc(
+            &mut r2,
+            &mut w2,
+            3,
+            MC_RESERVAR_TAREFA_ID,
+            json!({ "task_id": "t-1", "expected_version": 2, "titular_id": t1.clone() }),
+        )
+        .await;
+        assert!(erro);
+        assert_eq!(mc.titular_da_reserva("t-1").as_deref(), Some(t1.as_str()));
+        assert!(t1.starts_with("mcp-"));
+        assert!(t2.starts_with("mcp-"));
+        assert_ne!(t1, t2);
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn mcp_pausa_global_bloqueia_escrita() {
+        let dir = TestDir::new("mc07-pausa");
+        let mc = Arc::new(crate::mc_quadro::StoreMc::abrir(dir.path.join("mc")));
+        let del = Arc::new(crate::mc_delegar::StoreDelegar::abrir(
+            dir.path.join("del"),
+            dir.path.join("wt"),
+        ));
+        mc.salvar_projeto(
+            crate::mc_quadro::ProjetoRegra {
+                repo: "dono/piloto".into(),
+                mcp_habilitado: true,
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+        mc.salvar_tarefa(tarefa_mc_teste("t-1", "dono/piloto"), None, 100)
+            .unwrap();
+        let pausado = Arc::new(AtomicBool::new(true));
+        let (handle, ep, _) = start_mc_test_server(
+            &dir.path,
+            mc,
+            del,
+            pausado,
+            Arc::new(std::sync::atomic::AtomicI64::new(1_000)),
+        )
+        .await;
+        let (mut r, mut w) = connect_and_auth(ep.port, &ep.token).await;
+        let (e1, v1) = call_mc(
+            &mut r,
+            &mut w,
+            1,
+            MC_RESERVAR_TAREFA_ID,
+            json!({ "task_id": "t-1", "expected_version": 1 }),
+        )
+        .await;
+        let (e2, v2) = call_mc(
+            &mut r,
+            &mut w,
+            2,
+            MC_RENOVAR_RESERVA_ID,
+            json!({ "task_id": "t-1", "geracao": 1, "expected_version": 1 }),
+        )
+        .await;
+        let (e3, v3) = call_mc(
+            &mut r,
+            &mut w,
+            3,
+            MC_RELATAR_TAREFA_ID,
+            json!({ "task_id": "t-1", "geracao": 1, "expected_version": 1, "acao": "devolver" }),
+        )
+        .await;
+        assert!(e1 && e2 && e3);
+        assert_eq!(v1["codigo"], "pausa_global");
+        assert_eq!(v2["codigo"], "pausa_global");
+        assert_eq!(v3["codigo"], "pausa_global");
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn mcp_queda_conexao_nao_libera_antes_do_lease() {
+        let dir = TestDir::new("mc07-queda");
+        let mc = Arc::new(crate::mc_quadro::StoreMc::abrir(dir.path.join("mc")));
+        let del = Arc::new(crate::mc_delegar::StoreDelegar::abrir(
+            dir.path.join("del"),
+            dir.path.join("wt"),
+        ));
+        mc.salvar_projeto(
+            crate::mc_quadro::ProjetoRegra {
+                repo: "dono/piloto".into(),
+                mcp_habilitado: true,
+                ..Default::default()
+            },
+            100,
+        )
+        .unwrap();
+        mc.salvar_tarefa(tarefa_mc_teste("t-1", "dono/piloto"), None, 100)
+            .unwrap();
+        let (handle, ep, _) = start_mc_test_server(
+            &dir.path,
+            mc.clone(),
+            del,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::atomic::AtomicI64::new(1_000)),
+        )
+        .await;
+        let (mut r1, mut w1) = connect_and_auth(ep.port, &ep.token).await;
+        let (e1, v1) = call_mc(
+            &mut r1,
+            &mut w1,
+            1,
+            MC_RESERVAR_TAREFA_ID,
+            json!({ "task_id": "t-1", "expected_version": 1, "lease_segundos": 300 }),
+        )
+        .await;
+        assert!(!e1);
+        let ver = v1["version"].as_u64().unwrap();
+        drop(r1);
+        drop(w1);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+
+        let (mut r2, mut w2) = connect_and_auth(ep.port, &ep.token).await;
+        let (e2, v2) = call_mc(
+            &mut r2,
+            &mut w2,
+            2,
+            MC_RESERVAR_TAREFA_ID,
+            json!({ "task_id": "t-1", "expected_version": ver }),
+        )
+        .await;
+        assert!(e2);
+        assert_eq!(v2["codigo"], "ja_reservada");
+        assert!(mc.titular_da_reserva("t-1").is_some());
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn mcp_teto_de_16_conexoes_simultaneas_fecha_excedente() {
+        let dir = TestDir::new("mc07-teto");
+        let mc = Arc::new(crate::mc_quadro::StoreMc::abrir(dir.path.join("mc")));
+        let del = Arc::new(crate::mc_delegar::StoreDelegar::abrir(
+            dir.path.join("del"),
+            dir.path.join("wt"),
+        ));
+        let (handle, ep, _) = start_mc_test_server(
+            &dir.path,
+            mc,
+            del,
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(std::sync::atomic::AtomicI64::new(1_000)),
+        )
+        .await;
+        let mut conns = Vec::new();
+        for _ in 0..MAX_MCP_CONNECTIONS {
+            conns.push(connect_and_auth(ep.port, &ep.token).await);
+        }
+        let mut extra = TcpStream::connect(SocketAddr::from(([127, 0, 0, 1], ep.port)))
+            .await
+            .unwrap();
+        let line = format!("{}\n", json!({ "token": ep.token }));
+        let _ = extra.write_all(line.as_bytes()).await;
+        let mut buf = Vec::new();
+        let res = tokio::time::timeout(Duration::from_secs(2), extra.read_to_end(&mut buf))
+            .await
+            .unwrap();
+        match res {
+            Ok(0) => {}
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::ConnectionReset
+                        | std::io::ErrorKind::ConnectionAborted
+                        | std::io::ErrorKind::BrokenPipe
+                ) => {}
+            other => panic!("conexão excedente deveria ser fechada, obtido: {other:?}"),
+        }
+        assert!(buf.is_empty(), "conexão excedente não deve receber dados");
+        drop(conns);
+        handle.shutdown();
     }
 }
