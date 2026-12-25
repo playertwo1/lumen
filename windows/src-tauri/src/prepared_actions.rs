@@ -76,6 +76,8 @@ pub enum PreparedActionKind {
     ConfirmMemory,
     /// Limpeza proativa de newsletters não lidas recorrentes (confirmação explícita, desfazível).
     NewsletterCleanup,
+    /// Proposta de compromisso detectada em conversa ou e-mail; confirma via `agenda/criar.rs`.
+    AgendaProposal,
 }
 
 /// Estado da geração de rascunho em relação à cota de 10 % (`LOW_QUOTA_PCT`) e ao TTL de 24 h.
@@ -162,6 +164,24 @@ pub struct NewsletterCleanupView {
     pub top_senders: Vec<String>,
 }
 
+/// Metadados higienizados de uma proposta de compromisso em "Esperando você".
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgendaProposalView {
+    pub proposal_id: String,
+    pub title: String,
+    pub date: Option<String>,
+    pub time: Option<String>,
+    pub duration_min: i64,
+    pub complete: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub date_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub time_note: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zone_label: Option<String>,
+}
+
 /// Recibo devolvido depois que o dono confirma, dispensa ou quando o rascunho expira.
 /// Nunca contém texto de mensagem ou rascunho.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -239,6 +259,19 @@ pub enum PreparedPayload {
         capability_summary: String,
         top_senders: Vec<String>,
     },
+    AgendaProposal {
+        proposal_id: String,
+        proposal_token: String,
+        title: String,
+        date: Option<String>,
+        time: Option<String>,
+        duration_min: i64,
+        zone: Option<String>,
+        zone_label: Option<String>,
+        date_note: Option<String>,
+        time_note: Option<String>,
+        complete: bool,
+    },
 }
 
 /// Especificação usada pelas superfícies proativas para registrar uma ação na fila.
@@ -291,6 +324,12 @@ pub struct PreparedActionView {
     /// Detalhes higienizados de limpeza de newsletters (quando `kind == NewsletterCleanup`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub newsletter_cleanup: Option<NewsletterCleanupView>,
+    /// Detalhes higienizados da proposta de compromisso (quando `kind == AgendaProposal`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub agenda_proposal: Option<AgendaProposalView>,
+    /// Chave opaca do aviso proativo de origem (para deduplicar cartões no Hub Avisos).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_notice_id: Option<String>,
     /// Recibo após confirmação, dispensa ou expiração.
     pub receipt: Option<PreparedReceipt>,
 }
@@ -339,6 +378,10 @@ struct PolicyTarget {
 pub fn policy_alert_type(source: ActionSource, kind: PreparedActionKind) -> AlertType {
     match (source, kind) {
         (_, PreparedActionKind::FollowUpDraft) => AlertType::FollowUp,
+        (_, PreparedActionKind::AgendaProposal) => AlertType::Suggestion,
+        (ActionSource::DailyBriefing, PreparedActionKind::WhatsAppApprovalDraft) => {
+            AlertType::Waiting
+        }
         (ActionSource::Email, _) => AlertType::Mail,
         (ActionSource::Promise, _) => AlertType::Promise,
         (ActionSource::Watcher, _) => AlertType::Vigia,
@@ -370,6 +413,9 @@ pub fn policy_target_hash(idempotency_key: &str, payload: &PreparedPayload) -> S
         PreparedPayload::OpenMailDraft { mail_card_id, .. } if !mail_card_id.trim().is_empty() => {
             hash_id("tg", mail_card_id)
         }
+        PreparedPayload::AgendaProposal { proposal_id, .. } if !proposal_id.trim().is_empty() => {
+            hash_id("tg", proposal_id)
+        }
         PreparedPayload::InspectTarget { target, route }
             if route == "integration" && !target.trim().is_empty() =>
         {
@@ -380,6 +426,24 @@ pub fn policy_target_hash(idempotency_key: &str, payload: &PreparedPayload) -> S
         }
         _ => hash_id("tg", idempotency_key),
     }
+}
+
+/// Deriva a chave opaca do aviso proativo correspondente a partir da `idempotency_key`, para o Hub
+/// Avisos deduplicar avisos passivos já projetados em "Esperando você".
+fn source_notice_id_from_key(idempotency_key: &str) -> Option<String> {
+    if let Some(key) = idempotency_key.strip_prefix("proativo:waiting:") {
+        return (!key.is_empty()).then(|| key.to_string());
+    }
+    if let Some(key) = idempotency_key.strip_prefix("proativo:wa-followup:") {
+        return (!key.is_empty()).then(|| key.to_string());
+    }
+    if let Some(proposal_id) = idempotency_key.strip_prefix("proativo:agenda:") {
+        return (!proposal_id.is_empty()).then(|| format!("sug:agenda:{proposal_id}"));
+    }
+    if let Some(mail_id) = idempotency_key.strip_prefix("proativo:email-followup:") {
+        return (!mail_id.is_empty()).then(|| format!("cobrar:{mail_id}:"));
+    }
+    None
 }
 
 fn decision_key_hash(idempotency_key: &str) -> String {
@@ -669,49 +733,51 @@ fn cobranca_email(editado: bool) -> CobrancaEmail {
     }
 }
 
-/// Campos de pré-visualização de um cartão: rascunho, tarefa, passo, memória, recuperação e newsletters.
-type PrevisaoDoCartao = (
-    Option<String>,
-    Option<TaskDraftPayload>,
-    Option<RoutineStepView>,
-    Option<MemoryProposalView>,
-    Option<RoutineRecoveryView>,
-    Option<NewsletterCleanupView>,
-);
+/// Campos de pré-visualização de um cartão: rascunho, tarefa, passo, memória, recuperação,
+/// newsletters e proposta de agenda.
+#[derive(Default)]
+struct PayloadPreviews {
+    draft_preview: Option<String>,
+    task_draft: Option<TaskDraftPayload>,
+    routine_step: Option<RoutineStepView>,
+    memory_proposal: Option<MemoryProposalView>,
+    routine_recovery: Option<RoutineRecoveryView>,
+    newsletter_cleanup: Option<NewsletterCleanupView>,
+    agenda_proposal: Option<AgendaProposalView>,
+}
 
-fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
+fn format_proposal_date_br(iso: &str) -> String {
+    let mut parts = iso.split('-');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(y), Some(m), Some(d), None) if y.len() == 4 && m.len() == 2 && d.len() == 2 => {
+            format!("{d}/{m}/{y}")
+        }
+        _ => iso.to_string(),
+    }
+}
+
+fn preview_from_payload(payload: &PreparedPayload) -> PayloadPreviews {
     match payload {
-        PreparedPayload::OpenMailDraft { draft, .. } => (
-            draft
+        PreparedPayload::OpenMailDraft { draft, .. } => PayloadPreviews {
+            draft_preview: draft
                 .as_deref()
                 .map(|d| clean_text(d, MAX_DRAFT_CHARS))
                 .filter(|d| !d.is_empty()),
-            None,
-            None,
-            None,
-            None,
-            None,
-        ),
-        PreparedPayload::CreateTaskProposal { task } => {
-            (None, Some(task.clone()), None, None, None, None)
-        }
+            ..PayloadPreviews::default()
+        },
+        PreparedPayload::CreateTaskProposal { task } => PayloadPreviews {
+            task_draft: Some(task.clone()),
+            ..PayloadPreviews::default()
+        },
         PreparedPayload::WhatsAppApprovalDraft { draft, .. }
-        | PreparedPayload::FollowUpDraft { draft, .. } => (
-            Some(clean_text(draft, MAX_DRAFT_CHARS)).filter(|d| !d.is_empty()),
-            None,
-            None,
-            None,
-            None,
-            None,
-        ),
-        PreparedPayload::InspectTarget { target, .. } => (
-            Some(clean_text(target, MAX_CONTEXT_CHARS)).filter(|d| !d.is_empty()),
-            None,
-            None,
-            None,
-            None,
-            None,
-        ),
+        | PreparedPayload::FollowUpDraft { draft, .. } => PayloadPreviews {
+            draft_preview: Some(clean_text(draft, MAX_DRAFT_CHARS)).filter(|d| !d.is_empty()),
+            ..PayloadPreviews::default()
+        },
+        PreparedPayload::InspectTarget { target, .. } => PayloadPreviews {
+            draft_preview: Some(clean_text(target, MAX_CONTEXT_CHARS)).filter(|d| !d.is_empty()),
+            ..PayloadPreviews::default()
+        },
         PreparedPayload::RoutineStep {
             routine_name,
             step_index,
@@ -753,7 +819,11 @@ fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
                     .filter(|t| !t.is_empty())
                     .collect(),
             };
-            (draft_preview, None, Some(view), None, None, None)
+            PayloadPreviews {
+                draft_preview,
+                routine_step: Some(view),
+                ..PayloadPreviews::default()
+            }
         }
         PreparedPayload::ConfirmMemory {
             memory_id,
@@ -761,16 +831,16 @@ fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
             value,
             category,
             distinct_days,
-        } => {
-            let view = MemoryProposalView {
+        } => PayloadPreviews {
+            memory_proposal: Some(MemoryProposalView {
                 memory_id: clean_text(memory_id, 64),
                 subject: clean_text(subject, MAX_TITLE_CHARS),
                 value: clean_text(value, MAX_CONTEXT_CHARS),
                 category: clean_text(category, 64),
                 distinct_days: *distinct_days,
-            };
-            (None, None, None, Some(view), None, None)
-        }
+            }),
+            ..PayloadPreviews::default()
+        },
         PreparedPayload::RoutineRecovery {
             routine_id,
             routine_name,
@@ -778,12 +848,8 @@ fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
             label,
             error_category,
             ..
-        } => (
-            None,
-            None,
-            None,
-            None,
-            Some(RoutineRecoveryView {
+        } => PayloadPreviews {
+            routine_recovery: Some(RoutineRecoveryView {
                 routine_id: clean_text(routine_id, 64),
                 routine_name: clean_text(routine_name, MAX_TITLE_CHARS),
                 reason: *reason,
@@ -793,20 +859,15 @@ fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
                     .map(|c| clean_text(c, 48))
                     .filter(|c| !c.is_empty()),
             }),
-            None,
-        ),
+            ..PayloadPreviews::default()
+        },
         PreparedPayload::NewsletterCleanup {
             sender_count,
             capability_summary,
             top_senders,
             ..
-        } => (
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(NewsletterCleanupView {
+        } => PayloadPreviews {
+            newsletter_cleanup: Some(NewsletterCleanupView {
                 sender_count: *sender_count,
                 capability_summary: clean_text(capability_summary, MAX_CONTEXT_CHARS),
                 top_senders: top_senders
@@ -816,7 +877,66 @@ fn preview_from_payload(payload: &PreparedPayload) -> PrevisaoDoCartao {
                     .filter(|s| !s.is_empty())
                     .collect(),
             }),
-        ),
+            ..PayloadPreviews::default()
+        },
+        PreparedPayload::AgendaProposal {
+            proposal_id,
+            title,
+            date,
+            time,
+            duration_min,
+            zone_label,
+            date_note,
+            time_note,
+            complete,
+            ..
+        } => {
+            let clean_title = clean_text(title, MAX_TITLE_CHARS);
+            let clean_date = date
+                .as_deref()
+                .map(|d| clean_text(d, 16))
+                .filter(|d| !d.is_empty());
+            let clean_time = time
+                .as_deref()
+                .map(|t| clean_text(t, 16))
+                .filter(|t| !t.is_empty());
+            let when_text = match (clean_date.as_deref(), clean_time.as_deref()) {
+                (Some(d), Some(t)) => format!("{} às {t}", format_proposal_date_br(d)),
+                (Some(d), None) => format!("{} · horário pendente", format_proposal_date_br(d)),
+                (None, Some(t)) => format!("Data pendente · {t}"),
+                (None, None) => "Data e horário pendentes na Agenda".to_string(),
+            };
+            let preview_line = if clean_title.is_empty() {
+                when_text
+            } else {
+                format!("{clean_title} · {when_text}")
+            };
+            PayloadPreviews {
+                draft_preview: Some(clean_text(&preview_line, MAX_CONTEXT_CHARS))
+                    .filter(|d| !d.is_empty()),
+                agenda_proposal: Some(AgendaProposalView {
+                    proposal_id: clean_text(proposal_id, 64),
+                    title: clean_title,
+                    date: clean_date,
+                    time: clean_time,
+                    duration_min: *duration_min,
+                    complete: *complete,
+                    date_note: date_note
+                        .as_deref()
+                        .map(|n| clean_text(n, 64))
+                        .filter(|n| !n.is_empty()),
+                    time_note: time_note
+                        .as_deref()
+                        .map(|n| clean_text(n, 64))
+                        .filter(|n| !n.is_empty()),
+                    zone_label: zone_label
+                        .as_deref()
+                        .map(|z| clean_text(z, 64))
+                        .filter(|z| !z.is_empty()),
+                }),
+                ..PayloadPreviews::default()
+            }
+        }
     }
 }
 
@@ -951,12 +1071,30 @@ impl PreparedActionStore {
                 self.persist_locked(&inner);
             }
 
-            if let Some(existing) = inner.items.values().find(|r| {
+            if let Some(existing) = inner.items.values_mut().find(|r| {
                 r.idempotency_key == spec.idempotency_key
                     && (!r.view.state.is_terminal()
                         || (r.view.state == CardState::Expired
                             && is_within_expired_window(&r.view, now_ms)))
             }) {
+                // Mantém o token de uso único da proposta de agenda sincronizado enquanto aguarda.
+                if existing.view.state == CardState::Awaiting {
+                    if let (
+                        PreparedPayload::AgendaProposal {
+                            proposal_token: stored_tok,
+                            ..
+                        },
+                        PreparedPayload::AgendaProposal {
+                            proposal_token: fresh_tok,
+                            ..
+                        },
+                    ) = (&mut existing.payload, &spec.payload)
+                    {
+                        if !fresh_tok.is_empty() && stored_tok != fresh_tok {
+                            *stored_tok = fresh_tok.clone();
+                        }
+                    }
+                }
                 (Ok(existing.view.clone()), expired)
             } else {
                 let kh = decision_key_hash(&spec.idempotency_key);
@@ -971,16 +1109,10 @@ impl PreparedActionStore {
                             random_hex(12).map_err(|_| PreparedActionError::Internal)?
                         );
                         let token = random_hex(16).map_err(|_| PreparedActionError::Internal)?;
-                        let (
-                            draft_preview,
-                            task_draft,
-                            routine_step,
-                            memory_proposal,
-                            routine_recovery,
-                            newsletter_cleanup,
-                        ) = preview_from_payload(&spec.payload);
+                        let previews = preview_from_payload(&spec.payload);
                         let expires_at_ms =
                             spec.ttl_ms.map(|ttl| now_ms.saturating_add(ttl.max(1)));
+                        let source_notice_id = source_notice_id_from_key(&spec.idempotency_key);
 
                         let mut rec = Record {
                             view: PreparedActionView {
@@ -995,13 +1127,15 @@ impl PreparedActionStore {
                                 created_at_ms: now_ms,
                                 expires_at_ms,
                                 decision_token: None,
-                                draft_preview,
+                                draft_preview: previews.draft_preview,
                                 draft_full: draft_full_for_editor(&spec.payload),
-                                task_draft,
-                                routine_step,
-                                memory_proposal,
-                                routine_recovery,
-                                newsletter_cleanup,
+                                task_draft: previews.task_draft,
+                                routine_step: previews.routine_step,
+                                memory_proposal: previews.memory_proposal,
+                                routine_recovery: previews.routine_recovery,
+                                newsletter_cleanup: previews.newsletter_cleanup,
+                                agenda_proposal: previews.agenda_proposal,
+                                source_notice_id,
                                 receipt: None,
                             },
                             token: Some(token.clone()),
@@ -1525,7 +1659,7 @@ impl PreparedActionStore {
                 _ => return Err(PreparedActionError::Internal),
             }
             let token = random_hex(16).map_err(|_| PreparedActionError::Internal)?;
-            let (draft_preview, _, _, _, _, _) = preview_from_payload(&rec.payload);
+            let draft_preview = preview_from_payload(&rec.payload).draft_preview;
             let kh = decision_key_hash(&rec.idempotency_key);
             let target = rec.policy_target();
             rec.view.state = CardState::Awaiting;
@@ -1597,6 +1731,60 @@ impl PreparedActionStore {
             inner.items.remove(&id);
             inner.order.retain(|existing| existing != &id);
         }
+    }
+
+    /// Remove cartões `Awaiting` cuja `idempotency_key` começa com `prefix` mas não está mais no
+    /// conjunto ativo (ex.: aviso dispensado, conversa respondida ou proposta da Agenda concluída).
+    pub fn reconcile_live_prefix(
+        &self,
+        prefix: &str,
+        active_keys: &std::collections::HashSet<String>,
+    ) {
+        let mut inner = self.lock();
+        let stale_ids: Vec<String> = inner
+            .items
+            .iter()
+            .filter_map(|(id, rec)| {
+                if rec.view.state == CardState::Awaiting
+                    && rec.idempotency_key.starts_with(prefix)
+                    && !active_keys.contains(&rec.idempotency_key)
+                {
+                    Some(id.clone())
+                } else {
+                    None
+                }
+            })
+            .collect();
+        for id in stale_ids {
+            inner.items.remove(&id);
+            inner.order.retain(|existing| existing != &id);
+        }
+    }
+
+    /// Atualiza o token de uso único da proposta de agenda após falha transitória com rollback.
+    pub fn refresh_agenda_proposal_token(&self, id: &str, new_token: String) {
+        if new_token.is_empty() {
+            return;
+        }
+        let mut inner = self.lock();
+        if let Some(rec) = inner.items.get_mut(id) {
+            if let PreparedPayload::AgendaProposal { proposal_token, .. } = &mut rec.payload {
+                *proposal_token = new_token;
+            }
+        }
+    }
+
+    /// Retorna `(proposal_id, proposal_token)` quando o cartão é uma proposta de agenda.
+    pub fn agenda_proposal_ref(&self, id: &str) -> Option<(String, String)> {
+        let inner = self.lock();
+        inner.items.get(id).and_then(|rec| match &rec.payload {
+            PreparedPayload::AgendaProposal {
+                proposal_id,
+                proposal_token,
+                ..
+            } => Some((proposal_id.clone(), proposal_token.clone())),
+            _ => None,
+        })
     }
 
     /// Confirma uma proposta de tarefa comparando opcionalmente `(text, due_date)` contra o
@@ -1793,8 +1981,8 @@ pub fn emit_changed(app: &AppHandle) {
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "prepared-actions-changed", ());
 }
 
-/// Sincroniza ações preparadas derivadas sob demanda (e-mails, promessas, vigias) sem disparar
-/// chamadas ao modelo nem timers em segundo plano.
+/// Sincroniza ações preparadas derivadas sob demanda (e-mails, promessas, conversas esperando,
+/// cobranças, propostas da Agenda e vigias) sem disparar chamadas ao modelo nem timers em segundo plano.
 fn sync_live_sources(now: i64) {
     for spec in crate::mail::quadro::prepared_action_specs(now) {
         let _ = global_store().propose(spec, now);
@@ -1802,7 +1990,40 @@ fn sync_live_sources(now: i64) {
     for spec in crate::proativo::prepared_promise_specs(now) {
         let _ = global_store().propose(spec, now);
     }
-    for spec in crate::proativo::prepared_email_followup_specs(now) {
+    let waiting_specs = crate::proativo::prepared_waiting_specs(now);
+    let active_waiting_keys: std::collections::HashSet<String> = waiting_specs
+        .iter()
+        .map(|s| s.idempotency_key.clone())
+        .collect();
+    global_store().reconcile_live_prefix("proativo:waiting:", &active_waiting_keys);
+    for spec in waiting_specs {
+        let _ = global_store().propose(spec, now);
+    }
+    let email_followup_specs = crate::proativo::prepared_email_followup_specs(now);
+    let active_email_followup_keys: std::collections::HashSet<String> = email_followup_specs
+        .iter()
+        .map(|s| s.idempotency_key.clone())
+        .collect();
+    global_store().reconcile_live_prefix("proativo:email-followup:", &active_email_followup_keys);
+    for spec in email_followup_specs {
+        let _ = global_store().propose(spec, now);
+    }
+    let wa_followup_specs = crate::proativo::prepared_whatsapp_followup_specs(now);
+    let active_wa_followup_keys: std::collections::HashSet<String> = wa_followup_specs
+        .iter()
+        .map(|s| s.idempotency_key.clone())
+        .collect();
+    global_store().reconcile_live_prefix("proativo:wa-followup:", &active_wa_followup_keys);
+    for spec in wa_followup_specs {
+        let _ = global_store().propose(spec, now);
+    }
+    let agenda_specs = crate::proativo::prepared_agenda_proposal_specs(now);
+    let active_agenda_keys: std::collections::HashSet<String> = agenda_specs
+        .iter()
+        .map(|s| s.idempotency_key.clone())
+        .collect();
+    global_store().reconcile_live_prefix("proativo:agenda:", &active_agenda_keys);
+    for spec in agenda_specs {
         let _ = global_store().propose(spec, now);
     }
     for spec in crate::vigia::prepared_watcher_specs() {
@@ -1957,13 +2178,17 @@ pub async fn prepared_actions_execute(
             promise_id.as_deref(),
             now,
         ) {
-            Ok(()) => (
-                CardState::Confirmed,
-                "Rascunho preparado no quadro. Revise e clique em Aprovar para abrir o Approval Gate."
-                    .to_string(),
-                Some(chat_id),
-                Some("kanban".to_string()),
-            ),
+            Ok(()) => {
+                let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
+                let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
+                (
+                    CardState::Confirmed,
+                    "Rascunho preparado no quadro. Revise e clique em Aprovar para abrir o Approval Gate."
+                        .to_string(),
+                    Some(chat_id),
+                    Some("kanban".to_string()),
+                )
+            }
             Err(err) => (CardState::Failed, err, Some(chat_id), None),
         },
         PreparedPayload::FollowUpDraft {
@@ -1974,13 +2199,17 @@ pub async fn prepared_actions_execute(
         } => {
             if let Some(cid) = chat_id {
                 match crate::proativo::stage_whatsapp_draft_for_approval(&cid, &draft, None, now) {
-                    Ok(()) => (
-                        CardState::Confirmed,
-                        "Rascunho de cobrança preparado no quadro para o Approval Gate."
-                            .to_string(),
-                        Some(cid),
-                        Some("kanban".to_string()),
-                    ),
+                    Ok(()) => {
+                        let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
+                        let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
+                        (
+                            CardState::Confirmed,
+                            "Rascunho de cobrança preparado no quadro para o Approval Gate."
+                                .to_string(),
+                            Some(cid),
+                            Some("kanban".to_string()),
+                        )
+                    }
                     Err(err) => (CardState::Failed, err, Some(cid), None),
                 }
             } else if let Some(mid) = mail_card_id {
@@ -2035,8 +2264,7 @@ pub async fn prepared_actions_execute(
         PreparedPayload::InspectTarget { target, route } => {
             if route == "external_url" {
                 let cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
-                let (classe, na_lista) =
-                    crate::web::radar::classificar_para_config(&target, &cfg);
+                let (classe, na_lista) = crate::web::radar::classificar_para_config(&target, &cfg);
                 let decisao = crate::web::radar::decidir_acesso(
                     &target,
                     classe,
@@ -2157,6 +2385,72 @@ pub async fn prepared_actions_execute(
                 Err(err) => (CardState::Failed, err, None, None),
             }
         }
+        PreparedPayload::AgendaProposal {
+            proposal_id,
+            proposal_token,
+            title,
+            date,
+            time,
+            duration_min,
+            zone,
+            complete,
+            ..
+        } => {
+            if complete && !title.trim().is_empty() {
+                if let (Some(date), Some(time)) = (date, time) {
+                    let outcome = crate::agenda::confirm_proposal_from_queue(
+                        &app,
+                        crate::agenda::criar::CreateInput {
+                            id: proposal_id.clone(),
+                            token: proposal_token,
+                            title,
+                            date,
+                            time,
+                            duration_min,
+                            zone,
+                            guests: Vec::new(),
+                            confirmed: true,
+                            guests_confirmed: false,
+                        },
+                    )
+                    .await;
+                    if outcome.created.is_some() {
+                        crate::proativo::dismiss_notice_silently(&format!(
+                            "sug:agenda:{proposal_id}"
+                        ));
+                        let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
+                        (
+                            CardState::Confirmed,
+                            "Evento criado no Google Agenda após sua confirmação.".to_string(),
+                            Some(proposal_id),
+                            None,
+                        )
+                    } else {
+                        if let Some(fresh_tok) = outcome.token {
+                            global_store().refresh_agenda_proposal_token(&id, fresh_tok);
+                        }
+                        let err = outcome.error.unwrap_or_else(|| {
+                            "Não foi possível criar o evento agora.".to_string()
+                        });
+                        (CardState::Failed, err, Some(proposal_id), None)
+                    }
+                } else {
+                    (
+                        CardState::Confirmed,
+                        "Abrindo proposta na Agenda para você completar.".to_string(),
+                        Some(proposal_id),
+                        Some("agenda".to_string()),
+                    )
+                }
+            } else {
+                (
+                    CardState::Confirmed,
+                    "Abrindo proposta na Agenda para você completar.".to_string(),
+                    Some(proposal_id),
+                    Some("agenda".to_string()),
+                )
+            }
+        }
     };
 
     let transient_failure = outcome == CardState::Failed
@@ -2203,11 +2497,15 @@ pub fn prepared_actions_dismiss(
         return Err("pedido inválido".into());
     }
     let now = now_ms();
+    let agenda_ref = global_store().agenda_proposal_ref(&id);
     let (card, routine_info) = global_store()
         .dismiss_with_routine_info(&id, &token, now)
         .map_err(|e| e.to_string())?;
     if let Some((routine_id, step_index)) = routine_info {
         crate::rotinas::dispensar_passo_pendente(&routine_id, step_index, now);
+    }
+    if let Some((proposal_id, proposal_token)) = agenda_ref {
+        let _ = crate::agenda::dismiss_proposal_from_queue(&proposal_id, &proposal_token);
     }
     emit_changed(&app);
     Ok(card)
@@ -4232,5 +4530,103 @@ mod tests {
                 assert!(res.is_err(), "card {i} should hit cap");
             }
         }
+    }
+
+    #[test]
+    fn agenda_proposal_serializes_preview_source_notice_id_and_reconciles() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "proativo:agenda:ev-1234567890abcdef".to_string(),
+            source: ActionSource::PreMeeting,
+            kind: PreparedActionKind::AgendaProposal,
+            title: "Reunião de alinhamento".to_string(),
+            context: "De Ana Sintética · 08/12/2026 às 15:00".to_string(),
+            action_label: "Criar na Agenda".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::AgendaProposal {
+                proposal_id: "ev-1234567890abcdef".to_string(),
+                proposal_token: "tok-prop-1".to_string(),
+                title: "Reunião de alinhamento".to_string(),
+                date: Some("2026-12-08".to_string()),
+                time: Some("15:00".to_string()),
+                duration_min: 60,
+                zone: Some("America/Sao_Paulo".to_string()),
+                zone_label: Some("Brasília".to_string()),
+                date_note: None,
+                time_note: None,
+                complete: true,
+            },
+        };
+        let card = store.propose(spec.clone(), now).expect("propose agenda");
+        assert_eq!(card.kind, PreparedActionKind::AgendaProposal);
+        assert_eq!(
+            card.source_notice_id.as_deref(),
+            Some("sug:agenda:ev-1234567890abcdef")
+        );
+        let proposal_view = card
+            .agenda_proposal
+            .as_ref()
+            .expect("agenda_proposal metadata");
+        assert_eq!(proposal_view.proposal_id, "ev-1234567890abcdef");
+        assert_eq!(proposal_view.date.as_deref(), Some("2026-12-08"));
+        assert_eq!(proposal_view.time.as_deref(), Some("15:00"));
+        assert!(proposal_view.complete);
+        assert_eq!(
+            card.draft_preview.as_deref(),
+            Some("Reunião de alinhamento · 08/12/2026 às 15:00")
+        );
+
+        // Token atualizado em nova sincronização enquanto Awaiting.
+        let mut refreshed = spec;
+        if let PreparedPayload::AgendaProposal {
+            ref mut proposal_token,
+            ..
+        } = refreshed.payload
+        {
+            *proposal_token = "tok-prop-2".to_string();
+        }
+        let _ = store.propose(refreshed, now + 100).expect("refresh token");
+        assert_eq!(
+            store.agenda_proposal_ref(&card.id),
+            Some(("ev-1234567890abcdef".to_string(), "tok-prop-2".to_string()))
+        );
+
+        // Reconciliação remove o cartão quando a proposta deixa de estar pendente.
+        let empty = std::collections::HashSet::new();
+        store.reconcile_live_prefix("proativo:agenda:", &empty);
+        assert!(store.list(now + 200).is_empty());
+    }
+
+    #[test]
+    fn reconcile_live_prefix_only_removes_stale_awaiting_matching_prefix() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+        let waiting = crate::proativo::motor::waiting_prepared_action(
+            "espera:c1:m1",
+            "c1",
+            "Ana Sintética",
+            "Consegue me responder?",
+            "Consigo sim, te mando hoje.",
+        );
+        let wa_followup = crate::proativo::motor::whatsapp_followup_prepared_action(
+            "cobrar:c2:m2",
+            "c2",
+            "Bruno Sintético",
+            "Sem resposta há 2 dias",
+            "Olá! Passando para retomar nossa conversa.",
+        );
+        let w_card = store.propose(waiting, now).expect("waiting");
+        let f_card = store.propose(wa_followup, now).expect("wa followup");
+        assert_eq!(w_card.source_notice_id.as_deref(), Some("espera:c1:m1"));
+        assert_eq!(f_card.source_notice_id.as_deref(), Some("cobrar:c2:m2"));
+        assert_eq!(store.list(now + 10).len(), 2);
+
+        // Reconciliar waiting com conjunto vazio remove só o cartão waiting e mantém wa-followup.
+        store.reconcile_live_prefix("proativo:waiting:", &std::collections::HashSet::new());
+        let remaining = store.list(now + 20);
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].id, f_card.id);
     }
 }

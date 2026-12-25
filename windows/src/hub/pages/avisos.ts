@@ -48,6 +48,7 @@ import {
   buildPreparedActionChatContext,
   EsperandoVoceBridge,
   isActionExpired,
+  isActionPending,
   type PreparedActionView,
   type SourceFilter,
 } from "../../core/esperando-voce";
@@ -421,6 +422,14 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                     res.value.nextRoute === "vigia"
                   ) {
                     ctx.navigate(res.value.nextRoute);
+                  } else if (res.value.nextRoute === "agenda") {
+                    const proposalId =
+                      res.value.card.receipt?.targetRef ??
+                      item.agendaProposal?.proposalId;
+                    ctx.navigate(
+                      "agenda",
+                      proposalId ? { proposalId } : undefined,
+                    );
                   }
                 })
                 .finally(() => {
@@ -590,6 +599,37 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     return buscarEsperando(showLoading);
   }
 
+  function queuedNoticeMatchers(): {
+    exact: Set<string>;
+    prefixes: string[];
+  } {
+    const now = Date.now();
+    const exact = new Set<string>();
+    const prefixes: string[] = [];
+    for (const item of preparedItems) {
+      if (!isActionPending(item, now)) continue;
+      if (item.sourceNoticeId) {
+        if (item.sourceNoticeId.endsWith(":")) {
+          prefixes.push(item.sourceNoticeId);
+        } else {
+          exact.add(item.sourceNoticeId);
+        }
+      }
+      if (item.agendaProposal?.proposalId) {
+        exact.add(`sug:agenda:${item.agendaProposal.proposalId}`);
+      }
+    }
+    return { exact, prefixes };
+  }
+
+  function isNoticeQueued(
+    a: Aviso,
+    matchers: { exact: Set<string>; prefixes: string[] },
+  ): boolean {
+    if (matchers.exact.has(a.id)) return true;
+    return matchers.prefixes.some((p) => a.id.startsWith(p));
+  }
+
   function buscarEsperando(showLoading = false) {
     if (left) return Promise.resolve();
     if (showLoading) {
@@ -599,6 +639,8 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     }
     return EsperandoVoceBridge.list().then((res) => {
       if (left) return;
+      const before = queuedNoticeMatchers();
+      const beforeSig = `${[...before.exact].sort().join("|")}::${[...before.prefixes].sort().join("|")}`;
       preparedLoading = false;
       if (res.ok) {
         preparedItems = res.value;
@@ -607,6 +649,11 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         preparedError = res.error;
       }
       drawEsperando();
+      if (view) {
+        const after = queuedNoticeMatchers();
+        const afterSig = `${[...after.exact].sort().join("|")}::${[...after.prefixes].sort().join("|")}`;
+        if (beforeSig !== afterSig) draw();
+      }
     });
   }
 
@@ -1005,6 +1052,28 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       );
       routineBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
       actions.append(routineBtn);
+    }
+    if (a.kind === "promise") {
+      const promiseBtn = contextualButton(
+        "Ver promessa",
+        context,
+        () => {
+          void Bridge.proativoRegistrar("promise", "clicou");
+          if (a.promiseId) {
+            focusPromise(a.promiseId);
+          } else {
+            const firstPromise = getFocusable(promisesBox)[0];
+            if (firstPromise) {
+              scrollIntoViewRespectingMotion(firstPromise, { block: "center" });
+              firstPromise.focus?.();
+            }
+          }
+        },
+        "primary",
+        true,
+      );
+      promiseBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
+      actions.append(promiseBtn);
     }
     const hasFeedbackDisclosure =
       a.kind === "waiting" ||
@@ -1547,6 +1616,11 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     redrawPreservingFocus(
       noticesBox,
       () => {
+        const queued = queuedNoticeMatchers();
+        const visibleAvisos = v.avisos.filter(
+          (a) => !isNoticeQueued(a, queued),
+        );
+        noticesBox.hidden = v.avisos.length > 0 && visibleAvisos.length === 0;
         noticesHeadingEl = sectionHeading(t("Notices"), "av-title");
         noticesHeadingEl.tabIndex = -1;
         noticesBox.append(noticesHeadingEl);
@@ -1566,7 +1640,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           emptyCard.classList.add("hub-state-compact");
           noticesBox.append(emptyCard);
         }
-        for (const a of v.avisos) noticesBox.append(noticeCard(a));
+        for (const a of visibleAvisos) noticesBox.append(noticeCard(a));
       },
       {
         fallback: () =>

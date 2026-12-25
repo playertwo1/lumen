@@ -216,6 +216,62 @@ pub(crate) fn pending_proposal_ids() -> Vec<String> {
     .collect()
 }
 
+/// Propostas de evento pendentes cujos ids aparecem em `ids`, cada uma com seu token de uso único
+/// (sem descartar tokens de outras propostas abertas na página Agenda). Só leitura.
+pub(crate) fn pending_proposals_for_ids(ids: &std::collections::HashSet<String>) -> Vec<Proposal> {
+    if ids.is_empty() {
+        return Vec::new();
+    }
+    let ctx = ctx_now();
+    let list = candidates(ctx.now_ms);
+    let mut g = gate();
+    let snapshot: Vec<String> = g.done_ids();
+    proposta::scan(&list, ctx, &|id| snapshot.iter().any(|d| d == id), |id| {
+        if ids.contains(id) {
+            g.token_for(id)
+        } else {
+            String::new()
+        }
+    })
+    .into_iter()
+    .filter(|p| ids.contains(&p.id) && !p.token.is_empty())
+    .collect()
+}
+
+/// Confirma uma proposta vinda da fila "Esperando você" exclusivamente via `criar::create` e seu
+/// token de uso único. Nunca cria evento sem confirmação explícita.
+pub(crate) async fn confirm_proposal_from_queue(
+    app: &AppHandle,
+    input: CreateInput,
+) -> CreateOutcome {
+    if input.id.len() > 64 || input.token.len() > 128 || input.guests.len() > 40 {
+        return CreateOutcome {
+            created: None,
+            error: Some("pedido inválido".into()),
+            token: None,
+        };
+    }
+    let outcome = criar::create(&GoogleCreator, &GATE, input, now_utc_ms()).await;
+    if outcome.created.is_some() {
+        crate::google::notify_agenda_changed(app);
+    }
+    outcome
+}
+
+/// Dispensa uma proposta de evento a partir da fila "Esperando você" consumindo o token de uso único.
+pub(crate) fn dismiss_proposal_from_queue(id: &str, token: &str) -> bool {
+    if id.len() > 64 || token.len() > 128 {
+        return false;
+    }
+    let mut g = gate();
+    if g.take(id, token) {
+        g.mark_done(id);
+        true
+    } else {
+        false
+    }
+}
+
 /// As propostas de evento de agora, cada uma com o token de uso único. Só leitura: nada é criado.
 #[tauri::command]
 pub fn agenda_proposals(window: WebviewWindow) -> Result<Vec<Proposal>, String> {
@@ -280,6 +336,8 @@ pub fn agenda_dismiss(window: WebviewWindow, id: String, token: String) -> Resul
     let mut g = gate();
     if g.take(&id, &token) {
         g.mark_done(&id);
+        drop(g);
+        crate::prepared_actions::emit_changed(window.app_handle());
         Ok(())
     } else {
         Err("O pedido não pertence a esta proposta. Nada foi mudado.".into())
@@ -299,6 +357,7 @@ pub async fn agenda_create(
     let outcome = criar::create(&GoogleCreator, &GATE, input, now_utc_ms()).await;
     if outcome.created.is_some() {
         crate::google::notify_agenda_changed(window.app_handle());
+        crate::prepared_actions::emit_changed(window.app_handle());
     }
     Ok(outcome)
 }

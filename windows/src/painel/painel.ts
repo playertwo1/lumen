@@ -4935,6 +4935,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
               select("whatsapp");
             } else if (res.value.nextRoute === "vigia") {
               void Bridge.openSettingsWindow("vigia");
+            } else if (res.value.nextRoute === "agenda") {
+              void Bridge.openSettingsWindow("agenda");
             }
           })
           .finally(() => {

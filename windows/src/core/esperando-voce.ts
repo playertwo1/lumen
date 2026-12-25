@@ -24,7 +24,20 @@ export type PreparedActionKind =
   | "routine_step"
   | "routine_recovery"
   | "confirm_memory"
-  | "newsletter_cleanup";
+  | "newsletter_cleanup"
+  | "agenda_proposal";
+
+export interface AgendaProposalView {
+  proposalId: string;
+  title: string;
+  date: string | null;
+  time: string | null;
+  durationMin: number;
+  complete: boolean;
+  dateNote?: string | null;
+  timeNote?: string | null;
+  zoneLabel?: string | null;
+}
 
 export interface NewsletterCleanupView {
   senderCount: number;
@@ -109,6 +122,8 @@ export interface PreparedActionView {
   routineRecovery?: RoutineRecoveryView | null;
   memoryProposal?: MemoryProposalView | null;
   newsletterCleanup?: NewsletterCleanupView | null;
+  agendaProposal?: AgendaProposalView | null;
+  sourceNoticeId?: string | null;
   receipt: PreparedReceipt | null;
 }
 

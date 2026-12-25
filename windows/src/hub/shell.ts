@@ -358,6 +358,7 @@ export interface HubNavigationTarget {
   noteId?: string;
   cardId?: string;
   promiseId?: string;
+  proposalId?: string;
   expandSetup?: boolean;
   focusTestBox?: boolean;
 }

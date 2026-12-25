@@ -45,7 +45,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, WebviewWindow};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use self::dose::{Clock, Kind, SystemClock};
 use self::estado::{hash_id, AState, Aviso, PState, RuleKind, State, SuppressionRule};
@@ -1649,8 +1649,24 @@ pub fn proativo_dismiss(window: WebviewWindow, id: String) -> Result<View, Strin
             let target = (!chat_id.is_empty()).then_some(chat_id.as_str());
             politica::record_now(alert_type, target, politica::Outcome::Dispensou);
         }
+        crate::prepared_actions::emit_changed(window.app_handle());
     }
     res
+}
+
+/// Marca um aviso aberto como `Dismissed` sem gerar erro se já foi tratado (usado ao concluir uma
+/// ação preparada correspondente na fila "Esperando você").
+pub(crate) fn dismiss_notice_silently(key: &str) {
+    let mut rt = runtime();
+    if let Some(aviso) = rt
+        .state
+        .avisos
+        .iter_mut()
+        .find(|a| a.key == key && a.state == AState::New)
+    {
+        aviso.state = AState::Dismissed;
+        persist(&rt.state);
+    }
 }
 
 /// Registra um resultado opaco vindo da ilha ou do Hub.
@@ -2124,6 +2140,125 @@ pub fn prepared_email_followup_specs(
         .collect()
 }
 
+/// Especificações `WhatsAppApprovalDraft` para avisos `Kind::Waiting` abertos (`AState::New`) que
+/// já possuem um rascunho vivo (`resposta::live_draft`) na cópia cifrada. Nunca chama modelo.
+pub fn prepared_waiting_specs(now: i64) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    let open_waiting: Vec<estado::Aviso> = runtime()
+        .state
+        .avisos
+        .iter()
+        .filter(|a| a.kind == Kind::Waiting && a.state == AState::New)
+        .cloned()
+        .collect();
+    if open_waiting.is_empty() {
+        return Vec::new();
+    }
+    crate::whatsapp::pessoal::with_store(|store| {
+        let mut out = Vec::new();
+        for a in &open_waiting {
+            let Some(loc) = locate(store, &a.chat_id) else {
+                continue;
+            };
+            let Some(draft_item) = resposta::live_draft(store, &loc.chat, now) else {
+                continue;
+            };
+            if draft_item.text.trim().is_empty() {
+                continue;
+            }
+            let last_msg = loc
+                .copy
+                .messages
+                .iter()
+                .find(|m| m.id == a.ref_id)
+                .or_else(|| loc.copy.messages.last())
+                .map(|m| m.text.as_str())
+                .unwrap_or("");
+            out.push(motor::waiting_prepared_action(
+                &a.key,
+                &a.chat_id,
+                &loc.name,
+                last_msg,
+                &draft_item.text,
+            ));
+        }
+        out
+    })
+    .unwrap_or_default()
+}
+
+/// Especificações `FollowUpDraft` (`chat_id: Some(...)`) para cobranças proativas de WhatsApp
+/// ainda abertas (`Kind::FollowUp`, `AState::New`, sem prefixo `em-`). Usa o rascunho vivo se já
+/// existir ou o modelo determinístico local, sem chamar LLM.
+pub fn prepared_whatsapp_followup_specs(
+    now: i64,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    let open_followups: Vec<estado::Aviso> = runtime()
+        .state
+        .avisos
+        .iter()
+        .filter(|a| {
+            a.kind == Kind::FollowUp && a.state == AState::New && !a.chat_id.starts_with("em-")
+        })
+        .cloned()
+        .collect();
+    if open_followups.is_empty() {
+        return Vec::new();
+    }
+    crate::whatsapp::pessoal::with_store(|store| {
+        let mut out = Vec::new();
+        for a in &open_followups {
+            let Some(loc) = locate(store, &a.chat_id) else {
+                continue;
+            };
+            let Some(last) = loc.copy.messages.last() else {
+                continue;
+            };
+            let target = (!a.ref_id.is_empty())
+                .then(|| loc.copy.messages.iter().find(|m| m.id == a.ref_id))
+                .flatten()
+                .or_else(|| loc.copy.messages.iter().rev().find(|m| m.from_me))
+                .unwrap_or(last);
+            let (summary_prefix, deterministic_draft) =
+                build_whatsapp_followup_draft(&target.text, target.ts, now);
+            let draft = resposta::live_draft(store, &loc.chat, now)
+                .map(|d| d.text.trim())
+                .filter(|t| !t.is_empty())
+                .map(str::to_string)
+                .unwrap_or(deterministic_draft);
+            out.push(motor::whatsapp_followup_prepared_action(
+                &a.key,
+                &a.chat_id,
+                &loc.name,
+                summary_prefix.trim(),
+                &draft,
+            ));
+        }
+        out
+    })
+    .unwrap_or_default()
+}
+
+/// Especificações `AgendaProposal` para propostas pendentes em `agenda` que correspondem a avisos
+/// `sug:agenda:*` ainda abertos (`AState::New`). Só leitura: nunca cria evento.
+pub fn prepared_agenda_proposal_specs(
+    _now: i64,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    let open_proposal_ids: std::collections::HashSet<String> = runtime()
+        .state
+        .avisos
+        .iter()
+        .filter(|a| a.kind == Kind::Suggestion && a.state == AState::New)
+        .filter_map(|a| a.key.strip_prefix("sug:agenda:").map(str::to_string))
+        .collect();
+    if open_proposal_ids.is_empty() {
+        return Vec::new();
+    }
+    crate::agenda::pending_proposals_for_ids(&open_proposal_ids)
+        .iter()
+        .map(motor::agenda_proposal_prepared_action)
+        .collect()
+}
+
 /// O limite de "conversa esperando" de uma conversa, em horas (1 a 72).
 #[tauri::command]
 pub fn proativo_set_limit(
@@ -2170,6 +2305,45 @@ fn followup_elapsed_label(now: i64, msg_ts: i64) -> String {
     }
 }
 
+fn build_whatsapp_followup_draft(target_text: &str, target_ts: i64, now: i64) -> (String, String) {
+    let elapsed = followup_elapsed_label(now, target_ts);
+    let trimmed = target_text.trim();
+    let media_phrase = followup_media_phrase(trimmed);
+    let body_for_excerpt = if media_phrase.is_some() {
+        ""
+    } else if let Some(rest) = trimmed.strip_prefix("[áudio]") {
+        rest.trim()
+    } else {
+        trimmed
+    };
+    let clean_excerpt =
+        crate::whatsapp::rascunho_tool::clean_single_line(body_for_excerpt, FOLLOWUP_EXCERPT_CHARS);
+
+    if let Some(media) = media_phrase {
+        (
+            format!("Sem resposta {elapsed} para {media} enviada "),
+            format!("Olá! Passando para saber se conseguiu ver {media} que enviei."),
+        )
+    } else if !clean_excerpt.is_empty() {
+        let draft = if clean_excerpt.ends_with('?') {
+            format!("Olá! Passando para retomar minha mensagem: “{clean_excerpt}”")
+        } else {
+            format!(
+                "Olá! Passando para saber se conseguiu ver minha mensagem sobre “{clean_excerpt}”."
+            )
+        };
+        (
+            format!("Sem resposta {elapsed} sobre “{clean_excerpt}” "),
+            draft,
+        )
+    } else {
+        (
+            format!("Sem resposta {elapsed} desde sua última mensagem "),
+            format!("Olá! Passando para saber se conseguiu ver a mensagem que enviei {elapsed}."),
+        )
+    }
+}
+
 /// Prepara um rascunho local de cobrança no quadro (nunca envia nada nem chama modelo).
 fn prepare_followup_draft(
     store: &mut Store,
@@ -2203,42 +2377,7 @@ fn prepare_followup_draft(
         )
     };
 
-    let elapsed = followup_elapsed_label(now, target_ts);
-    let trimmed = target_text.trim();
-    let media_phrase = followup_media_phrase(trimmed);
-    let body_for_excerpt = if media_phrase.is_some() {
-        ""
-    } else if let Some(rest) = trimmed.strip_prefix("[áudio]") {
-        rest.trim()
-    } else {
-        trimmed
-    };
-    let clean_excerpt =
-        crate::whatsapp::rascunho_tool::clean_single_line(body_for_excerpt, FOLLOWUP_EXCERPT_CHARS);
-
-    let (summary_prefix, draft) = if let Some(media) = media_phrase {
-        (
-            format!("Sem resposta {elapsed} para {media} enviada "),
-            format!("Olá! Passando para saber se conseguiu ver {media} que enviei."),
-        )
-    } else if !clean_excerpt.is_empty() {
-        let draft = if clean_excerpt.ends_with('?') {
-            format!("Olá! Passando para retomar minha mensagem: “{clean_excerpt}”")
-        } else {
-            format!(
-                "Olá! Passando para saber se conseguiu ver minha mensagem sobre “{clean_excerpt}”."
-            )
-        };
-        (
-            format!("Sem resposta {elapsed} sobre “{clean_excerpt}” "),
-            draft,
-        )
-    } else {
-        (
-            format!("Sem resposta {elapsed} desde sua última mensagem "),
-            format!("Olá! Passando para saber se conseguiu ver a mensagem que enviei {elapsed}."),
-        )
-    };
+    let (summary_prefix, draft) = build_whatsapp_followup_draft(&target_text, target_ts, now);
 
     crate::whatsapp::rascunho_tool::stage_cited_draft(
         store,
@@ -2748,6 +2887,7 @@ pub fn proativo_feedback(
         rt.state.last_interaction_ms = Some(now);
         persist(&rt.state);
     }
+    crate::prepared_actions::emit_changed(window.app_handle());
     Ok(current_view())
 }
 

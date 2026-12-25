@@ -2344,3 +2344,106 @@ test("falha com cartão pendente: o principal abre o editor com o texto do dono;
   porChave(falhou, "ev-primary-ed-pend").fire("click");
   assert.deepEqual(executed, ["Texto do dono.", undefined]);
 });
+
+test("cartão agenda_proposal exibe selo da Agenda, prévia de data/hora/título e roteia nextRoute agenda com proposalId", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  const agendaCard = makeItem({
+    id: "pa-ag-1",
+    source: "pre_meeting",
+    kind: "agenda_proposal",
+    title: "Reunião de alinhamento",
+    context: "De Ana Sintética · data a confirmar na Agenda",
+    actionLabel: "Revisar na Agenda",
+    quotaState: "deterministic",
+    expiresAtMs: null,
+    draftPreview: "Reunião de alinhamento · Data e horário pendentes na Agenda",
+    draftFull: null,
+    agendaProposal: {
+      proposalId: "ev-aabbccdd11223344",
+      title: "Reunião de alinhamento",
+      date: null,
+      time: null,
+      durationMin: 60,
+      complete: false,
+      dateNote: "semana",
+    },
+    sourceNoticeId: "sug:agenda:ev-aabbccdd11223344",
+  });
+
+  const q = buildEsperandoVoceQueue({
+    items: [agendaCard],
+    nowMs: NOW,
+    filter: "all",
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: () => {},
+    onConfirmTask: async () => {},
+    onConfirmMemory: () => {},
+    onEditMemory: async () => {},
+    onForgetMemory: () => {},
+    onAskRadarLumen: () => {},
+  });
+  assert.match(q.textContent, /Agenda · completar/);
+  assert.match(q.textContent, /Reunião de alinhamento/);
+
+  const navigated = [];
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "prepared_actions_list") return [agendaCard];
+    if (cmd === "prepared_actions_execute") {
+      return {
+        card: {
+          ...agendaCard,
+          state: "confirmed",
+          decisionToken: null,
+          receipt: {
+            outcome: "confirmed",
+            message: "Abrindo proposta na Agenda para você completar.",
+            atMs: NOW,
+            targetRef: "ev-aabbccdd11223344",
+          },
+        },
+        nextRoute: "agenda",
+      };
+    }
+    if (cmd === "proativo_view") {
+      return {
+        avisos: [],
+        held: [],
+        promises: [],
+        chats: [],
+        quietStart: 22,
+        quietEnd: 7,
+        isQuiet: false,
+        autoPaused: false,
+        defaultHours: 4,
+        groupHours: 2,
+        brain: "ok",
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  const baseCtx = makeCtx();
+  const ctx = {
+    ...baseCtx,
+    navigate: (dest, target) => navigated.push([dest, target]),
+  };
+  await avisosPage(page, ctx);
+  await flush();
+
+  const btn = page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "ev-primary-pa-ag-1");
+  assert.ok(btn, "botão primário do cartão agenda_proposal deve existir");
+  btn.fire("click");
+  await flush();
+
+  assert.deepEqual(navigated, [
+    ["agenda", { proposalId: "ev-aabbccdd11223344" }],
+  ]);
+  ctx.onLeave?.();
+});

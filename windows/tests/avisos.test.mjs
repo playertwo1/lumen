@@ -972,3 +972,131 @@ test("promise-focus rola até o cartão da promessa aberta e move o foco para el
   );
   ctx.onLeave?.();
 });
+
+test("noticeCard exibe botão primário para aviso de promessa e foca o cartão correspondente", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  const calls = [];
+  const promiseNotice = {
+    id: "prom:pr-1",
+    kind: "promise",
+    sub: "",
+    atMs: 2,
+    name: "Ana Sintetica",
+    text: "te envio o contrato dia 11",
+    hasDraft: false,
+    promiseId: "pr-1",
+  };
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "proativo_view") return view({ avisos: [promiseNotice] });
+    return undefined;
+  };
+  const page = root();
+  const ctx = makeCtx();
+  await avisosPage(page, ctx);
+  await flush();
+
+  const primaryBtn = page
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "aviso-prom:pr-1-primary",
+    );
+  assert.ok(primaryBtn, "aviso de promessa deve renderizar CTA primário");
+  assert.equal(primaryBtn.textContent, "Ver promessa");
+
+  const promiseCard = page.querySelector('[data-promise-id="pr-1"]');
+  assert.ok(promiseCard, "cartão de promessa pr-1 deve existir");
+  let focused = false;
+  promiseCard.focus = () => {
+    focused = true;
+  };
+  primaryBtn.fire("click");
+  await flush();
+  assert.equal(
+    focused,
+    true,
+    "clicar em Ver promessa foca o cartão da promessa",
+  );
+  assert.ok(
+    calls.some(
+      ([cmd, args]) =>
+        cmd === "proativo_registrar" &&
+        args?.alertType === "promise" &&
+        args?.outcome === "clicou",
+    ),
+    "registra clique de promessa na política",
+  );
+  ctx.onLeave?.();
+});
+
+test("avisos já presentes como cartões pendentes em Esperando você são deduplicados da lista passiva", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  const agendaNotice = {
+    id: "sug:agenda:ev-1111222233334444",
+    kind: "suggestion",
+    sub: "agenda",
+    atMs: 3,
+    name: "",
+    text: "",
+    hasDraft: false,
+    promiseId: "",
+  };
+  const queuedWaiting = {
+    id: "pa-w1",
+    source: "daily_briefing",
+    kind: "whats_app_approval_draft",
+    title: "Responder Ana Sintetica",
+    context: "“Pode mandar o contrato?”",
+    actionLabel: "Preparar resposta",
+    state: "awaiting",
+    quotaState: "ready",
+    createdAtMs: Date.now() - 10_000,
+    expiresAtMs: Date.now() + 86_400_000,
+    decisionToken: "tok-w1",
+    draftPreview: "Envio ainda hoje!",
+    draftFull: "Envio ainda hoje!",
+    taskDraft: null,
+    sourceNoticeId: "espera:c1:m1",
+    receipt: null,
+  };
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_view")
+      return view({ avisos: [waiting, agendaNotice] });
+    if (cmd === "prepared_actions_list") return [queuedWaiting];
+    return undefined;
+  };
+  const page = root();
+  const ctx = makeCtx();
+  await avisosPage(page, ctx);
+  await flush();
+
+  const openBoardPassive = page
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "aviso-espera:c1:m1-primary",
+    );
+  assert.equal(
+    openBoardPassive,
+    undefined,
+    "aviso waiting já na fila Esperando você não duplica botão passivo",
+  );
+  const preparedPrimary = page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "ev-primary-pa-w1");
+  assert.ok(preparedPrimary, "cartão preparado aparece em Esperando você");
+  const agendaPassive = page
+    .find("button")
+    .find(
+      (b) =>
+        b.getAttribute("data-focus-key") ===
+        "aviso-sug:agenda:ev-1111222233334444-primary",
+    );
+  assert.ok(agendaPassive, "aviso fora da fila continua visível em Avisos");
+  ctx.onLeave?.();
+});

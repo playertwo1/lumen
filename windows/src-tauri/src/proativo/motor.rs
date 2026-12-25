@@ -773,6 +773,170 @@ pub fn email_followup_prepared_action(
     }
 }
 
+/// Constrói a ação preparada `WhatsAppApprovalDraft` para uma conversa esperando resposta com
+/// rascunho vivo em memória (`resposta::live_draft`). Nunca envia sozinho.
+pub fn waiting_prepared_action(
+    aviso_key: &str,
+    chat_id: &str,
+    contact_name: &str,
+    last_message: &str,
+    draft: &str,
+) -> crate::prepared_actions::PreparedActionSpec {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        DRAFT_TTL_MS,
+    };
+    let contact = contact_name.trim();
+    let title = if contact.is_empty() {
+        "Responder conversa".to_string()
+    } else {
+        format!("Responder {contact}")
+    };
+    let excerpt: String = last_message
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(120)
+        .collect();
+    let context = if excerpt.is_empty() {
+        "Conversa esperando sua resposta no WhatsApp.".to_string()
+    } else {
+        format!("“{excerpt}”")
+    };
+    PreparedActionSpec {
+        idempotency_key: format!("proativo:waiting:{aviso_key}"),
+        source: ActionSource::DailyBriefing,
+        kind: PreparedActionKind::WhatsAppApprovalDraft,
+        title,
+        context,
+        action_label: "Preparar resposta".to_string(),
+        quota_state: DraftQuotaState::Ready,
+        ttl_ms: Some(DRAFT_TTL_MS),
+        payload: PreparedPayload::WhatsAppApprovalDraft {
+            chat_id: chat_id.to_string(),
+            contact: contact.to_string(),
+            draft: draft.trim().to_string(),
+            promise_id: None,
+        },
+    }
+}
+
+/// Constrói a ação preparada `FollowUpDraft` para uma cobrança proativa no WhatsApp pessoal
+/// (`chat_id: Some(...)`), sempre para revisão no Approval Gate local.
+pub fn whatsapp_followup_prepared_action(
+    aviso_key: &str,
+    chat_id: &str,
+    contact_name: &str,
+    context: &str,
+    draft: &str,
+) -> crate::prepared_actions::PreparedActionSpec {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        DRAFT_TTL_MS,
+    };
+    let contact = contact_name.trim();
+    let title = if contact.is_empty() {
+        "Cobrar resposta".to_string()
+    } else {
+        format!("Cobrar resposta de {contact}")
+    };
+    let ctx_clean: String = context
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(160)
+        .collect();
+    PreparedActionSpec {
+        idempotency_key: format!("proativo:wa-followup:{aviso_key}"),
+        source: ActionSource::DailyBriefing,
+        kind: PreparedActionKind::FollowUpDraft,
+        title,
+        context: if ctx_clean.is_empty() {
+            "Conversa sem resposta no WhatsApp.".to_string()
+        } else {
+            ctx_clean
+        },
+        action_label: "Cobrar".to_string(),
+        quota_state: DraftQuotaState::Deterministic,
+        ttl_ms: Some(DRAFT_TTL_MS),
+        payload: PreparedPayload::FollowUpDraft {
+            chat_id: Some(chat_id.to_string()),
+            mail_card_id: None,
+            contact: contact.to_string(),
+            draft: draft.trim().to_string(),
+        },
+    }
+}
+
+/// Formata `aaaa-mm-dd` em `dd/mm/aaaa` para exibição humana em pt-BR.
+fn format_br_date(iso: &str) -> String {
+    let mut parts = iso.split('-');
+    match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(y), Some(m), Some(d), None) if y.len() == 4 && m.len() == 2 && d.len() == 2 => {
+            format!("{d}/{m}/{y}")
+        }
+        _ => iso.to_string(),
+    }
+}
+
+/// Constrói a ação preparada `AgendaProposal` para uma proposta pendente da Agenda associada a um
+/// aviso `sug:agenda:*`. Nunca cria evento sozinho: exige clique e token de uso único em `agenda/criar.rs`.
+pub fn agenda_proposal_prepared_action(
+    proposal: &crate::agenda::proposta::Proposal,
+) -> crate::prepared_actions::PreparedActionSpec {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+    };
+    let title_clean = proposal.title.trim();
+    let title = if title_clean.is_empty() {
+        "Proposta de compromisso".to_string()
+    } else {
+        title_clean.to_string()
+    };
+    let from = proposal.from.trim();
+    let when = match (proposal.date.as_deref(), proposal.time.as_deref()) {
+        (Some(d), Some(t)) => format!("{} às {t}", format_br_date(d)),
+        (Some(d), None) => format!("{} · horário a confirmar", format_br_date(d)),
+        (None, Some(t)) => format!("Data a confirmar · {t}"),
+        (None, None) => "Data e horário a confirmar na Agenda".to_string(),
+    };
+    let context = if from.is_empty() {
+        when
+    } else {
+        format!("De {from} · {when}")
+    };
+    let action_label = if proposal.complete && !title_clean.is_empty() {
+        "Criar na Agenda".to_string()
+    } else {
+        "Revisar na Agenda".to_string()
+    };
+    PreparedActionSpec {
+        idempotency_key: format!("proativo:agenda:{}", proposal.id),
+        source: ActionSource::PreMeeting,
+        kind: PreparedActionKind::AgendaProposal,
+        title,
+        context,
+        action_label,
+        quota_state: DraftQuotaState::Deterministic,
+        ttl_ms: None,
+        payload: PreparedPayload::AgendaProposal {
+            proposal_id: proposal.id.clone(),
+            proposal_token: proposal.token.clone(),
+            title: title_clean.to_string(),
+            date: proposal.date.clone(),
+            time: proposal.time.clone(),
+            duration_min: proposal.duration_min,
+            zone: proposal.zone.as_ref().map(|z| z.name.clone()),
+            zone_label: proposal.zone.as_ref().map(|z| z.label.clone()),
+            date_note: proposal.date_note.map(str::to_string),
+            time_note: proposal.time_note.map(str::to_string),
+            complete: proposal.complete,
+        },
+    }
+}
+
 /// J6.3: as sugestões, só na hora de varrer.
 fn suggestions(
     store: Option<&Store>,
@@ -2929,5 +3093,92 @@ mod tests {
             "todas as quatro fontes devem ser bloqueadas pela política: {:?}",
             out_muted.blocked
         );
+    }
+
+    #[test]
+    fn waiting_wa_followup_and_agenda_specs_project_expected_payloads() {
+        use crate::agenda::proposta::{Proposal, ZoneView, ORIGIN_WHATSAPP};
+        use crate::prepared_actions::{PreparedActionKind, PreparedPayload};
+
+        let w = waiting_prepared_action(
+            "espera:c1:m1",
+            "c1",
+            "Ana Sintética",
+            "Pode enviar o documento?",
+            "Envio ainda hoje!",
+        );
+        assert_eq!(w.idempotency_key, "proativo:waiting:espera:c1:m1");
+        assert_eq!(w.kind, PreparedActionKind::WhatsAppApprovalDraft);
+        match w.payload {
+            PreparedPayload::WhatsAppApprovalDraft {
+                chat_id,
+                draft,
+                promise_id,
+                ..
+            } => {
+                assert_eq!(chat_id, "c1");
+                assert_eq!(draft, "Envio ainda hoje!");
+                assert_eq!(promise_id, None);
+            }
+            other => panic!("esperava WhatsAppApprovalDraft, veio {other:?}"),
+        }
+
+        let fu = whatsapp_followup_prepared_action(
+            "cobrar:c2:m2",
+            "c2",
+            "Bruno Sintético",
+            "Sem resposta há 3 dias",
+            "Olá! Passando para saber se conseguiu ver.",
+        );
+        assert_eq!(fu.idempotency_key, "proativo:wa-followup:cobrar:c2:m2");
+        assert_eq!(fu.kind, PreparedActionKind::FollowUpDraft);
+        match fu.payload {
+            PreparedPayload::FollowUpDraft {
+                chat_id,
+                mail_card_id,
+                ..
+            } => {
+                assert_eq!(chat_id.as_deref(), Some("c2"));
+                assert_eq!(mail_card_id, None);
+            }
+            other => panic!("esperava FollowUpDraft, veio {other:?}"),
+        }
+
+        let clear_prop = Proposal {
+            id: "ev-aabbccdd11223344".into(),
+            token: "tok-clear".into(),
+            origin: ORIGIN_WHATSAPP,
+            from: "Carla Sintética".into(),
+            excerpt: "Reunião terça 15h".into(),
+            title: "Reunião terça".into(),
+            date: Some("2026-12-08".into()),
+            time: Some("15:00".into()),
+            date_note: None,
+            time_note: None,
+            duration_min: 60,
+            zone: Some(ZoneView {
+                name: "America/Sao_Paulo".into(),
+                label: "Brasília".into(),
+            }),
+            start_ms: Some(1_796_752_800_000),
+            complete: true,
+            ts: 1_796_493_600_000,
+        };
+        let clear_spec = agenda_proposal_prepared_action(&clear_prop);
+        assert_eq!(clear_spec.kind, PreparedActionKind::AgendaProposal);
+        assert_eq!(clear_spec.action_label, "Criar na Agenda");
+        assert_eq!(
+            clear_spec.idempotency_key,
+            "proativo:agenda:ev-aabbccdd11223344"
+        );
+
+        let ambig_prop = Proposal {
+            date: None,
+            date_note: Some("semana"),
+            complete: false,
+            ..clear_prop
+        };
+        let ambig_spec = agenda_proposal_prepared_action(&ambig_prop);
+        assert_eq!(ambig_spec.action_label, "Revisar na Agenda");
     }
 }
