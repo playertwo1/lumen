@@ -254,11 +254,31 @@ function messageText(): string | null {
   }
 }
 
-function measure(text: string): number {
+const MESSAGE_FONT = "500 12px system-ui, 'Segoe UI', sans-serif";
+const BADGE_FONT = "600 12px system-ui, 'Segoe UI', sans-serif";
+
+function measure(text: string, font = MESSAGE_FONT): number {
   const c = document.createElement("canvas").getContext("2d");
   if (!c) return text.length * 7;
-  c.font = "500 12px system-ui, 'Segoe UI', sans-serif";
+  c.font = font;
   return Math.ceil(c.measureText(text).width);
+}
+
+function modeBadgeLabel(name: string): string {
+  const trimmed = name.trim();
+  const chars = Array.from(trimmed);
+  return chars.length > 14 ? `${chars.slice(0, 13).join("")}…` : trimmed;
+}
+
+function modeBadgeInitial(name: string): string {
+  const first = Array.from(name.trim())[0];
+  return first ? first.toLocaleUpperCase() : "";
+}
+
+function clampHorizontalLength(desired: number): number {
+  if (!(window.innerWidth > 0)) return desired;
+  const maxWidth = Math.max(0, window.innerWidth - 8);
+  return Math.min(desired, maxWidth);
 }
 
 function openLength(l: Look): number {
@@ -276,21 +296,31 @@ function openLength(l: Look): number {
     case "note":
       return vertical() ? 128 : hours ? 152 : 136;
     case "handsFree":
-      return state.commandMode || state.activeModeName
-        ? vertical()
-          ? 186
-          : 204
-        : 158;
+      if (state.commandMode) {
+        return vertical() ? 186 : 204;
+      }
+      if (state.activeModeName) {
+        if (vertical()) return 186;
+        const badgeWidth =
+          measure(modeBadgeLabel(state.activeModeName), BADGE_FONT) + 12;
+        return clampHorizontalLength(Math.max(204, 168 + badgeWidth));
+      }
+      return 158;
     case "message":
       return vertical() ? 76 : measure(messageText() ?? "") + 22 + 9 + 26 + 2;
     case "voice":
       return 118;
     default:
-      return state.commandMode || state.activeModeName
-        ? vertical()
-          ? 146
-          : 164
-        : 118;
+      if (state.commandMode) {
+        return vertical() ? 146 : 164;
+      }
+      if (state.activeModeName) {
+        if (vertical()) return 146;
+        const badgeWidth =
+          measure(modeBadgeLabel(state.activeModeName), BADGE_FONT) + 12;
+        return clampHorizontalLength(Math.max(164, 128 + badgeWidth));
+      }
+      return 118;
   }
 }
 
@@ -649,14 +679,17 @@ function toolbarLabel(l: Look): string | null {
 }
 
 function modeBadge(name: string): HTMLElement {
-  const short = name.length > 14 ? `${name.slice(0, 13)}…` : name;
   const badge = el(
     "span",
     vertical() ? "command-badge compact" : "command-badge",
   );
+  const fullLabel = `Modo: ${name}`;
   badge.dataset.modeBadge = "true";
-  badge.title = `Modo: ${name}`;
-  badge.textContent = vertical() ? short.slice(0, 4) : short;
+  badge.title = fullLabel;
+  badge.setAttribute("aria-label", fullLabel);
+  badge.textContent = vertical()
+    ? modeBadgeInitial(name)
+    : modeBadgeLabel(name);
   return badge;
 }
 
@@ -1428,7 +1461,11 @@ function reportHot() {
   const openSpan =
     expandedWithPreview && !vertical()
       ? Math.min(420, Math.max(200, (window.innerWidth || 420) - 8))
-      : Math.max(200, openLength(l) + 20);
+      : vertical()
+        ? Math.max(200, openLength(l) + 20)
+        : W > 0
+          ? Math.min(W, Math.max(200, openLength(l) + 20))
+          : Math.max(200, openLength(l) + 20);
   // The pill: a generous zone around the small resting one, the capsule once open.
   if (state.edge === "bottom" || state.edge === "top") {
     const w = open ? openSpan : 96;

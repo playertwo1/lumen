@@ -160,11 +160,14 @@ body {
 }
 
 .command-badge {
-  font-size: 10.5px;
+  font-size: 12px;
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--pill-badge-fg);
   white-space: nowrap;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 1px 6px;
   border-radius: 999px;
   background: var(--pill-badge-bg);
@@ -178,6 +181,8 @@ body {
   height: 20px;
   flex: 0 0 20px;
   padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .command-badge.compact svg {
@@ -330,7 +335,7 @@ body {
 }
 
 .vertical .clock {
-  font-size: 10px;
+  font-size: 11px;
 }
 
 .stop {
@@ -755,7 +760,7 @@ body {
 }
 
 .live-preview-status {
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   padding: 1px 7px;
   border-radius: 999px;

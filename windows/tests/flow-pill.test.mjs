@@ -1820,3 +1820,261 @@ test("light-theme pill bubbles consume theme tokens and vertical message icons o
     "vertical message SVG must not hardcode stroke:#e8e9ec",
   );
 });
+
+test("named mode badges size horizontal capsules to measured label width, clamp to narrow windows, and keep commandMode precedence", async (context) => {
+  const flushRaf = setupManualRaf(3000);
+  const recordedFonts = [];
+  const createElement = document.createElement;
+  document.createElement = (tag) => {
+    const element = createElement(tag);
+    if (tag === "canvas") {
+      element.getContext = () => {
+        if (element.width) return null;
+        const ctx = {
+          font: "",
+          measureText(text) {
+            recordedFonts.push({ text, font: ctx.font });
+            return { width: text.length * 7 };
+          },
+        };
+        return ctx;
+      };
+    }
+    return element;
+  };
+
+  await boot(
+    context,
+    {
+      ...idle,
+      edge: "bottom",
+      phase: "listening",
+      activeModeName: "AI",
+    },
+    "en",
+  );
+  flushRaf(16);
+
+  const capsule = () => root.find(".capsule")[0];
+  const modeBadges = () =>
+    root.find(".command-badge").filter((el) => el.dataset.modeBadge === "true");
+  const badge = () => modeBadges()[0];
+
+  // Very short mode ("AI": 2 * 7 + 12 = 26) floors at 164px live / 204px handsFree.
+  assert.equal(capsule().style.width, "164px");
+  assert.equal(badge().textContent, "AI");
+  assert.equal(badge().title, "Modo: AI");
+  assert.equal(badge().getAttribute("aria-label"), "Modo: AI");
+  assert.ok(
+    recordedFonts.some(
+      (entry) => entry.text === "AI" && entry.font.startsWith("600 12px "),
+    ),
+    "mode badge measurement uses the 600 12px badge font",
+  );
+
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "locked",
+    activeModeName: "AI",
+  });
+  flushRaf(16);
+  assert.equal(capsule().style.width, "204px");
+
+  // 14-character mode ("AtendimentoVIP": 14 * 7 + 12 = 110) expands to 238px live / 278px handsFree.
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "listening",
+    activeModeName: "AtendimentoVIP",
+  });
+  flushRaf(16);
+  assert.equal(capsule().style.width, "238px");
+  assert.equal(badge().textContent, "AtendimentoVIP");
+  assert.equal(badge().title, "Modo: AtendimentoVIP");
+  assert.equal(badge().getAttribute("aria-label"), "Modo: AtendimentoVIP");
+
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "locked",
+    activeModeName: "AtendimentoVIP",
+  });
+  flushRaf(16);
+  assert.equal(capsule().style.width, "278px");
+
+  // Longer mode truncates to 13 chars + ellipsis (14 chars total) while keeping full title and aria-label.
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "listening",
+    activeModeName: "Atendimento VIP Pro",
+  });
+  flushRaf(16);
+  assert.equal(capsule().style.width, "238px");
+  assert.equal(badge().textContent, "Atendimento V…");
+  assert.equal(badge().title, "Modo: Atendimento VIP Pro");
+  assert.equal(badge().getAttribute("aria-label"), "Modo: Atendimento VIP Pro");
+
+  // Narrow window clamps both capsule width and pill_hot hit-test rect inside window.innerWidth.
+  window.innerWidth = 220;
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "locked",
+    activeModeName: "AtendimentoVIP",
+  });
+  flushRaf(16);
+  assert.equal(capsule().style.width, "212px");
+  mock.timers.tick(420);
+  const hotRects = sent("pill_hot").at(-1).rects;
+  assert.ok(hotRects.length > 0);
+  const [hx, , hw] = hotRects[0];
+  assert.ok(hx >= 0, `hot rect x (${hx}) must stay >= 0`);
+  assert.ok(
+    hx + hw <= window.innerWidth,
+    `hot rect right edge (${hx + hw}) must stay <= window.innerWidth (${window.innerWidth})`,
+  );
+
+  // commandMode takes precedence over activeModeName and keeps fixed 164px / 204px geometry.
+  window.innerWidth = 320;
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "listening",
+    commandMode: true,
+    activeModeName: "AtendimentoVIP",
+  });
+  flushRaf(16);
+  assert.equal(capsule().style.width, "164px");
+  assert.equal(modeBadges().length, 0);
+  assert.equal(root.find(".command-badge")[0].textContent, "Edit");
+
+  emit("pill-state", {
+    ...idle,
+    edge: "bottom",
+    phase: "locked",
+    commandMode: true,
+    activeModeName: "AtendimentoVIP",
+  });
+  flushRaf(16);
+  assert.equal(capsule().style.width, "204px");
+  assert.equal(modeBadges().length, 0);
+  assert.equal(root.find(".command-badge")[0].textContent, "Edit");
+});
+
+test("vertical mode badges render a single uppercase initial with full title/aria-label and handle emoji or whitespace safely", async (context) => {
+  const flushRaf = setupManualRaf(3000);
+  await boot(
+    context,
+    {
+      ...idle,
+      edge: "left",
+      phase: "listening",
+      activeModeName: "  código  ",
+    },
+    "en",
+  );
+  flushRaf(16);
+
+  const capsule = () => root.find(".capsule")[0];
+  const modeBadges = () =>
+    root.find(".command-badge").filter((el) => el.dataset.modeBadge === "true");
+  const badge = () => modeBadges()[0];
+
+  for (const edge of ["left", "right"]) {
+    emit("pill-state", {
+      ...idle,
+      edge,
+      phase: "listening",
+      activeModeName: "  código  ",
+    });
+    flushRaf(16);
+    assert.equal(capsule().style.height, "146px");
+    assert.equal(badge().classList.contains("compact"), true);
+    assert.equal(badge().textContent, "C");
+    assert.equal(badge().title, "Modo:   código  ");
+    assert.equal(badge().getAttribute("aria-label"), "Modo:   código  ");
+
+    emit("pill-state", {
+      ...idle,
+      edge,
+      phase: "locked",
+      activeModeName: "🚀 Rocket",
+    });
+    flushRaf(16);
+    assert.equal(capsule().style.height, "186px");
+    assert.equal(badge().textContent, "🚀");
+    assert.equal(badge().title, "Modo: 🚀 Rocket");
+    assert.equal(badge().getAttribute("aria-label"), "Modo: 🚀 Rocket");
+
+    emit("pill-state", {
+      ...idle,
+      edge,
+      phase: "listening",
+      activeModeName: "   ",
+    });
+    flushRaf(16);
+    assert.equal(capsule().style.height, "146px");
+    assert.equal(badge().textContent, "");
+
+    // commandMode takes precedence in vertical docking as well.
+    emit("pill-state", {
+      ...idle,
+      edge,
+      phase: "locked",
+      commandMode: true,
+      activeModeName: "AtendimentoVIP",
+    });
+    flushRaf(16);
+    assert.equal(capsule().style.height, "186px");
+    assert.equal(modeBadges().length, 0);
+    const cmdBadge = root.find(".command-badge")[0];
+    assert.ok(cmdBadge);
+    assert.equal(cmdBadge.classList.contains("compact"), true);
+    assert.equal(cmdBadge.find("svg").length, 1);
+  }
+});
+
+test("pill CSS clips badge overflow, keeps open capsule focus rings unclipped, and enforces minimum 11px typography", () => {
+  const css = readFileSync(
+    new URL("../src/pill/pill.css", import.meta.url),
+    "utf8",
+  );
+
+  const openCapsuleRule =
+    css.match(/^\.capsule\.open\s*\{([^}]*)\}/m)?.[1] ?? "";
+  assert.match(openCapsuleRule, /overflow:\s*visible/);
+
+  const badgeRule = css.match(/^\.command-badge\s*\{([^}]*)\}/m)?.[1] ?? "";
+  assert.match(badgeRule, /font-size:\s*12px/);
+  assert.match(badgeRule, /max-width:\s*\d+px/);
+  assert.match(badgeRule, /overflow:\s*hidden/);
+  assert.match(badgeRule, /text-overflow:\s*ellipsis/);
+
+  const compactBadgeRule =
+    css.match(/^\.command-badge\.compact\s*\{([^}]*)\}/m)?.[1] ?? "";
+  assert.match(compactBadgeRule, /overflow:\s*hidden/);
+  assert.match(compactBadgeRule, /text-overflow:\s*ellipsis/);
+
+  const verticalClockRule =
+    css.match(/^\.vertical\s+\.clock\s*\{([^}]*)\}/m)?.[1] ?? "";
+  assert.match(verticalClockRule, /font-size:\s*11px/);
+
+  const previewStatusRule =
+    css.match(/^\.live-preview-status\s*\{([^}]*)\}/m)?.[1] ?? "";
+  assert.match(previewStatusRule, /font-size:\s*11px/);
+
+  // Every explicit font-size or shorthand font px declaration in pill.css must be >= 11px.
+  const sizes = [];
+  for (const match of css.matchAll(/font-size:\s*([0-9.]+)px/g)) {
+    sizes.push(Number(match[1]));
+  }
+  for (const match of css.matchAll(/font:\s*[^;]*?([0-9.]+)px/g)) {
+    sizes.push(Number(match[1]));
+  }
+  assert.ok(sizes.length > 0, "pill.css declares font sizes");
+  for (const size of sizes) {
+    assert.ok(size >= 11, `expected pill font size >= 11px, got ${size}px`);
+  }
+});
