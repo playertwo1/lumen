@@ -709,6 +709,26 @@ pub fn after_cycle(app: &AppHandle) {
     run_cycle(app, now, true);
 }
 
+/// Chamado após a transcrição local de um áudio do WhatsApp: avalia apenas a mensagem recém-transcrita
+/// para detecção de promessa dentro de `PROMISE_WINDOW_MS`, independente de `SCAN_OVERLAP_MS`.
+/// Preserva a ordem de travamentos (`pessoal::with_store` antes de `runtime()`), sem timer nem thread.
+pub fn on_transcribed_message(app: &AppHandle, chat: &str, msg_id: &str) {
+    let now = SystemClock.now_ms();
+    let added = crate::whatsapp::pessoal::with_store(|store| {
+        let mut rt = runtime();
+        if motor::scan_single_promise(store, &mut rt.state, chat, msg_id, now, ZONE) {
+            persist(&rt.state);
+            true
+        } else {
+            false
+        }
+    })
+    .unwrap_or(false);
+    if added {
+        let _ = app.emit("proativo-changed", ());
+    }
+}
+
 /// O texto do toast: sempre genérico.
 pub fn toast_text(waiting: usize, others: usize) -> (String, String) {
     use crate::i18n::{t, tf};

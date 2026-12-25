@@ -20,7 +20,7 @@
 // chamada lenta: `plan` (lê a cópia e escolhe as conversas), `execute` (fala com o modelo, sem tocar
 // na cópia) e `apply` (grava o resultado).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -268,6 +268,16 @@ pub fn is_fresh(store: &Store, chat: &str) -> bool {
 pub fn live_draft<'a>(store: &'a Store, chat: &str, now: i64) -> Option<&'a Item> {
     let item = get(store, KIND_DRAFT, chat)?;
     (is_fresh(store, chat) && now.saturating_sub(item.ts) <= DRAFT_TTL_MS).then_some(item)
+}
+
+/// Apaga os itens em cache de resumo, rascunho e classificação de uma conversa (por exemplo,
+/// quando um áudio termina de ser transcrito e o texto da mensagem é atualizado no lugar).
+pub fn invalidate_chat(store: &mut Store, chat: &str) -> bool {
+    let mut removed = false;
+    for kind in [KIND_SEEN, KIND_DRAFT, KIND_SUMMARY, KIND_CLASS, KIND_CITES] {
+        removed |= store.remove_item(&item_id(kind, chat));
+    }
+    removed
 }
 
 /// Apaga de vez os rascunhos que não valem mais (mensagem nova ou 24 h). Devolve quantos.
@@ -701,8 +711,17 @@ pub struct Job {
 }
 
 /// As conversas que precisam de uma chamada agora: precisam de resposta (ou estão por classificar),
-/// ainda não têm resumo da última mensagem e não falharam há pouco. As mais recentes primeiro.
-pub fn plan(store: &Store, memory: &Memory, now: i64, limit: usize) -> Vec<Job> {
+/// ainda não têm resumo da última mensagem e não falharam há pouco. Pula conversas cuja última
+/// mensagem ainda é `[áudio]` puro enquanto `(chat, id)` está pendente na fila de transcrição.
+/// Se a transcrição falhar ou não houver modelo local, o áudio sai da fila e cai no fallback
+/// `Verdict::Needs`. As mais recentes primeiro.
+pub fn plan_with_pending(
+    store: &Store,
+    memory: &Memory,
+    now: i64,
+    limit: usize,
+    is_pending_audio: impl Fn(&str, &str) -> bool,
+) -> Vec<Job> {
     let mut jobs: Vec<(i64, Job)> = Vec::new();
     for chat in store.chat_ids() {
         let Some(copy) = store.chat(&chat) else {
@@ -712,6 +731,9 @@ pub fn plan(store: &Store, memory: &Memory, now: i64, limit: usize) -> Vec<Job> 
             continue;
         };
         if memory.waiting(&chat, now) {
+            continue;
+        }
+        if last.text.trim() == AUDIO_TAG && is_pending_audio(&chat, &last.id) {
             continue;
         }
         let classify = match effective(store, &chat) {
@@ -838,6 +860,10 @@ pub fn apply(store: &mut Store, outcome: &Outcome, now: i64) {
 /// Como o cofre da cópia é alcançado: em produção pelo estado do controlador, nos testes por um `Mutex`.
 pub trait StoreAccess: Send + Sync {
     fn with<R>(&self, f: impl FnOnce(&mut Store) -> R) -> Option<R>;
+    /// Chaves `(chat, id)` de áudios ainda na fila ou em transcrição ativa.
+    fn pending_audio(&self) -> HashSet<(String, String)> {
+        HashSet::new()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -870,8 +896,13 @@ pub async fn run_cycle<B: Brain, A: StoreAccess>(
     report.changed = report.expired > 0;
     let jobs = {
         let snapshot = lock_memory(memory);
+        let pending = access.pending_audio();
         access
-            .with(|store| plan(store, &snapshot, now, MAX_CHATS_PER_CYCLE))
+            .with(|store| {
+                plan_with_pending(store, &snapshot, now, MAX_CHATS_PER_CYCLE, |chat, id| {
+                    pending.contains(&(chat.to_string(), id.to_string()))
+                })
+            })
             .unwrap_or_default()
     };
     if jobs.is_empty() {
@@ -979,6 +1010,10 @@ struct PessoalStore;
 impl StoreAccess for PessoalStore {
     fn with<R>(&self, f: impl FnOnce(&mut Store) -> R) -> Option<R> {
         super::pessoal::with_store(f)
+    }
+
+    fn pending_audio(&self) -> HashSet<(String, String)> {
+        super::pessoal::pending_audio_keys()
     }
 }
 
@@ -1718,6 +1753,61 @@ mod tests {
             get(&store, KIND_RECEIPT, A).is_none(),
             "o recibo do rascunho anterior sai com ele"
         );
+    }
+
+    #[test]
+    fn invalidate_chat_clears_cached_items_for_transcribed_closing_and_redrafts_question() {
+        let shared = store_with(&[(A, vec![msg("m1", false, "[áudio]", 1)])]);
+        let fake = Fake::new(Some(70.0), None);
+        let memory = Mutex::new(Memory::default());
+        block_on(run_cycle(&fake, &shared, &memory, 1_000));
+        assert_eq!(fake.count(), 1);
+        {
+            let mut store = shared.0.lock().unwrap();
+            put(&mut store, KIND_CLASS, A, "m1\tprecisa".into(), 1_000);
+            assert!(live_draft(&store, A, 1_100).is_some());
+            assert!(store.set_text(A, "m1", "[áudio] valeu".into()));
+            assert!(invalidate_chat(&mut store, A));
+            for kind in [KIND_SEEN, KIND_DRAFT, KIND_SUMMARY, KIND_CLASS, KIND_CITES] {
+                assert!(get(&store, kind, A).is_none(), "{kind} deveria ser apagado");
+            }
+            assert!(live_draft(&store, A, 1_100).is_none());
+            assert_eq!(
+                reply_verdict(&store.chat(A).unwrap().messages),
+                Verdict::NoReply(Why::Acknowledgement)
+            );
+        }
+        let report_closing = block_on(run_cycle(&fake, &shared, &memory, 1_200));
+        assert_eq!(report_closing.calls, 0);
+
+        {
+            let mut store = shared.0.lock().unwrap();
+            assert!(store.set_text(A, "m1", "[áudio] Pode mandar o contrato amanhã?".into()));
+            invalidate_chat(&mut store, A);
+        }
+        let report_question = block_on(run_cycle(&fake, &shared, &memory, 1_300));
+        assert_eq!((report_question.calls, report_question.written), (1, 1));
+        let store = shared.0.lock().unwrap();
+        let draft = live_draft(&store, A, 1_300).expect("rascunho novo após transcrição");
+        assert_eq!(draft.ts, 1_300);
+    }
+
+    #[test]
+    fn plan_with_pending_skips_bare_audio_while_queued_and_falls_back_when_not_pending() {
+        let shared = store_with(&[(A, vec![msg("m1", false, "[áudio]", 10)])]);
+        let memory = Memory::default();
+        let store = shared.0.lock().unwrap();
+
+        let deferred = plan_with_pending(&store, &memory, 1_000, 4, |chat, id| {
+            chat == A && id == "m1"
+        });
+        assert!(deferred.is_empty(), "áudio pendente não gera rascunho cego");
+
+        let fallback = plan_with_pending(&store, &memory, 1_000, 4, |_, _| false);
+        assert_eq!(fallback.len(), 1);
+        assert_eq!(fallback[0].chat, A);
+        assert_eq!(fallback[0].last_id, "m1");
+        assert!(!fallback[0].classify);
     }
 
     #[test]

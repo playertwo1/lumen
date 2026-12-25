@@ -86,6 +86,66 @@ fn day_before(day: &str) -> Option<String> {
 
 // ── J6.2: ler as promessas do dono ────────────────────────────────────────────
 
+fn record_whatsapp_promise(
+    state: &mut State,
+    chat: &str,
+    chat_id: &str,
+    m: &crate::whatsapp::store::StoredMessage,
+    zone: &str,
+    yesterday: &str,
+) -> bool {
+    let id = hash_id("pr", &format!("{chat}/{}", m.id));
+    if state.promises.iter().any(|p| p.id == id) {
+        return false;
+    }
+    // "amanhã" vale em relação a quando o dono disse, não a quando se leu.
+    let Some(when) = promessa::detect(&m.text, Ctx { now_ms: m.ts, zone }) else {
+        return false;
+    };
+    let (date, why) = match when {
+        When::Clear(date) if date.as_str() < yesterday => return false, // venceu há mais de um dia: velho demais para cobrar
+        When::Clear(date) => (Some(date), None),
+        When::Missing(why) => (None, Some(why.to_string())),
+    };
+    state.push_promise(Promise {
+        id,
+        channel: PromiseChannel::Whatsapp,
+        chat_id: chat_id.to_string(),
+        msg_id: m.id.clone(),
+        date,
+        why,
+        state: PState::Open,
+        at_ms: m.ts,
+    });
+    true
+}
+
+/// Avalia uma única mensagem `from_me` na janela `PROMISE_WINDOW_MS`, independente de
+/// `SCAN_OVERLAP_MS` (usado após transcrição assíncrona de um áudio). Devolve `true` se gravou
+/// uma promessa nova.
+pub fn scan_single_promise(
+    store: &Store,
+    state: &mut State,
+    chat: &str,
+    msg_id: &str,
+    now_ms: i64,
+    zone: &str,
+) -> bool {
+    let Some(copy) = store.chat(chat) else {
+        return false;
+    };
+    let Some(m) = copy.messages.iter().find(|m| m.id == msg_id) else {
+        return false;
+    };
+    if !m.from_me || m.ts > now_ms || now_ms.saturating_sub(m.ts) > PROMISE_WINDOW_MS {
+        return false;
+    }
+    let today = day_string(now_ms, zone);
+    let yesterday = day_before(&today).unwrap_or_else(|| today.clone());
+    let chat_id = kanban::card_id(chat);
+    record_whatsapp_promise(state, chat, &chat_id, m, zone, &yesterday)
+}
+
 fn scan_promises(store: &Store, state: &mut State, env: &Env) {
     let from = state.scan_ms.saturating_sub(SCAN_OVERLAP_MS);
     let today = day_string(env.now_ms, env.zone);
@@ -98,35 +158,7 @@ fn scan_promises(store: &Store, state: &mut State, env: &Env) {
         for m in copy.messages.iter().filter(|m| {
             m.from_me && m.ts > from && m.ts <= env.now_ms && env.now_ms - m.ts <= PROMISE_WINDOW_MS
         }) {
-            let id = hash_id("pr", &format!("{chat}/{}", m.id));
-            if state.promises.iter().any(|p| p.id == id) {
-                continue;
-            }
-            // "amanhã" vale em relação a quando o dono disse, não a quando se leu.
-            let Some(when) = promessa::detect(
-                &m.text,
-                Ctx {
-                    now_ms: m.ts,
-                    zone: env.zone,
-                },
-            ) else {
-                continue;
-            };
-            let (date, why) = match when {
-                When::Clear(date) if date < yesterday => continue, // venceu há mais de um dia: velho demais para cobrar
-                When::Clear(date) => (Some(date), None),
-                When::Missing(why) => (None, Some(why.to_string())),
-            };
-            state.push_promise(Promise {
-                id,
-                channel: PromiseChannel::Whatsapp,
-                chat_id: chat_id.clone(),
-                msg_id: m.id.clone(),
-                date,
-                why,
-                state: PState::Open,
-                at_ms: m.ts,
-            });
+            record_whatsapp_promise(state, &chat, &chat_id, m, env.zone, &yesterday);
         }
     }
     state.scan_ms = env.now_ms;
@@ -2929,5 +2961,45 @@ mod tests {
             "todas as quatro fontes devem ser bloqueadas pela política: {:?}",
             out_muted.blocked
         );
+    }
+
+    #[test]
+    fn scan_single_promise_detects_late_transcribed_outgoing_audio_without_duplicates() {
+        let now = FakeClock::at(2026, 12, 10, 11, 0).now_ms();
+        let msg_ts = now - 30 * 60_000; // 30 min atrás: fora de SCAN_OVERLAP_MS (10 min), dentro de PROMISE_WINDOW_MS (14 d)
+        let mut store = store();
+        store.upsert(
+            A,
+            "Ana",
+            vec![
+                msg("v1", true, "[áudio] te mando o documento amanhã", msg_ts),
+                msg("v2", false, "[áudio] te mando o documento amanhã", msg_ts),
+                msg(
+                    "v3",
+                    true,
+                    "[áudio] te mando o documento amanhã",
+                    now - PROMISE_WINDOW_MS - 60_000,
+                ),
+            ],
+        );
+
+        let mut state = State {
+            scan_ms: now - 60_000,
+            ..State::default()
+        };
+
+        assert!(scan_single_promise(&store, &mut state, A, "v1", now, ZONE));
+        assert_eq!(state.promises.len(), 1);
+        assert_eq!(state.promises[0].msg_id, "v1");
+        assert_eq!(state.promises[0].date.as_deref(), Some("2026-12-11"));
+
+        // Repetir a varredura pontual não duplica a promessa.
+        assert!(!scan_single_promise(&store, &mut state, A, "v1", now, ZONE));
+        assert_eq!(state.promises.len(), 1);
+
+        // Mensagem recebida (`from_me = false`) e mensagem fora de `PROMISE_WINDOW_MS` são ignoradas.
+        assert!(!scan_single_promise(&store, &mut state, A, "v2", now, ZONE));
+        assert!(!scan_single_promise(&store, &mut state, A, "v3", now, ZONE));
+        assert_eq!(state.promises.len(), 1);
     }
 }
