@@ -134,10 +134,13 @@ pub async fn agenda_island(
     Ok(fontes::merge(reports, from_ms, to_ms))
 }
 
+/// As janelas que podem abrir links de reunião via `agenda_join`.
+const JOIN_WINDOWS: &[&str] = &[crate::HUB_LABEL, crate::island::WINDOW_LABEL];
+
 /// O clique em "Entrar": abre o link de reunião, só se for de um host de videochamada conhecido.
 #[tauri::command]
 pub fn agenda_join(window: WebviewWindow, url: String) -> Result<(), String> {
-    only_island(&window)?;
+    crate::window_guard::only_any(&window, JOIN_WINDOWS)?;
     if !reuniao::is_meeting_url(&url) {
         return Err("Esse link não é de uma videochamada conhecida.".into());
     }
@@ -564,6 +567,25 @@ mod tests {
             assert!(
                 !line.contains("title") && !line.contains("summary") && !line.contains("text"),
                 "criar.rs registra conteúdo: {line}"
+            );
+        }
+    }
+
+    #[test]
+    fn agenda_join_allows_hub_and_island_windows_only() {
+        assert_eq!(
+            crate::window_guard::check_any_label(crate::HUB_LABEL, super::JOIN_WINDOWS),
+            Ok(())
+        );
+        assert_eq!(
+            crate::window_guard::check_any_label(crate::island::WINDOW_LABEL, super::JOIN_WINDOWS),
+            Ok(())
+        );
+        for other in ["main", "chat", "popup", ""] {
+            assert_eq!(
+                crate::window_guard::check_any_label(other, super::JOIN_WINDOWS),
+                Err("not from this window".to_string()),
+                "{other}"
             );
         }
     }

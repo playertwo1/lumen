@@ -10155,7 +10155,9 @@ input.phone-mono-input {
 .ag-days { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; align-items: start; margin-bottom: 16px; }
 .ag-day { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--hub-line); border-radius: 10px; background: var(--hub-surface); }
 .ag-events { display: flex; flex-direction: column; gap: 6px; }
-.ag-event { display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-field); }
+.ag-event { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; padding: 10px 12px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-field); }
+.ag-event-info { display: flex; flex-direction: column; gap: 2px; flex: 1 1 180px; min-width: 0; }
+.ag-event-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex-shrink: 0; margin-left: auto; }
 .ag-event-title, .ag-excerpt, .ag-block-title { overflow-wrap: anywhere; }
 .ag-proposals, .ag-plan { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
 .ag-proposals:empty, .ag-plan:empty { display: none; }
