@@ -34,6 +34,8 @@ export interface PrTriagem {
   conflito: boolean | null;
   /** ISO 8601, como o GitHub manda. */
   criadaEm: string;
+  /** SHA da cabeça da PR (`headRefOid`), quando informado pelo GitHub (MC06). */
+  headSha?: string | null;
 }
 
 export interface IssueTriagem {

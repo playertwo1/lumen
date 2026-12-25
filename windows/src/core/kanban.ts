@@ -902,6 +902,10 @@ export interface TechCardProjection {
   mcVersion?: number | null;
   /** MC04: estado persistido no contrato técnico. */
   mcState?: McEstadoTarefa | null;
+  /** MC06: sinais independentes de aceite técnico. */
+  mcEvidencias?: McEvidenciasTecnicas | null;
+  /** MC06: resultado do gate de conclusão avaliado pelo Rust. */
+  mcGate?: McResultadoGate | null;
   card?: KanbanCard;
   todo?: TodoItem;
 }
@@ -1118,6 +1122,19 @@ export function canMoveTechItem(
       };
     }
   }
+  if (to === "concluido" && item.mcVersion != null) {
+    if (!item.mcGate?.pode_concluir) {
+      const first = item.mcGate?.pendencias?.[0];
+      return {
+        ok: false,
+        reason: first
+          ? t("Completion blocked by technical gate: {reason}", {
+              reason: first.motivo,
+            })
+          : t("Completion blocked by technical gate."),
+      };
+    }
+  }
   return { ok: true };
 }
 
@@ -1295,6 +1312,54 @@ export interface McProjetoRegra {
   restricoes: string[];
 }
 
+export type McSessaoEstado = "nenhuma" | "aberta" | "encerrada" | "incerta";
+export type McRevisaoEstado = "pendente" | "revisado";
+export type McTestesLocaisEstado = "pendente" | "passou" | "falhou";
+
+export interface McPrRef {
+  repo: string;
+  number: number;
+  estado: "aberta" | "rascunho" | "fechada" | "integrada";
+  head_sha?: string | null;
+  url: string;
+  lido_em: number;
+}
+
+export interface McCiEvidencia {
+  estado: "pendente" | "verde" | "vermelho" | "desconhecido" | "nenhum";
+  head_sha?: string | null;
+  lido_em: number;
+}
+
+export interface McAceiteHumano {
+  aprovado_em: number;
+  motivo: string;
+  head_sha?: string | null;
+}
+
+export interface McEvidenciasTecnicas {
+  sessao_estado: McSessaoEstado;
+  pr_ref?: McPrRef | null;
+  ci_estado?: McCiEvidencia | null;
+  revisao_estado: McRevisaoEstado;
+  testes_locais: McTestesLocaisEstado;
+  aceite_humano?: McAceiteHumano | null;
+  release_validada: boolean;
+  teste_real_validado: boolean;
+}
+
+export interface McPendenciaGate {
+  codigo: string;
+  motivo: string;
+  proxima_acao: string;
+}
+
+export interface McResultadoGate {
+  pode_concluir: boolean;
+  pendencias: McPendenciaGate[];
+  nao_bloqueantes: McPendenciaGate[];
+}
+
 export interface McTarefaTecnica {
   task_id: string;
   project_repo: string;
@@ -1309,6 +1374,7 @@ export interface McTarefaTecnica {
   dependencias: McDependencia[];
   reserva?: McReserva | null;
   motivo_bloqueio?: string | null;
+  evidencias?: McEvidenciasTecnicas;
   version: number;
   created_at: number;
   updated_at: number;
@@ -1322,6 +1388,7 @@ export interface McVisao {
   projetos: McProjetoRegra[];
   tarefas: McTarefaTecnica[];
   bloqueios: Record<string, string>;
+  gates?: Record<string, McResultadoGate>;
 }
 
 /**
@@ -1332,6 +1399,7 @@ export interface McVisao {
 export function applyMcSnapshot(
   items: readonly TechCardProjection[],
   visao: McVisao | null | undefined,
+  overrides?: ReadonlyMap<string, TechColumn>,
 ): TechCardProjection[] {
   if (!visao || !Array.isArray(visao.tarefas)) return [...items];
   const byId = new Map<string, McTarefaTecnica>();
@@ -1345,14 +1413,29 @@ export function applyMcSnapshot(
     const mcBlock = bloqueios[tarefa.task_id] ?? tarefa.motivo_bloqueio ?? null;
     const executionBlocked = item.executionBlocked || Boolean(mcBlock);
     const blockReason = mcBlock ?? item.blockReason;
+    const mcGate = visao.gates?.[tarefa.task_id] ?? null;
+    // Só o registro técnico decide "concluído"; a posição local vale para o resto.
+    let techColumn = item.techColumn;
+    const emCurso =
+      tarefa.estado === "revisao" || tarefa.estado === "executando";
+    if (tarefa.estado === "concluido") techColumn = "concluido";
+    else if (
+      techColumn === "concluido" ||
+      (emCurso && !overrides?.has(item.id))
+    )
+      techColumn = emCurso ? "executando" : "pronto";
     return {
       ...item,
+      techColumn,
+      canReopen: techColumn === "concluido",
       humanOnly: item.humanOnly || tarefa.human_only,
       executionBlocked,
       blockReason,
       holderId: tarefa.reserva?.titular_id ?? null,
       mcVersion: tarefa.version,
       mcState: tarefa.estado,
+      mcEvidencias: tarefa.evidencias ?? null,
+      mcGate,
     };
   });
 }
@@ -1396,6 +1479,64 @@ export const McBridge = {
       motivo,
       expectedVersion,
     }),
+  marcarRevisao: (
+    taskId: string,
+    estado: McRevisaoEstado,
+    expectedVersion: number,
+  ) =>
+    ask<McTarefaTecnica>("mc_quadro_marcar_revisao", {
+      taskId,
+      estado,
+      expectedVersion,
+    }),
+  marcarTestesLocais: (
+    taskId: string,
+    estado: McTestesLocaisEstado,
+    expectedVersion: number,
+  ) =>
+    ask<McTarefaTecnica>("mc_quadro_marcar_testes_locais", {
+      taskId,
+      estado,
+      expectedVersion,
+    }),
+  aprovarAceite: (taskId: string, motivo: string, expectedVersion: number) =>
+    ask<McTarefaTecnica>("mc_quadro_aprovar_aceite", {
+      taskId,
+      motivo,
+      expectedVersion,
+    }),
+  reabrirAceite: (taskId: string, expectedVersion: number) =>
+    ask<McTarefaTecnica>("mc_quadro_reabrir_aceite", {
+      taskId,
+      expectedVersion,
+    }),
+  marcarRelease: (taskId: string, validada: boolean, expectedVersion: number) =>
+    ask<McTarefaTecnica>("mc_quadro_marcar_release", {
+      taskId,
+      validada,
+      expectedVersion,
+    }),
+  marcarTesteReal: (
+    taskId: string,
+    validado: boolean,
+    expectedVersion: number,
+  ) =>
+    ask<McTarefaTecnica>("mc_quadro_marcar_teste_real", {
+      taskId,
+      validado,
+      expectedVersion,
+    }),
+  vincularPr: (taskId: string, prNumber: number, expectedVersion: number) =>
+    ask<McTarefaTecnica>("mc_quadro_vincular_pr", {
+      taskId,
+      prNumber,
+      expectedVersion,
+    }),
+  concluir: (taskId: string, expectedVersion: number) =>
+    ask<McTarefaTecnica>("mc_quadro_concluir", {
+      taskId,
+      expectedVersion,
+    }),
 };
 
 // ── MC05: delegação manual isolada em 2 passos ──
@@ -1406,6 +1547,7 @@ export type McEstadoDelegacao =
   | "preparando"
   | "lancando"
   | "aberta"
+  | "encerrada"
   | "incerta"
   | "recusada"
   | "reconciliada";
@@ -1461,7 +1603,10 @@ export interface McErroDelegar {
 export function parseMcDelegarError(raw: string): McErroDelegar {
   try {
     const parsed = JSON.parse(raw) as Partial<McErroDelegar>;
-    if (typeof parsed?.motivo === "string" && typeof parsed?.codigo === "string") {
+    if (
+      typeof parsed?.motivo === "string" &&
+      typeof parsed?.codigo === "string"
+    ) {
       return {
         codigo: parsed.codigo,
         motivo: parsed.motivo,
