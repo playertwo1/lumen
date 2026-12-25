@@ -16623,6 +16623,21 @@
       "ko": "미리보기 전에 프롬프트를 입력하세요.",
       "ja": "プレビュー前にプロンプトを入力してください。"
     },
+    "Enter the repository in owner/repo format.": {
+      "pt-BR": "Informe o repositório no formato dono/repo.",
+      "zh-Hans": "请按 owner/repo 格式输入仓库。",
+      "hi": "रिपॉज़िटरी को owner/repo प्रारूप में दर्ज करें।",
+      "es": "Introduce el repositorio en formato owner/repo.",
+      "ar": "أدخل المستودع بصيغة owner/repo.",
+      "fr": "Saisissez le dépôt au format owner/repo.",
+      "bn": "owner/repo ফরম্যাটে রিপোজিটরি লিখুন।",
+      "ru": "Укажите репозиторий в формате owner/repo.",
+      "id": "Masukkan repositori dalam format owner/repo.",
+      "de": "Geben Sie das Repository im Format owner/repo ein.",
+      "tr": "Depoyu owner/repo biçiminde girin.",
+      "ko": "저장소를 owner/repo 형식으로 입력하세요.",
+      "ja": "リポジトリを owner/repo 形式で入力してください。"
+    },
     "Confirm the session has ended before reconciling.": {
       "pt-BR": "Confirme que a sessão terminou antes de reconciliar.",
       "zh-Hans": "对账前请确认会话已结束。",
