@@ -458,7 +458,10 @@ test("UI permite reconciliar delegacao aberta e editar pasta local preservando p
     .fire("click");
   await flush();
 
-  assert.match(page.textContent, /Confirme que a sessão terminou antes de reconciliar/);
+  assert.match(
+    page.textContent,
+    /Confirme que a sessão terminou antes de reconciliar/,
+  );
   const recBtn = page
     .find("button")
     .find((b) => b.getAttribute("data-focus-key") === "kb-mc-reconcile-t-mc05");
