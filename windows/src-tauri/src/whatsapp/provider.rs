@@ -3,6 +3,7 @@
 // no cookie, every answer read with a ceiling. Nothing of a message is logged.
 
 use std::path::Path;
+use std::sync::LazyLock;
 use std::time::{Duration, SystemTime};
 
 use reqwest::{Method, Url};
@@ -160,6 +161,44 @@ fn drop_downloaded(root: &Path, file: &str, since: SystemTime) {
 
 /// Teto da foto de perfil (a prévia tem poucos KB).
 const MAX_AVATAR: usize = 512 * 1024;
+
+/// Cliente HTTP compartilhado para baixar fotos de perfil do CDN do WhatsApp (sem redirecionamento).
+static AVATAR_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(15))
+        .build()
+        .expect("cliente HTTP de avatar")
+});
+
+/// Resultado da busca da foto de perfil no gateway/CDN.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AvatarFetch {
+    /// Foto baixada com sucesso.
+    Found(Vec<u8>),
+    /// A conversa definitivamente não tem foto (ou o provedor não oferece avatar).
+    Missing,
+    /// Falha transitória de rede/gateway/CDN: não deve ser fixada no cache.
+    Transient,
+}
+
+fn is_missing_avatar_error(code: &str) -> bool {
+    matches!(code, "NOT_FOUND" | "HTTP 404" | "HTTP 410")
+}
+
+async fn fetch_avatar_url(client: &reqwest::Client, url: Url) -> AvatarFetch {
+    let Ok(response) = client.get(url).send().await else {
+        return AvatarFetch::Transient;
+    };
+    match response.status().as_u16() {
+        200 => match crate::net::read_capped(response, MAX_AVATAR).await {
+            Ok(bytes) => AvatarFetch::Found(bytes),
+            Err(_) => AvatarFetch::Transient,
+        },
+        404 | 410 => AvatarFetch::Missing,
+        _ => AvatarFetch::Transient,
+    }
+}
 
 /// O endereço de foto que o GOWA devolve só vale se for `https://*.whatsapp.net`, sem porta nem
 /// usuário: o Lumen não vai a nenhum outro lugar por causa dele.
@@ -1019,12 +1058,13 @@ impl Provider {
     /// As conversas do gateway (jid, nome, última mensagem em ms), até `limit` (GOWA aceita 100,
     /// a ponte 200), sem filtro de idade. OpenWA não tem a lista.
     /// A foto de perfil (prévia) de uma conversa, só pelo GOWA: ele devolve o endereço no CDN do
-    /// WhatsApp, e o arquivo é baixado de lá sem seguir redirecionamento. `None` sem foto.
-    pub async fn avatar(&self, chat: &str) -> Option<Vec<u8>> {
+    /// WhatsApp, e o arquivo é baixado de lá sem seguir redirecionamento. Distingue ausência
+    /// definitiva (`Missing`) de falha transitória (`Transient`) para não envenenar o cache.
+    pub async fn avatar(&self, chat: &str) -> AvatarFetch {
         let Provider::Gowa { http, device } = self else {
-            return None;
+            return AvatarFetch::Missing;
         };
-        let data = Self::gowa_scoped(
+        let data = match Self::gowa_scoped(
             http,
             device,
             Method::GET,
@@ -1033,18 +1073,27 @@ impl Provider {
             None,
         )
         .await
-        .ok()?;
-        let url = avatar_url(gowa::results(&data)?.get("url")?.as_str()?)?;
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(15))
-            .build()
-            .ok()?;
-        let response = client.get(url).send().await.ok()?;
-        if response.status().as_u16() != 200 {
-            return None;
-        }
-        crate::net::read_capped(response, MAX_AVATAR).await.ok()
+        {
+            Ok(data) => data,
+            Err(WaError::Refused(code)) if is_missing_avatar_error(&code) => {
+                return AvatarFetch::Missing;
+            }
+            Err(_) => return AvatarFetch::Transient,
+        };
+        let Some(results) = gowa::results(&data) else {
+            return AvatarFetch::Missing;
+        };
+        let Some(raw_url) = results
+            .get("url")
+            .and_then(Value::as_str)
+            .filter(|s| !s.is_empty())
+        else {
+            return AvatarFetch::Missing;
+        };
+        let Some(url) = avatar_url(raw_url) else {
+            return AvatarFetch::Missing;
+        };
+        fetch_avatar_url(&AVATAR_CLIENT, url).await
     }
 
     pub async fn chat_list(&self, limit: usize) -> Result<Vec<(String, String, i64)>, WaError> {
@@ -2266,6 +2315,131 @@ mod tests {
             stats.message_requests() < 8,
             "expected remaining queued chats to be cancelled, got {}",
             stats.message_requests()
+        );
+    }
+
+    #[test]
+    fn avatar_distinguishes_missing_and_transient_outcomes() {
+        let (base, _stats) = concurrent_fake_bridge(|_method, target| {
+            if target.starts_with("/devices") {
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: GOWA_DEVICES.into(),
+                    delay: Duration::ZERO,
+                };
+            }
+            if target.contains("no-url") {
+                return MockReply::Json {
+                    status: "200 OK",
+                    body: r#"{"code":"SUCCESS","results":{"url":""}}"#.into(),
+                    delay: Duration::ZERO,
+                };
+            }
+            if target.contains("not-found") {
+                return MockReply::Json {
+                    status: "404 Not Found",
+                    body: r#"{"code":"NOT_FOUND"}"#.into(),
+                    delay: Duration::ZERO,
+                };
+            }
+            if target.contains("server-err") {
+                return MockReply::Json {
+                    status: "500 Internal Server Error",
+                    body: r#"{"code":"INTERNAL_SERVER_ERROR"}"#.into(),
+                    delay: Duration::ZERO,
+                };
+            }
+            MockReply::DropConnection {
+                delay: Duration::ZERO,
+            }
+        });
+
+        let orbit = Provider::new(Kind::Orbit, base.clone(), None).unwrap();
+        assert_eq!(
+            block_on(orbit.avatar("5500000000001@s.whatsapp.net")),
+            AvatarFetch::Missing
+        );
+
+        let gowa = Provider::new(Kind::Gowa, base, None).unwrap();
+        assert_eq!(block_on(gowa.avatar("no-url")), AvatarFetch::Missing);
+        assert_eq!(block_on(gowa.avatar("not-found")), AvatarFetch::Missing);
+        assert_eq!(block_on(gowa.avatar("server-err")), AvatarFetch::Transient);
+        assert_eq!(block_on(gowa.avatar("dropped")), AvatarFetch::Transient);
+    }
+
+    #[test]
+    fn fetch_avatar_url_reuses_shared_client_and_classifies_http_outcomes() {
+        use std::io::{Read, Write};
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut conn in listener.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let n = conn.read(&mut buf).unwrap_or(0);
+                if n == 0 {
+                    continue;
+                }
+                let head = String::from_utf8_lossy(&buf[..n]);
+                let target = head
+                    .lines()
+                    .next()
+                    .and_then(|l| l.split_whitespace().nth(1))
+                    .unwrap_or("/");
+                match target {
+                    "/ok" => {
+                        let body = b"\x89PNG\r\n\x1a\navatar";
+                        let hdr = format!(
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            body.len()
+                        );
+                        let _ = conn.write_all(hdr.as_bytes());
+                        let _ = conn.write_all(body);
+                    }
+                    "/missing" => {
+                        let _ = conn.write_all(
+                            b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                    "/gone" => {
+                        let _ = conn.write_all(
+                            b"HTTP/1.1 410 Gone\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                    "/redirect" => {
+                        let _ = conn.write_all(
+                            b"HTTP/1.1 302 Found\r\nLocation: /ok\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                    _ => {
+                        let _ = conn.write_all(
+                            b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                    }
+                }
+            }
+        });
+
+        let url = |p: &str| Url::parse(&format!("http://{addr}{p}")).unwrap();
+        assert_eq!(
+            block_on(fetch_avatar_url(&AVATAR_CLIENT, url("/ok"))),
+            AvatarFetch::Found(b"\x89PNG\r\n\x1a\navatar".to_vec())
+        );
+        assert_eq!(
+            block_on(fetch_avatar_url(&AVATAR_CLIENT, url("/missing"))),
+            AvatarFetch::Missing
+        );
+        assert_eq!(
+            block_on(fetch_avatar_url(&AVATAR_CLIENT, url("/gone"))),
+            AvatarFetch::Missing
+        );
+        assert_eq!(
+            block_on(fetch_avatar_url(&AVATAR_CLIENT, url("/redirect"))),
+            AvatarFetch::Transient
+        );
+        assert_eq!(
+            block_on(fetch_avatar_url(&AVATAR_CLIENT, url("/error"))),
+            AvatarFetch::Transient
         );
     }
 }
