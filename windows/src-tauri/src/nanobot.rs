@@ -20,12 +20,12 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, Emitter, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewWindow};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::{Child, ChildStdin, Command};
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
-use crate::sealed_store;
+use crate::{sealed_store, secrets, window_guard};
 
 /// Cabeçalho (8 bytes) e dado autenticado (AAD) do arquivo cifrado de histórico do nanobot.
 pub const MAGIC: &[u8; 8] = b"LUMENNB1";
@@ -35,7 +35,185 @@ pub const KEY_NAME: &str = "nanobot-history-key";
 
 pub const DEFAULT_MODEL: &str = "ollama/llama3.2";
 pub const DEFAULT_OLLAMA_BASE: &str = "http://127.0.0.1:11434/v1";
+pub const DEFAULT_LM_STUDIO_BASE: &str = "http://127.0.0.1:1234/v1";
 pub const EVENT_NAME: &str = "nanobot:event";
+const MAX_MODEL_LEN: usize = 200;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum ProviderKind {
+    Oauth,
+    ApiKey,
+    Local,
+}
+
+impl ProviderKind {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Oauth => "oauth",
+            Self::ApiKey => "api_key",
+            Self::Local => "local",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct ProviderDef {
+    id: &'static str,
+    cli_name: &'static str,
+    label: &'static str,
+    kind: ProviderKind,
+    env_var: &'static str,
+    secret_key: &'static str,
+    default_model: &'static str,
+    default_api_base: &'static str,
+    requires_api_base: bool,
+}
+
+const PROVIDERS: &[ProviderDef] = &[
+    ProviderDef {
+        id: "openai_codex",
+        cli_name: "openai-codex",
+        label: "ChatGPT / Codex",
+        kind: ProviderKind::Oauth,
+        env_var: "",
+        secret_key: "",
+        default_model: "openai-codex/gpt-5.6-sol",
+        default_api_base: "",
+        requires_api_base: false,
+    },
+    ProviderDef {
+        id: "xai_grok",
+        cli_name: "xai-grok",
+        label: "xAI Grok",
+        kind: ProviderKind::Oauth,
+        env_var: "",
+        secret_key: "",
+        default_model: "xai-grok/grok-4.6",
+        default_api_base: "",
+        requires_api_base: false,
+    },
+    ProviderDef {
+        id: "github_copilot",
+        cli_name: "github-copilot",
+        label: "GitHub Copilot",
+        kind: ProviderKind::Oauth,
+        env_var: "",
+        secret_key: "",
+        default_model: "github-copilot/gpt-5.4-mini",
+        default_api_base: "",
+        requires_api_base: false,
+    },
+    ProviderDef {
+        id: "anthropic",
+        cli_name: "anthropic",
+        label: "Anthropic",
+        kind: ProviderKind::ApiKey,
+        env_var: "ANTHROPIC_API_KEY",
+        secret_key: "nanobot-anthropic-api-key",
+        default_model: "anthropic/claude-sonnet-4-5",
+        default_api_base: "",
+        requires_api_base: false,
+    },
+    ProviderDef {
+        id: "openai",
+        cli_name: "openai",
+        label: "OpenAI",
+        kind: ProviderKind::ApiKey,
+        env_var: "OPENAI_API_KEY",
+        secret_key: "nanobot-openai-api-key",
+        default_model: "openai/gpt-5.4",
+        default_api_base: "",
+        requires_api_base: false,
+    },
+    ProviderDef {
+        id: "gemini",
+        cli_name: "gemini",
+        label: "Gemini",
+        kind: ProviderKind::ApiKey,
+        env_var: "GEMINI_API_KEY",
+        secret_key: "nanobot-gemini-api-key",
+        default_model: "gemini/gemini-2.5-pro",
+        default_api_base: "",
+        requires_api_base: false,
+    },
+    ProviderDef {
+        id: "openrouter",
+        cli_name: "openrouter",
+        label: "OpenRouter",
+        kind: ProviderKind::ApiKey,
+        env_var: "OPENROUTER_API_KEY",
+        secret_key: "nanobot-openrouter-api-key",
+        default_model: "openrouter/anthropic/claude-sonnet-4-5",
+        default_api_base: "",
+        requires_api_base: false,
+    },
+    ProviderDef {
+        id: "deepseek",
+        cli_name: "deepseek",
+        label: "DeepSeek",
+        kind: ProviderKind::ApiKey,
+        env_var: "DEEPSEEK_API_KEY",
+        secret_key: "nanobot-deepseek-api-key",
+        default_model: "deepseek/deepseek-v4-flash",
+        default_api_base: "",
+        requires_api_base: false,
+    },
+    ProviderDef {
+        id: "groq",
+        cli_name: "groq",
+        label: "Groq",
+        kind: ProviderKind::ApiKey,
+        env_var: "GROQ_API_KEY",
+        secret_key: "nanobot-groq-api-key",
+        default_model: "groq/llama-3.3-70b-versatile",
+        default_api_base: "",
+        requires_api_base: false,
+    },
+    ProviderDef {
+        id: "mistral",
+        cli_name: "mistral",
+        label: "Mistral",
+        kind: ProviderKind::ApiKey,
+        env_var: "MISTRAL_API_KEY",
+        secret_key: "nanobot-mistral-api-key",
+        default_model: "mistral/mistral-large-latest",
+        default_api_base: "",
+        requires_api_base: false,
+    },
+    ProviderDef {
+        id: "custom",
+        cli_name: "custom",
+        label: "OpenAI-compatible",
+        kind: ProviderKind::ApiKey,
+        env_var: "NANOBOT_CUSTOM_API_KEY",
+        secret_key: "nanobot-custom-api-key",
+        default_model: "custom/model",
+        default_api_base: "",
+        requires_api_base: true,
+    },
+    ProviderDef {
+        id: "ollama",
+        cli_name: "ollama",
+        label: "Ollama",
+        kind: ProviderKind::Local,
+        env_var: "",
+        secret_key: "",
+        default_model: DEFAULT_MODEL,
+        default_api_base: DEFAULT_OLLAMA_BASE,
+        requires_api_base: false,
+    },
+    ProviderDef {
+        id: "lm_studio",
+        cli_name: "lm_studio",
+        label: "LM Studio",
+        kind: ProviderKind::Local,
+        env_var: "",
+        secret_key: "",
+        default_model: "lm_studio/local-model",
+        default_api_base: DEFAULT_LM_STUDIO_BASE,
+        requires_api_base: false,
+    },
+];
 
 const HISTORY_FILE: &str = "conversa.enc";
 const CONFIG_FILE: &str = "config.json";
@@ -62,17 +240,33 @@ pub struct NanobotMessage {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct NanobotProviderStatus {
+    pub id: String,
+    pub cli_name: String,
+    pub label: String,
+    pub kind: &'static str,
+    pub default_model: String,
+    pub default_api_base: String,
+    pub api_base: String,
+    pub requires_api_base: bool,
+    pub configured: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct NanobotStatus {
     pub nanobot_installed: bool,
     pub ollama_reachable: bool,
     pub uses_local_ollama: bool,
     pub provider: String,
     pub model: String,
+    pub api_base: String,
     pub config_path: String,
     pub running: bool,
     pub busy: bool,
     pub ephemeral: bool,
     pub error: Option<String>,
+    pub providers: Vec<NanobotProviderStatus>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -161,6 +355,400 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+fn find_provider(name: &str) -> Option<&'static ProviderDef> {
+    let normalized = name.trim().to_ascii_lowercase().replace('-', "_");
+    PROVIDERS
+        .iter()
+        .find(|p| p.id == normalized || p.cli_name.replace('-', "_") == normalized)
+}
+
+fn validate_model(model: &str) -> Result<String, String> {
+    let trimmed = model.trim();
+    if trimmed.is_empty() {
+        return Err("informe o nome do modelo.".to_string());
+    }
+    if trimmed.len() > MAX_MODEL_LEN {
+        return Err("nome do modelo muito longo.".to_string());
+    }
+    if trimmed.starts_with('-') {
+        return Err("nome do modelo inválido.".to_string());
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err(
+            "nome do modelo não pode conter espaços ou caracteres de controle.".to_string(),
+        );
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_api_base(url: Option<&str>, required: bool) -> Result<Option<String>, String> {
+    let trimmed = url.unwrap_or("").trim();
+    if trimmed.is_empty() {
+        if required {
+            return Err("informe o endereço da API.".to_string());
+        }
+        return Ok(None);
+    }
+    if trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("endereço da API inválido.".to_string());
+    }
+    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+        return Err("endereço da API deve começar com http:// ou https://.".to_string());
+    }
+    if host_port_from_url(trimmed).is_none() {
+        return Err("endereço da API inválido.".to_string());
+    }
+    Ok(Some(trimmed.to_string()))
+}
+
+fn validate_api_key(key: &str) -> Result<String, String> {
+    let trimmed = key.trim();
+    if trimmed.is_empty() {
+        return Err("informe a chave de API.".to_string());
+    }
+    if trimmed.chars().any(char::is_control) {
+        return Err("chave de API inválida.".to_string());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn read_root_config(cfg_path: &Path) -> Map<String, Value> {
+    let Ok(raw) = std::fs::read_to_string(cfg_path) else {
+        return Map::new();
+    };
+    serde_json::from_str::<Value>(&raw)
+        .ok()
+        .and_then(|v| v.as_object().cloned())
+        .unwrap_or_default()
+}
+
+fn read_provider_api_base(root: &Map<String, Value>, provider_id: &str) -> String {
+    let Some(obj) = root
+        .get("providers")
+        .and_then(Value::as_object)
+        .and_then(|p| p.get(provider_id))
+        .and_then(Value::as_object)
+    else {
+        return String::new();
+    };
+    obj.get("apiBase")
+        .or_else(|| obj.get("api_base"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .unwrap_or("")
+        .to_string()
+}
+
+fn read_provider_model_and_base(config_path: &Path) -> (String, String, String, String) {
+    let root = read_root_config(config_path);
+    let model = root
+        .get("agents")
+        .and_then(Value::as_object)
+        .and_then(|a| a.get("defaults"))
+        .and_then(Value::as_object)
+        .and_then(|d| d.get("model"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(DEFAULT_MODEL)
+        .to_string();
+    let explicit_provider = root
+        .get("agents")
+        .and_then(Value::as_object)
+        .and_then(|a| a.get("defaults"))
+        .and_then(Value::as_object)
+        .and_then(|d| d.get("provider"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|s| s.to_ascii_lowercase().replace('-', "_"));
+    let provider = explicit_provider.unwrap_or_else(|| provider_from_model(&model));
+    let provider_base = read_provider_api_base(&root, &provider);
+    let ollama_base = {
+        let base = read_provider_api_base(&root, "ollama");
+        if base.is_empty() {
+            DEFAULT_OLLAMA_BASE.to_string()
+        } else {
+            base
+        }
+    };
+    (provider, model, provider_base, ollama_base)
+}
+
+fn enforce_hardening(root: &mut Map<String, Value>, hook_exe: &Path) {
+    let agents = ensure_object_field(root, "agents");
+    let defaults = ensure_object_field(agents, "defaults");
+    if defaults
+        .get("model")
+        .and_then(Value::as_str)
+        .is_none_or(|m| m.trim().is_empty())
+    {
+        defaults.insert("model".to_string(), json!(DEFAULT_MODEL));
+    }
+    let dream = ensure_object_field(defaults, "dream");
+    dream.insert("enabled".to_string(), json!(false));
+
+    let providers = ensure_object_field(root, "providers");
+    let ollama = ensure_object_field(providers, "ollama");
+    if ollama
+        .get("apiBase")
+        .and_then(Value::as_str)
+        .is_none_or(|u| u.trim().is_empty())
+        && ollama
+            .get("api_base")
+            .and_then(Value::as_str)
+            .is_none_or(|u| u.trim().is_empty())
+    {
+        ollama.insert("apiBase".to_string(), json!(DEFAULT_OLLAMA_BASE));
+    }
+
+    // Todos os canais ficam desligados: o Lumen já cuida disso.
+    let channels = ensure_object_field(root, "channels");
+    for ch in KNOWN_CHANNELS {
+        let obj = ensure_object_field(channels, ch);
+        obj.insert("enabled".to_string(), json!(false));
+    }
+    let existing_channels: Vec<String> = channels.keys().cloned().collect();
+    for ch in existing_channels {
+        if channels.get(&ch).is_some_and(Value::is_object) {
+            let obj = ensure_object_field(channels, &ch);
+            obj.insert("enabled".to_string(), json!(false));
+        }
+    }
+
+    // Shell desligada, CLI apps desligados, workspace restrito e MCP stdio do Lumen.
+    let tools = ensure_object_field(root, "tools");
+    tools.insert("restrictToWorkspace".to_string(), json!(true));
+    let exec = ensure_object_field(tools, "exec");
+    exec.insert("enable".to_string(), json!(false));
+    let cli_apps = ensure_object_field(tools, "cliApps");
+    cli_apps.insert("enable".to_string(), json!(false));
+
+    let mcp_servers = ensure_object_field(tools, "mcpServers");
+    mcp_servers.insert(
+        "lumen".to_string(),
+        json!({
+            "type": "stdio",
+            "command": hook_exe.to_string_lossy().to_string(),
+            "args": ["--mcp"],
+            // Só o pedido com cartão: as demais ferramentas leem conversas e e-mails, que não podem
+            // entrar na memória do nanobot.
+            "enabledTools": ["propor_delegacao"],
+        }),
+    );
+}
+
+fn write_config_root(cfg_path: &Path, root: &Map<String, Value>) -> Result<(), String> {
+    let serialized =
+        serde_json::to_string_pretty(&Value::Object(root.clone())).map_err(|e| e.to_string())?;
+    write_atomic(cfg_path, format!("{serialized}\n").as_bytes())
+}
+
+fn apply_provider_config_at(
+    home: &Path,
+    hook_exe: &Path,
+    provider: &str,
+    model: &str,
+    api_base: Option<&str>,
+    has_key: bool,
+) -> Result<PathBuf, String> {
+    let def = find_provider(provider).ok_or_else(|| "provedor não suportado.".to_string())?;
+    let clean_model = validate_model(model)?;
+    let clean_base = validate_api_base(api_base, def.requires_api_base)?;
+
+    let cfg_path = ensure_config_at(home, hook_exe)?;
+    let mut root = read_root_config(&cfg_path);
+
+    {
+        let agents = ensure_object_field(&mut root, "agents");
+        let defaults = ensure_object_field(agents, "defaults");
+        defaults.insert("provider".to_string(), json!(def.id));
+        defaults.insert("model".to_string(), json!(clean_model));
+    }
+
+    {
+        let providers = ensure_object_field(&mut root, "providers");
+        let entry = ensure_object_field(providers, def.id);
+        match def.kind {
+            ProviderKind::ApiKey => {
+                if has_key {
+                    entry.insert("apiKey".to_string(), json!(format!("${{{}}}", def.env_var)));
+                } else {
+                    entry.remove("apiKey");
+                    entry.remove("api_key");
+                }
+                if let Some(base) = clean_base {
+                    entry.insert("apiBase".to_string(), json!(base));
+                }
+            }
+            ProviderKind::Local => {
+                let target_base = clean_base.unwrap_or_else(|| def.default_api_base.to_string());
+                entry.insert("apiBase".to_string(), json!(target_base));
+            }
+            ProviderKind::Oauth => {}
+        }
+    }
+
+    enforce_hardening(&mut root, hook_exe);
+    write_config_root(&cfg_path, &root)?;
+    Ok(cfg_path)
+}
+
+fn set_provider_key_ref_at(
+    home: &Path,
+    hook_exe: &Path,
+    provider: &str,
+    present: bool,
+) -> Result<PathBuf, String> {
+    let def = find_provider(provider)
+        .filter(|p| p.kind == ProviderKind::ApiKey)
+        .ok_or_else(|| "provedor não aceita chave de API.".to_string())?;
+    let cfg_path = ensure_config_at(home, hook_exe)?;
+    let mut root = read_root_config(&cfg_path);
+    {
+        let providers = ensure_object_field(&mut root, "providers");
+        let entry = ensure_object_field(providers, def.id);
+        if present {
+            entry.insert("apiKey".to_string(), json!(format!("${{{}}}", def.env_var)));
+        } else {
+            entry.remove("apiKey");
+            entry.remove("api_key");
+        }
+    }
+    enforce_hardening(&mut root, hook_exe);
+    write_config_root(&cfg_path, &root)?;
+    Ok(cfg_path)
+}
+
+fn collect_child_env_from_config(
+    cfg_path: &Path,
+    read_secret: impl Fn(&str) -> Option<String>,
+) -> Vec<(String, String)> {
+    let root = read_root_config(cfg_path);
+    let Some(providers) = root.get("providers").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut envs = Vec::new();
+    for def in PROVIDERS {
+        if def.kind != ProviderKind::ApiKey || def.env_var.is_empty() || def.secret_key.is_empty() {
+            continue;
+        }
+        let expected_ref = format!("${{{}}}", def.env_var);
+        let has_ref = providers
+            .get(def.id)
+            .and_then(Value::as_object)
+            .and_then(|o| o.get("apiKey").or_else(|| o.get("api_key")))
+            .and_then(Value::as_str)
+            .is_some_and(|v| v.trim() == expected_ref);
+        if has_ref {
+            if let Some(value) = read_secret(def.secret_key) {
+                if !value.is_empty() {
+                    envs.push((def.env_var.to_string(), value));
+                }
+            }
+        }
+    }
+    envs
+}
+
+fn oauth_token_path(def: &ProviderDef, home: &Path) -> Option<PathBuf> {
+    let local_app_data = std::env::var_os("LOCALAPPDATA")
+        .map(PathBuf::from)
+        .unwrap_or_else(crate::platform::local_dir);
+    match def.id {
+        "openai_codex" => Some(
+            local_app_data
+                .join("oauth-cli-kit")
+                .join("auth")
+                .join("codex.json"),
+        ),
+        "github_copilot" => Some(
+            local_app_data
+                .join("nanobot")
+                .join("auth")
+                .join("github-copilot.json"),
+        ),
+        "xai_grok" => Some(home.join("auth").join("xai.json")),
+        _ => None,
+    }
+}
+
+fn build_provider_statuses(
+    cfg_path: &Path,
+    home: &Path,
+    has_secret: impl Fn(&str) -> bool,
+) -> Vec<NanobotProviderStatus> {
+    let root = read_root_config(cfg_path);
+    PROVIDERS
+        .iter()
+        .map(|def| {
+            let configured = match def.kind {
+                ProviderKind::Oauth => oauth_token_path(def, home).is_some_and(|p| p.exists()),
+                ProviderKind::ApiKey => has_secret(def.secret_key),
+                ProviderKind::Local => true,
+            };
+            let saved_base = read_provider_api_base(&root, def.id);
+            let api_base = if saved_base.is_empty() {
+                def.default_api_base.to_string()
+            } else {
+                saved_base
+            };
+            NanobotProviderStatus {
+                id: def.id.to_string(),
+                cli_name: def.cli_name.to_string(),
+                label: def.label.to_string(),
+                kind: def.kind.as_str(),
+                default_model: def.default_model.to_string(),
+                default_api_base: def.default_api_base.to_string(),
+                api_base,
+                requires_api_base: def.requires_api_base,
+                configured,
+            }
+        })
+        .collect()
+}
+
+fn build_login_args(home: &Path, cfg_path: &Path, def: &ProviderDef, model: &str) -> Vec<OsString> {
+    vec![
+        OsString::from("--home"),
+        home.as_os_str().to_os_string(),
+        OsString::from("provider"),
+        OsString::from("login"),
+        OsString::from(def.cli_name),
+        OsString::from("--set-main"),
+        OsString::from("--model"),
+        OsString::from(model),
+        OsString::from("--config"),
+        cfg_path.as_os_str().to_os_string(),
+    ]
+}
+
+fn spawn_login_console(
+    exe: &Path,
+    home: &Path,
+    cfg_path: &Path,
+    def: &ProviderDef,
+    model: &str,
+) -> Result<(), String> {
+    if def.kind != ProviderKind::Oauth {
+        return Err("provedor não usa login por assinatura.".to_string());
+    }
+    let clean_model = validate_model(model)?;
+    let args = build_login_args(home, cfg_path, def, &clean_model);
+    let mut cmd = std::process::Command::new(exe);
+    cmd.args(&args);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NEW_CONSOLE: abre janela visível para o login interativo sem capturar saída.
+        const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+        cmd.creation_flags(CREATE_NEW_CONSOLE);
+    }
+    cmd.spawn()
+        .map(|_| ())
+        .map_err(|e| format!("não foi possível abrir o login do nanobot: {e}"))
+}
+
 /// Garante `<home>/config.json` com os padrões seguros e a ponte MCP stdio do Lumen.
 /// Preserva o modelo/provedor já configurado pelo dono em `config.json`.
 pub fn ensure_config_at(home: &Path, hook_exe: &Path) -> Result<PathBuf, String> {
@@ -180,104 +768,25 @@ pub fn ensure_config_at(home: &Path, hook_exe: &Path) -> Result<PathBuf, String>
         Map::new()
     };
 
-    // Provedor e modelo padrão: Ollama local (sem chave e sem download automático).
-    let agents = ensure_object_field(&mut root, "agents");
-    let defaults = ensure_object_field(agents, "defaults");
-    if defaults
-        .get("model")
-        .and_then(Value::as_str)
-        .is_none_or(|m| m.trim().is_empty())
-    {
-        defaults.insert("model".to_string(), json!(DEFAULT_MODEL));
-    }
-    let dream = ensure_object_field(defaults, "dream");
-    dream.insert("enabled".to_string(), json!(false));
-
-    let providers = ensure_object_field(&mut root, "providers");
-    let ollama = ensure_object_field(providers, "ollama");
-    if ollama
-        .get("apiBase")
-        .and_then(Value::as_str)
-        .is_none_or(|u| u.trim().is_empty())
-        && ollama
-            .get("api_base")
-            .and_then(Value::as_str)
-            .is_none_or(|u| u.trim().is_empty())
-    {
-        ollama.insert("apiBase".to_string(), json!(DEFAULT_OLLAMA_BASE));
-    }
-
-    // Todos os canais ficam desligados: o Lumen já cuida disso.
-    let channels = ensure_object_field(&mut root, "channels");
-    for ch in KNOWN_CHANNELS {
-        let obj = ensure_object_field(channels, ch);
-        obj.insert("enabled".to_string(), json!(false));
-    }
-    let existing_channels: Vec<String> = channels.keys().cloned().collect();
-    for ch in existing_channels {
-        if channels.get(&ch).is_some_and(Value::is_object) {
-            let obj = ensure_object_field(channels, &ch);
-            obj.insert("enabled".to_string(), json!(false));
-        }
-    }
-
-    // Shell desligada, CLI apps desligados, workspace restrito e MCP stdio do Lumen.
-    let tools = ensure_object_field(&mut root, "tools");
-    tools.insert("restrictToWorkspace".to_string(), json!(true));
-    let exec = ensure_object_field(tools, "exec");
-    exec.insert("enable".to_string(), json!(false));
-    let cli_apps = ensure_object_field(tools, "cliApps");
-    cli_apps.insert("enable".to_string(), json!(false));
-
-    let mcp_servers = ensure_object_field(tools, "mcpServers");
-    mcp_servers.insert(
-        "lumen".to_string(),
-        json!({
-            "type": "stdio",
-            "command": hook_exe.to_string_lossy().to_string(),
-            "args": ["--mcp"],
-            // Só o pedido com cartão: as demais ferramentas leem conversas e e-mails, que não podem
-            // entrar na memória do nanobot.
-            "enabledTools": ["propor_delegacao"],
-        }),
-    );
-
-    let serialized =
-        serde_json::to_string_pretty(&Value::Object(root)).map_err(|e| e.to_string())?;
-    write_atomic(&cfg_path, format!("{serialized}\n").as_bytes())?;
+    enforce_hardening(&mut root, hook_exe);
+    write_config_root(&cfg_path, &root)?;
     Ok(cfg_path)
 }
 
 /// O nanobot grava a própria cópia da conversa em claro, e não a retoma entre processos: apaga antes
 /// de abrir, ao limpar e ao sair. O histórico que vale é o cifrado do Lumen.
 fn purge_plaintext(home: &Path, workspace: &Path) {
-    let _ = std::fs::remove_dir_all(home.join("sessions"));
-    let _ = std::fs::remove_dir_all(workspace.join("memory"));
-}
-
-fn read_model_and_ollama_base(config_path: &Path) -> (String, String) {
-    let Ok(raw) = std::fs::read_to_string(config_path) else {
-        return (DEFAULT_MODEL.to_string(), DEFAULT_OLLAMA_BASE.to_string());
-    };
-    let Ok(root) = serde_json::from_str::<Value>(&raw) else {
-        return (DEFAULT_MODEL.to_string(), DEFAULT_OLLAMA_BASE.to_string());
-    };
-    let model = root
-        .pointer("/agents/defaults/model")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_MODEL)
-        .to_string();
-    let api_base = root
-        .pointer("/providers/ollama/apiBase")
-        .or_else(|| root.pointer("/providers/ollama/api_base"))
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(DEFAULT_OLLAMA_BASE)
-        .to_string();
-    (model, api_base)
+    // Logo após o kill, o Windows ainda segura o SQLite por um instante: insiste por até 3 s.
+    for dir in [home.join("sessions"), workspace.join("memory")] {
+        for _ in 0..30 {
+            match std::fs::remove_dir_all(&dir) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                _ => break,
+            }
+        }
+    }
 }
 
 fn provider_from_model(model: &str) -> String {
@@ -286,6 +795,7 @@ fn provider_from_model(model: &str) -> String {
         .map(|(p, _)| p)
         .unwrap_or("ollama")
         .to_ascii_lowercase()
+        .replace('-', "_")
 }
 
 fn host_port_from_url(url: &str) -> Option<(String, u16)> {
@@ -475,7 +985,12 @@ struct AcpSession {
 }
 
 impl AcpSession {
-    async fn spawn(exe: &Path, args: &[OsString], workspace: &Path) -> Result<Self, String> {
+    async fn spawn(
+        exe: &Path,
+        args: &[OsString],
+        workspace: &Path,
+        envs: &[(String, String)],
+    ) -> Result<Self, String> {
         let mut cmd = Command::new(exe);
         cmd.args(args)
             .current_dir(workspace)
@@ -483,6 +998,9 @@ impl AcpSession {
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
         crate::platform::no_console(cmd.as_std_mut());
 
         let mut child = cmd
@@ -772,17 +1290,18 @@ impl Nanobot {
         if let Err(e) = ensure_config_at(&home, &hook_exe) {
             let _ = self.last_error.lock().map(|mut g| *g = Some(e));
         }
-        let (model, api_base) = read_model_and_ollama_base(&cfg_path);
-        let provider = provider_from_model(&model);
+        let (provider, model, provider_base, ollama_base) = read_provider_model_and_base(&cfg_path);
         let uses_local_ollama = provider == "ollama";
         let ollama_reachable = if uses_local_ollama {
-            check_ollama_reachable(&api_base)
+            check_ollama_reachable(&ollama_base)
         } else {
             true
         };
         let running = self.session.try_lock().is_ok_and(|guard| guard.is_some());
         let ephemeral = self.store.lock().is_ok_and(|s| s.ephemeral());
         let error = self.last_error.lock().ok().and_then(|g| g.clone());
+        let providers =
+            build_provider_statuses(&cfg_path, &home, |key| secrets::get_internal(key).is_some());
 
         NanobotStatus {
             nanobot_installed: find_nanobot_exe().is_some(),
@@ -790,11 +1309,13 @@ impl Nanobot {
             uses_local_ollama,
             provider,
             model,
+            api_base: provider_base,
             config_path: cfg_path.display().to_string(),
             running,
             busy: self.busy.load(Ordering::SeqCst),
             ephemeral,
             error,
+            providers,
         }
     }
 
@@ -823,6 +1344,7 @@ impl Nanobot {
         let hook_exe = crate::settings::hook_exe_path();
         let cfg_path = ensure_config_at(&home, &hook_exe)?;
         purge_plaintext(&home, &workspace);
+        let envs = collect_child_env_from_config(&cfg_path, secrets::get_internal);
         let args = vec![
             OsString::from("--home"),
             home.into_os_string(),
@@ -834,9 +1356,17 @@ impl Nanobot {
             OsString::from("--acp-version"),
             OsString::from("1"),
         ];
-        let created = Arc::new(AcpSession::spawn(&exe, &args, &workspace).await?);
+        let created = Arc::new(AcpSession::spawn(&exe, &args, &workspace, &envs).await?);
         *guard = Some(Arc::clone(&created));
         Ok(created)
+    }
+
+    async fn close_session(&self) {
+        let old = self.session.lock().await.take();
+        if let Some(session) = old {
+            session.close().await;
+        }
+        self.busy.store(false, Ordering::SeqCst);
     }
 
     pub fn shutdown_sync(&self) {
@@ -988,14 +1518,106 @@ pub async fn nanobot_clear(nanobot: State<'_, Nanobot>) -> Result<(), String> {
     if let Ok(mut store) = nanobot.store.lock() {
         store.clear();
     }
-    let old = nanobot.session.lock().await.take();
-    if let Some(session) = old {
-        session.close().await;
-    }
+    nanobot.close_session().await;
     purge_plaintext(&home_dir(), &workspace_dir());
-    nanobot.busy.store(false, Ordering::SeqCst);
     nanobot.set_error(None);
     Ok(())
+}
+
+#[tauri::command]
+pub async fn nanobot_set_model(
+    window: WebviewWindow,
+    nanobot: State<'_, Nanobot>,
+    provider: String,
+    model: String,
+    api_base: Option<String>,
+) -> Result<NanobotStatus, String> {
+    window_guard::only_hub(&window)?;
+    let def = find_provider(&provider).ok_or_else(|| "provedor não suportado.".to_string())?;
+    let has_key = match def.kind {
+        ProviderKind::ApiKey => secrets::get_internal(def.secret_key).is_some(),
+        _ => false,
+    };
+    let home = home_dir();
+    let hook_exe = crate::settings::hook_exe_path();
+    apply_provider_config_at(
+        &home,
+        &hook_exe,
+        def.id,
+        &model,
+        api_base.as_deref(),
+        has_key,
+    )?;
+    nanobot.close_session().await;
+    nanobot.set_error(None);
+    Ok(nanobot.status())
+}
+
+#[tauri::command]
+pub async fn nanobot_save_key(
+    window: WebviewWindow,
+    nanobot: State<'_, Nanobot>,
+    provider: String,
+    api_key: String,
+) -> Result<NanobotStatus, String> {
+    window_guard::only_hub(&window)?;
+    let def = find_provider(&provider)
+        .filter(|p| p.kind == ProviderKind::ApiKey)
+        .ok_or_else(|| "provedor não aceita chave de API.".to_string())?;
+    let clean = validate_api_key(&api_key)?;
+    secrets::set_internal(def.secret_key, &clean)?;
+    let home = home_dir();
+    let hook_exe = crate::settings::hook_exe_path();
+    set_provider_key_ref_at(&home, &hook_exe, def.id, true)?;
+    nanobot.close_session().await;
+    nanobot.set_error(None);
+    Ok(nanobot.status())
+}
+
+#[tauri::command]
+pub async fn nanobot_delete_key(
+    window: WebviewWindow,
+    nanobot: State<'_, Nanobot>,
+    provider: String,
+) -> Result<NanobotStatus, String> {
+    window_guard::only_hub(&window)?;
+    let def = find_provider(&provider)
+        .filter(|p| p.kind == ProviderKind::ApiKey)
+        .ok_or_else(|| "provedor não aceita chave de API.".to_string())?;
+    secrets::clear_internal(def.secret_key)?;
+    let home = home_dir();
+    let hook_exe = crate::settings::hook_exe_path();
+    set_provider_key_ref_at(&home, &hook_exe, def.id, false)?;
+    nanobot.close_session().await;
+    nanobot.set_error(None);
+    Ok(nanobot.status())
+}
+
+#[tauri::command]
+pub async fn nanobot_login(
+    window: WebviewWindow,
+    nanobot: State<'_, Nanobot>,
+    provider: String,
+    model: Option<String>,
+) -> Result<NanobotStatus, String> {
+    window_guard::only_hub(&window)?;
+    let def = find_provider(&provider)
+        .filter(|p| p.kind == ProviderKind::Oauth)
+        .ok_or_else(|| "provedor não usa login por assinatura.".to_string())?;
+    let chosen_model = model
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(def.default_model);
+    let clean_model = validate_model(chosen_model)?;
+    let exe = find_nanobot_exe()
+        .ok_or_else(|| "nanobot não está instalado neste computador.".to_string())?;
+    let home = home_dir();
+    let hook_exe = crate::settings::hook_exe_path();
+    let cfg_path = ensure_config_at(&home, &hook_exe)?;
+    nanobot.close_session().await;
+    spawn_login_console(&exe, &home, &cfg_path, def, &clean_model)?;
+    Ok(nanobot.status())
 }
 
 // ── Testes ───────────────────────────────────────────────────────────────────
@@ -1212,6 +1834,28 @@ mod tests {
         assert!(!dir.path.join(HISTORY_FILE).exists());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn purge_waits_for_a_file_still_held_open() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = TempDir::new("purge");
+        let sessions = tmp.path.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(sessions.join("s.sqlite3"))
+            .unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(file);
+        });
+        purge_plaintext(&tmp.path, &tmp.path.join("workspace"));
+        holder.join().unwrap();
+        assert!(!sessions.exists());
+    }
     #[test]
     fn ollama_url_parser_handles_local_and_custom_urls() {
         assert_eq!(
@@ -1264,7 +1908,7 @@ rl.on('line', (line) => {
         std::fs::write(&script_path, script).unwrap();
 
         let args = vec![script_path.into_os_string()];
-        let session = AcpSession::spawn(Path::new("node"), &args, &dir.path)
+        let session = AcpSession::spawn(Path::new("node"), &args, &dir.path, &[])
             .await
             .expect("deve iniciar o ACP falso");
         assert_eq!(session.session_id, "sess-fake-1");
@@ -1283,5 +1927,227 @@ rl.on('line', (line) => {
 
         session.cancel().await.expect("cancel deve enviar");
         session.close().await;
+    }
+
+    #[test]
+    fn provider_config_uses_env_ref_never_secret_and_keeps_hardening() {
+        let dir = TempDir::new("provider-env");
+        let hook_exe = PathBuf::from(r"C:\sintetico\coucou-hook.exe");
+        let fake_secret = "sk-sintetico-NAO-GRAVAR-EM-DISCO-987654";
+
+        let cfg_path = apply_provider_config_at(
+            &dir.path,
+            &hook_exe,
+            "anthropic",
+            "anthropic/claude-sonnet-4-5",
+            None,
+            true,
+        )
+        .unwrap();
+
+        let raw = std::fs::read_to_string(&cfg_path).unwrap();
+        assert!(
+            !raw.contains(fake_secret),
+            "segredo nunca deve ir para disco"
+        );
+        let parsed: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            parsed
+                .pointer("/agents/defaults/provider")
+                .and_then(Value::as_str),
+            Some("anthropic")
+        );
+        assert_eq!(
+            parsed
+                .pointer("/agents/defaults/model")
+                .and_then(Value::as_str),
+            Some("anthropic/claude-sonnet-4-5")
+        );
+        assert_eq!(
+            parsed
+                .pointer("/providers/anthropic/apiKey")
+                .and_then(Value::as_str),
+            Some("${ANTHROPIC_API_KEY}")
+        );
+        assert_eq!(
+            parsed
+                .pointer("/tools/exec/enable")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            parsed
+                .pointer("/tools/cliApps/enable")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            parsed
+                .pointer("/tools/restrictToWorkspace")
+                .and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            parsed
+                .pointer("/agents/defaults/dream/enabled")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            parsed
+                .pointer("/channels/whatsapp/enabled")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+
+        let envs = collect_child_env_from_config(&cfg_path, |key| {
+            (key == "nanobot-anthropic-api-key").then(|| fake_secret.to_string())
+        });
+        assert_eq!(
+            envs,
+            vec![("ANTHROPIC_API_KEY".to_string(), fake_secret.to_string())]
+        );
+
+        let statuses = build_provider_statuses(&cfg_path, &dir.path, |key| {
+            key == "nanobot-anthropic-api-key"
+        });
+        let serialized_statuses = serde_json::to_string(&statuses).unwrap();
+        assert!(
+            !serialized_statuses.contains(fake_secret),
+            "chave nunca deve voltar ao estado da interface"
+        );
+        let anthropic = statuses.iter().find(|s| s.id == "anthropic").unwrap();
+        assert!(anthropic.configured);
+        let openai = statuses.iter().find(|s| s.id == "openai").unwrap();
+        assert!(!openai.configured);
+
+        // Apagar a referência remove ${VAR} do config.json e mantém endurecimento.
+        set_provider_key_ref_at(&dir.path, &hook_exe, "anthropic", false).unwrap();
+        let after: Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert!(after.pointer("/providers/anthropic/apiKey").is_none());
+        assert_eq!(
+            after.pointer("/tools/exec/enable").and_then(Value::as_bool),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn provider_validation_rejects_invalid_provider_model_and_api_base() {
+        let dir = TempDir::new("provider-validate");
+        let hook_exe = PathBuf::from(r"C:\sintetico\coucou-hook.exe");
+
+        assert!(apply_provider_config_at(
+            &dir.path,
+            &hook_exe,
+            "claude-assinatura",
+            "claude/sonnet",
+            None,
+            false
+        )
+        .is_err());
+
+        assert!(apply_provider_config_at(
+            &dir.path,
+            &hook_exe,
+            "custom",
+            "custom/meu-modelo",
+            None,
+            false
+        )
+        .is_err());
+
+        assert!(apply_provider_config_at(
+            &dir.path,
+            &hook_exe,
+            "custom",
+            "custom/meu-modelo",
+            Some("file:///etc/passwd"),
+            false
+        )
+        .is_err());
+
+        assert!(apply_provider_config_at(
+            &dir.path,
+            &hook_exe,
+            "custom",
+            "--flag-injecao",
+            Some("https://example.test/v1"),
+            false
+        )
+        .is_err());
+
+        let fake_bad_key = "sk-segredo\nquebra";
+        let key_err = validate_api_key(fake_bad_key).unwrap_err();
+        assert!(!key_err.contains("sk-segredo"));
+
+        // Custom com URL válida grava apiBase e preserva endurecimento.
+        let cfg_path = apply_provider_config_at(
+            &dir.path,
+            &hook_exe,
+            "custom",
+            "custom/meu-modelo",
+            Some("https://example.test/v1"),
+            true,
+        )
+        .unwrap();
+        let parsed: Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+        assert_eq!(
+            parsed
+                .pointer("/providers/custom/apiBase")
+                .and_then(Value::as_str),
+            Some("https://example.test/v1")
+        );
+        assert_eq!(
+            parsed
+                .pointer("/providers/custom/apiKey")
+                .and_then(Value::as_str),
+            Some("${NANOBOT_CUSTOM_API_KEY}")
+        );
+    }
+
+    #[test]
+    fn login_args_use_home_config_and_canonical_cli_name() {
+        let def = find_provider("openai-codex").unwrap();
+        let args = build_login_args(
+            Path::new(r"C:\sintetico\home"),
+            Path::new(r"C:\sintetico\home\config.json"),
+            def,
+            "openai-codex/gpt-5.6-sol",
+        );
+        let texts: Vec<String> = args
+            .iter()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            texts,
+            vec![
+                "--home",
+                r"C:\sintetico\home",
+                "provider",
+                "login",
+                "openai-codex",
+                "--set-main",
+                "--model",
+                "openai-codex/gpt-5.6-sol",
+                "--config",
+                r"C:\sintetico\home\config.json",
+            ]
+        );
+    }
+
+    #[test]
+    fn nanobot_api_keys_stay_internal_and_out_of_webview() {
+        for def in PROVIDERS {
+            if def.kind == ProviderKind::ApiKey {
+                assert!(secrets::is_internal(def.secret_key), "{}", def.secret_key);
+                assert!(
+                    !secrets::KNOWN_KEYS.contains(&def.secret_key),
+                    "{}",
+                    def.secret_key
+                );
+            }
+        }
     }
 }

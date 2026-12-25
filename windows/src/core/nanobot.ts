@@ -2,6 +2,7 @@
 
 import type {
   NanobotMessage,
+  NanobotProviderStatus,
   NanobotStatus,
   NanobotStreamEvent,
 } from "./bridge";
@@ -15,6 +16,13 @@ export interface NanobotViewState {
   streamingText: string;
   draft: string;
   error: string | null;
+  pickerOpen: boolean;
+  pickerProvider: string;
+  pickerModel: string;
+  pickerApiBase: string;
+  pickerBusy: boolean;
+  pickerMessage: string | null;
+  pickerError: string | null;
 }
 
 export function createNanobotViewState(): NanobotViewState {
@@ -27,6 +35,58 @@ export function createNanobotViewState(): NanobotViewState {
     streamingText: "",
     draft: "",
     error: null,
+    pickerOpen: false,
+    pickerProvider: "ollama",
+    pickerModel: "ollama/llama3.2",
+    pickerApiBase: "",
+    pickerBusy: false,
+    pickerMessage: null,
+    pickerError: null,
+  };
+}
+
+export function findNanobotProvider(
+  status: NanobotStatus | null,
+  providerId: string,
+): NanobotProviderStatus | null {
+  if (!status?.providers?.length) return null;
+  return (
+    status.providers.find(
+      (p) => p.id === providerId || p.cliName === providerId,
+    ) ?? null
+  );
+}
+
+export function openNanobotPicker(state: NanobotViewState): NanobotViewState {
+  const status = state.status;
+  const activeId = status?.provider || "ollama";
+  const def = findNanobotProvider(status, activeId);
+  return {
+    ...state,
+    pickerOpen: true,
+    pickerProvider: def?.id ?? activeId,
+    pickerModel: status?.model || def?.defaultModel || "",
+    pickerApiBase: def?.apiBase || def?.defaultApiBase || "",
+    pickerMessage: null,
+    pickerError: null,
+  };
+}
+
+export function selectNanobotProvider(
+  state: NanobotViewState,
+  providerId: string,
+): NanobotViewState {
+  const def = findNanobotProvider(state.status, providerId);
+  const current = state.status?.provider === def?.id;
+  return {
+    ...state,
+    pickerProvider: def?.id ?? providerId,
+    pickerModel: current
+      ? state.status?.model || def?.defaultModel || ""
+      : def?.defaultModel || "",
+    pickerApiBase: def?.apiBase || def?.defaultApiBase || "",
+    pickerMessage: null,
+    pickerError: null,
   };
 }
 

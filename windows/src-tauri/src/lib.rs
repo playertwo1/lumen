@@ -2353,6 +2353,10 @@ pub fn run() {
             nanobot::nanobot_send,
             nanobot::nanobot_stop,
             nanobot::nanobot_clear,
+            nanobot::nanobot_set_model,
+            nanobot::nanobot_save_key,
+            nanobot::nanobot_delete_key,
+            nanobot::nanobot_login,
         ])
         .setup(move |app| {
             let handle = app.handle().clone();

@@ -114,6 +114,8 @@ import {
   applyNanobotEvent,
   createNanobotViewState,
   type NanobotViewState,
+  openNanobotPicker,
+  selectNanobotProvider,
 } from "../core/nanobot";
 import { nanobotPane } from "./nanobot";
 import {
@@ -1213,6 +1215,184 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     } catch (err) {
       if (!shown || st !== mine) return;
       st.nanobot = { ...st.nanobot, error: failureText(err) };
+      if (area === "agentes") draw();
+    }
+  }
+
+  function toggleNanobotPicker() {
+    if (st.nanobot.pickerOpen) {
+      st.nanobot = {
+        ...st.nanobot,
+        pickerOpen: false,
+        pickerMessage: null,
+        pickerError: null,
+      };
+    } else {
+      st.nanobot = openNanobotPicker(st.nanobot);
+    }
+    if (area === "agentes") draw();
+  }
+
+  async function saveNanobotModel(
+    provider: string,
+    model: string,
+    apiBase: string,
+  ) {
+    const mine = st;
+    const cleanModel = model.trim();
+    if (!cleanModel) {
+      st.nanobot = {
+        ...st.nanobot,
+        pickerError: t("Enter the model name."),
+        pickerMessage: null,
+      };
+      if (area === "agentes") draw();
+      return;
+    }
+    const cleanBase = apiBase.trim();
+    st.nanobot = {
+      ...st.nanobot,
+      pickerBusy: true,
+      pickerError: null,
+      pickerMessage: null,
+    };
+    if (area === "agentes") draw();
+    try {
+      const status = await NanobotBridge.setModel(
+        provider,
+        cleanModel,
+        cleanBase ? cleanBase : null,
+      );
+      if (!shown || st !== mine) return;
+      st.nanobot = {
+        ...st.nanobot,
+        status,
+        pickerBusy: false,
+        pickerModel: status.model,
+        pickerApiBase: status.apiBase || cleanBase,
+        pickerMessage: t("Model saved. The next message uses the new model."),
+        pickerError: null,
+      };
+      if (area === "agentes") draw();
+    } catch (err) {
+      if (!shown || st !== mine) return;
+      st.nanobot = {
+        ...st.nanobot,
+        pickerBusy: false,
+        pickerError: failureText(err),
+        pickerMessage: null,
+      };
+      if (area === "agentes") draw();
+    }
+  }
+
+  async function saveNanobotKey(provider: string, apiKey: string) {
+    const mine = st;
+    if (!apiKey.trim()) {
+      st.nanobot = {
+        ...st.nanobot,
+        pickerError: t("Enter the API key first."),
+        pickerMessage: null,
+      };
+      if (area === "agentes") draw();
+      return;
+    }
+    st.nanobot = {
+      ...st.nanobot,
+      pickerBusy: true,
+      pickerError: null,
+      pickerMessage: null,
+    };
+    if (area === "agentes") draw();
+    try {
+      const status = await NanobotBridge.saveKey(provider, apiKey);
+      if (!shown || st !== mine) return;
+      st.nanobot = {
+        ...st.nanobot,
+        status,
+        pickerBusy: false,
+        pickerMessage: t("Key saved in Credential Manager."),
+        pickerError: null,
+      };
+      if (area === "agentes") draw();
+    } catch (err) {
+      if (!shown || st !== mine) return;
+      st.nanobot = {
+        ...st.nanobot,
+        pickerBusy: false,
+        pickerError: failureText(err),
+        pickerMessage: null,
+      };
+      if (area === "agentes") draw();
+    }
+  }
+
+  async function deleteNanobotKey(provider: string) {
+    const mine = st;
+    st.nanobot = {
+      ...st.nanobot,
+      pickerBusy: true,
+      pickerError: null,
+      pickerMessage: null,
+    };
+    if (area === "agentes") draw();
+    try {
+      const status = await NanobotBridge.deleteKey(provider);
+      if (!shown || st !== mine) return;
+      st.nanobot = {
+        ...st.nanobot,
+        status,
+        pickerBusy: false,
+        pickerMessage: t("Key deleted."),
+        pickerError: null,
+      };
+      if (area === "agentes") draw();
+    } catch (err) {
+      if (!shown || st !== mine) return;
+      st.nanobot = {
+        ...st.nanobot,
+        pickerBusy: false,
+        pickerError: failureText(err),
+        pickerMessage: null,
+      };
+      if (area === "agentes") draw();
+    }
+  }
+
+  async function loginNanobot(provider: string, model: string) {
+    const mine = st;
+    st.nanobot = {
+      ...st.nanobot,
+      pickerBusy: true,
+      pickerError: null,
+      pickerMessage: null,
+    };
+    if (area === "agentes") draw();
+    try {
+      const cleanModel = model.trim();
+      const status = await NanobotBridge.login(
+        provider,
+        cleanModel ? cleanModel : null,
+      );
+      if (!shown || st !== mine) return;
+      st.nanobot = {
+        ...st.nanobot,
+        status,
+        pickerBusy: false,
+        pickerMessage: t(
+          "Login opened in a console window. After signing in, click Check again.",
+        ),
+        pickerError: null,
+      };
+      if (area === "agentes") draw();
+    } catch (err) {
+      if (!shown || st !== mine) return;
+      st.nanobot = {
+        ...st.nanobot,
+        pickerBusy: false,
+        pickerError: failureText(err),
+        pickerMessage: null,
+      };
       if (area === "agentes") draw();
     }
   }
@@ -4255,6 +4435,23 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           onDraftChange: (draft) => {
             st.nanobot = { ...st.nanobot, draft };
           },
+          onTogglePicker: toggleNanobotPicker,
+          onSelectProvider: (provider) => {
+            st.nanobot = selectNanobotProvider(st.nanobot, provider);
+            if (area === "agentes") draw();
+          },
+          onPickerModelChange: (pickerModel) => {
+            st.nanobot = { ...st.nanobot, pickerModel };
+          },
+          onPickerApiBaseChange: (pickerApiBase) => {
+            st.nanobot = { ...st.nanobot, pickerApiBase };
+          },
+          onSaveModel: (provider, model, apiBase) =>
+            void saveNanobotModel(provider, model, apiBase),
+          onSaveKey: (provider, apiKey) =>
+            void saveNanobotKey(provider, apiKey),
+          onDeleteKey: (provider) => void deleteNanobotKey(provider),
+          onLogin: (provider, model) => void loginNanobot(provider, model),
         }),
       );
     const agentRows = scrollableRegion(
