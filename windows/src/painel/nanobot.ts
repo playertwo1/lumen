@@ -3,6 +3,7 @@
 // apenas instruções manuais e nunca instala nem baixa nada.
 
 import type {
+  NanobotDelegationStatus,
   NanobotMessage,
   NanobotProviderStatus,
   NanobotStreamEvent,
@@ -17,11 +18,15 @@ import {
   findNanobotProvider,
   isNanobotBusy,
   isNanobotReady,
+  type NanobotDelegationCard,
+  type NanobotToolCall,
   type NanobotViewState,
 } from "../core/nanobot";
 import { t } from "../i18n/i18n";
 import { armedActionButton, h, scrollableRegion } from "../views/dom";
 import { type BottomPin, pinToBottom } from "../views/stick-to-bottom";
+
+const DELEGATION_CLICK_GUARD_MS = 600;
 
 export interface NanobotPaneCallbacks {
   onSend: (text: string) => void;
@@ -37,6 +42,138 @@ export interface NanobotPaneCallbacks {
   onSaveKey: (provider: string, apiKey: string) => void;
   onDeleteKey: (provider: string) => void;
   onLogin: (provider: string, model: string) => void;
+  onApproveDelegation?: (requestId: string) => void;
+  onDenyDelegation?: (requestId: string) => void;
+}
+
+const DELEGATION_STATUS_LABELS: Record<NanobotDelegationStatus, string> = {
+  pending: "Aguardando aprovação",
+  started: "Sessão aberta",
+  failed: "Falha ao abrir sessão",
+  denied: "Negado",
+  timed_out: "Expirado sem clique",
+  cancelled: "Cancelado",
+  paused: "Cancelado pela pausa",
+};
+
+function toolCallStatusLabel(status: string): string {
+  switch (status.toLowerCase()) {
+    case "pending":
+      return "pendente";
+    case "in_progress":
+    case "running":
+      return "em andamento";
+    case "completed":
+    case "done":
+      return "concluída";
+    case "failed":
+    case "error":
+      return "falhou";
+    default:
+      return status;
+  }
+}
+
+function toolCallItem(tc: NanobotToolCall): HTMLElement {
+  const statusText = toolCallStatusLabel(tc.status);
+  return h(
+    "div",
+    {
+      class: "pn-nb-tool-call",
+      "data-tool-call-id": tc.toolCallId,
+      "data-status": tc.status,
+    },
+    h("span", {
+      class: "pn-nb-tool-call-title",
+      text: `Ferramenta: ${tc.title}`,
+    }),
+    h("span", {
+      class: "pn-nb-tool-call-status",
+      text: statusText,
+    }),
+  );
+}
+
+function delegationCard(
+  card: NanobotDelegationCard,
+  cb: NanobotPaneCallbacks,
+): HTMLElement {
+  const statusLabel = DELEGATION_STATUS_LABELS[card.status] ?? card.status;
+  const guarded = (action: ((requestId: string) => void) | undefined) => () => {
+    if (!action || card.status !== "pending") return;
+    if (performance.now() - card.shownAt < DELEGATION_CLICK_GUARD_MS) return;
+    action(card.requestId);
+  };
+
+  const actions =
+    card.status === "pending"
+      ? h(
+          "div",
+          { class: "pn-nb-delegation-actions" },
+          h("button", {
+            type: "button",
+            class: "pn-btn pn-nb-delegation-deny",
+            text: "Negar",
+            onclick: guarded(cb.onDenyDelegation),
+          }),
+          h("button", {
+            type: "button",
+            class: "pn-btn primary pn-nb-delegation-approve",
+            text: "Aprovar",
+            onclick: guarded(cb.onApproveDelegation),
+          }),
+        )
+      : null;
+
+  const errorEl =
+    card.status === "failed" && card.error
+      ? h("div", {
+          class: "pn-nb-delegation-error",
+          text: `Motivo da falha: ${card.error}`,
+        })
+      : null;
+
+  return h(
+    "div",
+    {
+      class: `pn-nb-delegation pn-nb-delegation-${card.status}`,
+      "data-proposta-id": card.propostaId,
+      "data-request-id": card.requestId,
+      "data-status": card.status,
+    },
+    h(
+      "div",
+      { class: "pn-nb-delegation-head" },
+      h("span", {
+        class: "pn-nb-delegation-title",
+        text: "Pedido de delegação · Risco alto",
+      }),
+      h("span", {
+        class: "pn-nb-delegation-status",
+        text: statusLabel,
+      }),
+    ),
+    h(
+      "div",
+      { class: "pn-nb-delegation-meta" },
+      h("span", { class: "pn-nb-delegation-label", text: "Agente: " }),
+      h("span", { class: "pn-nb-delegation-agent", text: card.rotulo }),
+    ),
+    h(
+      "div",
+      { class: "pn-nb-delegation-meta" },
+      h("span", { class: "pn-nb-delegation-label", text: "Pasta: " }),
+      h("code", { class: "pn-nb-delegation-folder", text: card.pasta }),
+    ),
+    h(
+      "div",
+      { class: "pn-nb-delegation-task-wrap" },
+      h("div", { class: "pn-nb-delegation-label", text: "Tarefa:" }),
+      h("div", { class: "pn-nb-delegation-task", text: card.tarefa }),
+    ),
+    errorEl,
+    actions,
+  );
 }
 
 function messageBubble(
@@ -535,6 +672,8 @@ export function createNanobotPaneController(
 
   let emptyEl: HTMLElement | null = null;
   const messageNodes = new Map<string, HTMLElement>();
+  let toolCallEls: HTMLElement[] = [];
+  let delegationEls: HTMLElement[] = [];
   let streamingEl: HTMLElement | null = null;
   let streamingTextEl: HTMLElement | null = null;
 
@@ -672,7 +811,11 @@ export function createNanobotPaneController(
 
   function syncHeader(state: NanobotViewState) {
     const busy = isNanobotBusy(state);
-    const hasMessages = state.messages.length > 0 || state.streamingId !== null;
+    const hasMessages =
+      state.messages.length > 0 ||
+      state.streamingId !== null ||
+      state.delegations.length > 0 ||
+      state.toolCalls.length > 0;
     const modelButtonText = state.status?.model
       ? `${t("Model")}: ${state.status.model}`
       : t("Model");
@@ -798,9 +941,18 @@ export function createNanobotPaneController(
 
   function syncMessages(state: NanobotViewState) {
     const messages = state.messages as NanobotMessage[];
-    if (messages.length === 0 && state.streamingId === null) {
+    const hasItems =
+      messages.length > 0 ||
+      state.streamingId !== null ||
+      state.delegations.length > 0 ||
+      state.toolCalls.length > 0;
+    if (!hasItems) {
       for (const el of messageNodes.values()) el.remove();
       messageNodes.clear();
+      for (const el of toolCallEls) el.remove();
+      toolCallEls = [];
+      for (const el of delegationEls) el.remove();
+      delegationEls = [];
       removeStreamingBubble();
       ensureEmptyNotice();
       return;
@@ -814,6 +966,12 @@ export function createNanobotPaneController(
         messageNodes.delete(id);
       }
     }
+
+    for (const el of toolCallEls) el.remove();
+    toolCallEls = state.toolCalls.map((tc) => toolCallItem(tc));
+
+    for (const el of delegationEls) el.remove();
+    delegationEls = state.delegations.map((card) => delegationCard(card, cb));
 
     const expectedNodes: HTMLElement[] = [];
     for (const msg of messages) {
@@ -829,6 +987,7 @@ export function createNanobotPaneController(
       }
       expectedNodes.push(node);
     }
+    expectedNodes.push(...toolCallEls, ...delegationEls);
 
     for (let i = 0; i < expectedNodes.length; i++) {
       const node = expectedNodes[i];
@@ -969,6 +1128,17 @@ export function createNanobotPaneController(
       followIfNearBottom();
       return;
     }
+    if (
+      event.kind === "tool_call" ||
+      event.kind === "tool_call_update" ||
+      event.kind === "delegation_status"
+    ) {
+      syncMessages(state);
+      syncHeader(state);
+      syncComposer(state);
+      followIfNearBottom();
+      return;
+    }
     if (event.kind === "note") {
       syncMessages(state);
       syncHeader(state);
@@ -977,7 +1147,7 @@ export function createNanobotPaneController(
     }
     if (event.kind === "error") {
       removeStreamingBubble();
-      if (state.messages.length === 0) ensureEmptyNotice();
+      syncMessages(state);
       syncError(state);
       syncHeader(state);
       syncComposer(state);
@@ -1002,6 +1172,8 @@ export function createNanobotPaneController(
       pin.destroy();
       clearBtn.disarm();
       messageNodes.clear();
+      toolCallEls = [];
+      delegationEls = [];
       streamingEl = null;
       streamingTextEl = null;
       pickerEl = null;

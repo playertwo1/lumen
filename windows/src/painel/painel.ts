@@ -114,6 +114,7 @@ import {
 import {
   applyNanobotEvent,
   createNanobotViewState,
+  hydrateNanobotDelegations,
   isNanobotBusy,
   type NanobotViewState,
   openNanobotPicker,
@@ -1166,6 +1167,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       onSaveKey: (provider, apiKey) => void saveNanobotKey(provider, apiKey),
       onDeleteKey: (provider) => void deleteNanobotKey(provider),
       onLogin: (provider, model) => void loginNanobot(provider, model),
+      onApproveDelegation: (requestId) =>
+        void Bridge.approvalDecision(requestId, "allow"),
+      onDenyDelegation: (requestId) =>
+        void Bridge.approvalDecision(requestId, "deny"),
     };
   }
 
@@ -1211,6 +1216,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           loading: false,
           status: payload.status,
           messages: payload.messages,
+          delegations: hydrateNanobotDelegations(
+            st.nanobot.delegations,
+            payload.delegations,
+          ),
           error: payload.status.error,
         };
       }
@@ -4733,6 +4742,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       detail.append(launch.el);
     }
     if (showingNanobot) {
+      State.painelNanobotVisible = shown;
       if (nanobotController) {
         nanobotController.sync(st.nanobot);
       } else {
@@ -4747,6 +4757,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         st.scrollEnd = false;
       }
     } else {
+      State.painelNanobotVisible = false;
       destroyNanobotController();
       if (row) detail.append(...agentDetail(row));
       else if (sessaoDeHoje) detail.append(...historyDetail(sessaoDeHoje));
@@ -6413,6 +6424,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function draw(explicitFocusKey?: string) {
+    State.painelNanobotVisible = false;
     st.waDirty = false;
     st.tabSignature = currentTabSignature();
     // Quem está no fim (ou acabou de abrir a conversa) continua no fim; quem subiu fica onde estava.
@@ -7489,6 +7501,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return;
     }
     // Escondido: nenhum timer e nenhum texto de conversa, e-mail ou mídia fica em memória ou no DOM;
+    State.painelNanobotVisible = false;
     // apenas o estado de navegação da sessão (aba, buscas, filtros e IDs selecionados) é preservado.
     saveNavState();
     // A triagem, a lista de repositórios e qualquer ação assíncrona desta sessão não podem voltar depois de fechar o painel.

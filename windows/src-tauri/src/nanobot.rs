@@ -9,7 +9,7 @@
 // - Sem processo órfão ao fechar o Lumen (`kill_on_drop(true)`, Job Object do Windows e `shutdown()`).
 // - Não instala o nanobot nem o Ollama e não baixa modelos.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::ffi::OsString;
 use std::net::ToSocketAddrs;
 use std::path::{Path, PathBuf};
@@ -220,6 +220,7 @@ const CONFIG_FILE: &str = "config.json";
 const MAX_MESSAGES: usize = 200;
 const MAX_REPLAY_MESSAGES: usize = 20;
 const MAX_REPLAY_CHARS: usize = 8_000;
+const MAX_DELEGATIONS: usize = 10;
 const OLLAMA_PROBE_TIMEOUT: Duration = Duration::from_millis(500);
 const RPC_INIT_TIMEOUT: Duration = Duration::from_secs(20);
 const RPC_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
@@ -280,6 +281,7 @@ pub struct NanobotStatus {
 pub struct NanobotStatePayload {
     pub status: NanobotStatus,
     pub messages: Vec<NanobotMessage>,
+    pub delegations: Vec<crate::mochi::mcp_server::DelegacaoStatusEvent>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -287,6 +289,15 @@ pub struct NanobotStatePayload {
 pub struct NanobotSendAck {
     pub user_message: NanobotMessage,
     pub assistant_message_id: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NanobotToolCallEvent {
+    pub tool_call_id: String,
+    pub title: Option<String>,
+    pub status: Option<String>,
+    pub kind: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -297,6 +308,10 @@ struct NanobotStreamEvent {
     text: Option<String>,
     stop_reason: Option<String>,
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool_call: Option<NanobotToolCallEvent>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delegation: Option<crate::mochi::mcp_server::DelegacaoStatusEvent>,
 }
 
 // ── Diretórios e config.json seguro ──────────────────────────────────────────
@@ -1119,7 +1134,14 @@ struct PendingMap {
     waiters: HashMap<u64, oneshot::Sender<Value>>,
 }
 
-type DeltaCallback = Arc<Mutex<Option<Box<dyn Fn(String) + Send>>>>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum AcpUpdate {
+    AgentChunk(String),
+    ToolCall(NanobotToolCallEvent),
+    ToolCallUpdate(NanobotToolCallEvent),
+}
+
+type UpdateCallback = Arc<Mutex<Option<Box<dyn Fn(AcpUpdate) + Send>>>>;
 
 #[derive(Clone, Copy, Debug)]
 struct PromptTimeouts {
@@ -1160,7 +1182,7 @@ struct AcpSession {
     context_replayed: AtomicBool,
     stdin: AsyncMutex<ChildStdin>,
     pending: Arc<Mutex<PendingMap>>,
-    delta_cb: DeltaCallback,
+    update_cb: UpdateCallback,
     child: AsyncMutex<Child>,
     reader_task: tokio::task::JoinHandle<()>,
 }
@@ -1207,10 +1229,10 @@ impl AcpSession {
             next_id: 1,
             waiters: HashMap::new(),
         }));
-        let delta_cb: DeltaCallback = Arc::new(Mutex::new(None));
+        let update_cb: UpdateCallback = Arc::new(Mutex::new(None));
 
         let pending_reader = Arc::clone(&pending);
-        let delta_reader = Arc::clone(&delta_cb);
+        let update_reader = Arc::clone(&update_cb);
         let reader_task = tokio::spawn(async move {
             let mut lines = BufReader::new(stdout).lines();
             while let Ok(Some(line)) = lines.next_line().await {
@@ -1232,10 +1254,10 @@ impl AcpSession {
                     continue;
                 }
                 if msg.get("method").and_then(Value::as_str) == Some("session/update") {
-                    if let Some(text) = extract_agent_chunk_text(&msg) {
-                        if let Ok(guard) = delta_reader.lock() {
+                    if let Some(update) = extract_acp_update(&msg) {
+                        if let Ok(guard) = update_reader.lock() {
                             if let Some(cb) = guard.as_ref() {
-                                cb(text);
+                                cb(update);
                             }
                         }
                     }
@@ -1256,7 +1278,7 @@ impl AcpSession {
             context_replayed: AtomicBool::new(false),
             stdin: AsyncMutex::new(stdin),
             pending,
-            delta_cb,
+            update_cb,
             child: AsyncMutex::new(child),
             reader_task,
         };
@@ -1355,7 +1377,7 @@ impl AcpSession {
     }
 
     fn drain_pending(&self, message: &str) {
-        if let Ok(mut guard) = self.delta_cb.lock() {
+        if let Ok(mut guard) = self.update_cb.lock() {
             *guard = None;
         }
         if let Ok(mut map) = self.pending.lock() {
@@ -1387,31 +1409,50 @@ impl AcpSession {
     where
         F: Fn(&str) + Send + 'static,
     {
-        self.prompt_with_timeouts(text, PromptTimeouts::default(), on_delta)
+        self.prompt_with_updates(text, move |update| {
+            if let AcpUpdate::AgentChunk(chunk) = update {
+                on_delta(&chunk);
+            }
+        })
+        .await
+    }
+
+    #[cfg(test)]
+    async fn prompt_with_updates<F>(
+        &self,
+        text: &str,
+        on_update: F,
+    ) -> Result<(String, Option<String>), String>
+    where
+        F: Fn(AcpUpdate) + Send + 'static,
+    {
+        self.prompt_with_updates_and_timeouts(text, PromptTimeouts::default(), on_update)
             .await
             .map_err(|e| e.message().to_string())
     }
 
-    async fn prompt_with_timeouts<F>(
+    async fn prompt_with_updates_and_timeouts<F>(
         &self,
         text: &str,
         timeouts: PromptTimeouts,
-        on_delta: F,
+        on_update: F,
     ) -> Result<(String, Option<String>), PromptError>
     where
-        F: Fn(&str) + Send + 'static,
+        F: Fn(AcpUpdate) + Send + 'static,
     {
         let accumulated = Arc::new(Mutex::new(String::new()));
         let acc_clone = Arc::clone(&accumulated);
         let activity = Arc::new(Notify::new());
         let activity_cb = Arc::clone(&activity);
-        if let Ok(mut guard) = self.delta_cb.lock() {
-            *guard = Some(Box::new(move |chunk: String| {
-                if let Ok(mut buf) = acc_clone.lock() {
-                    buf.push_str(&chunk);
+        if let Ok(mut guard) = self.update_cb.lock() {
+            *guard = Some(Box::new(move |update: AcpUpdate| {
+                if let AcpUpdate::AgentChunk(ref chunk) = update {
+                    if let Ok(mut buf) = acc_clone.lock() {
+                        buf.push_str(chunk);
+                    }
                 }
                 activity_cb.notify_one();
-                on_delta(&chunk);
+                on_update(update);
             }));
         }
 
@@ -1428,7 +1469,7 @@ impl AcpSession {
         let (req_id, mut rx) = match started {
             Ok(pair) => pair,
             Err(e) => {
-                if let Ok(mut guard) = self.delta_cb.lock() {
+                if let Ok(mut guard) = self.update_cb.lock() {
                     *guard = None;
                 }
                 return Err(PromptError::Transport(e));
@@ -1472,7 +1513,7 @@ impl AcpSession {
             }
         };
 
-        if let Ok(mut guard) = self.delta_cb.lock() {
+        if let Ok(mut guard) = self.update_cb.lock() {
             *guard = None;
         }
 
@@ -1542,22 +1583,64 @@ impl AcpSession {
     }
 }
 
-fn extract_agent_chunk_text(msg: &Value) -> Option<String> {
+fn extract_tool_call_event(update: &Value, event_kind: &str) -> Option<NanobotToolCallEvent> {
+    let tool_call_id = update
+        .get("toolCallId")
+        .or_else(|| update.get("tool_call_id"))
+        .or_else(|| update.get("id"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("tc-{}", MSG_SEQ.fetch_add(1, Ordering::Relaxed)));
+    let title = update
+        .get("title")
+        .or_else(|| update.get("toolName"))
+        .or_else(|| update.get("name"))
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let status = update
+        .get("status")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let kind = update
+        .get("kind")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != event_kind)
+        .map(str::to_string);
+    Some(NanobotToolCallEvent {
+        tool_call_id,
+        title,
+        status,
+        kind,
+    })
+}
+
+fn extract_acp_update(msg: &Value) -> Option<AcpUpdate> {
     let update = msg.pointer("/params/update")?;
     let kind = update
         .get("sessionUpdate")
         .or_else(|| update.get("kind"))
         .and_then(Value::as_str)?;
-    if kind != "agent_message_chunk" {
-        return None;
+    match kind {
+        "agent_message_chunk" => {
+            if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
+                return (!text.is_empty()).then(|| AcpUpdate::AgentChunk(text.to_string()));
+            }
+            if let Some(text) = update.get("text").and_then(Value::as_str) {
+                return (!text.is_empty()).then(|| AcpUpdate::AgentChunk(text.to_string()));
+            }
+            None
+        }
+        "tool_call" => extract_tool_call_event(update, kind).map(AcpUpdate::ToolCall),
+        "tool_call_update" => extract_tool_call_event(update, kind).map(AcpUpdate::ToolCallUpdate),
+        _ => None,
     }
-    if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
-        return (!text.is_empty()).then(|| text.to_string());
-    }
-    if let Some(text) = update.get("text").and_then(Value::as_str) {
-        return (!text.is_empty()).then(|| text.to_string());
-    }
-    None
 }
 
 // ── Estado gerenciado no Tauri ───────────────────────────────────────────────
@@ -1572,6 +1655,7 @@ pub struct Nanobot {
     last_error: Arc<Mutex<Option<String>>>,
     prompt_timeouts: PromptTimeouts,
     stop_grace: Duration,
+    delegations: Mutex<VecDeque<crate::mochi::mcp_server::DelegacaoStatusEvent>>,
 }
 
 impl Default for Nanobot {
@@ -1604,6 +1688,7 @@ impl Nanobot {
             last_error: Arc::new(Mutex::new(None)),
             prompt_timeouts,
             stop_grace,
+            delegations: Mutex::new(VecDeque::new()),
         }
     }
 
@@ -1684,7 +1769,33 @@ impl Nanobot {
     fn state(&self) -> NanobotStatePayload {
         let status = self.status();
         let messages = self.store.lock().map(|s| s.messages()).unwrap_or_default();
-        NanobotStatePayload { status, messages }
+        let delegations = self
+            .delegations
+            .lock()
+            .map(|d| d.iter().cloned().collect())
+            .unwrap_or_default();
+        NanobotStatePayload {
+            status,
+            messages,
+            delegations,
+        }
+    }
+
+    fn upsert_delegation(&self, evento: &crate::mochi::mcp_server::DelegacaoStatusEvent) {
+        let Ok(mut list) = self.delegations.lock() else {
+            return;
+        };
+        if let Some(existing) = list
+            .iter_mut()
+            .find(|item| item.proposta_id == evento.proposta_id)
+        {
+            *existing = evento.clone();
+            return;
+        }
+        list.push_back(evento.clone());
+        while list.len() > MAX_DELEGATIONS {
+            list.pop_front();
+        }
     }
 
     fn set_error(&self, err: Option<String>) {
@@ -1781,20 +1892,52 @@ impl Nanobot {
             text: None,
             stop_reason: None,
             error: None,
+            tool_call: None,
+            delegation: None,
         });
 
         let emit_delta = Arc::clone(&emit);
         let msg_id_delta = assistant_message_id.clone();
         let result = session
-            .prompt_with_timeouts(&prompt_payload, self.prompt_timeouts, move |chunk| {
-                emit_delta(NanobotStreamEvent {
-                    kind: "delta",
-                    message_id: Some(msg_id_delta.clone()),
-                    text: Some(chunk.to_string()),
-                    stop_reason: None,
-                    error: None,
-                });
-            })
+            .prompt_with_updates_and_timeouts(
+                &prompt_payload,
+                self.prompt_timeouts,
+                move |update| match update {
+                    AcpUpdate::AgentChunk(chunk) => {
+                        emit_delta(NanobotStreamEvent {
+                            kind: "delta",
+                            message_id: Some(msg_id_delta.clone()),
+                            text: Some(chunk),
+                            stop_reason: None,
+                            error: None,
+                            tool_call: None,
+                            delegation: None,
+                        });
+                    }
+                    AcpUpdate::ToolCall(tc) => {
+                        emit_delta(NanobotStreamEvent {
+                            kind: "tool_call",
+                            message_id: Some(msg_id_delta.clone()),
+                            text: None,
+                            stop_reason: None,
+                            error: None,
+                            tool_call: Some(tc),
+                            delegation: None,
+                        });
+                    }
+                    AcpUpdate::ToolCallUpdate(tc) => {
+                        emit_delta(NanobotStreamEvent {
+                            kind: "tool_call_update",
+                            message_id: Some(msg_id_delta.clone()),
+                            text: None,
+                            stop_reason: None,
+                            error: None,
+                            tool_call: Some(tc),
+                            delegation: None,
+                        });
+                    }
+                },
+            )
             .await;
 
         let still_active = self.finish_turn(turn_id);
@@ -1824,6 +1967,8 @@ impl Nanobot {
                     text: Some(full_text),
                     stop_reason,
                     error: None,
+                    tool_call: None,
+                    delegation: None,
                 });
                 Ok(NanobotSendAck {
                     user_message,
@@ -1844,6 +1989,8 @@ impl Nanobot {
                         text: None,
                         stop_reason: None,
                         error: Some(err_msg.clone()),
+                        tool_call: None,
+                        delegation: None,
                     });
                 }
                 Err(err_msg)
@@ -1876,6 +2023,8 @@ impl Nanobot {
                     text: None,
                     stop_reason: Some("cancelled".to_string()),
                     error: Some(msg),
+                    tool_call: None,
+                    delegation: None,
                 });
             }
         } else if self.busy.load(Ordering::SeqCst) {
@@ -1888,6 +2037,8 @@ impl Nanobot {
                 text: None,
                 stop_reason: Some("cancelled".to_string()),
                 error: Some(msg),
+                tool_call: None,
+                delegation: None,
             });
         }
         Ok(())
@@ -1906,6 +2057,9 @@ impl Nanobot {
         }
         if let Ok(mut store) = self.store.lock() {
             store.clear();
+        }
+        if let Ok(mut delegations) = self.delegations.lock() {
+            delegations.clear();
         }
         purge_plaintext(home, workspace);
         self.set_error(None);
@@ -1993,6 +2147,30 @@ pub fn registrar_desfecho_proposta(
             text: Some(msg.content),
             stop_reason: None,
             error: None,
+            tool_call: None,
+            delegation: None,
+        },
+    );
+}
+
+/// Atualiza o cartão inline de delegação na aba Agentes (mantido apenas em memória).
+pub fn emit_delegacao_status(
+    app: &AppHandle,
+    evento: crate::mochi::mcp_server::DelegacaoStatusEvent,
+) {
+    if let Some(nb) = app.try_state::<Nanobot>() {
+        nb.upsert_delegation(&evento);
+    }
+    emit_event(
+        app,
+        NanobotStreamEvent {
+            kind: "delegation_status",
+            message_id: None,
+            text: None,
+            stop_reason: None,
+            error: evento.error.clone(),
+            tool_call: None,
+            delegation: Some(evento),
         },
     );
 }
@@ -3219,5 +3397,129 @@ rl.on('line', (line) => {
         assert!(!in_mem.iter().any(|m| m.content == "Mensagem que falha"));
 
         nb.close_session().await;
+    }
+
+    #[test]
+    fn extract_acp_update_parses_chunks_tool_call_and_tool_call_update() {
+        let chunk = json!({
+            "method": "session/update",
+            "params": {
+                "update": {
+                    "sessionUpdate": "agent_message_chunk",
+                    "content": { "type": "text", "text": "Olá" }
+                }
+            }
+        });
+        assert_eq!(
+            extract_acp_update(&chunk),
+            Some(AcpUpdate::AgentChunk("Olá".to_string()))
+        );
+
+        let tool_call = json!({
+            "method": "session/update",
+            "params": {
+                "update": {
+                    "sessionUpdate": "tool_call",
+                    "toolCallId": "call-1",
+                    "title": "propor_delegacao",
+                    "status": "pending",
+                    "kind": "execute"
+                }
+            }
+        });
+        assert_eq!(
+            extract_acp_update(&tool_call),
+            Some(AcpUpdate::ToolCall(NanobotToolCallEvent {
+                tool_call_id: "call-1".to_string(),
+                title: Some("propor_delegacao".to_string()),
+                status: Some("pending".to_string()),
+                kind: Some("execute".to_string()),
+            }))
+        );
+
+        let tool_update = json!({
+            "method": "session/update",
+            "params": {
+                "update": {
+                    "sessionUpdate": "tool_call_update",
+                    "toolCallId": "call-1",
+                    "status": "completed"
+                }
+            }
+        });
+        assert_eq!(
+            extract_acp_update(&tool_update),
+            Some(AcpUpdate::ToolCallUpdate(NanobotToolCallEvent {
+                tool_call_id: "call-1".to_string(),
+                title: None,
+                status: Some("completed".to_string()),
+                kind: None,
+            }))
+        );
+    }
+
+    #[tokio::test]
+    async fn acp_fake_process_forwards_tool_call_and_tool_call_update() {
+        let dir = TempDir::new("acp-tool-calls");
+        let script = r#"
+const rl = require('readline').createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1 } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-tc-1' } });
+  } else if (msg.method === 'session/prompt') {
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-tc-1', update: { sessionUpdate: 'tool_call', toolCallId: 'tc-42', title: 'propor_delegacao', status: 'pending', kind: 'execute' } } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-tc-1', update: { sessionUpdate: 'tool_call_update', toolCallId: 'tc-42', status: 'completed' } } });
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-tc-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'Feito.' } } } });
+    send({ jsonrpc: '2.0', id: msg.id, result: { stopReason: 'end_turn' } });
+  } else if (msg.method === 'session/close') {
+    send({ jsonrpc: '2.0', id: msg.id, result: {} });
+    rl.close();
+  }
+});
+"#;
+        let script_path = dir.path.join("fake-acp-tc.cjs");
+        std::fs::write(&script_path, script).unwrap();
+
+        let args = vec![script_path.into_os_string()];
+        let session = AcpSession::spawn(Path::new("node"), &args, &dir.path, &[])
+            .await
+            .expect("deve iniciar o ACP falso");
+
+        let updates = Arc::new(Mutex::new(Vec::<AcpUpdate>::new()));
+        let updates_cb = Arc::clone(&updates);
+        let (full, stop) = session
+            .prompt_with_updates("delegar", move |u| {
+                updates_cb.lock().unwrap().push(u);
+            })
+            .await
+            .expect("prompt deve concluir");
+        assert_eq!(full, "Feito.");
+        assert_eq!(stop.as_deref(), Some("end_turn"));
+
+        let seen = updates.lock().unwrap().clone();
+        assert_eq!(
+            seen,
+            vec![
+                AcpUpdate::ToolCall(NanobotToolCallEvent {
+                    tool_call_id: "tc-42".to_string(),
+                    title: Some("propor_delegacao".to_string()),
+                    status: Some("pending".to_string()),
+                    kind: Some("execute".to_string()),
+                }),
+                AcpUpdate::ToolCallUpdate(NanobotToolCallEvent {
+                    tool_call_id: "tc-42".to_string(),
+                    title: None,
+                    status: Some("completed".to_string()),
+                    kind: None,
+                }),
+                AcpUpdate::AgentChunk("Feito.".to_string()),
+            ]
+        );
+
+        session.close().await;
     }
 }
