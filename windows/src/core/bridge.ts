@@ -1747,17 +1747,31 @@ export interface NanobotMessage {
   ts: number;
 }
 
+export interface NanobotProviderStatus {
+  id: string;
+  cliName: string;
+  label: string;
+  kind: "oauth" | "api_key" | "local";
+  defaultModel: string;
+  defaultApiBase: string;
+  apiBase: string;
+  requiresApiBase: boolean;
+  configured: boolean;
+}
+
 export interface NanobotStatus {
   nanobotInstalled: boolean;
   ollamaReachable: boolean;
   usesLocalOllama: boolean;
   provider: string;
   model: string;
+  apiBase: string;
   configPath: string;
   running: boolean;
   busy: boolean;
   ephemeral: boolean;
   error: string | null;
+  providers: NanobotProviderStatus[];
 }
 
 export interface NanobotStatePayload {
@@ -1783,4 +1797,16 @@ export const NanobotBridge = {
   send: (text: string) => callOrThrow<NanobotSendAck>("nanobot_send", { text }),
   stop: () => callOrThrow<void>("nanobot_stop"),
   clear: () => callOrThrow<void>("nanobot_clear"),
+  setModel: (provider: string, model: string, apiBase: string | null) =>
+    callOrThrow<NanobotStatus>("nanobot_set_model", {
+      provider,
+      model,
+      apiBase,
+    }),
+  saveKey: (provider: string, apiKey: string) =>
+    callOrThrow<NanobotStatus>("nanobot_save_key", { provider, apiKey }),
+  deleteKey: (provider: string) =>
+    callOrThrow<NanobotStatus>("nanobot_delete_key", { provider }),
+  login: (provider: string, model: string | null) =>
+    callOrThrow<NanobotStatus>("nanobot_login", { provider, model }),
 };
