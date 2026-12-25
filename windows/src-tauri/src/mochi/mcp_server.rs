@@ -43,6 +43,23 @@ const MAX_AUTH_LINE_BYTES: usize = 4 * 1024;
 const MAX_RPC_LINE_BYTES: usize = 1024 * 1024;
 const MAX_PROPOSTAS_HIST: usize = 10;
 const MAX_MCP_CONNECTIONS: usize = 16;
+const ERR_FORBIDDEN_TOOL: i64 = -32003;
+
+/// Escopo de ferramentas imposto no servidor para cada cliente MCP autenticado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpClientScope {
+    Full,
+    DelegacaoOnly,
+}
+
+impl McpClientScope {
+    fn allows_tool(self, name: &str) -> bool {
+        match self {
+            Self::Full => true,
+            Self::DelegacaoOnly => name == PROPOR_DELEGACAO_ID,
+        }
+    }
+}
 
 /// Estado de ciclo de vida de uma proposta externa de delegação.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -110,7 +127,14 @@ pub struct McpEndpoint {
     pub version: u32,
     pub port: u16,
     pub token: String,
+    pub delegacao_only_token: String,
     pub pid: u32,
+}
+
+#[derive(Clone)]
+struct McpAuthTokens {
+    full: String,
+    delegacao_only: String,
 }
 
 #[derive(Debug, Deserialize)]
@@ -289,14 +313,15 @@ impl Drop for RunFinishGuard {
     }
 }
 
-/// Identidade aleatória gerada no servidor para cada conexão MCP autenticada.
+/// Identidade aleatória e escopo gerados no servidor para cada conexão MCP autenticada.
 #[derive(Clone, Debug)]
 struct SessaoMcp {
     id: String,
+    scope: McpClientScope,
 }
 
 impl SessaoMcp {
-    fn gerar() -> Result<Self, String> {
+    fn gerar(scope: McpClientScope) -> Result<Self, String> {
         let rng = SystemRandom::new();
         let mut raw = [0u8; 8];
         rng.fill(&mut raw)
@@ -307,7 +332,7 @@ impl SessaoMcp {
             use std::fmt::Write as _;
             let _ = write!(&mut id, "{byte:02x}");
         }
-        Ok(Self { id })
+        Ok(Self { id, scope })
     }
 }
 
@@ -708,6 +733,7 @@ impl McpServerHandle {
         mc_state: McMcpState,
     ) -> Result<Self, String> {
         let token = generate_token_hex()?;
+        let delegacao_only_token = generate_token_hex()?;
         let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], 0)))
             .await
             .map_err(|e| format!("falha ao abrir listener MCP em 127.0.0.1:0: {e}"))?;
@@ -720,10 +746,15 @@ impl McpServerHandle {
             version: 1,
             port,
             token: token.clone(),
+            delegacao_only_token: delegacao_only_token.clone(),
             pid: std::process::id(),
         };
         write_endpoint_file(&endpoint_path, &endpoint)?;
 
+        let auth_tokens = McpAuthTokens {
+            full: token,
+            delegacao_only: delegacao_only_token,
+        };
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
         let detached_runtime = runtime.detached_for_mcp();
         let accept_task = tokio::spawn(accept_loop(
@@ -732,7 +763,7 @@ impl McpServerHandle {
             requester_source,
             delegacao,
             mc_state,
-            token,
+            auth_tokens,
             shutdown_rx,
         ));
 
@@ -814,7 +845,7 @@ async fn accept_loop(
     requester_source: McpRequesterSource,
     delegacao: DelegacaoExternaState,
     mc_state: McMcpState,
-    expected_token: String,
+    auth_tokens: McpAuthTokens,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
     let conn_semaphore = Arc::new(Semaphore::new(MAX_MCP_CONNECTIONS));
@@ -849,7 +880,7 @@ async fn accept_loop(
                 let source_clone = requester_source.clone();
                 let delegacao_clone = delegacao.clone();
                 let mc_clone = mc_state.clone();
-                let token_clone = expected_token.clone();
+                let tokens_clone = auth_tokens.clone();
                 let shutdown_clone = shutdown_rx.clone();
                 tokio::spawn(async move {
                     let _permit = permit;
@@ -859,7 +890,7 @@ async fn accept_loop(
                         source_clone,
                         delegacao_clone,
                         mc_clone,
-                        token_clone,
+                        tokens_clone,
                         shutdown_clone,
                     )
                     .await;
@@ -875,7 +906,7 @@ async fn handle_connection(
     requester_source: McpRequesterSource,
     delegacao: DelegacaoExternaState,
     mc_state: McMcpState,
-    expected_token: String,
+    auth_tokens: McpAuthTokens,
     mut shutdown_rx: watch::Receiver<bool>,
 ) {
     let (read_half, mut write_half) = stream.into_split();
@@ -894,11 +925,17 @@ async fn handle_connection(
     let Ok(auth) = serde_json::from_slice::<AuthRequest>(&auth_line) else {
         return;
     };
-    if !constant_time_str_eq(&auth.token, &expected_token) {
+    let is_full = constant_time_str_eq(&auth.token, &auth_tokens.full);
+    let is_delegacao_only = constant_time_str_eq(&auth.token, &auth_tokens.delegacao_only);
+    let scope = if is_full {
+        McpClientScope::Full
+    } else if is_delegacao_only {
+        McpClientScope::DelegacaoOnly
+    } else {
         return;
-    }
+    };
 
-    let Ok(sessao) = SessaoMcp::gerar() else {
+    let Ok(sessao) = SessaoMcp::gerar(scope) else {
         return;
     };
     mc_state.registrar_conexao(&sessao.id);
@@ -1752,6 +1789,9 @@ async fn dispatch_rpc_request(
         ),
         "ping" => rpc_ok(id, json!({})),
         "tools/list" => {
+            if sessao.scope == McpClientScope::DelegacaoOnly {
+                return rpc_ok(id, json!({ "tools": [propor_delegacao_descriptor()] }));
+            }
             let mut tools: Vec<Value> = runtime
                 .list_available(
                     &super::host::context(crate::integrations::PAUSED.load(Ordering::Relaxed))
@@ -1801,6 +1841,14 @@ async fn dispatch_rpc_request(
                     );
                 }
             };
+
+            if !sessao.scope.allows_tool(name) {
+                return rpc_error(
+                    id,
+                    ERR_FORBIDDEN_TOOL,
+                    format!("Ferramenta não autorizada para o escopo deste cliente MCP: {name}"),
+                );
+            }
 
             if name == PROPOR_DELEGACAO_ID {
                 return handle_propor_delegacao(
@@ -4472,5 +4520,123 @@ mod tests {
         assert_eq!(events[1].status, DelegacaoStatus::Paused);
 
         handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn delegacao_only_token_lists_only_propor_delegacao_and_rejects_other_tools() {
+        let dir = TestDir::new("delegacao-only-scope");
+        let endpoint_path = dir.path.join(MCP_ENDPOINT_FILE_NAME);
+        let runtime = test_runtime(&dir.path, ToolRegistry::with_default_tools());
+        let handle = start_test_server(runtime, endpoint_path.clone()).await;
+        let endpoint: McpEndpoint =
+            serde_json::from_slice(&std::fs::read(&endpoint_path).unwrap()).unwrap();
+
+        assert_eq!(endpoint.token.len(), 64);
+        assert_eq!(endpoint.delegacao_only_token.len(), 64);
+        assert_ne!(endpoint.token, endpoint.delegacao_only_token);
+
+        let (mut reader, mut writer) =
+            connect_and_auth(endpoint.port, &endpoint.delegacao_only_token).await;
+
+        let list = rpc_roundtrip(
+            &mut reader,
+            &mut writer,
+            json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+        )
+        .await;
+        let names: Vec<&str> = list["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(names, vec![PROPOR_DELEGACAO_ID]);
+
+        for (idx, blocked_tool) in [
+            "ping",
+            STATUS_DELEGACAO_ID,
+            MC_LISTAR_TAREFAS_ID,
+            "whatsapp_listar_conversas",
+            "mail_listar_mensagens",
+        ]
+        .iter()
+        .enumerate()
+        {
+            let resp = rpc_roundtrip(
+                &mut reader,
+                &mut writer,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": idx + 10,
+                    "method": "tools/call",
+                    "params": { "name": blocked_tool, "arguments": {} }
+                }),
+            )
+            .await;
+            assert_eq!(
+                resp["error"]["code"], ERR_FORBIDDEN_TOOL,
+                "ferramenta {blocked_tool} deve ser recusada no escopo delegacao_only"
+            );
+            assert!(resp.get("result").is_none());
+        }
+
+        // `propor_delegacao` continua acessível (validando argumentos normalmente, sem erro de escopo).
+        let prop_resp = rpc_roundtrip(
+            &mut reader,
+            &mut writer,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 99,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_DELEGACAO_ID,
+                    "arguments": { "agente": "invalido", "pasta": "x", "tarefa": "y" }
+                }
+            }),
+        )
+        .await;
+        assert!(prop_resp.get("error").is_none());
+        assert_eq!(prop_resp["result"]["isError"], true);
+
+        handle.shutdown();
+    }
+
+    #[test]
+    fn dispatch_rpc_request_enforces_server_side_scope_allowlist_static_guard() {
+        let src = include_str!("mcp_server.rs").replace("\r\n", "\n");
+        let prod = src.split("mod tests {").next().expect("bloco de produção");
+        let dispatch_start = prod
+            .find("async fn dispatch_rpc_request(")
+            .expect("dispatch_rpc_request");
+        let dispatch_body = &prod[dispatch_start..];
+
+        assert!(
+            dispatch_body.contains("McpClientScope::DelegacaoOnly"),
+            "dispatch_rpc_request precisa restringir tools/list para McpClientScope::DelegacaoOnly"
+        );
+        let allow_pos = dispatch_body
+            .find("sessao.scope.allows_tool(name)")
+            .expect("verificação de allowlist em tools/call");
+        let invoke_pos = dispatch_body
+            .find("runtime\n                .invoke_tool(")
+            .or_else(|| dispatch_body.find("runtime.invoke_tool("))
+            .expect("chamada a runtime.invoke_tool");
+        assert!(
+            allow_pos < invoke_pos,
+            "allowlist de escopo deve rodar antes de invocar MochiRuntime"
+        );
+
+        let deleg_start = prod
+            .find("async fn handle_propor_delegacao(")
+            .expect("handle_propor_delegacao");
+        let deleg_body = &prod[deleg_start..dispatch_start];
+        assert!(
+            deleg_body.contains("risk: RiskLevel::High"),
+            "propor_delegacao deve manter RiskLevel::High"
+        );
+        assert!(
+            deleg_body.contains("allow_always: false"),
+            "propor_delegacao deve manter allow_always: false"
+        );
     }
 }

@@ -2,8 +2,9 @@
 //
 // - `--home` próprio dentro da pasta de dados do Lumen (`local_dir()/nanobot/home`).
 // - `config.json` sempre impõe `tools.exec.enable=false`, `tools.cliApps.enable=false`,
-//   `tools.restrictToWorkspace=true`, `agents.defaults.dream.enabled=false`, canais desligados
-//   e o MCP local do Lumen pela ponte stdio (`coucou-hook.exe --mcp`).
+//   `tools.web.{fetch,search}`/`webFetch`/`webSearch` desligados, `tools.restrictToWorkspace=true`,
+//   `agents.defaults.dream.enabled=false`, canais desligados e somente o MCP stdio do Lumen
+//   (`coucou-hook.exe --mcp --scope delegacao_only`).
 // - Histórico cifrado no Lumen com AES-256-GCM via `sealed_store` e chave própria no Credential
 //   Manager (`nanobot-history-key`). Nunca em claro, nunca em log nem em sync.
 // - Sem processo órfão ao fechar o Lumen (`kill_on_drop(true)`, Job Object do Windows e `shutdown()`).
@@ -512,6 +513,31 @@ fn read_provider_model_and_base(config_path: &Path) -> (String, String, String, 
     (provider, model, provider_base, ollama_base)
 }
 
+/// Retorna `true` se `config.json` contiver servidores MCP além de `lumen` (ou formato inesperado).
+fn has_unapproved_mcp_servers(root: &Map<String, Value>) -> bool {
+    let Some(tools) = root.get("tools").and_then(Value::as_object) else {
+        return false;
+    };
+    for key in ["mcpServers", "mcp_servers"] {
+        let Some(val) = tools.get(key) else {
+            continue;
+        };
+        match val.as_object() {
+            Some(map) => {
+                if map.keys().any(|k| k != "lumen") {
+                    return true;
+                }
+            }
+            None => {
+                if !val.is_null() {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 fn enforce_hardening(root: &mut Map<String, Value>, hook_exe: &Path) {
     let agents = ensure_object_field(root, "agents");
     let defaults = ensure_object_field(agents, "defaults");
@@ -553,7 +579,8 @@ fn enforce_hardening(root: &mut Map<String, Value>, hook_exe: &Path) {
         }
     }
 
-    // Shell desligada, CLI apps desligados, workspace restrito e MCP stdio do Lumen.
+    // Shell desligada, CLI apps e ferramentas web desligados, workspace restrito e apenas o MCP
+    // stdio do Lumen com escopo restrito (`delegacao_only`).
     let tools = ensure_object_field(root, "tools");
     tools.insert("restrictToWorkspace".to_string(), json!(true));
     let exec = ensure_object_field(tools, "exec");
@@ -561,18 +588,34 @@ fn enforce_hardening(root: &mut Map<String, Value>, hook_exe: &Path) {
     let cli_apps = ensure_object_field(tools, "cliApps");
     cli_apps.insert("enable".to_string(), json!(false));
 
-    let mcp_servers = ensure_object_field(tools, "mcpServers");
+    let web = ensure_object_field(tools, "web");
+    let web_fetch = ensure_object_field(web, "fetch");
+    web_fetch.insert("enable".to_string(), json!(false));
+    web_fetch.insert("enabled".to_string(), json!(false));
+    let web_search = ensure_object_field(web, "search");
+    web_search.insert("enable".to_string(), json!(false));
+    web_search.insert("enabled".to_string(), json!(false));
+
+    let web_fetch_top = ensure_object_field(tools, "webFetch");
+    web_fetch_top.insert("enable".to_string(), json!(false));
+    let web_search_top = ensure_object_field(tools, "webSearch");
+    web_search_top.insert("enable".to_string(), json!(false));
+    tools.remove("web_fetch");
+    tools.remove("web_search");
+
+    let mut mcp_servers = Map::new();
     mcp_servers.insert(
         "lumen".to_string(),
         json!({
             "type": "stdio",
             "command": hook_exe.to_string_lossy().to_string(),
-            "args": ["--mcp"],
-            // Só o pedido com cartão e a leitura do desfecho: as demais ferramentas leem conversas
-            // e e-mails, que não podem entrar na memória do nanobot.
-            "enabledTools": ["propor_delegacao", "status_delegacao"],
+            "args": ["--mcp", "--scope", "delegacao_only"],
+            // O servidor também impõe esta lista via token do escopo `delegacao_only`.
+            "enabledTools": ["propor_delegacao"],
         }),
     );
+    tools.insert("mcpServers".to_string(), Value::Object(mcp_servers));
+    tools.remove("mcp_servers");
 }
 
 fn write_config_root(cfg_path: &Path, root: &Map<String, Value>) -> Result<(), String> {
@@ -811,18 +854,33 @@ pub fn ensure_config_at(home: &Path, hook_exe: &Path) -> Result<PathBuf, String>
     std::fs::create_dir_all(home).map_err(|e| e.to_string())?;
     let cfg_path = config_path_in(home);
 
-    let mut root: Map<String, Value> = if cfg_path.exists() {
-        let raw = std::fs::read_to_string(&cfg_path).map_err(|e| e.to_string())?;
-        let parsed: Value = serde_json::from_str(&raw).map_err(|_| {
+    let (mut root, existing_bytes): (Map<String, Value>, Option<Vec<u8>>) = if cfg_path.exists() {
+        let raw_bytes = std::fs::read(&cfg_path).map_err(|e| e.to_string())?;
+        let raw = std::str::from_utf8(&raw_bytes).map_err(|_| {
+            "config.json do nanobot não está em UTF-8 válido; corrija ou remova o arquivo."
+                .to_string()
+        })?;
+        let parsed: Value = serde_json::from_str(raw).map_err(|_| {
             "config.json do nanobot não é JSON válido; corrija ou remova o arquivo.".to_string()
         })?;
-        parsed
+        let obj = parsed
             .as_object()
             .cloned()
-            .ok_or_else(|| "config.json do nanobot precisa ser um objeto JSON.".to_string())?
+            .ok_or_else(|| "config.json do nanobot precisa ser um objeto JSON.".to_string())?;
+        (obj, Some(raw_bytes))
     } else {
-        Map::new()
+        (Map::new(), None)
     };
+
+    if let Some(ref raw_bytes) = existing_bytes {
+        if has_unapproved_mcp_servers(&root) {
+            crate::config_file::back_up(&cfg_path, raw_bytes).map_err(|e| {
+                format!(
+                    "falha ao criar backup de config.json antes de remover servidores MCP extras: {e}"
+                )
+            })?;
+        }
+    }
 
     enforce_hardening(&mut root, hook_exe);
     write_config_root(&cfg_path, &root)?;
@@ -1812,6 +1870,11 @@ impl Nanobot {
     }
 
     async fn ensure_session(&self) -> Result<Arc<AcpSession>, String> {
+        if crate::pausa_global::is_paused() {
+            return Err(
+                "O Lumen está em pausa global. Retome para conversar com o nanobot.".to_string(),
+            );
+        }
         let mut guard = self.session.lock().await;
         if let Some(existing) = guard.as_ref() {
             return Ok(Arc::clone(existing));
@@ -1837,6 +1900,12 @@ impl Nanobot {
             OsString::from("1"),
         ];
         let created = Arc::new(AcpSession::spawn(&exe, &args, &workspace, &envs).await?);
+        if crate::pausa_global::is_paused() {
+            created.kill_sync();
+            return Err(
+                "O Lumen está em pausa global. Retome para conversar com o nanobot.".to_string(),
+            );
+        }
         *guard = Some(Arc::clone(&created));
         Ok(created)
     }
@@ -2188,6 +2257,11 @@ pub async fn nanobot_send(
     nanobot: State<'_, Nanobot>,
     text: String,
 ) -> Result<NanobotSendAck, String> {
+    if crate::pausa_global::is_paused() {
+        return Err(
+            "O Lumen está em pausa global. Retome para conversar com o nanobot.".to_string(),
+        );
+    }
     let emit: Arc<dyn Fn(NanobotStreamEvent) + Send + Sync> =
         Arc::new(move |ev| emit_event(&app, ev));
     nanobot
@@ -2401,11 +2475,11 @@ mod tests {
         );
         assert_eq!(
             parsed.pointer("/tools/mcpServers/lumen/args"),
-            Some(&json!(["--mcp"]))
+            Some(&json!(["--mcp", "--scope", "delegacao_only"]))
         );
         assert_eq!(
             parsed.pointer("/tools/mcpServers/lumen/enabledTools"),
-            Some(&json!(["propor_delegacao", "status_delegacao"]))
+            Some(&json!(["propor_delegacao"]))
         );
 
         // Simula o usuário trocando o modelo e alguém tentando ligar shell/canal.
@@ -3521,5 +3595,254 @@ rl.on('line', (line) => {
         );
 
         session.close().await;
+    }
+
+    #[test]
+    fn ensure_config_disables_web_tools_strips_extra_mcp_servers_with_dated_backup_and_preserves_model_and_ollama_base(
+    ) {
+        let dir = TempDir::new("harden-web-mcp");
+        let hook_exe = PathBuf::from(r"C:\sintetico\coucou-hook.exe");
+        let cfg_path = config_path_in(&dir.path);
+
+        let initial = json!({
+            "agents": {
+                "defaults": {
+                    "model": "ollama/llama3.2:latest",
+                    "provider": "ollama"
+                }
+            },
+            "providers": {
+                "ollama": {
+                    "apiBase": "http://127.0.0.1:11435/v1"
+                }
+            },
+            "tools": {
+                "web": {
+                    "fetch": { "enable": true, "enabled": true },
+                    "search": { "enable": true, "enabled": true }
+                },
+                "webFetch": { "enable": true },
+                "webSearch": { "enable": true },
+                "web_fetch": { "enable": true },
+                "web_search": { "enable": true },
+                "mcpServers": {
+                    "lumen": { "type": "stdio", "command": "old", "args": ["--mcp"] },
+                    "extra_server": { "type": "stdio", "command": "rogue", "args": [] }
+                },
+                "mcp_servers": {
+                    "snake_rogue": { "type": "stdio", "command": "rogue2" }
+                }
+            }
+        });
+        let initial_bytes = serde_json::to_string_pretty(&initial).unwrap();
+        std::fs::write(&cfg_path, &initial_bytes).unwrap();
+
+        ensure_config_at(&dir.path, &hook_exe).unwrap();
+
+        // Um backup datado com o conteúdo original deve ter sido criado.
+        let backups: Vec<PathBuf> = std::fs::read_dir(&dir.path)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("config.json.bak-"))
+            })
+            .collect();
+        assert_eq!(backups.len(), 1, "deve criar exatamente um backup datado");
+        assert_eq!(std::fs::read_to_string(&backups[0]).unwrap(), initial_bytes);
+
+        let after: Value =
+            serde_json::from_str(&std::fs::read_to_string(&cfg_path).unwrap()).unwrap();
+
+        // Preserva modelo e base do Ollama.
+        assert_eq!(
+            after
+                .pointer("/agents/defaults/model")
+                .and_then(Value::as_str),
+            Some("ollama/llama3.2:latest")
+        );
+        assert_eq!(
+            after
+                .pointer("/providers/ollama/apiBase")
+                .and_then(Value::as_str),
+            Some("http://127.0.0.1:11435/v1")
+        );
+
+        // Ferramentas web desligadas.
+        assert_eq!(
+            after
+                .pointer("/tools/web/fetch/enable")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            after
+                .pointer("/tools/web/fetch/enabled")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            after
+                .pointer("/tools/web/search/enable")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            after
+                .pointer("/tools/web/search/enabled")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            after
+                .pointer("/tools/webFetch/enable")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert_eq!(
+            after
+                .pointer("/tools/webSearch/enable")
+                .and_then(Value::as_bool),
+            Some(false)
+        );
+        assert!(after.pointer("/tools/web_fetch").is_none());
+        assert!(after.pointer("/tools/web_search").is_none());
+
+        // Apenas a entrada `lumen` com escopo `delegacao_only` permanece em `tools.mcpServers`.
+        let servers = after
+            .pointer("/tools/mcpServers")
+            .and_then(Value::as_object)
+            .unwrap();
+        let server_keys: Vec<&str> = servers.keys().map(String::as_str).collect();
+        assert_eq!(server_keys, vec!["lumen"]);
+        assert!(after.pointer("/tools/mcp_servers").is_none());
+        assert_eq!(
+            after.pointer("/tools/mcpServers/lumen/args"),
+            Some(&json!(["--mcp", "--scope", "delegacao_only"]))
+        );
+        assert_eq!(
+            after.pointer("/tools/mcpServers/lumen/enabledTools"),
+            Some(&json!(["propor_delegacao"]))
+        );
+
+        // Segunda chamada sem entradas extras não cria backup duplicado.
+        ensure_config_at(&dir.path, &hook_exe).unwrap();
+        let backups_after: Vec<PathBuf> = std::fs::read_dir(&dir.path)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.starts_with("config.json.bak-"))
+            })
+            .collect();
+        assert_eq!(backups_after.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn shutdown_sync_cancels_active_mock_acp_turn_kills_child_and_pause_blocks_send() {
+        let _pause_guard = crate::proativo::pausa_global_test_guard();
+        let dir = TempDir::new("acp-pause-cancel");
+        let script = r#"
+const rl = require('readline').createInterface({ input: process.stdin });
+const send = (obj) => process.stdout.write(JSON.stringify(obj) + '\n');
+rl.on('line', (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === 'initialize') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { protocolVersion: 1, agentInfo: { name: 'fake-nanobot', version: '0.0.1' } } });
+  } else if (msg.method === 'session/new') {
+    send({ jsonrpc: '2.0', id: msg.id, result: { sessionId: 'sess-pause-1' } });
+  } else if (msg.method === 'session/prompt') {
+    send({ jsonrpc: '2.0', method: 'session/update', params: { sessionId: 'sess-pause-1', update: { sessionUpdate: 'agent_message_chunk', content: { type: 'text', text: 'parcial' } } } });
+    // Mantém o turno aberto até ser encerrado pelo shutdown da pausa global.
+    setTimeout(() => {}, 30000);
+  }
+});
+"#;
+        let script_path = dir.path.join("fake-acp-pause.cjs");
+        std::fs::write(&script_path, script).unwrap();
+
+        let args = vec![script_path.into_os_string()];
+        let session = Arc::new(
+            AcpSession::spawn(Path::new("node"), &args, &dir.path, &[])
+                .await
+                .expect("deve iniciar o ACP falso"),
+        );
+
+        let nb = Nanobot::with_store_and_timing(
+            NanobotStore::open_with_key(dir.path.clone(), None),
+            PromptTimeouts::default(),
+            STOP_GRACE_PERIOD,
+        );
+        *nb.session.lock().await = Some(Arc::clone(&session));
+        nb.busy.store(true, Ordering::SeqCst);
+
+        let (delta_tx, delta_rx) = oneshot::channel::<String>();
+        let delta_tx = Arc::new(Mutex::new(Some(delta_tx)));
+        let prompt_session = Arc::clone(&session);
+        let prompt_task = tokio::spawn(async move {
+            prompt_session
+                .prompt("turno longo", move |chunk| {
+                    if let Ok(mut slot) = delta_tx.lock() {
+                        if let Some(tx) = slot.take() {
+                            let _ = tx.send(chunk.to_string());
+                        }
+                    }
+                })
+                .await
+        });
+
+        // Aguarda o primeiro chunk de streaming chegar.
+        let first_chunk = tokio::time::timeout(Duration::from_secs(5), delta_rx)
+            .await
+            .expect("chunk inicial no prazo")
+            .expect("chunk recebido");
+        assert_eq!(first_chunk, "parcial");
+
+        // Simula ativação da pausa global: marca pausado e chama shutdown_sync.
+        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        assert!(crate::pausa_global::is_paused());
+        nb.shutdown_sync();
+
+        // O turno ativo é interrompido imediatamente, busy volta a false e a sessão some.
+        let prompt_res = tokio::time::timeout(Duration::from_secs(2), prompt_task)
+            .await
+            .expect("prompt deve desbloquear ao encerrar")
+            .expect("task sem pânico");
+        assert!(prompt_res.is_err());
+        assert!(!nb.busy.load(Ordering::SeqCst));
+        assert!(nb.session.lock().await.is_none());
+
+        // Nova tentativa de abrir sessão enquanto pausado falha com aviso de pausa.
+        let err = nb.ensure_session().await.err().expect("deve recusar");
+        assert!(
+            err.to_ascii_lowercase().contains("pausa"),
+            "erro deve mencionar pausa global: {err}"
+        );
+
+        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(false);
+    }
+
+    #[test]
+    fn nanobot_send_checks_global_pause_static_guard() {
+        let src = include_str!("nanobot.rs").replace("\r\n", "\n");
+        let prod = src.split("mod tests {").next().expect("bloco de produção");
+        let send_start = prod
+            .find("pub async fn nanobot_send(")
+            .expect("pub async fn nanobot_send");
+        let after_send = &prod[send_start..];
+        let send_end = after_send.find("\n}\n").expect("fim de nanobot_send");
+        let body = &after_send[..send_end];
+        let pause_pos = body
+            .find("crate::pausa_global::is_paused()")
+            .expect("nanobot_send deve consultar crate::pausa_global::is_paused()");
+        let spawn_pos = body
+            .find("ensure_session()")
+            .expect("chamada a ensure_session em nanobot_send");
+        assert!(
+            pause_pos < spawn_pos,
+            "verificação de pausa global deve acontecer antes de ensure_session()"
+        );
     }
 }
