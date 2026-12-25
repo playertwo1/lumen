@@ -363,8 +363,10 @@ class FalasController {
       if (!exists) fila.push({ ...p });
     }
 
-    const item = fila.find((entry) => entry.untilMs <= nowMs);
-    if (!item) return;
+    const vencidas = fila
+      .filter((entry) => entry.untilMs <= nowMs)
+      .sort((a, b) => a.untilMs - b.untilMs);
+    if (vencidas.length === 0) return;
     if (this.checking || !IS_TAURI || !this.quiet()) return;
 
     const removerAdiada = (
@@ -382,28 +384,46 @@ class FalasController {
 
     this.checking = true;
     try {
-      let falaParaMostrar: Fala | null = null;
-      if (item.fala) {
-        const aindaValida = await this.adiadaAindaValida(item.fala, now);
-        if (!aindaValida) {
-          removerAdiada(item.kind, item.targetHash);
-          return;
-        }
-        falaParaMostrar = item.fala;
-      } else {
-        falaParaMostrar = await this.reidratarAdiada(item, now);
-        if (!falaParaMostrar) {
-          removerAdiada(item.kind, item.targetHash);
-          return;
-        }
-      }
-      if (await this.emSilencio(item.kind)) return;
       if (await this.emSilencioOs()) return;
-      if (!(await this.permitidoPelaPolitica(host, item.kind, item.targetHash)))
-        return;
       if (!this.quiet()) return;
-      removerAdiada(item.kind, item.targetHash);
-      this.show(host, falaParaMostrar);
+
+      for (const item of vencidas) {
+        if (!this.quiet()) return;
+        let falaParaMostrar: Fala | null = null;
+        if (item.fala) {
+          const aindaValida = await this.adiadaAindaValida(item.fala, now);
+          if (!aindaValida) {
+            removerAdiada(item.kind, item.targetHash);
+            continue;
+          }
+          falaParaMostrar = item.fala;
+        } else {
+          falaParaMostrar = await this.reidratarAdiada(item, now);
+          if (!falaParaMostrar) {
+            removerAdiada(item.kind, item.targetHash);
+            continue;
+          }
+        }
+        if (await this.emSilencio(item.kind)) continue;
+        const decision = await this.consultarPolitica(
+          item.kind,
+          item.targetHash,
+        );
+        if (decision.resumeNotice) {
+          if (!this.quiet()) return;
+          this.show(host, falaAutoPausa());
+          return;
+        }
+        if (decision.muted) {
+          removerAdiada(item.kind, item.targetHash);
+          continue;
+        }
+        if (!decision.allowed) continue;
+        if (!this.quiet()) return;
+        removerAdiada(item.kind, item.targetHash);
+        this.show(host, falaParaMostrar);
+        break;
+      }
     } finally {
       this.checking = false;
     }
@@ -1109,14 +1129,29 @@ class FalasController {
     );
   }
 
+  /** Consulta a política adaptativa do Rust mantendo os campos estruturados da decisão. */
+  private async consultarPolitica(
+    kind: string,
+    targetHash?: string | null,
+  ): Promise<{ allowed: boolean; muted: boolean; resumeNotice: boolean }> {
+    const decision = await Bridge.proativoPodeAvisar(kind, targetHash);
+    if (!decision) {
+      return { allowed: true, muted: false, resumeNotice: false };
+    }
+    return {
+      allowed: decision.allowed,
+      muted: Boolean(decision.muted),
+      resumeNotice: decision.resumeNotice,
+    };
+  }
+
   /** Confere a política adaptativa do Rust. Se a pausa automática disparar, mostra o aviso único de "Religar". */
   private async permitidoPelaPolitica(
     host: FalaHost,
     kind: string,
     targetHash?: string | null,
   ): Promise<boolean> {
-    const decision = await Bridge.proativoPodeAvisar(kind, targetHash);
-    if (!decision) return true;
+    const decision = await this.consultarPolitica(kind, targetHash);
     if (decision.resumeNotice) {
       this.show(host, falaAutoPausa());
       return false;
