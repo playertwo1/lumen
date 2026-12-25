@@ -233,6 +233,9 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
   const keyNote = h("div", { class: "hub-warn" });
   const cleanupNote = h("div", { class: "hub-note" });
   // What is missing for the chosen engine, and where the text goes.
+  const syncKeyNoteTone = () => {
+    keyNote.classList.toggle("is-passive", !ctx.status.prefs.cleanup);
+  };
   const drawEngine = (next: SummaryEngine) => {
     clear(keyNote);
     keyNote.classList.toggle("hub-warn-action", next === "claude");
@@ -252,6 +255,7 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
       keyNote.textContent = info.text;
       keyNote.style.display = info.ready || !info.text ? "none" : "";
     }
+    syncKeyNoteTone();
     cleanupNote.textContent = cleanupDestination(next);
   };
   drawEngine(engine);
@@ -269,6 +273,7 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
         (on) => {
           void ctx.setPrefs((p) => (p.cleanup = on));
           perApp.classList.toggle("dimmed", !on);
+          keyNote.classList.toggle("is-passive", !on);
         },
         { labelledByRow: true },
       ),

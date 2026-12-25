@@ -324,7 +324,36 @@ export function phoneSection(
   });
   switchEl.setAttribute("aria-label", t("Phone link"));
 
-  void Bridge.phoneLinkStatus().then(draw);
+  const loadStatus = async () => {
+    note.clear();
+    try {
+      const status = await Bridge.phoneLinkStatus();
+      if (!status) {
+        detail.replaceChildren();
+        pairingBox.replaceChildren();
+        statusPill.className = "phone-live-pill err";
+        statusPill.textContent = "Indisponível";
+        showError(
+          null,
+          "Não foi possível verificar o status do link com o celular.",
+          () => void loadStatus(),
+        );
+        return;
+      }
+      draw(status);
+    } catch (err) {
+      detail.replaceChildren();
+      pairingBox.replaceChildren();
+      statusPill.className = "phone-live-pill err";
+      statusPill.textContent = "Indisponível";
+      showError(
+        err,
+        "Não foi possível verificar o status do link com o celular.",
+        () => void loadStatus(),
+      );
+    }
+  };
+  void loadStatus();
 
   const masterCard = anchor(
     "phone.android",

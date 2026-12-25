@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Lumen — prévia da pílula</title>
+    <style>
+      html, body {
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        background: #1b1d22;
+      }
+      body.light-bg {
+        background: #e9edf3;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="pill"></div>
+    <script type="module">
+      // Prévia isolada da pílula do ditado:
+      // ?state=resting|toolbar|listening|livepreview|handsfree|command|note|announce|voice|copied|failed|delayed
+      // &edge=bottom|top|left|right|bottom-left|bottom-right
+      // &theme=dark|light
+      // &mascot=caninde|azul|vermelha|de_lear|maracana|none
+      const params = new URLSearchParams(location.search);
+      const kind = params.get("state") || "toolbar";
+      const edge = params.get("edge") || "bottom";
+      const theme = params.get("theme") || "dark";
+      const mascot = params.get("mascot") || "caninde";
+
+      if (theme === "light") document.body.classList.add("light-bg");
+
+      const base = {
+        phase: "idle",
+        edge,
+        key: "right_ctrl",
+        noteStartedAt: null,
+        noteMode: null,
+        livePreview: null,
+        mascot: mascot === "none" ? undefined : mascot,
+        announcement: null,
+        enabled: true,
+        voice: null,
+        micOpen: false,
+        agente: null,
+        commandMode: false,
+        activeModeName: null,
+      };
+
+      const states = {
+        resting: { ...base, phase: "idle" },
+        toolbar: { ...base, phase: "idle" },
+        listening: { ...base, phase: "listening" },
+        livepreview: {
+          ...base,
+          phase: "listening",
+          livePreview: {
+            confirmed: "Vamos finalizar a revisão de acessibilidade",
+            provisional: "ainda hoje à tarde antes da publicação",
+            sessionId: 1,
+            seq: 4,
+            status: "active",
+          },
+        },
+        delayed: {
+          ...base,
+          phase: "listening",
+          livePreview: {
+            confirmed: "Texto já confirmado pelo modelo local",
+            provisional: "aguardando próximo trecho…",
+            sessionId: 1,
+            seq: 6,
+            status: "delayed",
+          },
+        },
+        handsfree: {
+          ...base,
+          phase: "locked",
+          activeModeName: "E-mail formal",
+        },
+        command: {
+          ...base,
+          phase: "listening",
+          commandMode: true,
+          livePreview: {
+            confirmed: "Deixe este parágrafo mais direto",
+            provisional: "e mantenha os números",
+            sessionId: 2,
+            seq: 2,
+            status: "active",
+          },
+        },
+        note: {
+          ...base,
+          phase: "idle",
+          noteStartedAt: Date.now() - 125_000,
+          noteMode: "meeting",
+          micOpen: true,
+        },
+        announce: {
+          ...base,
+          phase: "idle",
+          announcement: {
+            id: 42,
+            icon: "download",
+            tint: "#E99A3D",
+            text: "Modelo Whisper pronto para ditado offline neste computador.",
+            action: "Abrir Ditado",
+            secondaryAction: "Depois",
+          },
+        },
+        voice: {
+          ...base,
+          phase: "idle",
+          micOpen: true,
+          voice: {
+            phase: "speaking",
+            heard: "Como está minha agenda hoje à tarde?",
+            answer: "Você tem duas reuniões: alinhamento às 14h e revisão às 16h.",
+          },
+        },
+        copied: { ...base, phase: "copied" },
+        failed: { ...base, phase: "failed" },
+      };
+
+      const selected = states[kind] || states.toolbar;
+      window.__answers = {
+        boot: { settings: { language: "pt-BR" } },
+        flow_status: { platform: "windows" },
+        pill_state: selected,
+        mochi_buttons: [
+          { id: "play", icon: "play", label: "Play", available: true, reason: null },
+          { id: "mute", icon: "volumeOff", label: "Mute", available: true, reason: null },
+          { id: "lock", icon: "lock", label: "Lock screen", available: true, reason: null },
+        ],
+      };
+
+      await import("./tauri-mock.ts");
+      await import("/src/pill/main.ts");
+
+      setTimeout(() => {
+        if (theme === "light") {
+          const p = document.getElementById("pill");
+          if (p) p.dataset.pillTheme = "system";
+        }
+        if (kind === "toolbar") {
+          window.__emit?.("pill-focus", true);
+        }
+        if (kind === "listening" || kind === "livepreview" || kind === "handsfree" || kind === "command" || kind === "delayed") {
+          window.__emit?.("pill-bands", [0.15, 0.45, 0.72, 0.88, 0.65, 0.42, 0.78, 0.35, 0.18]);
+        }
+      }, 250);
+    </script>
+  </body>
+</html>

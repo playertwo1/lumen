@@ -4075,7 +4075,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (!st.loadedOnce) return empty(t("Loading…"));
     const why = mailAreaNote(st.mailState, board);
     if ((why !== null || cards.length === 0) && live.length === 0)
-      return empty(why ?? t("No e-mail is waiting for you."));
+      return h(
+        "div",
+        { class: "pn-pane pn-empty-pane" },
+        empty(why ?? t("No e-mail is waiting for you.")),
+      );
     // A etiqueta da triagem, quando já houve triagem: a mesma linha de quem está na caixa ou no quadro.
     const tags = st.triage
       ? tagsByMail(st.triage.items)

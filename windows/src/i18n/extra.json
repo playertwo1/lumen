@@ -18512,6 +18512,51 @@
       "tr": "Ek ayrıntı yok.",
       "ko": "추가 세부 정보가 없습니다.",
       "ja": "追加の詳細はありません。"
+    },
+    "No dictations in this period": {
+      "pt-BR": "Nenhum ditado neste período",
+      "zh-Hans": "此期间没有听写记录",
+      "hi": "इस अवधि में कोई डिक्टेशन नहीं",
+      "es": "Sin dictados en este período",
+      "ar": "لا توجد إملاءات في هذه الفترة",
+      "fr": "Aucune dictée sur cette période",
+      "bn": "এই সময়ে কোনো ডিকটেশন নেই",
+      "ru": "Нет диктовок за этот период",
+      "id": "Belum ada dikte di periode ini",
+      "de": "Keine Diktate in diesem Zeitraum",
+      "tr": "Bu dönemde dikte yok",
+      "ko": "이 기간에 받아쓰기가 없습니다",
+      "ja": "この期間の音声入力はありません"
+    },
+    "No replacements yet": {
+      "pt-BR": "Nenhuma substituição ainda",
+      "zh-Hans": "暂无替换规则",
+      "hi": "अभी कोई प्रतिस्थापन नहीं",
+      "es": "Aún no hay sustituciones",
+      "ar": "لا توجد استبدالات بعد",
+      "fr": "Aucun remplacement pour l'instant",
+      "bn": "এখনও কোনো প্রতিস্থাপন নেই",
+      "ru": "Замен пока нет",
+      "id": "Belum ada penggantian",
+      "de": "Noch keine Ersetzungen",
+      "tr": "Henüz değiştirme yok",
+      "ko": "아직 치환 규칙이 없습니다",
+      "ja": "置換ルールはまだありません"
+    },
+    "Write the text to paste here…": {
+      "pt-BR": "Escreva aqui o texto que será colado…",
+      "zh-Hans": "在此输入要粘贴的文本…",
+      "hi": "यहाँ पेस्ट करने वाला टेक्स्ट लिखें…",
+      "es": "Escribe aquí el texto que se pegará…",
+      "ar": "اكتب هنا النص الذي سيتم لصقه…",
+      "fr": "Écrivez ici le texte à coller…",
+      "bn": "এখানে পেস্ট করার টেক্সট লিখুন…",
+      "ru": "Введите здесь текст для вставки…",
+      "id": "Tulis teks yang akan ditempel di sini…",
+      "de": "Text zum Einfügen hier eingeben…",
+      "tr": "Yapıştırılacak metni buraya yazın…",
+      "ko": "붙여넣을 텍스트를 여기에 입력하세요…",
+      "ja": "貼り付けるテキストをここに入力…"
     }
   }
 }

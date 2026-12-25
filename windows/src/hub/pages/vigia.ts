@@ -1474,7 +1474,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           "div",
           { class: "vg-card-head" },
           h("h3", {
-            class: "vg-brief-subhead",
+            class: "vg-brief-subhead vg-mc-title",
             text: t("GitHub and technical board"),
           }),
           mcPauseBtn,
@@ -1484,77 +1484,106 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           text: t("Source: local GitHub and technical board reading (no AI)."),
         }),
       );
+      const countRow = (label: string, value: string, danger = false) =>
+        h(
+          "div",
+          { class: "vg-count-row" },
+          h("span", { class: "vg-count-label", text: label }),
+          h("span", {
+            class: danger ? "vg-count-val vg-val-danger" : "vg-count-val",
+            text: value,
+          }),
+        );
       if (mcPausado) {
         mcBlock.append(
           h("div", {
-            class: "hub-note",
+            class: "hub-note vg-mc-state",
             text: t("GitHub and technical board summary paused."),
           }),
         );
       } else if (mc) {
-        const factsUl = h("ul", { class: "vg-brief-list vg-tabular" });
-        if (mc.lidoEmMs === null || mc.lidoEmMs === undefined) {
-          factsUl.append(h("li", { text: t("GitHub: no reading yet.") }));
-        } else {
-          factsUl.append(
-            h("li", {
-              text: `${t("Open PRs")}: ${countValue(mc.prsAbertas)}${mc.abertasParcial ? "+" : ""}`,
-            }),
-            h("li", {
-              text: `${t("Recently merged PRs")}: ${countValue(mc.prsIntegradas)}`,
-            }),
-            h("li", {
-              text: `${t("Recently closed PRs")}: ${countValue(mc.prsFechadas)}`,
-            }),
-            h("li", {
-              text: `${t("Failing checks")}: ${countValue(mc.ciFalho)}`,
-            }),
-            h("li", {
-              text: `${t("Conflicts")}: ${countValue(mc.conflitos)}`,
-            }),
-            h("li", {
-              text: `${t("Pending review")}: ${countValue(mc.revisaoPendente)}`,
-            }),
-            h("li", {
-              text: `${t("Changes requested")}: ${countValue(mc.mudancasPedidas)}`,
-            }),
-          );
-        }
-        factsUl.append(
-          h("li", {
-            text: `${t("Board tasks")}: ${countValue(mc.tarefasTotal)}`,
-          }),
-          h("li", {
-            text: `${t("Completed tasks")}: ${countValue(mc.tarefasConcluidas)}`,
-          }),
-          h("li", {
-            text: `${t("Blocked tasks")}: ${countValue(mc.tarefasBloqueadas)}`,
-          }),
-        );
-        const sugUl = h("ul", { class: "vg-brief-list" });
-        const sugs = mc.sugestoes ?? [];
-        if (sugs.length === 0) {
-          sugUl.append(h("li", { text: t("No suggestions right now.") }));
-        } else {
-          for (const s of sugs) {
-            sugUl.append(h("li", { text: s }));
-          }
-        }
+        const hasGithubReading =
+          mc.lidoEmMs !== null && mc.lidoEmMs !== undefined;
         mcBlock.append(
           h("h4", {
-            class: "vg-brief-subhead",
+            class: "vg-brief-subhead vg-tabular",
             text: mc.lidoEmMs
               ? `${t("Facts")} · GitHub ${shortClock(mc.lidoEmMs)}`
               : t("Facts"),
           }),
-          factsUl,
-          h("h4", { class: "vg-brief-subhead", text: t("Suggestions") }),
-          sugUl,
         );
+        if (!hasGithubReading) {
+          mcBlock.append(
+            h("div", {
+              class: "hub-note vg-mc-state",
+              text: t("GitHub: no reading yet."),
+            }),
+          );
+        } else {
+          const githubGrid = h("div", {
+            class: "vg-counts-grid vg-mc-grid vg-tabular",
+          });
+          githubGrid.append(
+            countRow(
+              t("Open PRs"),
+              `${countValue(mc.prsAbertas)}${mc.abertasParcial ? "+" : ""}`,
+            ),
+            countRow(t("Recently merged PRs"), countValue(mc.prsIntegradas)),
+            countRow(t("Recently closed PRs"), countValue(mc.prsFechadas)),
+            countRow(
+              t("Failing checks"),
+              countValue(mc.ciFalho),
+              (mc.ciFalho ?? 0) > 0,
+            ),
+            countRow(
+              t("Conflicts"),
+              countValue(mc.conflitos),
+              (mc.conflitos ?? 0) > 0,
+            ),
+            countRow(t("Pending review"), countValue(mc.revisaoPendente)),
+            countRow(
+              t("Changes requested"),
+              countValue(mc.mudancasPedidas),
+              (mc.mudancasPedidas ?? 0) > 0,
+            ),
+          );
+          mcBlock.append(githubGrid);
+        }
+        const boardGrid = h("div", {
+          class: "vg-counts-grid vg-mc-grid vg-mc-board-grid vg-tabular",
+        });
+        boardGrid.append(
+          countRow(t("Board tasks"), countValue(mc.tarefasTotal)),
+          countRow(t("Completed tasks"), countValue(mc.tarefasConcluidas)),
+          countRow(
+            t("Blocked tasks"),
+            countValue(mc.tarefasBloqueadas),
+            (mc.tarefasBloqueadas ?? 0) > 0,
+          ),
+        );
+        mcBlock.append(boardGrid);
+        const sugs = mc.sugestoes ?? [];
+        mcBlock.append(
+          h("h4", { class: "vg-brief-subhead", text: t("Suggestions") }),
+        );
+        if (sugs.length === 0) {
+          mcBlock.append(
+            h("div", {
+              class: "hub-note",
+              text: t("No suggestions right now."),
+            }),
+          );
+        } else {
+          const sugUl = h("ul", { class: "vg-mc-suggestions" });
+          for (const s of sugs) {
+            sugUl.append(h("li", { text: s }));
+          }
+          mcBlock.append(sugUl);
+        }
       } else {
         mcBlock.append(
           h("div", {
-            class: "hub-note",
+            class: "hub-note vg-mc-state",
             text: t("GitHub: no reading yet."),
           }),
         );
@@ -2827,7 +2856,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
   function drawFeed(v: VigiaView) {
     redrawPreservingFocus(feedCol, () => {
       feedCol.append(
-        h("div", {
+        h("h2", {
           class: "vg-eyebrow",
           text: t("Latest briefs"),
         }),

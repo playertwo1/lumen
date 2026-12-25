@@ -3756,7 +3756,7 @@ export async function mailRulesPage(page: HTMLElement, ctx: HubContext) {
     h("label", {
       class: "mail-rule-composer-label",
       for: "mail-rule-nl-input",
-      text: "NOVA REGRA EM PORTUGUÊS",
+      text: "Nova regra em português",
     }),
     h(
       "div",

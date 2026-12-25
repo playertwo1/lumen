@@ -325,6 +325,8 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   let mode: "day" | "week" = "day";
   let anchor = dateIn(Date.now(), OWNER_ZONE);
   let view: AgendaView | null = null;
+  /** O app respondeu, mas sem nenhuma fonte de agenda (diferente de falhar). */
+  let noSources = false;
   let plan: PlanView | null = null;
   let blocks: PlanBlock[] = [];
   let busy = false;
@@ -537,7 +539,35 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
 
   function drawEvents() {
     clear(days);
-    if (!view) return;
+    if (!view) {
+      if (!noSources) return;
+      days.append(
+        h(
+          "section",
+          { class: "ag-day", "aria-label": t("Agenda") },
+          sectionHeading(t("Agenda"), "ag-day-title"),
+          h("div", {
+            class: "hub-note",
+            text: t(
+              "Your day and week with Google Calendar and Cal.com together. Nothing is created without your click.",
+            ),
+          }),
+          h(
+            "div",
+            { class: "ag-actions" },
+            button(
+              "Conectar Google Agenda",
+              () => void openGoogleWizard(),
+              "primary",
+              true,
+            ),
+            button("Conectar o Orbit", () => void connectOrbit(), "", true),
+          ),
+        ),
+      );
+      return;
+    }
+    let hasPrimaryJoin = false;
     for (const date of visibleDays(mode, anchor)) {
       const list = eventsOfDay(view.events, date);
       const body = h("div", { class: "ag-events" });
@@ -550,11 +580,13 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
         const link = e.link?.trim();
         const actions = h("div", { class: "ag-event-actions" });
         if (link) {
+          const isNextPrimary = !hasPrimaryJoin && e.endMs > Date.now();
+          if (isNextPrimary) hasPrimaryJoin = true;
           const joinBtn = contextualButton(
             t("Join"),
             title,
             () => void joinEvent(link, joinBtn),
-            "primary",
+            isNextPrimary ? "primary" : "",
             true,
           );
           joinBtn.setAttribute("data-focus-key", `agenda-join-${e.id}`);
@@ -626,12 +658,16 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     drawBar();
     const r = await AgendaBridge.view(mode, anchor);
     if (left) return;
-    if (r.ok) {
+    if (r.ok && r.value && Array.isArray(r.value.sources)) {
       view = r.value;
       message.clear();
       atualizarReleitura(r.value, porTimer);
-    } else {
+    } else if (!r.ok) {
       message.show(r.error, { politeness: "assertive", force: true });
+    } else {
+      view = null;
+      noSources = true;
+      message.clear();
     }
     drawDays();
   }
@@ -640,7 +676,7 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     const r = await AgendaBridge.proposals();
     if (left) return;
     clear(proposalsBox);
-    if (!r.ok || r.value.length === 0) return;
+    if (!r.ok || !Array.isArray(r.value) || r.value.length === 0) return;
     proposalsBox.append(
       sectionHeading(t("Proposed events")),
       h("div", {
@@ -683,8 +719,11 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     const r = await AgendaBridge.plan(null);
     busy = false;
     if (left) return;
-    if (!r.ok) {
-      message.show(r.error, { politeness: "assertive", force: true });
+    if (!r.ok || !r.value) {
+      message.show(!r.ok ? r.error : t("Could not reach the app."), {
+        politeness: "assertive",
+        force: true,
+      });
       return;
     }
     message.clear();

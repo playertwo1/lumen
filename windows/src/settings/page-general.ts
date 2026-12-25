@@ -441,18 +441,30 @@ export function generalSection(
       "general.startup",
       labeledRow(t("Launch at startup"), autostart),
     ),
-    ...(LUMEN_WINDOWS ? falasRows() : []),
-    ...(LUMEN_WINDOWS ? appProfilesRows() : []),
-    anchorGroup("general.recap", ...recapRows()),
-    ...mochiAuditRows(),
-    ...mochiPermissionsRows(),
-    anchorGroup("general.update", ...extraUpdateRows),
-    ...extraBackupRows,
-    labeledRow("Primeiros passos", openOnboardingBtn, {
-      describedBy: onboardingHint,
-      extra: [resetOnboardingBtn],
-    }),
-    onboardingHint,
+    ...(LUMEN_WINDOWS
+      ? [h("div", { class: "settings-group-block" }, ...falasRows())]
+      : []),
+    ...(LUMEN_WINDOWS
+      ? [h("div", { class: "settings-group-block" }, ...appProfilesRows())]
+      : []),
+    h(
+      "div",
+      { class: "settings-group-block" },
+      anchorGroup("general.recap", ...recapRows()),
+      ...mochiAuditRows(),
+      ...mochiPermissionsRows(),
+    ),
+    h(
+      "div",
+      { class: "settings-group-block" },
+      anchorGroup("general.update", ...extraUpdateRows),
+      ...extraBackupRows,
+      labeledRow("Primeiros passos", openOnboardingBtn, {
+        describedBy: onboardingHint,
+        extra: [resetOnboardingBtn],
+      }),
+      onboardingHint,
+    ),
     ...(LUMEN_WINDOWS ? [] : [anchorGroup("general.language", languageRow())]),
   );
 }
@@ -1524,7 +1536,8 @@ export function mochiPermissionsRows(): HTMLElement[] {
           return;
         }
 
-        status.alwaysAllow.forEach((toolId, index) => {
+        const permList = h("div", { class: "perm-list" });
+        status.alwaysAllow.forEach((toolId) => {
           const revokeBtn = h("button", {
             text: T.revoke,
             "data-focus-key": `mochi-permission-revoke-${toolId}`,
@@ -1542,17 +1555,20 @@ export function mochiPermissionsRows(): HTMLElement[] {
           }) as HTMLButtonElement;
           setContextualLabel(revokeBtn, T.revoke, toolId);
 
-          box.append(
+          permList.append(
             h(
               "div",
-              { class: "row" },
-              index === 0 ? rowLabel(T.label) : rowLabelSpacer(),
+              { class: "perm-row" },
               h("code", { text: toolId }),
               revokeBtn,
             ),
           );
         });
-        box.append(errorBox);
+        box.append(
+          h("div", { class: "row" }, rowLabel(T.label)),
+          permList,
+          errorBox,
+        );
       },
       { fallback: () => box },
     );

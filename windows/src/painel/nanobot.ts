@@ -158,10 +158,18 @@ function delegationCard(
     h(
       "div",
       { class: "pn-nb-delegation-head" },
-      h("span", {
-        class: "pn-nb-delegation-title",
-        text: "Pedido de delegação · Risco alto",
-      }),
+      h(
+        "div",
+        { class: "pn-nb-delegation-head-left" },
+        h("span", {
+          class: "pn-nb-delegation-title",
+          text: "Pedido de delegação",
+        }),
+        h("span", {
+          class: "pn-nb-delegation-risk",
+          text: "Risco alto",
+        }),
+      ),
       h("span", {
         class: "pn-nb-delegation-status",
         text: statusLabel,

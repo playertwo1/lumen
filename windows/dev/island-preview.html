@@ -1,13 +1,290 @@
 <!doctype html>
-<html lang="en">
-  <head><meta charset="utf-8" /><title>Coucou — island preview</title>
-  <style>html,body{background:#3a4a5a !important}</style></head>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <title>Lumen — prévia da ilha</title>
+    <style>
+      html, body {
+        background: #22262e !important;
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+      }
+    </style>
+  </head>
   <body>
     <div id="root"></div>
-    <script>window.__answers = { boot: { settings: { language: "fr" }, cursorPoll: true } };</script>
     <script type="module">
-      import "./tauri-mock.ts";
+      import {
+        buildFakeAgenda,
+        buildFakeMail,
+        buildFakeMusic,
+        buildFakePlans,
+        buildFakeProposal,
+        buildFakeTasks,
+        buildFakeUpdate,
+        buildFakeWeather,
+        buildFakeWhatsApp,
+        buildIslandAnswers,
+      } from "./dados-ilha.ts";
+
+      window.__answers = buildIslandAnswers();
+      await import("./tauri-mock.ts");
       await import("/src/main.ts");
+
+      const { IlhaInfo } = await import("/src/core/ilha-info.ts");
+      const { Music } = await import("/src/core/music.ts");
+      const { WhatsApp } = await import("/src/core/whatsapp.ts");
+      const { Updates } = await import("/src/island/update.ts");
+      const { MAIL_ID } = await import("/src/core/mail.ts");
+      const { PLAYER_ID } = await import("/src/core/music.ts");
+      const { WHATSAPP_ID } = await import("/src/core/whatsapp.ts");
+      const { setPendingTaskProposal, setActiveTaskReminder } = await import("/src/views/tasks.ts");
+      const { Falas } = await import("/src/core/bom-dia.ts");
+      const { bomDia } = await import("/src/core/falas.ts");
+      const { WhatsNew } = await import("/src/whats-new/controller.ts");
+
+      const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+      // Espera o boot da ilha concluir rapidamente (antes da foto estabilizar).
+      for (let i = 0; i < 40 && !window.__island; i++) await sleep(50);
+      await sleep(150);
+
+      const island = window.__island;
+      const state = window.__state;
+      const params = new URLSearchParams(location.search);
+      const vista = params.get("vista") || "overview";
+
+      // Dados compartilhados de plano, agenda, clima, e-mail, WhatsApp e música.
+      const plans = buildFakePlans();
+      state.planUsage = plans.claude;
+      state.codexPlanUsage = plans.codex;
+      state.agyPlanUsage = plans.agy;
+
+      const agenda = buildFakeAgenda();
+      IlhaInfo.events = agenda.events;
+      IlhaInfo.sources = agenda.sources;
+      IlhaInfo.weather = buildFakeWeather();
+      IlhaInfo.loadedAt = Date.now();
+
+      const mail = buildFakeMail();
+      state.integrations[MAIL_ID] = { id: MAIL_ID, connected: true, data: mail };
+
+      const wa = buildFakeWhatsApp();
+      WhatsApp.view = wa;
+      state.integrations[WHATSAPP_ID] = { id: WHATSAPP_ID, connected: true, data: wa };
+
+      Music.state = buildFakeMusic();
+      state.integrations[PLAYER_ID] = { id: PLAYER_ID, connected: true, data: Music.state };
+
+      state.tasks = [
+        {
+          id: "agent_claude-code",
+          name: "Claude Code",
+          color: "#E99A3D",
+          state: "working",
+          stepIndex: 1,
+          steps: ["Editando views/tasks.ts", "Rodando tsc --noEmit"],
+          source: "claudeCode",
+          isIntegration: false,
+          sessionCwd: "C:/projetos/lumen",
+        },
+        {
+          id: MAIL_ID,
+          name: "Outlook",
+          color: "#2F8CFF",
+          state: "idle",
+          stepIndex: 0,
+          steps: ["2 não lidos"],
+          source: "agent",
+          isIntegration: true,
+        },
+        {
+          id: WHATSAPP_ID,
+          name: "WhatsApp",
+          color: "#25D366",
+          state: "idle",
+          stepIndex: 0,
+          steps: ["3 não lidas"],
+          source: "agent",
+          isIntegration: true,
+        },
+        {
+          id: PLAYER_ID,
+          name: "Música",
+          color: "#1ED760",
+          state: "idle",
+          stepIndex: 0,
+          steps: ["Águas de Março — Tom Jobim"],
+          source: "agent",
+          isIntegration: true,
+        },
+      ];
+      state.focusId = "agent_claude-code";
+
+      const tasks = buildFakeTasks();
+
+      if (vista === "closed") {
+        island.fsm?.forceHidden?.();
+        state.mode = "hidden";
+        state.notify();
+      } else if (vista === "compact") {
+        island.fsm?.forcePetit?.();
+        state.mode = "compact";
+        state.notify();
+      } else if (vista === "overview") {
+        island.expand("overview");
+      } else if (vista === "empty") {
+        state.tasks = [];
+        state.focusId = null;
+        island.expand("empty");
+      } else if (vista === "prompt") {
+        state.chatHistory = [
+          {
+            id: 1,
+            role: "user",
+            content: "Resuma o que está pendente hoje e sugira uma ordem de foco.",
+          },
+          {
+            id: 2,
+            role: "assistant",
+            content: "Você tem **2 tarefas hoje** e **1 reunião em 18 min**.\n\n1. Revisar proposta técnica do projeto Aurora\n2. Entrar na revisão de design\n3. Enviar notas da revisão semanal",
+          },
+        ];
+        island.expand("prompt");
+      } else if (vista === "approval") {
+        state.pendingApproval = {
+          requestId: "req-demo-1",
+          tool: "Bash",
+          command: "npx tsc --noEmit && node --import ./tests/setup.mjs --test tests/tasks.test.mjs",
+          summary: "Verificar tipos e testes das tarefas na ilha",
+          agentName: "Claude Code",
+          color: "#E99A3D",
+        };
+        island.expand("approval");
+      } else if (vista === "question") {
+        state.pendingApproval = {
+          requestId: "req-q-1",
+          tool: "AskUserQuestion",
+          summary: "Qual escopo você quer validar primeiro?",
+          questions: [
+            {
+              question: "Qual vista priorizar no polimento visual?",
+              header: "Prioridade",
+              options: [
+                { label: "Visão geral e chat", description: "Cartões mais usados no dia" },
+                { label: "Tarefas e agenda", description: "Fluxos rápidos de captura" },
+                { label: "E-mail e WhatsApp", description: "Triagem de mensagens" },
+              ],
+            },
+          ],
+          agentName: "Claude Code",
+          color: "#E99A3D",
+        };
+        island.expand("question");
+      } else if (vista === "taskCapture") {
+        island.expand("taskCapture");
+      } else if (vista === "taskConfirm") {
+        setPendingTaskProposal(buildFakeProposal());
+        island.expand("taskConfirm");
+      } else if (vista === "taskReminder") {
+        setActiveTaskReminder({
+          id: tasks[0].id,
+          text: tasks[0].text,
+          due_date: tasks[0].due_date,
+          due_time: tasks[0].due_time,
+          priority: tasks[0].priority,
+          alert_minutes: tasks[0].alert_minutes,
+        });
+        island.expand("taskReminder");
+      } else if (vista === "agenda") {
+        island.expand("agenda");
+      } else if (vista === "usage") {
+        state.showingPlanDetail = true;
+        state.planDetailIsCodex = false;
+        state.planDetailIsAgy = false;
+        island.expand("overview");
+      } else if (vista === "music") {
+        state.focusId = PLAYER_ID;
+        island.expand("overview");
+      } else if (vista === "mail") {
+        state.focusId = MAIL_ID;
+        island.expand("overview");
+      } else if (vista === "whatsapp") {
+        state.focusId = WHATSAPP_ID;
+        island.expand("overview");
+      } else if (vista === "clipboard") {
+        island.expand("clipboard");
+      } else if (vista === "ocr") {
+        state.ocrResult = {
+          ok: true,
+          text: "Erro CS0103: O nome 'configPath' não existe no contexto atual.\nVerifique src/settings.ts linha 42.",
+          error: "",
+        };
+        island.expand("ocr");
+      } else if (vista === "upload") {
+        island.expand("upload");
+      } else if (vista === "whatsNew") {
+        WhatsNew.release = {
+          version: "0.10.0",
+          date: "2026-12-22",
+          items: [
+            { icon: "sparkles", title: { "pt-BR": "Menor uso de CPU" }, detail: { "pt-BR": "Animações em repouso pausadas automaticamente." } },
+            { icon: "calendar", title: { "pt-BR": "Agenda unificada" }, detail: { "pt-BR": "Google Agenda e Cal.com lado a lado com clima." } },
+            { icon: "check", title: { "pt-BR": "Tarefas com confirmação" }, detail: { "pt-BR": "Datas ambíguas sempre passam pelo seu clique." } },
+            { icon: "shield", title: { "pt-BR": "Privacidade local" }, detail: { "pt-BR": "Nenhum dado sai sem sua permissão." } },
+          ],
+        };
+        WhatsNew.step = 1;
+        WhatsNew.generation++;
+        island.expand("whatsNew");
+      } else if (vista === "update") {
+        Updates.status = buildFakeUpdate();
+        Updates.asking = false;
+        island.expand("update");
+      } else if (vista === "fala") {
+        const now = new Date();
+        now.setHours(8, 30, 0, 0);
+        const fala = bomDia({
+          now,
+          events: agenda.events.slice(0, 2),
+          tasks,
+          waiting: [
+            { id: "w1", kind: "conversa", column: "precisa", title: "Marina Duarte" },
+            { id: "w2", kind: "conversa", column: "precisa", title: "Caio Nogueira" },
+          ],
+          unreadMail: 2,
+          showNames: true,
+        });
+        Falas.show(island, fala);
+      } else if (vista === "error") {
+        state.tasks[0].state = "error";
+        state.tasks[0].steps = ["Falha ao rodar npm test — código de saída 1"];
+        island.expand("error");
+      } else if (vista === "finished") {
+        state.tasks[0].state = "finished";
+        state.tasks[0].finalLine = "Verificação de tipos concluída sem erros.";
+        island.expand("finished");
+      } else if (vista === "launch") {
+        island.expand("launch");
+      } else if (vista === "menu") {
+        island.expand("overview");
+        await sleep(500);
+        document.getElementById("header-mais-btn")?.click();
+      } else if (vista === "companion") {
+        island.expand("overview");
+        await sleep(500);
+        const trigger = document.querySelector(".companion-btn") || document.getElementById("header-mais-btn");
+        if (trigger && island.toggleCompanionMenu) {
+          island.toggleCompanionMenu(trigger);
+        }
+      } else {
+        island.expand(vista);
+      }
+
+      await sleep(1100);
+      state.notify();
+      document.body.dataset.previewReady = "1";
     </script>
   </body>
 </html>

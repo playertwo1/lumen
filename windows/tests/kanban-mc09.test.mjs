@@ -215,11 +215,22 @@ test("pausar fila tem efeito imediato e limpa a lista", async (t) => {
   assert.match(page.textContent ?? "", /Agente sugerido: codex/);
   assert.match(page.textContent ?? "", /Por que este agente/);
 
+  const gaveta = () =>
+    page
+      .find("details")
+      .find((d) => d.className.includes("kb-tech-fila-drawer"));
+  const antes = gaveta();
+  assert.equal(antes.open, false, "a fila começa recolhida");
+  antes.open = true;
+
   page
     .find("button")
     .find((b) => b.getAttribute("data-focus-key") === "kb-mc-fila-pause")
     .fire("click");
   await flush();
+
+  assert.notEqual(gaveta(), antes, "a ação redesenhou o quadro");
+  assert.equal(gaveta().open, true, "o redesenho não fecha a gaveta aberta");
 
   const saveCall = calls.find((c) => c.cmd === "mc_fila_salvar_config");
   assert.ok(saveCall, "deve salvar pausa da fila");

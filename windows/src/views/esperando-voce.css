@@ -120,8 +120,8 @@
 
 .ev-preview {
   margin-top: 2px;
-  padding: 6px 10px;
-  border-left: 2px solid var(--hub-accent);
+  padding: 7px 10px;
+  border: 1px solid var(--hub-line-strong);
   border-radius: var(--radius-sm);
   background: var(--hub-field);
   color: var(--hub-secondary);

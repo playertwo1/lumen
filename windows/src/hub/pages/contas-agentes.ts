@@ -99,7 +99,7 @@ export function contasAgentesSecao(ativa: () => boolean): {
   /** O que o dono autoriza numa conta: entrada no pró-ativo, capacidades e conteúdo privado. */
   function controles(a: AgenteContasView, c: ContaAgenteView): HTMLElement {
     const conhecidas = visao?.capacidades ?? [];
-    const bloco = h("div", { class: "av-context" });
+    const bloco = h("div", { class: "av-context contas-perms" });
     bloco.append(
       h("div", {
         class: "hub-note",
@@ -115,7 +115,7 @@ export function contasAgentesSecao(ativa: () => boolean): {
         ),
       ),
       h("div", {
-        class: "hub-note",
+        class: "hub-note contas-perms-sub",
         text: `${t("Capabilities")}: ${t("What this account can do for the proactive assistant.")}`,
       }),
     );
@@ -145,7 +145,7 @@ export function contasAgentesSecao(ativa: () => boolean): {
     if (c.autorizada && c.capacidades.length === 0) {
       bloco.append(
         h("div", {
-          class: "hub-note",
+          class: "hub-note hint-warn",
           text: t(
             "Mark at least one capability for this account to be chosen.",
           ),
@@ -154,7 +154,7 @@ export function contasAgentesSecao(ativa: () => boolean): {
     }
     bloco.append(
       h("div", {
-        class: "hub-note",
+        class: "hub-note contas-perms-sub",
         text: t("Keep this off unless the account may see personal context."),
       }),
       fieldRow(
@@ -173,25 +173,37 @@ export function contasAgentesSecao(ativa: () => boolean): {
   }
 
   function contas(a: AgenteContasView): HTMLElement {
-    const itens = h("ul", { class: "av-context" });
+    const itens = h("ul", { class: "av-context contas-list" });
     for (const c of a.contas) {
-      const linhas: HTMLElement[] = [
-        h("div", {
-          class: "hub-note",
-          text: c.sumida
-            ? `${c.id}: ${t("not in the latest reading")}`
-            : `${c.id}: ${livreLabel(c.livre)}`,
-        }),
+      const meta: HTMLElement[] = [
+        h(
+          "div",
+          { class: "contas-account-head" },
+          h("span", { class: "contas-account-id", text: `${c.id}: ` }),
+          h("span", {
+            class: "hub-note contas-quota-row",
+            text: c.sumida
+              ? t("not in the latest reading")
+              : livreLabel(c.livre),
+          }),
+        ),
       ];
+      const detalhes = h("div", { class: "contas-quota-meta" });
       for (const j of c.janelas)
-        linhas.push(
-          h("div", {
-            class: "hub-note",
+        detalhes.append(
+          h("span", {
+            class: "hub-note contas-quota-row",
             text: `${janelaLabel(j.janela)}: ${livreLabel(j.livre)}`,
           }),
         );
-      linhas.push(h("div", { class: "hub-note", text: custoLabel(c.custo) }));
-      linhas.push(
+      detalhes.append(
+        h("span", {
+          class: "hub-note contas-quota-row",
+          text: custoLabel(c.custo),
+        }),
+      );
+      meta.push(detalhes);
+      meta.push(
         c.sumida
           ? h("div", {
               class: "hub-note",
@@ -201,7 +213,7 @@ export function contasAgentesSecao(ativa: () => boolean): {
             })
           : controles(a, c),
       );
-      itens.append(h("li", {}, ...linhas));
+      itens.append(h("li", { class: "contas-account" }, ...meta));
     }
     return itens;
   }
@@ -231,12 +243,16 @@ export function contasAgentesSecao(ativa: () => boolean): {
       heading,
       fieldRow(t("Account of {agent}", { agent: nome }), seletor),
       contas(a),
-      h("div", { class: "hub-note", text: fixadaTexto(a) }),
-      h("div", { class: "hub-note", text: escolhaTexto(a) }),
-      h("div", {
-        class: "hub-note",
-        text: t("Why: {reason}", { reason: a.escolha.motivo }),
-      }),
+      h(
+        "div",
+        { class: "contas-choice" },
+        h("div", { class: "hub-note", text: fixadaTexto(a) }),
+        h("div", { class: "hub-note", text: escolhaTexto(a) }),
+        h("div", {
+          class: "hub-note",
+          text: t("Why: {reason}", { reason: a.escolha.motivo }),
+        }),
+      ),
       fieldRow(t("Preview by workload profile"), seletorPerfil),
     );
     if (sugestaoAtual) {
@@ -316,7 +332,7 @@ export function contasAgentesSecao(ativa: () => boolean): {
       h("p", { class: "hub-note", text: reservaTexto(r) }),
       h(
         "div",
-        { class: "av-actions" },
+        { class: "av-actions contas-reserva-row" },
         fieldRow(t("Reserve for direct requests"), input),
         button(t("Save reserve"), aplicar, "", true),
       ),

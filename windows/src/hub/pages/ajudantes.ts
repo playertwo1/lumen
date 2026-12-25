@@ -569,7 +569,7 @@ export async function ajudantesPage(page: HTMLElement, ctx: HubContext) {
     myRepos = r.ok ? r.value : [];
     myReposError = r.ok
       ? ""
-      : `Não deu para listar seus repositórios: ${r.error} Você ainda pode digitar dono/nome abaixo.`;
+      : `Não deu para listar seus repositórios: ${r.error} Você ainda pode digitar dono/nome no campo acima.`;
     drawChips();
   }
 

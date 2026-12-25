@@ -316,7 +316,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
   const silenceSummaryActions = h("div", { class: "av-silence-strip-actions" });
   const silenceDrawerSummary = h("summary", {
     class: "av-secondary-summary",
-    text: t("Silence and preview"),
+    text: "Detalhes de silêncio e prévia",
   });
   const silenceDrawer = h(
     "details",
@@ -1731,7 +1731,15 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     redrawPreservingFocus(
       permissoesList,
       () => {
-        if (permissoes.length === 0) return;
+        if (permissoes.length === 0) {
+          permissoesList.append(
+            h("div", {
+              class: "hub-note",
+              text: "Nenhuma permissão de canal carregada agora.",
+            }),
+          );
+          return;
+        }
         for (const row of permissoes) {
           const canalNome = rotuloCanalPermissao(row.canal);
           const aprovarToggle = toggle(
@@ -1782,7 +1790,11 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       permissoesMsg.show(res.error, { force: true });
       return;
     }
-    if (!permissoesValidas(res.value)) return;
+    if (!permissoesValidas(res.value)) {
+      permissoes = [];
+      drawPermissoes();
+      return;
+    }
     permissoesMsg.clear();
     permissoes = res.value;
     drawPermissoes();

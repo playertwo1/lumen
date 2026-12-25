@@ -1310,32 +1310,20 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     renderedItemDays = [];
 
     if (!listLoaded && listLoadError) {
-      const errCard = errorState(
-        "Não foi possível carregar as anotações",
-        listLoadError,
-        () => {
-          void reloadAll();
-        },
+      itemsWrap.append(
+        h("p", {
+          class: "hub-note notes-list-status",
+          text: "Lista indisponível.",
+        }),
+        button("Tentar novamente", () => void reloadAll(), "", true),
       );
-      errCard.classList.add("hub-state-compact");
-      itemsWrap.append(errCard);
     } else if (state.notes.length === 0) {
-      const emptyCard = emptyState(
-        "Nenhuma anotação ainda",
-        "Suas ideias e anotações aparecem aqui. Dite no microfone ou salve em texto.",
-        [
-          button(
-            "Gravar reunião",
-            () => startCapture("meeting"),
-            "primary",
-            true,
-          ),
-          button("Ditar ideia", () => startCapture("idea"), "", true),
-          button("Nova nota em texto", () => quickText.focus?.(), "", true),
-        ],
+      itemsWrap.append(
+        h("p", {
+          class: "hub-note notes-list-status",
+          text: "Nenhuma nota salva ainda. Use os botões acima para começar.",
+        }),
       );
-      emptyCard.classList.add("hub-state-compact");
-      itemsWrap.append(emptyCard);
     } else if (filtered.length === 0) {
       let emptyCard: HTMLElement;
       if (query.trim()) {
@@ -2202,14 +2190,25 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
       return;
     }
+    if (!note && !listLoaded && listLoadError) {
+      detail.append(
+        h(
+          "div",
+          { class: "hub-card notes-doc-sheet", tabindex: "-1" },
+          errorState(
+            "Não foi possível carregar as anotações",
+            listLoadError,
+            () => {
+              void reloadAll();
+            },
+          ),
+        ),
+      );
+      return;
+    }
     if (!note) {
       const actions: HTMLElement[] = [
-        button(
-          "Gravar reunião",
-          () => startCapture("meeting"),
-          "primary",
-          true,
-        ),
+        button("Gravar reunião", () => startCapture("meeting"), "", true),
         button("Ditar ideia", () => startCapture("idea"), "", true),
         button("Nova nota em texto", () => quickText.focus?.(), "", true),
       ];
