@@ -60,6 +60,60 @@ pub enum RadarReading {
     Falha,
 }
 
+/// Resultado de uma leitura de PRs do GitHub para `Kind::PrStatus` (MC10).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PrStatusReading {
+    /// Chaves de deduplicação dos eventos detectados agora.
+    pub event_keys: Vec<String>,
+    /// Uma chave `mc:{repo}:pr:{number}:aberta` para cada PR aberta agora.
+    pub open_keys: Vec<String>,
+    /// Prefixos `mc:{repo}:pr:{number}:` das PRs presentes na leitura atual (para poda segura de `seen`).
+    pub active_prefixes: Vec<String>,
+    /// `true` quando a leitura falhou (timeout, erro, limite de uso, deslogado).
+    pub failed: bool,
+    /// `true` quando a falha foi por limite de uso da API (recuo mínimo de 15 min).
+    pub rate_limited: bool,
+}
+
+/// Chaves que ainda não foram vistas. Integrada ou fechada só é novidade para uma PR que o vigia já
+/// viu aberta: o GitHub ordena por atualização, e um comentário traz uma PR antiga de volta à lista.
+pub(crate) fn pr_novas(v: &Vigia, event_keys: &[String]) -> Vec<String> {
+    if !v.seeded {
+        return Vec::new();
+    }
+    event_keys
+        .iter()
+        .filter(|k| !v.seen.contains(k))
+        .filter(|k| {
+            let mut partes = k.rsplitn(3, ':');
+            let estado = partes.next().unwrap_or_default();
+            if !matches!(estado, "integrada" | "fechada_sem_merge") {
+                return true;
+            }
+            partes
+                .nth(1)
+                .is_some_and(|pr| v.seen.contains(&format!("{pr}:aberta")))
+        })
+        .cloned()
+        .collect()
+}
+
+/// Teto de recuo exponencial (1 hora) e piso para limite de uso (15 min), só para `Kind::PrStatus`.
+pub const PR_BACKOFF_CAP_MS: i64 = 60 * MIN_MS;
+pub const PR_RATE_LIMIT_MIN_MS: i64 = 15 * MIN_MS;
+
+/// Recuo exponencial (ms) após `failures` falhas seguidas em `Kind::PrStatus`.
+pub(crate) fn calcular_recuo_ms(failures: u32, interval_min: i64, rate_limited: bool) -> i64 {
+    let base = interval_min.max(1).saturating_mul(MIN_MS);
+    let shift = failures.saturating_sub(1).min(6);
+    let exp = base.saturating_mul(1_i64 << shift).min(PR_BACKOFF_CAP_MS);
+    if rate_limited {
+        exp.clamp(PR_RATE_LIMIT_MIN_MS, PR_BACKOFF_CAP_MS)
+    } else {
+        exp
+    }
+}
+
 /// O que a leitura de um vigia trouxe.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Reading {
@@ -70,6 +124,8 @@ pub enum Reading {
     Quota(Option<f64>),
     /// Resultado de uma leitura de fonte do radar.
     Radar(RadarReading),
+    /// Resultado de uma leitura de PRs (MC10).
+    PrStatus(PrStatusReading),
     /// A fonte não respondeu.
     Failed,
 }
@@ -110,6 +166,9 @@ pub enum Turn {
 
 pub fn turn_of(v: &Vigia, now_ms: i64) -> Turn {
     if !v.enabled || v.next_ms > now_ms {
+        return Turn::Wait;
+    }
+    if v.kind == Kind::PrStatus && v.backoff_until_ms > now_ms {
         return Turn::Wait;
     }
     if v.next_ms > 0 && now_ms - v.next_ms > v.interval_ms() {
@@ -231,6 +290,29 @@ pub(crate) fn evaluate(v: &mut Vigia, reading: Reading, now_ms: i64) -> (Res, bo
                 (if off { Res::Disabled } else { Res::Failed }, false, off)
             }
         },
+        Reading::PrStatus(r) => {
+            if r.failed {
+                let off = fail(v);
+                let recuo = calcular_recuo_ms(v.failures, v.interval_min, r.rate_limited);
+                v.backoff_until_ms = now_ms + recuo;
+                v.next_ms = v.backoff_until_ms;
+                return (if off { Res::Disabled } else { Res::Failed }, false, off);
+            }
+            v.failures = 0;
+            v.backoff_until_ms = 0;
+            v.next_ms = now_ms + v.interval_ms();
+            let any = !pr_novas(v, &r.event_keys).is_empty();
+            v.seeded = true;
+            v.reconcile_pr_seen(
+                &r.active_prefixes,
+                r.event_keys.into_iter().chain(r.open_keys).collect(),
+            );
+            if any {
+                (Res::Alert, true, false)
+            } else {
+                (Res::Ok, false, false)
+            }
+        }
     }
 }
 
@@ -372,7 +454,12 @@ pub fn next_wake_ms(state: &State, now_ms: i64, zone: &str) -> Option<i64> {
     let mut wake: Option<i64> = None;
     let mut take = |ms: i64| wake = Some(wake.map_or(ms, |w| w.min(ms)));
     for v in state.vigias.iter().filter(|v| v.enabled) {
-        take(v.next_ms.max(now_ms));
+        let target = if v.kind == Kind::PrStatus {
+            v.backoff_until_ms.max(v.next_ms)
+        } else {
+            v.next_ms
+        };
+        take(target.max(now_ms));
     }
     if state.summary_on {
         let at = |day: (i64, i64, i64)| {

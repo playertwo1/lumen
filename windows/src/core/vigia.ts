@@ -12,6 +12,7 @@ export type VigiaKind =
   | "groupKeyword"
   | "mail"
   | "ci"
+  | "prStatus"
   | "taskToday"
   | "quota"
   | "radar";
@@ -60,6 +61,24 @@ export interface ChatOption {
   isGroup?: boolean;
 }
 
+export interface McResumoCounts {
+  pausado: boolean;
+  lidoEmMs: number | null;
+  reposLidos: number;
+  prsAbertas: number | null;
+  abertasParcial?: boolean;
+  prsFechadas: number | null;
+  prsIntegradas: number | null;
+  ciFalho: number | null;
+  conflitos: number | null;
+  revisaoPendente: number | null;
+  mudancasPedidas: number | null;
+  tarefasTotal: number | null;
+  tarefasConcluidas: number | null;
+  tarefasBloqueadas: number | null;
+  sugestoes?: string[];
+}
+
 export interface SummaryCounts {
   waiting: number | null;
   waitingOther?: number | null;
@@ -88,6 +107,7 @@ export type AlertBriefKind =
   | "groupKeyword"
   | "mail"
   | "ci"
+  | "prEvent"
   | "task"
   | "quota"
   | "radar"
@@ -102,6 +122,12 @@ export interface AlertBrief {
   tema?: string;
   sourceUrl?: string;
   excerpt?: string;
+  prNumber?: number;
+  estado?: string;
+  prioridade?: string;
+  origem?: string;
+  idadeMs?: number;
+  acaoSugerida?: string;
 }
 
 export interface ChatMessageBrief {
@@ -148,6 +174,8 @@ export interface VigiaView {
   summaryDay: string;
   beforeOn: boolean;
   afterOn?: boolean;
+  mcResumoPausado?: boolean;
+  mcResumo?: McResumoCounts | null;
   ownChat: boolean;
   vigias: Watcher[];
   chats: ChatOption[];
@@ -207,6 +235,8 @@ export const VigiaBridge = {
     ask<VigiaView>("vigia_set_before", { enabled }),
   setAfter: (enabled: boolean) =>
     ask<VigiaView>("vigia_set_after", { enabled }),
+  setMcResumoPausado: (pausado: boolean) =>
+    ask<VigiaView>("vigia_set_mc_resumo_pausado", { pausado }),
   add: (
     kind: VigiaKind,
     target: string,
@@ -246,6 +276,7 @@ export const KINDS: VigiaKind[] = [
   "groupKeyword",
   "mail",
   "ci",
+  "prStatus",
   "taskToday",
   "quota",
   "radar",
@@ -261,6 +292,8 @@ export function kindLabel(kind: VigiaKind): string {
       return t("An e-mail from a sender");
     case "ci":
       return t("CI failed in a repository");
+    case "prStatus":
+      return t("Pull requests in a repository");
     case "taskToday":
       return t("A task is due today");
     case "quota":
@@ -288,6 +321,10 @@ export function kindNote(kind: VigiaKind): string {
       return t(
         "Warns when the latest run of the repository fails. Reads through your own gh login, with no token in Lumen. With no network the state is unknown, never passed.",
       );
+    case "prStatus":
+      return t(
+        "Watches pull requests in a repository (failing checks, conflicts, requested changes, pending review, merged or closed without merge). Starts off and only notifies inside Lumen.",
+      );
     case "taskToday":
       return t("Warns once for each task that is due today.");
     case "quota":
@@ -306,6 +343,7 @@ export function needsTarget(kind: VigiaKind): boolean {
     kind === "groupKeyword" ||
     kind === "mail" ||
     kind === "ci" ||
+    kind === "prStatus" ||
     kind === "radar"
   );
 }
@@ -325,6 +363,7 @@ export function targetError(kind: VigiaKind, value: string): string | null {
             "Type part of the sender's address (3 to 80 characters, no spaces).",
           );
     case "ci":
+    case "prStatus":
       return /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/.test(v)
         ? null
         : t("Use the form owner/repository.");
@@ -505,7 +544,47 @@ export function buildsSummaryValue(c: SummaryCounts): string {
   });
 }
 
-/** Linha legível de um alerta recente de vigia. */
+export function prEventStateLabel(estado: string): string {
+  switch (estado) {
+    case "ci_falhou":
+      return t("checks failed");
+    case "conflito":
+      return t("merge conflict");
+    case "mudancas_pedidas":
+      return t("changes requested");
+    case "revisao_pendente":
+      return t("review pending");
+    case "integrada":
+      return t("merged");
+    case "fechada_sem_merge":
+      return t("closed without merge");
+    default:
+      return t("status changed");
+  }
+}
+
+export function relativeAgeLabel(idadeMs?: number): string {
+  if (!idadeMs || idadeMs <= 0) return "";
+  const min = Math.floor(idadeMs / 60_000);
+  if (min < 1) return t("just now");
+  if (min < 60) return t("{n}m ago", { n: String(min) });
+  const hrs = Math.floor(min / 60);
+  if (hrs < 48) return t("{n}h ago", { n: String(hrs) });
+  const days = Math.floor(hrs / 24);
+  return t("{n}d ago", { n: String(days) });
+}
+
+export function safeExternalPrUrl(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === "https:" ? parsed.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Linha legível de um alerta recente de vigia (sem jargão técnico). */
 export function alertBriefText(a: AlertBrief): string {
   switch (a.kind) {
     case "message":
@@ -518,6 +597,18 @@ export function alertBriefText(a: AlertBrief): string {
       return t("A task is due today");
     case "quota":
       return t("Quota under 20%");
+    case "prEvent": {
+      const origin = a.origem
+        ? `${a.origem} · ${a.repo || "—"}`
+        : a.repo || "—";
+      const label = prEventStateLabel(a.estado ?? "");
+      const age = relativeAgeLabel(a.idadeMs);
+      const prLabel = a.prNumber && a.prNumber > 0 ? `PR #${a.prNumber}` : "PR";
+      const head = age
+        ? `${prLabel} (${origin}, ${age}): ${label}.`
+        : `${prLabel} (${origin}): ${label}.`;
+      return a.acaoSugerida ? `${head} ${a.acaoSugerida}` : head;
+    }
     case "radar": {
       const base = a.tema
         ? t("Radar noticed a change in {topic}", { topic: a.tema })
