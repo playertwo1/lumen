@@ -88,6 +88,7 @@ mod recap;
 mod rotinas;
 mod sealed_store;
 mod secrets;
+mod sessao_agente;
 mod session_window;
 mod settings;
 mod shortcuts;
@@ -2514,6 +2515,7 @@ pub fn run() {
                 phone_link::stop_on_exit(app);
                 mochi::shutdown(app);
                 // Fechando o app: espera a limpeza, senão o texto da conversa ficaria no disco.
+                sessao_agente::shutdown_all();
                 if let Some(limpeza) = nanobot::shutdown(app) {
                     let _ = limpeza.join();
                 }

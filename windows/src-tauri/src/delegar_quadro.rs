@@ -351,6 +351,36 @@ impl Quadro {
         Ok(())
     }
 
+    /// Encerra o cartão pelo seu id (ex.: `encerrar_sessao_agente` via MCP), se ainda em andamento.
+    pub fn encerrar_por_id(&mut self, id: &str, agora: i64) -> Option<SessaoEncerrada> {
+        let item = self.itens.iter_mut().find(|s| s.id == id)?;
+        if item.coluna != "afazer" {
+            return None;
+        }
+        item.coluna = if item.task_id.is_some() {
+            "revisao".into()
+        } else {
+            "feito".into()
+        };
+        item.fim = Some(agora);
+        Some(SessaoEncerrada {
+            card_id: item.id.clone(),
+            task_id: item.task_id.clone(),
+        })
+    }
+
+    /// Devolve o id do cartão em andamento mais recente para `(agente, pasta)`.
+    pub fn ultimo_aberto(&self, agente: &str, pasta: &str) -> Option<String> {
+        let pasta_norm = sem_barra_final(pasta);
+        self.itens
+            .iter()
+            .rev()
+            .find(|s| {
+                s.coluna == "afazer" && s.agente == agente && mesma_pasta(&s.pasta, &pasta_norm)
+            })
+            .map(|s| s.id.clone())
+    }
+
     /// Devolve `(sessao, pasta)` para retomar um cartão de sessão, quando há vínculo ou pasta.
     pub fn destino_sessao(&self, id: &str) -> Option<(Option<String>, Option<String>)> {
         let item = self.itens.iter().find(|s| s.id == id)?;
@@ -552,6 +582,37 @@ pub fn mover(
 
 pub fn destino(id: &str) -> Option<(Option<String>, Option<String>)> {
     com_estado(|q| q.destino_sessao(id))
+}
+
+/// Devolve o id do cartão em andamento mais recente para `(agente, pasta)`.
+pub fn ultimo_cartao_aberto(agente: &str, pasta: &str) -> Option<String> {
+    com_estado(|q| q.ultimo_aberto(agente, pasta))
+}
+
+/// Encerra um cartão de sessão aberta pelo seu id e avisa o Hub/Ilha.
+pub fn encerrar_cartao(id: &str) -> bool {
+    let ts = agora();
+    let enc = com_estado(|q| {
+        let enc = q.encerrar_por_id(id, ts);
+        if enc.is_some() {
+            salvar(&arquivo(), q);
+        }
+        enc
+    });
+    if let Some(enc) = enc {
+        if let Some(task_id) = enc.task_id {
+            crate::mc_quadro::store_global().registrar_fim_sessao(&task_id, true, ts);
+            crate::mc_delegar::store_global().encerrar_por_sessao(
+                &enc.card_id,
+                &task_id,
+                true,
+                ts,
+            );
+        }
+        avisar_hub();
+        return true;
+    }
+    false
 }
 
 /// Retoma a janela do terminal ou abre a pasta vinculada a um cartão de sessão delegada.
