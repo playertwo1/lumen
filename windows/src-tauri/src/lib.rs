@@ -64,6 +64,7 @@ mod launch;
 mod local_chat;
 mod log;
 mod mail;
+mod mc_quadro;
 mod mochi;
 mod music;
 mod nanobot;
@@ -1944,6 +1945,12 @@ pub fn run() {
             github_prs::github_pr_pasta,
             github_prs::github_pr_agente,
             github_triagem::github_triagem_ler,
+            mc_quadro::mc_quadro_ler,
+            mc_quadro::mc_quadro_salvar_projeto,
+            mc_quadro::mc_quadro_salvar_tarefa,
+            mc_quadro::mc_quadro_reservar,
+            mc_quadro::mc_quadro_liberar,
+            mc_quadro::mc_quadro_dispensar_dep,
             github_drafts::github_draft_repositories,
             github_drafts::github_create_draft,
             open_settings_window,

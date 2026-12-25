@@ -401,14 +401,15 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     const status = liveBannerSlot({
       class: "hub-note rotinas-composer-status",
     });
-    const input = h("input", {
-      type: "text",
+    const input = h("textarea", {
+      rows: 2,
+      maxLength: 1600,
       class: "hub-input rotinas-composer-input",
-      "aria-label": "Criar rotina por frase",
+      "aria-label": "Criar rotina por frase ou responsabilidade",
       "data-focus-key": "rotina-composer-input",
       placeholder:
-        "Toda segunda às 9h, ajustar volume para 30% e abrir Outlook",
-    }) as HTMLInputElement;
+        "Toda segunda às 9h, ajustar volume para 30% — ou cole: O que deve continuar verdade / Fontes / O que merece aviso / O que não fazer",
+    }) as HTMLTextAreaElement;
     const readBtn = button(
       "Ler rotina",
       () => void readSentence(),
@@ -471,7 +472,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     };
 
     input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") {
+      if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         void readSentence();
       }
