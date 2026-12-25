@@ -16622,6 +16622,36 @@
       "tr": "Önizlemeden önce bir istem girin.",
       "ko": "미리보기 전에 프롬프트를 입력하세요.",
       "ja": "プレビュー前にプロンプトを入力してください。"
+    },
+    "Confirm the session has ended before reconciling.": {
+      "pt-BR": "Confirme que a sessão terminou antes de reconciliar.",
+      "zh-Hans": "对账前请确认会话已结束。",
+      "hi": "समाधान करने से पहले पुष्टि करें कि सत्र समाप्त हो गया है।",
+      "es": "Confirma que la sesión haya terminado antes de reconciliar.",
+      "ar": "تأكد من انتهاء الجلسة قبل التسوية.",
+      "fr": "Confirmez que la session est terminée avant de réconcilier.",
+      "bn": "পুনর্মিলন করার আগে সেশনটি শেষ হয়েছে তা নিশ্চিত করুন।",
+      "ru": "Подтвердите, что сессия завершилась, перед сверкой.",
+      "id": "Konfirmasi sesi telah berakhir sebelum merekonsiliasi.",
+      "de": "Bestätigen Sie vor dem Abgleich, dass die Sitzung beendet ist.",
+      "tr": "Uzlaştırmadan önce oturumun sona erdiğini onaylayın.",
+      "ko": "조정하기 전에 세션이 종료되었는지 확인하세요.",
+      "ja": "調整する前にセッションが終了したことを確認してください。"
+    },
+    "Edit local folder": {
+      "pt-BR": "Editar pasta local",
+      "zh-Hans": "编辑本地文件夹",
+      "hi": "स्थानीय फ़ोल्डर संपादित करें",
+      "es": "Editar carpeta local",
+      "ar": "تحرير المجلد المحلي",
+      "fr": "Modifier le dossier local",
+      "bn": "স্থানীয় ফোল্ডার সম্পাদনা করুন",
+      "ru": "Изменить локальную папку",
+      "id": "Edit folder lokal",
+      "de": "Lokalen Ordner bearbeiten",
+      "tr": "Yerel klasörü düzenle",
+      "ko": "로컬 폴더 편집",
+      "ja": "ローカルフォルダを編集"
     }
   }
 }

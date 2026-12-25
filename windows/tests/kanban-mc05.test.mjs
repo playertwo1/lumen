@@ -350,3 +350,153 @@ test("UI exibe lancamento incerto e permite reconciliar manualmente", async (t) 
 
   assert.equal(reconciliado, true);
 });
+
+test("UI permite reconciliar delegacao aberta e editar pasta local preservando projeto existente", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+
+  let reconciliado = false;
+  let projetoSalvo = null;
+  let tarefaSalvaArgs = null;
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") {
+      return { available: true, brain: "ok", cards: [] };
+    }
+    if (cmd === "tasks_state") {
+      return {
+        items: [makeTodo()],
+        shortcuts: null,
+        windows_notifications_available: false,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+      };
+    }
+    if (cmd === "mc_quadro_ler") {
+      return {
+        schema_version: 1,
+        updated_at: 100,
+        corrompido: false,
+        pausa_global: false,
+        projetos: [
+          {
+            repo: "dono/piloto",
+            pasta_local: "C:\\sint\\antiga",
+            base_branch: "develop",
+            agentes_permitidos: ["claude"],
+            wip_limit: 4,
+            restricoes: ["sem_merge"],
+          },
+        ],
+        tarefas: [
+          makeTarefaMc({
+            version: 2,
+            reserva: {
+              titular_id: "hub-dono",
+              origem: "manual",
+              reservado_em: 100,
+              version_reserva: 2,
+            },
+          }),
+        ],
+        bloqueios: {},
+      };
+    }
+    if (cmd === "mc_delegar_listar") {
+      return [
+        {
+          id: "del-aberta-1",
+          task_id: "t-mc05",
+          project_repo: "dono/piloto",
+          base_path: "C:\\sint\\antiga",
+          agente: "claude",
+          modo: "escrever",
+          estado: reconciliado ? "reconciliada" : "aberta",
+          idempotency_key: "idem-aberta",
+          criado_em: 100,
+          atualizado_em: 200,
+        },
+      ];
+    }
+    if (cmd === "mc_delegar_reconciliar") {
+      reconciliado = true;
+      return {
+        id: "del-aberta-1",
+        task_id: "t-mc05",
+        project_repo: "dono/piloto",
+        base_path: "C:\\sint\\antiga",
+        agente: "claude",
+        modo: "escrever",
+        estado: "reconciliada",
+        idempotency_key: "idem-aberta",
+        criado_em: 100,
+        atualizado_em: 300,
+      };
+    }
+    if (cmd === "mc_quadro_salvar_projeto") {
+      projetoSalvo = args.regra;
+      return args.regra;
+    }
+    if (cmd === "mc_quadro_salvar_tarefa") {
+      tarefaSalvaArgs = args;
+      return makeTarefaMc({ version: 3 });
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  await flush();
+
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-view-mode") === "tecnico")
+    .fire("click");
+  await flush();
+
+  assert.match(page.textContent, /Confirme que a sessão terminou antes de reconciliar/);
+  const recBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "kb-mc-reconcile-t-mc05");
+  assert.ok(recBtn);
+  recBtn.fire("click");
+  await flush();
+  assert.equal(reconciliado, true);
+
+  const editBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "kb-mc-edit-t-mc05");
+  assert.ok(editBtn);
+  editBtn.fire("click");
+  await flush();
+
+  const pastaInput = page
+    .find("input")
+    .find((el) => el.getAttribute("data-focus-key") === "kb-mc-pasta");
+  assert.equal(pastaInput.value, "C:\\sint\\antiga");
+  pastaInput.value = "C:\\sint\\nova";
+  const branchInput = page
+    .find("input")
+    .find((el) => el.getAttribute("data-focus-key") === "kb-mc-branch");
+  assert.equal(branchInput.value, "develop");
+
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "kb-mc-save")
+    .fire("click");
+  await flush();
+
+  assert.deepEqual(projetoSalvo, {
+    repo: "dono/piloto",
+    pasta_local: "C:\\sint\\nova",
+    base_branch: "develop",
+    agentes_permitidos: ["claude"],
+    wip_limit: 4,
+    restricoes: ["sem_merge"],
+  });
+  assert.equal(tarefaSalvaArgs.expectedVersion, 2);
+});
