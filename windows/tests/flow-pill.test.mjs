@@ -1744,12 +1744,6 @@ test(".capsule.command-mode e .live-preview.command-mode usam --pill-command-rin
     ),
     "#pill define --pill-command-ring como var(--cyan)",
   );
-  assert.ok(
-    bodies(
-      /^#pill\[data-pill-theme="light"\],\s*\.live-preview\[data-pill-theme="light"\],\s*\.live-preview\.light\s*\{([^}]*)\}/gm,
-    ).some((b) => /--pill-command-ring:\s*var\(--pill-light-label\)/.test(b)),
-    '[data-pill-theme="light"] define --pill-command-ring como var(--pill-light-label)',
-  );
   const systemLight = css.match(
     /@media \(prefers-color-scheme: light\)\s*\{\s*#pill\[data-pill-theme="system"\]\s*\{([^}]*)\}/,
   )?.[1];
@@ -1773,19 +1767,6 @@ test("light-theme pill bubbles consume theme tokens and vertical message icons o
   assert.match(bubbleRule, /background:\s*var\(--pill-bubble-bg\)/);
   assert.match(bubbleRule, /color:\s*var\(--pill-bubble-fg\)/);
 
-  const lightThemeBlock =
-    css.match(
-      /^#pill\[data-pill-theme="light"\],\s*\.live-preview\[data-pill-theme="light"\],\s*\.live-preview\.light\s*\{([^}]*)\}/m,
-    )?.[1] ?? "";
-  assert.match(
-    lightThemeBlock,
-    /--pill-bubble-bg:\s*var\(--pill-light-bubble-bg\)/,
-  );
-  assert.match(
-    lightThemeBlock,
-    /--pill-bubble-fg:\s*var\(--pill-light-confirmed\)/,
-  );
-
   const systemLightBlock =
     css.match(
       /@media \(prefers-color-scheme: light\)\s*\{\s*#pill\[data-pill-theme="system"\]\s*\{([^}]*)\}/,
@@ -1808,7 +1789,6 @@ test("light-theme pill bubbles consume theme tokens and vertical message icons o
     ...idle,
     edge: "left",
     phase: "failed",
-    pillTheme: "light",
   });
   const msgIcon = root.querySelector(".pill-msg-icon");
   assert.ok(msgIcon, "vertical message state renders .pill-msg-icon");

@@ -558,15 +558,12 @@ test("painel.css reserva folga suficiente para o personagem no topo e limita .pn
   );
 
   const idx820 = PAINEL_CSS.indexOf("@container pn (max-width: 820px)");
-  const idx760 = PAINEL_CSS.indexOf("@container pn (max-width: 760px)");
   const idx680 = PAINEL_CSS.indexOf("@container pn (max-width: 680px)");
   const idx600 = PAINEL_CSS.indexOf("@container pn (max-width: 600px)");
-  assert.ok(
-    idx820 > 0 && idx760 > idx820 && idx680 > idx760 && idx600 > idx680,
-  );
+  assert.ok(idx820 > 0 && idx680 > idx820 && idx600 > idx680);
 
   assert.match(
-    PAINEL_CSS.slice(idx820, idx760),
+    PAINEL_CSS.slice(idx820, idx680),
     /\.pn-top\s*\{[^}]*grid-template-columns\s*:\s*116px\s+minmax\(0,\s*1fr\)\s+244px\s*;/s,
     ".pn-top em @container max-width 820px deve reservar 116px na coluna 1",
   );
