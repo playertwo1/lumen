@@ -497,6 +497,7 @@ test("UI permite reconciliar delegacao aberta e editar pasta local preservando p
     agentes_permitidos: ["claude"],
     wip_limit: 4,
     restricoes: ["sem_merge"],
+    mcp_habilitado: false,
   });
   assert.equal(tarefaSalvaArgs.expectedVersion, 2);
 });

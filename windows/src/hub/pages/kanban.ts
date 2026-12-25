@@ -2192,6 +2192,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     repoRaw: string,
     pastaLocalRaw: string,
     baseBranchRaw: string,
+    mcpHabilitado: boolean,
     alsoReserve: boolean,
   ) {
     if (mcRecordBusy) return;
@@ -2210,7 +2211,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       const projetoExistente = mcVisao?.projetos.find(
         (p) => p.repo.toLowerCase() === repo.toLowerCase(),
       );
-      if (pastaLocal || baseBranch) {
+      if (
+        pastaLocal ||
+        baseBranch ||
+        mcpHabilitado !== Boolean(projetoExistente?.mcp_habilitado)
+      ) {
         const projRes = await McBridge.salvarProjeto({
           repo,
           pasta_local: pastaLocal ?? projetoExistente?.pasta_local ?? null,
@@ -2220,6 +2225,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             : ["claude", "codex", "antigravity"],
           wip_limit: projetoExistente?.wip_limit ?? techWipLimit,
           restricoes: projetoExistente?.restricoes ?? [],
+          mcp_habilitado: mcpHabilitado,
         });
         if (!projRes.ok) {
           mcRecordError = projRes.error;
@@ -2250,7 +2256,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           criterios_aceite: tarefaExistente?.criterios_aceite ?? [],
           dependencias: tarefaExistente?.dependencias ?? [],
           reserva: tarefaExistente?.reserva ?? null,
+          geracao_reserva_atual: tarefaExistente?.geracao_reserva_atual ?? 0,
           motivo_bloqueio: tarefaExistente?.motivo_bloqueio ?? null,
+          nota_progresso_mcp: tarefaExistente?.nota_progresso_mcp ?? null,
           version: tarefaExistente?.version ?? item.mcVersion ?? 1,
           created_at: tarefaExistente?.created_at ?? agora,
           updated_at: agora,
@@ -2309,6 +2317,19 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       mcRecordBusy = false;
       draw();
     }
+  }
+
+  async function unblockTask(item: TechCardProjection) {
+    const tarefa = mcVisao?.tarefas.find((x) => x.task_id === item.id);
+    if (!tarefa) return;
+    await runMcGateAction(
+      () =>
+        McBridge.salvarTarefa(
+          { ...tarefa, estado: "pronto", motivo_bloqueio: "" },
+          tarefa.version,
+        ),
+      t("Task unblocked."),
+    );
   }
 
   async function requestDelegarPreview() {
@@ -2426,6 +2447,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         placeholder: "main",
       }) as HTMLInputElement;
       branchInput.value = projetoExistente?.base_branch ?? "";
+      const mcpToggle = h("input", {
+        type: "checkbox",
+        "data-focus-key": "kb-mc-mcp-enabled",
+      }) as HTMLInputElement;
+      mcpToggle.checked = Boolean(projetoExistente?.mcp_habilitado);
 
       const saveBtn = withFocusKey(
         button(
@@ -2436,6 +2462,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
               repoInput.value,
               pastaInput.value,
               branchInput.value,
+              mcpToggle.checked,
               false,
             ),
           "",
@@ -2452,6 +2479,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
               repoInput.value,
               pastaInput.value,
               branchInput.value,
+              mcpToggle.checked,
               true,
             ),
           "primary",
@@ -2508,6 +2536,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             { class: "kb-tech-label kb-tech-field" },
             h("span", { text: t("Base branch (optional)") }),
             branchInput,
+          ),
+          h(
+            "label",
+            { class: "kb-tech-label kb-tech-field" },
+            mcpToggle,
+            h("span", { text: t("Allow external agents") }),
           ),
         ),
         h("div", { class: "kb-actions" }, reserveBtn, saveBtn, cancelBtn),
@@ -3228,16 +3262,36 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         })
       : null;
 
-    const holderText = item.holderId
-      ? t("Holder: {holder}", { holder: item.holderId })
-      : item.mcVersion !== undefined && item.mcVersion !== null
-        ? t("Unclaimed")
-        : null;
+    const isMcpHolder =
+      Boolean(item.holderId) && item.holderOrigin?.toLowerCase() === "mcp";
+    const mcpExpired =
+      isMcpHolder &&
+      typeof item.holderExpiresAt === "number" &&
+      Date.now() >= item.holderExpiresAt;
+    const holderText = isMcpHolder
+      ? mcpExpired
+        ? t("External agent · expired")
+        : t("External agent · expires {time}", {
+            time:
+              typeof item.holderExpiresAt === "number"
+                ? new Date(item.holderExpiresAt).toLocaleTimeString([], {
+                    hour: "2-digit",
+                    minute: "2-digit",
+                  })
+                : "--:--",
+          })
+      : item.holderId
+        ? t("Holder: {holder}", { holder: item.holderId })
+        : item.mcVersion !== undefined && item.mcVersion !== null
+          ? t("Unclaimed")
+          : null;
     const holderTag = holderText
       ? h("span", {
-          class: item.holderId
-            ? "hub-tag kb-tech-holder is-claimed"
-            : "hub-tag kb-tech-holder",
+          class: mcpExpired
+            ? "hub-tag kb-tech-block-tag"
+            : item.holderId
+              ? "hub-tag kb-tech-holder is-claimed"
+              : "hub-tag kb-tech-holder",
           text: holderText,
         })
       : null;
@@ -3299,7 +3353,31 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             `kb-mc-reserve-${item.id}`,
           )
         : null;
-    if (reserveBtn) reserveBtn.disabled = mcRecordBusy || item.executionBlocked;
+    // Liberar vale mesmo com a tarefa bloqueada; reservar não.
+    if (reserveBtn)
+      reserveBtn.disabled =
+        mcRecordBusy || (item.executionBlocked && !item.holderId);
+
+    const unblockBtn =
+      item.mcState === "bloqueado"
+        ? withFocusKey(
+            contextualButton(
+              t("Unblock"),
+              item.title,
+              () => void unblockTask(item),
+              "subtle",
+              true,
+            ),
+            `kb-mc-unblock-${item.id}`,
+          )
+        : null;
+    if (unblockBtn) unblockBtn.disabled = mcRecordBusy;
+    const agentNote = item.agentNote
+      ? h("div", {
+          class: "hub-note",
+          text: t("Agent note: {note}", { note: item.agentNote }),
+        })
+      : null;
 
     const reconcileNote = reconciliavel
       ? h("div", {
@@ -3390,6 +3468,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         }),
       ),
       blockReasonEl,
+      agentNote,
       reconcileNote,
       renderMcGatePanel(item),
       h(
@@ -3401,6 +3480,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           createRecordBtn,
           editRecordBtn,
           reserveBtn,
+          unblockBtn,
           reconcileBtn,
           delegateBtn,
           reopenBtn,
@@ -3461,6 +3541,18 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
               h("span", {
                 text: t(
                   "Technical contract file is corrupted; nothing was deleted or overwritten.",
+                ),
+              }),
+            ),
+          );
+        }
+        if (mcVisao?.delegacoes_corrompidas) {
+          stateBox.append(
+            alertBanner(
+              { class: "kb-tech-corrupt" },
+              h("span", {
+                text: t(
+                  "Delegations file is corrupted; nothing was deleted or overwritten.",
                 ),
               }),
             ),

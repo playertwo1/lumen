@@ -20,6 +20,8 @@ pub const ARQUIVO: &str = "mission-control-tarefas.json";
 pub const MIN_WIP_LIMIT: u32 = 1;
 pub const MAX_WIP_LIMIT: u32 = 10;
 pub const DEFAULT_WIP_LIMIT: u32 = 3;
+pub const LEASE_MCP_PADRAO_MS: i64 = 15 * 60 * 1000;
+pub const LEASE_MCP_MAX_MS: i64 = 60 * 60 * 1000;
 
 /// Ações que as regras do dono (`AGENTS.md`) proíbem por padrão em projetos e tarefas.
 pub const ACOES_PROIBIDAS_DONO: &[&str] = &["merge", "push_main", "aprovar_pr", "fechar_issue"];
@@ -90,6 +92,9 @@ pub struct Reserva {
     pub origem: String,
     pub reservado_em: i64,
     pub version_reserva: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expira_em: Option<i64>,
+    pub geracao: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,6 +108,7 @@ pub struct ProjetoRegra {
     pub agentes_permitidos: Vec<AgentePermitido>,
     pub wip_limit: u32,
     pub restricoes: Vec<String>,
+    pub mcp_habilitado: bool,
 }
 
 impl Default for ProjetoRegra {
@@ -114,6 +120,7 @@ impl Default for ProjetoRegra {
             agentes_permitidos: Vec::new(),
             wip_limit: DEFAULT_WIP_LIMIT,
             restricoes: Vec::new(),
+            mcp_habilitado: false,
         }
     }
 }
@@ -224,8 +231,13 @@ pub struct TarefaTecnica {
     pub dependencias: Vec<DependenciaTarefa>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reserva: Option<Reserva>,
+    /// MC07: contador monotônico da última geração emitida (nunca volta ao liberar).
+    #[serde(default)]
+    pub geracao_reserva_atual: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub motivo_bloqueio: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub nota_progresso_mcp: Option<String>,
     #[serde(default)]
     pub evidencias: EvidenciasTecnicas,
     pub version: u64,
@@ -646,13 +658,230 @@ fn limpar_titular(bruto: &str) -> Result<String, ErroReserva> {
     Ok(limpo.to_string())
 }
 
-/// Reserva atômica (compare-and-swap por `expected_version`) dentro de um envelope já travado.
-pub fn reservar_em_memoria(
+/// Avalia se uma reserva com lease venceu. Reservas manuais (`expira_em: None`) nunca expiram.
+pub fn reserva_expirada(reserva: &Reserva, agora: i64) -> bool {
+    reserva.expira_em.is_some_and(|ts| agora >= ts)
+}
+
+/// DTO sanitizado de critério de aceite exposto via MCP.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct CriterioAceiteMcp {
+    pub id: String,
+    pub texto: String,
+    pub exigido: bool,
+}
+
+/// DTO sanitizado de dependência exposto via MCP (sem `motivo_dispensa`).
+/// `task_id` só aparece quando a própria dependência é visível: o id de cartão pode trazer contato.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct DependenciaMcp {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    pub satisfeita: bool,
+}
+
+/// DTO público de reserva exposto via MCP (nunca devolve `titular_id` de terceiros).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ReservaPublicaMcp {
+    pub ativa: bool,
+    pub expirada: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expira_em: Option<i64>,
+    pub origem: String,
+    pub geracao: u64,
+}
+
+/// DTO resumido de tarefa exposto em `mc_listar_tarefas` e retornos de mutação MCP.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TarefaResumoMcp {
+    pub task_id: String,
+    pub project_repo: String,
+    pub tipo: TipoTarefa,
+    pub estado: EstadoTarefa,
+    pub version: u64,
+    pub bloqueada: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bloqueio_codigo: Option<String>,
+    pub reserva_ativa: bool,
+    pub reserva_expirada: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reserva_expira_em: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reserva_origem: Option<String>,
+}
+
+/// DTO detalhado de tarefa exposto em `mc_ler_tarefa`.
+/// Não inclui `motivo_bloqueio`, `motivo_dispensa`, motivo do aceite, titular de terceiros,
+/// caminhos locais nem origem de cartão.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct TarefaDetalheMcp {
+    pub task_id: String,
+    pub project_repo: String,
+    pub tipo: TipoTarefa,
+    pub estado: EstadoTarefa,
+    pub objective: String,
+    pub scope_in: Vec<String>,
+    pub scope_out: Vec<String>,
+    pub criterios_aceite: Vec<CriterioAceiteMcp>,
+    pub dependencias: Vec<DependenciaMcp>,
+    pub version: u64,
+    pub bloqueada: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bloqueio_codigo: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reserva: Option<ReservaPublicaMcp>,
+}
+
+/// Erro estruturado devolvido pelas operações MCP (`isError: true`).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct ErroMcp {
+    pub codigo: &'static str,
+    pub motivo: String,
+}
+
+impl ErroMcp {
+    pub fn novo(codigo: &'static str, motivo: impl Into<String>) -> Self {
+        Self {
+            codigo,
+            motivo: motivo.into(),
+        }
+    }
+
+    /// Erro único para tarefa inexistente, `human_only` ou projeto não liberado,
+    /// evitando revelar existência ao cliente MCP.
+    pub fn tarefa_nao_encontrada() -> Self {
+        Self::novo(
+            "tarefa_nao_encontrada",
+            "Tarefa não encontrada ou indisponível.",
+        )
+    }
+}
+
+fn dependencia_satisfeita(dep: &DependenciaTarefa, todas: &[TarefaTecnica]) -> bool {
+    if dep.modo == ModoDependencia::Dispensado {
+        return dep
+            .motivo_dispensa
+            .as_deref()
+            .is_some_and(|m| !m.trim().is_empty());
+    }
+    todas
+        .iter()
+        .find(|t| t.task_id == dep.task_id)
+        .is_some_and(|pred| pred.estado == EstadoTarefa::Concluido)
+}
+
+fn bloqueio_codigo_mcp(
+    tarefa: &TarefaTecnica,
+    todas: &[TarefaTecnica],
+    pausa_global: bool,
+) -> Option<String> {
+    if pausa_global {
+        return Some("pausa_global".into());
+    }
+    if tarefa.human_only {
+        return Some("human_only".into());
+    }
+    if tarefa.estado == EstadoTarefa::Adiado {
+        return Some("adiado".into());
+    }
+    if tarefa.estado == EstadoTarefa::Cancelado {
+        return Some("cancelado".into());
+    }
+    if motivo_bloqueio_dependencias(tarefa, todas).is_some() {
+        return Some("dependencia_pendente".into());
+    }
+    tarefa
+        .motivo_bloqueio
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(|_| "bloqueada".into())
+}
+
+fn reserva_publica(reserva: &Reserva, agora: i64) -> ReservaPublicaMcp {
+    let expirada = reserva_expirada(reserva, agora);
+    ReservaPublicaMcp {
+        ativa: !expirada,
+        expirada,
+        expira_em: reserva.expira_em,
+        origem: reserva.origem.clone(),
+        geracao: reserva.geracao,
+    }
+}
+
+fn resumo_mcp(
+    tarefa: &TarefaTecnica,
+    todas: &[TarefaTecnica],
+    pausa_global: bool,
+    agora: i64,
+) -> TarefaResumoMcp {
+    let bloqueio_codigo = bloqueio_codigo_mcp(tarefa, todas, pausa_global);
+    let (reserva_ativa, reserva_expirada_flag, reserva_expira_em, reserva_origem) =
+        match &tarefa.reserva {
+            Some(r) => {
+                let exp = reserva_expirada(r, agora);
+                (!exp, exp, r.expira_em, Some(r.origem.clone()))
+            }
+            None => (false, false, None, None),
+        };
+    TarefaResumoMcp {
+        task_id: tarefa.task_id.clone(),
+        project_repo: tarefa.project_repo.clone(),
+        tipo: tarefa.tipo,
+        estado: tarefa.estado,
+        version: tarefa.version,
+        bloqueada: bloqueio_codigo.is_some(),
+        bloqueio_codigo,
+        reserva_ativa,
+        reserva_expirada: reserva_expirada_flag,
+        reserva_expira_em,
+        reserva_origem,
+    }
+}
+
+fn limpar_codigo_tecnico(bruto: &str) -> Option<String> {
+    let limpo: String = bruto
+        .trim()
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .take(64)
+        .collect();
+    (!limpo.is_empty()).then_some(limpo)
+}
+
+fn limpar_resumo_mcp(bruto: &str) -> Option<String> {
+    let limpo: String = bruto
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect::<String>()
+        .trim()
+        .chars()
+        .take(280)
+        .collect();
+    (!limpo.is_empty()).then_some(limpo)
+}
+
+fn normalizar_lease_ms(lease_ms: i64) -> Result<i64, ErroMcp> {
+    if !(60 * 1000..=LEASE_MCP_MAX_MS).contains(&lease_ms) {
+        return Err(ErroMcp::novo(
+            "argumentos_invalidos",
+            "Duração da reserva fora do intervalo permitido (60s a 3600s).",
+        ));
+    }
+    Ok(lease_ms)
+}
+
+/// Reserva atômica (CAS por `expected_version`) com lease opcional e geração monotônica.
+#[allow(clippy::too_many_arguments)]
+pub fn reservar_com_lease_em_memoria(
     env: &mut EnvelopeMc,
     task_id: &str,
     titular_id: &str,
     origem: &str,
     expected_version: u64,
+    lease_ms: Option<i64>,
+    delegacao_bloqueante: bool,
+    titular_conectado: bool,
     pausa_global: bool,
     agora: i64,
 ) -> Result<TarefaTecnica, ErroReserva> {
@@ -707,38 +936,88 @@ pub fn reservar_em_memoria(
         });
     }
 
+    // Vale também sem reserva: o dono pode ter liberado com o agente ainda escrevendo.
+    if delegacao_bloqueante {
+        return Err(ErroReserva::Bloqueada {
+            motivo: "delegacao_bloqueante".into(),
+        });
+    }
+    let mut substituindo_expirada = false;
     if let Some(res) = &env.tarefas[idx].reserva {
-        if res.titular_id != titular {
+        let vencida = reserva_expirada(res, agora);
+        if res.titular_id == titular && !vencida {
+            return Ok(env.tarefas[idx].clone());
+        }
+        if !vencida {
             return Err(ErroReserva::JaReservada {
                 titular_id: res.titular_id.clone(),
             });
         }
-        return Ok(env.tarefas[idx].clone());
+        if res.titular_id != titular && res.origem.eq_ignore_ascii_case("mcp") && titular_conectado
+        {
+            return Err(ErroReserva::Bloqueada {
+                motivo: "titular_conectado".into(),
+            });
+        }
+        substituindo_expirada = true;
     }
 
-    let repo = env.tarefas[idx].project_repo.clone();
-    let limite = wip_limit_do_projeto(env, &repo);
-    let em_andamento = ativas_no_projeto(env, &repo, task_id);
-    if em_andamento >= limite {
-        return Err(ErroReserva::WipExcedido {
-            limite,
-            atual: em_andamento,
-        });
+    if !substituindo_expirada {
+        let repo = env.tarefas[idx].project_repo.clone();
+        let limite = wip_limit_do_projeto(env, &repo);
+        let em_andamento = ativas_no_projeto(env, &repo, task_id);
+        if em_andamento >= limite {
+            return Err(ErroReserva::WipExcedido {
+                limite,
+                atual: em_andamento,
+            });
+        }
     }
 
     let nova_versao = env.tarefas[idx].version.saturating_add(1);
     let tarefa = &mut env.tarefas[idx];
+    let base_geracao = tarefa
+        .geracao_reserva_atual
+        .max(tarefa.reserva.as_ref().map(|r| r.geracao).unwrap_or(0));
+    let nova_geracao = base_geracao.saturating_add(1);
+    tarefa.geracao_reserva_atual = nova_geracao;
     tarefa.reserva = Some(Reserva {
         titular_id: titular,
         origem: origem_final.to_string(),
         reservado_em: agora,
         version_reserva: nova_versao,
+        expira_em: lease_ms.map(|ms| agora.saturating_add(ms)),
+        geracao: nova_geracao,
     });
     tarefa.version = nova_versao;
     tarefa.updated_at = agora;
     let out = tarefa.clone();
     env.updated_at = agora;
     Ok(out)
+}
+
+/// Reserva atômica (compare-and-swap por `expected_version`) dentro de um envelope já travado.
+pub fn reservar_em_memoria(
+    env: &mut EnvelopeMc,
+    task_id: &str,
+    titular_id: &str,
+    origem: &str,
+    expected_version: u64,
+    pausa_global: bool,
+    agora: i64,
+) -> Result<TarefaTecnica, ErroReserva> {
+    reservar_com_lease_em_memoria(
+        env,
+        task_id,
+        titular_id,
+        origem,
+        expected_version,
+        None,
+        false,
+        false,
+        pausa_global,
+        agora,
+    )
 }
 
 /// Liberação atômica (compare-and-swap por `expected_version`).
@@ -939,12 +1218,19 @@ impl StoreMc {
             tarefas: env.tarefas.clone(),
             bloqueios,
             gates,
+            delegacoes_corrompidas: false,
         }
     }
 
-    pub fn salvar_projeto(
+    #[cfg(test)]
+    pub fn salvar_projeto(&self, regra: ProjetoRegra, agora: i64) -> Result<ProjetoRegra, String> {
+        self.salvar_projeto_preservando(regra, true, agora)
+    }
+
+    pub fn salvar_projeto_preservando(
         &self,
         mut regra: ProjetoRegra,
+        mcp_informado: bool,
         agora: i64,
     ) -> Result<ProjetoRegra, String> {
         if self.corrompido() {
@@ -959,8 +1245,14 @@ impl StoreMc {
             .iter()
             .position(|p| p.repo.eq_ignore_ascii_case(&regra.repo))
         {
+            if !mcp_informado {
+                regra.mcp_habilitado = env.projetos[pos].mcp_habilitado;
+            }
             env.projetos[pos] = regra.clone();
         } else {
+            if !mcp_informado {
+                regra.mcp_habilitado = false;
+            }
             env.projetos.push(regra.clone());
         }
         env.updated_at = agora;
@@ -1029,8 +1321,23 @@ impl StoreMc {
             if tarefa.reserva.is_none() {
                 tarefa.reserva = existente.reserva.clone();
             }
+            tarefa.geracao_reserva_atual = tarefa
+                .geracao_reserva_atual
+                .max(existente.geracao_reserva_atual)
+                .max(existente.reserva.as_ref().map(|r| r.geracao).unwrap_or(0));
+            if tarefa.nota_progresso_mcp.is_none() {
+                tarefa.nota_progresso_mcp = existente.nota_progresso_mcp.clone();
+            }
             if tarefa.motivo_bloqueio.is_none() {
                 tarefa.motivo_bloqueio = existente.motivo_bloqueio.clone();
+            }
+            // Texto vazio é o pedido explícito do dono para desbloquear.
+            if tarefa
+                .motivo_bloqueio
+                .as_deref()
+                .is_some_and(|m| m.trim().is_empty())
+            {
+                tarefa.motivo_bloqueio = None;
             }
             if tarefa.scope_in.is_empty() && !existente.scope_in.is_empty() {
                 tarefa.scope_in = existente.scope_in.clone();
@@ -1363,6 +1670,444 @@ impl StoreMc {
         *env = candidato;
         true
     }
+
+    fn repo_mcp_habilitado(env: &EnvelopeMc, repo: &str) -> bool {
+        env.projetos
+            .iter()
+            .any(|p| p.repo.eq_ignore_ascii_case(repo) && p.mcp_habilitado)
+    }
+
+    fn validar_tarefa_mcp(env: &EnvelopeMc, task_id: &str) -> Result<usize, ErroMcp> {
+        let Some(idx) = env.tarefas.iter().position(|t| t.task_id == task_id) else {
+            return Err(ErroMcp::tarefa_nao_encontrada());
+        };
+        let tarefa = &env.tarefas[idx];
+        if tarefa.human_only || !Self::repo_mcp_habilitado(env, &tarefa.project_repo) {
+            return Err(ErroMcp::tarefa_nao_encontrada());
+        }
+        Ok(idx)
+    }
+
+    fn validar_posse_mcp(
+        tarefa: &TarefaTecnica,
+        titular_id: &str,
+        geracao: u64,
+        expected_version: u64,
+        agora: i64,
+    ) -> Result<(), ErroMcp> {
+        if tarefa.version != expected_version {
+            return Err(ErroMcp::novo(
+                "version_mismatch",
+                format!(
+                    "Versão desatualizada (esperada {expected_version}, atual {}).",
+                    tarefa.version
+                ),
+            ));
+        }
+        let Some(res) = &tarefa.reserva else {
+            return Err(ErroMcp::novo(
+                "geracao_invalida",
+                "Não há reserva ativa compatível com a geração informada.",
+            ));
+        };
+        if res.titular_id != titular_id {
+            if res.geracao != geracao {
+                return Err(ErroMcp::novo(
+                    "geracao_invalida",
+                    "Geração da reserva inválida (escritor antigo).",
+                ));
+            }
+            return Err(ErroMcp::novo(
+                "nao_titular",
+                "A reserva atual pertence a outra sessão.",
+            ));
+        }
+        if res.geracao != geracao {
+            return Err(ErroMcp::novo(
+                "geracao_invalida",
+                "Geração da reserva inválida (escritor antigo).",
+            ));
+        }
+        if reserva_expirada(res, agora) {
+            return Err(ErroMcp::novo(
+                "geracao_invalida",
+                "Reserva vencida; reserve novamente antes de operar.",
+            ));
+        }
+        Ok(())
+    }
+
+    pub fn listar_tarefas_mcp(
+        &self,
+        repo: Option<&str>,
+        estado: Option<EstadoTarefa>,
+        limite: usize,
+        pausa_global: bool,
+        agora: i64,
+    ) -> Result<Vec<TarefaResumoMcp>, ErroMcp> {
+        if self.corrompido() {
+            return Err(ErroMcp::novo("persistencia", "Arquivo técnico corrompido."));
+        }
+        let env = self.estado.lock().unwrap_or_else(PoisonError::into_inner);
+        let repo_filtro = repo.map(str::trim).filter(|s| !s.is_empty());
+        if let Some(r) = repo_filtro {
+            if !Self::repo_mcp_habilitado(&env, r) {
+                return Err(ErroMcp::novo(
+                    "projeto_nao_autorizado",
+                    "Projeto não liberado para MCP.",
+                ));
+            }
+        }
+        let max_itens = limite.clamp(1, 50);
+        let out = env
+            .tarefas
+            .iter()
+            .filter(|t| {
+                !t.human_only
+                    && Self::repo_mcp_habilitado(&env, &t.project_repo)
+                    && repo_filtro.is_none_or(|r| t.project_repo.eq_ignore_ascii_case(r))
+                    && estado.is_none_or(|e| t.estado == e)
+                    && !matches!(
+                        t.estado,
+                        EstadoTarefa::Adiado | EstadoTarefa::Concluido | EstadoTarefa::Cancelado
+                    )
+            })
+            .take(max_itens)
+            .map(|t| resumo_mcp(t, &env.tarefas, pausa_global, agora))
+            .collect();
+        Ok(out)
+    }
+
+    pub fn ler_tarefa_mcp(
+        &self,
+        task_id: &str,
+        pausa_global: bool,
+        agora: i64,
+    ) -> Result<TarefaDetalheMcp, ErroMcp> {
+        if self.corrompido() {
+            return Err(ErroMcp::novo("persistencia", "Arquivo técnico corrompido."));
+        }
+        let env = self.estado.lock().unwrap_or_else(PoisonError::into_inner);
+        let idx = Self::validar_tarefa_mcp(&env, task_id)?;
+        let tarefa = &env.tarefas[idx];
+        let bloqueio_codigo = bloqueio_codigo_mcp(tarefa, &env.tarefas, pausa_global);
+        Ok(TarefaDetalheMcp {
+            task_id: tarefa.task_id.clone(),
+            project_repo: tarefa.project_repo.clone(),
+            tipo: tarefa.tipo,
+            estado: tarefa.estado,
+            objective: tarefa.objective.clone(),
+            scope_in: tarefa.scope_in.clone(),
+            scope_out: tarefa.scope_out.clone(),
+            criterios_aceite: tarefa
+                .criterios_aceite
+                .iter()
+                .map(|c| CriterioAceiteMcp {
+                    id: c.id.clone(),
+                    texto: c.texto.clone(),
+                    exigido: c.exigido,
+                })
+                .collect(),
+            dependencias: tarefa
+                .dependencias
+                .iter()
+                .map(|d| DependenciaMcp {
+                    task_id: Self::validar_tarefa_mcp(&env, &d.task_id)
+                        .is_ok()
+                        .then(|| d.task_id.clone()),
+                    satisfeita: dependencia_satisfeita(d, &env.tarefas),
+                })
+                .collect(),
+            version: tarefa.version,
+            bloqueada: bloqueio_codigo.is_some(),
+            bloqueio_codigo,
+            reserva: tarefa.reserva.as_ref().map(|r| reserva_publica(r, agora)),
+        })
+    }
+
+    #[cfg(test)]
+    pub fn titular_da_reserva(&self, task_id: &str) -> Option<String> {
+        let env = self.estado.lock().unwrap_or_else(PoisonError::into_inner);
+        env.tarefas
+            .iter()
+            .find(|t| t.task_id == task_id)
+            .and_then(|t| t.reserva.as_ref())
+            .map(|r| r.titular_id.clone())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn reservar_mcp(
+        &self,
+        task_id: &str,
+        titular_id: &str,
+        expected_version: u64,
+        lease_ms: i64,
+        delegacao_bloqueante: bool,
+        titular_conectado: impl Fn(&str) -> bool,
+        pausa_global: bool,
+        agora: i64,
+    ) -> Result<(ReservaPublicaMcp, u64), ErroMcp> {
+        if self.corrompido() {
+            return Err(ErroMcp::novo("persistencia", "Arquivo técnico corrompido."));
+        }
+        if pausa_global {
+            return Err(ErroMcp::novo(
+                "pausa_global",
+                "Pausa global ativa: escrita bloqueada.",
+            ));
+        }
+        let lease = normalizar_lease_ms(lease_ms)?;
+        let mut env = self.estado.lock().unwrap_or_else(PoisonError::into_inner);
+        let idx = Self::validar_tarefa_mcp(&env, task_id)?;
+        if matches!(
+            env.tarefas[idx].estado,
+            EstadoTarefa::Adiado | EstadoTarefa::Concluido | EstadoTarefa::Cancelado
+        ) {
+            return Err(ErroMcp::novo(
+                "bloqueada",
+                "Tarefa indisponível para reserva neste estado.",
+            ));
+        }
+        let antigo_conectado = env.tarefas[idx].reserva.as_ref().is_some_and(|r| {
+            r.origem.eq_ignore_ascii_case("mcp") && titular_conectado(&r.titular_id)
+        });
+        let mut candidato = env.clone();
+        let tarefa = reservar_com_lease_em_memoria(
+            &mut candidato,
+            task_id,
+            titular_id,
+            "mcp",
+            expected_version,
+            Some(lease),
+            delegacao_bloqueante,
+            antigo_conectado,
+            pausa_global,
+            agora,
+        )
+        .map_err(|err| match err {
+            ErroReserva::NaoEncontrada { .. } => ErroMcp::tarefa_nao_encontrada(),
+            ErroReserva::VersionMismatch { esperada, atual } => ErroMcp::novo(
+                "version_mismatch",
+                format!("Versão desatualizada (esperada {esperada}, atual {atual})."),
+            ),
+            ErroReserva::JaReservada { .. } => {
+                ErroMcp::novo("ja_reservada", "Tarefa já reservada por outro titular.")
+            }
+            ErroReserva::WipExcedido { limite, atual } => ErroMcp::novo(
+                "wip_excedido",
+                format!("Limite WIP do projeto atingido ({atual}/{limite})."),
+            ),
+            ErroReserva::Bloqueada { motivo } if motivo == "delegacao_bloqueante" => ErroMcp::novo(
+                "delegacao_bloqueante",
+                "Há delegação ativa ou incerta nesta tarefa.",
+            ),
+            ErroReserva::Bloqueada { motivo } if motivo == "titular_conectado" => ErroMcp::novo(
+                "titular_conectado",
+                "A conexão titular da reserva ainda está aberta.",
+            ),
+            ErroReserva::Bloqueada { .. } => {
+                ErroMcp::novo("bloqueada", "Tarefa bloqueada pelas regras atuais.")
+            }
+            ErroReserva::TitularInvalido | ErroReserva::NaoTitular { .. } => {
+                ErroMcp::novo("nao_titular", "Titular inválido.")
+            }
+            ErroReserva::Persistencia { .. } => {
+                ErroMcp::novo("persistencia", "Falha ao gravar reserva.")
+            }
+        })?;
+        salvar_em(&self.dir, &candidato)
+            .map_err(|_| ErroMcp::novo("persistencia", "Falha ao gravar reserva."))?;
+        *env = candidato;
+        let pub_res = tarefa
+            .reserva
+            .as_ref()
+            .map(|r| reserva_publica(r, agora))
+            .ok_or_else(|| ErroMcp::novo("persistencia", "Reserva ausente após gravar."))?;
+        Ok((pub_res, tarefa.version))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn renovar_mcp(
+        &self,
+        task_id: &str,
+        titular_id: &str,
+        geracao: u64,
+        expected_version: u64,
+        lease_ms: i64,
+        pausa_global: bool,
+        agora: i64,
+    ) -> Result<(ReservaPublicaMcp, u64), ErroMcp> {
+        if self.corrompido() {
+            return Err(ErroMcp::novo("persistencia", "Arquivo técnico corrompido."));
+        }
+        if pausa_global {
+            return Err(ErroMcp::novo(
+                "pausa_global",
+                "Pausa global ativa: escrita bloqueada.",
+            ));
+        }
+        let lease = normalizar_lease_ms(lease_ms)?;
+        let mut env = self.estado.lock().unwrap_or_else(PoisonError::into_inner);
+        let idx = Self::validar_tarefa_mcp(&env, task_id)?;
+        Self::validar_posse_mcp(
+            &env.tarefas[idx],
+            titular_id,
+            geracao,
+            expected_version,
+            agora,
+        )?;
+        let mut candidato = env.clone();
+        let tarefa = &mut candidato.tarefas[idx];
+        if let Some(res) = &mut tarefa.reserva {
+            res.expira_em = Some(agora.saturating_add(lease));
+        }
+        tarefa.version = tarefa.version.saturating_add(1);
+        tarefa.updated_at = agora;
+        let pub_res = tarefa
+            .reserva
+            .as_ref()
+            .map(|r| reserva_publica(r, agora))
+            .ok_or_else(|| ErroMcp::novo("persistencia", "Reserva ausente após renovar."))?;
+        let version = tarefa.version;
+        candidato.updated_at = agora;
+        salvar_em(&self.dir, &candidato)
+            .map_err(|_| ErroMcp::novo("persistencia", "Falha ao renovar reserva."))?;
+        *env = candidato;
+        Ok((pub_res, version))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn relatar_progresso_mcp(
+        &self,
+        task_id: &str,
+        titular_id: &str,
+        geracao: u64,
+        expected_version: u64,
+        resumo: &str,
+        pausa_global: bool,
+        agora: i64,
+    ) -> Result<TarefaResumoMcp, ErroMcp> {
+        if self.corrompido() {
+            return Err(ErroMcp::novo("persistencia", "Arquivo técnico corrompido."));
+        }
+        if pausa_global {
+            return Err(ErroMcp::novo(
+                "pausa_global",
+                "Pausa global ativa: escrita bloqueada.",
+            ));
+        }
+        let nota = limpar_resumo_mcp(resumo).ok_or_else(|| {
+            ErroMcp::novo("argumentos_invalidos", "Resumo de progresso inválido.")
+        })?;
+        let mut env = self.estado.lock().unwrap_or_else(PoisonError::into_inner);
+        let idx = Self::validar_tarefa_mcp(&env, task_id)?;
+        Self::validar_posse_mcp(
+            &env.tarefas[idx],
+            titular_id,
+            geracao,
+            expected_version,
+            agora,
+        )?;
+        if matches!(
+            env.tarefas[idx].estado,
+            EstadoTarefa::Adiado | EstadoTarefa::Concluido | EstadoTarefa::Cancelado
+        ) {
+            return Err(ErroMcp::novo(
+                "bloqueada",
+                "Tarefa indisponível para atualização neste estado.",
+            ));
+        }
+        let mut candidato = env.clone();
+        let tarefa = &mut candidato.tarefas[idx];
+        if tarefa.estado == EstadoTarefa::Pronto {
+            tarefa.estado = EstadoTarefa::Executando;
+        }
+        tarefa.nota_progresso_mcp = Some(nota);
+        tarefa.version = tarefa.version.saturating_add(1);
+        tarefa.updated_at = agora;
+        candidato.updated_at = agora;
+        salvar_em(&self.dir, &candidato)
+            .map_err(|_| ErroMcp::novo("persistencia", "Falha ao registrar progresso."))?;
+        let out = resumo_mcp(
+            &candidato.tarefas[idx],
+            &candidato.tarefas,
+            pausa_global,
+            agora,
+        );
+        *env = candidato;
+        Ok(out)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn devolver_ou_falhar_mcp(
+        &self,
+        task_id: &str,
+        titular_id: &str,
+        geracao: u64,
+        expected_version: u64,
+        motivo_codigo: Option<&str>,
+        falha: bool,
+        pausa_global: bool,
+        agora: i64,
+    ) -> Result<TarefaResumoMcp, ErroMcp> {
+        if self.corrompido() {
+            return Err(ErroMcp::novo("persistencia", "Arquivo técnico corrompido."));
+        }
+        if pausa_global {
+            return Err(ErroMcp::novo(
+                "pausa_global",
+                "Pausa global ativa: escrita bloqueada.",
+            ));
+        }
+        let codigo_falha = if falha {
+            motivo_codigo
+                .and_then(limpar_codigo_tecnico)
+                .unwrap_or_else(|| "falha_mcp".into())
+        } else {
+            String::new()
+        };
+        let mut env = self.estado.lock().unwrap_or_else(PoisonError::into_inner);
+        let idx = Self::validar_tarefa_mcp(&env, task_id)?;
+        Self::validar_posse_mcp(
+            &env.tarefas[idx],
+            titular_id,
+            geracao,
+            expected_version,
+            agora,
+        )?;
+        if matches!(
+            env.tarefas[idx].estado,
+            EstadoTarefa::Adiado | EstadoTarefa::Concluido | EstadoTarefa::Cancelado
+        ) {
+            return Err(ErroMcp::novo(
+                "bloqueada",
+                "Tarefa indisponível para devolução neste estado.",
+            ));
+        }
+        let mut candidato = env.clone();
+        let tarefa = &mut candidato.tarefas[idx];
+        // A geração monotônica (`geracao_reserva_atual`) nunca é zerada ao devolver.
+        tarefa.reserva = None;
+        if falha {
+            tarefa.estado = EstadoTarefa::Bloqueado;
+            tarefa.motivo_bloqueio = Some(codigo_falha);
+        } else {
+            tarefa.estado = EstadoTarefa::Pronto;
+        }
+        tarefa.version = tarefa.version.saturating_add(1);
+        tarefa.updated_at = agora;
+        candidato.updated_at = agora;
+        salvar_em(&self.dir, &candidato)
+            .map_err(|_| ErroMcp::novo("persistencia", "Falha ao devolver tarefa."))?;
+        let out = resumo_mcp(
+            &candidato.tarefas[idx],
+            &candidato.tarefas,
+            pausa_global,
+            agora,
+        );
+        *env = candidato;
+        Ok(out)
+    }
 }
 
 fn pendencia(
@@ -1652,6 +2397,8 @@ pub struct VisaoMc {
     pub tarefas: Vec<TarefaTecnica>,
     pub bloqueios: HashMap<String, String>,
     pub gates: HashMap<String, ResultadoGate>,
+    #[serde(default)]
+    pub delegacoes_corrompidas: bool,
 }
 
 fn agora_ms() -> i64 {
@@ -1669,26 +2416,35 @@ pub(crate) fn store_global() -> &'static StoreMc {
 #[tauri::command]
 pub fn mc_quadro_ler(window: WebviewWindow) -> Result<VisaoMc, String> {
     crate::window_guard::only_hub(&window)?;
-    Ok(store_global().visao(crate::pausa_global::is_paused()))
+    let mut visao = store_global().visao(crate::pausa_global::is_paused());
+    visao.delegacoes_corrompidas = crate::mc_delegar::store_global().corrompido();
+    Ok(visao)
 }
 
 #[tauri::command]
 pub fn mc_quadro_salvar_projeto(
     window: WebviewWindow,
-    regra: ProjetoRegra,
+    regra: serde_json::Value,
 ) -> Result<ProjetoRegra, String> {
     crate::window_guard::only_hub(&window)?;
-    store_global().salvar_projeto(regra, agora_ms())
+    let mcp_informado = regra
+        .as_object()
+        .is_some_and(|obj| obj.contains_key("mcp_habilitado"));
+    let parsed: ProjetoRegra =
+        serde_json::from_value(regra).map_err(|e| format!("Projeto inválido: {e}"))?;
+    store_global().salvar_projeto_preservando(parsed, mcp_informado, agora_ms())
 }
 
 #[tauri::command]
 pub fn mc_quadro_salvar_tarefa(
     window: WebviewWindow,
-    tarefa: TarefaTecnica,
+    tarefa: serde_json::Value,
     expected_version: Option<u64>,
 ) -> Result<TarefaTecnica, String> {
     crate::window_guard::only_hub(&window)?;
-    store_global().salvar_tarefa(tarefa, expected_version, agora_ms())
+    let parsed: TarefaTecnica =
+        serde_json::from_value(tarefa).map_err(|e| format!("Tarefa inválida: {e}"))?;
+    store_global().salvar_tarefa(parsed, expected_version, agora_ms())
 }
 
 #[tauri::command]
@@ -1891,7 +2647,9 @@ mod tests {
             }],
             dependencias: Vec::new(),
             reserva: None,
+            geracao_reserva_atual: 0,
             motivo_bloqueio: None,
+            nota_progresso_mcp: None,
             evidencias: EvidenciasTecnicas::default(),
             version: 1,
             created_at: 100,
@@ -2600,6 +3358,213 @@ mod tests {
         assert!(t.evidencias.aceite_humano.is_none());
         assert!(!t.evidencias.release_validada);
         assert!(!t.evidencias.teste_real_validado);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mcp_geracao_nao_volta_apos_liberar_e_preserva_mcp_habilitado() {
+        let dir = temp_dir("mc07-geracao");
+        let store = StoreMc::abrir(dir.clone());
+        store
+            .salvar_projeto_preservando(
+                ProjetoRegra {
+                    repo: "dono/piloto".into(),
+                    mcp_habilitado: true,
+                    ..ProjetoRegra::default()
+                },
+                true,
+                100,
+            )
+            .unwrap();
+        // Payload antigo sem mcp_habilitado não desliga o projeto.
+        let salvo_proj = store
+            .salvar_projeto_preservando(
+                ProjetoRegra {
+                    repo: "dono/piloto".into(),
+                    mcp_habilitado: false,
+                    ..ProjetoRegra::default()
+                },
+                false,
+                101,
+            )
+            .unwrap();
+        assert!(salvo_proj.mcp_habilitado);
+
+        store
+            .salvar_tarefa(tarefa_base("t-gen", "dono/piloto"), None, 102)
+            .unwrap();
+
+        let (r1, v1) = store
+            .reservar_mcp(
+                "t-gen",
+                "mcp-aaaa1111bbbb2222",
+                1,
+                LEASE_MCP_PADRAO_MS,
+                false,
+                |_| false,
+                false,
+                1_000,
+            )
+            .unwrap();
+        assert_eq!(r1.geracao, 1);
+
+        let dev = store
+            .devolver_ou_falhar_mcp(
+                "t-gen",
+                "mcp-aaaa1111bbbb2222",
+                r1.geracao,
+                v1,
+                None,
+                false,
+                false,
+                1_100,
+            )
+            .unwrap();
+        assert_eq!(dev.estado, EstadoTarefa::Pronto);
+
+        let (r2, v2) = store
+            .reservar_mcp(
+                "t-gen",
+                "mcp-cccc3333dddd4444",
+                dev.version,
+                LEASE_MCP_PADRAO_MS,
+                false,
+                |_| false,
+                false,
+                1_200,
+            )
+            .unwrap();
+        assert_eq!(r2.geracao, 2);
+
+        // Falha vira Bloqueado com código sanitizado.
+        let fal = store
+            .devolver_ou_falhar_mcp(
+                "t-gen",
+                "mcp-cccc3333dddd4444",
+                r2.geracao,
+                v2,
+                Some("erro_compilacao"),
+                true,
+                false,
+                1_300,
+            )
+            .unwrap();
+        assert_eq!(fal.estado, EstadoTarefa::Bloqueado);
+        assert_eq!(fal.bloqueio_codigo.as_deref(), Some("bloqueada"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn store_mcp_com_tarefa(nome: &str) -> (std::path::PathBuf, StoreMc, u64) {
+        let dir = temp_dir(nome);
+        let store = StoreMc::abrir(dir.clone());
+        store
+            .salvar_projeto(
+                ProjetoRegra {
+                    repo: "dono/piloto".into(),
+                    mcp_habilitado: true,
+                    ..Default::default()
+                },
+                10,
+            )
+            .unwrap();
+        let v = store
+            .salvar_tarefa(tarefa_base("t-1", "dono/piloto"), None, 10)
+            .unwrap()
+            .version;
+        (dir, store, v)
+    }
+
+    #[test]
+    fn mcp_delegacao_ativa_bloqueia_mesmo_sem_reserva() {
+        let (dir, store, v) = store_mcp_com_tarefa("mcp-sem-reserva");
+        let err = store
+            .reservar_mcp("t-1", "mcp-a", v, 60_000, true, |_| false, false, 20)
+            .unwrap_err();
+        assert_eq!(err.codigo, "delegacao_bloqueante");
+        assert!(store.titular_da_reserva("t-1").is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mcp_mesma_conexao_reserva_de_novo_depois_de_vencer() {
+        let (dir, store, v) = store_mcp_com_tarefa("mcp-mesma-conexao");
+        let (r1, v1) = store
+            .reservar_mcp("t-1", "mcp-a", v, 60_000, false, |_| true, false, 20)
+            .unwrap();
+        let depois = 60_021;
+        // Outra conexão não toma enquanto a titular segue aberta.
+        let err = store
+            .reservar_mcp("t-1", "mcp-b", v1, 60_000, false, |_| true, false, depois)
+            .unwrap_err();
+        assert_eq!(err.codigo, "titular_conectado");
+        let (r2, v2) = store
+            .reservar_mcp("t-1", "mcp-a", v1, 60_000, false, |_| true, false, depois)
+            .unwrap();
+        assert!(r2.ativa && r2.geracao > r1.geracao);
+        assert!(store
+            .renovar_mcp("t-1", "mcp-a", r1.geracao, v2, 60_000, false, depois)
+            .is_err());
+        assert!(store
+            .renovar_mcp("t-1", "mcp-a", r2.geracao, v2, 60_000, false, depois)
+            .is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mcp_dependencia_pessoal_nao_revela_id_e_dono_desbloqueia_falha() {
+        let (dir, store, v) = store_mcp_com_tarefa("mcp-dep-falha");
+        let mut pessoal = tarefa_base("contato-sintetico", "dono/piloto");
+        pessoal.human_only = true;
+        store.salvar_tarefa(pessoal, None, 11).unwrap();
+        let mut dependente = tarefa_base("t-2", "dono/piloto");
+        dependente.dependencias = vec![DependenciaTarefa {
+            task_id: "contato-sintetico".into(),
+            ..Default::default()
+        }];
+        store.salvar_tarefa(dependente, None, 12).unwrap();
+        let detalhe = store.ler_tarefa_mcp("t-2", false, 13).unwrap();
+        assert!(!serde_json::to_string(&detalhe)
+            .unwrap()
+            .contains("contato-sintetico"));
+
+        let (r, v) = store
+            .reservar_mcp("t-1", "mcp-a", v, 60_000, false, |_| true, false, 20)
+            .unwrap();
+        store
+            .devolver_ou_falhar_mcp("t-1", "mcp-a", r.geracao, v, Some("build"), true, false, 21)
+            .unwrap();
+        let mut t = store
+            .visao(false)
+            .tarefas
+            .into_iter()
+            .find(|t| t.task_id == "t-1")
+            .unwrap();
+        assert_eq!(t.motivo_bloqueio.as_deref(), Some("build"));
+        t.estado = EstadoTarefa::Pronto;
+        t.motivo_bloqueio = Some(String::new());
+        let v = t.version;
+        let livre = store.salvar_tarefa(t, Some(v), 22).unwrap();
+        assert!(livre.motivo_bloqueio.is_none());
+        assert!(store
+            .reservar("t-1", "hub-dono", "manual", livre.version, false, 23)
+            .is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mcp_compatibilidade_json_antigo_sem_campos_novos() {
+        let dir = temp_dir("mc07-legado");
+        let path = dir.join(ARQUIVO);
+        let antigo = r#"{"schema_version":1,"updated_at":50,"projetos":[{"repo":"dono/piloto","wip_limit":2}],"tarefas":[{"task_id":"t-old","project_repo":"dono/piloto","tipo":"bug","estado":"pronto","objective":"Antiga","reserva":{"titular_id":"hub-dono","origem":"manual","reservado_em":10,"version_reserva":2},"version":2,"created_at":10,"updated_at":20}]}"#;
+        std::fs::write(&path, antigo).unwrap();
+
+        let leitura = carregar_de(&dir);
+        assert!(!leitura.corrompido);
+        assert!(!leitura.envelope.projetos[0].mcp_habilitado);
+        let res = leitura.envelope.tarefas[0].reserva.as_ref().unwrap();
+        assert_eq!(res.expira_em, None);
+        assert_eq!(res.geracao, 0);
+        assert_eq!(leitura.envelope.tarefas[0].geracao_reserva_atual, 0);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

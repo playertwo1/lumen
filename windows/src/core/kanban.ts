@@ -898,6 +898,14 @@ export interface TechCardProjection {
   originalIndex: number;
   /** MC04: quem detém a reserva atômica (quando há registro técnico). */
   holderId?: string | null;
+  /** MC07: origem da reserva (`manual` ou `mcp`). */
+  holderOrigin?: string | null;
+  /** MC07: validade da lease MCP em ms (ausente/nulo em reserva manual). */
+  holderExpiresAt?: number | null;
+  /** MC07: geração monotônica da reserva. */
+  holderGeneration?: number | null;
+  /** MC07: última nota curta enviada pelo agente externo. */
+  agentNote?: string | null;
   /** MC04: versão CAS da tarefa no arquivo técnico. */
   mcVersion?: number | null;
   /** MC04: estado persistido no contrato técnico. */
@@ -1301,6 +1309,8 @@ export interface McReserva {
   origem: string;
   reservado_em: number;
   version_reserva: number;
+  expira_em?: number | null;
+  geracao?: number;
 }
 
 export interface McProjetoRegra {
@@ -1310,6 +1320,7 @@ export interface McProjetoRegra {
   agentes_permitidos: McAgente[];
   wip_limit: number;
   restricoes: string[];
+  mcp_habilitado?: boolean;
 }
 
 export type McSessaoEstado = "nenhuma" | "aberta" | "encerrada" | "incerta";
@@ -1373,7 +1384,9 @@ export interface McTarefaTecnica {
   criterios_aceite: McCriterioAceite[];
   dependencias: McDependencia[];
   reserva?: McReserva | null;
+  geracao_reserva_atual?: number;
   motivo_bloqueio?: string | null;
+  nota_progresso_mcp?: string | null;
   evidencias?: McEvidenciasTecnicas;
   version: number;
   created_at: number;
@@ -1384,6 +1397,7 @@ export interface McVisao {
   schema_version: number;
   updated_at: number;
   corrompido: boolean;
+  delegacoes_corrompidas?: boolean;
   pausa_global: boolean;
   projetos: McProjetoRegra[];
   tarefas: McTarefaTecnica[];
@@ -1432,6 +1446,10 @@ export function applyMcSnapshot(
       executionBlocked,
       blockReason,
       holderId: tarefa.reserva?.titular_id ?? null,
+      holderOrigin: tarefa.reserva?.origem ?? null,
+      holderExpiresAt: tarefa.reserva?.expira_em ?? null,
+      holderGeneration: tarefa.reserva?.geracao ?? null,
+      agentNote: tarefa.nota_progresso_mcp ?? null,
       mcVersion: tarefa.version,
       mcState: tarefa.estado,
       mcEvidencias: tarefa.evidencias ?? null,
