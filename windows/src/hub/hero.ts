@@ -15,7 +15,14 @@ import {
   subscribeMascotPreferences,
 } from "../lumen/mascots/preferences";
 import { decorativeCanvas } from "./ui";
-import { frameDue, frameInterval, onScreen, shouldAnimate } from "./frames";
+import {
+  ACTIVE_MS,
+  frameDelay,
+  frameDue,
+  frameInterval,
+  onScreen,
+  shouldAnimate,
+} from "./frames";
 import { onReducedMotionChange } from "../core/motion";
 import { createFpsMeter } from "./fpsMeter";
 import type { BotEmoteName, BotStateName } from "../core/layout";
@@ -46,6 +53,8 @@ const viewObserver: IntersectionObserver | null =
 let frame: number | null = null;
 /** The stand-in timer while the webview gives no animation frames (see `ask`). */
 let fallback: number | null = null;
+/** The sleep between two drawn frames when not every one is drawn. */
+let pause: number | null = null;
 /** No animation frame came after the last ask: the timer drives the loop. */
 let starved = false;
 let last = performance.now();
@@ -60,6 +69,17 @@ const fpsMeter = import.meta.env?.DEV
 const start = performance.now();
 /** The Coucou window is on screen, as Rust last said (`setWindowShown`). */
 let windowShown = true;
+/** The Windows session is locked (`quiet-lock`): nobody sees the window. */
+let screenLocked = false;
+/** Until when the canvases follow the screen's rate (`ACTIVE_MS`). */
+let activeUntil = -Infinity;
+
+function interval(now: number): number {
+  return frameInterval(
+    document.hasFocus?.() ?? true,
+    voice > 0 || now < activeUntil,
+  );
+}
 
 function running(): boolean {
   // WebView2 can leave a window created hidden reporting "hidden" once shown:
@@ -67,7 +87,7 @@ function running(): boolean {
   const visibility = document.hasFocus?.()
     ? "visible"
     : document.visibilityState;
-  return shouldAnimate(live.size, visibility, windowShown);
+  return shouldAnimate(live.size, visibility, windowShown && !screenLocked);
 }
 
 function loop(now: number) {
@@ -76,7 +96,7 @@ function loop(now: number) {
     window.clearTimeout(fallback);
     fallback = null;
   }
-  if (!frameDue(now, lastDrawn, frameInterval(document.hasFocus?.() ?? true))) {
+  if (!frameDue(now, lastDrawn, interval(now))) {
     if (running()) ask();
     return;
   }
@@ -124,6 +144,19 @@ function loop(now: number) {
  * and the loop goes back to real frames the moment one arrives.
  */
 function ask() {
+  const now = performance.now();
+  const delay = frameDelay(now, lastDrawn, interval(now));
+  if (delay > 0) {
+    pause = window.setTimeout(() => {
+      pause = null;
+      if (running()) request();
+    }, delay);
+    return;
+  }
+  request();
+}
+
+function request() {
   frame = requestAnimationFrame((now) => {
     starved = false;
     loop(now);
@@ -141,14 +174,24 @@ function ask() {
 }
 
 function wake() {
-  if (frame === null && fallback === null && running()) {
-    last = performance.now();
+  const now = performance.now();
+  activeUntil = now + ACTIVE_MS;
+  if (!running()) return;
+  if (pause !== null) {
+    // Resting between two frames: the next one comes now.
+    window.clearTimeout(pause);
+    pause = null;
+    request();
+  } else if (frame === null && fallback === null) {
+    last = now;
     ask();
   }
 }
 
 document.addEventListener("visibilitychange", wake);
 window.addEventListener("focus", wake);
+for (const type of ["pointermove", "pointerdown", "keydown", "wheel"])
+  window.addEventListener(type, wake, { passive: true });
 
 function refreshCanvases() {
   for (const a of live) a.drawn = false;
@@ -163,13 +206,25 @@ onReducedMotionChange(refreshCanvases);
  *  stops at once; shown, it starts again. */
 export function setWindowShown(shown: boolean) {
   windowShown = shown;
-  if (!shown) {
-    if (frame !== null) cancelAnimationFrame(frame);
-    if (fallback !== null) window.clearTimeout(fallback);
-    frame = null;
-    fallback = null;
-  }
+  if (!shown) stop();
   wake();
+}
+
+/** The screen was locked or unlocked (the `quiet-lock` event): locked, the
+ *  window still counts as visible and focused, but nobody sees it. */
+export function setScreenLocked(locked: boolean) {
+  screenLocked = locked;
+  if (locked) stop();
+  wake();
+}
+
+function stop() {
+  if (frame !== null) cancelAnimationFrame(frame);
+  if (fallback !== null) window.clearTimeout(fallback);
+  if (pause !== null) window.clearTimeout(pause);
+  frame = null;
+  fallback = null;
+  pause = null;
 }
 
 // ── The voice ─────────────────────────────────────────────────────────────────

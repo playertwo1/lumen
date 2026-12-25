@@ -80,7 +80,7 @@ import { State, clampIslandZoom, type AgentTask } from "../core/state";
 import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
 import { popAllowed } from "../core/music";
 import { NOMES_FONTE } from "../core/atencao";
-import { emSilencioProativo, portao } from "./atencao";
+import { emSilencioProativo, estaBloqueada, portao } from "./atencao";
 import {
   type IndicadorObservacao,
   type OfertaPautaObservacao,
@@ -3087,7 +3087,9 @@ export class Island {
       }
     }
 
-    this.ensureRunning();
+    // Away from the island, the pointer is only something to look at: the
+    // paced loop reads it at its next frame.
+    if (inIsland || wasIn || !this.running) this.ensureRunning();
   }
 
   /** The greeting and the drop sequence draw a Mochi of their own: not that one. */
@@ -3274,13 +3276,22 @@ export class Island {
   // ── Frame loop ──────────────────────────────────────────────────────────────
 
   ensureRunning() {
-    if (this.running) return;
+    if (this.running) {
+      // Between two paced frames: something changed, so the next comes now.
+      if (this.paceWake !== null) {
+        clearTimeout(this.paceWake);
+        this.paceWake = null;
+        requestAnimationFrame(this.frame);
+      }
+      return;
+    }
     this.running = true;
     this.clearIdleWake();
     this.lastFrame = performance.now();
     requestAnimationFrame(this.frame);
   }
 
+  private paceWake: ReturnType<typeof setTimeout> | null = null;
   private idleWake: ReturnType<typeof setTimeout> | null = null;
   private clearIdleWake() {
     if (this.idleWake !== null) {
@@ -3365,16 +3376,13 @@ export class Island {
     const botMoving =
       !this.botCx.settled || !this.botCy.settled || !this.botSize.settled;
     // Closed, only the folding — and Mochi reaching his place in the closed island.
-    const awake =
-      State.mode !== "hidden" &&
-      (settling ||
-        !this.botCx.settled ||
-        !this.botCy.settled ||
-        !this.botSize.settled ||
-        greetingActive ||
-        this.engine.busy ||
-        uploadSeq?.isActive === true ||
-        viewAnimating);
+    const moving =
+      settling ||
+      botMoving ||
+      greetingActive ||
+      uploadSeq?.isActive === true ||
+      viewAnimating;
+    const awake = State.mode !== "hidden" && (moving || this.engine.busy);
     const idlePending =
       State.mode !== "hidden" &&
       this.engine.idleAnimationPending &&
@@ -3386,12 +3394,19 @@ export class Island {
         (closedIsland(State.settings.closedIsland) === "mochi" &&
           (botMoving || nowMs < this.closedAwakeUntil)),
       awake,
+      loopOnly: !moving && !this.wasInIsland,
+      locked: estaBloqueada(),
       idlePending,
       nextIdleIn: this.engine.nextIdleActionIn(),
     });
 
     if (plan.kind === "frame") {
       requestAnimationFrame(this.frame);
+    } else if (plan.kind === "pace") {
+      this.paceWake = setTimeout(() => {
+        this.paceWake = null;
+        requestAnimationFrame(this.frame);
+      }, plan.ms);
     } else {
       this.running = false;
       if (plan.kind === "wait") {

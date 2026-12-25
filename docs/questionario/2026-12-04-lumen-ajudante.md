@@ -266,6 +266,7 @@ Combinado: umas 20 a 25 perguntas, talvez em duas sessões · ritmo normal · o 
 - Por quê: aproveitar a tela de 120 Hz.
 - Descartado: os 30 fps em foco do upstream.
 - Ressalva: em foco a CPU sobe em relação aos 30 fps; a J0 mede e registra.
+- Revisão (2026-12-25): o dono pediu para reduzir o consumo do Hub. Em foco, a taxa da tela vale durante o uso e por 3 s depois do último gesto; parado, cerca de 30 fps; com a sessão do Windows bloqueada, 0.
 
 ### D35 - Itens parqueados trazidos para a etapa J (2026-12-05)
 - Pergunta: depois de ver tudo o que estava parqueado, com recomendação item a item, o dono respondeu "Pode trazer" (os 12 recomendados).

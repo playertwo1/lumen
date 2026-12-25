@@ -54,9 +54,10 @@ const { Island } = await import("../src/island/island.ts");
 const { createMascotController, drawPillMascot } = await import(
   "../src/pill/mascot.ts"
 );
-const { liveMochi, setVoiceLevel, setWindowShown } = await import(
-  "../src/hub/hero.ts"
-);
+const { liveMochi, setScreenLocked, setVoiceLevel, setWindowShown } =
+  await import("../src/hub/hero.ts");
+const { createMiniBot, pruneMiniBots, syncMiniBotStates, tickMiniBots } =
+  await import("../src/mochi/minibots.ts");
 
 function makePath2D() {
   return class Path2D {
@@ -813,4 +814,133 @@ test("Hub Hero draws visible canvas once and stops rAF in Static mode, and resum
     rafCb,
     "Hub Hero stays running while live voice level > 0 in Static mode",
   );
+});
+
+test("Hub Hero: sem ninguém mexendo dorme entre os quadros, e com a tela bloqueada não pede nenhum", (t) => {
+  const orig = {
+    raf: globalThis.requestAnimationFrame,
+    cancel: globalThis.cancelAnimationFrame,
+    set: window.setTimeout,
+    clear: window.clearTimeout,
+    path: globalThis.Path2D,
+    now: performance.now,
+  };
+  let clock = 50_000;
+  let raf = null;
+  let nextId = 0;
+  const timers = new Map();
+  performance.now = () => clock;
+  globalThis.Path2D = makePath2D();
+  globalThis.requestAnimationFrame = (cb) => {
+    raf = cb;
+    return ++nextId;
+  };
+  globalThis.cancelAnimationFrame = () => {
+    raf = null;
+  };
+  window.setTimeout = (fn, ms) => {
+    timers.set(++nextId, { fn, ms });
+    return nextId;
+  };
+  window.clearTimeout = (id) => timers.delete(id);
+  const step = (ms) => {
+    clock += ms;
+    const cb = raf;
+    raf = null;
+    cb(clock);
+  };
+
+  const { ctx, ops } = makeRecordingCtx();
+  const canvas = document.createElement("canvas");
+  canvas.clientWidth = 80;
+  canvas.clientHeight = 80;
+  canvas.isConnected = true;
+  canvas.getBoundingClientRect = () => ({
+    left: 0,
+    top: 0,
+    right: 80,
+    bottom: 80,
+    width: 80,
+    height: 80,
+  });
+  canvas.getContext = () => ctx;
+  document.body.append(canvas);
+  t.after(() => {
+    canvas.isConnected = false;
+    canvas.remove?.();
+    setScreenLocked(false);
+    setWindowShown(false);
+    resetMascotPreferences();
+    globalThis.requestAnimationFrame = orig.raf;
+    globalThis.cancelAnimationFrame = orig.cancel;
+    window.setTimeout = orig.set;
+    window.clearTimeout = orig.clear;
+    globalThis.Path2D = orig.path;
+    performance.now = orig.now;
+  });
+
+  setReducedMotion(false);
+  setMascotPreferences({ style: "classic", motion: "full" });
+  setWindowShown(true);
+  liveMochi(canvas, "#F5F6F8", "idle", "claude");
+
+  // Em uso: um quadro pedido logo depois do outro.
+  step(8);
+  assert.ok(raf, "em uso, o próximo quadro é pedido na hora");
+
+  // Três segundos depois do último gesto: dorme até perto do próximo.
+  for (let i = 0; i < 40 && raf; i++) step(100);
+  assert.equal(raf, null, "em repouso, nenhum quadro é pedido na hora");
+  assert.equal(timers.size, 1);
+  const [id, sleep] = [...timers][0];
+  assert.ok(sleep.ms > 20 && sleep.ms < 34, `dormiu ${sleep.ms} ms`);
+  timers.delete(id);
+  sleep.fn();
+  assert.ok(raf, "o sono acaba num pedido de quadro");
+  const drawn = ops.clearCount;
+  step(34);
+  assert.equal(ops.clearCount, drawn + 1);
+
+  // Um gesto (ou o foco) corta o sono.
+  setWindowShown(true);
+  assert.ok(raf, "o próximo quadro vem na hora");
+
+  setScreenLocked(true);
+  assert.equal(raf, null, "bloqueada: nada pedido");
+  assert.equal(timers.size, 0, "bloqueada: nenhum timer");
+  setWindowShown(true);
+  assert.equal(raf, null, "a janela visível não vence o bloqueio");
+  setScreenLocked(false);
+  assert.ok(raf, "desbloqueou: volta a desenhar");
+});
+
+test("mini personagens de uma vista apagada só são desenhados quando o estado muda", (t) => {
+  const origPath = globalThis.Path2D;
+  globalThis.Path2D = makePath2D();
+  const task = {
+    id: "agent_codex",
+    name: "Codex",
+    color: "#ffffff",
+    state: "working",
+  };
+  const canvas = createMiniBot(task, 24).children[0];
+  const { ctx, ops } = makeRecordingCtx();
+  canvas.getContext = () => ctx;
+  let visible = true;
+  canvas.checkVisibility = () => visible;
+  t.after(() => {
+    pruneMiniBots();
+    globalThis.Path2D = origPath;
+  });
+
+  tickMiniBots(0.03);
+  tickMiniBots(0.03);
+  assert.equal(ops.clearCount, 2, "à vista, todo quadro é desenhado");
+  visible = false;
+  tickMiniBots(0.03);
+  assert.equal(ops.clearCount, 2, "apagado, nada é desenhado");
+  syncMiniBotStates([{ ...task, state: "finished" }]);
+  tickMiniBots(0.03);
+  tickMiniBots(0.03);
+  assert.equal(ops.clearCount, 3, "o estado novo é desenhado uma vez");
 });

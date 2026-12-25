@@ -23,13 +23,34 @@ export function shouldAnimate(
 }
 
 /** Frames a second the canvases are drawn at behind other windows. With the
- *  focus there is no limit: every animation frame is drawn, at the screen's
- *  rate (up to 120 Hz; D34). Hidden windows draw nothing (`shouldAnimate`). */
+ *  focus and someone using the window there is no limit: every animation frame
+ *  is drawn, at the screen's rate (up to 120 Hz; D34). Hidden windows draw
+ *  nothing (`shouldAnimate`). */
 export const FPS_BACKGROUND = 10;
 
-/** Milliseconds between two drawn frames: 0 with the focus (every frame). */
-export function frameInterval(focused: boolean): number {
-  return focused ? 0 : 1000 / FPS_BACKGROUND;
+/** Frames a second with the focus but nobody touching the window: the drift
+ *  and the walks are slow, and the companion on the desktop has the same rate. */
+export const FPS_RESTING = 30;
+
+/** How long the screen's rate lasts after the last pointer, key or wheel. */
+export const ACTIVE_MS = 3000;
+
+/** Milliseconds between two drawn frames: 0 with the focus and in use (every frame). */
+export function frameInterval(focused: boolean, active = true): number {
+  if (!focused) return 1000 / FPS_BACKGROUND;
+  return active ? 0 : 1000 / FPS_RESTING;
+}
+
+/** How long to sleep before asking for the next animation frame. Asking for
+ *  one makes the webview produce it even when nothing is drawn, so the frames
+ *  in between are not asked for at all. Wakes a little early, to land on the
+ *  due one. 0: ask right away. */
+export function frameDelay(
+  now: number,
+  lastDrawn: number,
+  interval: number,
+): number {
+  return Math.max(0, lastDrawn + interval - 6 - now);
 }
 
 /** Whether the animation frame at `now` is drawn: one `interval` after the

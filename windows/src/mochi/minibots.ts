@@ -39,6 +39,8 @@ interface MiniBot {
   cssSize: number;
   taskId: string;
   accessible: boolean;
+  /** Its current state is on the canvas: out of sight, it needs no other frame. */
+  drawn?: boolean;
   /** Asked every frame: whether this one dances (the music pill's, MiniBotCanvasView). */
   dancing?: () => boolean;
 }
@@ -127,6 +129,7 @@ export function syncMiniBotStates(tasks: AgentTask[]) {
     const task = tasks.find((t) => t.id === mb.taskId);
     if (!task) continue;
     mb.engine.setState(task.state);
+    mb.drawn = false;
     setMiniAgent(mb.engine, task);
     if (mb.accessible) {
       const label = miniBotLabel(task);
@@ -141,6 +144,13 @@ export function syncMiniBotStates(tasks: AgentTask[]) {
 export function tickMiniBots(dt: number) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
   for (const mb of live.values()) {
+    // The views that are not on stay laid out, only transparent.
+    if (
+      mb.drawn &&
+      mb.canvas.checkVisibility?.({ opacityProperty: true }) === false
+    )
+      continue;
+    mb.drawn = true;
     const ctx = mb.canvas.getContext("2d");
     if (!ctx) continue;
     mb.engine.setDancing(mb.dancing?.() ?? false);

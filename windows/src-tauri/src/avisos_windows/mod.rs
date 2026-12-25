@@ -385,6 +385,8 @@ pub fn start(app: &AppHandle) {
     let handle = app.clone();
     sys::escutar_sessao(move |locked| {
         let _ = handle.emit_to(crate::island::WINDOW_LABEL, LOCK_EVENT, locked);
+        // O Hub para de desenhar os canvases enquanto ninguém vê a tela.
+        let _ = handle.emit_to(crate::HUB_LABEL, LOCK_EVENT, locked);
     });
     apply();
 }
