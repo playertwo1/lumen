@@ -9,6 +9,7 @@ import { t } from "../i18n/i18n";
 
 export type VigiaKind =
   | "message"
+  | "groupKeyword"
   | "mail"
   | "ci"
   | "taskToday"
@@ -47,12 +48,16 @@ export interface Watcher {
   nextMs: number;
   ci: CiInfo | null;
   radarStatus?: string | null;
+  keywords?: string[];
+  urgent?: boolean;
+  cooldownMin?: number;
   history: HistEntry[];
 }
 
 export interface ChatOption {
   chatId: string;
   name: string;
+  isGroup?: boolean;
 }
 
 export interface SummaryCounts {
@@ -80,6 +85,7 @@ export interface SummaryBrief {
 
 export type AlertBriefKind =
   | "message"
+  | "groupKeyword"
   | "mail"
   | "ci"
   | "task"
@@ -201,8 +207,26 @@ export const VigiaBridge = {
     ask<VigiaView>("vigia_set_before", { enabled }),
   setAfter: (enabled: boolean) =>
     ask<VigiaView>("vigia_set_after", { enabled }),
-  add: (kind: VigiaKind, target: string, intervalMin: number) =>
-    ask<VigiaView>("vigia_add", { kind, target, intervalMin }),
+  add: (
+    kind: VigiaKind,
+    target: string,
+    intervalMin: number,
+    options?: {
+      keywords?: string[];
+      urgent?: boolean;
+      cooldownMin?: number;
+    },
+  ) =>
+    ask<VigiaView>("vigia_add", {
+      kind,
+      target,
+      intervalMin,
+      ...(options?.keywords ? { keywords: options.keywords } : {}),
+      ...(options?.urgent !== undefined ? { urgent: options.urgent } : {}),
+      ...(options?.cooldownMin !== undefined
+        ? { cooldownMin: options.cooldownMin }
+        : {}),
+    }),
   update: (id: string, target: string) =>
     ask<VigiaView>("vigia_update", { id, target }),
   setEnabled: (id: string, enabled: boolean) =>
@@ -219,6 +243,7 @@ export const VigiaBridge = {
 
 export const KINDS: VigiaKind[] = [
   "message",
+  "groupKeyword",
   "mail",
   "ci",
   "taskToday",
@@ -230,6 +255,8 @@ export function kindLabel(kind: VigiaKind): string {
   switch (kind) {
     case "message":
       return t("A person's message");
+    case "groupKeyword":
+      return t("Keyword in a WhatsApp group");
     case "mail":
       return t("An e-mail from a sender");
     case "ci":
@@ -248,6 +275,10 @@ export function kindNote(kind: VigiaKind): string {
     case "message":
       return t(
         "Warns when the person sends a new message. Reads the encrypted copy of the conversation.",
+      );
+    case "groupKeyword":
+      return t(
+        "Warns when a message in the chosen group matches up to 10 whole words (case and accent insensitive). Reads the encrypted copy without a model and never logs words or excerpts.",
       );
     case "mail":
       return t(
@@ -271,7 +302,11 @@ export function kindNote(kind: VigiaKind): string {
 /** Só o tipo que precisa de alvo (o Rust confere de novo). */
 export function needsTarget(kind: VigiaKind): boolean {
   return (
-    kind === "message" || kind === "mail" || kind === "ci" || kind === "radar"
+    kind === "message" ||
+    kind === "groupKeyword" ||
+    kind === "mail" ||
+    kind === "ci" ||
+    kind === "radar"
   );
 }
 
@@ -281,6 +316,8 @@ export function targetError(kind: VigiaKind, value: string): string | null {
   switch (kind) {
     case "message":
       return v === "" ? t("Choose the conversation.") : null;
+    case "groupKeyword":
+      return v === "" ? t("Choose the group.") : null;
     case "mail":
       return /^[A-Za-z0-9@._+-]{3,80}$/.test(v)
         ? null
@@ -317,6 +354,47 @@ export function targetError(kind: VigiaKind, value: string): string | null {
     default:
       return null;
   }
+}
+
+/** Normaliza e valida até 10 palavras-chave separadas por vírgula ou quebra de linha. */
+export function parseKeywords(raw: string): {
+  keywords: string[];
+  error: string | null;
+} {
+  const seen = new Set<string>();
+  const keywords: string[] = [];
+  for (const part of raw.split(/[,\n]+/)) {
+    const clean = part.trim().replace(/\s+/g, " ");
+    if (!clean) continue;
+    const len = clean.length;
+    if (len < 2 || len > 40) {
+      return {
+        keywords: [],
+        error: t("Each keyword must have 2 to 40 characters."),
+      };
+    }
+    const key = clean
+      .normalize("NFD")
+      .replace(/\p{Diacritic}/gu, "")
+      .toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      keywords.push(clean);
+    }
+  }
+  if (keywords.length === 0) {
+    return {
+      keywords: [],
+      error: t("Type at least one keyword."),
+    };
+  }
+  if (keywords.length > 10) {
+    return {
+      keywords: [],
+      error: t("Use at most 10 keywords."),
+    };
+  }
+  return { keywords, error: null };
 }
 
 export function clampInterval(value: number, min = 1, max = 1440): number {
@@ -432,6 +510,8 @@ export function alertBriefText(a: AlertBrief): string {
   switch (a.kind) {
     case "message":
       return t("New message from a watched person");
+    case "groupKeyword":
+      return t("Keyword detected in a watched group");
     case "mail":
       return t("New e-mail from a watched sender");
     case "task":

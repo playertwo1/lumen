@@ -100,6 +100,16 @@ impl AlertBrief {
                 source_url: None,
                 excerpt: None,
             },
+            AlertLine::GroupKeyword => Self {
+                at_ms,
+                kind: "groupKeyword",
+                repo: String::new(),
+                sha: String::new(),
+                workflow: String::new(),
+                tema: String::new(),
+                source_url: None,
+                excerpt: None,
+            },
             AlertLine::Mail => Self {
                 at_ms,
                 kind: "mail",
@@ -612,6 +622,27 @@ fn read_message(target: &str) -> Reading {
             Some(last) if !last.from_me => vec![hash_id("m", &last.id)],
             _ => Vec::new(),
         };
+        Some(Reading::Keys(keys))
+    })
+    .flatten()
+    .unwrap_or(Reading::Failed)
+}
+
+/// Lê mensagens recebidas em um grupo vigiado e devolve apenas os hashes das que casam com as palavras-chave.
+/// Sem modelo, somente leitura sobre a cópia cifrada da J1, nunca devolve palavra nem trecho.
+fn read_group_keyword(target: &str, keywords: &[String]) -> Reading {
+    crate::whatsapp::pessoal::with_store(|store| {
+        let chat = store
+            .chat_ids()
+            .into_iter()
+            .find(|c| crate::whatsapp::model::is_group(c) && kanban::card_id(c) == target)?;
+        let copy = store.chat(&chat)?;
+        let keys: Vec<String> = copy
+            .messages
+            .iter()
+            .filter(|m| !m.from_me && estado::message_matches_keywords(&m.text, keywords))
+            .map(|m| hash_id("m", &m.id))
+            .collect();
         Some(Reading::Keys(keys))
     })
     .flatten()
@@ -1153,6 +1184,7 @@ async fn read_one(
 ) -> (Reading, Option<CiInfo>, Option<String>) {
     match v.kind {
         Kind::Message => (read_message(&v.target), None, None),
+        Kind::GroupKeyword => (read_group_keyword(&v.target, &v.keywords), None, None),
         Kind::Mail => (read_mail(&v.target), None, None),
         Kind::Ci => {
             let info = ci::latest(&v.target).await;
@@ -1247,7 +1279,9 @@ where
     let mut quota_ids: Vec<String> = Vec::new();
     for v in &plan.read {
         match v.kind {
-            Kind::Message | Kind::Mail | Kind::TaskToday => sync_vigias.push(v),
+            Kind::Message | Kind::GroupKeyword | Kind::Mail | Kind::TaskToday => {
+                sync_vigias.push(v)
+            }
             Kind::Ci => ci_vigias.push(v),
             Kind::Radar => radar_vigias.push(v.clone()),
             Kind::Quota => quota_ids.push(v.id.clone()),
@@ -1335,6 +1369,7 @@ async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
         CI_CONCURRENCY,
         |v| match v.kind {
             Kind::Message => read_message(&v.target),
+            Kind::GroupKeyword => read_group_keyword(&v.target, &v.keywords),
             Kind::Mail => read_mail(&v.target),
             Kind::TaskToday => read_tasks(app, now),
             Kind::Ci | Kind::Quota | Kind::Radar => Reading::Failed,
@@ -1574,6 +1609,7 @@ fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
                 let v = rt.state.vigias.iter().find(|v| v.id == p.who)?;
                 Some(match v.kind {
                     Kind::Message => AlertLine::Message,
+                    Kind::GroupKeyword => AlertLine::GroupKeyword,
                     Kind::Mail => AlertLine::Mail,
                     Kind::TaskToday => AlertLine::Task,
                     Kind::Quota => AlertLine::Quota,
@@ -2499,7 +2535,17 @@ pub struct VigiaView {
     pub ci: Option<CiView>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub radar_status: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keywords: Vec<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub urgent: bool,
+    #[serde(skip_serializing_if = "is_zero_i64_view")]
+    pub cooldown_min: i64,
     pub history: Vec<HistView>,
+}
+
+fn is_zero_i64_view(n: &i64) -> bool {
+    *n == 0
 }
 
 #[derive(Serialize)]
@@ -2507,12 +2553,15 @@ pub struct VigiaView {
 pub struct ChatOption {
     pub chat_id: String,
     pub name: String,
+    #[serde(default)]
+    pub is_group: bool,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Defaults {
     pub message: i64,
+    pub group_keyword: i64,
     pub mail: i64,
     pub ci: i64,
     pub task_today: i64,
@@ -2571,7 +2620,9 @@ fn build_view_full(
             id: v.id.clone(),
             kind: v.kind,
             target: match v.kind {
-                Kind::Message => names.get(&v.target).cloned().unwrap_or_default(),
+                Kind::Message | Kind::GroupKeyword => {
+                    names.get(&v.target).cloned().unwrap_or_default()
+                }
                 Kind::Radar => estado::parse_radar_target(&v.target)
                     .ok()
                     .map(|(_, url)| url)
@@ -2596,6 +2647,9 @@ fn build_view_full(
                 .get(&v.id)
                 .filter(|_| v.kind == Kind::Radar)
                 .cloned(),
+            keywords: v.keywords.clone(),
+            urgent: v.urgent,
+            cooldown_min: v.cooldown_min,
             history: state
                 .history
                 .iter()
@@ -2611,6 +2665,7 @@ fn build_view_full(
         .map(|(chat_id, name)| ChatOption {
             chat_id: chat_id.clone(),
             name: name.clone(),
+            is_group: false,
         })
         .collect();
     chats.sort_by(|a, b| a.name.cmp(&b.name));
@@ -2642,6 +2697,7 @@ fn build_view_full(
         max_interval: MAX_INTERVAL_MIN,
         defaults: Defaults {
             message: Kind::Message.default_interval_min(),
+            group_keyword: Kind::GroupKeyword.default_interval_min(),
             mail: Kind::Mail.default_interval_min(),
             ci: Kind::Ci.default_interval_min(),
             task_today: Kind::TaskToday.default_interval_min(),
@@ -2709,8 +2765,21 @@ fn apply_private_mode_to_view(view: &mut View, privado: bool) {
     }
 }
 
+fn chat_group_ids() -> std::collections::HashSet<String> {
+    crate::whatsapp::pessoal::with_store(|store| {
+        store
+            .chat_ids()
+            .into_iter()
+            .filter(|c| crate::whatsapp::model::is_group(c))
+            .map(|c| kanban::card_id(&c))
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
 fn current_view() -> View {
     let names = chat_names();
+    let groups = chat_group_ids();
     let own_chat = crate::chat_proprio::enabled();
     let mut view = {
         let rt = runtime();
@@ -2724,6 +2793,9 @@ fn current_view() -> View {
             agendador::running(),
         )
     };
+    for c in &mut view.chats {
+        c.is_group = groups.contains(&c.chat_id);
+    }
     apply_private_mode_to_view(&mut view, crate::proativo::silencio::modos_no_app().privado);
     view.snoozed_briefs = active_brief_snoozes(SystemClock.now_ms());
     view
@@ -2845,18 +2917,38 @@ fn validate_radar_target(target: &str) -> Result<(), String> {
 
 /// Cria um vigia do catálogo. Ele nasce ligado (o dono acabou de configurá-lo); sem nenhum criado, nada roda.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub fn vigia_add(
     window: WebviewWindow,
     app: AppHandle,
     kind: Kind,
     target: String,
     interval_min: Option<i64>,
+    keywords: Option<Vec<String>>,
+    urgent: Option<bool>,
+    cooldown_min: Option<i64>,
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
     let target = estado::clean_target(kind, &target).map_err(String::from)?;
     if kind == Kind::Radar {
         validate_radar_target(&target)?;
     }
+    let clean_kws = if kind == Kind::GroupKeyword {
+        let raw = keywords.unwrap_or_default();
+        estado::clean_keywords(&raw).map_err(String::from)?
+    } else {
+        Vec::new()
+    };
+    let clean_urgent = kind == Kind::GroupKeyword && urgent.unwrap_or(false);
+    let clean_cooldown = if kind == Kind::GroupKeyword {
+        let cd = cooldown_min.unwrap_or(estado::DEFAULT_COOLDOWN_MIN);
+        if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&cd) {
+            return Err("espera inválida".into());
+        }
+        cd
+    } else {
+        0
+    };
     let interval = interval_min.unwrap_or_else(|| kind.default_interval_min());
     if !(MIN_INTERVAL_MIN..=MAX_INTERVAL_MIN).contains(&interval) {
         return Err("intervalo inválido".into());
@@ -2879,6 +2971,9 @@ pub fn vigia_add(
             target,
             interval_min: interval,
             enabled: true,
+            keywords: clean_kws,
+            urgent: clean_urgent,
+            cooldown_min: clean_cooldown,
             ..Vigia::default()
         });
         Ok(())
@@ -3065,6 +3160,27 @@ pub async fn vigia_test(
             .ok_or_else(|| "A cópia cifrada do WhatsApp pessoal não está disponível.".to_string())?
             .ok_or_else(|| {
                 "Conversa não encontrada na cópia cifrada do WhatsApp pessoal.".to_string()
+            })?;
+            teste::simulate_messages(&clean, &data.0, data.1, now)
+        }
+        Kind::GroupKeyword => {
+            let data = crate::whatsapp::pessoal::with_store(|store| {
+                let chat = store
+                    .chat_ids()
+                    .into_iter()
+                    .find(|c| crate::whatsapp::model::is_group(c) && kanban::card_id(c) == clean)?;
+                let copy = store.chat(&chat)?;
+                let incoming: Vec<(String, i64)> = copy
+                    .messages
+                    .iter()
+                    .filter(|m| !m.from_me)
+                    .map(|m| (hash_id("m", &m.id), m.ts))
+                    .collect();
+                Some((incoming, !copy.more.is_none()))
+            })
+            .ok_or_else(|| "A cópia cifrada do WhatsApp pessoal não está disponível.".to_string())?
+            .ok_or_else(|| {
+                "Grupo não encontrado na cópia cifrada do WhatsApp pessoal.".to_string()
             })?;
             teste::simulate_messages(&clean, &data.0, data.1, now)
         }
