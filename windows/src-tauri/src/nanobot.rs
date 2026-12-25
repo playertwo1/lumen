@@ -251,8 +251,17 @@ pub fn ensure_config_at(home: &Path, hook_exe: &Path) -> Result<PathBuf, String>
 /// O nanobot grava a própria cópia da conversa em claro, e não a retoma entre processos: apaga antes
 /// de abrir, ao limpar e ao sair. O histórico que vale é o cifrado do Lumen.
 fn purge_plaintext(home: &Path, workspace: &Path) {
-    let _ = std::fs::remove_dir_all(home.join("sessions"));
-    let _ = std::fs::remove_dir_all(workspace.join("memory"));
+    // Logo após o kill, o Windows ainda segura o SQLite por um instante: insiste por até 3 s.
+    for dir in [home.join("sessions"), workspace.join("memory")] {
+        for _ in 0..30 {
+            match std::fs::remove_dir_all(&dir) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                _ => break,
+            }
+        }
+    }
 }
 
 fn read_model_and_ollama_base(config_path: &Path) -> (String, String) {
@@ -1212,6 +1221,28 @@ mod tests {
         assert!(!dir.path.join(HISTORY_FILE).exists());
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn purge_waits_for_a_file_still_held_open() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = TempDir::new("purge");
+        let sessions = tmp.path.join("sessions");
+        std::fs::create_dir_all(&sessions).unwrap();
+        let file = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .share_mode(0)
+            .open(sessions.join("s.sqlite3"))
+            .unwrap();
+        let holder = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            drop(file);
+        });
+        purge_plaintext(&tmp.path, &tmp.path.join("workspace"));
+        holder.join().unwrap();
+        assert!(!sessions.exists());
+    }
     #[test]
     fn ollama_url_parser_handles_local_and_custom_urls() {
         assert_eq!(
