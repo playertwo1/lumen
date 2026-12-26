@@ -410,7 +410,7 @@ test("NB1: sem nanobot instalado ou sem Ollama, explica como instalar e desabili
   );
 });
 
-test("seletor de modelo: abre painel com os três tipos, salva chave/modelo, apaga chave e inicia login", async (t) => {
+test("seletor de modelo: abre painel com os três tipos, salva chave e modelo juntos, exige confirmação para apagar chave e inicia login", async (t) => {
   cleanup(t);
   setLanguage("pt-BR");
 
@@ -421,17 +421,6 @@ test("seletor de modelo: abre painel com os três tipos, salva chave/modelo, apa
 
   fakeRust({
     nanobot_state: () => ({ status: currentStatus, messages: [] }),
-    nanobot_save_key: (args) => {
-      calls.push(["save_key", args.provider]);
-      assert.equal(args.apiKey, "sk-sintetico-123");
-      currentStatus = readyStatus({
-        providers: sampleProviders({
-          openai_codex: { configured: true },
-          anthropic: { configured: true },
-        }),
-      });
-      return currentStatus;
-    },
     nanobot_delete_key: (args) => {
       calls.push(["delete_key", args.provider]);
       currentStatus = readyStatus({
@@ -440,7 +429,13 @@ test("seletor de modelo: abre painel com os três tipos, salva chave/modelo, apa
       return currentStatus;
     },
     nanobot_set_model: (args) => {
-      calls.push(["set_model", args.provider, args.model, args.apiBase]);
+      calls.push([
+        "set_model",
+        args.provider,
+        args.model,
+        args.apiBase,
+        args.apiKey,
+      ]);
       currentStatus = readyStatus({
         provider: args.provider,
         model: args.model,
@@ -466,7 +461,8 @@ test("seletor de modelo: abre painel com os três tipos, salva chave/modelo, apa
   page.find(".pn-nb-model-btn")[0].fire("click");
   await flush();
 
-  const pickerText = page.find(".pn-nb-picker")[0].textContent;
+  const picker = page.find(".pn-nb-picker")[0];
+  const pickerText = picker.textContent;
   assert.match(pickerText, /Assinatura \(login\)/);
   assert.match(
     pickerText,
@@ -476,30 +472,81 @@ test("seletor de modelo: abre painel com os três tipos, salva chave/modelo, apa
   assert.match(pickerText, /Local/);
   assert.match(pickerText, /Pronto/);
 
-  // Seleciona Anthropic, salva chave e garante que o valor não fica no DOM.
+  // Seleciona Anthropic: botão separado "Salvar chave" não existe mais.
   page
     .find(".pn-nb-provider")
     .find((el) => el.getAttribute("data-provider") === "anthropic")
     .fire("click");
   await flush();
+  assert.equal(page.find(".pn-nb-save-key-btn").length, 0);
+  assert.equal(page.find(".pn-nb-delete-key-btn").length, 0);
+
+  // Salva modelo e chave em um único clique em Salvar.
   const keyInput = page.find(".pn-nb-key-input")[0];
   keyInput.value = "sk-sintetico-123";
-  page.find(".pn-nb-save-key-btn")[0].fire("click");
-  await flush();
-  assert.ok(
-    !page.find(".pn-nb-picker")[0].textContent.includes("sk-sintetico-123"),
-  );
-  assert.equal(page.find(".pn-nb-delete-key-btn").length, 1);
-
-  // Salva o modelo.
   const modelInput = page.find(".pn-nb-model-input")[0];
   modelInput.value = "anthropic/claude-sonnet-4-5";
   modelInput.fire("input");
   page.find(".pn-nb-save-model-btn")[0].fire("click");
   await flush();
 
-  // Apaga a chave.
-  page.find(".pn-nb-delete-key-btn")[0].fire("click");
+  // Picker foi atualizado no lugar, chave foi limpa após sucesso e não vaza no DOM.
+  assert.equal(page.find(".pn-nb-picker")[0], picker);
+  assert.equal(keyInput.value, "");
+  assert.ok(!picker.textContent.includes("sk-sintetico-123"));
+  assert.match(
+    page.find(".pn-nb-picker-msg")[0].textContent,
+    /Modelo e chave salvos/,
+  );
+  assert.match(
+    keyInput.getAttribute("placeholder"),
+    /Deixe em branco para manter a chave atual/,
+  );
+  assert.equal(page.find(".pn-nb-key-note").length, 1);
+  assert.equal(page.find(".pn-nb-delete-key-btn").length, 1);
+
+  // Salvar novamente com o campo de chave vazio mantém a chave (envia apiKey: null).
+  modelInput.value = "anthropic/claude-opus-4-1";
+  modelInput.fire("input");
+  page.find(".pn-nb-save-model-btn")[0].fire("click");
+  await flush();
+  assert.match(
+    page.find(".pn-nb-picker-msg")[0].textContent,
+    /Modelo salvo\. A próxima mensagem usa o novo modelo\./,
+  );
+
+  // Apagar chave exige dois cliques: 1º clique arma, Escape desarma sem fechar o seletor.
+  const deleteBtn = page.find(".pn-nb-delete-key-btn")[0];
+  assert.equal(deleteBtn.textContent, "Apagar chave");
+  deleteBtn.fire("click");
+  await flush();
+  assert.equal(deleteBtn.textContent, "Confirmar: apagar chave");
+  assert.ok(deleteBtn.classList.contains("is-armed"));
+  assert.equal(
+    calls.filter(([name]) => name === "delete_key").length,
+    0,
+    "primeiro clique não deve chamar nanobot_delete_key",
+  );
+
+  // Escape no botão armado desarma sem fechar o seletor.
+  deleteBtn.focus();
+  deleteBtn.fire("keydown", { key: "Escape" });
+  await flush();
+  assert.equal(page.find(".pn-nb-picker").length, 1);
+  assert.equal(deleteBtn.textContent, "Apagar chave");
+  assert.ok(!deleteBtn.classList.contains("is-armed"));
+
+  // Blur desarma o botão armado.
+  deleteBtn.fire("click");
+  assert.ok(deleteBtn.classList.contains("is-armed"));
+  deleteBtn.fire("blur");
+  assert.ok(!deleteBtn.classList.contains("is-armed"));
+  assert.equal(deleteBtn.textContent, "Apagar chave");
+
+  // Dois cliques consecutivos apagam a chave.
+  deleteBtn.fire("click");
+  assert.equal(deleteBtn.textContent, "Confirmar: apagar chave");
+  deleteBtn.fire("click");
   await flush();
   assert.equal(page.find(".pn-nb-delete-key-btn").length, 0);
 
@@ -513,11 +560,113 @@ test("seletor de modelo: abre painel com os três tipos, salva chave/modelo, apa
   await flush();
 
   assert.deepEqual(calls, [
-    ["save_key", "anthropic"],
-    ["set_model", "anthropic", "anthropic/claude-sonnet-4-5", null],
+    [
+      "set_model",
+      "anthropic",
+      "anthropic/claude-sonnet-4-5",
+      null,
+      "sk-sintetico-123",
+    ],
+    ["set_model", "anthropic", "anthropic/claude-opus-4-1", null, null],
     ["delete_key", "anthropic"],
     ["login", "openai-codex", "openai-codex/gpt-5.6-sol"],
   ]);
+});
+
+test("seletor de modelo: erro ao salvar chave preserva o valor digitado no input e trocar provedor limpa o campo e desarma exclusão", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  let rejectSave;
+  let currentStatus = readyStatus({
+    providers: sampleProviders({ custom: { configured: true } }),
+  });
+
+  fakeRust({
+    nanobot_state: () => ({ status: currentStatus, messages: [] }),
+    nanobot_set_model: (args) =>
+      new Promise((resolve, reject) => {
+        if (args.apiKey === "sk-invalida\nquebra") {
+          rejectSave = () => reject(new Error("chave de API inválida."));
+        } else {
+          currentStatus = readyStatus({
+            provider: args.provider,
+            model: args.model,
+            usesLocalOllama: false,
+            providers: sampleProviders({
+              custom: { configured: true },
+              anthropic: { configured: true },
+            }),
+          });
+          resolve(currentStatus);
+        }
+      }),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  page.find(".pn-nb-model-btn")[0].fire("click");
+  await flush();
+
+  const picker = page.find(".pn-nb-picker")[0];
+  page
+    .find(".pn-nb-provider")
+    .find((el) => el.getAttribute("data-provider") === "anthropic")
+    .fire("click");
+  await flush();
+
+  const keyInput = page.find(".pn-nb-key-input")[0];
+  keyInput.value = "sk-invalida\nquebra";
+  page.find(".pn-nb-save-model-btn")[0].fire("click");
+  await flush();
+
+  // Enquanto pickerBusy = true, o picker permanece no lugar e o valor digitado não é apagado.
+  assert.equal(page.find(".pn-nb-picker")[0], picker);
+  assert.equal(page.find(".pn-nb-key-input")[0], keyInput);
+  assert.equal(keyInput.value, "sk-invalida\nquebra");
+  assert.equal(keyInput.disabled, true);
+
+  // Rejeita com erro de validação: banner de erro aparece e o input mantém o texto para correção.
+  rejectSave();
+  await flush();
+  assert.equal(page.find(".pn-nb-picker")[0], picker);
+  assert.equal(keyInput.disabled, false);
+  assert.equal(keyInput.value, "sk-invalida\nquebra");
+  const errText = page.find(".pn-nb-picker-err")[0].textContent;
+  assert.match(errText, /Verifique a chave de API/);
+  assert.ok(!errText.includes("sk-invalida"));
+
+  // Trocar de provedor limpa o campo de chave e desarma qualquer botão de apagar chave armado.
+  page
+    .find(".pn-nb-provider")
+    .find((el) => el.getAttribute("data-provider") === "custom")
+    .fire("click");
+  await flush();
+  assert.equal(keyInput.value, "");
+  const customDeleteBtn = page.find(".pn-nb-delete-key-btn")[0];
+  customDeleteBtn.fire("click");
+  assert.ok(customDeleteBtn.classList.contains("is-armed"));
+
+  page
+    .find(".pn-nb-provider")
+    .find((el) => el.getAttribute("data-provider") === "anthropic")
+    .fire("click");
+  await flush();
+  page
+    .find(".pn-nb-provider")
+    .find((el) => el.getAttribute("data-provider") === "custom")
+    .fire("click");
+  await flush();
+  assert.ok(
+    !page.find(".pn-nb-delete-key-btn")[0].classList.contains("is-armed"),
+  );
+  assert.equal(
+    page.find(".pn-nb-delete-key-btn")[0].textContent,
+    "Apagar chave",
+  );
 });
 
 test("NB4: nota de desfecho aparece na conversa distinta de fala do dono e do nanobot", async (t) => {

@@ -38,8 +38,12 @@ export interface NanobotPaneCallbacks {
   onSelectProvider: (provider: string) => void;
   onPickerModelChange: (model: string) => void;
   onPickerApiBaseChange: (apiBase: string) => void;
-  onSaveModel: (provider: string, model: string, apiBase: string) => void;
-  onSaveKey: (provider: string, apiKey: string) => void;
+  onSaveModel: (
+    provider: string,
+    model: string,
+    apiBase: string,
+    apiKey?: string,
+  ) => boolean | Promise<boolean> | undefined;
   onDeleteKey: (provider: string) => void;
   onLogin: (provider: string, model: string) => void;
   onApproveDelegation?: (requestId: string) => void;
@@ -341,12 +345,21 @@ function providerLabel(p: NanobotProviderStatus): string {
   return p.id === "custom" ? t("OpenAI-compatible") : p.label;
 }
 
-function modelPickerPanel(
-  state: NanobotViewState,
+interface ModelPickerHandle {
+  readonly el: HTMLElement;
+  sync(state: NanobotViewState): void;
+  disarm(): boolean;
+  destroy(): void;
+}
+
+function createModelPicker(
+  initialState: NanobotViewState,
   cb: NanobotPaneCallbacks,
-): HTMLElement {
-  const providers = state.status?.providers ?? [];
-  const selected = findNanobotProvider(state.status, state.pickerProvider);
+): ModelPickerHandle {
+  let currentState = initialState;
+  let lastProviderId = initialState.pickerProvider;
+  let lastProviderIdsKey = "";
+
   const groups: Array<{
     kind: NanobotProviderStatus["kind"];
     title: string;
@@ -361,79 +374,77 @@ function modelPickerPanel(
     { kind: "local", title: t("Local") },
   ];
 
-  const radios: Array<{ id: string; el: HTMLButtonElement }> = [];
-  const groupEls = groups.map((g) => {
-    const items = providers.filter((p) => p.kind === g.kind);
-    const groupLabelId = `pn-nb-picker-group-${g.kind}`;
-    return h(
-      "div",
-      { class: "pn-nb-picker-group", "data-group": g.kind },
-      h("div", {
-        id: groupLabelId,
-        class: "pn-nb-picker-group-label",
-        text: g.title,
-      }),
-      g.note ? h("p", { class: "pn-nb-picker-note", text: g.note }) : null,
-      h(
-        "div",
-        {
-          class: "pn-nb-provider-list",
-          role: "group",
-          "aria-labelledby": groupLabelId,
-        },
-        ...items.map((p) => {
-          const active = selected?.id === p.id;
-          const badge =
-            p.kind !== "local"
-              ? h("span", {
-                  class: p.configured
-                    ? "pn-nb-provider-badge ready"
-                    : "pn-nb-provider-badge",
-                  text: p.configured ? t("Ready") : t("Set up"),
-                })
-              : null;
-          const btn = h(
-            "button",
-            {
-              type: "button",
-              role: "radio",
-              "aria-checked": String(active),
-              tabindex: active ? "0" : "-1",
-              class: active ? "pn-nb-provider on" : "pn-nb-provider",
-              "data-provider": p.id,
-              "data-focus-key": `nanobot:provider:${p.id}`,
-              disabled: state.pickerBusy,
-              onclick: () => cb.onSelectProvider(p.id),
-            },
-            h("span", { text: providerLabel(p) }),
-            badge,
-          ) as HTMLButtonElement;
-          radios.push({ id: p.id, el: btn });
-          return btn;
-        }),
-      ),
-    );
+  let radios: Array<{
+    id: string;
+    el: HTMLButtonElement;
+    badgeEl: HTMLElement | null;
+  }> = [];
+
+  const radiogroup = h("div", {
+    class: "pn-nb-radiogroup",
+    role: "radiogroup",
+    "aria-labelledby": "pn-nb-picker-title",
   });
 
-  if (
-    radios.length > 0 &&
-    !radios.some((r) => r.el.getAttribute("tabindex") === "0")
-  ) {
-    radios[0].el.setAttribute("tabindex", "0");
-    radios[0].el.tabIndex = 0;
+  function buildRadios(providers: NanobotProviderStatus[]) {
+    radios = [];
+    while (radiogroup.firstChild) radiogroup.firstChild.remove();
+    for (const g of groups) {
+      const items = providers.filter((p) => p.kind === g.kind);
+      const groupLabelId = `pn-nb-picker-group-${g.kind}`;
+      const groupEl = h(
+        "div",
+        { class: "pn-nb-picker-group", "data-group": g.kind },
+        h("div", {
+          id: groupLabelId,
+          class: "pn-nb-picker-group-label",
+          text: g.title,
+        }),
+        g.note ? h("p", { class: "pn-nb-picker-note", text: g.note }) : null,
+        h(
+          "div",
+          {
+            class: "pn-nb-provider-list",
+            role: "group",
+            "aria-labelledby": groupLabelId,
+          },
+          ...items.map((p) => {
+            const badge =
+              p.kind !== "local"
+                ? h("span", {
+                    class: p.configured
+                      ? "pn-nb-provider-badge ready"
+                      : "pn-nb-provider-badge",
+                    text: p.configured ? t("Ready") : t("Set up"),
+                  })
+                : null;
+            const btn = h(
+              "button",
+              {
+                type: "button",
+                role: "radio",
+                "aria-checked": "false",
+                tabindex: "-1",
+                class: "pn-nb-provider",
+                "data-provider": p.id,
+                "data-focus-key": `nanobot:provider:${p.id}`,
+                onclick: () => cb.onSelectProvider(p.id),
+              },
+              h("span", { text: providerLabel(p) }),
+              badge,
+            ) as HTMLButtonElement;
+            radios.push({ id: p.id, el: btn, badgeEl: badge });
+            return btn;
+          }),
+        ),
+      );
+      radiogroup.append(groupEl);
+    }
   }
 
-  const radiogroup = h(
-    "div",
-    {
-      class: "pn-nb-radiogroup",
-      role: "radiogroup",
-      "aria-labelledby": "pn-nb-picker-title",
-    },
-    ...groupEls,
-  );
   radiogroup.addEventListener("keydown", (ev: KeyboardEvent) => {
-    if (state.pickerBusy || ev.altKey || ev.ctrlKey || ev.metaKey) return;
+    if (currentState.pickerBusy || ev.altKey || ev.ctrlKey || ev.metaKey)
+      return;
     if (radios.length === 0) return;
     const activeEl = document.activeElement as HTMLElement | null;
     const currentIndex = radios.findIndex(
@@ -466,116 +477,147 @@ function modelPickerPanel(
     type: "text",
     class: "pn-nb-field-input pn-nb-model-input",
     "data-focus-key": "nanobot:picker:model",
-    placeholder: selected?.defaultModel ?? "",
     "aria-label": t("Model"),
-    disabled: state.pickerBusy,
   }) as HTMLInputElement;
-  modelInput.value = state.pickerModel;
   modelInput.addEventListener("input", () => {
     cb.onPickerModelChange(modelInput.value);
   });
-
-  const needsBase = Boolean(
-    selected && (selected.requiresApiBase || selected.kind === "local"),
+  const modelField = h(
+    "label",
+    { class: "pn-nb-field" },
+    h("span", { class: "pn-nb-field-label", text: t("Model") }),
+    modelInput,
   );
-  let baseInput: HTMLInputElement | null = null;
-  if (needsBase && selected) {
-    baseInput = h("input", {
-      type: "url",
-      class: "pn-nb-field-input pn-nb-base-input",
-      "data-focus-key": "nanobot:picker:api-base",
-      placeholder: selected.defaultApiBase || "https://api.example.com/v1",
-      "aria-label": t("API address"),
-      disabled: state.pickerBusy,
-    }) as HTMLInputElement;
-    baseInput.value = state.pickerApiBase;
-    const ref = baseInput;
-    ref.addEventListener("input", () => {
-      cb.onPickerApiBaseChange(ref.value);
-    });
-  }
 
-  let keyInput: HTMLInputElement | null = null;
-  if (selected?.kind === "api_key") {
-    keyInput = h("input", {
-      type: "password",
-      autocomplete: "off",
-      class: "pn-nb-field-input pn-nb-key-input",
-      "data-focus-key": "nanobot:picker:api-key",
-      placeholder: selected.configured
-        ? t("API key stored in Credential Manager")
-        : t("API key"),
-      "aria-label": t("API key"),
-      disabled: state.pickerBusy,
-    }) as HTMLInputElement;
-  }
+  const baseInput = h("input", {
+    type: "url",
+    class: "pn-nb-field-input pn-nb-base-input",
+    "data-focus-key": "nanobot:picker:api-base",
+    "aria-label": t("API address"),
+  }) as HTMLInputElement;
+  baseInput.addEventListener("input", () => {
+    cb.onPickerApiBaseChange(baseInput.value);
+  });
+  const baseField = h(
+    "label",
+    { class: "pn-nb-field" },
+    h("span", { class: "pn-nb-field-label", text: t("API address") }),
+    baseInput,
+  );
 
-  const actions: Array<HTMLElement | null> = [];
-  if (selected?.kind === "oauth") {
-    actions.push(
-      h("button", {
-        type: "button",
-        class: "pn-btn pn-nb-login-btn",
-        "data-focus-key": "nanobot:picker:login",
-        text: t("Sign in"),
-        disabled: state.pickerBusy || !state.status?.nanobotInstalled,
-        onclick: () => cb.onLogin(selected.cliName, modelInput.value),
-      }),
-    );
-  }
-  if (selected?.kind === "api_key" && keyInput) {
-    const ref = keyInput;
-    actions.push(
-      h("button", {
-        type: "button",
-        class: "pn-btn pn-nb-save-key-btn",
-        "data-focus-key": "nanobot:picker:save-key",
-        text: t("Save key"),
-        disabled: state.pickerBusy,
-        onclick: () => {
-          const val = ref.value;
-          ref.value = "";
-          cb.onSaveKey(selected.id, val);
-        },
-      }),
-    );
-    if (selected.configured) {
-      actions.push(
-        h("button", {
-          type: "button",
-          class: "pn-btn pn-nb-delete-key-btn",
-          "data-focus-key": "nanobot:picker:delete-key",
-          text: t("Delete key"),
-          disabled: state.pickerBusy,
-          onclick: () => cb.onDeleteKey(selected.id),
-        }),
+  const keyInput = h("input", {
+    type: "password",
+    autocomplete: "off",
+    class: "pn-nb-field-input pn-nb-key-input",
+    "data-focus-key": "nanobot:picker:api-key",
+    "aria-label": t("API key"),
+  }) as HTMLInputElement;
+  const keyField = h(
+    "label",
+    { class: "pn-nb-field" },
+    h("span", { class: "pn-nb-field-label", text: t("API key") }),
+    keyInput,
+  );
+  const keyNote = h("p", {
+    class: "pn-nb-picker-note pn-nb-key-note",
+    text: t(
+      "Saved in Credential Manager. Leave blank to keep the current key, or paste a new key to replace it.",
+    ),
+  });
+
+  const loginBtn = h("button", {
+    type: "button",
+    class: "pn-btn pn-nb-login-btn",
+    "data-focus-key": "nanobot:picker:login",
+    text: t("Sign in"),
+    onclick: () => {
+      const selected = findNanobotProvider(
+        currentState.status,
+        currentState.pickerProvider,
       );
-    }
-  }
-  if (selected) {
-    actions.push(
-      h("button", {
-        type: "button",
-        class: "pn-btn primary pn-nb-save-model-btn",
-        "data-focus-key": "nanobot:picker:save-model",
-        text: t("Save"),
-        disabled: state.pickerBusy,
-        onclick: () =>
-          cb.onSaveModel(
-            selected.id,
-            modelInput.value,
-            baseInput ? baseInput.value : "",
-          ),
-      }),
-    );
-  }
+      if (selected) cb.onLogin(selected.cliName, modelInput.value);
+    },
+  }) as HTMLButtonElement;
 
-  if (!state.pickerMessage) {
-    resetBannerDedupe("nanobot-picker-msg", "polite");
-  }
-  if (!state.pickerError) {
-    resetBannerDedupe("nanobot-picker-err", "assertive");
-  }
+  const saveBtn = h("button", {
+    type: "button",
+    class: "pn-btn primary pn-nb-save-model-btn",
+    "data-focus-key": "nanobot:picker:save-model",
+    text: t("Save"),
+    onclick: () => {
+      const selected = findNanobotProvider(
+        currentState.status,
+        currentState.pickerProvider,
+      );
+      if (!selected) return;
+      const targetProvider = selected.id;
+      const needsBase = selected.requiresApiBase || selected.kind === "local";
+      const apiBase = needsBase ? baseInput.value : "";
+      const apiKey = selected.kind === "api_key" ? keyInput.value : "";
+      const result = cb.onSaveModel(
+        targetProvider,
+        modelInput.value,
+        apiBase,
+        apiKey,
+      );
+      const clearIfSame = (ok: boolean | undefined) => {
+        if (
+          ok === true &&
+          currentState.pickerOpen &&
+          currentState.pickerProvider === targetProvider
+        ) {
+          keyInput.value = "";
+        }
+      };
+      if (typeof result === "boolean") {
+        clearIfSame(result);
+      } else if (
+        result &&
+        typeof (result as Promise<boolean>).then === "function"
+      ) {
+        void (result as Promise<boolean>).then(clearIfSame);
+      }
+    },
+  }) as HTMLButtonElement;
+
+  const deleteKeyBtn = armedActionButton({
+    idleText: t("Delete key"),
+    armedText: t("Confirm: delete key"),
+    manageBusy: false,
+    isBusy: () => currentState.pickerBusy,
+    attrs: {
+      class: "pn-btn pn-nb-delete-key-btn",
+      "data-focus-key": "nanobot:picker:delete-key",
+    },
+    onConfirm: () => {
+      const selected = findNanobotProvider(
+        currentState.status,
+        currentState.pickerProvider,
+      );
+      if (selected) cb.onDeleteKey(selected.id);
+    },
+  });
+
+  const actionsRow = h("div", { class: "pn-nb-picker-actions" });
+  const formEl = h(
+    "div",
+    { class: "pn-nb-picker-form" },
+    modelField,
+    actionsRow,
+  );
+
+  let msgBanner: HTMLElement | null = null;
+  let msgText: string | null = null;
+  let errBanner: HTMLElement | null = null;
+  let errText: string | null = null;
+
+  const closeBtn = h("button", {
+    type: "button",
+    class: "pn-btn",
+    "data-focus-key": "nanobot:picker:close",
+    text: t("Close"),
+    onclick: cb.onTogglePicker,
+  }) as HTMLButtonElement;
 
   const pickerEl = h(
     "div",
@@ -593,81 +635,228 @@ function modelPickerPanel(
         class: "pn-nb-picker-title",
         text: t("Choose model and account"),
       }),
-      h("button", {
-        type: "button",
-        class: "pn-btn",
-        "data-focus-key": "nanobot:picker:close",
-        text: t("Close"),
-        onclick: cb.onTogglePicker,
-      }),
+      closeBtn,
     ),
     radiogroup,
-    selected
-      ? h(
-          "div",
-          { class: "pn-nb-picker-form" },
-          h(
-            "label",
-            { class: "pn-nb-field" },
-            h("span", { class: "pn-nb-field-label", text: t("Model") }),
-            modelInput,
-          ),
-          baseInput
-            ? h(
-                "label",
-                { class: "pn-nb-field" },
-                h("span", {
-                  class: "pn-nb-field-label",
-                  text: t("API address"),
-                }),
-                baseInput,
-              )
-            : null,
-          keyInput
-            ? h(
-                "label",
-                { class: "pn-nb-field" },
-                h("span", { class: "pn-nb-field-label", text: t("API key") }),
-                keyInput,
-              )
-            : null,
-          state.pickerMessage
-            ? statusBanner({
-                class: "pn-nb-picker-msg",
-                text: state.pickerMessage,
-                dedupeKey: "nanobot-picker-msg",
-              })
-            : null,
-          state.pickerError
-            ? alertBanner({
-                class: "pn-nb-picker-err",
-                text: state.pickerError,
-                dedupeKey: "nanobot-picker-err",
-              })
-            : null,
-          h("div", { class: "pn-nb-picker-actions" }, ...actions),
-        )
-      : null,
   );
+
   pickerEl.addEventListener("keydown", (ev: KeyboardEvent) => {
     if (ev.key !== "Escape") return;
     ev.preventDefault();
     ev.stopPropagation();
+    if (deleteKeyBtn.state === "armed") {
+      deleteKeyBtn.disarm();
+      return;
+    }
     cb.onTogglePicker();
   });
-  return pickerEl;
+
+  function syncChildrenOrder(parent: HTMLElement, expected: HTMLElement[]) {
+    const keep = new Set(expected);
+    for (const child of Array.from(parent.children)) {
+      if (!keep.has(child as HTMLElement)) {
+        child.remove();
+      }
+    }
+    for (let i = 0; i < expected.length; i++) {
+      const node = expected[i];
+      const currentAtIdx = parent.children[i] ?? null;
+      if (currentAtIdx !== node) {
+        parent.insertBefore(node, currentAtIdx);
+      }
+    }
+  }
+
+  function sync(state: NanobotViewState) {
+    currentState = state;
+    const providers = state.status?.providers ?? [];
+    const providerIdsKey = providers.map((p) => p.id).join(",");
+    const active = document.activeElement as HTMLElement | null;
+    const focusWasInsidePicker = Boolean(active && pickerEl.contains(active));
+
+    if (providerIdsKey !== lastProviderIdsKey) {
+      buildRadios(providers);
+      lastProviderIdsKey = providerIdsKey;
+    }
+
+    const selected = findNanobotProvider(state.status, state.pickerProvider);
+    const switchedProvider = state.pickerProvider !== lastProviderId;
+    if (switchedProvider) {
+      lastProviderId = state.pickerProvider;
+      keyInput.value = "";
+      deleteKeyBtn.disarm();
+    }
+
+    const providerById = new Map(providers.map((p) => [p.id, p]));
+    let hasTabbableRadio = false;
+    for (const r of radios) {
+      const p = providerById.get(r.id);
+      const isSelected = selected?.id === r.id;
+      if (isSelected) hasTabbableRadio = true;
+      r.el.setAttribute("aria-checked", String(isSelected));
+      r.el.setAttribute("tabindex", isSelected ? "0" : "-1");
+      r.el.tabIndex = isSelected ? 0 : -1;
+      r.el.className = isSelected ? "pn-nb-provider on" : "pn-nb-provider";
+      setDisabled(r.el, state.pickerBusy);
+      if (r.badgeEl && p) {
+        r.badgeEl.className = p.configured
+          ? "pn-nb-provider-badge ready"
+          : "pn-nb-provider-badge";
+        r.badgeEl.textContent = p.configured ? t("Ready") : t("Set up");
+      }
+    }
+    if (radios.length > 0 && !hasTabbableRadio) {
+      radios[0].el.setAttribute("tabindex", "0");
+      radios[0].el.tabIndex = 0;
+    }
+
+    if (!selected) {
+      if (formEl.parentNode) formEl.remove();
+      if (!state.pickerMessage) {
+        resetBannerDedupe("nanobot-picker-msg", "polite");
+      }
+      if (!state.pickerError) {
+        resetBannerDedupe("nanobot-picker-err", "assertive");
+      }
+    } else {
+      if (formEl.parentNode !== pickerEl) {
+        pickerEl.append(formEl);
+      }
+
+      modelInput.placeholder = selected.defaultModel;
+      modelInput.setAttribute("placeholder", selected.defaultModel);
+      setDisabled(modelInput, state.pickerBusy);
+      if (switchedProvider || modelInput.value !== state.pickerModel) {
+        modelInput.value = state.pickerModel;
+      }
+
+      const needsBase = selected.requiresApiBase || selected.kind === "local";
+      if (needsBase) {
+        const basePlaceholder =
+          selected.defaultApiBase || "https://api.example.com/v1";
+        baseInput.placeholder = basePlaceholder;
+        baseInput.setAttribute("placeholder", basePlaceholder);
+        setDisabled(baseInput, state.pickerBusy);
+        if (switchedProvider || baseInput.value !== state.pickerApiBase) {
+          baseInput.value = state.pickerApiBase;
+        }
+      }
+
+      const isApiKey = selected.kind === "api_key";
+      if (isApiKey) {
+        const keyPlaceholder = selected.configured
+          ? t("Leave blank to keep the current key")
+          : t("API key");
+        keyInput.placeholder = keyPlaceholder;
+        keyInput.setAttribute("placeholder", keyPlaceholder);
+        setDisabled(keyInput, state.pickerBusy);
+      }
+
+      if (!state.pickerMessage) {
+        resetBannerDedupe("nanobot-picker-msg", "polite");
+        if (msgBanner) {
+          msgBanner.remove();
+          msgBanner = null;
+          msgText = null;
+        }
+      } else if (!msgBanner || msgText !== state.pickerMessage) {
+        if (msgBanner) msgBanner.remove();
+        msgBanner = statusBanner({
+          class: "pn-nb-picker-msg",
+          text: state.pickerMessage,
+          dedupeKey: "nanobot-picker-msg",
+        });
+        msgText = state.pickerMessage;
+      }
+
+      if (!state.pickerError) {
+        resetBannerDedupe("nanobot-picker-err", "assertive");
+        if (errBanner) {
+          errBanner.remove();
+          errBanner = null;
+          errText = null;
+        }
+      } else if (!errBanner || errText !== state.pickerError) {
+        if (errBanner) errBanner.remove();
+        errBanner = alertBanner({
+          class: "pn-nb-picker-err",
+          text: state.pickerError,
+          dedupeKey: "nanobot-picker-err",
+        });
+        errText = state.pickerError;
+      }
+
+      const expectedActions: HTMLElement[] = [];
+      if (selected.kind === "oauth") {
+        setDisabled(
+          loginBtn,
+          state.pickerBusy || !state.status?.nanobotInstalled,
+        );
+        expectedActions.push(loginBtn);
+      }
+      setDisabled(saveBtn, state.pickerBusy);
+      expectedActions.push(saveBtn);
+      if (isApiKey && selected.configured) {
+        if (state.pickerBusy) deleteKeyBtn.disarm();
+        setDisabled(deleteKeyBtn.el, state.pickerBusy);
+        expectedActions.push(deleteKeyBtn.el);
+      } else {
+        deleteKeyBtn.disarm();
+      }
+      syncChildrenOrder(actionsRow, expectedActions);
+
+      const expectedFormChildren: HTMLElement[] = [modelField];
+      if (needsBase) expectedFormChildren.push(baseField);
+      if (isApiKey) expectedFormChildren.push(keyField);
+      if (isApiKey && selected.configured) expectedFormChildren.push(keyNote);
+      if (msgBanner) expectedFormChildren.push(msgBanner);
+      if (errBanner) expectedFormChildren.push(errBanner);
+      expectedFormChildren.push(actionsRow);
+      syncChildrenOrder(formEl, expectedFormChildren);
+    }
+
+    if (focusWasInsidePicker && active) {
+      const detached = !pickerEl.contains(active);
+      const nowDisabled =
+        Boolean((active as HTMLButtonElement).disabled) ||
+        active.hasAttribute("disabled");
+      if (detached || nowDisabled) {
+        closeBtn.focus();
+      }
+    }
+  }
+
+  sync(initialState);
+
+  return {
+    el: pickerEl,
+    sync,
+    disarm() {
+      if (deleteKeyBtn.state === "armed") {
+        deleteKeyBtn.disarm();
+        return true;
+      }
+      return false;
+    },
+    destroy() {
+      keyInput.value = "";
+      deleteKeyBtn.disarm();
+      pickerEl.remove();
+    },
+  };
 }
 
 export interface NanobotPaneController {
   readonly el: HTMLElement;
   sync(state: NanobotViewState): void;
   applyEvent(state: NanobotViewState, event: NanobotStreamEvent): void;
+  disarmPicker(): boolean;
   stickToBottom(): void;
   destroy(): void;
 }
 
 function setDisabled(
-  el: HTMLButtonElement | HTMLTextAreaElement,
+  el: HTMLButtonElement | HTMLTextAreaElement | HTMLInputElement,
   disabled: boolean,
 ) {
   el.disabled = disabled;
@@ -777,7 +966,7 @@ export function createNanobotPaneController(
   let streamingEl: HTMLElement | null = null;
   let streamingTextEl: HTMLElement | null = null;
 
-  let pickerEl: HTMLElement | null = null;
+  let pickerCtrl: ModelPickerHandle | null = null;
   let lastPickerKey = "closed";
 
   let bannerEls: HTMLElement[] = [];
@@ -955,41 +1144,18 @@ export function createNanobotPaneController(
     if (!state.pickerOpen) {
       resetBannerDedupe("nanobot-picker-msg", "polite");
       resetBannerDedupe("nanobot-picker-err", "assertive");
-      if (pickerEl) {
-        pickerEl.remove();
-        pickerEl = null;
+      if (pickerCtrl) {
+        pickerCtrl.destroy();
+        pickerCtrl = null;
       }
       return;
     }
-    const active = document.activeElement as HTMLElement | null;
-    const activeKey =
-      active && pickerEl?.contains(active)
-        ? active.getAttribute("data-focus-key")
-        : null;
-    const nextPicker = modelPickerPanel(state, cb);
-    if (pickerEl) {
-      pickerEl.replaceWith(nextPicker);
-    } else {
+    if (!pickerCtrl) {
+      pickerCtrl = createModelPicker(state, cb);
       const anchor = bannerEls[0] ?? log;
-      root.insertBefore(nextPicker, anchor);
-    }
-    pickerEl = nextPicker;
-    if (activeKey) {
-      const restored = pickerEl.querySelector(
-        `[data-focus-key="${activeKey}"]`,
-      ) as HTMLElement | null;
-      if (
-        restored &&
-        !(restored as HTMLButtonElement).disabled &&
-        !restored.hasAttribute("disabled")
-      ) {
-        restored.focus();
-      } else {
-        const closeBtn = pickerEl.querySelector(
-          '[data-focus-key="nanobot:picker:close"]',
-        ) as HTMLElement | null;
-        closeBtn?.focus();
-      }
+      root.insertBefore(pickerCtrl.el, anchor);
+    } else {
+      pickerCtrl.sync(state);
     }
   }
 
@@ -1301,6 +1467,9 @@ export function createNanobotPaneController(
     el: root,
     sync,
     applyEvent,
+    disarmPicker() {
+      return pickerCtrl?.disarm() ?? false;
+    },
     stickToBottom() {
       if (!destroyed) pin.stick();
     },
@@ -1315,7 +1484,10 @@ export function createNanobotPaneController(
       delegationNodes.clear();
       streamingEl = null;
       streamingTextEl = null;
-      pickerEl = null;
+      if (pickerCtrl) {
+        pickerCtrl.destroy();
+        pickerCtrl = null;
+      }
       bannerEls = [];
       errorEl = null;
       errorTextEl = null;
