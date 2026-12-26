@@ -62,13 +62,18 @@ import {
   matchesTodoItem,
   type McAgente,
   McBridge,
+  type McCiEvidencia,
   McDelegarBridge,
   McFilaBridge,
   type McModoDelegacao,
+  type McPrRef,
   type McPreviaDelegacao,
   type McPreviaTransferencia,
   type McProjetoRegra,
   type McRegistroDelegacao,
+  type McRevisaoEstado,
+  type McSessaoEstado,
+  type McTestesLocaisEstado,
   type McVisao,
   type McVisaoFilaProjeto,
   moveTargets,
@@ -165,6 +170,7 @@ import {
   bindFieldError,
   button,
   cardHeading,
+  clearFieldError,
   contextualButton,
   contextualLabel,
   createInlineEditorScope,
@@ -1344,8 +1350,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const el = node as HTMLElement;
     if (
       columns.contains(el) &&
-      el.tagName === "TEXTAREA" &&
-      el.classList.contains("kb-draft-edit")
+      ((el.tagName === "TEXTAREA" && el.classList.contains("kb-draft-edit")) ||
+        (el.tagName === "INPUT" && el.classList.contains("kb-gate-input")))
     ) {
       return true;
     }
@@ -3552,14 +3558,23 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
               )
             : null,
           previa.aviso_base_suja
-            ? alertBanner(
-                { class: "kb-tech-panel-alert" },
-                h("span", {
-                  text: t(
-                    "Dirty base detected. Writing was refused; switch to plan only.",
-                  ),
-                }),
-              )
+            ? previa.modo === "planejar"
+              ? statusBanner(
+                  { class: "kb-tech-panel-alert", silent: true },
+                  h("span", {
+                    text: t(
+                      "Base folder has uncommitted changes. Plan-only mode is ready to launch; write mode stays blocked until the folder is clean.",
+                    ),
+                  }),
+                )
+              : alertBanner(
+                  { class: "kb-tech-panel-alert" },
+                  h("span", {
+                    text: t(
+                      "Dirty base detected. Writing was refused; switch to plan only.",
+                    ),
+                  }),
+                )
             : null,
           mcDelegarError
             ? alertBanner(
@@ -4074,6 +4089,56 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
 
   /** Gavetas que o dono abriu: o redesenho recria os cartões e não pode fechá-las. */
   const openDrawers = new Set<string>();
+  interface GateDraftState {
+    prNumber?: string;
+    reason?: string;
+  }
+  const gateDrafts = new Map<string, GateDraftState>();
+  const getGateDraft = (id: string): GateDraftState => {
+    let draft = gateDrafts.get(id);
+    if (!draft) {
+      draft = {};
+      gateDrafts.set(id, draft);
+    }
+    return draft;
+  };
+  const clearGateDraftField = (id: string, field: keyof GateDraftState) => {
+    const draft = gateDrafts.get(id);
+    if (!draft) return;
+    delete draft[field];
+    if (draft.prNumber === undefined && draft.reason === undefined) {
+      gateDrafts.delete(id);
+    }
+  };
+  interface GateFieldErrorState {
+    pr?: string;
+    reason?: string;
+  }
+  const gateFieldErrors = new Map<string, GateFieldErrorState>();
+  const setGateFieldError = (
+    id: string,
+    field: keyof GateFieldErrorState,
+    msg: string,
+  ) => {
+    let errs = gateFieldErrors.get(id);
+    if (!errs) {
+      errs = {};
+      gateFieldErrors.set(id, errs);
+    }
+    errs[field] = msg;
+  };
+  const clearGateFieldError = (
+    id: string,
+    field: keyof GateFieldErrorState,
+  ) => {
+    const errs = gateFieldErrors.get(id);
+    if (!errs || !(field in errs)) return;
+    delete errs[field];
+    if (errs.pr === undefined && errs.reason === undefined) {
+      gateFieldErrors.delete(id);
+    }
+  };
+  let pendingGateFocusKey: string | null = null;
   function keepDrawerOpen(drawer: HTMLDetailsElement, key: string) {
     drawer.open = openDrawers.has(key);
     drawer.addEventListener("toggle", () => {
@@ -4087,12 +4152,14 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       { ok: true; value: unknown } | { ok: false; error: string }
     >,
     doneMsg: string,
+    onSuccess?: () => void,
   ) {
     if (mcRecordBusy) return;
     mcRecordBusy = true;
     try {
       const res = await fn();
       if (res.ok) {
+        onSuccess?.();
         announce(doneMsg);
         await loadMc();
       } else {
@@ -4101,6 +4168,67 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     } finally {
       mcRecordBusy = false;
       draw();
+    }
+  }
+
+  function formatMcSessionState(state: McSessaoEstado): string {
+    switch (state) {
+      case "nenhuma":
+        return t("None");
+      case "aberta":
+        return t("Running");
+      case "encerrada":
+        return t("Ended");
+      case "incerta":
+        return t("Uncertain");
+    }
+  }
+
+  function formatMcPrState(state: McPrRef["estado"]): string {
+    switch (state) {
+      case "aberta":
+        return t("Pull request open");
+      case "rascunho":
+        return t("Draft");
+      case "fechada":
+        return t("Closed");
+      case "integrada":
+        return t("Merged");
+    }
+  }
+
+  function formatMcCiState(state: McCiEvidencia["estado"]): string {
+    switch (state) {
+      case "pendente":
+        return t("Pending");
+      case "verde":
+        return t("Green");
+      case "vermelho":
+        return t("Red");
+      case "desconhecido":
+        return t("Unknown");
+      case "nenhum":
+        return t("None");
+    }
+  }
+
+  function formatMcReviewState(state: McRevisaoEstado): string {
+    switch (state) {
+      case "pendente":
+        return t("Pending");
+      case "revisado":
+        return t("Reviewed");
+    }
+  }
+
+  function formatMcLocalTestsState(state: McTestesLocaisEstado): string {
+    switch (state) {
+      case "pendente":
+        return t("Pending");
+      case "passou":
+        return t("Passed");
+      case "falhou":
+        return t("Failed");
     }
   }
 
@@ -4122,10 +4250,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const gate = item.mcGate;
 
     const prText = ev.pr_ref
-      ? `${ev.pr_ref.repo}#${ev.pr_ref.number} · ${ev.pr_ref.estado} · ${shortSha(ev.pr_ref.head_sha)}`
+      ? `${ev.pr_ref.repo}#${ev.pr_ref.number} · ${formatMcPrState(ev.pr_ref.estado)} · ${shortSha(ev.pr_ref.head_sha)}`
       : t("Pending");
     const ciText = ev.ci_estado
-      ? `${ev.ci_estado.estado} · ${shortSha(ev.ci_estado.head_sha)}`
+      ? `${formatMcCiState(ev.ci_estado.estado)} · ${shortSha(ev.ci_estado.head_sha)}`
       : t("Pending");
     const aceiteText = ev.aceite_humano
       ? `${shortTime(ev.aceite_humano.aprovado_em)} · ${ev.aceite_humano.motivo}`
@@ -4134,11 +4262,23 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const signals = h(
       "ul",
       { class: "kb-gate-signals", "aria-label": t("Technical gate") },
-      h("li", { text: t("Session: {state}", { state: ev.sessao_estado }) }),
+      h("li", {
+        text: t("Session: {state}", {
+          state: formatMcSessionState(ev.sessao_estado),
+        }),
+      }),
       h("li", { text: t("PR: {state}", { state: prText }) }),
       h("li", { text: t("CI: {state}", { state: ciText }) }),
-      h("li", { text: t("Review: {state}", { state: ev.revisao_estado }) }),
-      h("li", { text: t("Local tests: {state}", { state: ev.testes_locais }) }),
+      h("li", {
+        text: t("Review: {state}", {
+          state: formatMcReviewState(ev.revisao_estado),
+        }),
+      }),
+      h("li", {
+        text: t("Local tests: {state}", {
+          state: formatMcLocalTestsState(ev.testes_locais),
+        }),
+      }),
       h("li", { text: t("Human acceptance: {state}", { state: aceiteText }) }),
       h("li", {
         text: t("Release validated: {state}", {
@@ -4210,6 +4350,15 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           )
         : null;
 
+    const draft = gateDrafts.get(item.id);
+    const fieldErrors = gateFieldErrors.get(item.id);
+    const prDraftValue =
+      draft?.prNumber !== undefined
+        ? draft.prNumber
+        : ev.pr_ref
+          ? String(ev.pr_ref.number)
+          : "";
+    const prErrorId = `kb-mc-pr-error-${item.id}`;
     const prInput = h("input", {
       type: "number",
       min: "1",
@@ -4217,9 +4366,23 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       "data-focus-key": `kb-mc-pr-input-${item.id}`,
       "aria-label": t("Link PR number"),
       placeholder: "#",
-      value: ev.pr_ref ? String(ev.pr_ref.number) : "",
+      value: prDraftValue,
     }) as HTMLInputElement;
-    if (ev.pr_ref) prInput.value = String(ev.pr_ref.number);
+    prInput.value = prDraftValue;
+    const prErrorBanner = fieldErrors?.pr
+      ? bindFieldError(prInput, fieldErrors.pr, {
+          id: prErrorId,
+          class: "kb-tech-panel-alert",
+        })
+      : null;
+    prInput.addEventListener("input", () => {
+      getGateDraft(item.id).prNumber = prInput.value;
+      if (gateFieldErrors.get(item.id)?.pr) {
+        clearGateFieldError(item.id, "pr");
+        clearFieldError(prInput, prErrorId);
+        prErrorBanner?.remove();
+      }
+    });
 
     const linkPrBtn = withFocusKey(
       contextualButton(
@@ -4228,12 +4391,21 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         () => {
           const num = Number.parseInt(prInput.value, 10);
           if (!Number.isFinite(num) || num <= 0) {
-            note.show(t("Link PR number"));
+            getGateDraft(item.id).prNumber = prInput.value;
+            setGateFieldError(item.id, "pr", t("Enter a valid PR number."));
+            openDrawers.add(`aceite:${item.id}`);
+            pendingGateFocusKey = `kb-mc-pr-input-${item.id}`;
+            draw();
             return;
           }
+          clearGateFieldError(item.id, "pr");
           void runMcGateAction(
             () => McBridge.vincularPr(item.id, num, version),
             t("Technical evidence updated."),
+            () => {
+              clearGateDraftField(item.id, "prNumber");
+              clearGateFieldError(item.id, "pr");
+            },
           );
         },
         "subtle",
@@ -4298,13 +4470,31 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     );
     reviewBtn.disabled = mcRecordBusy;
 
+    const reasonDraftValue = draft?.reason ?? "";
+    const reasonErrorId = `kb-mc-accept-reason-error-${item.id}`;
     const reasonInput = h("input", {
       type: "text",
       class: "kb-tech-input kb-gate-input",
       "data-focus-key": `kb-mc-accept-reason-${item.id}`,
       "aria-label": t("Acceptance reason"),
       placeholder: t("Acceptance reason"),
+      value: reasonDraftValue,
     }) as HTMLInputElement;
+    reasonInput.value = reasonDraftValue;
+    const reasonErrorBanner = fieldErrors?.reason
+      ? bindFieldError(reasonInput, fieldErrors.reason, {
+          id: reasonErrorId,
+          class: "kb-tech-panel-alert",
+        })
+      : null;
+    reasonInput.addEventListener("input", () => {
+      getGateDraft(item.id).reason = reasonInput.value;
+      if (gateFieldErrors.get(item.id)?.reason) {
+        clearGateFieldError(item.id, "reason");
+        clearFieldError(reasonInput, reasonErrorId);
+        reasonErrorBanner?.remove();
+      }
+    });
 
     const approveBtn = withFocusKey(
       contextualButton(
@@ -4313,12 +4503,25 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         () => {
           const reason = reasonInput.value.trim();
           if (!reason) {
-            note.show(t("Acceptance reason"));
+            getGateDraft(item.id).reason = reasonInput.value;
+            setGateFieldError(
+              item.id,
+              "reason",
+              t("Enter an acceptance reason."),
+            );
+            openDrawers.add(`aceite:${item.id}`);
+            pendingGateFocusKey = `kb-mc-accept-reason-${item.id}`;
+            draw();
             return;
           }
+          clearGateFieldError(item.id, "reason");
           void runMcGateAction(
             () => McBridge.aprovarAceite(item.id, reason, version),
             t("Technical evidence updated."),
+            () => {
+              clearGateDraftField(item.id, "reason");
+              clearGateFieldError(item.id, "reason");
+            },
           );
         },
         "subtle",
@@ -4395,7 +4598,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           if (!canConclude) return;
           void runMcGateAction(
             () => McBridge.concluir(item.id, version),
-            t("Technical evidence updated."),
+            t("Task completed."),
           );
         },
         "primary",
@@ -4428,6 +4631,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       pendenciasEl,
       nonBlockingEl,
       h("div", { class: "kb-gate-row" }, prInput, linkPrBtn),
+      prErrorBanner,
       h("div", { class: "kb-gate-row" }, testsPassBtn, testsFailBtn, reviewBtn),
       h(
         "div",
@@ -4436,6 +4640,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         approveBtn,
         reopenAcceptBtn,
       ),
+      reasonErrorBanner,
       h("div", { class: "kb-gate-row" }, releaseBtn, realTestBtn, concludeBtn),
     ) as HTMLDetailsElement;
     keepDrawerOpen(gatePanel, `aceite:${item.id}`);
@@ -5104,6 +5309,14 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       },
       { fallback: () => searchInput },
     );
+    if (pendingGateFocusKey) {
+      const targetKey = pendingGateFocusKey;
+      pendingGateFocusKey = null;
+      const target = columns.querySelector(
+        `[data-focus-key="${targetKey}"]`,
+      ) as HTMLElement | null;
+      target?.focus?.();
+    }
   }
 
   function draw() {
