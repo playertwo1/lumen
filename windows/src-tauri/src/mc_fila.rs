@@ -881,7 +881,7 @@ where
             task_id: tarefa.task_id.clone(),
             titulo,
             project_repo: tarefa.project_repo.clone(),
-            pronto_para_previa: true,
+            pronto_para_previa: tarefa.reserva.is_some(),
             recomendacao,
         });
     }
@@ -1425,6 +1425,52 @@ mod tests {
 
         tarefa.reserva.as_mut().unwrap().origem = "mcp".into();
         assert!(montar(&tarefa).is_empty());
+    }
+
+    #[test]
+    fn fila_pronto_para_previa_reflete_estado_da_reserva() {
+        let sem_reserva = tarefa("t-sem-reserva", EstadoTarefa::Pronto);
+        let mut com_reserva = tarefa("t-com-reserva", EstadoTarefa::Pronto);
+        com_reserva.reserva = Some(mc_quadro::Reserva {
+            titular_id: "hub-dono".into(),
+            origem: "manual".into(),
+            ..Default::default()
+        });
+
+        let env = EnvelopeMc {
+            projetos: vec![proj(true, false, 3, None)],
+            tarefas: vec![sem_reserva, com_reserva],
+            ..EnvelopeMc::default()
+        };
+        let visao = montar_fila_projeto(
+            &env,
+            REPO,
+            &RegrasDono::default(),
+            None,
+            &[],
+            &[AgentePermitido::Codex],
+            &[cota_ok(AgentePermitido::Codex, 80.0, 70.0)],
+            None,
+        );
+        assert_eq!(visao.itens.len(), 2);
+
+        let item_sem = visao
+            .itens
+            .iter()
+            .find(|i| i.task_id == "t-sem-reserva")
+            .expect("tarefa sem reserva continua elegivel para recomendacao");
+        assert!(!item_sem.pronto_para_previa);
+        assert_eq!(
+            item_sem.recomendacao.recomendado.as_ref().map(|r| r.agente),
+            Some(AgentePermitido::Codex)
+        );
+
+        let item_com = visao
+            .itens
+            .iter()
+            .find(|i| i.task_id == "t-com-reserva")
+            .expect("tarefa reservada pelo dono deve aparecer na fila");
+        assert!(item_com.pronto_para_previa);
     }
 
     #[test]
