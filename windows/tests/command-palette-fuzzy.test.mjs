@@ -749,3 +749,119 @@ test("CommandIndex - indexes valid GitHub repositories and skips unsafe URLs", a
     globalThis.localStorage = prevStorage;
   }
 });
+
+test("CommandPalette preserves selection and open Actions menu across async ensureLoaded, avoids nested buttons in role=option, and localizes result announcements", async () => {
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = makeStorage().storage;
+  const mount = document.createElement("div");
+  document.body.append(mount);
+
+  let resolveLoad;
+  const index = createTestIndex({
+    loadLocalData: () =>
+      new Promise((resolve) => {
+        resolveLoad = () =>
+          resolve({
+            tasks: [makeTask("t-async", "Async loaded task", false)],
+            notes: [],
+            snippets: [],
+            words: [],
+            replacements: [],
+            boardCards: [],
+            sessions: [],
+          });
+      }),
+  });
+
+  const palette = createCommandPalette({
+    index,
+    navigate: () => {},
+    setPrefs: async () => {},
+    getDictationEnabled: () => false,
+    mountTarget: mount,
+  });
+
+  try {
+    setLanguage("en");
+    palette.open();
+
+    // 1. role="option" rows must not contain nested <button> elements
+    const rowsBefore = mount.querySelectorAll('[role="option"]');
+    assert.ok(rowsBefore.length >= 2, "initial static rows rendered");
+    for (const row of rowsBefore) {
+      assert.equal(
+        row.find("button").length,
+        0,
+        "role=option must not contain nested <button> elements",
+      );
+    }
+
+    // 2. Move selection down to the second row and open its Actions menu before async load resolves
+    const scrim = mount.querySelector(".hub-palette-scrim");
+    const input = mount.querySelector(".hub-palette-input");
+    const getActiveTitle = () =>
+      mount
+        .querySelectorAll(".hub-palette-row")
+        .find((el) => el.classList.contains("active"))
+        ?.querySelector(".hub-palette-row-title")?.textContent;
+    scrim.fire("keydown", { key: "ArrowDown" });
+    const selectedTitleBefore = getActiveTitle();
+    assert.ok(selectedTitleBefore);
+
+    scrim.fire("keydown", { key: "Enter", altKey: true });
+    assert.ok(
+      mount.querySelector(".hub-palette-actions-popover"),
+      "Actions menu opened before async load",
+    );
+
+    // Resolve async ensureLoaded() -> selection and open Actions menu must remain intact
+    resolveLoad();
+    await new Promise((r) => setTimeout(r, 10));
+
+    const selectedTitleAfter = getActiveTitle();
+    assert.equal(
+      selectedTitleAfter,
+      selectedTitleBefore,
+      "async hydration preserves selected item",
+    );
+    assert.ok(
+      mount.querySelector(".hub-palette-actions-popover"),
+      "async hydration preserves open Actions menu",
+    );
+
+    // Close Actions menu via Escape
+    scrim.fire("keydown", { key: "Escape" });
+    assert.equal(mount.querySelector(".hub-palette-actions-popover"), null);
+
+    // 3. Localized result count announcements in English and Portuguese (singular and plural)
+    input.value = "#Async loaded task";
+    input.fire("input");
+    await new Promise((r) => setTimeout(r, 270));
+    const politeRegion = document.body.querySelector(
+      '[data-live-region="polite"]',
+    );
+    assert.ok(politeRegion);
+    assert.equal(politeRegion.textContent, "1 result found");
+
+    input.value = "Async loaded task";
+    input.fire("input");
+    await new Promise((r) => setTimeout(r, 270));
+    assert.equal(politeRegion.textContent, "2 results found");
+
+    setLanguage("pt-BR");
+    input.value = "#Async loaded task";
+    input.fire("input");
+    await new Promise((r) => setTimeout(r, 270));
+    assert.equal(politeRegion.textContent, "1 resultado encontrado");
+
+    input.value = "Async loaded task";
+    input.fire("input");
+    await new Promise((r) => setTimeout(r, 270));
+    assert.equal(politeRegion.textContent, "2 resultados encontrados");
+  } finally {
+    palette.destroy();
+    mount.remove();
+    setLanguage("en");
+    globalThis.localStorage = prevStorage;
+  }
+});
