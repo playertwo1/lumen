@@ -81,6 +81,7 @@ export interface MicTestController {
 export function createMicTestControl(
   ctx: HubContext,
   getMic?: () => string,
+  onTested?: () => void,
 ): MicTestController {
   let testing = false;
   let unlistenBands: (() => void) | null = null;
@@ -181,7 +182,9 @@ export function createMicTestControl(
 
       const micName = overrideMic ?? getMic?.() ?? ctx.status.prefs.mic;
       await FlowBridge.startMicTest(micName || null);
+      if (!testing || seq !== startSeq) return;
       markMicTested();
+      onTested?.();
     } catch {
       if (seq !== startSeq) return;
       await stop(false);

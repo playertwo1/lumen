@@ -14,7 +14,7 @@ import {
   effective,
   type Bindings,
 } from "../core/shortcuts";
-import { t } from "../i18n/i18n";
+import { t, tn } from "../i18n/i18n";
 import {
   trapFocus,
   wireListbox,
@@ -31,7 +31,7 @@ import {
 } from "./command-index";
 import type { MatchRange } from "./fuzzy";
 import type { HubNavigationTarget, PageId } from "./shell";
-import { contextualLabel, icon } from "./ui";
+import { icon } from "./ui";
 
 export interface CommandPaletteOptions {
   index: CommandIndex;
@@ -154,6 +154,7 @@ export function createCommandPalette(
   let actionsMenuItems: HTMLButtonElement[] = [];
   let actionsActiveIndex = 0;
   let actionsOpen = false;
+  let actionsItemId: string | null = null;
   let listboxHandle: ListboxHandle | null = null;
   let tablistHandle: TablistHandle<PaletteScope> | null = null;
   let tabButtons = new Map<PaletteScope, HTMLButtonElement>();
@@ -174,9 +175,7 @@ export function createCommandPalette(
       const msg =
         count === 0
           ? t("No results found")
-          : count === 1
-            ? "1 resultado encontrado"
-            : `${count} resultados encontrados`;
+          : tn("{count} result found", "{count} results found", count);
       announce(msg, { politeness: "polite" });
     }, 200);
     if (typeof timer === "object" && timer !== null && "unref" in timer) {
@@ -466,6 +465,7 @@ export function createCommandPalette(
   function closeActionsMenu(restoreInputFocus: boolean) {
     if (!actionsOpen) return;
     actionsOpen = false;
+    actionsItemId = null;
     actionsPopoverEl?.remove();
     actionsPopoverEl = null;
     actionsMenuItems = [];
@@ -489,6 +489,7 @@ export function createCommandPalette(
     if (actions.length === 0) return;
 
     actionsOpen = true;
+    actionsItemId = targetItem.id;
     actionsActiveIndex = 0;
     actionsMenuItems = [];
 
@@ -774,9 +775,17 @@ export function createCommandPalette(
     }
   }
 
-  function renderResults(announceCount = false) {
+  function renderResults(announceCount = false, preserveSelection = false) {
     if (!resultsEl || !inputEl) return;
-    closeActionsMenu(false);
+    const prevSelectedId =
+      preserveSelection && (selectedIndex > 0 || actionsOpen)
+        ? (renderedRows[selectedIndex]?.item.id ?? null)
+        : null;
+    const prevActionsItemId =
+      preserveSelection && actionsOpen ? actionsItemId : null;
+    if (!preserveSelection) {
+      closeActionsMenu(false);
+    }
     const rawQuery = inputEl.value ?? "";
     if (clearBtnEl) {
       clearBtnEl.style.display = rawQuery.length > 0 ? "" : "none";
@@ -810,6 +819,9 @@ export function createCommandPalette(
       .filter((group) => group.items.length > 0);
 
     if (visibleGroups.length === 0) {
+      if (actionsOpen) {
+        closeActionsMenu(true);
+      }
       selectedIndex = -1;
       resultsEl.hidden = true;
       resultsEl.style.display = "none";
@@ -901,17 +913,15 @@ export function createCommandPalette(
         });
 
         const rowActionsBtn = h(
-          "button",
+          "span",
           {
-            type: "button",
             class: "hub-palette-row-actions-btn",
-            tabindex: "-1",
-            "aria-label": contextualLabel(t("Actions"), item.title),
+            "aria-hidden": "true",
             title: `${t("Actions")} (Alt+Enter)`,
             style: "display:none",
           },
           icon("dots"),
-        ) as HTMLButtonElement;
+        );
         rowActionsBtn.addEventListener("click", (ev) => {
           ev.stopPropagation();
           selectedIndex = rowIndex;
@@ -958,8 +968,23 @@ export function createCommandPalette(
     });
 
     listboxHandle?.setExpanded(true);
-    selectedIndex = 0;
+    if (preserveSelection && prevSelectedId !== null) {
+      const preservedIdx = renderedRows.findIndex(
+        (row) => row.item.id === prevSelectedId,
+      );
+      selectedIndex = Math.max(preservedIdx, 0);
+    } else {
+      selectedIndex = 0;
+    }
     updateSelection();
+    if (preserveSelection && prevActionsItemId !== null) {
+      const stillExists = renderedRows.some(
+        (row) => row.item.id === prevActionsItemId,
+      );
+      if (!stillExists) {
+        closeActionsMenu(true);
+      }
+    }
     if (announceCount) scheduleResultAnnouncement(renderedRows.length);
   }
 
@@ -1324,7 +1349,7 @@ export function createCommandPalette(
     // Load local records asynchronously on demand without blocking typing or stealing focus.
     void opts.index.ensureLoaded().then((updated) => {
       if (opened && updated) {
-        renderResults(false);
+        renderResults(false, true);
       }
     });
   }
@@ -1374,7 +1399,7 @@ export function createCommandPalette(
       if (opened) {
         void opts.index.ensureLoaded().then((updated) => {
           if (opened && updated) {
-            renderResults(false);
+            renderResults(false, true);
           }
         });
       }

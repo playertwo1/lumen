@@ -5,12 +5,14 @@
 import { onEvent } from "../../core/bridge";
 import {
   type FlowPrefs,
+  type FlowStatus,
   type ModelsStatus,
   dictationModel,
   flowKeyId,
 } from "../../core/flow";
-import { announce } from "../../core/live-region";
+import { announce, liveBannerSlot } from "../../core/live-region";
 import { t } from "../../i18n/i18n";
+import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import {
   type MicTestController,
@@ -57,6 +59,13 @@ export async function onboardingPage(
   let state = readOnboardingState();
   let activeStep: OnboardingStepId = resolveResumeStep(state, ctx.status);
   let activeMicTest: MicTestController | null = null;
+  let refreshActiveStepStatus:
+    | ((merged: {
+        prefs: FlowPrefs;
+        models?: ModelsStatus;
+        platform: FlowStatus["platform"];
+      }) => void)
+    | null = null;
   let left = false;
 
   const syncLiveCompletion = () => {
@@ -164,46 +173,53 @@ export async function onboardingPage(
   };
 
   const renderStepper = () => {
-    clear(stepperList);
-    for (const meta of STEP_META) {
-      const isActive = meta.id === activeStep;
-      const done = isStepDone(meta.id);
-      const badge = h("span", {
-        class: done
-          ? "ob-step-badge is-done"
-          : isActive
-            ? "ob-step-badge is-active"
-            : "ob-step-badge",
-        "aria-hidden": "true",
-      });
-      if (done) {
-        badge.append(icon("check"));
-      } else {
-        badge.textContent = String(meta.index);
-      }
+    preserveFocusAroundRedraw(stepperList, () => {
+      clear(stepperList);
+      for (const meta of STEP_META) {
+        const isActive = meta.id === activeStep;
+        const done = isStepDone(meta.id);
+        const badge = h("span", {
+          class: done
+            ? "ob-step-badge is-done"
+            : isActive
+              ? "ob-step-badge is-active"
+              : "ob-step-badge",
+          "aria-hidden": "true",
+        });
+        if (done) {
+          badge.append(icon("check"));
+        } else {
+          badge.textContent = String(meta.index);
+        }
 
-      const stepBtn = h(
-        "button",
-        {
-          type: "button",
-          class: ["ob-step", isActive ? "is-active" : "", done ? "is-done" : ""]
-            .filter(Boolean)
-            .join(" "),
-          "data-onboarding-step": meta.id,
-          "data-done": String(done),
-          ...(isActive ? { "aria-current": "step" } : {}),
-          onclick: () => {
-            if (meta.id !== activeStep) {
-              goToStep(meta.id, { announceStep: true, focusHeading: true });
-            }
+        const stepBtn = h(
+          "button",
+          {
+            type: "button",
+            class: [
+              "ob-step",
+              isActive ? "is-active" : "",
+              done ? "is-done" : "",
+            ]
+              .filter(Boolean)
+              .join(" "),
+            "data-focus-key": `onboarding-step-${meta.id}`,
+            "data-onboarding-step": meta.id,
+            "data-done": String(done),
+            ...(isActive ? { "aria-current": "step" } : {}),
+            onclick: () => {
+              if (meta.id !== activeStep) {
+                goToStep(meta.id, { announceStep: true, focusHeading: true });
+              }
+            },
           },
-        },
-        badge,
-        h("span", { class: "ob-step-label", text: meta.label }),
-      );
+          badge,
+          h("span", { class: "ob-step-label", text: meta.label }),
+        );
 
-      stepperList.append(h("li", { class: "ob-step-item" }, stepBtn));
-    }
+        stepperList.append(h("li", { class: "ob-step-item" }, stepBtn));
+      }
+    });
   };
 
   const renderWelcomeStep = (): HTMLElement => {
@@ -324,12 +340,27 @@ export async function onboardingPage(
       mics.push([status.prefs.mic, status.prefs.mic]);
     }
     let selectedMic = status.prefs.mic;
-    const micTest = createMicTestControl(ctx, () => selectedMic);
+    const micTest = createMicTestControl(
+      ctx,
+      () => selectedMic,
+      () => {
+        if (left) return;
+        syncLiveCompletion();
+        renderStepper();
+      },
+    );
     activeMicTest = micTest;
+
+    const prefsError = liveBannerSlot({
+      class: "hub-note ac-error ob-prefs-error",
+      politeness: "assertive",
+      hideWhenEmpty: true,
+    });
 
     const enableSwitch = toggle(
       status.prefs.enabled,
       (on) => {
+        prefsError.clear();
         void ctx
           .setPrefs((p) => {
             p.enabled = on;
@@ -338,6 +369,16 @@ export async function onboardingPage(
             if (left) return;
             syncLiveCompletion();
             renderStepper();
+          })
+          .catch(() => {
+            if (left) return;
+            const currentEnabled = ctx.status.prefs.enabled;
+            enableSwitch.classList.toggle("on", currentEnabled);
+            enableSwitch.setAttribute("aria-checked", String(currentEnabled));
+            prefsError.show(
+              "Não foi possível salvar a preferência de ditado. Tente novamente.",
+              { force: true },
+            );
           });
       },
       "Ativar ditado",
@@ -347,12 +388,26 @@ export async function onboardingPage(
       mics,
       status.prefs.mic,
       (mic) => {
+        prefsError.clear();
         selectedMic = mic;
         void ctx
           .setPrefs((p) => {
             p.mic = mic;
           })
-          .then(() => micTest.restartIfTesting(mic));
+          .then(() => {
+            if (left) return;
+            return micTest.restartIfTesting(mic);
+          })
+          .catch(() => {
+            if (left) return;
+            const currentMic = ctx.status.prefs.mic;
+            selectedMic = currentMic;
+            micSelect.value = currentMic;
+            prefsError.show(
+              "Não foi possível salvar o microfone selecionado. Tente novamente.",
+              { force: true },
+            );
+          });
       },
       t("Microphone"),
     );
@@ -408,6 +463,7 @@ export async function onboardingPage(
           ),
           h("div", { class: "ob-model-action" }, modelControls),
         ),
+        prefsError.el,
       ),
     );
 
@@ -489,10 +545,6 @@ export async function onboardingPage(
     const status = ctx.status;
     const keyText = keyLabel(flowKeyId(status.prefs), status.platform);
     const ready = isDictationSetupComplete(status);
-    const micTest = createMicTestControl(ctx, () => ctx.status.prefs.mic);
-    activeMicTest = micTest;
-    const testBox = createDictationTestBox(keyText);
-
     const testedNote = h("div", {
       class: hasMicTested() ? "ob-test-status is-done" : "ob-test-status",
       text: hasMicTested()
@@ -509,29 +561,65 @@ export async function onboardingPage(
       }
     };
 
-    testBox.textarea.addEventListener("input", markVoiceTestedUI);
-    micTest.el.addEventListener("click", () => {
-      window.setTimeout(() => {
+    const micTest = createMicTestControl(
+      ctx,
+      () => ctx.status.prefs.mic,
+      () => {
         if (!left) markVoiceTestedUI();
-      }, 150);
+      },
+    );
+    activeMicTest = micTest;
+    const testBox = createDictationTestBox(keyText);
+
+    testBox.textarea.addEventListener("input", markVoiceTestedUI);
+
+    const readinessHint = h(
+      "div",
+      {
+        class: "ob-inline-hint",
+        ...(ready ? { hidden: true, style: "display:none" } : {}),
+      },
+      h("span", {
+        text: "Ditado ou modelo offline ainda não estão prontos. Você pode testar o microfone agora ou voltar para concluir o download depois.",
+      }),
+      button(
+        "Voltar para Ditado local",
+        () => goToStep("dictation", { announceStep: true, focusHeading: true }),
+        "subtle",
+        true,
+      ),
+    );
+    if (ready) {
+      readinessHint.hidden = true;
+      readinessHint.style.display = "none";
+    }
+
+    const headingEl = h("h2", {
+      class: "ob-card-heading",
+      text: "Testar microfone e atalho",
     });
 
-    const readinessHint = !ready
-      ? h(
-          "div",
-          { class: "ob-inline-hint" },
-          h("span", {
-            text: "Ditado ou modelo offline ainda não estão prontos. Você pode testar o microfone agora ou voltar para concluir o download depois.",
-          }),
-          button(
-            "Voltar para Ditado local",
-            () =>
-              goToStep("dictation", { announceStep: true, focusHeading: true }),
-            "subtle",
-            true,
-          ),
-        )
-      : null;
+    refreshActiveStepStatus = (merged) => {
+      const nextReady = isDictationSetupComplete(merged);
+      const wasVisible = !readinessHint.hidden;
+      const activeEl = document.activeElement as HTMLElement | null;
+      const focusInsideHint = Boolean(
+        activeEl && readinessHint.contains(activeEl),
+      );
+      readinessHint.hidden = nextReady;
+      readinessHint.style.display = nextReady ? "none" : "";
+      if (wasVisible && nextReady && focusInsideHint) {
+        headingEl.setAttribute("tabindex", "-1");
+        if (typeof headingEl.focus === "function") {
+          headingEl.focus({ preventScroll: true });
+        } else {
+          const micBtn = micTest.el.querySelector(
+            "button",
+          ) as HTMLElement | null;
+          micBtn?.focus?.({ preventScroll: true });
+        }
+      }
+    };
 
     const body = h(
       "div",
@@ -539,10 +627,7 @@ export async function onboardingPage(
       h(
         "div",
         { class: "ob-voice-head" },
-        h("h2", {
-          class: "ob-card-heading",
-          text: "Testar microfone e atalho",
-        }),
+        headingEl,
         h("kbd", { class: "ob-key-badge", text: keyText }),
       ),
       h("p", {
@@ -682,6 +767,7 @@ export async function onboardingPage(
   };
 
   const renderCard = () => {
+    refreshActiveStepStatus = null;
     clear(cardEl);
     if (activeStep === "welcome") {
       cardEl.append(renderWelcomeStep());
@@ -715,6 +801,7 @@ export async function onboardingPage(
       }
     }
     renderStepper();
+    refreshActiveStepStatus?.(merged);
   };
 
   const offPrefs = await onEvent<FlowPrefs>("flow-prefs", (prefs) => {

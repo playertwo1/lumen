@@ -11008,7 +11008,8 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   display: flex;
   align-items: flex-start;
   justify-content: center;
-  padding: 11vh 16px 16px;
+  overflow-y: auto;
+  padding: clamp(16px, 11vh, 96px) 16px 16px;
   background: rgba(0, 0, 0, 0.72);
   box-sizing: border-box;
   animation: hub-palette-scrim-in 140ms ease-out both;
@@ -11016,8 +11017,11 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 
 .hub-palette-modal {
   position: relative;
+  display: flex;
+  flex-direction: column;
   width: 100%;
   max-width: 620px;
+  max-height: calc(100vh - 32px);
   overflow: visible;
   border-radius: var(--radius-xl);
   border: 1px solid var(--hub-line-strong);
@@ -11186,7 +11190,8 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 }
 
 .hub-palette-results {
-  max-height: 400px;
+  min-height: 120px;
+  max-height: min(400px, calc(100vh - 220px));
   overflow-y: auto;
   padding: 10px;
   display: flex;
@@ -11455,6 +11460,8 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   bottom: 50px;
   z-index: 20;
   width: 256px;
+  max-height: min(320px, calc(100vh - 120px));
+  overflow-y: auto;
   padding: 6px;
   border-radius: var(--radius-lg);
   border: 1px solid var(--hub-line-strong);
