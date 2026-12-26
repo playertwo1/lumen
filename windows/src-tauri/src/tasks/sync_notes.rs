@@ -855,7 +855,7 @@ mod tests {
         // Receptor de `note` no Lumen ignora sem erro nem alteração.
         let handler = NoteSyncHandler;
         assert_eq!(handler.entity_type(), "note");
-        assert_eq!(handler.apply(&env, 1, now_ms).unwrap(), false);
+        assert!(!handler.apply(&env, 1, now_ms).unwrap());
 
         let _ = fs::remove_dir_all(&dir);
     }
