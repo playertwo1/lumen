@@ -4,6 +4,8 @@
 //! para que um rollback para versão anterior continue lendo todas as tarefas sem perda.
 //! Nenhum erro ou código aqui registra segredos ou conteúdo do usuário.
 
+#![allow(dead_code)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -463,12 +465,7 @@ impl SyncV11Store {
         }
     }
 
-    fn mark_sent_in_memory(
-        &mut self,
-        mutation_id: &str,
-        posted_at_ms: i64,
-        size_bytes: usize,
-    ) {
+    fn mark_sent_in_memory(&mut self, mutation_id: &str, posted_at_ms: i64, size_bytes: usize) {
         if let Some(idx) = self
             .state
             .outbox
@@ -641,7 +638,9 @@ pub fn replay_quarantine_for_handlers(
             continue;
         }
 
-        if entity_type == "preference" && !is_known_preference_id_str(env.payload.get("id").and_then(Value::as_str)) {
+        if entity_type == "preference"
+            && !is_known_preference_id_str(env.payload.get("id").and_then(Value::as_str))
+        {
             continue;
         }
         if !config.is_type_enabled(&entity_type) {
@@ -679,11 +678,21 @@ pub fn replay_quarantine_for_handlers(
     Ok(outcome)
 }
 
+#[allow(clippy::large_enum_variant)]
 enum PulledV11Item {
     Task(PulledItem),
-    V11 { seq: u64, envelope: SyncEnvelopeV11 },
-    Quarantine { seq: u64, mutation_id: Option<String>, raw: Value },
-    Poison { seq: u64 },
+    V11 {
+        seq: u64,
+        envelope: SyncEnvelopeV11,
+    },
+    Quarantine {
+        seq: u64,
+        mutation_id: Option<String>,
+        raw: Value,
+    },
+    Poison {
+        seq: u64,
+    },
 }
 
 fn is_known_preference_id_str(id: Option<&str>) -> bool {
@@ -1015,7 +1024,9 @@ where
             break;
         }
 
-        if stop_ack || (count_in_page < u64::from(PULL_PAGE_LIMIT_V1) && list.pending_count <= count_in_page)
+        if stop_ack
+            || (count_in_page < u64::from(PULL_PAGE_LIMIT_V1)
+                && list.pending_count <= count_in_page)
         {
             break;
         }
@@ -1560,7 +1571,12 @@ mod tests {
             self.entity_type
         }
 
-        fn apply(&self, envelope: &SyncEnvelopeV11, seq: u64, _now_ms: i64) -> Result<bool, String> {
+        fn apply(
+            &self,
+            envelope: &SyncEnvelopeV11,
+            seq: u64,
+            _now_ms: i64,
+        ) -> Result<bool, String> {
             let mut fail = self.fail_next.lock().unwrap();
             if *fail {
                 *fail = false;
@@ -1574,6 +1590,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_v11(
         store: &mut TaskStore,
         sync: &mut SyncStore,
@@ -1593,7 +1610,11 @@ mod tests {
             config,
             registry,
             now_ms,
-            |f: &mut dyn FnMut(&mut TaskStore, &mut SyncStore, &mut SyncV11Store) -> Result<(), String>| {
+            |f: &mut dyn FnMut(
+                &mut TaskStore,
+                &mut SyncStore,
+                &mut SyncV11Store,
+            ) -> Result<(), String>| {
                 let mut g = cell.lock().unwrap();
                 let (ref mut st, ref mut sy, ref mut sv) = *g;
                 f(st, sy, sv)
@@ -1667,7 +1688,14 @@ mod tests {
             .with_enabled_type("preference")
             .with_chunks_supported(true);
         run_v11(
-            &mut store, &mut sync, &mut v11, &target, &creds1, &mailbox, &config2, &registry,
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds1,
+            &mailbox,
+            &config2,
+            &registry,
             now + 2000,
         );
         assert_eq!(v11.local_peer_info().unwrap().version, 2);
@@ -1682,7 +1710,14 @@ mod tests {
             &sample_peer_info_env("phone-01", 2, vec!["task"], false, None),
         );
         let out = run_v11(
-            &mut store, &mut sync, &mut v11, &target, &creds1, &mailbox, &config2, &registry,
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds1,
+            &mailbox,
+            &config2,
+            &registry,
             now + 3000,
         );
         assert!(out.peer_info_updated);
@@ -1693,7 +1728,14 @@ mod tests {
 
         // Novo pareamento (nova sala): limpa peer_info anterior e reinicia versão local.
         run_v11(
-            &mut store, &mut sync, &mut v11, &target, &creds2, &mailbox, &config2, &registry,
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds2,
+            &mailbox,
+            &config2,
+            &registry,
             now + 4000,
         );
         assert!(v11.remote_peer_info().is_none());
@@ -1746,7 +1788,14 @@ mod tests {
         let config_on = SyncV11Config::default().with_enabled_type("preference");
 
         let out = run_v11(
-            &mut store, &mut sync, &mut v11, &target, &creds, &mailbox, &config_on, &registry,
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds,
+            &mailbox,
+            &config_on,
+            &registry,
             now + 1000,
         );
         assert_eq!(out.quarantine_replayed, 2);
@@ -1755,13 +1804,23 @@ mod tests {
         assert!(v11.has_applied("mut-pref-q02"));
         assert_eq!(
             *applied.lock().unwrap(),
-            vec![("mut-pref-q01".to_string(), 1), ("mut-pref-q02".to_string(), 2)]
+            vec![
+                ("mut-pref-q01".to_string(), 1),
+                ("mut-pref-q02".to_string(), 2)
+            ]
         );
 
         // Replay posterior com mesmo mutation_id é bloqueado.
         mailbox.push_for_pc_v11(&creds, &p1);
         run_v11(
-            &mut store, &mut sync, &mut v11, &target, &creds, &mailbox, &config_on, &registry,
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds,
+            &mailbox,
+            &config_on,
+            &registry,
             now + 2000,
         );
         assert_eq!(applied.lock().unwrap().len(), 2);
@@ -1875,7 +1934,14 @@ mod tests {
         }
         *mailbox.pending_phone_override.lock().unwrap() = Some(200);
         let out = run_v11(
-            &mut store, &mut sync, &mut v11, &target, &creds, &mailbox, &config, &registry,
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds,
+            &mailbox,
+            &config,
+            &registry,
             now + 1000,
         );
         assert_eq!(out.v11_sent, V11_MAX_PENDING_MESSAGES);
@@ -1908,13 +1974,27 @@ mod tests {
         store2.upsert_remote(task.clone()).unwrap();
         sync2.enqueue_local_mutation(&task, 0, now).unwrap();
         let out_507 = run_v11(
-            &mut store2, &mut sync2, &mut v11_2, &target, &creds, &mailbox2, &config, &registry,
+            &mut store2,
+            &mut sync2,
+            &mut v11_2,
+            &target,
+            &creds,
+            &mailbox2,
+            &config,
+            &registry,
             now,
         );
         assert_eq!(out_507.base.pause, Some(SyncPauseReason::Backoff));
         assert_eq!(sync2.outbox().len(), 1);
         let out_retry = run_v11(
-            &mut store2, &mut sync2, &mut v11_2, &target, &creds, &mailbox2, &config, &registry,
+            &mut store2,
+            &mut sync2,
+            &mut v11_2,
+            &target,
+            &creds,
+            &mailbox2,
+            &config,
+            &registry,
             now + 1000,
         );
         assert_eq!(out_retry.base.pause, None);
@@ -1951,7 +2031,10 @@ mod tests {
         fs::remove_file(dir.join(V11_SYNC_FILENAME)).unwrap();
         let reloaded = SyncStore::load_at(dir.clone());
         assert_eq!(reloaded.device_id_str(), device_id);
-        assert_eq!(reloaded.status(true).state, super::super::sync::TaskSyncState::Synced);
+        assert_eq!(
+            reloaded.status(true).state,
+            super::super::sync::TaskSyncState::Synced
+        );
 
         let _ = fs::remove_dir_all(dir);
     }

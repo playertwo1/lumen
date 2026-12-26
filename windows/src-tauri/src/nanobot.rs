@@ -698,6 +698,7 @@ fn apply_provider_config_at(
     Ok(cfg_path)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn apply_provider_model_and_key_at(
     home: &Path,
     hook_exe: &Path,
