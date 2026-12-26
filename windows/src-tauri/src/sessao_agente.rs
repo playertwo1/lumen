@@ -89,6 +89,7 @@ pub struct SnapshotSessao {
 /// Dados internos necessários para disparar o próximo turno fora do lock do gerenciador.
 #[derive(Clone)]
 pub struct TurnoPreparado {
+    #[allow(dead_code)]
     pub sessao_id: String,
     pub agente: AgenteSessao,
     pub pasta: String,
