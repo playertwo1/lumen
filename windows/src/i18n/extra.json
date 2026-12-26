@@ -16188,6 +16188,66 @@
       "ko": "키 삭제",
       "ja": "キーを削除"
     },
+    "Confirm: delete key": {
+      "pt-BR": "Confirmar: apagar chave",
+      "zh-Hans": "确认：删除密钥",
+      "hi": "पुष्टि करें: कुंजी हटाएँ",
+      "es": "Confirmar: eliminar clave",
+      "ar": "تأكيد: حذف المفتاح",
+      "fr": "Confirmer : supprimer la clé",
+      "bn": "নিশ্চিত করুন: কী মুছুন",
+      "ru": "Подтвердить: удалить ключ",
+      "id": "Konfirmasi: hapus kunci",
+      "de": "Bestätigen: Schlüssel löschen",
+      "tr": "Onayla: anahtarı sil",
+      "ko": "확인: 키 삭제",
+      "ja": "確認：キーを削除"
+    },
+    "Leave blank to keep the current key": {
+      "pt-BR": "Deixe em branco para manter a chave atual",
+      "zh-Hans": "留空以保留当前密钥",
+      "hi": "मौजूदा कुंजी बनाए रखने के लिए खाली छोड़ें",
+      "es": "Déjalo en blanco para conservar la clave actual",
+      "ar": "اتركه فارغاً للاحتفاظ بالمفتاح الحالي",
+      "fr": "Laissez vide pour conserver la clé actuelle",
+      "bn": "বর্তমান কী রাখতে খালি রাখুন",
+      "ru": "Оставьте пустым, чтобы сохранить текущий ключ",
+      "id": "Biarkan kosong untuk mempertahankan kunci saat ini",
+      "de": "Leer lassen, um den aktuellen Schlüssel zu behalten",
+      "tr": "Mevcut anahtarı korumak için boş bırakın",
+      "ko": "현재 키를 유지하려면 비워 두세요",
+      "ja": "現在のキーを維持するには空のままにしてください"
+    },
+    "Saved in Credential Manager. Leave blank to keep the current key, or paste a new key to replace it.": {
+      "pt-BR": "Salva no Credential Manager. Deixe em branco para manter a chave atual ou cole uma nova chave para substituí-la.",
+      "zh-Hans": "已保存在凭据管理器中。留空以保留当前密钥，或粘贴新密钥以替换。",
+      "hi": "Credential Manager में सहेजी गई है। मौजूदा कुंजी बनाए रखने के लिए खाली छोड़ें, या बदलने के लिए नई कुंजी पेस्ट करें।",
+      "es": "Guardada en el Administrador de credenciales. Déjalo en blanco para conservar la clave actual o pega una clave nueva para reemplazarla.",
+      "ar": "محفوظ في مدير بيانات الاعتماد. اتركه فارغاً للاحتفاظ بالمفتاح الحالي، أو الصق مفتاحاً جديداً لاستبداله.",
+      "fr": "Enregistrée dans le Gestionnaire d'identifiants. Laissez vide pour conserver la clé actuelle ou collez une nouvelle clé pour la remplacer.",
+      "bn": "Credential Manager-এ সংরক্ষিত আছে। বর্তমান কী রাখতে খালি রাখুন, বা প্রতিস্থাপন করতে নতুন কী পেস্ট করুন।",
+      "ru": "Сохранено в Диспетчере учётных данных. Оставьте пустым, чтобы сохранить текущий ключ, или вставьте новый для замены.",
+      "id": "Tersimpan di Credential Manager. Biarkan kosong untuk mempertahankan kunci saat ini, atau tempel kunci baru untuk menggantinya.",
+      "de": "In der Anmeldeinformationsverwaltung gespeichert. Leer lassen, um den aktuellen Schlüssel zu behalten, oder neuen Schlüssel zum Ersetzen einfügen.",
+      "tr": "Credential Manager'da kayıtlı. Mevcut anahtarı korumak için boş bırakın veya değiştirmek için yeni bir anahtar yapıştırın.",
+      "ko": "자격 증명 관리자에 저장됨. 현재 키를 유지하려면 비워 두거나, 새 키를 붙여넣어 교체하세요.",
+      "ja": "資格情報マネージャーに保存されています。現在のキーを維持するには空のままにし、置き換えるには新しいキーを貼り付けてください。"
+    },
+    "Model and key saved. The next message uses the new model.": {
+      "pt-BR": "Modelo e chave salvos. A próxima mensagem usa o novo modelo.",
+      "zh-Hans": "模型和密钥已保存。下一条消息将使用新模型。",
+      "hi": "मॉडल और कुंजी सहेजे गए। अगला संदेश नए मॉडल का उपयोग करेगा।",
+      "es": "Modelo y clave guardados. El próximo mensaje usará el nuevo modelo.",
+      "ar": "تم حفظ النموذج والمفتاح. ستستخدم الرسالة التالية النموذج الجديد.",
+      "fr": "Modèle et clé enregistrés. Le prochain message utilisera le nouveau modèle.",
+      "bn": "মডেল এবং কী সংরক্ষিত হয়েছে। পরবর্তী বার্তা নতুন মডেল ব্যবহার করবে।",
+      "ru": "Модель и ключ сохранены. Следующее сообщение будет использовать новую модель.",
+      "id": "Model dan kunci disimpan. Pesan berikutnya menggunakan model baru.",
+      "de": "Modell und Schlüssel gespeichert. Die nächste Nachricht nutzt das neue Modell.",
+      "tr": "Model ve anahtar kaydedildi. Sonraki mesaj yeni modeli kullanacak.",
+      "ko": "모델과 키가 저장되었습니다. 다음 메시지는 새 모델을 사용합니다.",
+      "ja": "モデルとキーを保存しました。次のメッセージから新しいモデルが使われます。"
+    },
     "API address": {
       "pt-BR": "Endereço da API",
       "zh-Hans": "API 地址",
@@ -16203,21 +16263,6 @@
       "ko": "API 주소",
       "ja": "API アドレス"
     },
-    "API key stored in Credential Manager": {
-      "pt-BR": "Chave salva no Credential Manager",
-      "zh-Hans": "密钥已保存在凭据管理器中",
-      "hi": "API कुंजी Credential Manager में सहेजी गई है",
-      "es": "Clave guardada en el Administrador de credenciales",
-      "ar": "مفتاح API محفوظ في مدير بيانات الاعتماد",
-      "fr": "Clé enregistrée dans le Gestionnaire d'identifiants",
-      "bn": "API কী Credential Manager-এ সংরক্ষিত আছে",
-      "ru": "Ключ сохранён в Диспетчере учётных данных",
-      "id": "Kunci API tersimpan di Credential Manager",
-      "de": "Schlüssel im Anmeldeinformationsverwaltung gespeichert",
-      "tr": "API anahtarı Credential Manager'da kayıtlı",
-      "ko": "API 키가 자격 증명 관리자에 저장됨",
-      "ja": "API キーは資格情報マネージャーに保存されています"
-    },
     "Model saved. The next message uses the new model.": {
       "pt-BR": "Modelo salvo. A próxima mensagem usa o novo modelo.",
       "zh-Hans": "模型已保存。下一条消息将使用新模型。",
@@ -16232,21 +16277,6 @@
       "tr": "Model kaydedildi. Sonraki mesaj yeni modeli kullanacak.",
       "ko": "모델이 저장되었습니다. 다음 메시지는 새 모델을 사용합니다.",
       "ja": "モデルを保存しました。次のメッセージから新しいモデルが使われます。"
-    },
-    "Key saved in Credential Manager.": {
-      "pt-BR": "Chave salva no Credential Manager.",
-      "zh-Hans": "密钥已保存到凭据管理器。",
-      "hi": "कुंजी Credential Manager में सहेजी गई।",
-      "es": "Clave guardada en el Administrador de credenciales.",
-      "ar": "تم حفظ المفتاح في مدير بيانات الاعتماد.",
-      "fr": "Clé enregistrée dans le Gestionnaire d'identifiants.",
-      "bn": "কী Credential Manager-এ সংরক্ষিত হয়েছে।",
-      "ru": "Ключ сохранён в Диспетчере учётных данных.",
-      "id": "Kunci disimpan di Credential Manager.",
-      "de": "Schlüssel in der Anmeldeinformationsverwaltung gespeichert.",
-      "tr": "Anahtar Credential Manager'a kaydedildi.",
-      "ko": "키가 자격 증명 관리자에 저장되었습니다.",
-      "ja": "キーを資格情報マネージャーに保存しました。"
     },
     "Key deleted.": {
       "pt-BR": "Chave apagada.",
@@ -16277,21 +16307,6 @@
       "tr": "Giriş bir konsol penceresinde açıldı. Giriş yaptıktan sonra Tekrar kontrol et'e tıklayın.",
       "ko": "콘솔 창에서 로그인을 열었습니다. 로그인한 뒤 다시 확인을 클릭하세요.",
       "ja": "コンソール ウィンドウでログインを開きました。サインイン後、「再確認」をクリックしてください。"
-    },
-    "Enter the API key first.": {
-      "pt-BR": "Informe a chave de API primeiro.",
-      "zh-Hans": "请先输入 API 密钥。",
-      "hi": "पहले API कुंजी दर्ज करें।",
-      "es": "Introduce primero la clave de API.",
-      "ar": "أدخل مفتاح API أولاً.",
-      "fr": "Saisissez d'abord la clé API.",
-      "bn": "আগে API কী লিখুন।",
-      "ru": "Сначала введите ключ API.",
-      "id": "Masukkan kunci API terlebih dahulu.",
-      "de": "Geben Sie zuerst den API-Schlüssel ein.",
-      "tr": "Önce API anahtarını girin.",
-      "ko": "먼저 API 키를 입력하세요.",
-      "ja": "先に API キーを入力してください。"
     },
     "Enter the model name.": {
       "pt-BR": "Informe o nome do modelo.",

@@ -698,6 +698,37 @@ fn apply_provider_config_at(
     Ok(cfg_path)
 }
 
+fn apply_provider_model_and_key_at(
+    home: &Path,
+    hook_exe: &Path,
+    provider: &str,
+    model: &str,
+    api_base: Option<&str>,
+    api_key: Option<&str>,
+    read_secret: impl Fn(&str) -> Option<String>,
+    write_secret: impl Fn(&str, &str) -> Result<(), String>,
+) -> Result<PathBuf, String> {
+    let def = find_provider(provider).ok_or_else(|| "provedor não suportado.".to_string())?;
+    let has_key = match def.kind {
+        ProviderKind::ApiKey => {
+            let new_key = match api_key {
+                Some(raw) if !raw.trim().is_empty() => Some(validate_api_key(raw)?),
+                _ => None,
+            };
+            if let Some(clean_key) = new_key {
+                let _ = validate_model(model)?;
+                let _ = validate_api_base(api_base, def.requires_api_base, true)?;
+                write_secret(def.secret_key, &clean_key)?;
+                true
+            } else {
+                read_secret(def.secret_key).is_some()
+            }
+        }
+        _ => false,
+    };
+    apply_provider_config_at(home, hook_exe, def.id, model, api_base, has_key)
+}
+
 fn set_provider_key_ref_at(
     home: &Path,
     hook_exe: &Path,
@@ -2384,23 +2415,21 @@ pub async fn nanobot_set_model(
     provider: String,
     model: String,
     api_base: Option<String>,
+    api_key: Option<String>,
 ) -> Result<NanobotStatus, String> {
     window_guard::only_hub(&window)?;
     nanobot.ensure_idle()?;
-    let def = find_provider(&provider).ok_or_else(|| "provedor não suportado.".to_string())?;
-    let has_key = match def.kind {
-        ProviderKind::ApiKey => secrets::get_internal(def.secret_key).is_some(),
-        _ => false,
-    };
     let home = home_dir();
     let hook_exe = crate::settings::hook_exe_path();
-    apply_provider_config_at(
+    apply_provider_model_and_key_at(
         &home,
         &hook_exe,
-        def.id,
+        &provider,
         &model,
         api_base.as_deref(),
-        has_key,
+        api_key.as_deref(),
+        secrets::get_internal,
+        secrets::set_internal,
     )?;
     nanobot.close_session().await;
     nanobot.set_error(None);
@@ -2947,6 +2976,106 @@ rl.on('line', (line) => {
         let fake_bad_key = "sk-segredo\nquebra";
         let key_err = validate_api_key(fake_bad_key).unwrap_err();
         assert!(!key_err.contains("sk-segredo"));
+
+        // Salvar modelo + chave em um passo valida e grava o segredo antes de aplicar o config.
+        let stored = std::cell::RefCell::new(std::collections::HashMap::<String, String>::new());
+        let bad_res = apply_provider_model_and_key_at(
+            &dir.path,
+            &hook_exe,
+            "anthropic",
+            "anthropic/claude-sonnet-4-5",
+            None,
+            Some(fake_bad_key),
+            |k| stored.borrow().get(k).cloned(),
+            |k, v| {
+                stored.borrow_mut().insert(k.to_string(), v.to_string());
+                Ok(())
+            },
+        );
+        assert!(bad_res.is_err());
+        assert!(stored.borrow().is_empty());
+
+        let ok_cfg = apply_provider_model_and_key_at(
+            &dir.path,
+            &hook_exe,
+            "anthropic",
+            "anthropic/claude-sonnet-4-5",
+            None,
+            Some("  sk-sintetico-inicial  "),
+            |k| stored.borrow().get(k).cloned(),
+            |k, v| {
+                stored.borrow_mut().insert(k.to_string(), v.to_string());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            stored
+                .borrow()
+                .get("nanobot_anthropic_api_key")
+                .map(String::as_str),
+            Some("sk-sintetico-inicial")
+        );
+        let ok_parsed: Value =
+            serde_json::from_str(&std::fs::read_to_string(&ok_cfg).unwrap()).unwrap();
+        assert_eq!(
+            ok_parsed
+                .pointer("/agents/defaults/model")
+                .and_then(Value::as_str),
+            Some("anthropic/claude-sonnet-4-5")
+        );
+        assert_eq!(
+            ok_parsed
+                .pointer("/providers/anthropic/apiKey")
+                .and_then(Value::as_str),
+            Some("${ANTHROPIC_API_KEY}")
+        );
+
+        // Provedor já configurado com campo de chave vazio preserva o segredo e atualiza o modelo.
+        apply_provider_model_and_key_at(
+            &dir.path,
+            &hook_exe,
+            "anthropic",
+            "anthropic/claude-opus-4-1",
+            None,
+            Some("   "),
+            |k| stored.borrow().get(k).cloned(),
+            |k, v| {
+                stored.borrow_mut().insert(k.to_string(), v.to_string());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            stored
+                .borrow()
+                .get("nanobot_anthropic_api_key")
+                .map(String::as_str),
+            Some("sk-sintetico-inicial")
+        );
+
+        // Provedor já configurado com chave nova substitui o segredo e atualiza o modelo.
+        apply_provider_model_and_key_at(
+            &dir.path,
+            &hook_exe,
+            "anthropic",
+            "anthropic/claude-sonnet-4-5",
+            None,
+            Some("sk-sintetico-rotacionada"),
+            |k| stored.borrow().get(k).cloned(),
+            |k, v| {
+                stored.borrow_mut().insert(k.to_string(), v.to_string());
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            stored
+                .borrow()
+                .get("nanobot_anthropic_api_key")
+                .map(String::as_str),
+            Some("sk-sintetico-rotacionada")
+        );
 
         // Custom com URL válida grava apiBase e preserva endurecimento.
         let cfg_path = apply_provider_config_at(

@@ -1839,11 +1839,17 @@ export const NanobotBridge = {
   send: (text: string) => callOrThrow<NanobotSendAck>("nanobot_send", { text }),
   stop: () => callOrThrow<void>("nanobot_stop"),
   clear: () => callOrThrow<void>("nanobot_clear"),
-  setModel: (provider: string, model: string, apiBase: string | null) =>
+  setModel: (
+    provider: string,
+    model: string,
+    apiBase: string | null,
+    apiKey: string | null = null,
+  ) =>
     callOrThrow<NanobotStatus>("nanobot_set_model", {
       provider,
       model,
       apiBase,
+      apiKey,
     }),
   saveKey: (provider: string, apiKey: string) =>
     callOrThrow<NanobotStatus>("nanobot_save_key", { provider, apiKey }),

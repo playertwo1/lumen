@@ -4645,6 +4645,10 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   align-items: center;
 }
 
+.pn-nb-delete-key-btn {
+  margin-left: auto;
+}
+
 .pn-nb-picker-msg {
   padding: 6px 9px;
   border-radius: var(--radius-md);

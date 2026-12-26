@@ -1161,9 +1161,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       onPickerApiBaseChange: (pickerApiBase) => {
         st.nanobot = { ...st.nanobot, pickerApiBase };
       },
-      onSaveModel: (provider, model, apiBase) =>
-        void saveNanobotModel(provider, model, apiBase),
-      onSaveKey: (provider, apiKey) => void saveNanobotKey(provider, apiKey),
+      onSaveModel: (provider, model, apiBase, apiKey) =>
+        saveNanobotModel(provider, model, apiBase, apiKey),
       onDeleteKey: (provider) => void deleteNanobotKey(provider),
       onLogin: (provider, model) => void loginNanobot(provider, model),
       onApproveDelegation: (requestId) =>
@@ -1360,7 +1359,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     provider: string,
     model: string,
     apiBase: string,
-  ) {
+    apiKey = "",
+  ): Promise<boolean> {
     const mine = st;
     const cleanModel = model.trim();
     if (!cleanModel) {
@@ -1371,9 +1371,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerMessage: null,
       };
       syncNanobotPane(false);
-      return;
+      return false;
     }
     const cleanBase = apiBase.trim();
+    const hasNewKey = apiKey.trim().length > 0;
     st.nanobot = {
       ...st.nanobot,
       pickerBusy: true,
@@ -1386,20 +1387,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         provider,
         cleanModel,
         cleanBase ? cleanBase : null,
+        hasNewKey ? apiKey : null,
       );
-      if (!shown || st !== mine) return;
+      if (!shown || st !== mine) return false;
       st.nanobot = {
         ...st.nanobot,
         status,
         pickerBusy: false,
         pickerModel: status.model,
         pickerApiBase: status.apiBase || cleanBase,
-        pickerMessage: t("Model saved. The next message uses the new model."),
+        pickerMessage: hasNewKey
+          ? t("Model and key saved. The next message uses the new model.")
+          : t("Model saved. The next message uses the new model."),
         pickerError: null,
       };
       syncNanobotPane(false);
+      return true;
     } catch (err) {
-      if (!shown || st !== mine) return;
+      if (!shown || st !== mine) return false;
       st.nanobot = {
         ...st.nanobot,
         pickerBusy: false,
@@ -1407,48 +1412,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerMessage: null,
       };
       syncNanobotPane(false);
-    }
-  }
-
-  async function saveNanobotKey(provider: string, apiKey: string) {
-    const mine = st;
-    if (!apiKey.trim()) {
-      resetBannerDedupe("nanobot-picker-err", "assertive");
-      st.nanobot = {
-        ...st.nanobot,
-        pickerError: t("Enter the API key first."),
-        pickerMessage: null,
-      };
-      syncNanobotPane(false);
-      return;
-    }
-    st.nanobot = {
-      ...st.nanobot,
-      pickerBusy: true,
-      pickerError: null,
-      pickerMessage: null,
-    };
-    syncNanobotPane(false);
-    try {
-      const status = await NanobotBridge.saveKey(provider, apiKey);
-      if (!shown || st !== mine) return;
-      st.nanobot = {
-        ...st.nanobot,
-        status,
-        pickerBusy: false,
-        pickerMessage: t("Key saved in Credential Manager."),
-        pickerError: null,
-      };
-      syncNanobotPane(false);
-    } catch (err) {
-      if (!shown || st !== mine) return;
-      st.nanobot = {
-        ...st.nanobot,
-        pickerBusy: false,
-        pickerError: failureText(err),
-        pickerMessage: null,
-      };
-      syncNanobotPane(false);
+      return false;
     }
   }
 
@@ -7661,6 +7625,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return;
     }
     if (area === "agentes" && st.nanobot.pickerOpen) {
+      if (nanobotController?.disarmPicker()) return;
       toggleNanobotPicker();
       return;
     }
