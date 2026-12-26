@@ -40,7 +40,7 @@ pub mod reserva;
 pub mod silencio;
 pub mod sugestao;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
@@ -1260,10 +1260,42 @@ pub fn build_view_with_all_sources(
     now: i64,
     brain: Status,
 ) -> View {
+    build_view_with_all_sources_and_snoozed(
+        store,
+        mail,
+        tasks,
+        routines,
+        state,
+        policy,
+        held_raw,
+        now,
+        brain,
+        &HashSet::new(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_view_with_all_sources_and_snoozed(
+    store: Option<&Store>,
+    mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
+    tasks: Option<&[crate::tasks::model::TodoItem]>,
+    routines: Option<&[crate::rotinas::modelo::Rotina]>,
+    state: &State,
+    policy: Option<&politica::PolicyState>,
+    held_raw: &[Aviso],
+    now: i64,
+    brain: Status,
+    snoozed: &HashSet<String>,
+) -> View {
     let mut avisos: Vec<AvisoView> = state
         .avisos
         .iter()
-        .filter(|a| a.state == AState::New)
+        .filter(|a| {
+            a.state == AState::New
+                && !crate::prepared_actions::is_notice_snoozed_in(
+                    &a.key, a.kind, &a.chat_id, snoozed,
+                )
+        })
         .map(|a| aviso_view(store, mail, tasks, routines, state, a, now))
         .collect();
     avisos.sort_by_key(|a| std::cmp::Reverse(a.at_ms));
@@ -1353,6 +1385,7 @@ pub fn build_view_with_all_sources(
 
 fn current_view() -> View {
     let now = SystemClock.now_ms();
+    let snoozed = crate::prepared_actions::active_snoozed_hashes(now);
     let brain = resposta::status();
     let mail = crate::mail::nativo::followup::cached_snapshot();
     let tasks = crate::tasks::all_open_and_done();
@@ -1360,7 +1393,7 @@ fn current_view() -> View {
     crate::whatsapp::pessoal::with_store(|store| {
         let rt = runtime();
         politica::with_policy(|policy| {
-            build_view_with_all_sources(
+            build_view_with_all_sources_and_snoozed(
                 Some(store),
                 mail.as_ref(),
                 tasks.as_deref(),
@@ -1370,6 +1403,7 @@ fn current_view() -> View {
                 &rt.held,
                 now,
                 brain,
+                &snoozed,
             )
         })
     })
@@ -1377,7 +1411,7 @@ fn current_view() -> View {
         // Sem a cópia do WhatsApp aberta: ainda resolve promessas, cobranças e sugestões locais.
         let rt = runtime();
         politica::with_policy(|policy| {
-            build_view_with_all_sources(
+            build_view_with_all_sources_and_snoozed(
                 None,
                 mail.as_ref(),
                 tasks.as_deref(),
@@ -1387,6 +1421,7 @@ fn current_view() -> View {
                 &rt.held,
                 now,
                 Status::Idle,
+                &snoozed,
             )
         })
     })
@@ -1405,10 +1440,19 @@ fn change(f: impl FnOnce(&mut State) -> Result<(), String>) -> Result<View, Stri
 
 /// Conta avisos ativos (`New`) + promessas abertas (`Open` ou `Reminded`) sem montar visões.
 pub(crate) fn count_pending(state: &State) -> usize {
+    count_pending_excluding_snoozed(state, &HashSet::new())
+}
+
+fn count_pending_excluding_snoozed(state: &State, snoozed: &HashSet<String>) -> usize {
     let active_notices = state
         .avisos
         .iter()
-        .filter(|a| a.state == AState::New)
+        .filter(|a| {
+            a.state == AState::New
+                && !crate::prepared_actions::is_notice_snoozed_in(
+                    &a.key, a.kind, &a.chat_id, snoozed,
+                )
+        })
         .count();
     let open_promises = state
         .promises
@@ -1420,8 +1464,9 @@ pub(crate) fn count_pending(state: &State) -> usize {
 
 /// Contagem leve de avisos e promessas pendentes para a barra lateral do Hub.
 pub(crate) fn sidebar_pending_count() -> usize {
+    let snoozed = crate::prepared_actions::active_snoozed_hashes(SystemClock.now_ms());
     let rt = runtime();
-    count_pending(&rt.state)
+    count_pending_excluding_snoozed(&rt.state, &snoozed)
 }
 
 #[tauri::command]
@@ -4841,5 +4886,156 @@ mod tests {
                 .state,
             AState::Dismissed
         );
+    }
+
+    #[test]
+    fn dismiss_notice_in_clears_all_four_notice_backed_origin_keys() {
+        let mut state = State::default();
+        let now = 1_700_000_000_000;
+        for (key, kind, chat_id) in [
+            ("espera:c1:m1", Kind::Waiting, "c1"),
+            ("cobrar:c2:m2", Kind::FollowUp, "c2"),
+            ("cobrar:em-abc:em-1", Kind::FollowUp, "em-abc"),
+            ("sug:agenda:ev-1", Kind::Suggestion, ""),
+            ("cobrar:em-abcd:em-2", Kind::FollowUp, "em-abcd"),
+        ] {
+            state.push_aviso(Aviso {
+                key: key.into(),
+                kind,
+                chat_id: chat_id.into(),
+                ref_id: "r1".into(),
+                at_ms: now,
+                state: AState::New,
+            });
+        }
+
+        for origin_key in [
+            "espera:c1:m1",
+            "cobrar:c2:m2",
+            "cobrar:em-abc:",
+            "sug:agenda:ev-1",
+        ] {
+            assert!(
+                dismiss_notice_in(&mut state, origin_key),
+                "esperava descartar {origin_key}"
+            );
+            assert!(
+                !dismiss_notice_in(&mut state, origin_key),
+                "descarte repetido de {origin_key} deve ser idempotente"
+            );
+        }
+
+        for key in [
+            "espera:c1:m1",
+            "cobrar:c2:m2",
+            "cobrar:em-abc:em-1",
+            "sug:agenda:ev-1",
+        ] {
+            assert_eq!(
+                state.avisos.iter().find(|a| a.key == key).unwrap().state,
+                AState::Dismissed
+            );
+        }
+        assert_eq!(
+            state
+                .avisos
+                .iter()
+                .find(|a| a.key == "cobrar:em-abcd:em-2")
+                .unwrap()
+                .state,
+            AState::New
+        );
+    }
+
+    #[test]
+    fn snoozed_notices_are_hidden_from_view_and_pending_count_until_expiry_while_staying_new() {
+        let mut state = State::default();
+        let now = 1_700_000_000_000;
+        let hour = 60 * 60 * 1_000;
+        for (key, kind, chat_id) in [
+            ("espera:c1:m1", Kind::Waiting, "c1"),
+            ("cobrar:c2:m2", Kind::FollowUp, "c2"),
+            ("cobrar:em-abc:em-1", Kind::FollowUp, "em-abc"),
+            ("sug:agenda:ev-1", Kind::Suggestion, ""),
+            ("sug:rotina:r1", Kind::Suggestion, ""),
+        ] {
+            state.push_aviso(Aviso {
+                key: key.into(),
+                kind,
+                chat_id: chat_id.into(),
+                ref_id: "r1".into(),
+                at_ms: now,
+                state: AState::New,
+            });
+        }
+
+        let pa_store = crate::prepared_actions::PreparedActionStore::new();
+        for (i, idempotency_key) in [
+            "proativo:waiting:espera:c1:m1",
+            "proativo:wa-followup:cobrar:c2:m2",
+            "proativo:email-followup:em-abc",
+            "proativo:agenda:ev-1",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let spec = crate::prepared_actions::PreparedActionSpec {
+                idempotency_key: idempotency_key.to_string(),
+                source: crate::prepared_actions::ActionSource::Promise,
+                kind: crate::prepared_actions::PreparedActionKind::InspectTarget,
+                title: "Cartão sintético".to_string(),
+                context: "Contexto sintético".to_string(),
+                action_label: "Abrir".to_string(),
+                quota_state: crate::prepared_actions::DraftQuotaState::Deterministic,
+                ttl_ms: None,
+                payload: crate::prepared_actions::PreparedPayload::InspectTarget {
+                    target: format!("t-{i}"),
+                    route: "avisos".to_string(),
+                },
+            };
+            let card = pa_store.propose(spec, now + i as i64).expect("propose");
+            let tok = card.decision_token.clone().expect("token");
+            pa_store
+                .snooze(&card.id, &tok, hour, now + 1_000)
+                .expect("snooze");
+        }
+
+        let active_snoozed = pa_store.active_snoozed_hashes(now + 30 * 60_000);
+        let view_during_snooze = build_view_with_all_sources_and_snoozed(
+            None,
+            None,
+            None,
+            None,
+            &state,
+            None,
+            &[],
+            now + 30 * 60_000,
+            Status::Idle,
+            &active_snoozed,
+        );
+        assert_eq!(view_during_snooze.avisos.len(), 1);
+        assert_eq!(view_during_snooze.avisos[0].id, "sug:rotina:r1");
+        assert_eq!(count_pending_excluding_snoozed(&state, &active_snoozed), 1);
+
+        // Todos os avisos continuam AState::New em State para reconcile_live_prefix preservar os cartões adiados.
+        assert!(state.avisos.iter().all(|a| a.state == AState::New));
+
+        // Após o vencimento do adiamento, todos os quatro avisos reaparecem automaticamente.
+        let expired_snoozed = pa_store.active_snoozed_hashes(now + 1_000 + hour);
+        assert!(expired_snoozed.is_empty());
+        let view_after_expiry = build_view_with_all_sources_and_snoozed(
+            None,
+            None,
+            None,
+            None,
+            &state,
+            None,
+            &[],
+            now + 1_000 + hour,
+            Status::Idle,
+            &expired_snoozed,
+        );
+        assert_eq!(view_after_expiry.avisos.len(), 5);
+        assert_eq!(count_pending_excluding_snoozed(&state, &expired_snoozed), 5);
     }
 }
