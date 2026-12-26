@@ -28,6 +28,7 @@ const {
   isNanobotReady,
 } = await import("../src/core/nanobot.ts");
 const { buildPainel } = await import("../src/painel/painel.ts");
+const { patchNanobotStreamingText } = await import("../src/painel/nanobot.ts");
 const { State } = await import("../src/core/state.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const originalInvoke = internals.invoke;
@@ -2082,4 +2083,402 @@ test("NB4 (parte 2): cartão de continuação com sessaoId, guarda de 600ms, not
   assert.ok(notes[0].classList.contains("note-result"));
   assert.equal(notes[1].getAttribute("data-note-kind"), "encerramento");
   assert.ok(notes[1].classList.contains("note-closed"));
+});
+
+function stubAnimationFrames(t) {
+  const origRaf = globalThis.requestAnimationFrame;
+  const origCancel = globalThis.cancelAnimationFrame;
+  let nextId = 1;
+  const pending = new Map();
+  const cancelled = [];
+  let scheduledCount = 0;
+
+  globalThis.requestAnimationFrame = (cb) => {
+    const id = nextId++;
+    scheduledCount++;
+    pending.set(id, cb);
+    return id;
+  };
+  globalThis.cancelAnimationFrame = (id) => {
+    cancelled.push(id);
+    pending.delete(id);
+  };
+
+  t.after(() => {
+    globalThis.requestAnimationFrame = origRaf;
+    globalThis.cancelAnimationFrame = origCancel;
+  });
+
+  return {
+    get pendingCount() {
+      return pending.size;
+    },
+    get scheduledCount() {
+      return scheduledCount;
+    },
+    get cancelled() {
+      return cancelled;
+    },
+    resetCounters() {
+      scheduledCount = 0;
+      cancelled.length = 0;
+    },
+    flushAll() {
+      const entries = [...pending.entries()];
+      pending.clear();
+      for (const [, cb] of entries) cb(0);
+      return entries.length;
+    },
+  };
+}
+
+test("coalescing: rajada de deltas agenda um único requestAnimationFrame e preserva identidade dos nós históricos", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  const raf = stubAnimationFrames(t);
+
+  const history = Array.from({ length: 12 }, (_, i) => ({
+    id: `hist-${i}`,
+    role: i % 2 === 0 ? "user" : "assistant",
+    content: `Histórico ${i}`,
+    ts: i + 1,
+  }));
+
+  fakeRust({
+    nanobot_state: () => ({ status: readyStatus(), messages: history }),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  raf.flushAll();
+  raf.resetCounters();
+
+  const logBefore = page.find(".pn-nb-log")[0];
+  const histNodesBefore = page.find(".pn-nb-msg");
+  assert.equal(histNodesBefore.length, 12);
+
+  emit("nanobot:event", {
+    kind: "start",
+    messageId: "stream-coalesce-1",
+    text: null,
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+
+  const streamingBubble = page
+    .find(".pn-nb-msg")
+    .find((el) => el.classList.contains("streaming"));
+  assert.ok(streamingBubble, "bolha de streaming montada no start");
+  assert.equal(
+    streamingBubble.getAttribute("data-streaming-id"),
+    "stream-coalesce-1",
+  );
+  assert.equal(streamingBubble.textContent, "Pensando…");
+
+  // Delta vazio não muda estado e não agenda frame.
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "stream-coalesce-1",
+    text: "",
+    stopReason: null,
+    error: null,
+  });
+  assert.equal(raf.scheduledCount, 0, "delta vazio não agenda rAF");
+
+  // Rajada de deltas antes do próximo frame: agenda apenas 1 rAF.
+  for (const chunk of ["Um ", "dois ", "três ", "quatro."]) {
+    emit("nanobot:event", {
+      kind: "delta",
+      messageId: "stream-coalesce-1",
+      text: chunk,
+      stopReason: null,
+      error: null,
+    });
+  }
+  assert.equal(raf.scheduledCount, 1, "rajada coalescida em um único rAF");
+  assert.equal(raf.pendingCount, 1);
+  assert.equal(
+    streamingBubble.textContent,
+    "Pensando…",
+    "DOM só atualiza quando o frame dispara",
+  );
+
+  // Flush do único frame renderiza o texto combinado sem recriar nenhum nó.
+  assert.equal(raf.flushAll(), 1);
+  assert.equal(page.find(".pn-nb-log")[0], logBefore);
+  const currentMsgs = page.find(".pn-nb-msg");
+  for (let i = 0; i < histNodesBefore.length; i++) {
+    assert.equal(
+      currentMsgs[i],
+      histNodesBefore[i],
+      `nó histórico ${i} deve manter identidade`,
+    );
+  }
+  assert.equal(streamingBubble.textContent, "Um dois três quatro.");
+
+  // Helper patchNanobotStreamingText rejeita id divergente ou nulo.
+  assert.equal(
+    patchNanobotStreamingText(page, {
+      ...createNanobotViewState(),
+      streamingId: "outro-id",
+      streamingText: "não deve aplicar",
+    }),
+    false,
+  );
+  assert.equal(
+    patchNanobotStreamingText(page, {
+      ...createNanobotViewState(),
+      streamingId: null,
+      streamingText: "não deve aplicar",
+    }),
+    false,
+  );
+  assert.equal(streamingBubble.textContent, "Um dois três quatro.");
+});
+
+test("coalescing edge cases: delta sem start faz fallback, done/error/close cancelam frame pendente", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  const raf = stubAnimationFrames(t);
+
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [{ id: "m-1", role: "user", content: "Oi", ts: 1 }],
+    }),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  raf.flushAll();
+  raf.resetCounters();
+
+  // 1. Delta sem start prévio: patchNanobotStreamingText retorna false e fallback draw() monta bolha e controles ocupados.
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "no-start-1",
+    text: "Sem start prévio",
+    stopReason: null,
+    error: null,
+  });
+  assert.equal(raf.pendingCount, 1);
+  raf.flushAll();
+
+  const bubble1 = page
+    .find(".pn-nb-msg")
+    .find((el) => el.classList.contains("streaming"));
+  assert.ok(bubble1, "fallback draw() monta bolha de streaming");
+  assert.equal(bubble1.getAttribute("data-streaming-id"), "no-start-1");
+  assert.equal(bubble1.textContent, "Sem start prévio");
+  assert.equal(page.find(".pn-nb-stop").length, 1, "botão Parar visível");
+
+  // 2. Done chega antes do frame enfileirado: cancela o rAF e não deixa texto antigo sobrescrever o estado final.
+  raf.resetCounters();
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "no-start-1",
+    text: " + pendente",
+    stopReason: null,
+    error: null,
+  });
+  assert.equal(raf.pendingCount, 1);
+  emit("nanobot:event", {
+    kind: "done",
+    messageId: "no-start-1",
+    text: "Resposta final",
+    stopReason: "end_turn",
+    error: null,
+  });
+  assert.equal(raf.pendingCount, 0, "done cancela o frame de delta pendente");
+  assert.equal(raf.cancelled.length, 1);
+  assert.equal(
+    page.find(".pn-nb-msg").some((el) => el.classList.contains("streaming")),
+    false,
+  );
+  assert.match(page.find(".pn-nb-log")[0].textContent, /Resposta final/);
+
+  // 3. Error chega antes do frame enfileirado: cancela o rAF e exibe erro.
+  emit("nanobot:event", {
+    kind: "start",
+    messageId: "err-stream",
+    text: null,
+    stopReason: null,
+    error: null,
+  });
+  raf.resetCounters();
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "err-stream",
+    text: "parcial",
+    stopReason: null,
+    error: null,
+  });
+  assert.equal(raf.pendingCount, 1);
+  emit("nanobot:event", {
+    kind: "error",
+    messageId: "err-stream",
+    text: null,
+    stopReason: null,
+    error: "falha no meio do stream",
+  });
+  assert.equal(raf.pendingCount, 0, "error cancela o frame de delta pendente");
+  assert.equal(raf.cancelled.length, 1);
+  assert.match(
+    page.find(".pn-nb-error")[0].textContent,
+    /falha no meio do stream/,
+  );
+
+  // 4. Fechar o painel com frame enfileirado cancela o rAF pendente.
+  emit("nanobot:event", {
+    kind: "start",
+    messageId: "close-stream",
+    text: null,
+    stopReason: null,
+    error: null,
+  });
+  raf.resetCounters();
+  emit("nanobot:event", {
+    kind: "delta",
+    messageId: "close-stream",
+    text: "antes de fechar",
+    stopReason: null,
+    error: null,
+  });
+  assert.equal(raf.pendingCount, 1);
+  painel.setShown(false);
+  assert.equal(raf.pendingCount, 0, "setShown(false) cancela o frame pendente");
+  assert.equal(raf.cancelled.length, 1);
+});
+
+test("benchmark: thread com 200 mensagens recebendo 500 deltas coalesce em 1 frame com zero createElement", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+  const raf = stubAnimationFrames(t);
+
+  const history = Array.from({ length: 200 }, (_, i) => ({
+    id: `b-${i}`,
+    role: i % 2 === 0 ? "user" : "assistant",
+    content: `Mensagem ${i}`,
+    ts: i + 1,
+  }));
+
+  fakeRust({
+    nanobot_state: () => ({ status: readyStatus(), messages: history }),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  raf.flushAll();
+
+  emit("nanobot:event", {
+    kind: "start",
+    messageId: "bench-stream",
+    text: null,
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+  raf.flushAll();
+  raf.resetCounters();
+
+  const log = page.find(".pn-nb-log")[0];
+  const histBefore = page
+    .find(".pn-nb-msg")
+    .filter((el) => !el.classList.contains("streaming"));
+  assert.equal(histBefore.length, 200);
+  const streamingBubble = page
+    .find(".pn-nb-msg")
+    .find((el) => el.classList.contains("streaming"));
+  const streamingText = streamingBubble.querySelector(".pn-nb-msg-text");
+
+  let createElementCount = 0;
+  const origCreateElement = document.createElement;
+  document.createElement = (...args) => {
+    createElementCount++;
+    return origCreateElement(...args);
+  };
+  t.after(() => {
+    document.createElement = origCreateElement;
+  });
+
+  let textWrites = 0;
+  const textDesc = Object.getOwnPropertyDescriptor(
+    Object.getPrototypeOf(streamingText),
+    "textContent",
+  );
+  Object.defineProperty(streamingText, "textContent", {
+    get() {
+      return textDesc.get.call(this);
+    },
+    set(value) {
+      textWrites++;
+      return textDesc.set.call(this, value);
+    },
+    configurable: true,
+  });
+
+  let scrollHeightReads = 0;
+  let fakeScrollHeight = 4000;
+  Object.defineProperty(log, "scrollHeight", {
+    get() {
+      scrollHeightReads++;
+      return fakeScrollHeight;
+    },
+    set(value) {
+      fakeScrollHeight = value;
+    },
+    configurable: true,
+  });
+  log.clientHeight = 400;
+  log.scrollTop = 3600;
+
+  let expected = "";
+  for (let i = 0; i < 500; i++) {
+    const chunk = `t${i} `;
+    expected += chunk;
+    emit("nanobot:event", {
+      kind: "delta",
+      messageId: "bench-stream",
+      text: chunk,
+      stopReason: null,
+      error: null,
+    });
+  }
+
+  assert.equal(
+    raf.scheduledCount,
+    1,
+    "500 deltas em rajada agendam apenas 1 rAF",
+  );
+  assert.equal(raf.flushAll(), 1);
+  assert.equal(
+    createElementCount,
+    0,
+    "nenhum createElement durante 500 deltas",
+  );
+  assert.equal(
+    textWrites,
+    1,
+    "apenas 1 escrita em textContent para 500 deltas",
+  );
+  assert.ok(
+    scrollHeightReads <= 5,
+    `leituras de scrollHeight coalescidas (recebido: ${scrollHeightReads})`,
+  );
+  assert.equal(streamingText.textContent, expected);
+
+  const histAfter = page
+    .find(".pn-nb-msg")
+    .filter((el) => !el.classList.contains("streaming"));
+  assert.equal(histAfter.length, 200);
+  for (let i = 0; i < 200; i++) {
+    assert.equal(histAfter[i], histBefore[i]);
+  }
 });

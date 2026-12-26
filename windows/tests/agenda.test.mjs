@@ -617,6 +617,9 @@ test("linhas da Agenda exibem Entrar só com link e Gravar reunião em todas as 
   });
   setLanguage("pt-BR");
   t.after(() => setLanguage("en"));
+  // Fixa o relógio ao meio-dia em America/Sao_Paulo (15:00 UTC) para que `now` e `now + 1h`
+  // caiam sempre no mesmo dia no fuso do dono, mesmo quando o CI roda entre 23:00 e 23:59 BRT.
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 25, 15, 0) });
   const calls = [];
   const now = Date.now();
   internals.invoke = async (cmd, args) => {
