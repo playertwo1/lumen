@@ -1674,6 +1674,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_v11(
         store: &mut TaskStore,
         sync: &mut SyncStore,
@@ -1699,7 +1700,7 @@ mod tests {
                 &mut SyncV11Store,
             ) -> Result<(), String>| {
                 let mut g = cell.lock().unwrap();
-                let (ref mut st, ref mut sy, ref mut sv) = *g;
+                let (st, sy, sv) = &mut *g;
                 f(st, sy, sv)
             },
         )
