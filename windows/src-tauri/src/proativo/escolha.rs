@@ -1007,8 +1007,7 @@ fn folga_da_conta_dinamica(
     ) else {
         return Err(desconhecida());
     };
-    let por_janela =
-        reserva_por_janela(cota, base, ajuste_manual, agora_ms, limite_renovacao_ms);
+    let por_janela = reserva_por_janela(cota, base, ajuste_manual, agora_ms, limite_renovacao_ms);
     let p5 = reserva_da_janela(&por_janela, "cinco_horas").unwrap_or(0);
     let ps = reserva_da_janela(&por_janela, "semanal").unwrap_or(0);
     let pode5 = disponivel_para(r5, 0, p5, direto);
@@ -1958,7 +1957,10 @@ mod tests {
             semanal: janela(20, 7 * 24 * 60),
             atualizada_ms: AGORA,
         };
-        assert!(!uso_intenso_na_janela(c.cinco_horas.as_ref().unwrap(), AGORA));
+        assert!(!uso_intenso_na_janela(
+            c.cinco_horas.as_ref().unwrap(),
+            AGORA
+        ));
         assert!(uso_intenso_na_janela(c.semanal.as_ref().unwrap(), AGORA));
 
         let reservas = reserva_por_janela(&c, 10, None, AGORA, LIMITE_RENOVACAO_PROXIMA_MS);
@@ -1991,7 +1993,11 @@ mod tests {
         let reservas = reserva_por_janela(&c, 10, None, AGORA, LIMITE_RENOVACAO_PROXIMA_MS);
         let r5 = reservas.iter().find(|r| r.janela == "cinco_horas").unwrap();
         assert_eq!(r5.reserva.total(), 5);
-        assert!(r5.reserva.fatores.iter().any(|(m, _)| m == MOTIVO_RENOVACAO));
+        assert!(r5
+            .reserva
+            .fatores
+            .iter()
+            .any(|(m, _)| m == MOTIVO_RENOVACAO));
         assert!(r5.reserva.fatores.iter().any(|(m, _)| m == MOTIVO_CONFLITO));
 
         // Ajuste manual substitui fatores automáticos em ambas as janelas.
@@ -2054,10 +2060,7 @@ mod tests {
         ];
         // Claude tem 12% na 5h (uso intenso -> reserva 15, livre 0 p/ automação).
         // Codex tem 60% nas duas janelas (reserva 10 -> 50 livre p/ automação).
-        let cotas = vec![
-            par("claude-1", cota(12, 80)),
-            par("codex-1", cota(60, 60)),
-        ];
+        let cotas = vec![par("claude-1", cota(12, 80)), par("codex-1", cota(60, 60))];
         let mut ledger = Ledger::default();
         let e = decidir_e_reservar(
             &pedido("auto-fb", false, 5),
