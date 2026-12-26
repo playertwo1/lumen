@@ -11230,6 +11230,40 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   box-shadow: inset 2px 0 0 var(--hub-accent);
 }
 
+.hub-palette-row-calculator {
+  padding: 10px 14px;
+  gap: 14px;
+}
+
+.hub-palette-row-calculator .hub-palette-row-icon {
+  width: 34px;
+  height: 34px;
+  flex: 0 0 34px;
+  border-radius: 8px;
+  border: 1px solid var(--hub-line-strong);
+  background: var(--hub-panel);
+  color: var(--hub-accent);
+}
+
+.hub-palette-row-calculator.active .hub-palette-row-icon {
+  border-color: rgba(233, 154, 61, 0.45);
+  background: rgba(233, 154, 61, 0.16);
+  color: var(--hub-accent);
+}
+
+.hub-palette-row-calculator .hub-palette-row-meta {
+  gap: 10px;
+}
+
+.hub-palette-calc-value {
+  font: 600 22px/1.2 var(--font);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  color: var(--hub-text);
+  text-align: right;
+  white-space: nowrap;
+}
+
 .hub-palette-row-main {
   display: flex;
   align-items: center;

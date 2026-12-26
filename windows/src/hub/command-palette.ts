@@ -395,6 +395,26 @@ export function createCommandPalette(
           },
         });
       }
+    } else if (item.kind === "calculator") {
+      actions.push({
+        id: "copy-result",
+        label: t("Copy result"),
+        icon: "copy",
+        shortcut: "Enter",
+        run: () => executeItem(item),
+      });
+      if (item.expression) {
+        const equation = `${item.expression} = ${item.copyValue ?? item.title}`;
+        actions.push({
+          id: "copy-equation",
+          label: t("Copy equation"),
+          icon: "copy",
+          run: async () => {
+            close();
+            await copyPlainText(equation);
+          },
+        });
+      }
     } else if (item.kind === "action") {
       actions.push({
         id: "run-action",
@@ -655,6 +675,11 @@ export function createCommandPalette(
       return;
     }
 
+    if (item.kind === "calculator") {
+      await copyPlainText(item.copyValue ?? item.title);
+      return;
+    }
+
     if (item.kind === "clipboard") {
       if (typeof item.clipboardId === "number") {
         try {
@@ -840,7 +865,9 @@ export function createCommandPalette(
           class:
             group.id === "top-hits"
               ? "hub-palette-group hub-palette-group-top-hits"
-              : "hub-palette-group",
+              : group.id === "calculator"
+                ? "hub-palette-group hub-palette-group-calculator"
+                : "hub-palette-group",
           role: "group",
           "aria-labelledby": groupTitleId,
           "data-group-id": group.id,
@@ -854,6 +881,7 @@ export function createCommandPalette(
 
       for (const item of group.items) {
         const rowIndex = renderedRows.length;
+        const isCalculator = item.kind === "calculator";
         const iconBox = item.thumb
           ? h("img", {
               class: "hub-palette-row-thumb",
@@ -871,7 +899,11 @@ export function createCommandPalette(
             ? "hub-palette-row-title mono"
             : "hub-palette-row-title",
         });
-        renderHighlightedText(titleEl, item.title, item.titleHighlights);
+        renderHighlightedText(
+          titleEl,
+          isCalculator ? (item.expression ?? item.title) : item.title,
+          item.titleHighlights,
+        );
 
         const subtitleEl = h("div", {
           class: "hub-palette-row-subtitle",
@@ -896,7 +928,10 @@ export function createCommandPalette(
         );
         const enterKbd = h("kbd", {
           class: "hub-palette-enter",
-          text: item.kind === "clipboard" ? t("Enter · Copy") : "Enter",
+          text:
+            item.kind === "clipboard" || isCalculator
+              ? t("Enter · Copy")
+              : "Enter",
           style: "display:none",
         });
 
@@ -920,6 +955,14 @@ export function createCommandPalette(
         });
 
         const rightMeta = h("div", { class: "hub-palette-row-meta" });
+        if (isCalculator) {
+          rightMeta.append(
+            h("div", {
+              class: "hub-palette-calc-value",
+              text: item.title,
+            }),
+          );
+        }
         if (item.shortcut) {
           rightMeta.append(
             h("kbd", {
@@ -928,12 +971,18 @@ export function createCommandPalette(
             }),
           );
         }
-        rightMeta.append(rowActionsBtn, enterKbd);
+        if (isCalculator) {
+          rightMeta.append(enterKbd, rowActionsBtn);
+        } else {
+          rightMeta.append(rowActionsBtn, enterKbd);
+        }
 
         const rowEl = h(
           "div",
           {
-            class: "hub-palette-row",
+            class: isCalculator
+              ? "hub-palette-row hub-palette-row-calculator"
+              : "hub-palette-row",
             role: "option",
             id: `hub-palette-opt-${rowIndex}`,
             "aria-selected": "false",

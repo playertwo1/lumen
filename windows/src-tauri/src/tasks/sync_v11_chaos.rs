@@ -25,8 +25,7 @@ use crate::phone_link::relay_crypto::{
     base64url_encode, k_mailbox, open_mailbox, seal_mailbox, MailboxRole, PairingKey,
 };
 use crate::sync_contract::{
-    OriginRole, PartAssembler, PeerInfo, SyncEnvelopeV11, COMMENT_SETTINGS_ID,
-    TODO_SHORTCUTS_ID,
+    OriginRole, PartAssembler, PeerInfo, SyncEnvelopeV11, COMMENT_SETTINGS_ID, TODO_SHORTCUTS_ID,
 };
 use crate::tasks::model::{TodoDateShortcut, TodoPriority, TodoShortcutSettings, TODO_TIME_ZONE};
 use crate::tasks::store::{CreateTaskInput, TaskStore};
@@ -136,9 +135,17 @@ impl ChaosHarness {
 
     fn ensure_room_all(&self, room: &str) {
         self.pref_store.lock().unwrap().ensure_room(room).unwrap();
-        self.persona_store.lock().unwrap().ensure_room(room).unwrap();
+        self.persona_store
+            .lock()
+            .unwrap()
+            .ensure_room(room)
+            .unwrap();
         self.note_store.lock().unwrap().ensure_room(room).unwrap();
-        self.comment_store.lock().unwrap().ensure_room(room).unwrap();
+        self.comment_store
+            .lock()
+            .unwrap()
+            .ensure_room(room)
+            .unwrap();
     }
 
     fn run_cycle(
@@ -844,12 +851,18 @@ fn chaos_mixed_cycle_prioritizes_tasks_preserves_chunks_and_applies_reply_once()
     // Ciclo 1: puxa tudo (fora de ordem + duplicata), mas o primeiro POST (a `task`) falha com HTTP 500.
     let out1 = h.run_cycle(&target, &creds, &mailbox, now + 1_000);
     assert_eq!(out1.base.pause, Some(SyncPauseReason::Backoff));
-    assert_eq!(out1.v11_sent, 0, "task falhou antes; nenhum v1.1 deve ter saído");
+    assert_eq!(
+        out1.v11_sent, 0,
+        "task falhou antes; nenhum v1.1 deve ter saído"
+    );
 
     // Ciclo 2: o primeiro POST (ainda a `task`!) falha com HTTP 507 MailboxFull.
     let out2 = h.run_cycle(&target, &creds, &mailbox, now + 2_000);
     assert_eq!(out2.base.pause, Some(SyncPauseReason::Backoff));
-    assert_eq!(out2.v11_sent, 0, "task falhou com 507; nenhum v1.1 deve ter saído");
+    assert_eq!(
+        out2.v11_sent, 0,
+        "task falhou com 507; nenhum v1.1 deve ter saído"
+    );
 
     // Ciclo 3: rede volta para POST (com uma falha de stats no fim); `task` sai primeiro, depois v1.1.
     let out3 = h.run_cycle(&target, &creds, &mailbox, now + 3_000);
@@ -891,7 +904,11 @@ fn chaos_mixed_cycle_prioritizes_tasks_preserves_chunks_and_applies_reply_once()
         .filter(|(_, v)| v["entity_type"] == "note" && v["entity_id"] == "note-chaos-big")
         .map(|(_, v)| serde_json::from_value::<SyncEnvelopeV11>(v.clone()).unwrap())
         .collect();
-    assert_eq!(note_parts.len(), 2, "nota grande deve ter 2 partes intactas");
+    assert_eq!(
+        note_parts.len(),
+        2,
+        "nota grande deve ter 2 partes intactas"
+    );
     let mut asm = PartAssembler::new(&note_parts[1]).unwrap();
     asm = asm.add(&note_parts[0]).unwrap();
     let reassembled = asm.finish().unwrap();
@@ -914,7 +931,11 @@ fn chaos_mixed_cycle_prioritizes_tasks_preserves_chunks_and_applies_reply_once()
         .iter()
         .filter(|c| c.id == "cmt-phone-1")
         .collect();
-    assert_eq!(phone_replies.len(), 1, "resposta do celular deve existir exatamente 1x");
+    assert_eq!(
+        phone_replies.len(),
+        1,
+        "resposta do celular deve existir exatamente 1x"
+    );
     assert_eq!(phone_replies[0].author_kind, "user");
     assert!(
         !note_after.comments.iter().any(|c| c.id == "cmt-forged-1"),
@@ -933,11 +954,13 @@ fn chaos_mixed_cycle_prioritizes_tasks_preserves_chunks_and_applies_reply_once()
     assert!(!cs_after.enable_character_comment);
     assert_eq!(cs_after.max_comment_characters, 2);
     let personas_after = load_personas_in(&h.dirs.personas_dir);
-    assert!(!personas_after
-        .iter()
-        .find(|p| p.id == "socio_tecnico")
-        .unwrap()
-        .enabled);
+    assert!(
+        !personas_after
+            .iter()
+            .find(|p| p.id == "socio_tecnico")
+            .unwrap()
+            .enabled
+    );
 }
 
 // ============================================================================
@@ -1068,7 +1091,11 @@ fn chaos_tombstones_and_cascade_delete_survive_replay_and_reseed() {
         assert!(ns
             .enqueue_note_delete("note-cascade-a", &mut v11, "dev-pc-chaos", now + 2_300)
             .unwrap());
-        assert_eq!(cs.cleanup_for_deleted_note("note-cascade-a", &mut v11).unwrap(), 2);
+        assert_eq!(
+            cs.cleanup_for_deleted_note("note-cascade-a", &mut v11)
+                .unwrap(),
+            2
+        );
 
         // Na outbox resta apenas 1 tombstone curto da nota; ZERO mutações de comentário!
         let remaining_comments = v11
@@ -1080,7 +1107,9 @@ fn chaos_tombstones_and_cascade_delete_survive_replay_and_reseed() {
         let note_tombs: Vec<_> = v11
             .outbox()
             .iter()
-            .filter(|e| e.envelope.entity_type == "note" && e.envelope.entity_id == "note-cascade-a")
+            .filter(|e| {
+                e.envelope.entity_type == "note" && e.envelope.entity_id == "note-cascade-a"
+            })
             .collect();
         assert_eq!(note_tombs.len(), 1);
         assert!(note_tombs[0].envelope.payload.get("deleted_at").is_some());
@@ -1176,7 +1205,9 @@ fn chaos_clock_skew_400_days_converges_deterministically_for_prefs_and_persona()
 
     // Duas instâncias independentes recebendo os mesmos envelopes em ordens opostas
     // devem convergir para o MESMO estado (LWW §6.3).
-    let run_order = |name: &str, envelopes_pref: Vec<SyncEnvelopeV11>, envelopes_persona: Vec<SyncEnvelopeV11>| {
+    let run_order = |name: &str,
+                     envelopes_pref: Vec<SyncEnvelopeV11>,
+                     envelopes_persona: Vec<SyncEnvelopeV11>| {
         let h = ChaosHarness::new(name);
         let (target, creds) = test_creds(103);
         let mailbox = ChaosMailbox::default();
@@ -1212,18 +1243,51 @@ fn chaos_clock_skew_400_days_converges_deterministically_for_prefs_and_persona()
     let pref_future =
         phone_pref_comment_settings_env("mut-cs-fut", "dev-a", 3, &future_400d, true, 5);
 
-    let ts_past =
-        phone_pref_todo_shortcuts_env("mut-ts-past", "dev-a", 1, &past_400d, vec![480, 720, 1080], 5);
-    let ts_future =
-        phone_pref_todo_shortcuts_env("mut-ts-fut", "dev-b", 2, &future_400d, vec![540, 840, 1140], 30);
+    let ts_past = phone_pref_todo_shortcuts_env(
+        "mut-ts-past",
+        "dev-a",
+        1,
+        &past_400d,
+        vec![480, 720, 1080],
+        5,
+    );
+    let ts_future = phone_pref_todo_shortcuts_env(
+        "mut-ts-fut",
+        "dev-b",
+        2,
+        &future_400d,
+        vec![540, 840, 1140],
+        30,
+    );
 
-    let per_past = phone_persona_env("mut-p-past", "dev-a", "socio_tecnico", "Passado", true, 1, &past_400d);
-    let per_future =
-        phone_persona_env("mut-p-fut", "dev-b", "socio_tecnico", "Futuro", false, 2, &future_400d);
+    let per_past = phone_persona_env(
+        "mut-p-past",
+        "dev-a",
+        "socio_tecnico",
+        "Passado",
+        true,
+        1,
+        &past_400d,
+    );
+    let per_future = phone_persona_env(
+        "mut-p-fut",
+        "dev-b",
+        "socio_tecnico",
+        "Futuro",
+        false,
+        2,
+        &future_400d,
+    );
 
     let (cs1, ts1, en1) = run_order(
         "skew-order-1",
-        vec![pref_past.clone(), pref_now.clone(), pref_future.clone(), ts_past.clone(), ts_future.clone()],
+        vec![
+            pref_past.clone(),
+            pref_now.clone(),
+            pref_future.clone(),
+            ts_past.clone(),
+            ts_future.clone(),
+        ],
         vec![per_past.clone(), per_future.clone()],
     );
     let (cs2, ts2, en2) = run_order(
@@ -1243,22 +1307,37 @@ fn chaos_clock_skew_400_days_converges_deterministically_for_prefs_and_persona()
     assert_eq!(ts1.default_alert_minutes, 30);
 
     assert_eq!(en1, en2);
-    assert!(!en1, "timestamp +400 dias vence deterministicamente para enabled");
+    assert!(
+        !en1,
+        "timestamp +400 dias vence deterministicamente para enabled"
+    );
 
     // Caso B: empate exato de updated_at -> maior device_id vence deterministicamente.
-    let tie_low_dev = phone_persona_env("mut-tie-a", "dev-alpha", "socio_tecnico", "Alpha", true, 2, &exact_same);
-    let tie_high_dev = phone_persona_env("mut-tie-z", "dev-zeta", "socio_tecnico", "Zeta", false, 2, &exact_same);
+    let tie_low_dev = phone_persona_env(
+        "mut-tie-a",
+        "dev-alpha",
+        "socio_tecnico",
+        "Alpha",
+        true,
+        2,
+        &exact_same,
+    );
+    let tie_high_dev = phone_persona_env(
+        "mut-tie-z",
+        "dev-zeta",
+        "socio_tecnico",
+        "Zeta",
+        false,
+        2,
+        &exact_same,
+    );
 
     let (_, _, tie_en_1) = run_order(
         "skew-tie-1",
         vec![],
         vec![tie_low_dev.clone(), tie_high_dev.clone()],
     );
-    let (_, _, tie_en_2) = run_order(
-        "skew-tie-2",
-        vec![],
-        vec![tie_high_dev, tie_low_dev],
-    );
+    let (_, _, tie_en_2) = run_order("skew-tie-2", vec![], vec![tie_high_dev, tie_low_dev]);
     assert_eq!(tie_en_1, tie_en_2);
     assert!(!tie_en_1, "em empate de updated_at, maior device_id vence");
 
@@ -1293,7 +1372,13 @@ fn chaos_crash_between_persist_and_ack_is_idempotent_and_room_switch_resets_peer
 
     mailbox_a.push_for_pc_v11(
         &creds_a,
-        &peer_info_env("mut-crash-peer", "dev-phone-a", 1, Some(true), &iso_utc(now)),
+        &peer_info_env(
+            "mut-crash-peer",
+            "dev-phone-a",
+            1,
+            Some(true),
+            &iso_utc(now),
+        ),
     );
     mailbox_a.push_for_pc_v11(
         &creds_a,
@@ -1319,7 +1404,12 @@ fn chaos_crash_between_persist_and_ack_is_idempotent_and_room_switch_resets_peer
     );
     mailbox_a.push_raw_for_pc(
         &creds_a,
-        &phone_task_json("mut-crash-task-1", "task-crash-1", "Tarefa antes do ack", &iso_utc(now + 30)),
+        &phone_task_json(
+            "mut-crash-task-1",
+            "task-crash-1",
+            "Tarefa antes do ack",
+            &iso_utc(now + 30),
+        ),
     );
 
     // Simula crash/queda de rede imediatamente antes do `ack`.
@@ -1328,11 +1418,16 @@ fn chaos_crash_between_persist_and_ack_is_idempotent_and_room_switch_resets_peer
         .lock()
         .unwrap()
         .fail_ack_before
-        .push_back(Some(MailboxHttpError::Transport("reset antes do ack".into())));
+        .push_back(Some(MailboxHttpError::Transport(
+            "reset antes do ack".into(),
+        )));
 
     let out_crash = h.run_cycle(&target_a, &creds_a, &mailbox_a, now + 100);
     assert_eq!(out_crash.base.pause, Some(SyncPauseReason::Backoff));
-    assert!(mailbox_a.pending_pc_len() > 0, "servidor ainda retém os envelopes");
+    assert!(
+        mailbox_a.pending_pc_len() > 0,
+        "servidor ainda retém os envelopes"
+    );
     assert_eq!(
         SyncStore::load_at(h.dirs.todo_dir.clone()).last_pc_seq(),
         0,
@@ -1408,8 +1503,14 @@ fn chaos_crash_between_persist_and_ack_is_idempotent_and_room_switch_resets_peer
     // Verifica: peer_info resetado, initial_sync_done exigido de novo, tombstones preservados.
     {
         let v11 = SyncV11Store::load_at(h.dirs.todo_dir.clone());
-        assert!(v11.remote_peer_info().is_none(), "troca de sala deve resetar remote_peer_info");
-        assert!(!v11.peer_initial_sync_done(), "deve exigir novo initial_sync_done");
+        assert!(
+            v11.remote_peer_info().is_none(),
+            "troca de sala deve resetar remote_peer_info"
+        );
+        assert!(
+            !v11.peer_initial_sync_done(),
+            "deve exigir novo initial_sync_done"
+        );
     }
     assert!(
         h.persona_store.lock().unwrap().is_deleted("socio_tecnico"),
@@ -1427,7 +1528,9 @@ fn chaos_crash_between_persist_and_ack_is_idempotent_and_room_switch_resets_peer
     // Confirma que `preference` NÃO saiu antes do novo `initial_sync_done`.
     let sent_b1 = mailbox_b.decode_sent_json(&creds_b);
     assert!(
-        !sent_b1.iter().any(|(_, v)| v["entity_type"] == "preference"),
+        !sent_b1
+            .iter()
+            .any(|(_, v)| v["entity_type"] == "preference"),
         "preferência não deve sair antes de initial_sync_done na nova sala"
     );
 
@@ -1445,7 +1548,9 @@ fn chaos_crash_between_persist_and_ack_is_idempotent_and_room_switch_resets_peer
     let _out_b2 = h.run_cycle(&target_b, &creds_b, &mailbox_b, now + 1_300);
     let sent_b2 = mailbox_b.decode_sent_json(&creds_b);
     assert!(
-        sent_b2.iter().any(|(_, v)| v["entity_type"] == "preference"),
+        sent_b2
+            .iter()
+            .any(|(_, v)| v["entity_type"] == "preference"),
         "preferência deve sair após novo initial_sync_done"
     );
 }

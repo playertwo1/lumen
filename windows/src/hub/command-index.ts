@@ -38,6 +38,7 @@ import {
 } from "../core/shortcuts";
 import { formatDueLabel, type TodoItem } from "../core/tasks";
 import { t } from "../i18n/i18n";
+import { evaluateCalculatorExpression } from "./command-calculator";
 import {
   fuzzyMatchDisplay,
   fuzzyScoreNormalized,
@@ -61,6 +62,7 @@ export type PaletteScope =
 
 export type PaletteItemKind =
   | "action"
+  | "calculator"
   | "task"
   | "note"
   | "snippet"
@@ -100,6 +102,8 @@ export interface PaletteItem {
   actionId?: PaletteActionId;
   captureText?: string;
   snippetText?: string;
+  copyValue?: string;
+  expression?: string;
   clipboardId?: number;
   url?: string;
   thumb?: string;
@@ -1416,7 +1420,24 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       }
 
       // Scope: "all"
+      const calcResult =
+        term.length > 0 ? evaluateCalculatorExpression(term) : null;
+      if (calcResult) {
+        pushGroup("calculator", t("Calculator"), [
+          {
+            id: `calculator:${calcResult.expression}`,
+            kind: "calculator",
+            title: calcResult.formattedValue,
+            subtitle: calcResult.subtitle,
+            icon: "calculator",
+            copyValue: calcResult.copyValue,
+            expression: calcResult.expression,
+          },
+        ]);
+      }
+
       if (qWords.length === 0) {
+        if (calcResult) return groups;
         const visible = opts.getVisiblePages();
         const validRecents = sortedFrecencyEntries(frecency, nowMs)
           .map((e) => e.item)
@@ -1540,7 +1561,8 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
 
     recordRecent(item: PaletteItem) {
       // DPAPI privacy guardrail: never persist clipboard history to localStorage.
-      if (item.kind === "clipboard") return;
+      // Transient calculator answers also stay out of frecency storage.
+      if (item.kind === "clipboard" || item.kind === "calculator") return;
       const nowMs = now();
       // Normalize dynamic new-task-query to the canonical new-task action for frecency.
       const stored: PaletteItem =
