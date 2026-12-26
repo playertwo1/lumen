@@ -2083,3 +2083,217 @@ test("NB4 (parte 2): cartão de continuação com sessaoId, guarda de 600ms, not
   assert.equal(notes[1].getAttribute("data-note-kind"), "encerramento");
   assert.ok(notes[1].classList.contains("note-closed"));
 });
+
+test("delegação: estado de envio bloqueia cliques duplicados, mostra erro inline com retry, rótulos de falha por ação e ordem cronológica ancorada", async (t) => {
+  cleanup(t);
+  let fakeNow = 10_000;
+  const originalNow = performance.now.bind(performance);
+  performance.now = () => fakeNow;
+  t.after(() => {
+    performance.now = originalNow;
+  });
+
+  const decisionCalls = [];
+  let pendingDecision = null;
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [
+        { id: "m-1", role: "user", content: "Rode os testes.", ts: 1 },
+        {
+          id: "m-2",
+          role: "assistant",
+          content: "Vou pedir permissão.",
+          ts: 2,
+        },
+      ],
+    }),
+    approval_decision: (args) => {
+      decisionCalls.push(args);
+      return new Promise((resolve, reject) => {
+        pendingDecision = { resolve, reject };
+      });
+    },
+  });
+
+  const painel = buildPainel({
+    closePainel: () => {},
+    decide: () => {},
+    showCardFor: () => {},
+    openChat: () => {},
+  });
+  mounted.push(painel);
+  const page = painel.el;
+
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  // Delegação chega quando m-2 é a última mensagem.
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: {
+      propostaId: "prop-submit-1",
+      requestId: "req-submit-1",
+      agente: "codex",
+      rotulo: "Codex",
+      pasta: "C:\\sintetico\\repo",
+      tarefa: "Rodar suite",
+      status: "pending",
+      error: null,
+      sessaoId: "ses-abc",
+      acao: "instrucao",
+    },
+  });
+  await flush();
+
+  // Nova mensagem chega depois da delegação -> cartão deve permanecer ancorado após m-2.
+  emit("nanobot:event", {
+    kind: "note",
+    messageId: "m-3",
+    text: "Nota posterior à proposta.",
+    stopReason: null,
+    error: null,
+  });
+  await flush();
+
+  const logChildren = page.find(".pn-nb-log")[0].childNodes;
+  const cardIdx = logChildren.findIndex(
+    (el) => el.getAttribute?.("data-proposta-id") === "prop-submit-1",
+  );
+  const noteIdx = logChildren.findIndex((el) =>
+    el.textContent?.includes("Nota posterior à proposta."),
+  );
+  assert.ok(cardIdx > 0, "cartão está no log");
+  assert.ok(
+    cardIdx < noteIdx,
+    "cartão permanece ancorado antes de mensagens posteriores",
+  );
+
+  // Passa a guarda de 600ms e clica em Aprovar.
+  fakeNow += 700;
+  page.find(".pn-nb-delegation-approve")[0].fire("click");
+  await flush();
+
+  const cardBusy = page.find(".pn-nb-delegation")[0];
+  const approveBusy = cardBusy.find(".pn-nb-delegation-approve")[0];
+  const denyBusy = cardBusy.find(".pn-nb-delegation-deny")[0];
+  assert.equal(approveBusy.hasAttribute("disabled"), true);
+  assert.equal(denyBusy.hasAttribute("disabled"), true);
+  assert.equal(approveBusy.textContent, "Aprovando…");
+  assert.equal(decisionCalls.length, 1);
+
+  // Segundo clique enquanto em andamento não dispara nova chamada IPC.
+  approveBusy.fire("click");
+  denyBusy.fire("click");
+  await flush();
+  assert.equal(decisionCalls.length, 1);
+
+  // IPC rejeita -> exibe erro inline com role="alert" e reabilita botões para retry.
+  pendingDecision.reject("sem resposta do daemon");
+  await flush();
+
+  const cardRetry = page.find(".pn-nb-delegation")[0];
+  const errEl = cardRetry.find(".pn-nb-delegation-error")[0];
+  assert.ok(errEl, "erro inline exibido no cartão");
+  assert.equal(errEl.getAttribute("role"), "alert");
+  assert.equal(
+    cardRetry.find(".pn-nb-delegation-approve")[0].hasAttribute("disabled"),
+    false,
+  );
+  assert.equal(
+    cardRetry.find(".pn-nb-delegation-deny")[0].hasAttribute("disabled"),
+    false,
+  );
+  assert.equal(
+    cardRetry.find(".pn-nb-delegation-approve")[0].textContent,
+    "Aprovar",
+  );
+
+  // Retry funciona e transição para failed exibe rótulo específico da ação ("instrucao").
+  cardRetry.find(".pn-nb-delegation-approve")[0].fire("click");
+  await flush();
+  assert.equal(decisionCalls.length, 2);
+  pendingDecision.resolve(undefined);
+  await flush();
+
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: {
+      propostaId: "prop-submit-1",
+      requestId: "req-submit-1",
+      agente: "codex",
+      rotulo: "Codex",
+      pasta: "C:\\sintetico\\repo",
+      tarefa: "Rodar suite",
+      status: "failed",
+      error: "timeout",
+      sessaoId: "ses-abc",
+      acao: "instrucao",
+    },
+  });
+  await flush();
+  assert.match(
+    page.find(".pn-nb-delegation")[0].textContent,
+    /Falha ao enviar instrução/,
+  );
+
+  // Rótulo específico para encerrar e padrão para abrir sessão.
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: {
+      propostaId: "prop-close-fail",
+      requestId: "req-close-fail",
+      agente: "codex",
+      rotulo: "Codex",
+      pasta: "",
+      tarefa: "Encerrar",
+      status: "failed",
+      error: "processo já saiu",
+      sessaoId: "ses-abc",
+      acao: "encerrar",
+    },
+  });
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: {
+      propostaId: "prop-open-fail",
+      requestId: "req-open-fail",
+      agente: "codex",
+      rotulo: "Codex",
+      pasta: "C:\\sintetico\\repo",
+      tarefa: "Abrir",
+      status: "failed",
+      error: "binário ausente",
+      sessaoId: null,
+      acao: null,
+    },
+  });
+  await flush();
+
+  const cards = page.find(".pn-nb-delegation");
+  const closeCard = cards.find(
+    (c) => c.getAttribute("data-proposta-id") === "prop-close-fail",
+  );
+  const openCard = cards.find(
+    (c) => c.getAttribute("data-proposta-id") === "prop-open-fail",
+  );
+  assert.match(closeCard.textContent, /Falha ao encerrar sessão/);
+  assert.match(openCard.textContent, /Falha ao abrir sessão/);
+});

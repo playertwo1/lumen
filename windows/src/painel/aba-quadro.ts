@@ -587,6 +587,9 @@ function todoMoveMenu(
 }
 
 interface TodoDragHooks {
+  isFocused: boolean;
+  isTabbable: boolean;
+  onFocus: () => void;
   onDragStart: (event: Event, el: HTMLElement) => void;
   onDragEnd: () => void;
 }
@@ -597,6 +600,10 @@ function todoCardView(
   now: number,
   drag: TodoDragHooks,
 ): HTMLElement {
+  const triageId = todoTriageId(item.id);
+  const highlighted = Boolean(
+    o.highlightCardId && o.highlightCardId === triageId,
+  );
   const isEditing = o.editingTaskId === item.id;
   const dueText = formatDueLabel(item, new Date(now));
   const todayIso = o.todayIso ?? todayIsoLocal(new Date(now));
@@ -623,14 +630,18 @@ function todoCardView(
   const classes = ["pn-q-card", "pn-q-task-card"];
   if (item.done) classes.push("is-done");
   if (isEditing) classes.push("is-editing");
+  if (highlighted) classes.push("pn-q-card-highlight");
+  if (drag.isFocused) classes.push("pn-q-card-focused");
   const showQuickActions = !item.done && (o.onSnoozeTask || o.onTomorrowTask);
   const showFoot = Boolean(showQuickActions || o.onMoveTask);
   const cardEl = h(
     "div",
     {
       class: classes.join(" "),
+      "data-card-id": triageId,
       "data-task-id": item.id,
       "data-kind": "tarefa",
+      tabindex: drag.isTabbable ? "0" : "-1",
       draggable: isEditing ? "false" : "true",
     },
     h(
@@ -699,6 +710,8 @@ function todoCardView(
       : null,
     isEditing ? todoInlineEditor(item, o) : null,
   );
+  cardEl.addEventListener("focus", () => drag.onFocus());
+  cardEl.addEventListener("focusin", () => drag.onFocus());
   cardEl.addEventListener("dragstart", (event) => {
     if (o.busy || isEditing || isEditableTarget(event.target)) {
       event.preventDefault();
@@ -1036,6 +1049,9 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
 
   const visibleIds: string[] = [];
   for (const column of cols) {
+    for (const item of todoGroups[column]) {
+      visibleIds.push(todoTriageId(item.id));
+    }
     for (const card of groups[column]) visibleIds.push(card.id);
   }
   const activeFocusId =
@@ -1066,30 +1082,37 @@ export function abaQuadro(o: QuadroOpts): HTMLElement {
     if (colCount === 0)
       list.append(h("div", { class: "pn-empty", text: t("Nothing here") }));
     for (const item of todos) {
-      list.append(
-        todoCardView(item, o, now, {
-          onDragStart: (event, cardEl) => {
-            draggingCard = null;
-            draggingTodo = item;
-            draggingEl = cardEl;
-            cardEl.classList.add("pn-q-card-dragging");
-            const dt = (event as DragEvent).dataTransfer;
-            if (dt) {
-              dt.effectAllowed = "move";
-              dt.setData?.("text/plain", todoTriageId(item.id));
-            }
-            for (const zone of dropZones) {
-              zone.el.classList.toggle(
-                "pn-q-drop-valid",
-                canDropTodo(item, zone.col, todayIso),
-              );
-              zone.el.classList.remove("pn-q-drop-over");
-            }
-            o.onDragStateChange?.(true);
-          },
-          onDragEnd: () => clearDrag(true),
-        }),
-      );
+      const triageId = todoTriageId(item.id);
+      const el = todoCardView(item, o, now, {
+        isFocused: triageId === activeFocusId,
+        isTabbable: triageId === tabbableId,
+        onFocus: () => markFocused(triageId),
+        onDragStart: (event, cardEl) => {
+          draggingCard = null;
+          draggingTodo = item;
+          draggingEl = cardEl;
+          cardEl.classList.add("pn-q-card-dragging");
+          const dt = (event as DragEvent).dataTransfer;
+          if (dt) {
+            dt.effectAllowed = "move";
+            dt.setData?.("text/plain", triageId);
+          }
+          for (const zone of dropZones) {
+            zone.el.classList.toggle(
+              "pn-q-drop-valid",
+              canDropTodo(item, zone.col, todayIso),
+            );
+            zone.el.classList.remove("pn-q-drop-over");
+          }
+          o.onDragStateChange?.(true);
+        },
+        onDragEnd: () => clearDrag(true),
+      });
+      cardEls.set(triageId, el);
+      if (o.highlightCardId && triageId === o.highlightCardId) {
+        highlightedEl = el;
+      }
+      list.append(el);
     }
     for (const card of cards) {
       const el = cardView(card, o, {

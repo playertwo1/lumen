@@ -111,6 +111,9 @@ function delegationSignature(card: NanobotDelegationCard): string {
     card.sessaoId ?? "",
     card.acao ?? "",
     card.shownAt,
+    card.afterMessageId ?? "",
+    card.submittingDecision ?? "",
+    card.submitError ?? "",
   ]);
 }
 
@@ -121,6 +124,12 @@ function delegationStatusLabel(card: NanobotDelegationCard): string {
   if (card.acao === "encerrar" && card.status === "started") {
     return "Sessão encerrada";
   }
+  if (card.acao === "instrucao" && card.status === "failed") {
+    return "Falha ao enviar instrução";
+  }
+  if (card.acao === "encerrar" && card.status === "failed") {
+    return "Falha ao encerrar sessão";
+  }
   return DELEGATION_STATUS_LABELS[card.status] ?? card.status;
 }
 
@@ -129,6 +138,8 @@ function delegationCard(
   cb: NanobotPaneCallbacks,
 ): HTMLElement {
   const statusLabel = delegationStatusLabel(card);
+  const submitting =
+    card.status === "pending" ? (card.submittingDecision ?? null) : null;
   const titleText =
     card.acao === "instrucao"
       ? "Próxima instrução na sessão"
@@ -142,7 +153,7 @@ function delegationCard(
         ? "Detalhe:"
         : "Tarefa:";
   const guarded = (action: ((requestId: string) => void) | undefined) => () => {
-    if (!action || card.status !== "pending") return;
+    if (!action || card.status !== "pending" || submitting !== null) return;
     if (performance.now() - card.shownAt < DELEGATION_CLICK_GUARD_MS) return;
     action(card.requestId);
   };
@@ -155,13 +166,15 @@ function delegationCard(
           h("button", {
             type: "button",
             class: "pn-btn pn-nb-delegation-deny",
-            text: "Negar",
+            text: submitting === "deny" ? "Negando…" : "Negar",
+            disabled: submitting !== null,
             onclick: guarded(cb.onDenyDelegation),
           }),
           h("button", {
             type: "button",
             class: "pn-btn primary pn-nb-delegation-approve",
-            text: "Aprovar",
+            text: submitting === "allow" ? "Aprovando…" : "Aprovar",
+            disabled: submitting !== null,
             onclick: guarded(cb.onApproveDelegation),
           }),
         )
@@ -173,7 +186,13 @@ function delegationCard(
           class: "pn-nb-delegation-error",
           text: `Motivo da falha: ${card.error}`,
         })
-      : null;
+      : card.status === "pending" && card.submitError
+        ? alertBanner({
+            class: "pn-nb-delegation-error",
+            text: card.submitError,
+            dedupeKey: `nanobot-delegation-err:${card.propostaId}`,
+          })
+        : null;
 
   const sessionMeta = card.sessaoId
     ? h(
@@ -214,6 +233,10 @@ function delegationCard(
   };
   if (card.sessaoId) cardAttrs["data-sessao-id"] = card.sessaoId;
   if (card.acao) cardAttrs["data-acao"] = card.acao;
+  if (submitting) {
+    cardAttrs["aria-busy"] = "true";
+    cardAttrs["data-submitting"] = submitting;
+  }
 
   return h(
     "div",
@@ -1083,7 +1106,9 @@ export function createNanobotPaneController(
         delegationNodes.delete(id);
       }
     }
-    const delegationEls: HTMLElement[] = [];
+    const messageIdSet = new Set(messages.map((m) => m.id));
+    const anchoredDelegations = new Map<string, HTMLElement[]>();
+    const trailingDelegationEls: HTMLElement[] = [];
     for (const card of state.delegations) {
       const sig = delegationSignature(card);
       let entry = delegationNodes.get(card.propostaId);
@@ -1108,7 +1133,13 @@ export function createNanobotPaneController(
         entry = { el: nextEl, sig };
         delegationNodes.set(card.propostaId, entry);
       }
-      delegationEls.push(entry.el);
+      if (card.afterMessageId && messageIdSet.has(card.afterMessageId)) {
+        const bucket = anchoredDelegations.get(card.afterMessageId);
+        if (bucket) bucket.push(entry.el);
+        else anchoredDelegations.set(card.afterMessageId, [entry.el]);
+      } else {
+        trailingDelegationEls.push(entry.el);
+      }
     }
 
     const expectedNodes: HTMLElement[] = [];
@@ -1124,8 +1155,10 @@ export function createNanobotPaneController(
         }
       }
       expectedNodes.push(node);
+      const anchored = anchoredDelegations.get(msg.id);
+      if (anchored) expectedNodes.push(...anchored);
     }
-    expectedNodes.push(...toolCallEls, ...delegationEls);
+    expectedNodes.push(...toolCallEls, ...trailingDelegationEls);
 
     for (let i = 0; i < expectedNodes.length; i++) {
       const node = expectedNodes[i];

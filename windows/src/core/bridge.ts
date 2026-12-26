@@ -1851,4 +1851,6 @@ export const NanobotBridge = {
     callOrThrow<NanobotStatus>("nanobot_delete_key", { provider }),
   login: (provider: string, model: string | null) =>
     callOrThrow<NanobotStatus>("nanobot_login", { provider, model }),
+  approvalDecision: (requestId: string, decision: "allow" | "deny") =>
+    callOrThrow<void>("approval_decision", { requestId, decision }),
 };

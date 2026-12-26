@@ -818,3 +818,199 @@ test("validadores e helpers puros de reserva dinâmica e escolha automática", (
     ["automatico", "Execução automática"],
   ]);
 });
+
+test("salvar reserva atualiza reservas efetivas nos cartões e reconsulta prévias abertas", async () => {
+  let reservaEfetivaAtual = 15;
+  let reservaAtual = {
+    base: 20,
+    padrao: 20,
+    maxima: 90,
+    ajusteManual: null,
+  };
+  const visaoDinamica = () => {
+    const v = visao();
+    v.agentes[0].contas[0].reservas[1].efetiva = reservaEfetivaAtual;
+    return v;
+  };
+  const { host, calls } = await montar(visaoDinamica(), {
+    proativo_escolha: () => visaoDinamica(),
+    proativo_reserva: () => reservaAtual,
+    proativo_reserva_definir: (args) => {
+      reservaAtual = {
+        ...reservaAtual,
+        base: args.pedido.base,
+        ajusteManual: args.pedido.ajusteManual ?? null,
+      };
+      reservaEfetivaAtual = args.pedido.ajusteManual ?? args.pedido.base;
+      return reservaAtual;
+    },
+    proativo_conta_sugerida: () => ({
+      conta: reservaEfetivaAtual >= 35 ? "conta-exemplo-b" : "conta-exemplo-a",
+      motivo: `reserva atual ${reservaEfetivaAtual}%`,
+      reservaEfetiva: reservaEfetivaAtual,
+      fatores: [{ motivo: "ajuste salvo", delta: 0 }],
+    }),
+  });
+
+  // Abre prévia de perfil para Claude.
+  const seletorPerfil = host
+    .find("select")
+    .find(
+      (s) => s.getAttribute("aria-label") === "Simular perfil para Claude Code",
+    );
+  seletorPerfil.value = "curto";
+  seletorPerfil.fire("change");
+  await flush();
+  assert.match(host.textContent, /Reserva efetiva: 15%/);
+  assert.match(host.textContent, /Conta sugerida: conta-exemplo-a/);
+
+  // Salva nova reserva base e ajuste manual.
+  const inputBase = host
+    .find("input")
+    .find(
+      (i) => i.getAttribute("aria-label") === "Reserva para pedidos diretos",
+    );
+  const inputManual = host
+    .find("input")
+    .find((i) => i.getAttribute("aria-label") === "Ajuste manual (opcional)");
+  inputBase.value = "30";
+  inputManual.value = "40";
+  const salvarBtn = host
+    .find("button")
+    .find((b) => b.textContent === "Salvar reserva");
+  salvarBtn.fire("click");
+  await flush();
+
+  assert.match(host.textContent, /Reserva efetiva \(Semana\): 40%/);
+  assert.match(host.textContent, /Reserva efetiva: 40%/);
+  assert.match(host.textContent, /Conta sugerida: conta-exemplo-b/);
+  assert.ok(
+    calls.filter((c) => c[0] === "proativo_escolha").length >= 2,
+    "deve recarregar a visão de contas após salvar reserva",
+  );
+  assert.ok(
+    calls.filter((c) => c[0] === "proativo_conta_sugerida").length >= 2,
+    "deve reconsultar a prévia aberta após salvar reserva",
+  );
+});
+
+test("fixar conta ou alternar permissão reconsulta a prévia aberta e falha limpa prévia antiga", async () => {
+  let estadoAtual = visao();
+  let sugestaoResposta = () => ({
+    conta: "conta-exemplo-a",
+    motivo: "inicial",
+    reservaEfetiva: 15,
+  });
+  const { host, calls } = await montar(estadoAtual, {
+    proativo_escolha: () => estadoAtual,
+    proativo_reserva: () => ({
+      base: 20,
+      padrao: 20,
+      maxima: 90,
+      ajusteManual: null,
+    }),
+    proativo_conta_fixar: (args) => {
+      estadoAtual = visao();
+      estadoAtual.agentes[0].fixada = args.pedido.conta;
+      return estadoAtual;
+    },
+    proativo_conta_configurar: (args) => {
+      estadoAtual = visao();
+      estadoAtual.agentes[0].contas[0].autorizada = args.pedido.autorizada;
+      return estadoAtual;
+    },
+    proativo_conta_sugerida: () => sugestaoResposta(),
+  });
+
+  const seletorPerfil = host
+    .find("select")
+    .find(
+      (s) => s.getAttribute("aria-label") === "Simular perfil para Claude Code",
+    );
+  seletorPerfil.value = "longo";
+  seletorPerfil.fire("change");
+  await flush();
+  assert.match(host.textContent, /Conta sugerida: conta-exemplo-a/);
+
+  // Fixar conta-exemplo-b deve atualizar a prévia aberta automaticamente.
+  sugestaoResposta = () => ({
+    conta: "conta-exemplo-b",
+    motivo: "fixada pelo dono",
+    reservaEfetiva: 15,
+  });
+  const seletorConta = host
+    .find("select")
+    .find((s) => s.getAttribute("aria-label") === "Conta de Claude Code");
+  seletorConta.value = "conta-exemplo-b";
+  seletorConta.fire("change");
+  await flush();
+  assert.match(host.textContent, /Conta sugerida: conta-exemplo-b/);
+  assert.match(host.textContent, /Por quê: fixada pelo dono/);
+
+  // Alternar permissão com falha na prévia deve remover a prévia antiga e exibir aviso.
+  sugestaoResposta = () => Promise.reject("falha temporária na prévia");
+  const sw = interruptor(host, "Usar no pró-ativo · conta-exemplo-a");
+  sw.fire("click");
+  await flush();
+  assert.doesNotMatch(host.textContent, /Conta sugerida: conta-exemplo-b/);
+  assert.match(host.textContent, /falha temporária na prévia/);
+  assert.equal(
+    calls.filter((c) => c[0] === "proativo_conta_sugerida").length,
+    3,
+  );
+});
+
+test("respostas fora de ordem da prévia não sobrescrevem seleção ou edição mais recente", async () => {
+  const pendentes = [];
+  const { host } = await montar(visao(), {
+    proativo_reserva: () => ({
+      base: 20,
+      padrao: 20,
+      maxima: 90,
+      ajusteManual: null,
+    }),
+    proativo_conta_sugerida: (args) =>
+      new Promise((resolve) => {
+        pendentes.push({ args, resolve });
+      }),
+  });
+
+  const seletorPerfil = host
+    .find("select")
+    .find(
+      (s) => s.getAttribute("aria-label") === "Simular perfil para Claude Code",
+    );
+  seletorPerfil.value = "curto";
+  seletorPerfil.fire("change");
+  await flush();
+
+  // Segunda consulta antes da primeira responder.
+  const seletorPerfil2 = host
+    .find("select")
+    .find(
+      (s) => s.getAttribute("aria-label") === "Simular perfil para Claude Code",
+    );
+  seletorPerfil2.value = "longo";
+  seletorPerfil2.fire("change");
+  await flush();
+
+  assert.equal(pendentes.length, 2);
+  // Resolve a segunda primeiro, depois a primeira atrasada.
+  pendentes[1].resolve({
+    conta: "conta-exemplo-b",
+    motivo: "resposta nova",
+    reservaEfetiva: 25,
+  });
+  await flush();
+  assert.match(host.textContent, /Conta sugerida: conta-exemplo-b/);
+  assert.match(host.textContent, /Por quê: resposta nova/);
+
+  pendentes[0].resolve({
+    conta: "conta-exemplo-a",
+    motivo: "resposta antiga atrasada",
+    reservaEfetiva: 10,
+  });
+  await flush();
+  assert.match(host.textContent, /Conta sugerida: conta-exemplo-b/);
+  assert.doesNotMatch(host.textContent, /resposta antiga atrasada/);
+});

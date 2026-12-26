@@ -655,6 +655,7 @@ test("busca não vazia hidrata fullNotes via notes_state uma vez e encontra text
   const searchInput = page.querySelector(".notes-search-input");
   searchInput.value = "quantica";
   searchInput.fire("input");
+  await new Promise((resolve) => setTimeout(resolve, 180));
   await flush();
 
   assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 1);
@@ -665,6 +666,7 @@ test("busca não vazia hidrata fullNotes via notes_state uma vez e encontra text
   // Subsequent searches reuse hydrated cache without calling notes_state again.
   searchInput.value = "secreta";
   searchInput.fire("input");
+  await new Promise((resolve) => setTimeout(resolve, 180));
   await flush();
   assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 1);
 });
