@@ -2010,14 +2010,15 @@ async fn handle_propor_instrucao_sessao(
                         let snap_pos = delegacao_clone
                             .sessoes
                             .finalizar_turno(&sessao_id_task, &res);
-                        let resumo = snap_pos
-                            .and_then(|s| s.ultimo_resultado)
-                            .unwrap_or_else(|| {
-                                crate::sessao_agente::sanitizar_resultado(
-                                    &res.resumo,
-                                    crate::sessao_agente::MAX_RESULTADO_CHARS,
-                                )
-                            });
+                        let resumo =
+                            snap_pos
+                                .and_then(|s| s.ultimo_resultado)
+                                .unwrap_or_else(|| {
+                                    crate::sessao_agente::sanitizar_resultado(
+                                        &res.resumo,
+                                        crate::sessao_agente::MAX_RESULTADO_CHARS,
+                                    )
+                                });
                         if res.cancelado {
                             let _ = runtime_clone.audit.record(
                                 PROPOR_INSTRUCAO_SESSAO_ID,
@@ -2070,10 +2071,8 @@ async fn handle_propor_instrucao_sessao(
                             delegacao_clone.emitir_nota(&format!(
                                 "Resultado da sessão {sessao_id_task} ({rotulo}): falhou — {resumo}"
                             ));
-                            delegacao_clone.emitir_status(build_status(
-                                DelegacaoStatus::Failed,
-                                Some(resumo),
-                            ));
+                            delegacao_clone
+                                .emitir_status(build_status(DelegacaoStatus::Failed, Some(resumo)));
                         }
                     }
                     Err(join_err) => {
@@ -5610,9 +5609,12 @@ mod tests {
             }),
         )
         .await;
-        let st_json: Value =
-            serde_json::from_str(st_after_open["result"]["content"][0]["text"].as_str().unwrap())
-                .unwrap();
+        let st_json: Value = serde_json::from_str(
+            st_after_open["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
         let sessao_id = st_json["sessao_id"].as_str().unwrap().to_string();
         assert_eq!(st_json["sessao_estado"], "aguardando_instrucao");
         assert!(!st_json.to_string().contains(&pasta));
@@ -5709,10 +5711,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(
-            turnos.lock().unwrap().as_slice(),
-            ["Rode os testes finais"]
-        );
+        assert_eq!(turnos.lock().unwrap().as_slice(), ["Rode os testes finais"]);
         let last_prompt = prompts.lock().unwrap().last().unwrap().clone();
         assert_eq!(last_prompt.tool_id, PROPOR_INSTRUCAO_SESSAO_ID);
         assert_eq!(last_prompt.risk, RiskLevel::High);
@@ -5814,6 +5813,217 @@ mod tests {
         assert_eq!(after_enc["result"]["isError"], true);
         assert_eq!(turnos.lock().unwrap().len(), 1);
         assert!(quadro_encerrados.lock().unwrap().is_empty());
+
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn nb4_propaga_cli_session_id_real_via_quadro_e_saida_estruturada() {
+        use std::io::Write;
+        use std::sync::atomic::AtomicBool;
+        use std::sync::Mutex;
+
+        struct AlwaysAllowRequester;
+        impl ApprovalRequester for AlwaysAllowRequester {
+            fn request<'a>(&'a self, _prompt: ApprovalPromptRequest) -> ApprovalFuture<'a> {
+                Box::pin(async { UserApprovalReply::AllowOnce })
+            }
+        }
+
+        let dir = TestDir::new("nb4-sessao-resume-real");
+        let projeto_dir = dir.path.join("repo-nb4-resume");
+        std::fs::create_dir_all(&projeto_dir).unwrap();
+        let pasta = projeto_dir.to_string_lossy().into_owned();
+        let ep = dir.path.join(MCP_ENDPOINT_FILE_NAME);
+        let runtime = test_runtime(&dir.path, ToolRegistry::with_default_tools());
+
+        // Quadro real com vínculo de hook SessionStart -> destino_sessao.
+        let quadro = Arc::new(Mutex::new(crate::delegar_quadro::Quadro::default()));
+        let quadro_id = {
+            let mut q = quadro.lock().unwrap();
+            let qid = q.abrir("claude", "repo-nb4-resume", &pasta, false, 1_000_000);
+            assert!(q.observar(
+                "SessionStart",
+                "hook-sid-99",
+                "claude",
+                &pasta,
+                "",
+                1_001_000
+            ));
+            qid
+        };
+        let quadro_lookup = Arc::clone(&quadro);
+        let sessoes = crate::sessao_agente::GerenciadorSessoes::com_lookup_sessao(move |qid| {
+            quadro_lookup
+                .lock()
+                .unwrap()
+                .destino_sessao(qid)
+                .and_then(|(sid, _)| sid)
+        });
+
+        let stdout_json = dir.path.join("claude-turn.json");
+        {
+            let mut f = std::fs::File::create(&stdout_json).unwrap();
+            writeln!(
+                f,
+                "{{\"type\":\"result\",\"is_error\":false,\"result\":\"Diagnóstico pronto.\",\"session_id\":\"cli-real-55\"}}"
+            )
+            .unwrap();
+        }
+        struct TurnoVisto {
+            sessao_id: String,
+            cli_session_id: Option<String>,
+            args: Vec<String>,
+        }
+
+        let stdout_json_c = stdout_json.clone();
+        let vistos: Arc<Mutex<Vec<TurnoVisto>>> = Arc::new(Mutex::new(Vec::new()));
+        let vistos_c = Arc::clone(&vistos);
+
+        let delegacao = DelegacaoExternaState {
+            pendente: Arc::new(AtomicBool::new(false)),
+            next_id: Arc::new(AtomicU64::new(1)),
+            propostas: Arc::new(Mutex::new(VecDeque::new())),
+            sessoes: sessoes.clone(),
+            on_desfecho: None,
+            on_status: None,
+            on_nota: None,
+            projetos_override: Some(vec![pasta.clone()]),
+            launcher: Arc::new(|_, _, _| Ok("Claude Code".to_string())),
+            turn_runner: Arc::new(move |turno, instrucao| {
+                let args = crate::sessao_agente::montar_args_turno(
+                    turno.agente,
+                    turno.cli_session_id.as_deref(),
+                    instrucao,
+                )
+                .unwrap();
+                vistos_c.lock().unwrap().push(TurnoVisto {
+                    sessao_id: turno.sessao_id.clone(),
+                    cli_session_id: turno.cli_session_id.clone(),
+                    args,
+                });
+                #[cfg(windows)]
+                let mut cmd = {
+                    let mut c = std::process::Command::new("cmd");
+                    c.args(["/C", &format!("type \"{}\"", stdout_json_c.display())]);
+                    c
+                };
+                #[cfg(not(windows))]
+                let mut cmd = {
+                    let mut c = std::process::Command::new("cat");
+                    c.arg(&stdout_json_c);
+                    c
+                };
+                cmd.stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped());
+                crate::sessao_agente::executar_comando_para_teste(turno, cmd)
+            }),
+            encerrar_quadro_cb: None,
+            pausado_override: Some(Arc::new(AtomicBool::new(false))),
+        };
+
+        let handle = McpServerHandle::start_with_source(
+            runtime,
+            McpRequesterSource::Custom(Arc::new(AlwaysAllowRequester)),
+            ep.clone(),
+            delegacao.clone(),
+            McMcpState::production(),
+        )
+        .await
+        .unwrap();
+        let endpoint: McpEndpoint = serde_json::from_slice(&std::fs::read(&ep).unwrap()).unwrap();
+        let (mut r, mut w) = connect_and_auth(endpoint.port, &endpoint.delegacao_only_token).await;
+
+        // Cenário A: sessão vinculada a quadro_id resolve cli_session_id do hook no 1º turno.
+        let ses_hook = sessoes
+            .registrar("claude", &pasta, "prop-hook", Some(quadro_id))
+            .unwrap()
+            .sessao_id;
+        let r1 = rpc_roundtrip(
+            &mut r,
+            &mut w,
+            json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": PROPOR_INSTRUCAO_SESSAO_ID,
+                    "arguments": { "sessao_id": ses_hook, "instrucao": "Continue a tarefa" }
+                }
+            }),
+        )
+        .await;
+        assert_eq!(r1["result"]["isError"], false);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while delegacao.pendente.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // Cenário B: sessão sem hook extrai cli_session_id da saída JSON real no 1º turno e retoma no 2º.
+        let ses_sem_hook = sessoes
+            .registrar("claude", &pasta, "prop-sem-hook", None)
+            .unwrap()
+            .sessao_id;
+        for (req_id, texto) in [(2, "Primeiro turno"), (3, "Segundo turno")] {
+            let resp = rpc_roundtrip(
+                &mut r,
+                &mut w,
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "method": "tools/call",
+                    "params": {
+                        "name": PROPOR_INSTRUCAO_SESSAO_ID,
+                        "arguments": { "sessao_id": ses_sem_hook, "instrucao": texto }
+                    }
+                }),
+            )
+            .await;
+            assert_eq!(resp["result"]["isError"], false);
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while delegacao.pendente.load(Ordering::SeqCst) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+
+        let gravados = vistos.lock().unwrap();
+        assert_eq!(gravados.len(), 3);
+        // 1º turno da sessão com hook já recebeu hook-sid-99 e emitiu --resume.
+        assert_eq!(gravados[0].sessao_id, ses_hook);
+        assert_eq!(gravados[0].cli_session_id.as_deref(), Some("hook-sid-99"));
+        assert_eq!(
+            gravados[0].args,
+            vec![
+                "--resume",
+                "hook-sid-99",
+                "--output-format",
+                "json",
+                "-p",
+                "Continue a tarefa"
+            ]
+        );
+        // 1º turno da sessão sem hook começou sem ID, mas o 2º turno retomou cli-real-55 extraído do JSON real.
+        assert_eq!(gravados[1].sessao_id, ses_sem_hook);
+        assert_eq!(gravados[1].cli_session_id, None);
+        assert_eq!(gravados[2].sessao_id, ses_sem_hook);
+        assert_eq!(gravados[2].cli_session_id.as_deref(), Some("cli-real-55"));
+        assert_eq!(
+            gravados[2].args,
+            vec![
+                "--resume",
+                "cli-real-55",
+                "--output-format",
+                "json",
+                "-p",
+                "Segundo turno"
+            ]
+        );
 
         handle.shutdown();
     }
