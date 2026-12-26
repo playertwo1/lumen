@@ -703,8 +703,10 @@ mod tests {
     #[test]
     fn reconcile_seen_preserves_active_keys_dedupes_and_drops_stale_first() {
         // Caso 1: lote menor que MAX_SEEN preserva chaves antigas até o teto, deduplica e move ativas ao fim.
-        let mut v = Vigia::default();
-        v.seen = (0..50).map(|i| format!("old-{i}")).collect();
+        let mut v = Vigia {
+            seen: (0..50).map(|i| format!("old-{i}")).collect(),
+            ..Vigia::default()
+        };
         v.seen.push("act-1".into());
         v.reconcile_seen(vec![
             "act-1".into(),
@@ -724,18 +726,22 @@ mod tests {
         );
 
         // Caso 2: chaves antigas presas no fim da janela (estado migrado do loop anterior) são descartadas primeiro.
-        let mut upgraded = Vigia::default();
-        upgraded.seen = (0..30)
-            .map(|i| format!("act-{i}"))
-            .chain((0..30).map(|i| format!("stale-{i}")))
-            .collect();
+        let mut upgraded = Vigia {
+            seen: (0..30)
+                .map(|i| format!("act-{i}"))
+                .chain((0..30).map(|i| format!("stale-{i}")))
+                .collect(),
+            ..Vigia::default()
+        };
         let full_active: Vec<String> = (0..MAX_SEEN).map(|i| format!("act-{i}")).collect();
         upgraded.reconcile_seen(full_active.clone());
         assert_eq!(upgraded.seen, full_active);
 
         // Caso 3: lote maior que MAX_SEEN retém todas as chaves ativas sem descartar nenhuma.
-        let mut large = Vigia::default();
-        large.seen = vec!["stale-a".into(), "stale-b".into(), "k-0".into()];
+        let mut large = Vigia {
+            seen: vec!["stale-a".into(), "stale-b".into(), "k-0".into()],
+            ..Vigia::default()
+        };
         let over_limit: Vec<String> = (0..MAX_SEEN + 15).map(|i| format!("k-{i}")).collect();
         large.reconcile_seen(over_limit.clone());
         assert_eq!(large.seen, over_limit);
