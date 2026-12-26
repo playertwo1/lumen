@@ -5906,7 +5906,7 @@ mod tests {
                 #[cfg(windows)]
                 let mut cmd = {
                     let mut c = std::process::Command::new("cmd");
-                    c.args(["/C", &format!("type \"{}\"", stdout_json_c.display())]);
+                    c.args(["/C", "type"]).arg(&stdout_json_c);
                     c
                 };
                 #[cfg(not(windows))]

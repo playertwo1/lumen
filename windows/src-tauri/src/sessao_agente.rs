@@ -1084,12 +1084,19 @@ mod tests {
     ) -> Command {
         #[cfg(windows)]
         {
+            use std::os::windows::process::CommandExt;
             let mut cmd = Command::new("cmd");
-            let mut script = format!("type \"{}\"", stdout_file.display());
-            if let Some(err) = stderr_file {
-                script.push_str(&format!(" & type \"{}\" 1>&2", err.display()));
-            }
-            cmd.args(["/C", &script])
+            let script = if let Some(err) = stderr_file {
+                format!(
+                    "\"type \"{}\" & type \"{}\" 1>&2\"",
+                    stdout_file.display(),
+                    err.display()
+                )
+            } else {
+                format!("\"type \"{}\"\"", stdout_file.display())
+            };
+            cmd.arg("/C")
+                .raw_arg(script)
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
             cmd
