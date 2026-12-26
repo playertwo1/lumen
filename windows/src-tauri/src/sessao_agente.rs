@@ -245,35 +245,43 @@ fn ler_pipe_limitado<R: Read>(mut reader: R) -> Vec<u8> {
     buf
 }
 
-/// Executa um turno direto via `Command::new` (sem shell), monitorando encerramento limpo e timeout.
+/// Executa um turno direto via `Command::new` (sem shell), monitorando encerramento limpo, pausa global e timeout.
 pub fn executar_turno_cli(turno: &TurnoPreparado, instrucao: &str) -> ResultadoTurno {
+    if crate::pausa_global::is_paused() {
+        return ResultadoTurno {
+            ok: false,
+            cancelado: true,
+            resumo: "turno interrompido pela pausa global".to_string(),
+            cli_session_id: None,
+        };
+    }
     let Some((program, prefix_args)) = crate::launch::cli_program(turno.agente.to_launch_agent())
     else {
         return ResultadoTurno {
             ok: false,
             cancelado: false,
             resumo: sanitizar_resultado(
-                &format!("{} não está instalado neste computador.", turno.agente.rotulo()),
+                &format!(
+                    "{} não está instalado neste computador.",
+                    turno.agente.rotulo()
+                ),
                 MAX_RESULTADO_CHARS,
             ),
             cli_session_id: None,
         };
     };
-    let turn_args = match montar_args_turno(
-        turno.agente,
-        turno.cli_session_id.as_deref(),
-        instrucao,
-    ) {
-        Ok(a) => a,
-        Err(e) => {
-            return ResultadoTurno {
-                ok: false,
-                cancelado: false,
-                resumo: sanitizar_resultado(&e, MAX_RESULTADO_CHARS),
-                cli_session_id: None,
-            };
-        }
-    };
+    let turn_args =
+        match montar_args_turno(turno.agente, turno.cli_session_id.as_deref(), instrucao) {
+            Ok(a) => a,
+            Err(e) => {
+                return ResultadoTurno {
+                    ok: false,
+                    cancelado: false,
+                    resumo: sanitizar_resultado(&e, MAX_RESULTADO_CHARS),
+                    cli_session_id: None,
+                };
+            }
+        };
 
     let mut cmd = Command::new(&program);
     cmd.args(prefix_args)
@@ -306,18 +314,42 @@ pub fn executar_turno_cli(turno: &TurnoPreparado, instrucao: &str) -> ResultadoT
     let stderr_task = stderr_pipe.map(|r| std::thread::spawn(move || ler_pipe_limitado(r)));
 
     {
-        let mut slot = turno.processo.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut slot = turno
+            .processo
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
         *slot = Some(child);
     }
 
+    aguardar_processo_turno(
+        &turno.processo,
+        stdout_task,
+        stderr_task,
+        crate::pausa_global::is_paused,
+    )
+}
+
+fn aguardar_processo_turno(
+    processo: &Arc<Mutex<Option<std::process::Child>>>,
+    stdout_task: Option<std::thread::JoinHandle<Vec<u8>>>,
+    stderr_task: Option<std::thread::JoinHandle<Vec<u8>>>,
+    esta_pausado: impl Fn() -> bool,
+) -> ResultadoTurno {
     let deadline = Instant::now() + TURN_TIMEOUT;
     let mut exit_status: Option<std::process::ExitStatus> = None;
     let mut cancelado = false;
+    let mut interrompido_por_pausa = false;
     let mut erro_espera: Option<String> = None;
 
     loop {
+        if esta_pausado() {
+            encerrar_processo(processo);
+            cancelado = true;
+            interrompido_por_pausa = true;
+            break;
+        }
         let state = {
-            let mut slot = turno.processo.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut slot = processo.lock().unwrap_or_else(PoisonError::into_inner);
             match slot.as_mut() {
                 None => Err(()),
                 Some(child) => match child.try_wait() {
@@ -365,18 +397,18 @@ pub fn executar_turno_cli(turno: &TurnoPreparado, instrucao: &str) -> ResultadoT
         }
     }
 
-    let stdout_bytes = stdout_task
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
-    let stderr_bytes = stderr_task
-        .and_then(|h| h.join().ok())
-        .unwrap_or_default();
+    let stdout_bytes = stdout_task.and_then(|h| h.join().ok()).unwrap_or_default();
+    let stderr_bytes = stderr_task.and_then(|h| h.join().ok()).unwrap_or_default();
 
     if cancelado {
         return ResultadoTurno {
             ok: false,
             cancelado: true,
-            resumo: "sessão encerrada durante o turno".to_string(),
+            resumo: if interrompido_por_pausa {
+                "turno interrompido pela pausa global".to_string()
+            } else {
+                "sessão encerrada durante o turno".to_string()
+            },
             cli_session_id: None,
         };
     }
@@ -384,7 +416,10 @@ pub fn executar_turno_cli(turno: &TurnoPreparado, instrucao: &str) -> ResultadoT
         return ResultadoTurno {
             ok: false,
             cancelado: false,
-            resumo: sanitizar_resultado(&format!("falha ao aguardar CLI: {err}"), MAX_RESULTADO_CHARS),
+            resumo: sanitizar_resultado(
+                &format!("falha ao aguardar CLI: {err}"),
+                MAX_RESULTADO_CHARS,
+            ),
             cli_session_id: None,
         };
     }
@@ -414,7 +449,10 @@ pub fn executar_turno_cli(turno: &TurnoPreparado, instrucao: &str) -> ResultadoT
     let resumo = if !ok && raw.trim().is_empty() {
         format!(
             "CLI encerrou com código {}",
-            status.code().map(|c| c.to_string()).unwrap_or_else(|| "desconhecido".into())
+            status
+                .code()
+                .map(|c| c.to_string())
+                .unwrap_or_else(|| "desconhecido".into())
         )
     } else {
         sanitizar_resultado(raw, MAX_RESULTADO_CHARS)
@@ -428,7 +466,9 @@ pub fn executar_turno_cli(turno: &TurnoPreparado, instrucao: &str) -> ResultadoT
 }
 
 #[inline]
-fn return_wait_sentinel(_erro: &mut Option<String>) -> Result<Option<std::process::ExitStatus>, ()> {
+fn return_wait_sentinel(
+    _erro: &mut Option<String>,
+) -> Result<Option<std::process::ExitStatus>, ()> {
     Ok(None)
 }
 
@@ -535,7 +575,10 @@ impl GerenciadorSessoes {
         resultado: &ResultadoTurno,
     ) -> Option<SnapshotSessao> {
         let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
-        let reg = guard.sessoes.iter_mut().find(|s| s.sessao_id == sessao_id)?;
+        let reg = guard
+            .sessoes
+            .iter_mut()
+            .find(|s| s.sessao_id == sessao_id)?;
         // Nunca sobrescreve um encerramento explícito feito durante a execução.
         if reg.estado == EstadoSessao::Encerrada {
             return Some(reg.snapshot());
@@ -556,7 +599,10 @@ impl GerenciadorSessoes {
     }
 
     /// Encerra a sessão, mata processo ativo se houver e devolve `(snapshot, transicionou, quadro_id)`.
-    pub fn encerrar(&self, sessao_id: &str) -> Result<(SnapshotSessao, bool, Option<String>), String> {
+    pub fn encerrar(
+        &self,
+        sessao_id: &str,
+    ) -> Result<(SnapshotSessao, bool, Option<String>), String> {
         let (snap, transicionou, quadro_id, proc_slot) = {
             let mut guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
             let Some(reg) = guard.sessoes.iter_mut().find(|s| s.sessao_id == sessao_id) else {
@@ -639,8 +685,12 @@ mod tests {
 
         // Um session_id hostil (começando com `-` ou com espaço) é ignorado, nunca vira flag.
         assert_eq!(
-            montar_args_turno(AgenteSessao::Claude, Some("--dangerously-skip-permissions"), "ok")
-                .unwrap(),
+            montar_args_turno(
+                AgenteSessao::Claude,
+                Some("--dangerously-skip-permissions"),
+                "ok"
+            )
+            .unwrap(),
             vec!["-p", "ok"]
         );
         assert_eq!(
@@ -683,10 +733,7 @@ mod tests {
 
         let id = format!("ses-{}", MAX_SESSOES + 3);
         let turno = g.preparar_turno(&id).unwrap();
-        assert_eq!(
-            g.snapshot(&id).unwrap().estado,
-            EstadoSessao::Executando
-        );
+        assert_eq!(g.snapshot(&id).unwrap().estado, EstadoSessao::Executando);
         assert!(g.validar_para_instrucao(&id).is_err());
 
         // Encerrar durante execução prevalece sobre finalizar_turno atrasado.
@@ -747,5 +794,61 @@ mod tests {
         assert!(mudou);
         assert_eq!(enc.estado, EstadoSessao::Encerrada);
         assert!(turno.processo.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn executar_turno_cli_retorna_cancelado_quando_pausa_global_esta_ativa() {
+        let _guard = crate::proativo::pausa_global_test_guard();
+        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        let g = GerenciadorSessoes::default();
+        let snap = g
+            .registrar("claude", "C:\\sintetico\\repo", "prop-pausa", None)
+            .unwrap();
+        let turno = g.preparar_turno(&snap.sessao_id).unwrap();
+        let res = executar_turno_cli(&turno, "Rode os testes");
+        assert!(!res.ok);
+        assert!(res.cancelado);
+        assert!(res.resumo.contains("pausa"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn pausa_global_mata_processo_ativo_durante_poll_do_turno() {
+        let _guard = crate::proativo::pausa_global_test_guard();
+        let g = GerenciadorSessoes::default();
+        let snap = g
+            .registrar("claude", "C:\\sintetico\\repo", "prop-10", None)
+            .unwrap();
+        let turno = g.preparar_turno(&snap.sessao_id).unwrap();
+        let child = Command::new("ping")
+            .args(["-n", "60", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        {
+            let mut slot = turno.processo.lock().unwrap();
+            *slot = Some(child);
+        }
+
+        let trigger = std::thread::spawn(|| {
+            std::thread::sleep(Duration::from_millis(80));
+            crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        });
+
+        let inicio = Instant::now();
+        let res =
+            aguardar_processo_turno(&turno.processo, None, None, crate::pausa_global::is_paused);
+        let duracao = inicio.elapsed();
+        trigger.join().unwrap();
+
+        assert!(!res.ok);
+        assert!(res.cancelado);
+        assert!(res.resumo.contains("pausa"));
+        assert!(turno.processo.lock().unwrap().is_none());
+        assert!(
+            duracao < Duration::from_secs(5),
+            "processo deveria ser encerrado logo após ativar pausa global, levou {duracao:?}"
+        );
     }
 }

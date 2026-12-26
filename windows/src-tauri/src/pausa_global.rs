@@ -64,6 +64,7 @@ impl PauseEffects for TauriPauseEffects<'_> {
             let _ = runtime.cancel_execution(Some(self.app));
         }
         crate::nanobot::shutdown(self.app);
+        crate::sessao_agente::shutdown_all();
         #[cfg(windows)]
         if let Some(toasts) = self
             .app
@@ -340,6 +341,28 @@ mod tests {
         assert!(
             body.contains("crate::nanobot::shutdown(self.app)"),
             "TauriPauseEffects::on_pause precisa encerrar o nanobot via crate::nanobot::shutdown(self.app)"
+        );
+    }
+
+    #[test]
+    fn on_pause_shuts_down_sessao_agente_static_guard() {
+        let src = include_str!("pausa_global.rs").replace("\r\n", "\n");
+        let prod = src.split("mod tests {").next().expect("bloco de produção");
+        let impl_start = prod
+            .find("impl PauseEffects for TauriPauseEffects")
+            .expect("impl PauseEffects para TauriPauseEffects");
+        let after_impl = &prod[impl_start..];
+        let on_pause_start = after_impl
+            .find("fn on_pause(&mut self)")
+            .expect("fn on_pause");
+        let after_on_pause = &after_impl[on_pause_start..];
+        let on_pause_end = after_on_pause
+            .find("\n    }\n")
+            .expect("fim de fn on_pause");
+        let body = &after_on_pause[..on_pause_end];
+        assert!(
+            body.contains("crate::sessao_agente::shutdown_all()"),
+            "TauriPauseEffects::on_pause precisa encerrar sessões de agentes via crate::sessao_agente::shutdown_all()"
         );
     }
 }

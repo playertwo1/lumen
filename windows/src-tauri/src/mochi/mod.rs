@@ -666,6 +666,26 @@ impl MochiRuntime {
         self.cancel_execution_internal(app, false)
     }
 
+    /// Cancela apenas uma execução lateral específica (`side_run`) e expira seus pedidos de
+    /// aprovação pendentes sem afetar `active_run` nem outras execuções laterais.
+    pub fn cancel_side_run(&self, run_id: u64, app: Option<&AppHandle>) -> bool {
+        let taken = self
+            .side_runs
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&run_id);
+        let Some(mut side) = taken else {
+            return false;
+        };
+        let _ = side.cancel_tx.send(true);
+        if let Some(app) = app {
+            for req_id in side.pending_request_ids.drain(..) {
+                crate::pipe::expire_mochi_request(app, &req_id);
+            }
+        }
+        true
+    }
+
     /// Interrompe o turno ativo para "Enviar agora": remove o item escolhido da fila,
     /// expira eventual cartão de aprovação e cancela o turno sem emitir alerta genérico de falha.
     pub fn interrupt_run(
