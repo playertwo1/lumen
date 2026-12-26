@@ -583,6 +583,7 @@ pub fn escolher_com_reservas_janela(
 /// Respeita conta fixa, fallback entre contas/provedores quando `pedido.permite_trocar_provedor == true`,
 /// exclusão de `custo_extra` e proteção da reserva para execuções automáticas (`direto == false`).
 #[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn decidir_e_reservar(
     pedido: &Pedido,
     contas: &[Conta],
@@ -979,6 +980,7 @@ fn folga_da_conta(
 }
 
 /// Folga da conta considerando reserva dinâmica D13 por janela e tipo de pedido (`direto` vs. automático).
+#[allow(clippy::too_many_arguments)]
 fn folga_da_conta_dinamica(
     conta: &Conta,
     perfil: Perfil,

@@ -618,7 +618,8 @@ test("linhas da Agenda exibem Entrar só com link e Gravar reunião em todas as 
   setLanguage("pt-BR");
   t.after(() => setLanguage("en"));
   const calls = [];
-  const now = Date.now();
+  const today = agenda.dateIn(Date.now(), "America/Sao_Paulo");
+  const now = Date.parse(`${today}T15:00:00Z`);
   internals.invoke = async (cmd, args) => {
     if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
     if (cmd.startsWith("plugin:")) return undefined;
