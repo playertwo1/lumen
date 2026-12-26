@@ -2,7 +2,7 @@
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { installFakeDom } from "./fakedom.mjs";
@@ -20,6 +20,7 @@ document.visibilityState = "hidden";
 window.addEventListener = () => {};
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
+const { srOnly, statusBadge } = await import("../src/views/a11y.ts");
 const { decorativeCanvas, h, informativeCanvas, labelCanvas } = await import(
   "../src/views/dom.ts"
 );
@@ -28,6 +29,8 @@ const {
   icon,
   informativeCanvas: hubInformativeCanvas,
   label,
+  srOnly: hubSrOnly,
+  statusBadge: hubStatusBadge,
 } = await import("../src/hub/ui.ts");
 const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
 const { buildHeader } = await import("../src/views/views.ts");
@@ -78,6 +81,120 @@ test("shared canvas helpers set ARIA attributes and support live language update
   setLanguage("pt-BR");
   assert.equal(info.getAttribute("aria-label"), t("Lumen companion"));
   assert.equal(existing.getAttribute("aria-label"), t("Lumen compass"));
+});
+
+test("srOnly and statusBadge helpers expose accessible text via .sr-only and support live Msg switching", () => {
+  assert.equal(hubSrOnly, srOnly);
+  assert.equal(hubStatusBadge, statusBadge);
+
+  const hidden = srOnly("Não lida");
+  assert.equal(hidden.tagName, "SPAN");
+  assert.equal(hidden.className, "sr-only");
+  assert.equal(hidden.textContent, "Não lida");
+  assert.equal(hidden.getAttribute("aria-label"), null);
+  assert.equal(hidden.getAttribute("role"), null);
+
+  const liveHidden = srOnly(tl("Lumen companion"));
+  assert.equal(liveHidden.textContent, "Lumen companion");
+
+  const dotBadge = statusBadge({
+    class: "mail-triage-unread-dot",
+    label: "Não lida",
+  });
+  assert.equal(dotBadge.tagName, "SPAN");
+  assert.equal(dotBadge.className, "mail-triage-unread-dot");
+  assert.equal(dotBadge.getAttribute("aria-label"), null);
+  assert.equal(dotBadge.getAttribute("role"), null);
+  assert.equal(dotBadge.querySelector('[aria-hidden="true"]'), null);
+  const dotSr = dotBadge.querySelector(".sr-only");
+  assert.ok(dotSr);
+  assert.equal(dotSr.textContent, "Não lida");
+
+  const glyphBadge = statusBadge({
+    class: "mail-triage-flag-badge",
+    visual: "★",
+    label: tl("Lumen companion"),
+    title: tl("Lumen compass"),
+  });
+  assert.equal(glyphBadge.tagName, "SPAN");
+  assert.equal(glyphBadge.className, "mail-triage-flag-badge");
+  assert.equal(glyphBadge.getAttribute("aria-label"), null);
+  assert.equal(glyphBadge.getAttribute("role"), null);
+  assert.equal(glyphBadge.getAttribute("title"), "Lumen compass");
+  const visual = glyphBadge.querySelector('[aria-hidden="true"]');
+  assert.ok(visual);
+  assert.equal(visual.tagName, "SPAN");
+  assert.equal(visual.textContent, "★");
+  const glyphSr = glyphBadge.querySelector(".sr-only");
+  assert.ok(glyphSr);
+  assert.equal(glyphSr.textContent, "Lumen companion");
+
+  setLanguage("pt-BR");
+  assert.equal(liveHidden.textContent, t("Lumen companion"));
+  assert.equal(glyphSr.textContent, t("Lumen companion"));
+  assert.equal(glyphBadge.getAttribute("title"), t("Lumen compass"));
+});
+
+test("Hub sources never set aria-label on roleless h('div', ...) or h('span', ...) elements", () => {
+  const hubDir = join(WINDOWS, "src/hub");
+  const collectTsFiles = (dir) => {
+    const out = [];
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = join(dir, entry.name);
+      if (entry.isDirectory()) out.push(...collectTsFiles(full));
+      else if (entry.name.endsWith(".ts")) out.push(full);
+    }
+    return out;
+  };
+
+  const extractObjectLiteral = (src, openBraceIdx) => {
+    let depth = 0;
+    let quote = null;
+    for (let i = openBraceIdx; i < src.length; i++) {
+      const ch = src[i];
+      if (quote) {
+        if (ch === "\\") {
+          i++;
+        } else if (ch === quote) {
+          quote = null;
+        }
+        continue;
+      }
+      if (ch === '"' || ch === "'" || ch === "`") {
+        quote = ch;
+      } else if (ch === "{") {
+        depth++;
+      } else if (ch === "}") {
+        depth--;
+        if (depth === 0) return src.slice(openBraceIdx, i + 1);
+      }
+    }
+    return src.slice(openBraceIdx);
+  };
+
+  const offenders = [];
+  const callRe = /\bh\(\s*["'](div|span)["']\s*,\s*\{/g;
+  for (const file of collectTsFiles(hubDir)) {
+    const src = readFileSync(file, "utf8");
+    for (const match of src.matchAll(callRe)) {
+      const openBraceIdx = match.index + match[0].length - 1;
+      const attrsObj = extractObjectLiteral(src, openBraceIdx);
+      if (
+        /["']aria-label["']\s*:/.test(attrsObj) &&
+        !/(?:\brole|["']role["'])\s*:/.test(attrsObj)
+      ) {
+        const line = src.slice(0, match.index).split("\n").length;
+        const rel = file.slice(WINDOWS.length + 1).replace(/\\/g, "/");
+        offenders.push(`${rel}:${line} <${match[1]}>`);
+      }
+    }
+  }
+
+  assert.deepEqual(
+    offenders,
+    [],
+    `Found roleless div/span with aria-label in windows/src/hub/: ${offenders.join(", ")}`,
+  );
 });
 
 test("Hub label() renders h2 with .hub-label and hub.css resets heading margins", () => {

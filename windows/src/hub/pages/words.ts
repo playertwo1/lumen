@@ -26,6 +26,7 @@ import {
   label,
   select,
   setContextualLabel,
+  statusBadge,
   textArea,
   textInput,
 } from "../ui";
@@ -827,11 +828,11 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     } else {
       previewContent.append(
         before,
-        h("span", {
+        statusBadge({
           class: "hub-snippet-caret",
+          visual: "|",
+          label: "cursor",
           title: "Posição do cursor após colar",
-          "aria-label": "cursor",
-          text: "|",
         }),
         after,
       );
