@@ -4,8 +4,6 @@
 //! para que um rollback para versão anterior continue lendo todas as tarefas sem perda.
 //! Nenhum erro ou código aqui registra segredos ou conteúdo do usuário.
 
-#![allow(dead_code)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -434,6 +432,8 @@ impl SyncV11Store {
     }
 
     /// Enfileira mutação v1.1 coalescendo por `(entity_type, entity_id)` (uma versão por entidade).
+    /// Para envelopes em partes (`chunk: Some(_)`), todas as partes do mesmo `mutation_id`
+    /// coexistem na outbox.
     pub fn enqueue_mutation(
         &mut self,
         envelope: SyncEnvelopeV11,
@@ -443,35 +443,117 @@ impl SyncV11Store {
         self.persist()
     }
 
-    fn push_outbox_entry_in_memory(&mut self, envelope: SyncEnvelopeV11, now_ms: i64) {
+    /// Substitui todas as entradas/partes pendentes de uma entidade pelos novos envelopes
+    /// (um envelope inteiro ou o conjunto completo de partes com o mesmo `mutation_id`).
+    pub fn enqueue_entity_envelopes(
+        &mut self,
+        envelopes: Vec<SyncEnvelopeV11>,
+        now_ms: i64,
+    ) -> Result<(), String> {
+        if let Some(first) = envelopes.first() {
+            let et = first.entity_type.clone();
+            let eid = first.entity_id.clone();
+            self.state
+                .outbox
+                .retain(|e| !(e.envelope.entity_type == et && e.envelope.entity_id == eid));
+        }
         let queued_at = iso_utc(now_ms);
-        if let Some(existing) = self.state.outbox.iter_mut().find(|e| {
-            e.envelope.entity_type == envelope.entity_type
-                && e.envelope.entity_id == envelope.entity_id
-        }) {
-            existing.envelope.mutation_id = envelope.mutation_id;
-            existing.envelope.new_version = envelope.new_version;
-            existing.envelope.updated_at = envelope.updated_at;
-            existing.envelope.payload = envelope.payload;
-            existing.envelope.chunk = envelope.chunk;
-            existing.queued_at = queued_at;
-            existing.attempts = 0;
-        } else {
+        for envelope in envelopes {
             self.state.outbox.push(OutboxV11Entry {
                 envelope,
-                queued_at,
+                queued_at: queued_at.clone(),
                 attempts: 0,
             });
         }
+        self.persist()
     }
 
-    fn mark_sent_in_memory(&mut self, mutation_id: &str, posted_at_ms: i64, size_bytes: usize) {
-        if let Some(idx) = self
-            .state
-            .outbox
-            .iter()
-            .position(|e| e.envelope.mutation_id == mutation_id)
-        {
+    fn push_outbox_entry_in_memory(&mut self, envelope: SyncEnvelopeV11, now_ms: i64) {
+        let queued_at = iso_utc(now_ms);
+        match &envelope.chunk {
+            None => {
+                // Envelope inteiro (ou tombstone) substitui qualquer mutação/parte anterior da entidade.
+                let mut replaced = false;
+                let et = envelope.entity_type.clone();
+                let eid = envelope.entity_id.clone();
+                self.state.outbox.retain(|e| {
+                    if e.envelope.entity_type == et && e.envelope.entity_id == eid {
+                        if !replaced {
+                            replaced = true;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        true
+                    }
+                });
+                if let Some(existing) = self
+                    .state
+                    .outbox
+                    .iter_mut()
+                    .find(|e| e.envelope.entity_type == et && e.envelope.entity_id == eid)
+                {
+                    existing.envelope.mutation_id = envelope.mutation_id;
+                    existing.envelope.base_version = envelope.base_version;
+                    existing.envelope.new_version = envelope.new_version;
+                    existing.envelope.updated_at = envelope.updated_at;
+                    existing.envelope.payload = envelope.payload;
+                    existing.envelope.chunk = None;
+                    existing.queued_at = queued_at;
+                    existing.attempts = 0;
+                } else {
+                    self.state.outbox.push(OutboxV11Entry {
+                        envelope,
+                        queued_at,
+                        attempts: 0,
+                    });
+                }
+            }
+            Some(new_chunk) => {
+                let et = envelope.entity_type.clone();
+                let eid = envelope.entity_id.clone();
+                let mid = envelope.mutation_id.clone();
+                let idx = new_chunk.index;
+                // Remove partes ou envelopes anteriores da mesma entidade que sejam de outra mutação.
+                self.state.outbox.retain(|e| {
+                    !(e.envelope.entity_type == et
+                        && e.envelope.entity_id == eid
+                        && (e.envelope.chunk.is_none() || e.envelope.mutation_id != mid))
+                });
+                if let Some(existing) = self.state.outbox.iter_mut().find(|e| {
+                    e.envelope.entity_type == et
+                        && e.envelope.entity_id == eid
+                        && e.envelope.mutation_id == mid
+                        && e.envelope.chunk.as_ref().map(|c| c.index) == Some(idx)
+                }) {
+                    existing.envelope.payload = envelope.payload;
+                    existing.envelope.chunk = envelope.chunk;
+                    existing.envelope.updated_at = envelope.updated_at;
+                    existing.queued_at = queued_at;
+                    existing.attempts = 0;
+                } else {
+                    self.state.outbox.push(OutboxV11Entry {
+                        envelope,
+                        queued_at,
+                        attempts: 0,
+                    });
+                }
+            }
+        }
+    }
+
+    fn mark_sent_in_memory(
+        &mut self,
+        mutation_id: &str,
+        chunk_index: Option<u32>,
+        posted_at_ms: i64,
+        size_bytes: usize,
+    ) {
+        if let Some(idx) = self.state.outbox.iter().position(|e| {
+            e.envelope.mutation_id == mutation_id
+                && e.envelope.chunk.as_ref().map(|c| c.index) == chunk_index
+        }) {
             let entry = self.state.outbox.remove(idx);
             self.state.in_flight.push(InFlightV11Entry {
                 envelope: entry.envelope,
@@ -481,13 +563,15 @@ impl SyncV11Store {
         }
     }
 
-    fn increment_attempt(&mut self, mutation_id: &str) -> Result<(), String> {
-        if let Some(entry) = self
-            .state
-            .outbox
-            .iter_mut()
-            .find(|e| e.envelope.mutation_id == mutation_id)
-        {
+    fn increment_attempt(
+        &mut self,
+        mutation_id: &str,
+        chunk_index: Option<u32>,
+    ) -> Result<(), String> {
+        if let Some(entry) = self.state.outbox.iter_mut().find(|e| {
+            e.envelope.mutation_id == mutation_id
+                && e.envelope.chunk.as_ref().map(|c| c.index) == chunk_index
+        }) {
             entry.attempts = entry.attempts.saturating_add(1);
             self.persist()?;
         }
@@ -638,9 +722,7 @@ pub fn replay_quarantine_for_handlers(
             continue;
         }
 
-        if entity_type == "preference"
-            && !is_known_preference_id_str(env.payload.get("id").and_then(Value::as_str))
-        {
+        if entity_type == "preference" && !is_known_preference_id_str(env.payload.get("id").and_then(Value::as_str)) {
             continue;
         }
         if !config.is_type_enabled(&entity_type) {
@@ -678,21 +760,11 @@ pub fn replay_quarantine_for_handlers(
     Ok(outcome)
 }
 
-#[allow(clippy::large_enum_variant)]
 enum PulledV11Item {
     Task(PulledItem),
-    V11 {
-        seq: u64,
-        envelope: SyncEnvelopeV11,
-    },
-    Quarantine {
-        seq: u64,
-        mutation_id: Option<String>,
-        raw: Value,
-    },
-    Poison {
-        seq: u64,
-    },
+    V11 { seq: u64, envelope: SyncEnvelopeV11 },
+    Quarantine { seq: u64, mutation_id: Option<String>, raw: Value },
+    Poison { seq: u64 },
 }
 
 fn is_known_preference_id_str(id: Option<&str>) -> bool {
@@ -1024,9 +1096,7 @@ where
             break;
         }
 
-        if stop_ack
-            || (count_in_page < u64::from(PULL_PAGE_LIMIT_V1)
-                && list.pending_count <= count_in_page)
+        if stop_ack || (count_in_page < u64::from(PULL_PAGE_LIMIT_V1) && list.pending_count <= count_in_page)
         {
             break;
         }
@@ -1163,11 +1233,12 @@ where
             Ok(j) => j,
             Err(err) => return Err(err.to_string()),
         };
+        let chunk_index = entry.envelope.chunk.as_ref().map(|c| c.index);
         let sealed = match seal_mailbox(&km, &creds.room, MailboxRole::Phone, &json) {
             Ok(bytes) => bytes,
             Err(_) => {
                 with_local(&mut |_, _, v11| {
-                    v11.increment_attempt(&entry.envelope.mutation_id)?;
+                    v11.increment_attempt(&entry.envelope.mutation_id, chunk_index)?;
                     v11.set_error("Uma mensagem v1.1 excedeu o limite de 64 KiB.".into())
                 })?;
                 break;
@@ -1186,14 +1257,14 @@ where
             Ok(_) => {
                 let size = sealed.len();
                 with_local(&mut |_, _, v11| {
-                    v11.mark_sent_in_memory(&entry.envelope.mutation_id, now_ms, size);
+                    v11.mark_sent_in_memory(&entry.envelope.mutation_id, chunk_index, now_ms, size);
                     v11.persist()
                 })?;
                 v11_sent += 1;
             }
             Err(err) => {
                 with_local(&mut |_, _, v11| {
-                    v11.increment_attempt(&entry.envelope.mutation_id)?;
+                    v11.increment_attempt(&entry.envelope.mutation_id, chunk_index)?;
                     v11.set_error(safe_http_error(&err))
                 })?;
                 let mut res = record_http_error_v11(err, &mut with_local)?;
@@ -1571,12 +1642,7 @@ mod tests {
             self.entity_type
         }
 
-        fn apply(
-            &self,
-            envelope: &SyncEnvelopeV11,
-            seq: u64,
-            _now_ms: i64,
-        ) -> Result<bool, String> {
+        fn apply(&self, envelope: &SyncEnvelopeV11, seq: u64, _now_ms: i64) -> Result<bool, String> {
             let mut fail = self.fail_next.lock().unwrap();
             if *fail {
                 *fail = false;
@@ -1590,7 +1656,6 @@ mod tests {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
     fn run_v11(
         store: &mut TaskStore,
         sync: &mut SyncStore,
@@ -1610,11 +1675,7 @@ mod tests {
             config,
             registry,
             now_ms,
-            |f: &mut dyn FnMut(
-                &mut TaskStore,
-                &mut SyncStore,
-                &mut SyncV11Store,
-            ) -> Result<(), String>| {
+            |f: &mut dyn FnMut(&mut TaskStore, &mut SyncStore, &mut SyncV11Store) -> Result<(), String>| {
                 let mut g = cell.lock().unwrap();
                 let (ref mut st, ref mut sy, ref mut sv) = *g;
                 f(st, sy, sv)
@@ -1688,14 +1749,7 @@ mod tests {
             .with_enabled_type("preference")
             .with_chunks_supported(true);
         run_v11(
-            &mut store,
-            &mut sync,
-            &mut v11,
-            &target,
-            &creds1,
-            &mailbox,
-            &config2,
-            &registry,
+            &mut store, &mut sync, &mut v11, &target, &creds1, &mailbox, &config2, &registry,
             now + 2000,
         );
         assert_eq!(v11.local_peer_info().unwrap().version, 2);
@@ -1710,14 +1764,7 @@ mod tests {
             &sample_peer_info_env("phone-01", 2, vec!["task"], false, None),
         );
         let out = run_v11(
-            &mut store,
-            &mut sync,
-            &mut v11,
-            &target,
-            &creds1,
-            &mailbox,
-            &config2,
-            &registry,
+            &mut store, &mut sync, &mut v11, &target, &creds1, &mailbox, &config2, &registry,
             now + 3000,
         );
         assert!(out.peer_info_updated);
@@ -1728,14 +1775,7 @@ mod tests {
 
         // Novo pareamento (nova sala): limpa peer_info anterior e reinicia versão local.
         run_v11(
-            &mut store,
-            &mut sync,
-            &mut v11,
-            &target,
-            &creds2,
-            &mailbox,
-            &config2,
-            &registry,
+            &mut store, &mut sync, &mut v11, &target, &creds2, &mailbox, &config2, &registry,
             now + 4000,
         );
         assert!(v11.remote_peer_info().is_none());
@@ -1788,14 +1828,7 @@ mod tests {
         let config_on = SyncV11Config::default().with_enabled_type("preference");
 
         let out = run_v11(
-            &mut store,
-            &mut sync,
-            &mut v11,
-            &target,
-            &creds,
-            &mailbox,
-            &config_on,
-            &registry,
+            &mut store, &mut sync, &mut v11, &target, &creds, &mailbox, &config_on, &registry,
             now + 1000,
         );
         assert_eq!(out.quarantine_replayed, 2);
@@ -1804,23 +1837,13 @@ mod tests {
         assert!(v11.has_applied("mut-pref-q02"));
         assert_eq!(
             *applied.lock().unwrap(),
-            vec![
-                ("mut-pref-q01".to_string(), 1),
-                ("mut-pref-q02".to_string(), 2)
-            ]
+            vec![("mut-pref-q01".to_string(), 1), ("mut-pref-q02".to_string(), 2)]
         );
 
         // Replay posterior com mesmo mutation_id é bloqueado.
         mailbox.push_for_pc_v11(&creds, &p1);
         run_v11(
-            &mut store,
-            &mut sync,
-            &mut v11,
-            &target,
-            &creds,
-            &mailbox,
-            &config_on,
-            &registry,
+            &mut store, &mut sync, &mut v11, &target, &creds, &mailbox, &config_on, &registry,
             now + 2000,
         );
         assert_eq!(applied.lock().unwrap().len(), 2);
@@ -1934,14 +1957,7 @@ mod tests {
         }
         *mailbox.pending_phone_override.lock().unwrap() = Some(200);
         let out = run_v11(
-            &mut store,
-            &mut sync,
-            &mut v11,
-            &target,
-            &creds,
-            &mailbox,
-            &config,
-            &registry,
+            &mut store, &mut sync, &mut v11, &target, &creds, &mailbox, &config, &registry,
             now + 1000,
         );
         assert_eq!(out.v11_sent, V11_MAX_PENDING_MESSAGES);
@@ -1974,27 +1990,13 @@ mod tests {
         store2.upsert_remote(task.clone()).unwrap();
         sync2.enqueue_local_mutation(&task, 0, now).unwrap();
         let out_507 = run_v11(
-            &mut store2,
-            &mut sync2,
-            &mut v11_2,
-            &target,
-            &creds,
-            &mailbox2,
-            &config,
-            &registry,
+            &mut store2, &mut sync2, &mut v11_2, &target, &creds, &mailbox2, &config, &registry,
             now,
         );
         assert_eq!(out_507.base.pause, Some(SyncPauseReason::Backoff));
         assert_eq!(sync2.outbox().len(), 1);
         let out_retry = run_v11(
-            &mut store2,
-            &mut sync2,
-            &mut v11_2,
-            &target,
-            &creds,
-            &mailbox2,
-            &config,
-            &registry,
+            &mut store2, &mut sync2, &mut v11_2, &target, &creds, &mailbox2, &config, &registry,
             now + 1000,
         );
         assert_eq!(out_retry.base.pause, None);
@@ -2031,10 +2033,7 @@ mod tests {
         fs::remove_file(dir.join(V11_SYNC_FILENAME)).unwrap();
         let reloaded = SyncStore::load_at(dir.clone());
         assert_eq!(reloaded.device_id_str(), device_id);
-        assert_eq!(
-            reloaded.status(true).state,
-            super::super::sync::TaskSyncState::Synced
-        );
+        assert_eq!(reloaded.status(true).state, super::super::sync::TaskSyncState::Synced);
 
         let _ = fs::remove_dir_all(dir);
     }
