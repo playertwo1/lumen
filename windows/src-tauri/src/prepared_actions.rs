@@ -5613,7 +5613,7 @@ mod tests {
     fn active_snoozed_hashes_and_is_notice_snoozed_in_cover_all_four_kinds_reload_and_expiry() {
         let dir = std::env::temp_dir().join(format!(
             "lumen-prepared-actions-snooze-sync-{}",
-            random_hex(6)
+            random_hex(6).expect("random")
         ));
         let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
         let store = PreparedActionStore::with_test_policy(Some(dir.clone()), policy);

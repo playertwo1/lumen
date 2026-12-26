@@ -1438,11 +1438,7 @@ fn change(f: impl FnOnce(&mut State) -> Result<(), String>) -> Result<View, Stri
     Ok(current_view())
 }
 
-/// Conta avisos ativos (`New`) + promessas abertas (`Open` ou `Reminded`) sem montar visões.
-pub(crate) fn count_pending(state: &State) -> usize {
-    count_pending_excluding_snoozed(state, &HashSet::new())
-}
-
+/// Conta avisos ativos (`New`, excluindo adiados) + promessas abertas (`Open` ou `Reminded`) sem montar visões.
 fn count_pending_excluding_snoozed(state: &State, snoozed: &HashSet<String>) -> usize {
     let active_notices = state
         .avisos
