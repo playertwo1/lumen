@@ -575,8 +575,8 @@ impl SyncV11Store {
             .iter()
             .find(|e| {
                 let et = e.envelope.entity_type.as_str();
-                if et == "preference"
-                    && registry.has("preference")
+                if (et == "preference" || et == "persona")
+                    && registry.has(et)
                     && !self.peer_initial_sync_done()
                 {
                     return false;
