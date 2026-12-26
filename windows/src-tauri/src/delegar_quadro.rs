@@ -352,6 +352,7 @@ impl Quadro {
     }
 
     /// Encerra o cartão pelo seu id (ex.: `encerrar_sessao_agente` via MCP), se ainda em andamento.
+    #[allow(dead_code)]
     pub fn encerrar_por_id(&mut self, id: &str, agora: i64) -> Option<SessaoEncerrada> {
         let item = self.itens.iter_mut().find(|s| s.id == id)?;
         if item.coluna != "afazer" {
@@ -370,6 +371,7 @@ impl Quadro {
     }
 
     /// Devolve o id do cartão em andamento mais recente para `(agente, pasta)`.
+    #[allow(dead_code)]
     pub fn ultimo_aberto(&self, agente: &str, pasta: &str) -> Option<String> {
         let pasta_norm = sem_barra_final(pasta);
         self.itens
@@ -585,11 +587,13 @@ pub fn destino(id: &str) -> Option<(Option<String>, Option<String>)> {
 }
 
 /// Devolve o id do cartão em andamento mais recente para `(agente, pasta)`.
+#[allow(dead_code)]
 pub fn ultimo_cartao_aberto(agente: &str, pasta: &str) -> Option<String> {
     com_estado(|q| q.ultimo_aberto(agente, pasta))
 }
 
 /// Encerra um cartão de sessão aberta pelo seu id e avisa o Hub/Ilha.
+#[allow(dead_code)]
 pub fn encerrar_cartao(id: &str) -> bool {
     let ts = agora();
     let enc = com_estado(|q| {
