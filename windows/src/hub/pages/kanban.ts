@@ -926,6 +926,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let mcDelegarError: string | null = null;
   let mcDelegarErrorKind: "prompt" | "panel" | null = null;
   let mcDelegarCanPlanFallback = false;
+  let mcDelegarNeedsReserve = false;
   let mcTransfItem: TechCardProjection | null = null;
   let mcTransfOrigem: McRegistroDelegacao | null = null;
   let mcTransfAgente: McAgente = "codex";
@@ -2463,6 +2464,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     mcDelegarError = null;
     mcDelegarErrorKind = null;
     mcDelegarCanPlanFallback = false;
+    mcDelegarNeedsReserve = false;
     mcTransfItem = null;
     mcTransfOrigem = null;
     mcPreviaTransf = null;
@@ -2511,6 +2513,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     mcDelegarError = null;
     mcDelegarErrorKind = null;
     mcDelegarCanPlanFallback = false;
+    mcDelegarNeedsReserve = false;
     mcTransfItem = null;
     mcTransfOrigem = null;
     mcPreviaTransf = null;
@@ -2553,6 +2556,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     mcDelegarError = null;
     mcDelegarErrorKind = null;
     mcDelegarCanPlanFallback = false;
+    mcDelegarNeedsReserve = false;
     pendingMcPanelFocusKey = null;
     draw();
     openMcPanelScope(item, triggerFocusKey ?? `kb-mc-delegate-${item.id}`);
@@ -2860,6 +2864,12 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         { class: "kb-tech-fila-head" },
         h("span", { class: "hub-tag", text: `#${item.posicao}` }),
         h("strong", { text: targetCard?.title ?? item.titulo }),
+        !item.pronto_para_previa
+          ? h("span", {
+              class: "hub-tag kb-tech-holder",
+              text: t("Unclaimed"),
+            })
+          : null,
         suggested
           ? h("span", {
               class: "hub-tag",
@@ -2939,6 +2949,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     mcDelegarError = null;
     mcDelegarErrorKind = null;
     mcDelegarCanPlanFallback = false;
+    mcDelegarNeedsReserve = false;
     mcTransfItem = item;
     mcTransfOrigem = origem;
     mcTransfAgente = origem.agente === "claude" ? "codex" : "claude";
@@ -3121,8 +3132,44 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  async function reserveDelegarTask(item: TechCardProjection) {
+    const liveTarefa = mcVisao?.tarefas.find((x) => x.task_id === item.id);
+    if (!liveTarefa || mcDelegarBusy || mcRecordBusy) return;
+    mcRecordBusy = true;
+    draw();
+    let reservedOk = false;
+    try {
+      const res = await McBridge.reservar(
+        item.id,
+        "hub-dono",
+        "manual",
+        liveTarefa.version,
+      );
+      if (res.ok) {
+        reservedOk = true;
+        mcDelegarError = null;
+        mcDelegarErrorKind = null;
+        mcDelegarCanPlanFallback = false;
+        mcDelegarNeedsReserve = false;
+        announce(t("Reservation updated."));
+        await loadMc();
+      } else {
+        mcDelegarError = res.error;
+        mcDelegarErrorKind = "panel";
+        mcDelegarCanPlanFallback = false;
+        await loadMc();
+      }
+    } finally {
+      mcRecordBusy = false;
+      if (reservedOk) {
+        pendingMcPanelFocusKey = "kb-mc-delegar-preview";
+      }
+      draw();
+    }
+  }
+
   async function requestDelegarPreview() {
-    if (!mcDelegarItem || mcDelegarBusy) return;
+    if (!mcDelegarItem || mcDelegarBusy || mcRecordBusy) return;
     if (!mcDelegarPrompt.trim()) {
       mcDelegarError = t("Enter a prompt before previewing.");
       mcDelegarErrorKind = "prompt";
@@ -3135,6 +3182,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     mcDelegarError = null;
     mcDelegarErrorKind = null;
     mcDelegarCanPlanFallback = false;
+    mcDelegarNeedsReserve = false;
     draw();
     try {
       const res = await McDelegarBridge.preparar({
@@ -3145,15 +3193,23 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       });
       if (!res.ok) {
         const parsed = parseMcDelegarError(res.error);
+        const needsReserve = parsed.codigo === "sem_reserva";
+        const hasLiveTarefa = Boolean(
+          mcVisao?.tarefas.some((x) => x.task_id === mcDelegarItem?.id),
+        );
         mcDelegarError = parsed.motivo;
         mcDelegarErrorKind = "panel";
         mcDelegarCanPlanFallback = parsed.pode_planejar;
+        mcDelegarNeedsReserve = needsReserve;
         mcPrevia = null;
         pendingMcPanelFocusKey = parsed.pode_planejar
           ? "kb-mc-delegar-fallback-plan"
-          : "kb-mc-delegar-preview";
+          : needsReserve && hasLiveTarefa
+            ? "kb-mc-delegar-reserve"
+            : "kb-mc-delegar-preview";
       } else {
         mcPrevia = res.value;
+        mcDelegarNeedsReserve = false;
         pendingMcPanelFocusKey = "kb-mc-delegar-confirm";
       }
     } finally {
@@ -3612,6 +3668,21 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         mcDelegarPrompt = promptInput.value;
       });
 
+      const liveTarefa =
+        mcVisao?.tarefas.find((x) => x.task_id === item.id) ?? null;
+      const canReserveInPanel = Boolean(
+        liveTarefa && (!liveTarefa.reserva || mcDelegarNeedsReserve),
+      );
+      const reserveBtn = canReserveInPanel
+        ? withFocusKey(
+            button(t("Reserve"), () => void reserveDelegarTask(item), "", true),
+            "kb-mc-delegar-reserve",
+          )
+        : null;
+      if (reserveBtn) {
+        reserveBtn.disabled = mcDelegarBusy || mcRecordBusy;
+      }
+
       const previewBtn = withFocusKey(
         button(
           t("Preview delegation"),
@@ -3621,7 +3692,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         ),
         "kb-mc-delegar-preview",
       );
-      previewBtn.disabled = mcDelegarBusy;
+      previewBtn.disabled = mcDelegarBusy || mcRecordBusy;
 
       const fallbackBtn = mcDelegarCanPlanFallback
         ? withFocusKey(
@@ -3701,7 +3772,14 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
           h("span", { text: t("Prompt (literal, no flags)") }),
           promptInput,
         ),
-        h("div", { class: "kb-actions" }, previewBtn, fallbackBtn, closeBtn),
+        h(
+          "div",
+          { class: "kb-actions" },
+          reserveBtn,
+          previewBtn,
+          fallbackBtn,
+          closeBtn,
+        ),
       );
     }
 
