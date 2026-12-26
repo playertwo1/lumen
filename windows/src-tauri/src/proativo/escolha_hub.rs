@@ -1525,11 +1525,7 @@ mod tests {
             AGORA,
         );
         assert_eq!(auto.conta, None);
-        assert!(
-            auto.motivo.contains("reserva de 15"),
-            "{}",
-            auto.motivo
-        );
+        assert!(auto.motivo.contains("reserva de 15"), "{}", auto.motivo);
 
         // PedidoReserva e PedidoSugestao continuam retrocompatíveis sem os campos opcionais.
         let pr: PedidoReserva = serde_json::from_str(r#"{"base":20}"#).unwrap();

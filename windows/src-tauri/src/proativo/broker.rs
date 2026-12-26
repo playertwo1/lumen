@@ -943,6 +943,8 @@ pub struct VigiaPlan {
     pub skipped: Vec<(AlertType, Option<String>)>,
     /// `true` quando ao menos um item entregue neste plano permite Windows Toast.
     pub allow_toast: bool,
+    /// Ids de vigia cujos `What::Alert` ficaram retidos pelo silêncio neste ciclo.
+    pub retained_alert_whos: BTreeSet<String>,
 }
 
 impl VigiaPlan {
@@ -1403,6 +1405,7 @@ pub fn plan_vigia_com_situacao(
             afters: Vec::new(),
             skipped,
             allow_toast: false,
+            retained_alert_whos: BTreeSet::new(),
         };
     }
 
@@ -1423,6 +1426,7 @@ pub fn plan_vigia_com_situacao(
         afters,
         skipped,
         allow_toast,
+        retained_alert_whos: BTreeSet::new(),
     }
 }
 
@@ -1936,9 +1940,63 @@ fn portao_proativo(out: &Released, now_ms: i64) -> ProativoPortao {
     }
 }
 
+struct VigiaPortao {
+    lote: Vec<silencio::Entregavel<Pend>>,
+    retained_alert_whos: BTreeSet<String>,
+}
+
+struct TriagemPortaoVigia {
+    entregar: Vec<silencio::Entregavel<Pend>>,
+    retidos: Vec<silencio::Aviso>,
+    retained_alert_whos: BTreeSet<String>,
+}
+
+fn retained_alert_whos_de(retidos: &[silencio::Aviso]) -> BTreeSet<String> {
+    retidos
+        .iter()
+        .filter_map(pend_de_aviso)
+        .filter(|pend| pend.what == What::Alert)
+        .map(|pend| pend.who)
+        .collect()
+}
+
+fn triar_portao_vigia(
+    released: &[Pend],
+    contexto: silencio::Contexto,
+    modos: &silencio::Modos,
+    policy: &PolicyState,
+    now_ms: i64,
+) -> TriagemPortaoVigia {
+    let minuto = minuto_do_dia(now_ms);
+    let triado = silencio::triar(
+        released.to_vec(),
+        contexto,
+        modos,
+        now_ms,
+        minuto,
+        aviso_de_pend,
+        |p| {
+            let (alert_type, target) = match p.what {
+                What::Summary => (AlertType::Resumo, None),
+                What::Alert | What::Disabled => (AlertType::Vigia, Some(p.who.as_str())),
+                What::Before => (AlertType::Antes, None),
+                What::After => (AlertType::FollowUp, None),
+            };
+            policy.inferred_preference(alert_type, target, now_ms)
+        },
+    );
+    let retained_alert_whos = retained_alert_whos_de(&triado.retidos);
+    TriagemPortaoVigia {
+        entregar: triado.entregar,
+        retidos: triado.retidos,
+        retained_alert_whos,
+    }
+}
+
 /// Aplica o silêncio ao lote do `vigia`: devolve os `Pend` que saem agora junto com seus canais
-/// permitidos, incluindo os retidos liberados. O resto fica retido ou é descartado pela pausa.
-fn portao_vigia(released: &[Pend], now_ms: i64) -> Vec<silencio::Entregavel<Pend>> {
+/// permitidos, incluindo os retidos liberados, e os ids de vigia cujos alertas ficaram retidos.
+/// O resto fica retido ou é descartado pela pausa.
+fn portao_vigia(released: &[Pend], now_ms: i64) -> VigiaPortao {
     let mut lote: Vec<silencio::Entregavel<Pend>> = silencio::retorno_no_app(now_ms, PREFIXO_VIGIA)
         .iter()
         .filter_map(|aviso| {
@@ -1950,29 +2008,15 @@ fn portao_vigia(released: &[Pend], now_ms: i64) -> Vec<silencio::Entregavel<Pend
         .collect();
     let modos = silencio::modos_no_app();
     let contexto = silencio::contexto_atual();
-    let minuto = minuto_do_dia(now_ms);
     let triado = politica::with_policy(|policy| {
-        silencio::triar(
-            released.to_vec(),
-            contexto,
-            &modos,
-            now_ms,
-            minuto,
-            aviso_de_pend,
-            |p| {
-                let (alert_type, target) = match p.what {
-                    What::Summary => (AlertType::Resumo, None),
-                    What::Alert | What::Disabled => (AlertType::Vigia, Some(p.who.as_str())),
-                    What::Before => (AlertType::Antes, None),
-                    What::After => (AlertType::FollowUp, None),
-                };
-                policy.inferred_preference(alert_type, target, now_ms)
-            },
-        )
+        triar_portao_vigia(released, contexto, &modos, policy, now_ms)
     });
     silencio::reter_no_app(triado.retidos);
     lote.extend(triado.entregar);
-    lote
+    VigiaPortao {
+        lote,
+        retained_alert_whos: triado.retained_alert_whos,
+    }
 }
 
 /// Entrega os avisos liberados por `proativo::after_cycle` em no máximo uma superfície e devolve
@@ -2072,20 +2116,29 @@ pub(crate) fn plan_vigia_for_app(app: &AppHandle, released: &[Pend], now_ms: i64
             afters: Vec::new(),
             skipped: Vec::new(),
             allow_toast: false,
+            retained_alert_whos: BTreeSet::new(),
         };
     }
     let caladas = current_caladas(app);
     let avail = availability(app);
     let situacao = situacao_atual(now_ms);
-    let lote = portao_vigia(released, now_ms);
-    let plan = {
+    let portao = portao_vigia(released, now_ms);
+    let mut plan = {
         let guard = lock();
         politica::with_policy(|policy| {
             plan_vigia_com_situacao(
-                &guard, policy, &lote, &caladas, now_ms, ZONE, avail, &situacao,
+                &guard,
+                policy,
+                &portao.lote,
+                &caladas,
+                now_ms,
+                ZONE,
+                avail,
+                &situacao,
             )
         })
     };
+    plan.retained_alert_whos = portao.retained_alert_whos;
     if !plan.skipped.is_empty() {
         politica::with_policy_mut(|policy| record_vigia_skipped(policy, &plan, now_ms));
     }
@@ -4219,6 +4272,65 @@ mod tests {
                 assert_eq!(volta.start_ms, 9_000);
             }
         }
+    }
+
+    #[test]
+    fn portao_vigia_registra_apenas_alertas_retidos_no_silencio() {
+        let now_ms = 2_000;
+        let policy = PolicyState::default();
+        let released = vec![
+            pend_de(What::Alert, "a-1", "vg-pr-1", 0),
+            pend_de(What::Alert, "a-2", "vg-pr-2", 0),
+            pend_de(What::Summary, "s-1", "", 0),
+            pend_de(What::Before, "b-1", "ev-1", now_ms + 300_000),
+            pend_de(What::Disabled, "d-1", "vg-desligado", 0),
+            pend_de(What::After, "p-1", "ev-2", now_ms),
+        ];
+
+        // Concentração absoluta retém tudo, mas `retained_alert_whos` inclui só `What::Alert`.
+        let modos_silencio = silencio::Modos {
+            concentracao_absoluta_ate_ms: Some(now_ms + 60_000),
+            ..silencio::Modos::default()
+        };
+        let triado_silencio = triar_portao_vigia(
+            &released,
+            silencio::Contexto::Normal,
+            &modos_silencio,
+            &policy,
+            now_ms,
+        );
+        assert!(triado_silencio.entregar.is_empty());
+        assert_eq!(
+            triado_silencio.retained_alert_whos,
+            BTreeSet::from(["vg-pr-1".to_string(), "vg-pr-2".to_string()])
+        );
+
+        // Pausa global bloqueia em vez de reter: nenhum id fica em `retained_alert_whos`.
+        let modos_pausa = silencio::Modos {
+            pausa_global: true,
+            ..silencio::Modos::default()
+        };
+        let triado_pausa = triar_portao_vigia(
+            &released,
+            silencio::Contexto::Normal,
+            &modos_pausa,
+            &policy,
+            now_ms,
+        );
+        assert!(triado_pausa.entregar.is_empty());
+        assert!(triado_pausa.retidos.is_empty());
+        assert!(triado_pausa.retained_alert_whos.is_empty());
+
+        // Sem modo de silêncio: tudo sai imediatamente e `retained_alert_whos` fica vazio.
+        let triado_normal = triar_portao_vigia(
+            &released,
+            silencio::Contexto::Normal,
+            &silencio::Modos::default(),
+            &policy,
+            now_ms,
+        );
+        assert_eq!(triado_normal.entregar.len(), released.len());
+        assert!(triado_normal.retained_alert_whos.is_empty());
     }
 
     #[test]
