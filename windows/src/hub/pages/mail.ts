@@ -1126,38 +1126,59 @@ function mailCraftTriageCard(
       if (group.length === 0) continue;
 
       const isLowSignal = LOW_SIGNAL_CATEGORIES.has(cat);
-      const isCollapsed =
-        filter === null && isLowSignal && collapsedGroups.has(cat);
+      const canCollapse = filter === null && isLowSignal;
+      const isCollapsed = canCollapse && collapsedGroups.has(cat);
+      const unitText = (n: number) => (n === 1 ? " mensagem" : " mensagens");
+      const titleEl = h("span", { class: "mail-section-title", text: title });
       const countEl = h("span", {
         class: "mail-chips-count",
         text: String(group.length),
       });
-      const groupToggle = h(
-        "button",
-        {
-          type: "button",
-          class: "mail-triage-group-toggle",
-          "aria-expanded": String(!isCollapsed),
-          "aria-label": `${title}, ${group.length} ${group.length === 1 ? "mensagem" : "mensagens"}`,
-        },
-        icon("chevronRight"),
-        h("h3", { class: "mail-section-title", text: title }),
-        countEl,
-      );
-      groupToggle.addEventListener("click", () => {
-        if (filter !== null) return;
-        if (collapsedGroups.has(cat)) collapsedGroups.delete(cat);
-        else collapsedGroups.add(cat);
-        drawList();
+      const unitEl = h("span", {
+        class: "sr-only",
+        text: unitText(group.length),
       });
-      if (filter !== null) {
-        groupToggle.classList.add("is-static");
+      let groupHeading: HTMLElement;
+      if (canCollapse) {
+        const groupToggle = h(
+          "button",
+          {
+            type: "button",
+            class: "mail-triage-group-toggle",
+            "aria-expanded": String(!isCollapsed),
+          },
+          icon("chevronRight"),
+          titleEl,
+          " ",
+          countEl,
+          unitEl,
+        );
+        groupToggle.addEventListener("click", () => {
+          if (filter !== null) return;
+          if (collapsedGroups.has(cat)) collapsedGroups.delete(cat);
+          else collapsedGroups.add(cat);
+          drawList();
+        });
+        groupHeading = h(
+          "h3",
+          { class: "mail-triage-group-heading" },
+          groupToggle,
+        );
+      } else {
+        groupHeading = h(
+          "h3",
+          { class: "mail-triage-group-heading is-static" },
+          titleEl,
+          " ",
+          countEl,
+          unitEl,
+        );
       }
 
       const groupHead = h(
         "div",
         { class: "mail-section-head mail-triage-group" },
-        groupToggle,
+        groupHeading,
       );
       let clearGroupBtn: ArmedActionButtonHandle | null = null;
       if (isLowSignal) {
@@ -1205,6 +1226,7 @@ function mailCraftTriageCard(
               row.replaceWith(strip);
               left -= 1;
               countEl.textContent = String(left);
+              unitEl.textContent = unitText(left);
               if (clearGroupBtn) {
                 if (left === 0) {
                   clearGroupBtn.el.remove();

@@ -294,6 +294,7 @@ test("Triage shortcuts ignore header buttons, filter tiles, and group controls",
     classified: [
       makeClassified("201", "Mensagem A", "importante", "ler"),
       makeClassified("202", "Mensagem B", "conta", "ler"),
+      makeClassified("203", "Oferta C", "promocao", "apagar"),
     ],
   };
 
