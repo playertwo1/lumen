@@ -1,4 +1,3 @@
-#![allow(dead_code)] // AP05x: ligado nas fatias seguintes
 //! AP05d: escolha de agente, cota e reserva (núcleo puro).
 //!
 //! Sem E/S, sem rede e sem relógio real: o tempo entra por `agora_ms`. Não lê cota real, não troca
@@ -65,6 +64,7 @@ pub enum FonteCota {
     /// Lida do próprio provedor e ainda dentro da validade.
     Confirmada,
     /// Projeção local. Pode aparecer rotulada; nunca vira saldo confirmado.
+    #[cfg(test)]
     Estimada,
     Desconhecida,
 }
@@ -178,6 +178,7 @@ pub fn saldo_confirmado(cota: &Cota, agora_ms: i64, validade_ms: i64) -> Option<
 }
 
 /// Rótulos para o painel: consumo observado, estimado ou desconhecido, por janela.
+#[cfg(test)]
 pub fn rotulo_consumo(cota: &Cota) -> Vec<String> {
     [
         ("5 h", cota.cinco_horas.as_ref()),
@@ -233,6 +234,7 @@ pub fn renovacao_proxima_na_janela(janela: &Janela, agora_ms: i64, limite_ms: i6
 }
 
 /// Alguma janela renova dentro de `limite_ms` a partir de agora.
+#[cfg(test)]
 pub fn renovacao_proxima(cota: &Cota, agora_ms: i64, limite_ms: i64) -> bool {
     [cota.cinco_horas.as_ref(), cota.semanal.as_ref()]
         .into_iter()
@@ -332,12 +334,14 @@ impl Ledger {
             .fold(0, |acc, e| acc.saturating_add(e.custo))
     }
 
+    #[cfg(test)]
     pub fn tem_pedido(&self, pedido_id: &str) -> bool {
         self.entradas.iter().any(|e| e.pedido == pedido_id)
     }
 
     /// Devolve a parcela quando o disparo falhou sem consumir, ou depois de nova leitura da cota
     /// (senão o consumo entraria em dobro). Devolve `true` se havia reserva.
+    #[cfg(test)]
     pub fn liberar(&mut self, pedido_id: &str) -> bool {
         let antes = self.entradas.len();
         self.entradas.retain(|e| e.pedido != pedido_id);
@@ -357,6 +361,7 @@ pub fn disponivel_para(janela_restante: u32, reservado: u32, protegida: u32, dir
 }
 
 /// Reserva o custo antes do disparo. Dois trabalhos disputando o último saldo: só o primeiro cabe.
+#[cfg(test)]
 pub fn reservar(
     ledger: &mut Ledger,
     conta_id: &str,
@@ -577,6 +582,7 @@ pub fn escolher_com_reservas_janela(
 /// Escolhe e reserva atomicamente no `Ledger` aplicando reservas dinâmicas D13 por janela.
 /// Respeita conta fixa, fallback entre contas/provedores quando `pedido.permite_trocar_provedor == true`,
 /// exclusão de `custo_extra` e proteção da reserva para execuções automáticas (`direto == false`).
+#[cfg(test)]
 pub fn decidir_e_reservar(
     pedido: &Pedido,
     contas: &[Conta],
@@ -646,6 +652,7 @@ pub fn decidir_e_reservar(
 /// Escolhe a conta para um pedido. Ordem: conta fixa (exclusiva) -> provedor de referência ->
 /// capacidade, privacidade e disponibilidade -> cobrança adicional -> margem -> renovação mais próxima.
 /// Não grava nada: quem chama reserva com `reservar` antes de disparar.
+#[cfg(test)]
 pub fn escolher(
     pedido: &Pedido,
     contas: &[Conta],
@@ -761,6 +768,7 @@ fn escolher_no_ctx(pedido: &Pedido, contas: &[Conta], ctx: &Ctx) -> Escolha {
 
 // ── Identidade do executor ────────────────────────────────────────────────────
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Confirmacao {
     Confirmada,
@@ -768,6 +776,7 @@ pub enum Confirmacao {
     NaoConfirmada,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Selecao {
     Automatica,
@@ -775,12 +784,14 @@ pub enum Selecao {
 }
 
 /// Lacuna registrada quando a conta efetiva não pode ser confirmada como a pedida.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lacuna {
     pub pedida: String,
     pub motivo: String,
 }
 
+#[cfg(test)]
 pub fn conta_efetiva_confirmada(pedida: &str, efetiva: Option<&str>) -> Confirmacao {
     match efetiva {
         None => Confirmacao::NaoConfirmada,
@@ -791,6 +802,7 @@ pub fn conta_efetiva_confirmada(pedida: &str, efetiva: Option<&str>) -> Confirma
 }
 
 /// Sem confirmação, a seleção fica manual e a lacuna fica registrada. Nunca se anuncia troca.
+#[cfg(test)]
 pub fn selecao_apos_confirmacao(confirmacao: Confirmacao) -> Selecao {
     match confirmacao {
         Confirmacao::Confirmada => Selecao::Automatica,
@@ -798,6 +810,7 @@ pub fn selecao_apos_confirmacao(confirmacao: Confirmacao) -> Selecao {
     }
 }
 
+#[cfg(test)]
 pub fn registrar_lacuna(pedida: &str, confirmacao: Confirmacao) -> Option<Lacuna> {
     let motivo = match confirmacao {
         Confirmacao::Confirmada => return None,
@@ -815,6 +828,7 @@ pub fn registrar_lacuna(pedida: &str, confirmacao: Confirmacao) -> Option<Lacuna
 // ── Transferência de contexto ─────────────────────────────────────────────────
 
 /// Dado que não deve seguir para outro agente: e-mail, link ou sequência longa de dígitos.
+#[cfg(test)]
 fn parece_dado_pessoal(texto: &str) -> bool {
     let mut seguidos = 0usize;
     let mut maior = 0usize;
@@ -831,6 +845,7 @@ fn parece_dado_pessoal(texto: &str) -> bool {
 
 /// Só objetivo e estado confirmado, mais as pendências que estão na lista de permitidas. Itens
 /// vazios, duplicados ou com cara de dado pessoal ficam de fora.
+#[cfg(test)]
 pub fn transferir(
     estado_confirmado: &[String],
     pendencias: &[String],
@@ -852,6 +867,7 @@ pub fn transferir(
 
 // ── Disparo incerto ───────────────────────────────────────────────────────────
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EstadoDisparo {
     Confirmado,
@@ -859,6 +875,7 @@ pub enum EstadoDisparo {
     Ausente,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acao {
     NaoRepetir,
@@ -867,6 +884,7 @@ pub enum Acao {
 }
 
 /// Antes de repetir um disparo, confere se a primeira tentativa já gravou. Incerto não é ausente.
+#[cfg(test)]
 pub fn reconciliar_antes_de_repetir(estado: EstadoDisparo) -> Acao {
     match estado {
         EstadoDisparo::Confirmado => Acao::NaoRepetir,
