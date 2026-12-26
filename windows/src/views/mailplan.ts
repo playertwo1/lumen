@@ -19,14 +19,64 @@ import {
 } from "../core/mail";
 import { t, tl } from "../i18n/i18n";
 
+interface CardEntry {
+  el: HTMLElement;
+  redraw: () => void;
+}
+
 const runs = new Map<string, PlanRun>();
-const cards = new Map<string, Set<() => void>>();
+const planTexts = new Map<string, string>();
+const cards = new Map<string, Set<CardEntry>>();
+
+function pruneDisconnectedCards(id?: string): void {
+  const pruneBucket = (key: string, set: Set<CardEntry>) => {
+    for (const entry of set) {
+      if (entry.el.isConnected === false) {
+        set.delete(entry);
+      }
+    }
+    if (set.size === 0) cards.delete(key);
+  };
+  if (id !== undefined) {
+    const set = cards.get(id);
+    if (set) pruneBucket(id, set);
+    return;
+  }
+  for (const [key, set] of cards) {
+    pruneBucket(key, set);
+  }
+}
+
+/**
+ * Removes disconnected card entries and drops cached runs/texts that are no
+ * longer referenced by any live card or active chat message id.
+ */
+export function pruneMailPlans(keepIds?: ReadonlySet<string>): void {
+  pruneDisconnectedCards();
+  for (const id of runs.keys()) {
+    if (!cards.has(id) && !keepIds?.has(id)) {
+      runs.delete(id);
+    }
+  }
+  for (const id of planTexts.keys()) {
+    if (!cards.has(id) && !keepIds?.has(id)) {
+      planTexts.delete(id);
+    }
+  }
+}
 
 void onEvent<{ id: string; run: PlanRun }>("mail-plan", ({ id, run }) => {
   runs.set(id, run);
-  cards.get(id)?.forEach((redraw) => {
-    redraw();
-  });
+  const set = cards.get(id);
+  if (!set) return;
+  for (const entry of set) {
+    if (entry.el.isConnected === false) {
+      set.delete(entry);
+      continue;
+    }
+    entry.redraw();
+  }
+  if (set.size === 0) cards.delete(id);
 });
 
 function noteText(n: PlanRun["notes"][number]): string {
@@ -46,21 +96,36 @@ export function mailPlanCard(
   summary: string,
   text: string,
 ): HTMLElement {
+  // Prune previously registered detached cards before registering the new one
+  // (the newly created element is not connected until the caller appends it).
+  pruneDisconnectedCards();
   // Its own class: .plan-card and its parts are the Claude plan card's (views/usage.ts).
   const el = h("div", { class: "mail-plan" });
   const redraw = () => draw(el, id, summary);
+  const entry: CardEntry = { el, redraw };
   let set = cards.get(id);
   if (!set) {
     set = new Set();
     cards.set(id, set);
   }
-  set.add(redraw);
-  if (!runs.has(id)) {
+  set.add(entry);
+
+  const textChanged = planTexts.has(id) && planTexts.get(id) !== text;
+  if (textChanged) {
+    runs.delete(id);
+  }
+  if (!runs.has(id) || textChanged) {
+    planTexts.set(id, text);
     void MailBridge.planShow(id, text).then((run) => {
+      if (planTexts.get(id) !== text) return;
       if (run && !runs.has(id)) {
         runs.set(id, run);
-        redraw();
       }
+      if (el.isConnected === false) {
+        pruneDisconnectedCards(id);
+        return;
+      }
+      if (run) redraw();
     });
   }
   redraw();

@@ -10673,6 +10673,12 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   flex: 1 1 200px;
   min-width: 180px;
 }
+.vg-urgent-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+}
 .vg-test-preview {
   display: flex;
   flex-direction: column;
@@ -10817,6 +10823,14 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 .vg-brief-val {
   font-weight: 600;
   color: var(--hub-text);
+}
+.vg-brief-feedback {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.vg-brief-snooze-presets[hidden] {
+  display: none;
 }
 .vg-counts-grid {
   display: grid;
@@ -11795,6 +11809,12 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   align-items: center;
   gap: 8px;
 }
+.av-silence-strip-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
 .av-secondary-drawer {
   border-radius: 14px;
   background: var(--hub-card);
@@ -11822,6 +11842,17 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 }
 .av-secondary-drawer[open] > summary::after {
   transform: rotate(180deg);
+}
+.av-secondary-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+.av-schedule-block {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
 /* ── Rotinas: Master-Detail Inspector ── */

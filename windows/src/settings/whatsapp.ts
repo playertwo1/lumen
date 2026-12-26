@@ -23,7 +23,7 @@ import {
   type WaPrefs,
   type WaSettingsView,
 } from "../core/whatsapp";
-import { h } from "../views/dom";
+import { clear, h } from "../views/dom";
 import { alertBanner } from "../core/live-region";
 import { t, tl } from "../i18n/i18n";
 import {
@@ -185,6 +185,8 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
   const testBtn = h("button", { text: t("Test connection") });
   const testNote = h("div", { class: "hint" });
   const saveNote = h("div", {});
+  const optionsFeedback = h("div", {});
+  let optionsSeq = 0;
 
   async function setOptions(
     change: Partial<{
@@ -192,9 +194,11 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
       muteGroups: boolean;
       markReadOnOpen: boolean;
     }>,
-  ) {
+  ): Promise<boolean> {
     const p = view?.prefs;
-    if (!p) return;
+    if (!p) return false;
+    const seq = ++optionsSeq;
+    clear(optionsFeedback);
     const next = {
       enabled: p.enabled,
       muteGroups: p.muteGroups,
@@ -207,14 +211,31 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
         next.muteGroups,
         next.markReadOnOpen,
       );
-    } catch {
-      // The next report puts the switches back as they are.
+      if (seq === optionsSeq) {
+        clear(optionsFeedback);
+        if (view) {
+          view = { ...view, prefs: { ...view.prefs, ...next } };
+        }
+      }
+      return true;
+    } catch (err) {
+      if (seq !== optionsSeq) return false;
+      clear(optionsFeedback);
+      optionsFeedback.append(
+        userErrorBanner(err, {
+          fallback: "Não foi possível salvar as opções do WhatsApp.",
+          context: "settings.whatsapp.options",
+        }),
+      );
+      draw();
+      return false;
     }
   }
 
   /** WhatsAppController.setEnabled: on also makes room for its pill when a slot is free. */
   async function setEnabled(on: boolean) {
-    await setOptions({ enabled: on });
+    const saved = await setOptions({ enabled: on });
+    if (!saved) return;
     host.setPill(on);
     draw();
   }
@@ -589,6 +610,7 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
     }),
     stateBox,
     enableRow,
+    optionsFeedback,
     body,
   );
   body.style.display = "none";
