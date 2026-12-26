@@ -1831,8 +1831,12 @@ impl PreparedActionStore {
         })
     }
 
-    /// Obtém o `mail_card_id` de um cartão `OpenMailDraft` aguardando ou expirado para repreparar o rascunho.
-    pub fn mail_card_id(&self, id: &str, now_ms: i64) -> Result<String, PreparedActionError> {
+    /// Metadados necessários para repreparar o rascunho de um cartão `OpenMailDraft`.
+    pub fn mail_reprepare_target(
+        &self,
+        id: &str,
+        now_ms: i64,
+    ) -> Result<MailReprepareTarget, PreparedActionError> {
         let (result, expired) = {
             let mut inner = self.lock();
             let expired = Self::expire_due(&mut inner, now_ms);
@@ -1842,7 +1846,15 @@ impl PreparedActionStore {
                     return Err(PreparedActionError::AlreadyDecided);
                 }
                 match &rec.payload {
-                    PreparedPayload::OpenMailDraft { mail_card_id, .. } => Ok(mail_card_id.clone()),
+                    PreparedPayload::OpenMailDraft {
+                        mail_card_id,
+                        draft,
+                        ..
+                    } => Ok(MailReprepareTarget {
+                        mail_card_id: mail_card_id.clone(),
+                        source: rec.view.source,
+                        draft: draft.clone(),
+                    }),
                     _ => Err(PreparedActionError::Internal),
                 }
             })();
@@ -1850,6 +1862,12 @@ impl PreparedActionStore {
         };
         self.record_expired_outcomes(&expired, now_ms);
         result
+    }
+
+    /// Obtém o `mail_card_id` de um cartão `OpenMailDraft` aguardando ou expirado para repreparar o rascunho.
+    pub fn mail_card_id(&self, id: &str, now_ms: i64) -> Result<String, PreparedActionError> {
+        self.mail_reprepare_target(id, now_ms)
+            .map(|target| target.mail_card_id)
     }
 
     /// Atualiza um cartão `OpenMailDraft` com o novo rascunho preparado, renovando validade de 24 h,
@@ -2843,6 +2861,14 @@ pub fn prepared_actions_snooze(
     Ok(card)
 }
 
+/// Metadados de um cartão `OpenMailDraft` aguardando ou expirado para repreparo de rascunho.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MailReprepareTarget {
+    pub mail_card_id: String,
+    pub source: ActionSource,
+    pub draft: Option<String>,
+}
+
 /// Reprepara um rascunho de e-mail expirado na fila "Esperando você", renovando a validade de 24 h
 /// e o token de uso único. Nunca envia e-mail automaticamente.
 #[tauri::command]
@@ -2855,21 +2881,40 @@ pub async fn prepared_actions_reprepare(
     if id.len() > 64 {
         return Err("pedido inválido".into());
     }
-    let mail_card_id = global_store()
-        .mail_card_id(&id, now_ms())
+    let target = global_store()
+        .mail_reprepare_target(&id, now_ms())
         .map_err(|e| e.to_string())?;
-    let prepared = crate::mail::quadro::prepare_draft_for_card(&app, &mail_card_id).await?;
-    let quota_state = match prepared.status {
-        "noQuota" => DraftQuotaState::NoQuota,
-        "expired" => DraftQuotaState::Expired,
-        _ => DraftQuotaState::Ready,
+    let (draft, quota_state, expires_at_ms, now) = if target.mail_card_id.starts_with("em-") {
+        let require_followup = target.source == ActionSource::Email;
+        let refreshed = crate::mail::nativo::followup::repreparar_rascunho_thread(
+            &target.mail_card_id,
+            require_followup,
+            target.draft.as_deref(),
+        )
+        .await?;
+        let now = now_ms();
+        (
+            Some(refreshed),
+            DraftQuotaState::Deterministic,
+            Some(now.saturating_add(DRAFT_TTL_MS)),
+            now,
+        )
+    } else {
+        let prepared =
+            crate::mail::quadro::prepare_draft_for_card(&app, &target.mail_card_id).await?;
+        let quota_state = match prepared.status {
+            "noQuota" => DraftQuotaState::NoQuota,
+            "expired" => DraftQuotaState::Expired,
+            _ => DraftQuotaState::Ready,
+        };
+        let now = now_ms();
+        let expires_at_ms = prepared.draft_expires_at.or_else(|| {
+            (quota_state == DraftQuotaState::Ready).then(|| now.saturating_add(DRAFT_TTL_MS))
+        });
+        (prepared.draft, quota_state, expires_at_ms, now)
     };
-    let now = now_ms();
-    let expires_at_ms = prepared.draft_expires_at.or_else(|| {
-        (quota_state == DraftQuotaState::Ready).then(|| now.saturating_add(DRAFT_TTL_MS))
-    });
     let card = global_store()
-        .apply_reprepared_mail_draft(&id, prepared.draft, quota_state, expires_at_ms, now)
+        .apply_reprepared_mail_draft(&id, draft, quota_state, expires_at_ms, now)
         .map_err(|e| e.to_string())?;
     emit_changed(&app);
     Ok(card)
@@ -5359,5 +5404,95 @@ mod tests {
             .expect("dismiss old failed");
         assert_eq!(effects.view.state, CardState::Denied);
         assert!(effects.routine_step.is_none());
+    }
+
+    #[test]
+    fn reprepare_personal_email_followup_restores_expired_card_with_deterministic_quota_and_ttl() {
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let spec = PreparedActionSpec {
+            idempotency_key: "proativo:email-followup:em-1111222233334444".to_string(),
+            source: ActionSource::Email,
+            kind: PreparedActionKind::OpenMailDraft,
+            title: "Cobrar resposta de Ana Sintética".to_string(),
+            context: "Proposta — enviado há 3 dias sem resposta".to_string(),
+            action_label: "Abrir rascunho".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::OpenMailDraft {
+                mail_card_id: "em-1111222233334444".to_string(),
+                sender: "Ana Sintética".to_string(),
+                subject: "Re: Proposta".to_string(),
+                draft: Some(
+                    "Olá! Passando para retomar o e-mail que enviei há 3 dias e saber se conseguiu dar uma olhada."
+                        .to_string(),
+                ),
+            },
+        };
+        let view = store.propose(spec, t0).expect("propose followup");
+        let old_token = view.decision_token.clone().expect("old token");
+
+        let t_exp = t0 + DRAFT_TTL_MS;
+        let target = store
+            .mail_reprepare_target(&view.id, t_exp)
+            .expect("mail_reprepare_target on expired em- card");
+        assert_eq!(target.mail_card_id, "em-1111222233334444");
+        assert_eq!(target.source, ActionSource::Email);
+        assert!(target
+            .draft
+            .as_deref()
+            .is_some_and(|d| d.contains("há 3 dias")));
+
+        let refreshed_draft =
+            "Olá! Passando para retomar o e-mail que enviei há 4 dias e saber se conseguiu dar uma olhada.";
+        let refreshed = store
+            .apply_reprepared_mail_draft(
+                &view.id,
+                Some(refreshed_draft.to_string()),
+                DraftQuotaState::Deterministic,
+                Some(t_exp + DRAFT_TTL_MS),
+                t_exp,
+            )
+            .expect("apply_reprepared for em- card");
+        assert_eq!(refreshed.state, CardState::Awaiting);
+        assert_eq!(refreshed.quota_state, DraftQuotaState::Deterministic);
+        assert_eq!(refreshed.expires_at_ms, Some(t_exp + DRAFT_TTL_MS));
+        assert_eq!(refreshed.action_label, "Abrir rascunho");
+        assert_eq!(refreshed.draft_full.as_deref(), Some(refreshed_draft));
+        assert!(refreshed.receipt.is_none());
+        let new_token = refreshed.decision_token.clone().expect("new token");
+        assert_ne!(new_token, old_token);
+
+        // Novo token funciona para executar após repreparo.
+        assert!(store
+            .claim_for_execution(&view.id, &new_token, t_exp + 1_000)
+            .is_ok());
+    }
+
+    #[test]
+    fn prepared_actions_reprepare_branches_on_em_prefix_before_quadro() {
+        let codigo = include_str!("prepared_actions.rs");
+        let prod = codigo.split("mod tests {").next().unwrap_or(codigo);
+        let reprep_fn = prod
+            .split("pub async fn prepared_actions_reprepare(")
+            .nth(1)
+            .expect("prepared_actions_reprepare presente");
+        let body = reprep_fn
+            .split("pub struct ConfirmTaskOutcome")
+            .next()
+            .unwrap_or(reprep_fn);
+        let em_branch_pos = body
+            .find("starts_with(\"em-\")")
+            .expect("prepared_actions_reprepare deve checar prefixo em-");
+        let followup_pos = body
+            .find("crate::mail::nativo::followup::repreparar_rascunho_thread")
+            .expect("prepared_actions_reprepare deve rotear em- para repreparar_rascunho_thread");
+        let quadro_pos = body
+            .find("crate::mail::quadro::prepare_draft_for_card")
+            .expect("prepared_actions_reprepare deve manter caminho do quadro para mail-");
+        assert!(
+            em_branch_pos < followup_pos && followup_pos < quadro_pos,
+            "ramo em- deve rodar antes de crate::mail::quadro::prepare_draft_for_card"
+        );
     }
 }

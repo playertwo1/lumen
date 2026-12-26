@@ -1046,6 +1046,67 @@ pub async fn abrir_rascunho_thread(
     Ok(result)
 }
 
+/// Lógica pura de repreparo de rascunho determinístico para uma conversa de e-mail pessoal
+/// (`em-<hash>`) a partir de um `PersonalMailSnapshot`. Nunca envia e-mail nem registra texto.
+///
+/// - Quando `require_followup` é `true` (cartão `ActionSource::Email`), exige correspondência em
+///   `snap.followups` para que conversas já respondidas, arquivadas ou silenciadas não sejam
+///   repreparadas mesmo quando ainda constam em `snap.sent`.
+/// - Quando `require_followup` é `false` (ex.: resposta de promessa em e-mail), aceita
+///   correspondência em `snap.followups` ou `snap.sent`, preservando o rascunho salvo quando
+///   presente ou usando o texto determinístico padrão.
+pub fn reprepare_draft_from_snapshot(
+    snap: Option<&PersonalMailSnapshot>,
+    id_opaco: &str,
+    require_followup: bool,
+    stored_draft: Option<&str>,
+) -> Result<String, String> {
+    let id = id_opaco.trim();
+    if id.is_empty() || id.len() > 64 {
+        return Err("Item de e-mail inválido.".into());
+    }
+    let snap = snap.ok_or_else(|| {
+        "Nenhuma conta de e-mail pessoal disponível para repreparar o rascunho.".to_string()
+    })?;
+    if require_followup {
+        let followup = snap
+            .followups
+            .iter()
+            .find(|f| f.id_opaco == id)
+            .ok_or_else(|| {
+                "Este e-mail não está mais aguardando resposta (pode ter sido respondido ou arquivado)."
+                    .to_string()
+            })?;
+        return Ok(montar_pedido_cobrar(followup).body);
+    }
+    let thread_exists = snap.followups.iter().any(|f| f.id_opaco == id)
+        || snap.sent.iter().any(|m| m.thread_opaque_id == id);
+    if !thread_exists {
+        return Err("Esta conversa de e-mail não foi encontrada na conta pessoal.".to_string());
+    }
+    let body = stored_draft
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| "Olá! Passando para dar retorno sobre o que combinamos.".to_string());
+    Ok(body)
+}
+
+/// Atualiza o snapshot de e-mails pessoais e reprepara o texto determinístico de rascunho para
+/// uma conversa (`em-<hash>`). Nunca envia e-mail nem grava/loga o conteúdo do rascunho.
+pub async fn repreparar_rascunho_thread(
+    id_opaco: &str,
+    require_followup: bool,
+    stored_draft: Option<&str>,
+) -> Result<String, String> {
+    let id = id_opaco.trim();
+    if id.is_empty() || id.len() > 64 {
+        return Err("Item de e-mail inválido.".into());
+    }
+    let snap = atualizar_snapshot(now_utc_ms()).await;
+    reprepare_draft_from_snapshot(snap.as_ref(), id, require_followup, stored_draft)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1580,5 +1641,126 @@ mod tests {
             found.is_empty(),
             "conversa Outlook com List-Unsubscribe não deve gerar cobrança"
         );
+    }
+
+    fn sample_followup(id_opaco: &str, elapsed_days: i64) -> EmailFollowUp {
+        EmailFollowUp {
+            id_opaco: id_opaco.to_string(),
+            entry_id: "gm:acc:msg-1".to_string(),
+            conta_id: CONTA.to_string(),
+            provedor: Provedor::Gmail,
+            recipient_name: "Ana Sintética".to_string(),
+            recipient_address: "ana@sintetico.test".to_string(),
+            subject: "Proposta trimestral".to_string(),
+            sent_ms: days_ago(elapsed_days),
+            elapsed_days,
+        }
+    }
+
+    fn sample_sent_preview(thread_opaque_id: &str) -> SentEmailPreview {
+        SentEmailPreview {
+            thread_opaque_id: thread_opaque_id.to_string(),
+            msg_opaque_id: msg_opaque_id(CONTA, "m-sent-1"),
+            entry_id: "gm:acc:msg-1".to_string(),
+            conta_id: CONTA.to_string(),
+            provedor: Provedor::Gmail,
+            recipient_name: "Ana Sintética".to_string(),
+            recipient_address: "ana@sintetico.test".to_string(),
+            subject: "Proposta trimestral".to_string(),
+            preview: "Te envio o documento revisado amanhã.".to_string(),
+            sent_ms: days_ago(4),
+            has_attachment: false,
+        }
+    }
+
+    #[test]
+    fn reprepare_draft_from_snapshot_rebuilds_active_followup_with_updated_elapsed_days() {
+        let id = thread_opaque_id(CONTA, "t-active");
+        let snap = PersonalMailSnapshot {
+            followups: vec![sample_followup(&id, 5)],
+            sent: vec![sample_sent_preview(&id)],
+        };
+        let draft = reprepare_draft_from_snapshot(
+            Some(&snap),
+            &id,
+            true,
+            Some("Olá! Passando para retomar o e-mail que enviei há 3 dias e saber se conseguiu dar uma olhada."),
+        )
+        .expect("reprepare active followup");
+        assert!(draft.contains("há 5 dias"));
+        assert!(!draft.contains("há 3 dias"));
+    }
+
+    #[test]
+    fn reprepare_draft_from_snapshot_rejects_answered_or_archived_followup_even_if_in_sent() {
+        let id = thread_opaque_id(CONTA, "t-answered");
+        let snap = PersonalMailSnapshot {
+            followups: vec![],
+            sent: vec![sample_sent_preview(&id)],
+        };
+        let err = reprepare_draft_from_snapshot(Some(&snap), &id, true, Some("Rascunho antigo."))
+            .expect_err("answered/archived followup must fail");
+        assert_eq!(
+            err,
+            "Este e-mail não está mais aguardando resposta (pode ter sido respondido ou arquivado)."
+        );
+    }
+
+    #[test]
+    fn reprepare_draft_from_snapshot_preserves_promise_draft_or_uses_deterministic_fallback() {
+        let id_sent = thread_opaque_id(CONTA, "t-promise-sent");
+        let id_fu = thread_opaque_id(CONTA, "t-promise-fu");
+        let snap = PersonalMailSnapshot {
+            followups: vec![sample_followup(&id_fu, 4)],
+            sent: vec![sample_sent_preview(&id_sent)],
+        };
+
+        let kept = reprepare_draft_from_snapshot(
+            Some(&snap),
+            &id_sent,
+            false,
+            Some("  Segue o documento combinado.  "),
+        )
+        .expect("promise reply in sent with stored draft");
+        assert_eq!(kept, "Segue o documento combinado.");
+
+        let fallback = reprepare_draft_from_snapshot(Some(&snap), &id_fu, false, Some("   "))
+            .expect("promise reply in followups with blank draft");
+        assert_eq!(
+            fallback,
+            "Olá! Passando para dar retorno sobre o que combinamos."
+        );
+
+        let missing = reprepare_draft_from_snapshot(
+            Some(&snap),
+            &thread_opaque_id(CONTA, "t-missing"),
+            false,
+            Some("Qualquer texto."),
+        )
+        .expect_err("missing promise thread must fail");
+        assert_eq!(
+            missing,
+            "Esta conversa de e-mail não foi encontrada na conta pessoal."
+        );
+    }
+
+    #[test]
+    fn reprepare_draft_from_snapshot_returns_error_when_snapshot_is_missing_or_id_invalid() {
+        let id = thread_opaque_id(CONTA, "t-offline");
+        let err = reprepare_draft_from_snapshot(None, &id, true, None)
+            .expect_err("missing snapshot must fail");
+        assert_eq!(
+            err,
+            "Nenhuma conta de e-mail pessoal disponível para repreparar o rascunho."
+        );
+
+        let invalid_empty =
+            reprepare_draft_from_snapshot(None, "   ", true, None).expect_err("empty id must fail");
+        assert_eq!(invalid_empty, "Item de e-mail inválido.");
+
+        let long_id = format!("em-{}", "a".repeat(64));
+        let invalid_long = reprepare_draft_from_snapshot(None, &long_id, false, None)
+            .expect_err("overlong id must fail");
+        assert_eq!(invalid_long, "Item de e-mail inválido.");
     }
 }
