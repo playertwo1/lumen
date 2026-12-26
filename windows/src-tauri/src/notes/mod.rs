@@ -2484,13 +2484,28 @@ fn note_matches_all_terms(note: &Note, terms: &[&str]) -> bool {
 }
 
 fn default_note_snippet(note: &Note) -> String {
-    if let Some(summary) = note.summary.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(summary) = note
+        .summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         return summary.to_string();
     }
-    if let Some(point) = note.key_points.iter().map(|s| s.trim()).find(|s| !s.is_empty()) {
+    if let Some(point) = note
+        .key_points
+        .iter()
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty())
+    {
         return point.to_string();
     }
-    if let Some(line) = note.lines.iter().map(|l| l.text.trim()).find(|s| !s.is_empty()) {
+    if let Some(line) = note
+        .lines
+        .iter()
+        .map(|l| l.text.trim())
+        .find(|s| !s.is_empty())
+    {
         return line.to_string();
     }
     String::new()
@@ -2524,7 +2539,10 @@ pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchH
             terms.push(word);
         }
     }
-    let collapsed_query = folded_query.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed_query = folded_query
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
 
     let mut hits: Vec<NoteSearchHit> = Vec::new();
     for note in notes {
@@ -4801,13 +4819,7 @@ mod search_tests {
         let highlighted: Vec<String> = hit
             .highlights
             .iter()
-            .map(|&[s, e]| {
-                hit.snippet
-                    .chars()
-                    .skip(s)
-                    .take(e - s)
-                    .collect::<String>()
-            })
+            .map(|&[s, e]| hit.snippet.chars().skip(s).take(e - s).collect::<String>())
             .collect();
         assert_eq!(highlighted, vec!["Ação", "Reunião"]);
     }
@@ -4993,7 +5005,14 @@ mod search_tests {
     #[test]
     fn enforces_default_and_max_limit_and_requires_all_terms() {
         let notes: Vec<Note> = (0..220)
-            .map(|i| mk(&format!("n-{i:03}"), &format!("Nota comum {i}"), i as u64, "2026-12-20 10:00"))
+            .map(|i| {
+                mk(
+                    &format!("n-{i:03}"),
+                    &format!("Nota comum {i}"),
+                    i as u64,
+                    "2026-12-20 10:00",
+                )
+            })
             .collect();
 
         let default_res = search_notes(
