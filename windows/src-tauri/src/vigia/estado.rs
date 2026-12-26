@@ -16,7 +16,7 @@ pub const MAX_KEYWORD_CHARS: usize = 40;
 pub const DEFAULT_COOLDOWN_MIN: i64 = 15;
 /// Falhas seguidas que desligam um vigia (D10).
 pub const MAX_FAILURES: u32 = 10;
-const MAX_SEEN: usize = 60;
+pub(crate) const MAX_SEEN: usize = 60;
 const MAX_PR_SEEN: usize = 200;
 const HISTORY_PER_ID: usize = 30;
 const HISTORY_TOTAL: usize = 300;
@@ -315,6 +315,24 @@ impl Vigia {
             let drop = self.seen.len() - MAX_SEEN;
             self.seen.drain(..drop);
         }
+    }
+
+    /// Guarda as chaves da leitura atual no fim da janela sem descartar nenhuma chave ativa.
+    /// Quando o teto `MAX_SEEN` é atingido, descarta apenas chaves antigas (que não estão em `current`).
+    pub fn reconcile_seen(&mut self, current: Vec<String>) {
+        let mut deduped = Vec::with_capacity(current.len());
+        for key in current {
+            if !deduped.contains(&key) {
+                deduped.push(key);
+            }
+        }
+        self.seen.retain(|k| !deduped.contains(k));
+        let keep_stale = MAX_SEEN.saturating_sub(deduped.len());
+        if self.seen.len() > keep_stale {
+            let drop = self.seen.len() - keep_stale;
+            self.seen.drain(..drop);
+        }
+        self.seen.extend(deduped);
     }
 
     /// Guarda as chaves da leitura atual e esquece as de PRs que saíram dela. No teto, só descarta
@@ -680,5 +698,46 @@ mod tests {
             &kws
         ));
         assert!(!message_matches_keywords("   ", &kws));
+    }
+
+    #[test]
+    fn reconcile_seen_preserves_active_keys_dedupes_and_drops_stale_first() {
+        // Caso 1: lote menor que MAX_SEEN preserva chaves antigas até o teto, deduplica e move ativas ao fim.
+        let mut v = Vigia::default();
+        v.seen = (0..50).map(|i| format!("old-{i}")).collect();
+        v.seen.push("act-1".into());
+        v.reconcile_seen(vec![
+            "act-1".into(),
+            "act-2".into(),
+            "act-1".into(),
+            "act-3".into(),
+        ]);
+        assert_eq!(v.seen.len(), 53);
+        assert_eq!(v.seen.first().map(String::as_str), Some("old-0"));
+        assert_eq!(
+            &v.seen[v.seen.len() - 3..],
+            &[
+                "act-1".to_string(),
+                "act-2".to_string(),
+                "act-3".to_string()
+            ]
+        );
+
+        // Caso 2: chaves antigas presas no fim da janela (estado migrado do loop anterior) são descartadas primeiro.
+        let mut upgraded = Vigia::default();
+        upgraded.seen = (0..30)
+            .map(|i| format!("act-{i}"))
+            .chain((0..30).map(|i| format!("stale-{i}")))
+            .collect();
+        let full_active: Vec<String> = (0..MAX_SEEN).map(|i| format!("act-{i}")).collect();
+        upgraded.reconcile_seen(full_active.clone());
+        assert_eq!(upgraded.seen, full_active);
+
+        // Caso 3: lote maior que MAX_SEEN retém todas as chaves ativas sem descartar nenhuma.
+        let mut large = Vigia::default();
+        large.seen = vec!["stale-a".into(), "stale-b".into(), "k-0".into()];
+        let over_limit: Vec<String> = (0..MAX_SEEN + 15).map(|i| format!("k-{i}")).collect();
+        large.reconcile_seen(over_limit.clone());
+        assert_eq!(large.seen, over_limit);
     }
 }
