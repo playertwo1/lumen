@@ -678,6 +678,7 @@ pub fn replay_quarantine_for_handlers(
     Ok(outcome)
 }
 
+#[allow(clippy::large_enum_variant)]
 enum PulledV11Item {
     Task(PulledItem),
     V11 {
