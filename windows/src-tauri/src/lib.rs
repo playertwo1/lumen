@@ -1431,17 +1431,20 @@ pub const HUB_LABEL: &str = "settings";
 /// one that exists before the island's webview does.
 fn create_settings_window(app: &AppHandle) {
     let url = webview_window::page_url(app, "settings.html");
-    match WebviewWindowBuilder::new(app, HUB_LABEL, url)
+    let builder = WebviewWindowBuilder::new(app, HUB_LABEL, url)
         .additional_browser_args(BROWSER_ARGS)
         .title(PRODUCT_NAME)
         .inner_size(1100.0, 720.0)
         .min_inner_size(820.0, 560.0)
         .resizable(true)
         .visible(false)
-        .center()
-        .build()
-    {
+        .center();
+    #[cfg(windows)]
+    let builder = builder.disable_drag_drop_handler();
+    match builder.build() {
         Ok(win) => {
+            #[cfg(windows)]
+            webview_drop::install_on_window(app, &win, HUB_LABEL);
             let this = win.clone();
             win.on_window_event(move |event| match event {
                 // Closing it must only hide it, or it could never be reopened.
@@ -2304,6 +2307,7 @@ pub fn run() {
             notes::notes_retry,
             notes::notes_markdown,
             notes::notes_export,
+            notes::notes_import_files,
             tasks::tasks_state,
             tasks::ferramentas::chat_anexaveis,
             tasks::tasks_propose_from_text,

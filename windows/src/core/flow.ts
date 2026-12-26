@@ -313,8 +313,10 @@ export interface Note {
   commentHash?: string | null;
   /** Revisar / Manter / Arquivar. Ausente em notas de versões antigas (= "none"). */
   review?: NoteReview;
-  /** "text", "voice" ou "meeting"; ausente em notas antigas (origem desconhecida). */
+  /** "text", "voice", "meeting" ou "import"; ausente em notas antigas (origem desconhecida). */
   origin?: string | null;
+  /** Tags extraídas de frontmatter YAML ou atribuídas à nota. Ausente em notas antigas. */
+  tags?: string[];
   /** Tarefa criada a partir da nota inteira. */
   taskId?: string | null;
   /** True quando o usuário editou manualmente resumo, pontos principais ou ações. */
@@ -433,6 +435,7 @@ export function noteMatches(note: Note, query: string): boolean {
   return matchesSearch(
     [
       note.title,
+      ...(note.tags ?? []),
       note.summary ?? "",
       ...note.keyPoints,
       ...note.todos.map((x) => x.text),
@@ -455,7 +458,25 @@ export interface NoteSummary {
   todos: Todo[];
   review?: NoteReview;
   origin?: string | null;
+  tags?: string[];
   commentCount: number;
+}
+
+export interface ImportedNoteInfo {
+  id: string;
+  title: string;
+  fileName: string;
+  tags?: string[];
+}
+
+export interface SkippedImportFile {
+  fileName: string;
+  reason: string;
+}
+
+export interface NotesImportSummary {
+  imported: ImportedNoteInfo[];
+  skipped: SkippedImportFile[];
 }
 
 export interface NotesState {
@@ -806,6 +827,10 @@ export const FlowBridge = {
   markdown: (id: string) => call<string>("notes_markdown", { id }),
   exportNote: (id: string) =>
     callOrThrow<string | null>("notes_export", { id }),
+  importNotes: (paths?: string[] | null) =>
+    callOrThrow<NotesImportSummary | null>("notes_import_files", {
+      paths: paths ?? null,
+    }),
 
   pillState: () => call<PillState>("pill_state"),
   pillHot: (rects: [number, number, number, number][]) =>

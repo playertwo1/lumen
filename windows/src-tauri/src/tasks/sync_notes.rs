@@ -361,7 +361,9 @@ impl NoteSyncStore {
         };
         let removed = v11.remove_outbox_entity("note", note_id);
         self.state.versions.insert(note_id.to_string(), new_version);
-        self.state.tombstones.insert(note_id.to_string(), tomb.clone());
+        self.state
+            .tombstones
+            .insert(note_id.to_string(), tomb.clone());
         if was_synced {
             self.enqueue_tombstone_envelope(&tomb, v11, device_id, now_ms)?;
         } else if removed {
@@ -385,9 +387,7 @@ mod tests {
     use crate::sync_contract::{PartAssembler, PeerInfo, MAX_PART_BYTES};
     use crate::tasks::store::TaskStore;
     use crate::tasks::sync::{MailboxTransport, SyncStore};
-    use crate::tasks::sync_v11::{
-        run_sync_cycle_v11, SyncHandlerRegistry, SyncV11Config,
-    };
+    use crate::tasks::sync_v11::{run_sync_cycle_v11, SyncHandlerRegistry, SyncV11Config};
     use std::sync::Mutex;
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -400,7 +400,14 @@ mod tests {
         dir
     }
 
-    fn make_note(id: &str, title: &str, start_ms: u64, status: Status, review: Review, body: &str) -> Note {
+    fn make_note(
+        id: &str,
+        title: &str,
+        start_ms: u64,
+        status: Status,
+        review: Review,
+        body: &str,
+    ) -> Note {
         Note {
             id: id.to_string(),
             title: title.to_string(),
@@ -438,6 +445,7 @@ mod tests {
             comment_hash: None,
             review,
             origin: Some("meeting".to_string()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,
@@ -484,7 +492,8 @@ mod tests {
             _for_role: MailboxRole,
             _after_seq: u64,
             _limit: u32,
-        ) -> Result<MailboxListResponse, crate::phone_link::relay_client::MailboxHttpError> {
+        ) -> Result<MailboxListResponse, crate::phone_link::relay_client::MailboxHttpError>
+        {
             Ok(MailboxListResponse {
                 messages: Vec::<MailboxEnvelopeItem>::new(),
                 pending_count: 0,
@@ -505,7 +514,8 @@ mod tests {
             &self,
             _target: &Target,
             _creds: &Credentials,
-        ) -> Result<MailboxStatsResponse, crate::phone_link::relay_client::MailboxHttpError> {
+        ) -> Result<MailboxStatsResponse, crate::phone_link::relay_client::MailboxHttpError>
+        {
             Ok(MailboxStatsResponse {
                 pending_phone: 0,
                 revoked: false,
@@ -520,12 +530,53 @@ mod tests {
         let recent_start = (now_ms - 2 * 86_400 * 1000) as u64;
         let old_start = (now_ms - 31 * 86_400 * 1000) as u64;
 
-        let recent = make_note("note-recent", "Recente", recent_start, Status::Ready, Review::Kept, "oi");
-        let archived = make_note("note-arch", "Arquivada", recent_start, Status::Ready, Review::Archived, "arq");
-        let old = make_note("note-old", "Antiga", old_start, Status::Ready, Review::Kept, "velha");
-        let processing = make_note("note-proc", "Processando", recent_start, Status::Processing, Review::None, "proc");
-        let failed = make_note("note-fail", "Falhou", recent_start, Status::Failed, Review::None, "fail");
-        let notes = vec![recent.clone(), archived.clone(), old.clone(), processing, failed];
+        let recent = make_note(
+            "note-recent",
+            "Recente",
+            recent_start,
+            Status::Ready,
+            Review::Kept,
+            "oi",
+        );
+        let archived = make_note(
+            "note-arch",
+            "Arquivada",
+            recent_start,
+            Status::Ready,
+            Review::Archived,
+            "arq",
+        );
+        let old = make_note(
+            "note-old",
+            "Antiga",
+            old_start,
+            Status::Ready,
+            Review::Kept,
+            "velha",
+        );
+        let processing = make_note(
+            "note-proc",
+            "Processando",
+            recent_start,
+            Status::Processing,
+            Review::None,
+            "proc",
+        );
+        let failed = make_note(
+            "note-fail",
+            "Falhou",
+            recent_start,
+            Status::Failed,
+            Review::None,
+            "fail",
+        );
+        let notes = vec![
+            recent.clone(),
+            archived.clone(),
+            old.clone(),
+            processing,
+            failed,
+        ];
 
         let mut v11 = SyncV11Store::load_at(dir.clone());
         let mut ns = NoteSyncStore::load_at(dir.clone());
@@ -557,7 +608,14 @@ mod tests {
         assert!(!ns.is_synced("note-old"));
 
         // Editar nota não-ready nunca a envia.
-        let proc_note = make_note("note-proc-2", "Proc", recent_start, Status::Recording, Review::None, "p");
+        let proc_note = make_note(
+            "note-proc-2",
+            "Proc",
+            recent_start,
+            Status::Recording,
+            Review::None,
+            "p",
+        );
         assert!(!ns
             .enqueue_note_upsert(&proc_note, &mut v11, "dev-pc-01", now_ms + 2_000)
             .unwrap());
@@ -568,7 +626,10 @@ mod tests {
             .unwrap();
         assert_eq!(sent_older, 1);
         assert!(ns.is_synced("note-old"));
-        assert!(v11.outbox().iter().any(|e| e.envelope.entity_id == "note-old"));
+        assert!(v11
+            .outbox()
+            .iter()
+            .any(|e| e.envelope.entity_id == "note-old"));
 
         // Persistência em `sync_notes_v11.json`.
         let reloaded = NoteSyncStore::load_at(dir.clone());
@@ -585,7 +646,14 @@ mod tests {
         let now_ms = 1_766_000_000_000i64;
         let start_ms = (now_ms - 86_400 * 1000) as u64;
         let body = "a".repeat(MAX_PART_BYTES + 25_000);
-        let note = make_note("note-big", "Grande", start_ms, Status::Ready, Review::Kept, &body);
+        let note = make_note(
+            "note-big",
+            "Grande",
+            start_ms,
+            Status::Ready,
+            Review::Kept,
+            &body,
+        );
 
         let mut v11 = SyncV11Store::load_at(dir.clone());
         let mut ns = NoteSyncStore::load_at(dir.clone());
@@ -619,7 +687,8 @@ mod tests {
         registry.register(NoteSyncHandler);
 
         let transport_no_chunks = MockTransport::default();
-        v11.ensure_room(&creds.room, "dev-pc-01", &config, now_ms).unwrap();
+        v11.ensure_room(&creds.room, "dev-pc-01", &config, now_ms)
+            .unwrap();
         v11.receive_peer_info(PeerInfo {
             id: "dev-phone-01".to_string(),
             app: "segundamente".to_string(),
@@ -656,7 +725,9 @@ mod tests {
             .iter()
             .map(|(id, _)| id.clone())
             .collect();
-        assert!(!posted_no_chunks.iter().any(|id| id.contains("_c0") || id.contains("_c1")));
+        assert!(!posted_no_chunks
+            .iter()
+            .any(|id| id.contains("_c0") || id.contains("_c1")));
 
         // Peer atualiza anúncio com `chunks: true`: envia todas as partes com `_c0`, `_c1`.
         let transport_chunks = MockTransport::default();
@@ -709,7 +780,14 @@ mod tests {
         let start_ms = (now_ms - 86_400 * 1000) as u64;
         let secret_marker = "CONTEUDO_CONFIDENCIAL_NAO_VAZAR";
         let body = format!("{secret_marker}{}", "x".repeat(65 * MAX_PART_BYTES));
-        let note = make_note("note-huge", "Titulo secreto", start_ms, Status::Ready, Review::Kept, &body);
+        let note = make_note(
+            "note-huge",
+            "Titulo secreto",
+            start_ms,
+            Status::Ready,
+            Review::Kept,
+            &body,
+        );
 
         let mut v11 = SyncV11Store::load_at(dir.clone());
         let mut ns = NoteSyncStore::load_at(dir.clone());
@@ -732,7 +810,14 @@ mod tests {
         let now_ms = 1_766_000_000_000i64;
         let start_ms = (now_ms - 86_400 * 1000) as u64;
         let body = "b".repeat(MAX_PART_BYTES + 25_000);
-        let note = make_note("note-del", "Apagar", start_ms, Status::Ready, Review::Kept, &body);
+        let note = make_note(
+            "note-del",
+            "Apagar",
+            start_ms,
+            Status::Ready,
+            Review::Kept,
+            &body,
+        );
 
         let mut v11 = SyncV11Store::load_at(dir.clone());
         let mut ns = NoteSyncStore::load_at(dir.clone());
@@ -751,7 +836,11 @@ mod tests {
         assert_eq!(env.entity_id, "note-del");
         assert!(env.chunk.is_none());
         assert_eq!(env.new_version, 2);
-        assert!(env.payload.get("deleted_at").and_then(|v| v.as_str()).is_some());
+        assert!(env
+            .payload
+            .get("deleted_at")
+            .and_then(|v| v.as_str())
+            .is_some());
         assert!(env.payload.get("title").is_none());
         assert!(env.payload.get("lines").is_none());
         assert!(ns.is_deleted("note-del"));

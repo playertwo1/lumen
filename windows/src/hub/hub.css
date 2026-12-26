@@ -2998,6 +2998,138 @@ button.hub-btn.notes-capture-meeting {
   justify-content: center;
 }
 
+.notes-import-btn {
+  width: 100%;
+  justify-content: center;
+}
+
+.notes-drop-hint {
+  border: 1.5px dashed var(--hub-line-strong);
+  border-radius: var(--radius-md);
+  padding: 8px 10px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--hub-secondary);
+  background: var(--hub-card);
+  transition:
+    border-color 140ms ease-out,
+    background 140ms ease-out,
+    color 140ms ease-out;
+}
+
+.hub-notes-list.notes-drop-active {
+  border-radius: var(--radius-md);
+  outline: 2px dashed var(--accent);
+  outline-offset: -2px;
+  background: var(--hub-accent-soft);
+}
+
+.hub-notes-list.notes-drop-active .notes-drop-hint {
+  border-color: var(--accent);
+  color: var(--hub-text);
+  background: var(--hub-accent-soft);
+}
+
+.notes-import-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line-strong);
+  font-variant-numeric: tabular-nums;
+}
+
+.notes-import-banner-error {
+  border-color: var(--hub-danger);
+  color: var(--hub-danger-text);
+}
+
+.notes-import-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.notes-import-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
+  line-height: 1.35;
+  border: 1px solid var(--hub-line);
+  background: var(--hub-panel);
+  color: var(--hub-text);
+}
+
+.notes-import-chip-ok {
+  border-color: color-mix(in srgb, var(--hub-green) 45%, var(--hub-line));
+  background: var(--hub-chip-success-bg);
+  color: var(--hub-chip-success-fg);
+}
+
+.notes-import-chip-warn {
+  border-color: color-mix(in srgb, var(--hub-danger) 40%, var(--hub-line));
+  background: var(--hub-chip-fail-bg);
+  color: var(--hub-text);
+}
+
+.notes-import-chip-warn strong {
+  color: var(--hub-chip-fail-fg);
+  font-weight: 600;
+}
+
+.notes-import-banner-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.notes-import-close {
+  min-width: 28px;
+  padding-inline: 8px;
+  font-size: 15px;
+  line-height: 1;
+}
+
+.notes-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+
+.notes-doc-title-col .notes-tags {
+  margin-top: 0;
+  margin-bottom: 6px;
+}
+
+.notes-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 1.35;
+  font-weight: 500;
+  background: var(--hub-panel);
+  border: 1px solid var(--hub-line);
+  color: var(--hub-secondary);
+}
+
+.notes-tag-chip.accent {
+  color: var(--hub-text);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--hub-line));
+}
+
 .notes-recording-mode {
   margin-inline-start: 6px;
   font-size: 12.5px;

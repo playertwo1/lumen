@@ -9,7 +9,7 @@ import {
   setExpanded,
 } from "../../views/dom";
 import { t, tl, LUMEN_WINDOWS } from "../../i18n/i18n";
-import { IS_TAURI, onEvent } from "../../core/bridge";
+import { IS_TAURI, onDragDrop, onEvent } from "../../core/bridge";
 import { userErrorText } from "../../core/user-error";
 import {
   FlowBridge,
@@ -28,6 +28,7 @@ import {
   type NoteSearchHit,
   type NoteSnapshot,
   type NoteSummary,
+  type NotesImportSummary,
   type NotesList,
   type NotesOriginFilter,
   type NotesView,
@@ -447,6 +448,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     if (origin === "meeting") return "Reunião";
     if (origin === "voice") return "Ideia · voz";
     if (origin === "text") return "Ideia · texto";
+    if (origin === "import") return "Importada";
     return "Origem desconhecida";
   }
 
@@ -760,6 +762,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       todos: note.todos ?? [],
       review: note.review,
       origin: note.origin ?? null,
+      tags: note.tags ?? [],
       commentCount: note.comments?.length ?? 0,
     };
   }
@@ -770,6 +773,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return matchesSearch(
       [
         note.title,
+        ...(note.tags ?? []),
         note.summary ?? "",
         ...note.keyPoints,
         ...note.todos.map((x) => x.text),
@@ -1197,9 +1201,86 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return h("div", { class: "notes-capture-group" }, meetingBtn, ideaBtn);
   }
 
+  let importing = false;
+  let importSummary: NotesImportSummary | null = null;
+  let importError = "";
+  let dropActive = false;
+
+  function setDropActive(next: boolean) {
+    if (dropActive === next) return;
+    dropActive = next;
+    listEl.classList.toggle("notes-drop-active", dropActive);
+  }
+
+  function openImportedNote(noteId: string) {
+    if (!noteId) return;
+    selected = noteId;
+    showPersonas = false;
+    if (view === "archived") view = "all";
+    replyToId = null;
+    commentError = "";
+    resetInlineEditors();
+    persistState();
+    drawList();
+    if (fullNotes.has(noteId) && noteRelations.has(noteId)) {
+      selectionToken++;
+      drawDetail();
+    } else {
+      drawDetail();
+      void loadSelectedNote(noteId);
+    }
+  }
+
+  async function runImportNotes(paths?: string[] | null) {
+    if (importing || left) return;
+    importing = true;
+    importError = "";
+    syncSidebarControls();
+    try {
+      const result = await FlowBridge.importNotes(paths ?? null);
+      if (left || !result) return;
+      importSummary = result;
+      if (result.imported.length > 0) {
+        const firstId = result.imported[0].id;
+        if (view === "archived") view = "all";
+        showPersonas = false;
+        selected = firstId;
+        await reloadAll();
+        if (left) return;
+        selected = firstId;
+        if (!fullNotes.has(firstId)) {
+          await loadSelectedNote(firstId, false);
+          if (left) return;
+        }
+        drawList();
+        drawDetail();
+      } else {
+        drawDetail();
+      }
+    } catch (error) {
+      if (left) return;
+      importError = userErrorText(
+        error,
+        "Não foi possível importar os arquivos Markdown.",
+        { context: "hub.notes.import" },
+      );
+      drawDetail();
+    } finally {
+      importing = false;
+      if (!left) syncSidebarControls();
+    }
+  }
+
   // Static sidebar controls stay mounted across updates so inputs keep focus and cursor state.
   let currentRecordBtn = captureControls();
   let renderedRecordState: string | null = state.recording;
+  const importMdBtn = button(
+    "Importar Markdown",
+    () => void runImportNotes(null),
+    "",
+    true,
+  );
+  importMdBtn.classList.add("notes-import-btn");
   const personasBtn = button(
     "",
     () => {
@@ -1215,6 +1296,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     "div",
     { class: "notes-rail-actions" },
     currentRecordBtn,
+    importMdBtn,
     personasBtn,
   );
 
@@ -1307,6 +1389,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     h("div", { class: "notes-items" }),
     tl("Notes"),
   );
+  const dropHintEl = h(
+    "div",
+    { class: "notes-drop-hint" },
+    h("span", {
+      class: "notes-drop-hint-text",
+      text: "Solte arquivos .md ou .txt aqui para importar",
+    }),
+  );
   const railFootEl = h("div", {
     class: "notes-rail-foot",
     text: "Tudo fica salvo localmente. Reuniões gravam microfone e áudio do sistema; ideias usam só o microfone.",
@@ -1316,6 +1406,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     composerEl,
     listReloadErrorBanner.el,
     itemsWrap,
+    dropHintEl,
     railFootEl,
   );
 
@@ -1326,6 +1417,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       currentRecordBtn = next;
       renderedRecordState = state.recording;
     }
+
+    importMdBtn.disabled = importing;
+    importMdBtn.textContent = importing ? "Importando…" : "Importar Markdown";
 
     const activePersonasCount = personasState.personas.filter(
       (p) => p.enabled,
@@ -1427,6 +1521,23 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return reviewText + meta;
   }
 
+  function renderTagChips(
+    tags: readonly string[] | undefined,
+  ): HTMLElement | null {
+    const clean = (tags ?? []).filter((tag) => tag.trim().length > 0);
+    if (clean.length === 0) return null;
+    return h(
+      "span",
+      { class: "notes-tags" },
+      ...clean.map((tag, idx) =>
+        h("span", {
+          class: idx === 0 ? "notes-tag-chip accent" : "notes-tag-chip",
+          text: tag,
+        }),
+      ),
+    );
+  }
+
   function updateNoteItem(item: HTMLButtonElement, n: NoteSummary): void {
     const isCurrent = n.id === selected && !showPersonas;
     item.className = isCurrent ? "hub-note-item on" : "hub-note-item";
@@ -1446,6 +1557,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       } else {
         metaEl.textContent = metaText;
       }
+    }
+    const existingTags = item.querySelector(".notes-tags");
+    const nextTags = renderTagChips(n.tags);
+    if (existingTags && nextTags) {
+      existingTags.replaceWith(nextTags);
+    } else if (existingTags && !nextTags) {
+      existingTags.remove();
+    } else if (!existingTags && nextTags) {
+      item.append(nextTags);
     }
   }
 
@@ -1726,12 +1846,18 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       } else {
         emptyCard = emptyState(
           "Nenhuma anotação",
-          "Crie uma nota em texto ou comece uma gravação.",
+          "Crie uma nota em texto, importe arquivos Markdown ou comece uma gravação.",
           [
             button(
               "Nova nota em texto",
               () => quickText.focus?.(),
               "primary",
+              true,
+            ),
+            button(
+              "Importar Markdown",
+              () => void runImportNotes(null),
+              "",
               true,
             ),
           ],
@@ -2504,6 +2630,103 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     focusDetailHeading();
   }
 
+  function buildImportSummaryBanner(): HTMLElement | null {
+    if (importError) {
+      return alertBanner(
+        {
+          class: "notes-import-banner notes-import-banner-error",
+          dedupeKey: `notes:import-error:${importError}`,
+        },
+        h("span", { class: "notes-import-error-text", text: importError }),
+        h("button", {
+          type: "button",
+          class: "hub-btn sm notes-import-close",
+          "aria-label": "Fechar aviso",
+          text: "×",
+          onclick: () => {
+            importError = "";
+            drawDetail();
+          },
+        }),
+      );
+    }
+    if (!importSummary) return null;
+    const { imported, skipped } = importSummary;
+    const importedCount = imported.length;
+    const skippedCount = skipped.length;
+    const countParts: string[] = [];
+    if (importedCount > 0) {
+      countParts.push(
+        importedCount === 1
+          ? "1 nota importada"
+          : `${importedCount} notas importadas`,
+      );
+    } else {
+      countParts.push("Nenhuma nota importada");
+    }
+    if (skippedCount > 0) {
+      countParts.push(
+        skippedCount === 1
+          ? "1 arquivo ignorado"
+          : `${skippedCount} arquivos ignorados`,
+      );
+    }
+
+    const chips = h(
+      "div",
+      { class: "notes-import-chips" },
+      h("span", {
+        class:
+          importedCount > 0
+            ? "notes-import-chip notes-import-chip-ok"
+            : "notes-import-chip notes-import-chip-warn",
+        text: countParts.join(" · "),
+      }),
+      ...skipped.map((item) =>
+        h(
+          "span",
+          { class: "notes-import-chip notes-import-chip-warn" },
+          h("strong", { text: item.fileName }),
+          ` — ${item.reason}`,
+        ),
+      ),
+    );
+
+    const actions = h("div", { class: "notes-import-banner-actions" });
+    if (importedCount > 0) {
+      const firstId = imported[0].id;
+      actions.append(
+        button(
+          "Abrir primeira nota",
+          () => openImportedNote(firstId),
+          "",
+          true,
+        ),
+      );
+    }
+    actions.append(
+      h("button", {
+        type: "button",
+        class: "hub-btn sm notes-import-close",
+        "aria-label": "Fechar aviso",
+        text: "×",
+        onclick: () => {
+          importSummary = null;
+          drawDetail();
+        },
+      }),
+    );
+
+    return statusBanner(
+      {
+        class: "notes-import-banner",
+        dedupeKey: `notes:import-summary:${importedCount}:${skippedCount}:${imported[0]?.id ?? ""}`,
+      },
+      chips,
+      actions,
+    );
+  }
+
   function renderDetailContent() {
     const note = selected ? (fullNotes.get(selected) ?? null) : null;
     if (!note && selected && state.notes.some((n) => n.id === selected)) {
@@ -2553,10 +2776,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
     if (!note) {
+      const banner = buildImportSummaryBanner();
+      if (banner) detail.append(banner);
       const actions: HTMLElement[] = [
         button("Gravar reunião", () => startCapture("meeting"), "", true),
         button("Ditar ideia", () => startCapture("idea"), "", true),
         button("Nova nota em texto", () => quickText.focus?.(), "", true),
+        button("Importar Markdown", () => void runImportNotes(null), "", true),
       ];
       if (isSearchActive() || view !== "all") {
         actions.push(
@@ -2577,6 +2803,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
 
+    const importBanner = buildImportSummaryBanner();
+    if (importBanner) detail.append(importBanner);
     if (actionError)
       detail.append(
         alertBanner({
@@ -2805,6 +3033,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         );
     }
 
+    const detailTags = renderTagChips(note.tags);
     docSheet.append(
       h(
         "div",
@@ -2812,6 +3041,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         h(
           "div",
           { class: "notes-doc-title-col" },
+          detailTags,
           titleRow,
           h("div", {
             class: "notes-doc-meta",
@@ -4849,6 +5079,23 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   const unlistenNotes = await onEvent<string>("notes-changed", (id) => {
     void reloadNote(typeof id === "string" ? id : "");
   });
+  const unlistenDragDrop = await onDragDrop((event) => {
+    if (left) return;
+    if (event.type === "enter" || event.type === "over") {
+      setDropActive(true);
+      return;
+    }
+    if (event.type === "leave") {
+      setDropActive(false);
+      return;
+    }
+    if (event.type === "drop") {
+      setDropActive(false);
+      if (event.paths && event.paths.length > 0) {
+        void runImportNotes(event.paths);
+      }
+    }
+  }).catch(() => () => {});
   const unlistenPersonas = await onEvent<unknown>("personas-changed", () => {
     void reloadPersonas();
   });
@@ -4880,6 +5127,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       hubDrafts.clear(NOTES_QUICK_DRAFT_KEY);
     }
     unlistenNotes();
+    unlistenDragDrop();
     unlistenPersonas();
     unlistenTemplates();
     window.clearInterval(timer);

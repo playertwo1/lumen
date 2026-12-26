@@ -31,6 +31,10 @@ pub fn install(app: &AppHandle) {
     let Some(win) = island::window(app) else {
         return;
     };
+    install_on_window(app, &win, WINDOW_LABEL);
+}
+
+pub fn install_on_window(app: &AppHandle, win: &tauri::WebviewWindow, label: &'static str) {
     let handle = app.clone();
     let result = win.with_webview(move |webview| unsafe {
         let core = match webview.controller().CoreWebView2() {
@@ -65,7 +69,7 @@ pub fn install(app: &AppHandle) {
             }
             crate::files::allow_dropped(paths.iter().cloned());
             let _ = handle.emit_to(
-                WINDOW_LABEL,
+                label,
                 "file-drag",
                 FileDrop {
                     kind: "drop",
