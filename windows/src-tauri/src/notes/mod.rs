@@ -3356,6 +3356,9 @@ pub fn personas_toggle(
 
 #[tauri::command]
 pub fn personas_delete(app: AppHandle, id: String) -> Result<personas::PersonasState, String> {
+    if personas::is_persona_synced_in(&personas::store_dir(), &id) {
+        return Err("Persona sincronizada do celular só pode ser apagada no celular.".into());
+    }
     let mut all = personas::load_personas();
     all.retain(|p| p.id != id);
     personas::save_personas(&all)?;
@@ -3365,9 +3368,17 @@ pub fn personas_delete(app: AppHandle, id: String) -> Result<personas::PersonasS
 
 #[tauri::command]
 pub fn personas_set_primary(app: AppHandle, id: String) -> Result<personas::PersonasState, String> {
+    let dir = personas::store_dir();
     let mut all = personas::load_personas();
     if !all.iter().any(|p| p.id == id) {
         return Err("Persona não encontrada.".into());
+    }
+    if personas::is_persona_synced_in(&dir, &id)
+        || all
+            .iter()
+            .any(|p| p.is_primary_companion && personas::is_persona_synced_in(&dir, &p.id))
+    {
+        return Err("A persona principal sincronizada é definida pelo celular.".into());
     }
     for p in &mut all {
         p.is_primary_companion = p.id == id;
