@@ -274,6 +274,61 @@ impl SyncStore {
         &self.state.quarantine
     }
 
+    pub fn device_id_str(&self) -> &str {
+        &self.state.device_id
+    }
+
+    pub(crate) fn quarantined_slice(&self) -> &[QuarantinedEnvelope] {
+        &self.state.quarantine
+    }
+
+    /// Adiciona à quarentena sem registrar `mutation_id` em `applied_mutations`
+    /// (F12-06b, §9.1: o envelope pode ser reaplicado quando um handler for registrado).
+    pub(crate) fn push_quarantine_without_applied(
+        &mut self,
+        seq: u64,
+        mutation_id: Option<&str>,
+        raw: Value,
+        now_ms: i64,
+    ) -> bool {
+        if let Some(mid) = mutation_id {
+            let already_quarantined = self
+                .state
+                .quarantine
+                .iter()
+                .any(|q| q.raw.get("mutation_id").and_then(Value::as_str) == Some(mid));
+            if already_quarantined {
+                return false;
+            }
+        }
+        self.state.quarantine.push(QuarantinedEnvelope {
+            seq,
+            received_at: iso_utc(now_ms),
+            raw,
+        });
+        true
+    }
+
+    /// Remove da quarentena as entradas nos índices informados (em qualquer ordem).
+    pub(crate) fn remove_quarantine_indices(&mut self, indices: &[usize]) -> bool {
+        if indices.is_empty() {
+            return false;
+        }
+        let drop_set: HashSet<usize> = indices.iter().copied().collect();
+        let before = self.state.quarantine.len();
+        let mut idx = 0usize;
+        self.state.quarantine.retain(|_| {
+            let keep = !drop_set.contains(&idx);
+            idx += 1;
+            keep
+        });
+        self.state.quarantine.len() != before
+    }
+
+    pub(crate) fn bump_poison_count(&mut self) {
+        self.state.poison_count = self.state.poison_count.saturating_add(1);
+    }
+
     pub fn status(&self, paired: bool) -> TaskSyncStatus {
         let mut unsynced: BTreeSet<String> = self
             .state
@@ -533,7 +588,7 @@ impl SyncStore {
         });
     }
 
-    fn set_last_pc_seq(&mut self, seq: u64) -> Result<(), String> {
+    pub(crate) fn set_last_pc_seq(&mut self, seq: u64) -> Result<(), String> {
         if seq > self.state.last_pc_seq {
             self.state.last_pc_seq = seq;
             self.persist()?;
@@ -541,7 +596,7 @@ impl SyncStore {
         Ok(())
     }
 
-    fn mark_outbox_sent_in_memory(&mut self, mutation_id: &str, sent_item: TodoItem) {
+    pub(crate) fn mark_outbox_sent_in_memory(&mut self, mutation_id: &str, sent_item: TodoItem) {
         if self
             .state
             .outbox
@@ -566,7 +621,7 @@ impl SyncStore {
         }
     }
 
-    fn increment_outbox_attempt(&mut self, mutation_id: &str) -> Result<(), String> {
+    pub(crate) fn increment_outbox_attempt(&mut self, mutation_id: &str) -> Result<(), String> {
         if let Some(entry) = self
             .state
             .outbox
@@ -579,7 +634,11 @@ impl SyncStore {
         Ok(())
     }
 
-    fn apply_stats(&mut self, stats: &MailboxStatsResponse, now_ms: i64) -> Result<(), String> {
+    pub(crate) fn apply_stats(
+        &mut self,
+        stats: &MailboxStatsResponse,
+        now_ms: i64,
+    ) -> Result<(), String> {
         self.state.pending_peer = Some(stats.pending_phone);
         self.state.revoked = stats.revoked;
         self.state.last_error = None;
@@ -592,12 +651,12 @@ impl SyncStore {
         self.persist()
     }
 
-    fn set_error(&mut self, msg: String) -> Result<(), String> {
+    pub(crate) fn set_error(&mut self, msg: String) -> Result<(), String> {
         self.state.last_error = Some(msg);
         self.persist()
     }
 
-    fn set_revoked(&mut self) -> Result<(), String> {
+    pub(crate) fn set_revoked(&mut self) -> Result<(), String> {
         self.state.revoked = true;
         self.state.last_error = None;
         self.persist()
@@ -706,8 +765,11 @@ pub struct SyncCycleOutcome {
     pub status_changed: bool,
 }
 
+pub(crate) const PULL_PAGE_LIMIT_V1: u32 = PULL_PAGE_LIMIT;
+pub(crate) const OUTBOX_PERSIST_BATCH_SIZE_V1: usize = OUTBOX_PERSIST_BATCH_SIZE;
+
 #[allow(clippy::large_enum_variant)]
-enum PulledItem {
+pub(crate) enum PulledItem {
     Poison {
         seq: u64,
     },
@@ -1012,7 +1074,7 @@ fn decrypt_and_parse_batch(
     out
 }
 
-fn parse_pulled_json(seq: u64, json_text: &str) -> PulledItem {
+pub(crate) fn parse_pulled_json(seq: u64, json_text: &str) -> PulledItem {
     let Ok(val) = serde_json::from_str::<Value>(json_text) else {
         return PulledItem::Poison { seq };
     };
@@ -1110,13 +1172,13 @@ pub fn should_dismiss_reminder_on_remote_change(
     }
 }
 
-struct ApplyBatchResult {
-    max_seq: u64,
-    changed_tasks: bool,
-    dismiss_ids: Vec<String>,
+pub(crate) struct ApplyBatchResult {
+    pub(crate) max_seq: u64,
+    pub(crate) changed_tasks: bool,
+    pub(crate) dismiss_ids: Vec<String>,
 }
 
-fn apply_pulled_batch(
+pub(crate) fn apply_pulled_batch(
     store: &mut TaskStore,
     sync: &mut SyncStore,
     pulled: &[PulledItem],
@@ -1982,7 +2044,7 @@ pub fn serialize_task_payload(item: &TodoItem, extra: Option<&BTreeMap<String, V
     Value::Object(map)
 }
 
-fn room_tag(room: &str) -> String {
+pub(crate) fn room_tag(room: &str) -> String {
     let sum = digest::digest(&digest::SHA256, room.as_bytes());
     sum.as_ref().iter().map(|b| format!("{b:02x}")).collect()
 }
