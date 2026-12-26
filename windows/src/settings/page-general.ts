@@ -1,12 +1,7 @@
 // Notch Settings -> General page (lazy-loaded).
 
 import { AvisosBridge, type AvisosView, ruleSentence } from "../core/avisos";
-import {
-  Bridge,
-  type MochiAuditEntry,
-  MochiBridge,
-  onEvent,
-} from "../core/bridge";
+import { Bridge, type MochiAuditEntry, MochiBridge } from "../core/bridge";
 import { closedIsland } from "../core/closed";
 import {
   chaveCaladaInstrucao,
@@ -38,6 +33,7 @@ import { redrawPreservingFocus } from "../views/a11y";
 import { clear, h } from "../views/dom";
 import { applyLanguage, save, settingsState, toggle } from "./context";
 import {
+  createSettingsEventScope,
   labeledRow,
   rowLabel,
   rowLabelSpacer,
@@ -991,25 +987,11 @@ function caladasRow(
   let regras: ProativoRegra[] = [];
   let summary: ProativoOutcomeSummary7d | null = null;
   let summaryLoaded = false;
-  let disposed = false;
-  let unlisten: (() => void | Promise<void>) | null = null;
-
-  const safeUnlisten = (off: (() => void | Promise<void>) | null) => {
-    if (!off) return;
-    try {
-      void Promise.resolve(off()).catch(() => {});
-    } catch {
-      // Ignore unlisten failures if the event plugin was already torn down.
-    }
-  };
-  const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    const off = unlisten;
-    unlisten = null;
-    safeUnlisten(off);
-  };
-  settingsState.pageCleanups.push(dispose);
+  const events = createSettingsEventScope({
+    cleanups: settingsState.pageCleanups,
+    isDisconnected: () =>
+      box.isConnected === false && summaryBox.isConnected === false,
+  });
 
   const clearLegacyMute = (alertType?: string) => {
     const current = settingsState.settings.falaCaladas;
@@ -1037,7 +1019,7 @@ function caladasRow(
     const nextSummary = await Bridge.proativoOutcomeSummary7d().catch(
       () => null,
     );
-    if (disposed) return;
+    if (events.isDisposed()) return;
     if (nextSummary) {
       summary = nextSummary;
       summaryLoaded = true;
@@ -1050,7 +1032,7 @@ function caladasRow(
       Bridge.proativoRegras().catch(() => null),
       Bridge.proativoOutcomeSummary7d().catch(() => null),
     ]);
-    if (disposed) return;
+    if (events.isDisposed()) return;
     if (nextRegras) regras = nextRegras;
     if (nextSummary) {
       summary = nextSummary;
@@ -1117,7 +1099,7 @@ function caladasRow(
             btn.setAttribute("aria-disabled", "true");
             try {
               const nextRegras = await Bridge.proativoApagarRegra(regra.id);
-              if (disposed) return;
+              if (events.isDisposed()) return;
               regras = nextRegras ?? regras.filter((r) => r.id !== regra.id);
               clearLegacyMute(regra.alertType);
               draw();
@@ -1235,12 +1217,12 @@ function caladasRow(
                 const nextRegras = await Bridge.proativoApagarRegra(
                   activeRule.id,
                 );
-                if (disposed) return;
+                if (events.isDisposed()) return;
                 if (nextRegras) regras = nextRegras;
                 clearLegacyMute(alertType);
               } else {
                 await Bridge.proativoRegistrar(alertType, "calou");
-                if (disposed) return;
+                if (events.isDisposed()) return;
               }
               await refresh();
             } catch {
@@ -1281,19 +1263,8 @@ function caladasRow(
 
   draw();
   void refresh();
-  void onEvent<unknown>("proativo-changed", () => {
-    if (disposed) return;
-    if (box.isConnected === false && summaryBox.isConnected === false) {
-      dispose();
-      return;
-    }
+  events.listen<unknown>("proativo-changed", () => {
     void refresh();
-  }).then((off) => {
-    if (disposed) {
-      safeUnlisten(off);
-    } else {
-      unlisten = off;
-    }
   });
   return { els: [box, summaryBox], draw };
 }
