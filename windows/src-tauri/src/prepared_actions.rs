@@ -1865,6 +1865,7 @@ impl PreparedActionStore {
     }
 
     /// Obtém o `mail_card_id` de um cartão `OpenMailDraft` aguardando ou expirado para repreparar o rascunho.
+    #[cfg(test)]
     pub fn mail_card_id(&self, id: &str, now_ms: i64) -> Result<String, PreparedActionError> {
         self.mail_reprepare_target(id, now_ms)
             .map(|target| target.mail_card_id)
