@@ -1,6 +1,6 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { tick as flush } from "./helpers.mjs";
+import { tick as flush, waitFor } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals, resetCalls } from "./tauri.mjs";
 
@@ -72,11 +72,6 @@ function deferred() {
     reject = rej;
   });
   return { promise, resolve, reject };
-}
-
-async function waitDebounce(ms = 200) {
-  await new Promise((r) => setTimeout(r, ms));
-  await flush();
 }
 
 async function mountNotes(t, notesRef, searchHandler) {
@@ -224,7 +219,8 @@ test("filtros combinados enviam view + origin + date + query para notes_search",
   date.fire("change");
   search.value = "ideia";
   search.fire("input");
-  await waitDebounce();
+  await waitFor(() => calls.at(-1)?.query === "ideia");
+  await flush();
 
   const last = calls.at(-1);
   assert.ok(last, "deve ter chamado notes_search");
@@ -426,6 +422,29 @@ test("clicar em hit com lineId abre a nota, muda para transcrição e destaca/ro
 });
 
 test("digitar na busca não hidrata todas as notas nem re-renderiza hits antigos durante debounce de 150ms", async (t) => {
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  let nextTimerId = 10_000;
+  const pendingDebounce = new Map();
+  t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
+    if (typeof ms === "number" && ms >= 100) {
+      const id = nextTimerId++;
+      pendingDebounce.set(id, () => fn(...args));
+      return id;
+    }
+    return origSetTimeout(fn, ms, ...args);
+  });
+  t.mock.method(globalThis, "clearTimeout", (id) => {
+    if (pendingDebounce.delete(id)) return;
+    return origClearTimeout(id);
+  });
+  const fireDebounce = async () => {
+    const callbacks = [...pendingDebounce.values()];
+    pendingDebounce.clear();
+    for (const cb of callbacks) cb();
+    await flush();
+  };
+
   const notes = [
     mkNote("n1", {
       title: "Primeira nota",
@@ -464,14 +483,19 @@ test("digitar na busca não hidrata todas as notas nem re-renderiza hits antigos
   searchInput.fire("input");
   await flush();
   assert.equal(
+    pendingDebounce.size,
+    1,
+    "debounce de 150ms deve estar pendente",
+  );
+  assert.equal(
     fullCallsCount(),
     beforeFull,
     "não deve hidratar notas completas durante debounce",
   );
   assert.equal(searchCalls.length, 0, "ainda dentro do debounce de 150ms");
 
-  // Aguarda debounce disparar a primeira busca.
-  await waitDebounce(200);
+  // Dispara debounce da primeira busca.
+  await fireDebounce();
   assert.equal(searchCalls.length, 1);
   const firstHitNode = page.querySelector(".notes-search-hit");
   assert.ok(firstHitNode);
@@ -480,6 +504,7 @@ test("digitar na busca não hidrata todas as notas nem re-renderiza hits antigos
   searchInput.value = "ab";
   searchInput.fire("input");
   await flush();
+  assert.equal(pendingDebounce.size, 1, "novo debounce de 150ms pendente");
   assert.equal(
     page.querySelector(".notes-search-hit"),
     firstHitNode,
@@ -491,7 +516,7 @@ test("digitar na busca não hidrata todas as notas nem re-renderiza hits antigos
     "continua sem hidratar todas as notas",
   );
 
-  await waitDebounce(200);
+  await fireDebounce();
   assert.equal(searchCalls.length, 2);
   assert.match(
     page.querySelector(".notes-search-hit").textContent,

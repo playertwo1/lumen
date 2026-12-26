@@ -1,6 +1,6 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { tick as flush } from "./helpers.mjs";
+import { tick as flush, waitFor } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { emit, internals, resetCalls } from "./tauri.mjs";
 
@@ -655,7 +655,11 @@ test("busca não vazia hidrata fullNotes via notes_state uma vez e encontra text
   const searchInput = page.querySelector(".notes-search-input");
   searchInput.value = "quantica";
   searchInput.fire("input");
-  await new Promise((resolve) => setTimeout(resolve, 180));
+  await waitFor(
+    () =>
+      invoked.filter(([cmd]) => cmd === "notes_state").length === 1 &&
+      page.find(".hub-note-item").length === 1,
+  );
   await flush();
 
   assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 1);
@@ -664,9 +668,15 @@ test("busca não vazia hidrata fullNotes via notes_state uma vez e encontra text
   assert.match(items[0].textContent, /Ideia solta/);
 
   // Subsequent searches reuse hydrated cache without calling notes_state again.
+  const searchesBefore = invoked.filter(
+    ([cmd]) => cmd === "notes_search",
+  ).length;
   searchInput.value = "secreta";
   searchInput.fire("input");
-  await new Promise((resolve) => setTimeout(resolve, 180));
+  await waitFor(
+    () =>
+      invoked.filter(([cmd]) => cmd === "notes_search").length > searchesBefore,
+  );
   await flush();
   assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 1);
 });
