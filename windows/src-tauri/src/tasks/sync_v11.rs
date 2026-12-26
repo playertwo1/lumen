@@ -4,6 +4,8 @@
 //! para que um rollback para versão anterior continue lendo todas as tarefas sem perda.
 //! Nenhum erro ou código aqui registra segredos ou conteúdo do usuário.
 
+#![allow(dead_code)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -677,7 +679,7 @@ pub fn replay_quarantine_for_handlers(
 }
 
 enum PulledV11Item {
-    Task(PulledItem),
+    Task(Box<PulledItem>),
     V11 {
         seq: u64,
         envelope: SyncEnvelopeV11,
@@ -741,7 +743,9 @@ fn decrypt_and_dispatch_batch(
             continue;
         };
         if entity_type == "task" {
-            out.push(PulledV11Item::Task(parse_pulled_json(msg.seq, &json_text)));
+            out.push(PulledV11Item::Task(Box::new(parse_pulled_json(
+                msg.seq, &json_text,
+            ))));
             continue;
         }
         let is_unknown_pref = entity_type == "preference"
@@ -895,7 +899,7 @@ where
 
             for item in dispatched {
                 match item {
-                    PulledV11Item::Task(t) => task_items.push(t),
+                    PulledV11Item::Task(t) => task_items.push(*t),
                     PulledV11Item::Poison { seq } => {
                         sync.bump_poison_count();
                         sync_dirty = true;
@@ -1587,6 +1591,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_v11(
         store: &mut TaskStore,
         sync: &mut SyncStore,
