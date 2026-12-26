@@ -30,7 +30,7 @@ use crate::delegar_contas;
 use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
 use crate::mc_quadro::{
     self, avaliar_precedencia, AgentePermitido, EstadoTarefa, ProjetoRegra, RegrasDono,
-    TarefaTecnica, TestesLocaisEstado,
+    TarefaTecnica, TestesLocaisEstado, VisaoMc,
 };
 use crate::tasks::store::write_atomic;
 
@@ -2187,20 +2187,22 @@ pub(crate) fn store_global() -> &'static StoreDelegar {
     })
 }
 
-fn carregar_tarefa_e_projeto(
+fn resolver_tarefa_e_projeto_da_visao(
+    visao: VisaoMc,
     task_id: &str,
-) -> Result<(TarefaTecnica, Option<ProjetoRegra>, bool), ErroDelegar> {
-    let pausa = crate::pausa_global::is_paused();
-    let visao = mc_quadro::store_global().visao(pausa);
+    verificar_bloqueios: bool,
+) -> Result<(TarefaTecnica, Option<ProjetoRegra>), ErroDelegar> {
     if visao.corrompido {
         return Err(ErroDelegar::novo(
             "arquivo_corrompido",
             "Arquivo técnico corrompido: delegação bloqueada.",
         ));
     }
-    // Dependência pendente surgida depois da reserva também bloqueia o disparo.
-    if let Some(motivo) = visao.bloqueios.get(task_id) {
-        return Err(ErroDelegar::novo("bloqueada", motivo.clone()));
+    if verificar_bloqueios {
+        // Dependência pendente surgida depois da reserva também bloqueia o disparo.
+        if let Some(motivo) = visao.bloqueios.get(task_id) {
+            return Err(ErroDelegar::novo("bloqueada", motivo.clone()));
+        }
     }
     let tarefa = visao
         .tarefas
@@ -2216,7 +2218,24 @@ fn carregar_tarefa_e_projeto(
         .projetos
         .into_iter()
         .find(|p| p.repo.eq_ignore_ascii_case(&tarefa.project_repo));
+    Ok((tarefa, projeto))
+}
+
+fn carregar_tarefa_e_projeto_com_bloqueios(
+    task_id: &str,
+    verificar_bloqueios: bool,
+) -> Result<(TarefaTecnica, Option<ProjetoRegra>, bool), ErroDelegar> {
+    let pausa = crate::pausa_global::is_paused();
+    let visao = mc_quadro::store_global().visao(pausa);
+    let (tarefa, projeto) =
+        resolver_tarefa_e_projeto_da_visao(visao, task_id, verificar_bloqueios)?;
     Ok((tarefa, projeto, pausa))
+}
+
+fn carregar_tarefa_e_projeto(
+    task_id: &str,
+) -> Result<(TarefaTecnica, Option<ProjetoRegra>, bool), ErroDelegar> {
+    carregar_tarefa_e_projeto_com_bloqueios(task_id, true)
 }
 
 fn erro_para_json(err: ErroDelegar) -> String {
@@ -2332,7 +2351,9 @@ pub fn mc_delegar_congelar(
     pendencias: Vec<String>,
 ) -> Result<RegistroDelegacao, String> {
     crate::window_guard::only_hub(&window)?;
-    let (tarefa, _projeto, _pausa) = carregar_tarefa_e_projeto(&task_id).map_err(erro_para_json)?;
+    // Congelar não dispara agente; precisa funcionar mesmo sob pausa global ou bloqueios de execução.
+    let (tarefa, _projeto, _pausa) =
+        carregar_tarefa_e_projeto_com_bloqueios(&task_id, false).map_err(erro_para_json)?;
     store_global()
         .congelar(
             &delegacao_id,
@@ -3878,6 +3899,155 @@ mod tests {
                 211,
             )
             .is_ok());
+    }
+
+    fn visao_mc_para_teste(
+        tarefas: Vec<TarefaTecnica>,
+        projetos: Vec<ProjetoRegra>,
+        pausa_global: bool,
+        corrompido: bool,
+    ) -> VisaoMc {
+        let bloqueios = tarefas
+            .iter()
+            .filter_map(|t| {
+                mc_quadro::motivo_bloqueio_efetivo(t, &tarefas, pausa_global)
+                    .map(|m| (t.task_id.clone(), m))
+            })
+            .collect();
+        VisaoMc {
+            schema_version: 1,
+            updated_at: 100,
+            corrompido,
+            pausa_global,
+            projetos,
+            tarefas,
+            bloqueios,
+            gates: HashMap::new(),
+            delegacoes_corrompidas: false,
+        }
+    }
+
+    #[test]
+    fn congelar_lookup_permite_pausa_e_bloqueios_mas_mantem_gate_de_execucao() {
+        let ctx = TempCtx::novo("mc08-congelar-bloqueios");
+        let wt = ctx.worktrees.join("wt-bloq");
+        let orig = criar_origem_parada(
+            &ctx,
+            "del-bloq",
+            "t-bloq",
+            wt.clone(),
+            EstadoDelegacao::Encerrada,
+            100,
+        );
+        salvar_registros(&ctx.dir, &[orig]).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+
+        let mut t_human = tarefa_ok("t-bloq");
+        t_human.human_only = true;
+
+        let mut t_adiado = tarefa_ok("t-bloq");
+        t_adiado.estado = EstadoTarefa::Adiado;
+
+        let mut t_cancelado = tarefa_ok("t-bloq");
+        t_cancelado.estado = EstadoTarefa::Cancelado;
+
+        let mut t_dep = tarefa_ok("t-bloq");
+        t_dep.dependencias.push(mc_quadro::DependenciaTarefa {
+            task_id: "dep-pendente".into(),
+            modo: mc_quadro::ModoDependencia::Concluido,
+            motivo_dispensa: None,
+        });
+        let dep_pendente = tarefa_ok("dep-pendente");
+
+        let mut t_motivo = tarefa_ok("t-bloq");
+        t_motivo.motivo_bloqueio = Some("Aguardando revisão externa".into());
+
+        let cenarios: Vec<(&str, VisaoMc)> = vec![
+            (
+                "pausa_global",
+                visao_mc_para_teste(vec![tarefa_ok("t-bloq")], vec![proj.clone()], true, false),
+            ),
+            (
+                "human_only",
+                visao_mc_para_teste(vec![t_human], vec![proj.clone()], false, false),
+            ),
+            (
+                "adiado",
+                visao_mc_para_teste(vec![t_adiado], vec![proj.clone()], false, false),
+            ),
+            (
+                "cancelado",
+                visao_mc_para_teste(vec![t_cancelado], vec![proj.clone()], false, false),
+            ),
+            (
+                "dependencia_pendente",
+                visao_mc_para_teste(vec![t_dep, dep_pendente], vec![proj.clone()], false, false),
+            ),
+            (
+                "motivo_bloqueio",
+                visao_mc_para_teste(vec![t_motivo], vec![proj.clone()], false, false),
+            ),
+        ];
+
+        for (idx, (nome, visao)) in cenarios.into_iter().enumerate() {
+            assert!(
+                visao.bloqueios.contains_key("t-bloq"),
+                "cenário {nome} deveria popular visao.bloqueios"
+            );
+
+            // Comandos de execução/transferência continuam rejeitando com `bloqueada`.
+            let err_exec =
+                resolver_tarefa_e_projeto_da_visao(visao.clone(), "t-bloq", true).unwrap_err();
+            assert_eq!(
+                err_exec.codigo, "bloqueada",
+                "cenário {nome} deveria falhar com bloqueada quando verificar_bloqueios=true"
+            );
+
+            // Congelar ignora `visao.bloqueios` e preserva os invariantes de `StoreDelegar::congelar`.
+            let (tarefa, projeto) =
+                resolver_tarefa_e_projeto_da_visao(visao, "t-bloq", false).unwrap();
+            assert_eq!(tarefa.task_id, "t-bloq");
+            assert!(projeto.is_some());
+
+            let ts = 200 + idx as i64 * 10;
+            let cong = store
+                .congelar("del-bloq", &tarefa, vec![format!("Pausa {nome}")], &env, ts)
+                .unwrap();
+            assert!(cong.congelada, "cenário {nome} deveria congelar");
+            assert!(cong.checkpoint.is_some());
+            assert!(wt.is_dir());
+
+            let desc = store.descongelar("del-bloq", ts + 1).unwrap();
+            assert!(!desc.congelada);
+        }
+    }
+
+    #[test]
+    fn congelar_lookup_rejeita_corrompido_e_tarefa_inexistente() {
+        let visao_corrompida = visao_mc_para_teste(vec![tarefa_ok("t-1")], vec![], false, true);
+        for verificar_bloqueios in [false, true] {
+            let err = resolver_tarefa_e_projeto_da_visao(
+                visao_corrompida.clone(),
+                "t-1",
+                verificar_bloqueios,
+            )
+            .unwrap_err();
+            assert_eq!(err.codigo, "arquivo_corrompido");
+        }
+
+        let visao_vazia = visao_mc_para_teste(vec![], vec![], true, false);
+        for verificar_bloqueios in [false, true] {
+            let err = resolver_tarefa_e_projeto_da_visao(
+                visao_vazia.clone(),
+                "t-inexistente",
+                verificar_bloqueios,
+            )
+            .unwrap_err();
+            assert_eq!(err.codigo, "tarefa_nao_encontrada");
+        }
     }
 
     #[test]
