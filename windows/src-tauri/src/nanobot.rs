@@ -3013,7 +3013,7 @@ rl.on('line', (line) => {
         assert_eq!(
             stored
                 .borrow()
-                .get("nanobot_anthropic_api_key")
+                .get("nanobot-anthropic-api-key")
                 .map(String::as_str),
             Some("sk-sintetico-inicial")
         );
@@ -3050,7 +3050,7 @@ rl.on('line', (line) => {
         assert_eq!(
             stored
                 .borrow()
-                .get("nanobot_anthropic_api_key")
+                .get("nanobot-anthropic-api-key")
                 .map(String::as_str),
             Some("sk-sintetico-inicial")
         );
@@ -3073,7 +3073,7 @@ rl.on('line', (line) => {
         assert_eq!(
             stored
                 .borrow()
-                .get("nanobot_anthropic_api_key")
+                .get("nanobot-anthropic-api-key")
                 .map(String::as_str),
             Some("sk-sintetico-rotacionada")
         );
