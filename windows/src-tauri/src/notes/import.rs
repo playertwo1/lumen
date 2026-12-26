@@ -21,7 +21,7 @@ pub struct ImportedNoteInfo {
     pub id: String,
     pub title: String,
     pub file_name: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub tags: Vec<String>,
 }
 
@@ -471,11 +471,9 @@ pub fn parse_frontmatter_date(raw: &str) -> Option<(u64, String)> {
             let sign: i64 = if let Some(after_sign) = cursor.strip_prefix('+') {
                 cursor = after_sign;
                 1
-            } else if let Some(after_sign) = cursor.strip_prefix('-') {
-                cursor = after_sign;
-                -1
             } else {
-                return None;
+                cursor = cursor.strip_prefix('-')?;
+                -1
             };
             let (tz_h, tz_m): (i64, i64) = if cursor.len() == 5 && cursor.as_bytes()[2] == b':' {
                 (cursor[0..2].parse().ok()?, cursor[3..5].parse().ok()?)
