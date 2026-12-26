@@ -4,6 +4,7 @@
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { flush, makeCtxFor } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals } from "./tauri.mjs";
@@ -399,5 +400,24 @@ test("página Avisos mostra um único Horário de silêncio com âncora avisos.q
     page.textContent,
     /Agora é horário de silêncio: os avisos esperam\./,
     "desligar o horário limpa a faixa superior",
+  );
+});
+
+test("hub.css define regras de layout para os wrappers internos de silêncio em Avisos", () => {
+  const css = readFileSync(
+    new URL("../src/hub/hub.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    css,
+    /\.av-silence-strip-actions\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;[^}]*align-items:\s*center;[^}]*gap:\s*8px;/s,
+  );
+  assert.match(
+    css,
+    /\.av-secondary-body\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*gap:\s*12px;[^}]*margin-top:\s*12px;/s,
+  );
+  assert.match(
+    css,
+    /\.av-schedule-block\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*gap:\s*8px;/s,
   );
 });

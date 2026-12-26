@@ -16,6 +16,7 @@ import {
 } from "../views/a11y";
 import { clear, h, scrollableRegion, type Attrs } from "../views/dom";
 import { type Msg, t } from "../i18n/i18n";
+import { settingsState } from "./context";
 
 let nextFieldId = 0;
 
@@ -133,6 +134,7 @@ export interface BindSettingsSectionOptions<T> {
   errorTitle: string;
   errorDetail: string;
   retryLabel?: string;
+  onDispose?: () => void;
   subscribe?: (
     event: string,
     handler: (payload: T) => void,
@@ -141,17 +143,40 @@ export interface BindSettingsSectionOptions<T> {
 
 /**
  * Manages a settings section's initial load, guarded retry/reload, errorState
- * fallback before the first valid view, and onEvent teardown once the section
- * is disconnected from the DOM.
+ * fallback before the first valid view, and deterministic pageCleanups teardown.
  */
 export function bindSettingsSection<T>(
   opts: BindSettingsSectionOptions<T>,
 ): () => Promise<void> {
   let hasView = false;
   let loading = false;
+  let disposed = false;
+  let unlisten: (() => void) | null = null;
+
+  const safeUnlisten = (off: (() => void) | null) => {
+    if (!off) return;
+    try {
+      void Promise.resolve(off()).catch(() => {});
+    } catch {
+      // Ignore unlisten failures if the event plugin was already torn down.
+    }
+  };
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    const off = unlisten;
+    unlisten = null;
+    safeUnlisten(off);
+    opts.onDispose?.();
+  };
+
+  settingsState.pageCleanups.push(dispose);
+
+  const isDisconnected = () => opts.section.isConnected === false;
 
   const showLoadError = () => {
-    if (hasView) return;
+    if (disposed || isDisconnected() || hasView) return;
     opts.enableRow.style.display = "none";
     opts.body.style.display = "none";
     clear(opts.stateBox);
@@ -166,6 +191,7 @@ export function bindSettingsSection<T>(
   };
 
   const apply = (v: T | null) => {
+    if (disposed || isDisconnected()) return;
     if (!v) {
       showLoadError();
       return;
@@ -177,12 +203,14 @@ export function bindSettingsSection<T>(
   };
 
   const reload = async () => {
-    if (loading) return;
+    if (loading || disposed || isDisconnected()) return;
     loading = true;
     try {
       const v = await opts.load();
+      if (disposed || isDisconnected()) return;
       apply(v);
     } catch {
+      if (disposed || isDisconnected()) return;
       showLoadError();
     } finally {
       loading = false;
@@ -190,16 +218,20 @@ export function bindSettingsSection<T>(
   };
 
   void reload();
-  let off: (() => void) | null = null;
   const subscribe = opts.subscribe ?? onEvent;
   void subscribe(opts.event, (v) => {
-    if (!opts.section.isConnected && hasView) {
-      off?.();
+    if (disposed) return;
+    if (isDisconnected() || (!opts.section.isConnected && hasView)) {
+      dispose();
       return;
     }
     apply(v);
-  }).then((unlisten) => {
-    off = unlisten;
+  }).then((off) => {
+    if (disposed) {
+      safeUnlisten(off);
+    } else {
+      unlisten = off;
+    }
   });
 
   return reload;

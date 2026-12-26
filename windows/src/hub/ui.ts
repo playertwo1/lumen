@@ -517,6 +517,8 @@ export interface InlineConfirmScope {
   open(opts: InlineConfirmOptions): HTMLElement;
   /** Closes the currently open banner, optionally restoring focus to its trigger button. */
   close(restoreFocus?: boolean): void;
+  /** Moves the currently open banner into a new host slot and updates its focus-restore trigger. */
+  reanchor(opts: { host: HTMLElement; trigger: HTMLElement }): void;
   /** Currently open banner element, or null if none is open. */
   readonly active: HTMLElement | null;
 }
@@ -588,9 +590,16 @@ export function createInlineConfirmScope(): InlineConfirmScope {
     return banner;
   };
 
+  const reanchor = (opts: { host: HTMLElement; trigger: HTMLElement }) => {
+    if (!activeBanner) return;
+    activeTrigger = opts.trigger;
+    opts.host.append(activeBanner);
+  };
+
   return {
     open,
     close,
+    reanchor,
     get active() {
       return activeBanner;
     },

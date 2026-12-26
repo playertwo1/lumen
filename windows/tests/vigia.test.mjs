@@ -3267,3 +3267,22 @@ test("Testar no formulário de novo vigia groupKeyword valida palavras-chave e e
     internals.invoke = originalInvoke;
   }
 });
+
+test("hub.css define regras de layout para .vg-urgent-row, .vg-brief-feedback e presets ocultos", () => {
+  const css = readFileSync(
+    new URL("../src/hub/hub.css", import.meta.url),
+    "utf8",
+  );
+  assert.match(
+    css,
+    /\.vg-urgent-row\s*\{[^}]*display:\s*inline-flex;[^}]*align-items:\s*center;[^}]*gap:\s*8px;[^}]*cursor:\s*pointer;/s,
+  );
+  assert.match(
+    css,
+    /\.vg-brief-feedback\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*gap:\s*8px;/s,
+  );
+  assert.match(
+    css,
+    /\.vg-brief-snooze-presets\[hidden\]\s*\{[^}]*display:\s*none;/s,
+  );
+});

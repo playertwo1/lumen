@@ -20,7 +20,11 @@ export const KEY_STORE = navigator.userAgent.includes("Windows")
 
 export const MAX_ACTIVE = MAX_DECLARED;
 
-export const windowRoot = document.getElementById("hub");
+export const windowRoot =
+  typeof document !== "undefined" &&
+  typeof document.getElementById === "function"
+    ? document.getElementById("hub")
+    : null;
 
 export interface ShortcutsListener {
   report(fresh: ShortcutsReport): void;
@@ -32,7 +36,8 @@ export const settingsState = {
   lastSavedSettings: structuredClone(DEFAULT_SETTINGS) as Settings,
   version: "",
   /** Where the Notch page being shown draws its sections. */
-  root: (windowRoot ?? document.body) as HTMLElement,
+  root: (windowRoot ??
+    (typeof document !== "undefined" ? document.body : null)) as HTMLElement,
   /** The Notch page being shown. */
   notchPage: "general" as PageId,
   /** Everything that shows the declared pills, redrawn when any of them changes. */
