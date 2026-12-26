@@ -618,15 +618,21 @@ test("linhas da Agenda exibem Entrar só com link e Gravar reunião em todas as 
   setLanguage("pt-BR");
   t.after(() => setLanguage("en"));
   const calls = [];
-  const now = Date.now();
+  const [year, month, day] = agenda
+    .dateIn(Date.now(), agenda.OWNER_ZONE)
+    .split("-")
+    .map(Number);
+  // 13:00 e 14:00 UTC = 10:00 e 11:00 em America/Sao_Paulo (sempre no mesmo dia).
+  const firstStart = Date.UTC(year, month - 1, day, 13, 0);
+  const secondStart = Date.UTC(year, month - 1, day, 14, 0);
   internals.invoke = async (cmd, args) => {
     if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
     if (cmd.startsWith("plugin:")) return undefined;
     calls.push({ cmd, args });
     if (cmd === "agenda_view") {
       return {
-        fromMs: now - 86_400_000,
-        toMs: now + 86_400_000,
+        fromMs: firstStart - 86_400_000,
+        toMs: firstStart + 86_400_000,
         sources: [
           { id: "google", label: "Google Agenda", state: "ok" },
           { id: "orbit", label: "Orbit", state: "ok" },
@@ -636,8 +642,8 @@ test("linhas da Agenda exibem Entrar só com link e Gravar reunião em todas as 
             id: "google:call-1",
             source: "google",
             title: "Sync semanal",
-            startMs: now,
-            endMs: now + 1_800_000,
+            startMs: firstStart,
+            endMs: firstStart + 1_800_000,
             allDay: false,
             tz: null,
             link: "https://meet.google.com/abc-defg-hij",
@@ -646,8 +652,8 @@ test("linhas da Agenda exibem Entrar só com link e Gravar reunião em todas as 
             id: "orbit:focus-1",
             source: "orbit",
             title: "Revisão de roadmap",
-            startMs: now + 3_600_000,
-            endMs: now + 5_400_000,
+            startMs: secondStart,
+            endMs: secondStart + 1_800_000,
             allDay: false,
             tz: null,
           },
