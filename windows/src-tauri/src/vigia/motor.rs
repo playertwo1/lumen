@@ -1363,30 +1363,40 @@ mod tests {
         let seed_out = tick(&mut state, &mut doser, &env(&clock), &fake);
         assert!(seed_out.fired.is_empty());
         assert_eq!(state.vigias[0].seen.len(), 75);
+        assert_eq!(*fake.reads.borrow(), 1);
 
-        // Polls seguintes após múltiplos cooldowns com as mesmas chaves não repetem alerta.
-        for _ in 0..4 {
-            clock.advance_min(20);
+        // Polls seguintes no intervalo de 5 min (cobrindo múltiplos cooldowns de 15 min) não repetem alerta.
+        for _ in 0..12 {
+            clock.advance_min(5);
             let out = tick(&mut state, &mut doser, &env(&clock), &fake);
+            assert!(out.skipped.is_empty(), "poll no intervalo não deve pular");
             assert!(
                 out.fired.is_empty(),
                 "chaves já vistas não devem re-alertar"
             );
         }
+        assert_eq!(*fake.reads.borrow(), 13);
 
         // Quando surge uma nova mensagem após o cooldown, alerta uma única vez e volta a ficar quieto.
         let mut with_new = batch;
         with_new.push("m-75".into());
         fake.set("vg-g-loop", Reading::Keys(with_new));
-        clock.advance_min(20);
+        clock.advance_min(5);
         let new_out = tick(&mut state, &mut doser, &env(&clock), &fake);
+        assert!(new_out.skipped.is_empty());
         assert_eq!(
             new_out.fired,
             vec![("vg-g-loop".to_string(), Kind::GroupKeyword)]
         );
+        assert_eq!(*fake.reads.borrow(), 14);
 
-        clock.advance_min(20);
-        let quiet_after = tick(&mut state, &mut doser, &env(&clock), &fake);
-        assert!(quiet_after.fired.is_empty());
+        // Polls seguintes (inclusive após vencer o cooldown de 15 min) não repetem o alerta.
+        for _ in 0..4 {
+            clock.advance_min(5);
+            let quiet_after = tick(&mut state, &mut doser, &env(&clock), &fake);
+            assert!(quiet_after.skipped.is_empty());
+            assert!(quiet_after.fired.is_empty());
+        }
+        assert_eq!(*fake.reads.borrow(), 18);
     }
 }
