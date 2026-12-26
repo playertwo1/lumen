@@ -48,6 +48,24 @@ const visao = (extra = {}) => ({
             { janela: "cinco_horas", livre: 60 },
             { janela: "semanal", livre: 40 },
           ],
+          reservas: [
+            {
+              janela: "cinco_horas",
+              efetiva: 5,
+              fatores: [
+                {
+                  motivo:
+                    "renovação próxima: libera a parcela, o saldo volta logo",
+                  delta: -5,
+                },
+              ],
+            },
+            {
+              janela: "semanal",
+              efetiva: 15,
+              fatores: [{ motivo: "uso intenso: sobe a reserva", delta: 5 }],
+            },
+          ],
           fixada: false,
           custo: null,
           autorizada: true,
@@ -59,6 +77,7 @@ const visao = (extra = {}) => ({
           id: "conta-exemplo-b",
           livre: null,
           janelas: SEM_LEITURA,
+          reservas: [],
           fixada: false,
           custo: null,
           autorizada: false,
@@ -71,6 +90,10 @@ const visao = (extra = {}) => ({
         conta: "conta-exemplo-a",
         motivo:
           "Claude conta-exemplo-a escolhida: margem de 40 após reservas para custo 1; a janela de semana é a mais apertada.",
+      },
+      escolhaAutomatica: {
+        conta: null,
+        motivo: "automação adiada: o que sobra está na parcela protegida",
       },
     },
   ],
@@ -174,6 +197,10 @@ test("abrir só lê; cada conta mostra o saldo, e a desconhecida diz 'cota desco
   // A conta sem leitura não pode aparecer como cheia nem zerada.
   assert.doesNotMatch(texto, /conta-exemplo-b: (0|100) %/);
   assert.match(texto, /Escolhida agora: conta-exemplo-a/);
+  assert.match(texto, /Reserva efetiva \(5 horas\): 5%/);
+  assert.match(texto, /Reserva efetiva \(Semana\): 15%/);
+  assert.match(texto, /uso intenso: sobe a reserva \(\+5\)/);
+  assert.match(texto, /Execução automática agora: adiada/);
   assert.match(
     texto,
     /Automático: o Lumen escolhe, entre as contas com margem, a que renova primeiro\./,
@@ -191,12 +218,13 @@ test("abrir só lê; cada conta mostra o saldo, e a desconhecida diz 'cota desco
   );
 });
 
-test("mostra a reserva viva de pedidos diretos e salva novo valor por proativo_reserva_definir", async () => {
+test("mostra a reserva viva de pedidos diretos e salva novo valor e ajuste manual por proativo_reserva_definir", async () => {
   const calls = [];
   let reservaAtual = {
     base: 20,
     padrao: 20,
     maxima: 90,
+    ajusteManual: null,
   };
   internals.invoke = async (cmd, args) => {
     if (cmd.startsWith("plugin:")) return undefined;
@@ -204,7 +232,11 @@ test("mostra a reserva viva de pedidos diretos e salva novo valor por proativo_r
     if (cmd === "proativo_escolha") return visao();
     if (cmd === "proativo_reserva") return reservaAtual;
     if (cmd === "proativo_reserva_definir") {
-      reservaAtual = { ...reservaAtual, base: args.pedido.base };
+      reservaAtual = {
+        ...reservaAtual,
+        base: args.pedido.base,
+        ajusteManual: args.pedido.ajusteManual ?? null,
+      };
       return reservaAtual;
     }
     return undefined;
@@ -213,13 +245,21 @@ test("mostra a reserva viva de pedidos diretos e salva novo valor por proativo_r
   await sec.reload();
   await flush();
   assert.match(sec.el.textContent, /20%/);
+  assert.match(
+    sec.el.textContent,
+    /Reserva automática \(fatores dinâmicos D13 ativos\)\./,
+  );
   assert.doesNotMatch(sec.el.textContent, /Nenhuma reserva definida ainda/);
 
-  const input = sec.el
+  const inputs = sec.el
     .find("input")
-    .find((n) => n.getAttribute("type") === "number");
+    .filter((n) => n.getAttribute("type") === "number");
+  const input = inputs[0];
+  const inputManual = inputs[1];
   assert.ok(input);
+  assert.ok(inputManual);
   input.value = "35";
+  inputManual.value = "12";
   const saveBtn = sec.el
     .find("button")
     .find((b) => b.textContent === "Salvar reserva");
@@ -227,9 +267,28 @@ test("mostra a reserva viva de pedidos diretos e salva novo valor por proativo_r
   saveBtn.fire("click");
   await flush();
   assert.deepEqual(ultimo(calls, "proativo_reserva_definir")[1], {
-    pedido: { base: 35 },
+    pedido: { base: 35, ajusteManual: 12 },
   });
   assert.match(sec.el.textContent, /35%/);
+  assert.match(
+    sec.el.textContent,
+    /Ajuste manual ativo: 12% \(substitui os fatores automáticos D13\)\./,
+  );
+
+  // Botão "Voltar ao automático" limpa o ajuste manual preservando a base.
+  const clearBtn = sec.el
+    .find("button")
+    .find((b) => b.textContent === "Voltar ao automático");
+  assert.ok(clearBtn);
+  clearBtn.fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_reserva_definir")[1], {
+    pedido: { base: 35, ajusteManual: null },
+  });
+  assert.match(
+    sec.el.textContent,
+    /Reserva automática \(fatores dinâmicos D13 ativos\)\./,
+  );
 });
 
 test("limpar a reserva ou digitar valor fora de 0..maxima bloqueia envio, mostra o limite real e foca o campo", async () => {
@@ -499,6 +558,7 @@ test("conta configurada que sumiu aparece marcada, sem interruptores e sem uso",
     id: "conta-exemplo-x",
     livre: null,
     janelas: [],
+    reservas: [],
     fixada: false,
     custo: null,
     autorizada: true,
@@ -578,13 +638,23 @@ test("a visão recusa resposta sem a lista de capacidades ou com um interruptor 
   assert.equal(contas.visaoContasValida(ruim), false);
 });
 
-test("escolher um perfil de uso chama proativo_conta_sugerida e mostra a conta e o motivo", async () => {
+test("escolher um perfil de uso e tipo de pedido chama proativo_conta_sugerida e mostra reserva efetiva e fatores", async () => {
   const { host, calls } = await montar(visao(), {
     proativo_conta_sugerida: (args) => {
-      if (args.pedido.perfil === "curto") {
+      if (args.pedido.perfil === "curto" && args.pedido.direto === true) {
         return {
           conta: "conta-exemplo-a",
           motivo: "Mais folga na janela de 5 h acima da reserva.",
+          reservaEfetiva: 15,
+          fatores: [{ motivo: "uso intenso: sobe a reserva", delta: 5 }],
+        };
+      }
+      if (args.pedido.perfil === "curto" && args.pedido.direto === false) {
+        return {
+          conta: null,
+          motivo: "Sem margem acima da reserva de 15 na janela de 5 h.",
+          reservaEfetiva: 15,
+          fatores: [{ motivo: "uso intenso: sobe a reserva", delta: 5 }],
         };
       }
       return {
@@ -599,7 +669,18 @@ test("escolher um perfil de uso chama proativo_conta_sugerida e mostra a conta e
     .find(
       (s) => s.getAttribute("aria-label") === "Simular perfil para Claude Code",
     );
+  const seletorTipo = host
+    .find("select")
+    .find(
+      (s) =>
+        s.getAttribute("aria-label") ===
+        "Tipo de pedido na prévia para Claude Code",
+    );
   assert.ok(seletorPerfil, "seletor de perfil presente no cartão do agente");
+  assert.ok(
+    seletorTipo,
+    "seletor de tipo de pedido presente no cartão do agente",
+  );
 
   seletorPerfil.value = "curto";
   seletorPerfil.fire("change");
@@ -607,12 +688,36 @@ test("escolher um perfil de uso chama proativo_conta_sugerida e mostra a conta e
 
   assert.deepEqual(ultimo(calls, "proativo_conta_sugerida"), [
     "proativo_conta_sugerida",
-    { pedido: { provedor: "claude", perfil: "curto" } },
+    { pedido: { provedor: "claude", perfil: "curto", direto: true } },
   ]);
   assert.match(host.textContent, /Conta sugerida: conta-exemplo-a/);
   assert.match(
     host.textContent,
     /Por quê: Mais folga na janela de 5 h acima da reserva\./,
+  );
+  assert.match(host.textContent, /Reserva efetiva: 15%/);
+  assert.match(host.textContent, /uso intenso: sobe a reserva \(\+5\)/);
+
+  // Alternar para execução automática reconsulta com direto: false.
+  const seletorTipo2 = host
+    .find("select")
+    .find(
+      (s) =>
+        s.getAttribute("aria-label") ===
+        "Tipo de pedido na prévia para Claude Code",
+    );
+  seletorTipo2.value = "automatico";
+  seletorTipo2.fire("change");
+  await flush();
+
+  assert.deepEqual(ultimo(calls, "proativo_conta_sugerida"), [
+    "proativo_conta_sugerida",
+    { pedido: { provedor: "claude", perfil: "curto", direto: false } },
+  ]);
+  assert.match(host.textContent, /Conta sugerida: nenhuma/);
+  assert.match(
+    host.textContent,
+    /Por quê: Sem margem acima da reserva de 15 na janela de 5 h\./,
   );
 
   // Trocar para perfil longo com conta nula exibe "nenhuma" e o motivo.
@@ -627,11 +732,89 @@ test("escolher um perfil de uso chama proativo_conta_sugerida e mostra a conta e
 
   assert.deepEqual(ultimo(calls, "proativo_conta_sugerida"), [
     "proativo_conta_sugerida",
-    { pedido: { provedor: "claude", perfil: "longo" } },
+    { pedido: { provedor: "claude", perfil: "longo", direto: false } },
   ]);
   assert.match(host.textContent, /Conta sugerida: nenhuma/);
   assert.match(
     host.textContent,
     /Por quê: Nenhuma conta autorizada tem folga semanal acima da reserva\./,
   );
+});
+
+test("validadores e helpers puros de reserva dinâmica e escolha automática", () => {
+  assert.equal(
+    contas.visaoReservaValida({
+      base: 10,
+      padrao: 10,
+      maxima: 100,
+      ajusteManual: 25,
+    }),
+    true,
+  );
+  assert.equal(
+    contas.visaoReservaValida({
+      base: 10,
+      padrao: 10,
+      maxima: 100,
+      ajusteManual: null,
+    }),
+    true,
+  );
+  assert.equal(
+    contas.visaoReservaValida({
+      base: 10,
+      padrao: 10,
+      maxima: 100,
+      ajusteManual: 101,
+    }),
+    false,
+  );
+  assert.equal(
+    contas.visaoSugestaoValida({
+      conta: "conta-exemplo-a",
+      motivo: "ok",
+      reservaEfetiva: 15,
+      fatores: [{ motivo: "uso intenso", delta: 5 }],
+    }),
+    true,
+  );
+  assert.equal(
+    contas.visaoSugestaoValida({
+      conta: "conta-exemplo-a",
+      motivo: "ok",
+      reservaEfetiva: -1,
+    }),
+    false,
+  );
+  const semAuto = visao();
+  delete semAuto.agentes[0].escolhaAutomatica;
+  assert.equal(contas.visaoContasValida(semAuto), false);
+  const semReservas = visao();
+  delete semReservas.agentes[0].contas[0].reservas;
+  assert.equal(contas.visaoContasValida(semReservas), false);
+
+  assert.equal(
+    contas.reservaJanelaTexto({
+      janela: "cinco_horas",
+      efetiva: 5,
+      fatores: [],
+    }),
+    "Reserva efetiva (5 horas): 5%",
+  );
+  assert.equal(
+    contas.fatoresReservaTexto([
+      { motivo: "renovação próxima", delta: -5 },
+      { motivo: "conflito", delta: 0 },
+    ]),
+    "Fatores da reserva: renovação próxima (-5); conflito (+0)",
+  );
+  assert.equal(contas.fatoresReservaTexto([]), "");
+  assert.equal(
+    contas.escolhaAutomaticaTexto(visao().agentes[0]),
+    "Execução automática agora: adiada",
+  );
+  assert.deepEqual(contas.opcoesDeTipoPedido(), [
+    ["direto", "Pedido direto"],
+    ["automatico", "Execução automática"],
+  ]);
 });

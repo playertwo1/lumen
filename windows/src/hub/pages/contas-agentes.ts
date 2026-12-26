@@ -12,14 +12,19 @@ import {
   capacidadeLabel,
   capacidadesAlternada,
   custoLabel,
+  escolhaAutomaticaTexto,
   escolhaTexto,
+  fatoresReservaTexto,
   fixadaTexto,
   janelaLabel,
   livreLabel,
   opcoesDePerfil,
+  opcoesDeTipoPedido,
   opcoesDoSeletor,
   pedidoDeConfigurar,
   pedidoDeFixar,
+  reservaJanelaTexto,
+  reservaManualTexto,
   reservaTexto,
   sugestaoTexto,
   valorSeletor,
@@ -32,6 +37,7 @@ import {
   type PerfilSugestao,
   type ReservaVisao,
   type SugestaoContaVisao,
+  type TipoPedidoSugestao,
   type VisaoContas,
 } from "../../core/contas-agentes";
 import { nomeDoProvedor } from "../../core/openusage-cotas";
@@ -58,11 +64,18 @@ export function contasAgentesSecao(ativa: () => boolean): {
   let visao: VisaoContas | null = null;
   let reserva: ReservaVisao | null = null;
   const perfilSelecionado = new Map<string, "" | PerfilSugestao>();
+  const tipoPedidoSelecionado = new Map<string, TipoPedidoSugestao>();
   const sugestaoPorAgente = new Map<string, SugestaoContaVisao>();
   const sugestaoSeq = new Map<string, number>();
 
-  async function consultarSugestao(agente: string, valor: "" | PerfilSugestao) {
+  async function consultarSugestao(
+    agente: string,
+    valor: "" | PerfilSugestao,
+    tipoPedido?: TipoPedidoSugestao,
+  ) {
+    const tipo = tipoPedido ?? tipoPedidoSelecionado.get(agente) ?? "direto";
     perfilSelecionado.set(agente, valor);
+    tipoPedidoSelecionado.set(agente, tipo);
     const seq = (sugestaoSeq.get(agente) ?? 0) + 1;
     sugestaoSeq.set(agente, seq);
     if (valor === "") {
@@ -70,7 +83,7 @@ export function contasAgentesSecao(ativa: () => boolean): {
       preserveFocusAroundRedraw(lista, desenhar);
       return;
     }
-    const res = await ContasBridge.sugerida(agente, valor);
+    const res = await ContasBridge.sugerida(agente, valor, tipo === "direto");
     if (!ativa() || sugestaoSeq.get(agente) !== seq) return;
     if (!res.ok) {
       aviso.show(res.error, { force: true });
@@ -203,6 +216,30 @@ export function contasAgentesSecao(ativa: () => boolean): {
         }),
       );
       meta.push(detalhes);
+      if (c.reservas.length > 0) {
+        const resBloco = h("div", {
+          class: "contas-reserva-meta",
+          "data-kind": "reservas-janela",
+        });
+        for (const rj of c.reservas) {
+          resBloco.append(
+            h("div", {
+              class: "hub-note contas-quota-row",
+              text: reservaJanelaTexto(rj),
+            }),
+          );
+          const fatoresTxt = fatoresReservaTexto(rj.fatores);
+          if (fatoresTxt) {
+            resBloco.append(
+              h("div", {
+                class: "hub-note",
+                text: fatoresTxt,
+              }),
+            );
+          }
+        }
+        meta.push(resBloco);
+      }
       meta.push(
         c.sumida
           ? h("div", {
@@ -232,12 +269,19 @@ export function contasAgentesSecao(ativa: () => boolean): {
       t("Account of {agent}", { agent: nome }),
     );
     const perfilAtual = perfilSelecionado.get(a.agente) ?? "";
+    const tipoAtual = tipoPedidoSelecionado.get(a.agente) ?? "direto";
     const sugestaoAtual = sugestaoPorAgente.get(a.agente) ?? null;
     const seletorPerfil = select(
       opcoesDePerfil(),
       perfilAtual,
-      (valor) => void consultarSugestao(a.agente, valor),
+      (valor) => void consultarSugestao(a.agente, valor, tipoAtual),
       t("Preview profile for {agent}", { agent: nome }),
+    );
+    const seletorTipo = select(
+      opcoesDeTipoPedido(),
+      tipoAtual,
+      (valor) => void consultarSugestao(a.agente, perfilAtual, valor),
+      t("Preview request type for {agent}", { agent: nome }),
     );
     card.append(
       heading,
@@ -252,31 +296,55 @@ export function contasAgentesSecao(ativa: () => boolean): {
           class: "hub-note",
           text: t("Why: {reason}", { reason: a.escolha.motivo }),
         }),
+        h("div", { class: "hub-note", text: escolhaAutomaticaTexto(a) }),
+        h("div", {
+          class: "hub-note",
+          text: t("Why: {reason}", { reason: a.escolhaAutomatica.motivo }),
+        }),
       ),
       fieldRow(t("Preview by workload profile"), seletorPerfil),
+      fieldRow(t("Request type for preview"), seletorTipo),
     );
     if (sugestaoAtual) {
-      card.append(
-        h(
-          "div",
-          {
-            class: "av-context",
-            "data-kind": "sugestao-perfil",
-            "data-perfil": perfilAtual,
-          },
-          h("div", { class: "hub-note", text: sugestaoTexto(sugestaoAtual) }),
+      const preview = h(
+        "div",
+        {
+          class: "av-context",
+          "data-kind": "sugestao-perfil",
+          "data-perfil": perfilAtual,
+          "data-tipo": tipoAtual,
+        },
+        h("div", { class: "hub-note", text: sugestaoTexto(sugestaoAtual) }),
+        h("div", {
+          class: "hub-note",
+          text: t("Why: {reason}", { reason: sugestaoAtual.motivo }),
+        }),
+      );
+      if (sugestaoAtual.reservaEfetiva !== undefined) {
+        preview.append(
           h("div", {
             class: "hub-note",
-            text: t("Why: {reason}", { reason: sugestaoAtual.motivo }),
+            text: t("Effective reserve: {pct}%", {
+              pct: String(sugestaoAtual.reservaEfetiva),
+            }),
           }),
-        ),
-      );
+        );
+      }
+      if (sugestaoAtual.fatores && sugestaoAtual.fatores.length > 0) {
+        preview.append(
+          h("div", {
+            class: "hub-note",
+            text: fatoresReservaTexto(sugestaoAtual.fatores),
+          }),
+        );
+      }
+      card.append(preview);
     }
     return card;
   }
 
-  function salvarReserva(base: number) {
-    return ContasBridge.definirReserva(base).then((res) => {
+  function salvarReserva(base: number, ajusteManual?: number | null) {
+    return ContasBridge.definirReserva(base, ajusteManual).then((res) => {
       if (!ativa()) return;
       if (!res.ok) {
         aviso.show(res.error, { force: true });
@@ -304,6 +372,18 @@ export function contasAgentesSecao(ativa: () => boolean): {
       value: String(r.base),
       "aria-label": t("Reserve for direct requests"),
     }) as HTMLInputElement;
+    const inputManual = h("input", {
+      type: "number",
+      class: "hub-input",
+      min: "0",
+      max: String(r.maxima),
+      step: "1",
+      value:
+        r.ajusteManual !== undefined && r.ajusteManual !== null
+          ? String(r.ajusteManual)
+          : "",
+      "aria-label": t("Manual override (optional)"),
+    }) as HTMLInputElement;
     const aplicar = () => {
       const bruto = input.value.trim();
       const parsed = bruto === "" ? Number.NaN : Math.round(Number(bruto));
@@ -321,21 +401,59 @@ export function contasAgentesSecao(ativa: () => boolean): {
         );
         return;
       }
-      void salvarReserva(parsed);
+      const brutoManual = inputManual.value.trim();
+      let parsedManual: number | null = null;
+      if (brutoManual !== "") {
+        const numManual = Math.round(Number(brutoManual));
+        if (
+          !Number.isFinite(numManual) ||
+          numManual < 0 ||
+          numManual > r.maxima
+        ) {
+          aviso.show(
+            t("The manual override must be between 0 and {max}.", {
+              max: String(r.maxima),
+            }),
+            {
+              force: true,
+              controls: inputManual,
+              focusFirst: true,
+              clearOnInput: true,
+            },
+          );
+          return;
+        }
+        parsedManual = numManual;
+      }
+      void salvarReserva(parsed, parsedManual);
     };
     input.addEventListener("keydown", (ev) => {
       if (ev.key === "Enter") aplicar();
     });
+    inputManual.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") aplicar();
+    });
+    const acoes = h(
+      "div",
+      { class: "av-actions contas-reserva-row" },
+      fieldRow(t("Reserve for direct requests"), input),
+      fieldRow(t("Manual override (optional)"), inputManual),
+      button(t("Save reserve"), aplicar, "", true),
+    );
+    if (r.ajusteManual !== undefined && r.ajusteManual !== null) {
+      acoes.append(
+        button(
+          t("Clear manual override"),
+          () => void salvarReserva(r.base, null),
+        ),
+      );
+    }
     return h(
       "div",
       { class: "av-card", "data-kind": "reserva" },
       h("p", { class: "hub-note", text: reservaTexto(r) }),
-      h(
-        "div",
-        { class: "av-actions contas-reserva-row" },
-        fieldRow(t("Reserve for direct requests"), input),
-        button(t("Save reserve"), aplicar, "", true),
-      ),
+      h("p", { class: "hub-note", text: reservaManualTexto(r) }),
+      acoes,
     );
   }
 

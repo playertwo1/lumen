@@ -6,6 +6,8 @@ pub mod model;
 pub mod proposal;
 pub mod store;
 pub mod sync;
+pub mod sync_preferences;
+pub mod sync_v11;
 
 pub use self::model::now_utc_ms as now_utc_ms_pub;
 
