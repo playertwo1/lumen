@@ -788,6 +788,7 @@ pub(crate) enum PulledItem {
 
 /// Executa um ciclo completo (`pull` → aplicação atômica → `ack` contíguo → `push` FIFO → `stats`),
 /// sem nunca manter `local_lock` travado durante chamadas de rede.
+#[allow(dead_code)]
 pub fn run_sync_cycle<F, R>(
     target: &Target,
     creds: &Credentials,
@@ -997,6 +998,7 @@ where
     }
 }
 
+#[allow(dead_code)]
 fn record_http_error<F, R>(
     err: MailboxHttpError,
     with_local: &mut F,
@@ -1058,6 +1060,7 @@ pub fn safe_http_error(err: &MailboxHttpError) -> String {
     }
 }
 
+#[allow(dead_code)]
 fn decrypt_and_parse_batch(
     km: &crate::phone_link::relay_crypto::Secret32,
     room: &str,

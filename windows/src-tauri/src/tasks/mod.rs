@@ -39,7 +39,10 @@ use self::sync::{
     RelayMailboxTransport, SyncCycleOutcome, SyncPauseReason, SyncStore, TaskSyncState,
     TaskSyncStatus,
 };
+use self::sync_preferences::{PreferenceSyncHandler, PreferenceSyncStore, TodoShortcutsSyncStatus};
+use self::sync_v11::{SyncHandlerRegistry, SyncV11Config, SyncV11Store};
 use crate::speech::{self, audio};
+use crate::sync_contract::{COMMENT_SETTINGS_ID, TODO_SHORTCUTS_ID};
 
 const MAX_VOICE_SAMPLES: usize = speech::SAMPLE_RATE as usize * 60;
 const TRIGGER_GRACE_MS: i64 = 5 * 60_000;
@@ -69,6 +72,7 @@ pub struct TaskReminderPayload {
 pub struct TasksSnapshot {
     pub items: Vec<TodoItem>,
     pub shortcuts: TodoShortcutSettings,
+    pub shortcuts_sync: TodoShortcutsSyncStatus,
     pub windows_notifications_available: bool,
     pub voice_ready: bool,
     pub recording: bool,
@@ -100,9 +104,23 @@ pub struct ConfirmProposalInput {
 struct LocalState {
     store: TaskStore,
     sync: SyncStore,
+    v11: SyncV11Store,
+    prefs: Arc<Mutex<PreferenceSyncStore>>,
 }
 
 impl LocalState {
+    fn load_at(dir: PathBuf, personas_dir: PathBuf) -> Self {
+        Self {
+            store: TaskStore::load_at(dir.clone()),
+            sync: SyncStore::load_at(dir.clone()),
+            v11: SyncV11Store::load_at(dir.clone()),
+            prefs: Arc::new(Mutex::new(PreferenceSyncStore::load_at(
+                dir.clone(),
+                dir,
+                personas_dir,
+            ))),
+        }
+    }
     fn create_and_enqueue(
         &mut self,
         input: CreateTaskInput,
@@ -507,12 +525,10 @@ pub fn get_item(app: &AppHandle, id: &str) -> Option<TodoItem> {
 pub fn reload_from_disk(app: &AppHandle) {
     let Some(mgr) = get(app) else { return };
     let dir = folder();
+    let personas_dir = crate::notes::personas::store_dir();
     {
         let mut local = mgr.local.lock().unwrap();
-        *local = LocalState {
-            store: TaskStore::load_at(dir.clone()),
-            sync: SyncStore::load_at(dir),
-        };
+        *local = LocalState::load_at(dir, personas_dir);
     }
     purge_tombstones_if_due(app, &mgr, now_utc_ms(), true);
     mgr.fired.lock().unwrap().clear();
@@ -527,12 +543,10 @@ pub fn setup(app: &AppHandle) {
     let (sync_wake_tx, sync_wake_rx) = mpsc::channel();
     let stop_flag = Arc::new(AtomicBool::new(false));
     let dir = folder();
+    let personas_dir = crate::notes::personas::store_dir();
     let _ = APP.set(app.clone());
     let manager = Arc::new(TaskManager {
-        local: Mutex::new(LocalState {
-            store: TaskStore::load_at(dir.clone()),
-            sync: SyncStore::load_at(dir),
-        }),
+        local: Mutex::new(LocalState::load_at(dir, personas_dir)),
         voice: Mutex::new(None),
         fired: Mutex::new(HashMap::new()),
         wake_tx,
@@ -700,11 +714,36 @@ fn run_sync_once_for_app(
 
     let transport = RelayMailboxTransport;
     let now_ms = now_utc_ms();
-    let outcome = sync::run_sync_cycle(&target, &creds, &transport, now_ms, |op| {
-        let mut local = mgr.local.lock().unwrap();
-        let LocalState { store, sync } = &mut *local;
-        op(store, sync)
-    })?;
+    let prefs = mgr.local.lock().unwrap().prefs.clone();
+    let config = SyncV11Config::default().with_enabled_type("preference");
+    let mut registry = SyncHandlerRegistry::new();
+    registry.register(PreferenceSyncHandler::new(prefs));
+
+    let v11_outcome = sync_v11::run_sync_cycle_v11(
+        &target,
+        &creds,
+        &transport,
+        &config,
+        &registry,
+        now_ms,
+        |op| {
+            let mut local = mgr.local.lock().unwrap();
+            let LocalState {
+                store, sync, v11, ..
+            } = &mut *local;
+            op(store, sync, v11)
+        },
+    )?;
+
+    let outcome = v11_outcome.base;
+    let shortcuts_changed = v11_outcome
+        .applied_entities
+        .iter()
+        .any(|(et, id)| et == "preference" && id == TODO_SHORTCUTS_ID);
+    let comments_changed = v11_outcome
+        .applied_entities
+        .iter()
+        .any(|(et, id)| et == "preference" && id == COMMENT_SETTINGS_ID);
 
     let next_wait = {
         let mut rt = mgr.sync_runtime.lock().unwrap();
@@ -718,8 +757,11 @@ fn run_sync_once_for_app(
     if outcome.changed_tasks {
         let _ = mgr.wake_tx.send(());
     }
-    if outcome.changed_tasks || outcome.status_changed {
+    if outcome.changed_tasks || shortcuts_changed || outcome.status_changed {
         emit_tasks_changed(app);
+    }
+    if comments_changed {
+        let _ = app.emit_to(crate::HUB_LABEL, "personas-changed", ());
     }
     emit_task_sync_state(app, mgr);
 
@@ -1014,17 +1056,19 @@ fn build_snapshot(app: &AppHandle, mgr: &TaskManager) -> TasksSnapshot {
     let creds = crate::phone_link::mailbox_credentials(app);
     let paired = creds.is_some();
     let mut room_changed = false;
-    let (items, shortcuts, quarantined_file, sync) = {
+    let (items, shortcuts, shortcuts_sync, quarantined_file, sync) = {
         let mut local = mgr.local.lock().unwrap();
         if let Some((_, ref c)) = creds {
-            let LocalState { store, sync } = &mut *local;
+            let LocalState { store, sync, .. } = &mut *local;
             if let Ok(changed) = sync.ensure_room(&c.room, store.all_items(), now_utc_ms()) {
                 room_changed = changed;
             }
         }
+        let shortcuts_sync = local.prefs.lock().unwrap().todo_shortcuts_status();
         (
             local.store.active_items(),
             local.store.shortcut_settings().clone(),
+            shortcuts_sync,
             local.store.quarantined_file().map(str::to_string),
             local.sync.status(paired),
         )
@@ -1055,6 +1099,7 @@ fn build_snapshot(app: &AppHandle, mgr: &TaskManager) -> TasksSnapshot {
     TasksSnapshot {
         items,
         shortcuts,
+        shortcuts_sync,
         windows_notifications_available,
         voice_ready: speech::is_ready(),
         recording,
@@ -1509,6 +1554,28 @@ pub fn tasks_remove_subtask(
     Ok(item)
 }
 
+/// Enfileira alteração local de `comment.settings` na fila v1.1 e acorda o laço de sync.
+pub fn enqueue_comment_settings_sync(
+    app: &AppHandle,
+    settings: &crate::notes::personas::CommentSettings,
+) -> Result<(), String> {
+    let Some(mgr) = get(app) else {
+        return Ok(());
+    };
+    {
+        let mut local = mgr.local.lock().unwrap();
+        let LocalState {
+            sync, v11, prefs, ..
+        } = &mut *local;
+        let device_id = sync.device_id_str().to_string();
+        let mut prefs_guard = prefs.lock().unwrap();
+        prefs_guard.enqueue_local_comment_settings(v11, &device_id, settings, now_utc_ms())?;
+    }
+    let _ = mgr.sync_wake_tx.send(());
+    emit_task_sync_state(app, &mgr);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn tasks_save_shortcut_settings(
     app: AppHandle,
@@ -1517,10 +1584,22 @@ pub fn tasks_save_shortcut_settings(
 ) -> Result<TodoShortcutSettings, String> {
     let saved = {
         let mut local = mgr.local.lock().unwrap();
-        local.store.set_shortcut_settings(settings)?;
-        local.store.shortcut_settings().clone()
+        let LocalState {
+            store,
+            sync,
+            v11,
+            prefs,
+        } = &mut *local;
+        store.set_shortcut_settings(settings)?;
+        let saved = store.shortcut_settings().clone();
+        let device_id = sync.device_id_str().to_string();
+        let mut prefs_guard = prefs.lock().unwrap();
+        prefs_guard.enqueue_local_todo_shortcuts(v11, &device_id, &saved, now_utc_ms())?;
+        saved
     };
+    let _ = mgr.sync_wake_tx.send(());
     emit_tasks_changed(&app);
+    emit_task_sync_state(&app, &mgr);
     Ok(saved)
 }
 
@@ -1836,10 +1915,7 @@ mod tests {
     #[test]
     fn local_state_enqueues_all_mutations_and_recurrence_two_entries() {
         let dir = temp_dir("mutations");
-        let mut local = LocalState {
-            store: TaskStore::load_at(dir.clone()),
-            sync: SyncStore::load_at(dir.clone()),
-        };
+        let mut local = LocalState::load_at(dir.clone(), dir.join("personas"));
         let t0 = 1_763_120_000_000i64;
         let created = local
             .create_and_enqueue(
@@ -2005,10 +2081,7 @@ mod tests {
     fn local_state_resolve_conflict_updates_item_and_clears_conflict() {
         let dir = temp_dir("conflict");
         let (target, creds) = test_creds(9);
-        let mut local = LocalState {
-            store: TaskStore::load_at(dir.clone()),
-            sync: SyncStore::load_at(dir.clone()),
-        };
+        let mut local = LocalState::load_at(dir.clone(), dir.join("personas"));
         let t0 = 1_763_120_000_000i64;
         let created = local
             .create_and_enqueue(
@@ -2036,7 +2109,7 @@ mod tests {
             posted: Mutex::new(0),
         };
         run_sync_cycle(&target, &creds, &empty_transport, t0 + 1000, |op| {
-            let LocalState { store, sync } = &mut local;
+            let LocalState { store, sync, .. } = &mut local;
             op(store, sync)
         })
         .unwrap();
@@ -2094,7 +2167,7 @@ mod tests {
             posted: Mutex::new(0),
         };
         run_sync_cycle(&target, &creds, &conflict_transport, t0 + 3000, |op| {
-            let LocalState { store, sync } = &mut local;
+            let LocalState { store, sync, .. } = &mut local;
             op(store, sync)
         })
         .unwrap();
@@ -2152,10 +2225,7 @@ mod tests {
     #[test]
     fn plain_task_from_note_has_no_schedule_and_is_enqueued() {
         let dir = temp_dir("plain");
-        let mut local = LocalState {
-            store: TaskStore::load_at(dir.clone()),
-            sync: SyncStore::load_at(dir.clone()),
-        };
+        let mut local = LocalState::load_at(dir.clone(), dir.join("personas"));
         let item = local
             .create_and_enqueue(
                 plain_task_input("Enviar proposta".into()),
