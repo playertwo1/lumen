@@ -14952,6 +14952,48 @@
     "Preview by workload profile": {
       "pt-BR": "Simular por perfil de uso"
     },
+    "Manual override (optional)": {
+      "pt-BR": "Ajuste manual (opcional)"
+    },
+    "Clear manual override": {
+      "pt-BR": "Voltar ao automático"
+    },
+    "Manual override active: {pct}% (replaces automatic D13 factors).": {
+      "pt-BR": "Ajuste manual ativo: {pct}% (substitui os fatores automáticos D13)."
+    },
+    "Automatic reserve (D13 dynamic factors active).": {
+      "pt-BR": "Reserva automática (fatores dinâmicos D13 ativos)."
+    },
+    "Effective reserve: {pct}%": {
+      "pt-BR": "Reserva efetiva: {pct}%"
+    },
+    "Effective reserve ({window}): {pct}%": {
+      "pt-BR": "Reserva efetiva ({window}): {pct}%"
+    },
+    "Reserve factors: {factors}": {
+      "pt-BR": "Fatores da reserva: {factors}"
+    },
+    "Automatic execution now: {account}": {
+      "pt-BR": "Execução automática agora: {account}"
+    },
+    "Automatic execution now: deferred": {
+      "pt-BR": "Execução automática agora: adiada"
+    },
+    "Request type for preview": {
+      "pt-BR": "Tipo de pedido na prévia"
+    },
+    "Preview request type for {agent}": {
+      "pt-BR": "Tipo de pedido na prévia para {agent}"
+    },
+    "Direct request": {
+      "pt-BR": "Pedido direto"
+    },
+    "Automatic execution": {
+      "pt-BR": "Execução automática"
+    },
+    "The manual override must be between 0 and {max}.": {
+      "pt-BR": "O ajuste manual precisa estar entre 0 e {max}."
+    },
     "Appearance": {
       "pt-BR": "Aparência"
     },

@@ -213,6 +213,14 @@ body.settings-window {
 #settings-root .contas-reserva-row {
   align-items: flex-end;
   gap: 10px;
+  flex-wrap: wrap;
+}
+
+#settings-root .contas-reserva-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 2px;
 }
 
 #settings-root section > h2 {

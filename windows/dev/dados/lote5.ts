@@ -119,6 +119,10 @@ const contasVisao = {
             { janela: "cinco_horas" as const, livre: 74 },
             { janela: "semanal" as const, livre: 68 },
           ],
+          reservas: [
+            { janela: "cinco_horas" as const, efetiva: 25, fatores: [] },
+            { janela: "semanal" as const, efetiva: 25, fatores: [] },
+          ],
           fixada: false,
           custo: 1,
           autorizada: true,
@@ -133,6 +137,14 @@ const contasVisao = {
             { janela: "cinco_horas" as const, livre: 21 },
             { janela: "semanal" as const, livre: 55 },
           ],
+          reservas: [
+            {
+              janela: "cinco_horas" as const,
+              efetiva: 37,
+              fatores: [{ motivo: "uso intenso: sobe a reserva", delta: 12 }],
+            },
+            { janela: "semanal" as const, efetiva: 25, fatores: [] },
+          ],
           fixada: false,
           custo: 1.5,
           autorizada: true,
@@ -145,6 +157,10 @@ const contasVisao = {
         conta: "claude-principal",
         motivo: "Maior margem livre na janela de 5 h e semanal.",
       },
+      escolhaAutomatica: {
+        conta: "claude-principal",
+        motivo: "Maior margem livre acima da reserva efetiva.",
+      },
     },
     {
       agente: "codex",
@@ -154,6 +170,7 @@ const contasVisao = {
           id: "codex-demo",
           livre: null,
           janelas: [{ janela: "semanal" as const, livre: null }],
+          reservas: [],
           fixada: true,
           custo: null,
           autorizada: false,
@@ -165,6 +182,7 @@ const contasVisao = {
           id: "codex-antiga",
           livre: null,
           janelas: [],
+          reservas: [],
           fixada: false,
           custo: null,
           autorizada: true,
@@ -177,14 +195,24 @@ const contasVisao = {
         conta: "codex-demo",
         motivo: "Conta fixada manualmente pelo usuário.",
       },
+      escolhaAutomatica: {
+        conta: null,
+        motivo: "conta fixa codex-demo sem margem confirmada.",
+      },
     },
   ],
 };
 
-const reservaState = {
+const reservaState: {
+  base: number;
+  padrao: number;
+  maxima: number;
+  ajusteManual: number | null;
+} = {
   base: 25,
   padrao: 25,
   maxima: 60,
+  ajusteManual: null,
 };
 
 let memoriaState = {
@@ -402,9 +430,14 @@ export default {
     return contasVisao;
   },
   proativo_reserva: () => reservaState,
-  proativo_reserva_definir: (args?: { pedido?: { base: number } }) => {
+  proativo_reserva_definir: (args?: {
+    pedido?: { base: number; ajusteManual?: number | null };
+  }) => {
     if (typeof args?.pedido?.base === "number") {
       reservaState.base = args.pedido.base;
+    }
+    if (args?.pedido && "ajusteManual" in args.pedido) {
+      reservaState.ajusteManual = args.pedido.ajusteManual ?? null;
     }
     return reservaState;
   },

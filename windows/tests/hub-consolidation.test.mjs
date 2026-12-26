@@ -182,6 +182,10 @@ test("Agentes monta Contas dos agentes com âncora agents.contas e reserva viva"
                   { janela: "cinco_horas", livre: 60 },
                   { janela: "semanal", livre: 55 },
                 ],
+                reservas: [
+                  { janela: "cinco_horas", efetiva: 25, fatores: [] },
+                  { janela: "semanal", efetiva: 25, fatores: [] },
+                ],
                 fixada: false,
                 custo: null,
                 autorizada: true,
@@ -194,12 +198,16 @@ test("Agentes monta Contas dos agentes com âncora agents.contas e reserva viva"
               conta: "conta-exemplo-a",
               motivo: "Claude conta-exemplo-a escolhida",
             },
+            escolhaAutomatica: {
+              conta: "conta-exemplo-a",
+              motivo: "Claude conta-exemplo-a escolhida",
+            },
           },
         ],
       };
     }
     if (cmd === "proativo_reserva") {
-      return { base: 25, padrao: 20, maxima: 90 };
+      return { base: 25, padrao: 20, maxima: 90, ajusteManual: null };
     }
     return undefined;
   };
