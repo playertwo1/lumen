@@ -404,7 +404,8 @@ impl NoteCommentSyncStore {
         if self.is_deleted(&wire.id) || self.has_known(&wire.id) {
             return Ok(false);
         }
-        let Some(created_ms) = rfc3339_ms(Some(&wire.created_at)).and_then(|ms| u64::try_from(ms).ok())
+        let Some(created_ms) =
+            rfc3339_ms(Some(&wire.created_at)).and_then(|ms| u64::try_from(ms).ok())
         else {
             self.state.last_error = Some("note_comment: created_at inválido".into());
             self.persist()?;
@@ -632,7 +633,8 @@ mod tests {
             _for_role: MailboxRole,
             after_seq: u64,
             _limit: u32,
-        ) -> Result<MailboxListResponse, crate::phone_link::relay_client::MailboxHttpError> {
+        ) -> Result<MailboxListResponse, crate::phone_link::relay_client::MailboxHttpError>
+        {
             let messages: Vec<_> = self
                 .incoming
                 .lock()
@@ -663,7 +665,8 @@ mod tests {
             &self,
             _target: &Target,
             _creds: &Credentials,
-        ) -> Result<MailboxStatsResponse, crate::phone_link::relay_client::MailboxHttpError> {
+        ) -> Result<MailboxStatsResponse, crate::phone_link::relay_client::MailboxHttpError>
+        {
             Ok(MailboxStatsResponse {
                 pending_phone: 0,
                 revoked: false,
@@ -718,12 +721,25 @@ mod tests {
         // Nota ainda não sincronizada: comentários não saem.
         assert_eq!(
             cmt_sync
-                .enqueue_existing_comments_for_note(&synced_note, &note_sync, &mut v11, "dev-pc-01", now_ms)
+                .enqueue_existing_comments_for_note(
+                    &synced_note,
+                    &note_sync,
+                    &mut v11,
+                    "dev-pc-01",
+                    now_ms
+                )
                 .unwrap(),
             0
         );
         assert!(!cmt_sync
-            .enqueue_comment_created("note-local", &unsynced_comment, &note_sync, &mut v11, "dev-pc-01", now_ms)
+            .enqueue_comment_created(
+                "note-local",
+                &unsynced_comment,
+                &note_sync,
+                &mut v11,
+                "dev-pc-01",
+                now_ms
+            )
             .unwrap());
         assert!(v11.outbox().is_empty());
 
@@ -733,7 +749,13 @@ mod tests {
             .unwrap());
         assert_eq!(
             cmt_sync
-                .enqueue_existing_comments_for_note(&synced_note, &note_sync, &mut v11, "dev-pc-01", now_ms + 100)
+                .enqueue_existing_comments_for_note(
+                    &synced_note,
+                    &note_sync,
+                    &mut v11,
+                    "dev-pc-01",
+                    now_ms + 100
+                )
                 .unwrap(),
             1
         );
@@ -750,12 +772,21 @@ mod tests {
         assert_eq!(env.payload["author_kind"], "persona");
         assert_eq!(env.payload["note_id"], "note-synced");
         let created_at = env.payload["created_at"].as_str().unwrap();
-        assert!(created_at.ends_with(".123Z"), "esperado ISO UTC com ms: {created_at}");
+        assert!(
+            created_at.ends_with(".123Z"),
+            "esperado ISO UTC com ms: {created_at}"
+        );
 
         // Repetir chamada não duplica na outbox nem no estado.
         assert_eq!(
             cmt_sync
-                .enqueue_existing_comments_for_note(&synced_note, &note_sync, &mut v11, "dev-pc-01", now_ms + 200)
+                .enqueue_existing_comments_for_note(
+                    &synced_note,
+                    &note_sync,
+                    &mut v11,
+                    "dev-pc-01",
+                    now_ms + 200
+                )
                 .unwrap(),
             0
         );
@@ -772,7 +803,14 @@ mod tests {
             created_at: 1_766_000_001_007,
         };
         assert!(cmt_sync
-            .enqueue_comment_created("note-synced", &new_comment, &note_sync, &mut v11, "dev-pc-01", now_ms + 1_000)
+            .enqueue_comment_created(
+                "note-synced",
+                &new_comment,
+                &note_sync,
+                &mut v11,
+                "dev-pc-01",
+                now_ms + 1_000
+            )
             .unwrap());
         assert_eq!(v11.outbox().len(), 3);
         assert_eq!(v11.outbox()[2].envelope.payload["author_kind"], "persona");
@@ -784,7 +822,13 @@ mod tests {
         // Nota não sincronizada continua bloqueada.
         assert_eq!(
             cmt_sync
-                .enqueue_existing_comments_for_note(&unsynced_note, &note_sync, &mut v11, "dev-pc-01", now_ms + 2_000)
+                .enqueue_existing_comments_for_note(
+                    &unsynced_note,
+                    &note_sync,
+                    &mut v11,
+                    "dev-pc-01",
+                    now_ms + 2_000
+                )
                 .unwrap(),
             0
         );
@@ -818,7 +862,11 @@ mod tests {
             id: "dev-phone-01".to_string(),
             app: "segundamente".to_string(),
             app_version: "1.0.0".to_string(),
-            entity_types: vec!["task".to_string(), "note".to_string(), "note_comment".to_string()],
+            entity_types: vec![
+                "task".to_string(),
+                "note".to_string(),
+                "note_comment".to_string(),
+            ],
             chunks: true,
             initial_sync_done: None,
             version: 1,
@@ -834,7 +882,10 @@ mod tests {
         )));
 
         let mut registry = SyncHandlerRegistry::new();
-        registry.register(NoteCommentSyncHandler::new(cmt_sync.clone(), note_sync.clone()));
+        registry.register(NoteCommentSyncHandler::new(
+            cmt_sync.clone(),
+            note_sync.clone(),
+        ));
 
         let reply_env = SyncEnvelopeV11 {
             contract_version: 1,
@@ -868,8 +919,16 @@ mod tests {
         };
 
         let transport = MockTransport::default();
-        transport.incoming.lock().unwrap().push(seal_env(&creds, &reply_env, 1));
-        transport.incoming.lock().unwrap().push(seal_env(&creds, &replay_env, 2));
+        transport
+            .incoming
+            .lock()
+            .unwrap()
+            .push(seal_env(&creds, &reply_env, 1));
+        transport
+            .incoming
+            .lock()
+            .unwrap()
+            .push(seal_env(&creds, &replay_env, 2));
 
         let outcome = run_sync_cycle_v11(
             &target,
@@ -988,7 +1047,11 @@ mod tests {
             reply_to_id: Some("cmt-p1".to_string()),
             created_at: 1_766_000_000_200,
         };
-        let note = make_note("note-del", start_ms, vec![persona_cmt.clone(), user_cmt.clone()]);
+        let note = make_note(
+            "note-del",
+            start_ms,
+            vec![persona_cmt.clone(), user_cmt.clone()],
+        );
         write_note_on_disk(&notes_dir, &note);
 
         let mut v11 = SyncV11Store::load_at(sync_dir.clone());
@@ -1000,7 +1063,13 @@ mod tests {
             .unwrap());
         assert_eq!(
             cmt_sync
-                .enqueue_existing_comments_for_note(&note, &note_sync, &mut v11, "dev-pc-01", now_ms + 10)
+                .enqueue_existing_comments_for_note(
+                    &note,
+                    &note_sync,
+                    &mut v11,
+                    "dev-pc-01",
+                    now_ms + 10
+                )
                 .unwrap(),
             2
         );
@@ -1065,11 +1134,21 @@ mod tests {
         assert!(!cmt_sync
             .apply_remote_envelope(&recreate_env, &note_sync, now_ms + 40)
             .unwrap());
-        assert_eq!(read_note_from_disk(&notes_dir, "note-del").comments.len(), 1);
+        assert_eq!(
+            read_note_from_disk(&notes_dir, "note-del").comments.len(),
+            1
+        );
 
         // Lumen apaga o comentário do usuário: gera tombstone curto com `note_id`, `version: 2`, `deleted_at`.
         assert!(cmt_sync
-            .enqueue_comment_delete("note-del", "cmt-u1", &note_sync, &mut v11, "dev-pc-01", now_ms + 50)
+            .enqueue_comment_delete(
+                "note-del",
+                "cmt-u1",
+                &note_sync,
+                &mut v11,
+                "dev-pc-01",
+                now_ms + 50
+            )
             .unwrap());
         let del_entry = v11
             .outbox()
@@ -1083,7 +1162,10 @@ mod tests {
         assert!(del_entry.envelope.payload.get("content").is_none());
 
         // Tombstone com < 90 dias sobrevive à limpeza; com > 90 dias é podado.
-        assert_eq!(cmt_sync.prune_old_tombstones(now_ms + 60 * 86_400 * 1000), 0);
+        assert_eq!(
+            cmt_sync.prune_old_tombstones(now_ms + 60 * 86_400 * 1000),
+            0
+        );
         assert!(cmt_sync.is_deleted("cmt-p1"));
 
         // Nota apagada no Lumen: limpa comentários/estado/outbox sem gerar mutação por comentário.
