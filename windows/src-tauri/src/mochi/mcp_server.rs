@@ -316,7 +316,7 @@ impl DelegacaoExternaState {
 
     fn atualizar(&self, proposta_id: &str, estado: EstadoProposta, motivo: &'static str) {
         let atualizado = self.atualizar_interno(proposta_id, estado, motivo, None);
-        if let (Some(reg), Some(ref cb)) = (atualizado, self.on_desfecho.as_ref()) {
+        if let (Some(reg), Some(cb)) = (atualizado, self.on_desfecho.as_ref()) {
             cb(&reg);
         }
     }
@@ -329,7 +329,7 @@ impl DelegacaoExternaState {
         sessao_id: Option<&str>,
     ) {
         let atualizado = self.atualizar_interno(proposta_id, estado, motivo, sessao_id);
-        if let (Some(reg), Some(ref cb)) = (atualizado, self.on_desfecho.as_ref()) {
+        if let (Some(reg), Some(cb)) = (atualizado, self.on_desfecho.as_ref()) {
             cb(&reg);
         }
     }
@@ -5819,6 +5819,7 @@ mod tests {
 
     #[tokio::test]
     async fn nb4_propaga_cli_session_id_real_via_quadro_e_saida_estruturada() {
+        use crate::mochi::permissions::ApprovalFuture;
         use std::io::Write;
         use std::sync::atomic::AtomicBool;
         use std::sync::Mutex;

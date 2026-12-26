@@ -625,14 +625,14 @@ fn make_synthetic_note(id: &str, start_ms: u64, body: &str, comments: Vec<NoteCo
     }
 }
 
-fn write_note_on_disk(notes_dir: &PathBuf, note: &Note) {
+fn write_note_on_disk(notes_dir: &std::path::Path, note: &Note) {
     let dir = notes_dir.join(&note.id);
     fs::create_dir_all(&dir).unwrap();
     let bytes = serde_json::to_vec_pretty(note).unwrap();
     fs::write(dir.join("note.json"), bytes).unwrap();
 }
 
-fn read_note_from_disk(notes_dir: &PathBuf, note_id: &str) -> Note {
+fn read_note_from_disk(notes_dir: &std::path::Path, note_id: &str) -> Note {
     let text = fs::read_to_string(notes_dir.join(note_id).join("note.json")).unwrap();
     serde_json::from_str(&text).unwrap()
 }
