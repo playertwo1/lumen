@@ -1033,7 +1033,11 @@ test("checkAdiadas mantém entrada e para a varredura quando host.alert devolve 
     alertCalls = 0;
     await Falas.checkAdiadas(busyHost, new Date(2026, 11, 20, 9, 35, 0));
 
-    assert.equal(alertCalls, 1, "deve parar a varredura após show devolver false");
+    assert.equal(
+      alertCalls,
+      1,
+      "deve parar a varredura após show devolver false",
+    );
     assert.equal(Falas.adiadasEmMemoria.length, 2);
     const persisted = JSON.parse(
       localStorage.getItem("lumen.falas.adiadas") ?? "[]",
