@@ -253,6 +253,32 @@ test("UI cria registro tecnico com reserva e executa delegacao em 2 passos", asy
   assert.match(page.textContent, /conta logada/);
   assert.match(page.textContent, /idem-1/);
 
+  const previewPanel = page.querySelector(".kb-tech-panel");
+  assert.ok(previewPanel);
+  const statusBanners = previewPanel
+    .find("div")
+    .filter((el) => el.getAttribute("role") === "status");
+  const dirtyStatusBanner = statusBanners.find((el) =>
+    /alterações não commitadas/.test(el.textContent),
+  );
+  assert.ok(
+    dirtyStatusBanner,
+    "plan-only dirty-base notice renders as role=status banner",
+  );
+  assert.match(dirtyStatusBanner.textContent, /só planejar está pronto/i);
+  assert.doesNotMatch(
+    previewPanel.textContent,
+    /A escrita foi recusada; use só planejar/i,
+  );
+  const alertBanners = previewPanel
+    .find("div")
+    .filter((el) => el.getAttribute("role") === "alert");
+  assert.equal(
+    alertBanners.length,
+    0,
+    "plan-only dirty-base preview does not render an error alertBanner",
+  );
+
   const confirmBtn = page
     .find("button")
     .find((b) => b.getAttribute("data-focus-key") === "kb-mc-delegar-confirm");

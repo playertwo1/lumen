@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
 import { flush, makeCtxFor } from "./helpers.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
@@ -191,9 +191,9 @@ test("UI exibe sinais separados, controles distintos e Concluir desabilitado sem
 
   const text = page.textContent;
   assert.match(text, /Aceite técnico/);
-  assert.match(text, /Sessão: encerrada/);
-  assert.match(text, /Testes locais: falhou/);
-  assert.match(text, /Revisão: pendente/);
+  assert.match(text, /Sessão: Terminou/);
+  assert.match(text, /Testes locais: Falhou/);
+  assert.match(text, /Revisão: Pendente/);
   assert.match(text, /Release validada: não/);
   assert.match(text, /Teste real validado: não/);
   assert.match(text, /Os testes locais falharam/);
@@ -352,4 +352,492 @@ test("mover para concluido e reabrir gravam no registro tecnico", async (t) => {
   await mover("pronto");
   assert.ok(chamadas.includes("mc_quadro_reabrir_aceite"));
   assert.equal(coluna(), "pronto");
+});
+
+test("Gate localiza todos os enums sem vazar tokens crus em pt-BR e en", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+    setLanguage("en");
+  });
+
+  const casos = [
+    {
+      ev: {
+        sessao_estado: "nenhuma",
+        pr_ref: {
+          repo: "dono/piloto",
+          number: 10,
+          estado: "aberta",
+          head_sha: "abcdef123456",
+          url: "https://github.com/dono/piloto/pull/10",
+          lido_em: 100,
+        },
+        ci_estado: { estado: "verde", head_sha: "abcdef123456", lido_em: 100 },
+        revisao_estado: "pendente",
+        testes_locais: "pendente",
+        aceite_humano: null,
+        release_validada: false,
+        teste_real_validado: false,
+      },
+      pt: [
+        /Sessão: Nenhum/,
+        /PR: dono\/piloto#10 · Aberta · abcdef1/,
+        /CI: Verde · abcdef1/,
+        /Revisão: Pendente/,
+        /Testes locais: Pendente/,
+      ],
+      en: [
+        /Session: None/,
+        /PR: dono\/piloto#10 · Pull request open · abcdef1/,
+        /CI: Green · abcdef1/,
+        /Review: Pending/,
+        /Local tests: Pending/,
+      ],
+    },
+    {
+      ev: {
+        sessao_estado: "aberta",
+        pr_ref: {
+          repo: "dono/piloto",
+          number: 11,
+          estado: "rascunho",
+          head_sha: "1122334455",
+          url: "https://github.com/dono/piloto/pull/11",
+          lido_em: 100,
+        },
+        ci_estado: {
+          estado: "vermelho",
+          head_sha: "1122334455",
+          lido_em: 100,
+        },
+        revisao_estado: "revisado",
+        testes_locais: "passou",
+        aceite_humano: null,
+        release_validada: false,
+        teste_real_validado: false,
+      },
+      pt: [
+        /Sessão: Aberta/,
+        /PR: dono\/piloto#11 · Rascunho · 1122334/,
+        /CI: Vermelho · 1122334/,
+        /Revisão: Revisado/,
+        /Testes locais: Passou/,
+      ],
+      en: [
+        /Session: Running/,
+        /PR: dono\/piloto#11 · Draft · 1122334/,
+        /CI: Red · 1122334/,
+        /Review: Reviewed/,
+        /Local tests: Passed/,
+      ],
+    },
+    {
+      ev: {
+        sessao_estado: "incerta",
+        pr_ref: {
+          repo: "dono/piloto",
+          number: 12,
+          estado: "fechada",
+          head_sha: "9988776655",
+          url: "https://github.com/dono/piloto/pull/12",
+          lido_em: 100,
+        },
+        ci_estado: {
+          estado: "desconhecido",
+          head_sha: "9988776655",
+          lido_em: 100,
+        },
+        revisao_estado: "pendente",
+        testes_locais: "falhou",
+        aceite_humano: null,
+        release_validada: false,
+        teste_real_validado: false,
+      },
+      pt: [
+        /Sessão: Incerta/,
+        /PR: dono\/piloto#12 · Fechada · 9988776/,
+        /CI: Desconhecido · 9988776/,
+        /Testes locais: Falhou/,
+      ],
+      en: [
+        /Session: Uncertain/,
+        /PR: dono\/piloto#12 · Closed · 9988776/,
+        /CI: Unknown · 9988776/,
+        /Local tests: Failed/,
+      ],
+    },
+    {
+      ev: {
+        sessao_estado: "encerrada",
+        pr_ref: {
+          repo: "dono/piloto",
+          number: 13,
+          estado: "integrada",
+          head_sha: "5544332211",
+          url: "https://github.com/dono/piloto/pull/13",
+          lido_em: 100,
+        },
+        ci_estado: { estado: "nenhum", head_sha: "5544332211", lido_em: 100 },
+        revisao_estado: "revisado",
+        testes_locais: "passou",
+        aceite_humano: null,
+        release_validada: false,
+        teste_real_validado: false,
+      },
+      pt: [
+        /Sessão: Terminou/,
+        /PR: dono\/piloto#13 · Integrada · 5544332/,
+        /CI: Nenhum · 5544332/,
+      ],
+      en: [
+        /Session: Ended/,
+        /PR: dono\/piloto#13 · Merged · 5544332/,
+        /CI: None · 5544332/,
+      ],
+    },
+    {
+      ev: {
+        sessao_estado: "encerrada",
+        pr_ref: null,
+        ci_estado: { estado: "pendente", head_sha: null, lido_em: 100 },
+        revisao_estado: "pendente",
+        testes_locais: "pendente",
+        aceite_humano: null,
+        release_validada: false,
+        teste_real_validado: false,
+      },
+      pt: [/CI: Pendente · —/],
+      en: [/CI: Pending · —/],
+    },
+  ];
+
+  let currentEv = casos[0].ev;
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "tasks_state") return { items: [makeTodo()] };
+    if (cmd === "mc_delegar_listar") return [];
+    if (cmd === "mc_quadro_ler") {
+      return {
+        projetos: [],
+        tarefas: [makeTarefaMc({ evidencias: currentEv })],
+        bloqueios: {},
+        gates: {},
+      };
+    }
+    return undefined;
+  };
+
+  for (const lang of ["pt-BR", "en"]) {
+    setLanguage(lang);
+    for (const caso of casos) {
+      currentEv = caso.ev;
+      const page = root();
+      await kanbanPage(page, makeCtx());
+      await flush();
+      page
+        .find("button")
+        .find((b) => b.getAttribute("data-view-mode") === "tecnico")
+        .fire("click");
+      await flush();
+      const signals = page.querySelector(".kb-gate-signals");
+      assert.ok(signals);
+      const text = signals.textContent;
+      for (const re of lang === "pt-BR" ? caso.pt : caso.en) {
+        assert.match(text, re);
+      }
+      if (lang === "en") {
+        assert.doesNotMatch(
+          text,
+          /\b(nenhuma|aberta|encerrada|incerta|rascunho|fechada|integrada|verde|vermelho|desconhecido|nenhum|pendente|revisado|passou|falhou)\b/,
+        );
+      }
+    }
+  }
+});
+
+test("Gate preserva rascunhos de PR e aceite entre redraws, acoes e eventos de fundo, limpando so apos sucesso", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+    setLanguage("en");
+  });
+  setLanguage("pt-BR");
+
+  let boardCalls = 0;
+  let tasksCalls = 0;
+  let failPrLink = true;
+  let tarefa = makeTarefaMc();
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:event|")) return originalInvoke(cmd, args);
+    if (cmd === "kanban_board") {
+      boardCalls += 1;
+      return { available: true, brain: "ok", cards: [] };
+    }
+    if (cmd === "tasks_state") {
+      tasksCalls += 1;
+      return { items: [makeTodo()] };
+    }
+    if (cmd === "mc_delegar_listar") return [];
+    if (cmd === "mc_quadro_ler") {
+      return {
+        projetos: [],
+        tarefas: [tarefa],
+        bloqueios: {},
+        gates: {
+          "t-mc06": {
+            pode_concluir: false,
+            pendencias: [],
+            nao_bloqueantes: [],
+          },
+        },
+      };
+    }
+    if (cmd === "mc_quadro_marcar_testes_locais") {
+      tarefa = makeTarefaMc({
+        version: tarefa.version + 1,
+        evidencias: { ...tarefa.evidencias, testes_locais: args.estado },
+      });
+      return tarefa;
+    }
+    if (cmd === "mc_quadro_marcar_revisao") {
+      tarefa = makeTarefaMc({
+        version: tarefa.version + 1,
+        evidencias: { ...tarefa.evidencias, revisao_estado: args.estado },
+      });
+      return tarefa;
+    }
+    if (cmd === "mc_quadro_vincular_pr") {
+      if (failPrLink) throw "Falha temporaria ao consultar PR";
+      tarefa = makeTarefaMc({
+        version: tarefa.version + 1,
+        evidencias: {
+          ...tarefa.evidencias,
+          pr_ref: {
+            repo: "dono/piloto",
+            number: args.prNumber,
+            estado: "aberta",
+            head_sha: "abc1234",
+            url: `https://github.com/dono/piloto/pull/${args.prNumber}`,
+            lido_em: 300,
+          },
+        },
+      });
+      return tarefa;
+    }
+    if (cmd === "mc_quadro_aprovar_aceite") {
+      tarefa = makeTarefaMc({
+        version: tarefa.version + 1,
+        evidencias: {
+          ...tarefa.evidencias,
+          aceite_humano: {
+            aprovado_em: 300,
+            motivo: args.motivo,
+            head_sha: "abc1234",
+          },
+        },
+      });
+      return tarefa;
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  await flush();
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-view-mode") === "tecnico")
+    .fire("click");
+  await flush();
+
+  const getPrInput = () =>
+    page.querySelector('[data-focus-key="kb-mc-pr-input-t-mc06"]');
+  const getReasonInput = () =>
+    page.querySelector('[data-focus-key="kb-mc-accept-reason-t-mc06"]');
+
+  getPrInput().value = "148";
+  getPrInput().fire("input");
+  getReasonInput().value = "Revisado com testes";
+  getReasonInput().fire("input");
+
+  // 1. Clicking Tests passed and Mark reviewed preserves both unsaved drafts.
+  page
+    .querySelector('[data-focus-key="kb-mc-tests-pass-t-mc06"]')
+    .fire("click");
+  await flush();
+  await flush();
+  assert.equal(getPrInput().value, "148");
+  assert.equal(getReasonInput().value, "Revisado com testes");
+
+  page.querySelector('[data-focus-key="kb-mc-review-t-mc06"]').fire("click");
+  await flush();
+  await flush();
+  assert.equal(getPrInput().value, "148");
+  assert.equal(getReasonInput().value, "Revisado com testes");
+
+  // 2. Focusing .kb-gate-input defers background whatsapp-pessoal and tasks-changed events.
+  const prBeforeBg = getPrInput();
+  prBeforeBg.focus();
+  const boardCallsBefore = boardCalls;
+  const tasksCallsBefore = tasksCalls;
+  emit("whatsapp-pessoal", {});
+  emit("tasks-changed", {});
+  await flush();
+  assert.equal(
+    boardCalls,
+    boardCallsBefore,
+    "whatsapp-pessoal deferred while focused in .kb-gate-input",
+  );
+  assert.equal(
+    tasksCalls,
+    tasksCallsBefore,
+    "tasks-changed deferred while focused in .kb-gate-input",
+  );
+  assert.equal(getPrInput().value, "148");
+  assert.equal(getReasonInput().value, "Revisado com testes");
+
+  // Blurring flushes deferred refreshes, and persisted drafts still survive the redraw.
+  const columns = page.querySelector(".kb-board");
+  columns.fire("focusout", { relatedTarget: null });
+  await flush();
+  await flush();
+  assert.ok(boardCalls > boardCallsBefore, "deferred whatsapp-pessoal flushed");
+  assert.ok(tasksCalls > tasksCallsBefore, "deferred tasks-changed flushed");
+  assert.equal(getPrInput().value, "148");
+  assert.equal(getReasonInput().value, "Revisado com testes");
+
+  // 3. Failed PR link mutation keeps the PR draft intact.
+  page.querySelector('[data-focus-key="kb-mc-pr-link-t-mc06"]').fire("click");
+  await flush();
+  await flush();
+  assert.equal(getPrInput().value, "148");
+  assert.equal(getReasonInput().value, "Revisado com testes");
+
+  // 4. Successful PR link clears PR draft (now reflects ev.pr_ref.number) without wiping reason draft.
+  failPrLink = false;
+  page.querySelector('[data-focus-key="kb-mc-pr-link-t-mc06"]').fire("click");
+  await flush();
+  await flush();
+  assert.equal(getPrInput().value, "148");
+  assert.equal(getReasonInput().value, "Revisado com testes");
+
+  // 5. Successful acceptance clears reason draft.
+  page.querySelector('[data-focus-key="kb-mc-approve-t-mc06"]').fire("click");
+  await flush();
+  await flush();
+  assert.equal(getReasonInput().value, "");
+});
+
+test("Gate exibe erro inline com foco para PR invalida e motivo vazio, limpa ao digitar e anuncia conclusao", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+    setLanguage("en");
+  });
+  setLanguage("pt-BR");
+
+  let tarefa = makeTarefaMc();
+  let concluded = false;
+
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board")
+      return { available: true, brain: "ok", cards: [] };
+    if (cmd === "tasks_state") return { items: [makeTodo()] };
+    if (cmd === "mc_delegar_listar") return [];
+    if (cmd === "mc_quadro_ler") {
+      return {
+        projetos: [],
+        tarefas: [tarefa],
+        bloqueios: {},
+        gates: {
+          "t-mc06": {
+            pode_concluir: true,
+            pendencias: [],
+            nao_bloqueantes: [],
+          },
+        },
+      };
+    }
+    if (cmd === "mc_quadro_concluir") {
+      concluded = true;
+      tarefa = makeTarefaMc({ estado: "concluido", version: 3 });
+      return tarefa;
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  await flush();
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-view-mode") === "tecnico")
+    .fire("click");
+  await flush();
+
+  // 1. Invalid PR number binds inline error next to prInput and focuses prInput.
+  page.querySelector('[data-focus-key="kb-mc-pr-link-t-mc06"]').fire("click");
+  await flush();
+
+  const prInput = page.querySelector(
+    '[data-focus-key="kb-mc-pr-input-t-mc06"]',
+  );
+  assert.equal(prInput.getAttribute("aria-invalid"), "true");
+  const prErrId = prInput.getAttribute("aria-describedby");
+  assert.ok(prErrId, "prInput linked via aria-describedby");
+  const prErrNode = page.querySelector(`#${prErrId}`);
+  assert.ok(prErrNode);
+  assert.equal(prErrNode.getAttribute("role"), "alert");
+  assert.match(prErrNode.textContent, /Informe um número de PR válido/);
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "kb-mc-pr-input-t-mc06",
+    "invalid PR error focuses prInput",
+  );
+
+  // Typing clears PR error and ARIA attributes.
+  prInput.value = "148";
+  prInput.fire("input");
+  assert.equal(prInput.getAttribute("aria-invalid"), null);
+  assert.equal(prInput.getAttribute("aria-describedby"), null);
+  assert.equal(page.querySelector(`#${prErrId}`), null);
+
+  // 2. Empty acceptance reason binds inline error next to reasonInput and focuses reasonInput.
+  page.querySelector('[data-focus-key="kb-mc-approve-t-mc06"]').fire("click");
+  await flush();
+
+  const reasonInput = page.querySelector(
+    '[data-focus-key="kb-mc-accept-reason-t-mc06"]',
+  );
+  assert.equal(reasonInput.getAttribute("aria-invalid"), "true");
+  const reasonErrId = reasonInput.getAttribute("aria-describedby");
+  assert.ok(reasonErrId, "reasonInput linked via aria-describedby");
+  const reasonErrNode = page.querySelector(`#${reasonErrId}`);
+  assert.ok(reasonErrNode);
+  assert.equal(reasonErrNode.getAttribute("role"), "alert");
+  assert.match(reasonErrNode.textContent, /Informe o motivo do aceite/);
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "kb-mc-accept-reason-t-mc06",
+    "empty acceptance reason error focuses reasonInput",
+  );
+
+  // Typing clears acceptance reason error and ARIA attributes.
+  reasonInput.value = "Ok";
+  reasonInput.fire("input");
+  assert.equal(reasonInput.getAttribute("aria-invalid"), null);
+  assert.equal(reasonInput.getAttribute("aria-describedby"), null);
+  assert.equal(page.querySelector(`#${reasonErrId}`), null);
+
+  // 3. Clicking Complete task announces Task completed. instead of Technical evidence updated.
+  page.querySelector('[data-focus-key="kb-mc-conclude-t-mc06"]').fire("click");
+  await flush();
+  await new Promise((r) => setTimeout(r, 70));
+  assert.equal(concluded, true);
+  const politeRegion = document.body.querySelector(
+    '[data-live-region="polite"]',
+  );
+  assert.ok(politeRegion);
+  assert.match(politeRegion.textContent, /Tarefa concluída\./);
+  assert.doesNotMatch(politeRegion.textContent, /Evidência técnica atualizada/);
 });
