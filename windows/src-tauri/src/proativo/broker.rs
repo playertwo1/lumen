@@ -943,6 +943,9 @@ pub struct VigiaPlan {
     pub skipped: Vec<(AlertType, Option<String>)>,
     /// `true` quando ao menos um item entregue neste plano permite Windows Toast.
     pub allow_toast: bool,
+    /// Plano desktop paralelo para alertas de PR (`Kind::PrStatus`) quando um lote misto
+    /// seleciona `Surface::SelfChat` para os demais itens.
+    pub desktop_pr_plan: Option<Box<VigiaPlan>>,
 }
 
 impl VigiaPlan {
@@ -1037,6 +1040,17 @@ pub fn pick_vigia_surface(
         i64::MAX,
         0,
     )
+}
+
+/// Escolhe uma superfície desktop para `vigia` (ilha, depois Windows Toast), ignorando o chat
+/// próprio. Usado para alertas de PR (`Kind::PrStatus`, MC10), que nunca saem para o WhatsApp.
+pub fn pick_vigia_desktop_surface(
+    mut avail: SurfaceAvailability,
+    situacao: &canais::Situacao,
+    contem_dado_pessoal: bool,
+) -> Option<Surface> {
+    avail.self_chat_enabled = false;
+    pick_vigia_surface(avail, situacao, contem_dado_pessoal)
 }
 
 /// Escolhe uma única superfície para avisos de rotina com texto (resumos de leitura ou falhas):
@@ -1310,6 +1324,7 @@ pub fn plan_vigia_com_situacao(
     zone: &str,
     avail: SurfaceAvailability,
     situacao: &canais::Situacao,
+    desktop_only_vigias: &BTreeSet<String>,
 ) -> VigiaPlan {
     let day = day_string(now_ms, zone);
     let mut skipped: Vec<(AlertType, Option<String>)> = Vec::new();
@@ -1335,12 +1350,21 @@ pub fn plan_vigia_com_situacao(
     }
 
     let mut alert_items: Vec<Pend> = Vec::new();
+    let mut pr_alert_items: Vec<Pend> = Vec::new();
+    let mut pr_allow_toast = false;
     for e in released.iter().filter(|e| e.item.what == What::Alert) {
         if policy.is_blocked(AlertType::Vigia, Some(&e.item.who), now_ms) {
             skipped.push((AlertType::Vigia, Some(e.item.who.clone())));
         } else {
-            if e.canais.contains(&silencio::Canal::Toast) {
+            let toast_ok = e.canais.contains(&silencio::Canal::Toast);
+            if toast_ok {
                 allow_toast = true;
+            }
+            if desktop_only_vigias.contains(&e.item.who) {
+                if toast_ok {
+                    pr_allow_toast = true;
+                }
+                pr_alert_items.push(e.item.clone());
             }
             alert_items.push(e.item.clone());
         }
@@ -1403,14 +1427,48 @@ pub fn plan_vigia_com_situacao(
             afters: Vec::new(),
             skipped,
             allow_toast: false,
+            desktop_pr_plan: None,
         };
     }
 
+    let all_desktop_only_pr = !pr_alert_items.is_empty() && pr_alert_items.len() == total;
     let mut capped_avail = avail;
-    capped_avail.toast_available &= allow_toast;
+    capped_avail.toast_available &= if all_desktop_only_pr {
+        pr_allow_toast
+    } else {
+        allow_toast
+    };
     let contem_dado_pessoal =
         deliver_summary || !befores.is_empty() || !afters.is_empty() || alerts > 0;
-    let surface = pick_vigia_surface(capped_avail, situacao, contem_dado_pessoal);
+    let surface = if all_desktop_only_pr {
+        pick_vigia_desktop_surface(capped_avail, situacao, contem_dado_pessoal)
+    } else {
+        pick_vigia_surface(capped_avail, situacao, contem_dado_pessoal)
+    };
+
+    let desktop_pr_plan =
+        if !all_desktop_only_pr && surface == Some(Surface::SelfChat) && !pr_alert_items.is_empty()
+        {
+            let mut pr_capped_avail = avail;
+            pr_capped_avail.toast_available &= pr_allow_toast;
+            pick_vigia_desktop_surface(pr_capped_avail, situacao, true).map(|pr_surface| {
+                Box::new(VigiaPlan {
+                    surface: Some(pr_surface),
+                    deliver_summary: false,
+                    alerts: pr_alert_items.len(),
+                    alert_items: pr_alert_items,
+                    disabled: 0,
+                    disabled_items: Vec::new(),
+                    befores: Vec::new(),
+                    afters: Vec::new(),
+                    skipped: Vec::new(),
+                    allow_toast: pr_allow_toast,
+                    desktop_pr_plan: None,
+                })
+            })
+        } else {
+            None
+        };
 
     VigiaPlan {
         surface,
@@ -1423,6 +1481,7 @@ pub fn plan_vigia_com_situacao(
         afters,
         skipped,
         allow_toast,
+        desktop_pr_plan,
     }
 }
 
@@ -1437,6 +1496,7 @@ pub fn plan_vigia_com_canais(
     zone: &str,
     avail: SurfaceAvailability,
 ) -> VigiaPlan {
+    let empty = BTreeSet::new();
     plan_vigia_com_situacao(
         broker,
         policy,
@@ -1446,6 +1506,7 @@ pub fn plan_vigia_com_canais(
         zone,
         avail,
         &canais::Situacao::default(),
+        &empty,
     )
 }
 
@@ -2059,7 +2120,12 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
 
 /// Planeja a entrega do `vigia` sob o lock do broker (sem gravar em `broker.json` ainda) para que
 /// `vigia::deliver` só monte os textos realmente necessários.
-pub(crate) fn plan_vigia_for_app(app: &AppHandle, released: &[Pend], now_ms: i64) -> VigiaPlan {
+pub(crate) fn plan_vigia_for_app(
+    app: &AppHandle,
+    released: &[Pend],
+    desktop_only_vigias: &BTreeSet<String>,
+    now_ms: i64,
+) -> VigiaPlan {
     if crate::integrations::PAUSED.load(Ordering::Relaxed) {
         return VigiaPlan {
             surface: None,
@@ -2072,6 +2138,7 @@ pub(crate) fn plan_vigia_for_app(app: &AppHandle, released: &[Pend], now_ms: i64
             afters: Vec::new(),
             skipped: Vec::new(),
             allow_toast: false,
+            desktop_pr_plan: None,
         };
     }
     let caladas = current_caladas(app);
@@ -2082,7 +2149,15 @@ pub(crate) fn plan_vigia_for_app(app: &AppHandle, released: &[Pend], now_ms: i64
         let guard = lock();
         politica::with_policy(|policy| {
             plan_vigia_com_situacao(
-                &guard, policy, &lote, &caladas, now_ms, ZONE, avail, &situacao,
+                &guard,
+                policy,
+                &lote,
+                &caladas,
+                now_ms,
+                ZONE,
+                avail,
+                &situacao,
+                desktop_only_vigias,
             )
         })
     };
@@ -2092,7 +2167,63 @@ pub(crate) fn plan_vigia_for_app(app: &AppHandle, released: &[Pend], now_ms: i64
     plan
 }
 
-/// Executa a entrega planejada do `vigia` na única superfície selecionada e só grava em
+/// Despacha o plano desktop paralelo de alertas de PR (`Kind::PrStatus`) na Ilha ou Toast.
+fn execute_vigia_desktop(app: &AppHandle, plan: &VigiaPlan, now_ms: i64) -> bool {
+    if plan.is_empty() {
+        return false;
+    }
+    match plan.surface {
+        Some(Surface::Island) => {
+            let delivery_id = {
+                let mut guard = lock();
+                let id = guard.register_pending_island(PendingDeliveryKind::Vigia {
+                    plan: plan.clone(),
+                    now_ms,
+                });
+                let ocorrencia = registrar_entrega(&mut guard, Canal::Ilha, Entrega::Incerta);
+                guard.vincular_ocorrencia(&id, ocorrencia);
+                id
+            };
+            if emit_island(
+                app,
+                IslandNotice {
+                    waiting: 0,
+                    others: plan.total(),
+                    source: IslandNoticeSource::Vigia,
+                    delivery_id: Some(delivery_id.clone()),
+                    routine_name: None,
+                    routine_failure: None,
+                },
+            ) {
+                return false;
+            }
+            confirm_island_delivery(app, &delivery_id, IslandAckOutcome::Suppressed);
+            false
+        }
+        Some(Surface::Toast) => {
+            let (title, msg) = crate::vigia::toast_text_full(
+                plan.deliver_summary,
+                plan.alerts,
+                plan.disabled,
+                plan.befores.len(),
+                plan.afters.len(),
+            );
+            let delivered = emit_toast_page(app, title, msg, "vigia");
+            registrar_entrega(&mut lock(), Canal::Windows, resultado_de(delivered));
+            if delivered {
+                politica::with_policy_mut(|policy| record_vigia_delivered(policy, plan, now_ms));
+                crate::log::line(format!(
+                    "vigia: entregue desktop_pr alertas={}",
+                    plan.alerts
+                ));
+            }
+            delivered
+        }
+        Some(Surface::SelfChat) | None => false,
+    }
+}
+
+/// Executa a entrega planejada do `vigia` na superfície selecionada e só grava em
 /// `broker.json` os itens cuja entrega foi realmente confirmada.
 pub(crate) async fn execute_vigia(
     app: &AppHandle,
@@ -2109,11 +2240,14 @@ pub(crate) async fn execute_vigia(
     let mut summary_delivered = false;
     let mut delivered_meetings: Vec<String> = Vec::new();
     let mut any_delivered = false;
+    let mut self_chat_attempted = false;
+    let mut desktop_pr_delivered = false;
 
     match plan.surface {
         Some(Surface::SelfChat) => {
             if plan.deliver_summary {
                 if let Some(msg) = summary_msg {
+                    self_chat_attempted = true;
                     if crate::chat_proprio::notify_text(msg).await {
                         summary_delivered = true;
                         any_delivered = true;
@@ -2121,20 +2255,26 @@ pub(crate) async fn execute_vigia(
                 }
             }
             if let Some(msg) = alerts_msg {
+                self_chat_attempted = true;
                 if crate::chat_proprio::notify_text(msg).await {
                     any_delivered = true;
                 }
             }
             for (pend, msg) in plan.befores.iter().zip(before_msgs.iter()) {
+                self_chat_attempted = true;
                 if crate::chat_proprio::notify_text(msg).await {
                     delivered_meetings.push(pend.who.clone());
                     any_delivered = true;
                 }
             }
             for msg in after_msgs {
+                self_chat_attempted = true;
                 if crate::chat_proprio::notify_text(msg).await {
                     any_delivered = true;
                 }
+            }
+            if let Some(pr_plan) = plan.desktop_pr_plan.as_deref() {
+                desktop_pr_delivered = execute_vigia_desktop(app, pr_plan, now_ms);
             }
         }
         Some(Surface::Island) => {
@@ -2183,7 +2323,10 @@ pub(crate) async fn execute_vigia(
         None => {}
     }
     // Chat próprio e Toast confirmam (ou não) na hora: o lote inteiro vira uma ocorrência no canal.
-    if let Some(surface) = plan.surface {
+    if let Some(surface) = plan
+        .surface
+        .filter(|&surface| surface != Surface::SelfChat || self_chat_attempted)
+    {
         registrar_entrega(
             &mut lock(),
             canal_da_superficie(surface),
@@ -2208,10 +2351,10 @@ pub(crate) async fn execute_vigia(
             delivered_meetings.len(),
             plan.afters.len()
         ));
-    } else {
+    } else if !desktop_pr_delivered && plan.desktop_pr_plan.is_none() {
         crate::log::line("vigia: entrega não confirmada");
     }
-    any_delivered
+    any_delivered || desktop_pr_delivered
 }
 
 /// Entrega do "Enviar o resumo agora" (clique manual do dono no Hub): escolhe uma única superfície,
@@ -5407,5 +5550,220 @@ mod tests {
             liberar_grupos(grupos_do_lote(quatro.clone()), |g| async move { Err(g) }).await;
         assert_eq!(entregues, 0);
         assert_eq!(voltar, quatro);
+    }
+
+    #[test]
+    fn pick_vigia_desktop_surface_ignores_self_chat_and_respects_os_quiet() {
+        let sit = canais::Situacao::default();
+        let all = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        assert_eq!(
+            pick_vigia_desktop_surface(all, &sit, true),
+            Some(Surface::Island)
+        );
+
+        let toast_only = SurfaceAvailability {
+            island_available: false,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        assert_eq!(
+            pick_vigia_desktop_surface(toast_only, &sit, true),
+            Some(Surface::Toast)
+        );
+
+        let quiet = SurfaceAvailability {
+            os_quiet: true,
+            ..all
+        };
+        assert_eq!(pick_vigia_desktop_surface(quiet, &sit, true), None);
+    }
+
+    #[test]
+    fn pr_only_batch_routes_to_desktop_when_self_chat_enabled() {
+        let broker = BrokerState::default();
+        let policy = PolicyState::default();
+        let caladas = BTreeMap::new();
+        let sit = canais::Situacao::default();
+        let now = 1_700_000_000_000;
+        let pr_ids = BTreeSet::from(["vigia-pr-1".to_string()]);
+        let pr_pend = Pend {
+            key: "a:vigia-pr-1".into(),
+            what: What::Alert,
+            who: "vigia-pr-1".into(),
+            at_ms: now,
+            start_ms: 0,
+        };
+        let released = vec![silencio::Entregavel {
+            item: pr_pend.clone(),
+            canais: silencio::canais_padrao(Prioridade::Alta),
+        }];
+
+        // Com SelfChat ligado e ilha disponível: lote só de PR vai para Island.
+        let avail_all = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        let plan_island = plan_vigia_com_situacao(
+            &broker, &policy, &released, &caladas, now, ZONE, avail_all, &sit, &pr_ids,
+        );
+        assert_eq!(plan_island.surface, Some(Surface::Island));
+        assert_eq!(plan_island.alerts, 1);
+        assert_eq!(plan_island.alert_items, vec![pr_pend.clone()]);
+        assert!(plan_island.desktop_pr_plan.is_none());
+
+        // Sem ilha, com Toast disponível e SelfChat ligado: vai para Toast.
+        let avail_toast = SurfaceAvailability {
+            island_available: false,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        let plan_toast = plan_vigia_com_situacao(
+            &broker,
+            &policy,
+            &released,
+            &caladas,
+            now,
+            ZONE,
+            avail_toast,
+            &sit,
+            &pr_ids,
+        );
+        assert_eq!(plan_toast.surface, Some(Surface::Toast));
+        assert!(plan_toast.desktop_pr_plan.is_none());
+
+        // Em os_quiet com SelfChat ligado: suprime entrega sem vazar para WhatsApp.
+        let avail_quiet = SurfaceAvailability {
+            os_quiet: true,
+            ..avail_all
+        };
+        let plan_quiet = plan_vigia_com_situacao(
+            &broker,
+            &policy,
+            &released,
+            &caladas,
+            now,
+            ZONE,
+            avail_quiet,
+            &sit,
+            &pr_ids,
+        );
+        assert_eq!(plan_quiet.surface, None);
+        assert!(plan_quiet.is_empty());
+        assert!(plan_quiet.desktop_pr_plan.is_none());
+    }
+
+    #[test]
+    fn mixed_batch_selects_self_chat_and_builds_desktop_pr_plan() {
+        let broker = BrokerState::default();
+        let policy = PolicyState::default();
+        let caladas = BTreeMap::new();
+        let sit = canais::Situacao::default();
+        let now = 1_700_000_000_000;
+        let pr_ids = BTreeSet::from(["vigia-pr-1".to_string()]);
+        let pr_pend = Pend {
+            key: "a:vigia-pr-1".into(),
+            what: What::Alert,
+            who: "vigia-pr-1".into(),
+            at_ms: now,
+            start_ms: 0,
+        };
+        let ci_pend = Pend {
+            key: "a:vigia-ci-1".into(),
+            what: What::Alert,
+            who: "vigia-ci-1".into(),
+            at_ms: now,
+            start_ms: 0,
+        };
+        let released = vec![
+            silencio::Entregavel {
+                item: ci_pend.clone(),
+                canais: silencio::canais_padrao(Prioridade::Alta),
+            },
+            silencio::Entregavel {
+                item: pr_pend.clone(),
+                canais: silencio::canais_padrao(Prioridade::Alta),
+            },
+        ];
+
+        // Lote misto com SelfChat ligado e ilha disponível: SelfChat + desktop_pr_plan na Island.
+        let avail_all = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        let plan = plan_vigia_com_situacao(
+            &broker, &policy, &released, &caladas, now, ZONE, avail_all, &sit, &pr_ids,
+        );
+        assert_eq!(plan.surface, Some(Surface::SelfChat));
+        assert_eq!(plan.alerts, 2);
+        let pr_plan = plan
+            .desktop_pr_plan
+            .as_deref()
+            .expect("desktop_pr_plan esperado em lote misto");
+        assert_eq!(pr_plan.surface, Some(Surface::Island));
+        assert_eq!(pr_plan.alerts, 1);
+        assert_eq!(pr_plan.alert_items, vec![pr_pend.clone()]);
+        assert!(pr_plan.allow_toast);
+        assert!(pr_plan.desktop_pr_plan.is_none());
+
+        // Sem ilha e PR sem permissão de Toast (mesmo com o outro item permitindo Toast): não cria Toast.
+        let released_no_pr_toast = vec![
+            silencio::Entregavel {
+                item: ci_pend,
+                canais: silencio::canais_padrao(Prioridade::Alta),
+            },
+            silencio::Entregavel {
+                item: pr_pend,
+                canais: vec![silencio::Canal::Ilha],
+            },
+        ];
+        let avail_toast_only = SurfaceAvailability {
+            island_available: false,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        let plan_no_toast = plan_vigia_com_situacao(
+            &broker,
+            &policy,
+            &released_no_pr_toast,
+            &caladas,
+            now,
+            ZONE,
+            avail_toast_only,
+            &sit,
+            &pr_ids,
+        );
+        assert_eq!(plan_no_toast.surface, Some(Surface::SelfChat));
+        assert!(plan_no_toast.desktop_pr_plan.is_none());
+
+        // Em os_quiet: itens não-PR continuam no SelfChat e PR não gera plano desktop nem vaza.
+        let avail_quiet = SurfaceAvailability {
+            os_quiet: true,
+            ..avail_all
+        };
+        let plan_quiet = plan_vigia_com_situacao(
+            &broker,
+            &policy,
+            &released,
+            &caladas,
+            now,
+            ZONE,
+            avail_quiet,
+            &sit,
+            &pr_ids,
+        );
+        assert_eq!(plan_quiet.surface, Some(Surface::SelfChat));
+        assert!(plan_quiet.desktop_pr_plan.is_none());
     }
 }

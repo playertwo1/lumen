@@ -2134,6 +2134,15 @@ fn anotar_nao_entregues(state: &mut State, released: &[Pend], now: i64) -> bool 
     mudou
 }
 
+fn desktop_only_vigia_ids(state: &State) -> std::collections::BTreeSet<String> {
+    state
+        .vigias
+        .iter()
+        .filter(|v| v.kind == Kind::PrStatus)
+        .map(|v| v.id.clone())
+        .collect()
+}
+
 async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     // As rotinas aprovadas ligadas ao vigia rodam por conta própria: o laço do vigia não espera por elas.
     for (id, _) in &out.fired {
@@ -2166,7 +2175,11 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         }
         return;
     }
-    let plan = broker::plan_vigia_for_app(app, &out.released, now);
+    let desktop_only_vigias = {
+        let rt = runtime();
+        desktop_only_vigia_ids(&rt.state)
+    };
+    let plan = broker::plan_vigia_for_app(app, &out.released, &desktop_only_vigias, now);
     if plan.is_empty() {
         {
             let mut rt = runtime();
@@ -2288,6 +2301,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         && alerts_msg.is_none()
         && before_msgs.is_empty()
         && after_msgs.is_empty()
+        && plan.desktop_pr_plan.is_none()
     {
         return;
     }
@@ -6234,5 +6248,70 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             !code.contains("aplicar_leitura_pr_em_memoria"),
             "vigia não pode chamar aplicar_leitura_pr_em_memoria"
         );
+    }
+
+    #[test]
+    fn mc10_desktop_only_vigia_ids_inclui_todos_pr_status_e_roteia_para_desktop() {
+        let mut state = State::default();
+        state.vigias.push(Vigia {
+            id: "v-pr-on".into(),
+            kind: Kind::PrStatus,
+            enabled: true,
+            ..Vigia::default()
+        });
+        state.vigias.push(Vigia {
+            id: "v-pr-off".into(),
+            kind: Kind::PrStatus,
+            enabled: false,
+            ..Vigia::default()
+        });
+        state.vigias.push(Vigia {
+            id: "v-ci".into(),
+            kind: Kind::Ci,
+            enabled: true,
+            ..Vigia::default()
+        });
+
+        let ids = desktop_only_vigia_ids(&state);
+        assert!(ids.contains("v-pr-on"));
+        assert!(ids.contains("v-pr-off"));
+        assert!(!ids.contains("v-ci"));
+
+        let broker_state = broker::BrokerState::default();
+        let policy = crate::proativo::politica::PolicyState::default();
+        let caladas = std::collections::BTreeMap::new();
+        let sit = crate::proativo::canais::Situacao::default();
+        let now = 1_700_000_000_000;
+        let avail = broker::SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        let released = vec![crate::proativo::silencio::Entregavel {
+            item: Pend {
+                key: "a:v-pr-off".into(),
+                what: What::Alert,
+                who: "v-pr-off".into(),
+                at_ms: now,
+                start_ms: 0,
+            },
+            canais: crate::proativo::silencio::canais_padrao(
+                crate::proativo::silencio::Prioridade::Alta,
+            ),
+        }];
+        let plan = broker::plan_vigia_com_situacao(
+            &broker_state,
+            &policy,
+            &released,
+            &caladas,
+            now,
+            crate::tasks::model::TODO_TIME_ZONE,
+            avail,
+            &sit,
+            &ids,
+        );
+        assert_eq!(plan.surface, Some(Surface::Island));
+        assert!(plan.desktop_pr_plan.is_none());
     }
 }
