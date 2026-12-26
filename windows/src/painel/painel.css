@@ -2092,7 +2092,12 @@ dialog.pn-zoom::backdrop {
   gap: 3px;
 }
 
+.pn-grid {
+  padding: 2px;
+}
+
 .pn-grid-months {
+  padding: 0 2px;
   font: 500 12px var(--hub-font);
   color: var(--hub-muted);
   white-space: nowrap;
@@ -2111,11 +2116,50 @@ dialog.pn-zoom::backdrop {
   width: 100%;
   max-width: 14px;
   aspect-ratio: 1;
+  padding: 0;
+  border: 1px solid transparent;
+  box-sizing: border-box;
   border-radius: var(--radius-sm);
+  appearance: none;
+  cursor: pointer;
+  position: relative;
+}
+
+.pn-grid-cell[data-level="0"] {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.pn-grid-cell[data-level="1"] {
+  border-color: rgba(255, 255, 255, 0.18);
+}
+
+.pn-grid-cell[data-level="2"] {
+  border-color: rgba(255, 255, 255, 0.3);
+}
+
+.pn-grid-cell[data-level="3"] {
+  border-color: rgba(255, 255, 255, 0.45);
+}
+
+.pn-grid-cell[data-level="4"] {
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+.pn-grid-cell:focus-visible,
+.pn-grid-cell.active {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: 1px;
+  box-shadow: 0 0 0 1px var(--focus-ring-separator);
+  position: relative;
+  z-index: 1;
 }
 
 .pn-grid-cell.empty {
   background: transparent;
+  border-color: transparent;
+  cursor: default;
+  pointer-events: none;
 }
 
 .pn-meta {
