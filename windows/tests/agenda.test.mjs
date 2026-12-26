@@ -618,6 +618,10 @@ test("linhas da Agenda exibem Entrar só com link e Gravar reunião em todas as 
   setLanguage("pt-BR");
   t.after(() => setLanguage("en"));
   const calls = [];
+  t.mock.timers.enable({
+    apis: ["Date"],
+    now: Date.UTC(2026, 11, 25, 15, 0, 0),
+  });
   const now = Date.now();
   internals.invoke = async (cmd, args) => {
     if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
