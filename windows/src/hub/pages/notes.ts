@@ -541,6 +541,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       drawList();
       return;
     }
+    searchBusy = true;
     const dispatch = async () => {
       const seq = ++searchSeq;
       searchBusy = true;
@@ -624,18 +625,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     value: dateFilter,
   }) as HTMLInputElement;
   dateInput.value = dateFilter;
-  dateInput.addEventListener("input", () => {
+  const onDateFilterChange = () => {
+    if (dateInput.value === dateFilter) return;
     dateFilter = dateInput.value;
     persistState();
     runSearch(true);
     drawList();
-  });
-  dateInput.addEventListener("change", () => {
-    dateFilter = dateInput.value;
-    persistState();
-    runSearch(true);
-    drawList();
-  });
+  };
+  dateInput.addEventListener("input", onDateFilterChange);
+  dateInput.addEventListener("change", onDateFilterChange);
 
   function clearAllFilters(focusSearch = true, resetView = false): void {
     cancelSearchTimer();
@@ -1509,6 +1507,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           tab = "transcript";
           highlightedLineId = hit.lineId;
           pendingScrollLineId = hit.lineId;
+        } else {
+          tab = "summary";
+          highlightedLineId = null;
+          pendingScrollLineId = null;
         }
         persistState();
         drawList();
@@ -1546,6 +1548,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     syncSidebarControls();
     if (typing) search.focus();
 
+    if (isSearchActive() && searchBusy) {
+      return;
+    }
+
     if (isSearchActive() && searchHits !== null) {
       redrawPreservingFocus(itemsWrap, () =>
         renderSearchHits(searchHits ?? []),
@@ -1559,7 +1565,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       return;
     }
 
-    if (query.trim() && !searchBusy && !allNotesHydrated) {
+    if (
+      query.trim() &&
+      !searchBusy &&
+      !allNotesHydrated &&
+      typeof FlowBridge.searchNotes !== "function"
+    ) {
       void hydrateAllNotesForSearch();
     }
 

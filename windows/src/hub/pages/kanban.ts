@@ -2727,16 +2727,23 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       visaoHeader?.itens?.find((it) => it.recomendacao.recomendado)
         ?.recomendacao.recomendado?.agente ?? null;
     const filaSummaryMeta = !habilitada
-      ? "Desligada"
+      ? t("Off")
       : mcVisao?.pausa_global
-        ? "Pausa global"
+        ? t("Global pause")
         : pausada
-          ? "Pausada"
-          : headerCount > 0
-            ? headerFirstSuggested
-              ? `${headerCount} na fila · Sugerido: ${headerFirstSuggested}`
-              : `${headerCount} na fila`
-            : "Sem tarefas elegíveis";
+          ? t("Paused")
+          : mcFilaError
+            ? t("Queue error")
+            : mcFilaLoading && !visaoHeader
+              ? t("Checking queue…")
+              : headerCount > 0
+                ? headerFirstSuggested
+                  ? t("{count} in queue · Suggested: {agent}", {
+                      count: String(headerCount),
+                      agent: headerFirstSuggested,
+                    })
+                  : t("{count} in queue", { count: String(headerCount) })
+                : t("No eligible tasks");
 
     const panelBody = h(
       "div",
@@ -2993,15 +3000,18 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       const projetoExistente = mcVisao?.projetos.find(
         (p) => p.repo.toLowerCase() === repo.toLowerCase(),
       );
+      const prevPastaLocal = projetoExistente?.pasta_local ?? null;
+      const prevBaseBranch = projetoExistente?.base_branch ?? null;
+      const prevMcpHabilitado = Boolean(projetoExistente?.mcp_habilitado);
       if (
-        pastaLocal ||
-        baseBranch ||
-        mcpHabilitado !== Boolean(projetoExistente?.mcp_habilitado)
+        pastaLocal !== prevPastaLocal ||
+        baseBranch !== prevBaseBranch ||
+        mcpHabilitado !== prevMcpHabilitado
       ) {
         const projRes = await McBridge.salvarProjeto({
           repo,
-          pasta_local: pastaLocal ?? projetoExistente?.pasta_local ?? null,
-          base_branch: baseBranch ?? projetoExistente?.base_branch ?? null,
+          pasta_local: pastaLocal,
+          base_branch: baseBranch,
           agentes_permitidos: projetoExistente?.agentes_permitidos?.length
             ? projetoExistente.agentes_permitidos
             : ["claude", "codex", "antigravity"],

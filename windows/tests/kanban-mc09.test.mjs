@@ -507,3 +507,165 @@ test("falha ao salvar volta ao estado gravado e mostra o motivo", async (t) => {
   assert.match(texto, /Pausar fila agora/);
   assert.doesNotMatch(texto, /Fila pausada/);
 });
+
+test("badge .kb-tech-fila-meta reflete desligada, pausa global, pausada, carregando, erro, populada e vazia em pt-BR e en", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+    setLanguage("en");
+  });
+
+  const metaOf = (page) =>
+    page.find(".kb-tech-fila-meta")[0]?.textContent ?? "";
+
+  const scenarios = [
+    {
+      name: "off",
+      projeto: { ...projetoFila("dono/piloto"), fila_habilitada: false },
+      pausaGlobal: false,
+      fila: null,
+      expectedPt: "Desligado",
+      expectedEn: "Off",
+    },
+    {
+      name: "global-pause",
+      projeto: projetoFila("dono/piloto"),
+      pausaGlobal: true,
+      fila: null,
+      expectedPt: "Pausa global",
+      expectedEn: "Global pause",
+    },
+    {
+      name: "paused",
+      projeto: { ...projetoFila("dono/piloto"), fila_pausada: true },
+      pausaGlobal: false,
+      fila: null,
+      expectedPt: "Em pausa",
+      expectedEn: "Paused",
+    },
+    {
+      name: "loading",
+      projeto: projetoFila("dono/piloto"),
+      pausaGlobal: false,
+      fila: () => new Promise(() => {}),
+      expectedPt: "Verificando fila…",
+      expectedEn: "Checking queue…",
+    },
+    {
+      name: "error",
+      projeto: projetoFila("dono/piloto"),
+      pausaGlobal: false,
+      fila: () => Promise.reject("erro sintético de leitura"),
+      expectedPt: "Erro na fila",
+      expectedEn: "Queue error",
+    },
+    {
+      name: "populated-suggested",
+      projeto: projetoFila("dono/piloto"),
+      pausaGlobal: false,
+      fila: {
+        repo: "dono/piloto",
+        habilitada: true,
+        pausada: false,
+        pausa_global: false,
+        limite_efetivo: 3,
+        em_andamento: 0,
+        itens: [
+          {
+            task_id: "t-1",
+            titulo: "Tarefa",
+            prioridade: "normal",
+            motivos: [],
+            recomendacao: {
+              recomendado: { agente: "claude", motivo: "melhor margem" },
+              resumo_motivo: "melhor margem",
+              alternativas: [],
+              recusados: [],
+              aviso: null,
+            },
+          },
+        ],
+      },
+      expectedPt: "1 na fila · Sugerido: claude",
+      expectedEn: "1 in queue · Suggested: claude",
+    },
+    {
+      name: "populated-no-agent",
+      projeto: projetoFila("dono/piloto"),
+      pausaGlobal: false,
+      fila: {
+        repo: "dono/piloto",
+        habilitada: true,
+        pausada: false,
+        pausa_global: false,
+        limite_efetivo: 3,
+        em_andamento: 0,
+        itens: [
+          {
+            task_id: "t-1",
+            titulo: "Tarefa",
+            prioridade: "normal",
+            motivos: [],
+            recomendacao: {
+              recomendado: null,
+              resumo_motivo: "sem cota",
+              alternativas: [],
+              recusados: [],
+              aviso: "sem cota",
+            },
+          },
+        ],
+      },
+      expectedPt: "1 na fila",
+      expectedEn: "1 in queue",
+    },
+    {
+      name: "empty",
+      projeto: projetoFila("dono/piloto"),
+      pausaGlobal: false,
+      fila: {
+        repo: "dono/piloto",
+        habilitada: true,
+        pausada: false,
+        pausa_global: false,
+        limite_efetivo: 3,
+        em_andamento: 0,
+        itens: [],
+      },
+      expectedPt: "Sem tarefas elegíveis",
+      expectedEn: "No eligible tasks",
+    },
+  ];
+
+  for (const [locale, key] of [
+    ["pt-BR", "expectedPt"],
+    ["en", "expectedEn"],
+  ]) {
+    setLanguage(locale);
+    for (const sc of scenarios) {
+      setupMock({
+        calls: [],
+        projeto: sc.projeto,
+        filaVisao: typeof sc.fila === "function" ? null : sc.fila,
+      });
+      if (sc.pausaGlobal || typeof sc.fila === "function") {
+        const base = internals.invoke;
+        internals.invoke = async (cmd, args) => {
+          if (cmd === "mc_fila_ler" && typeof sc.fila === "function") {
+            return sc.fila();
+          }
+          const out = await base(cmd, args);
+          if (cmd === "mc_quadro_ler" && sc.pausaGlobal) {
+            return { ...out, pausa_global: true };
+          }
+          return out;
+        };
+      }
+      const page = await abrirTecnico();
+      assert.equal(
+        metaOf(page),
+        sc[key],
+        `${locale} / ${sc.name} deve exibir "${sc[key]}"`,
+      );
+    }
+  }
+});

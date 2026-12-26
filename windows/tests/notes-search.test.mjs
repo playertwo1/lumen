@@ -1,6 +1,6 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { tick as flush } from "./helpers.mjs";
+import { tick as flush, waitFor } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals, resetCalls } from "./tauri.mjs";
 
@@ -72,11 +72,6 @@ function deferred() {
     reject = rej;
   });
   return { promise, resolve, reject };
-}
-
-async function waitDebounce(ms = 200) {
-  await new Promise((r) => setTimeout(r, ms));
-  await flush();
 }
 
 async function mountNotes(t, notesRef, searchHandler) {
@@ -224,7 +219,8 @@ test("filtros combinados enviam view + origin + date + query para notes_search",
   date.fire("change");
   search.value = "ideia";
   search.fire("input");
-  await waitDebounce();
+  await waitFor(() => calls.at(-1)?.query === "ideia");
+  await flush();
 
   const last = calls.at(-1);
   assert.ok(last, "deve ter chamado notes_search");
@@ -423,4 +419,202 @@ test("clicar em hit com lineId abre a nota, muda para transcrição e destaca/ro
   assert.deepEqual(scrolledLineIds, [
     { id: "n2-l2", opts: { block: "center" } },
   ]);
+});
+
+test("digitar na busca não hidrata todas as notas nem re-renderiza hits antigos durante debounce de 150ms", async (t) => {
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  let nextTimerId = 10_000;
+  const pendingDebounce = new Map();
+  t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
+    if (typeof ms === "number" && ms >= 100) {
+      const id = nextTimerId++;
+      pendingDebounce.set(id, () => fn(...args));
+      return id;
+    }
+    return origSetTimeout(fn, ms, ...args);
+  });
+  t.mock.method(globalThis, "clearTimeout", (id) => {
+    if (pendingDebounce.delete(id)) return;
+    return origClearTimeout(id);
+  });
+  const fireDebounce = async () => {
+    const callbacks = [...pendingDebounce.values()];
+    pendingDebounce.clear();
+    for (const cb of callbacks) cb();
+    await flush();
+  };
+
+  const notes = [
+    mkNote("n1", {
+      title: "Primeira nota",
+      start: Date.UTC(2026, 3, 19, 10, 0, 0),
+    }),
+    mkNote("n2", {
+      title: "Segunda nota",
+      start: Date.UTC(2026, 3, 18, 10, 0, 0),
+    }),
+  ];
+  const searchCalls = [];
+  const { page, invoked } = await mountNotes(t, notes, (req) => {
+    searchCalls.push(req);
+    return [
+      {
+        id: "n2",
+        title: "Segunda nota",
+        origin: "meeting",
+        start: Date.UTC(2026, 3, 18, 10, 0, 0),
+        snippet: `Match para ${req.query}`,
+        highlights: [],
+        matchedField: "summary",
+        lineId: null,
+        needsReview: false,
+      },
+    ];
+  });
+
+  const fullCallsCount = () =>
+    invoked.filter(([cmd]) => cmd === "notes_get").length;
+  const beforeFull = fullCallsCount();
+  const searchInput = page.querySelector(".notes-search-input");
+
+  // Primeira letra: não deve disparar notes_get para hidratar outras notas durante o debounce.
+  searchInput.value = "a";
+  searchInput.fire("input");
+  await flush();
+  assert.equal(
+    pendingDebounce.size,
+    1,
+    "debounce de 150ms deve estar pendente",
+  );
+  assert.equal(
+    fullCallsCount(),
+    beforeFull,
+    "não deve hidratar notas completas durante debounce",
+  );
+  assert.equal(searchCalls.length, 0, "ainda dentro do debounce de 150ms");
+
+  // Dispara debounce da primeira busca.
+  await fireDebounce();
+  assert.equal(searchCalls.length, 1);
+  const firstHitNode = page.querySelector(".notes-search-hit");
+  assert.ok(firstHitNode);
+
+  // Nova letra durante novo debounce: não deve reconstruir o nó antigo antes da resposta nova.
+  searchInput.value = "ab";
+  searchInput.fire("input");
+  await flush();
+  assert.equal(pendingDebounce.size, 1, "novo debounce de 150ms pendente");
+  assert.equal(
+    page.querySelector(".notes-search-hit"),
+    firstHitNode,
+    "não deve desmontar/re-renderizar hits obsoletos durante debounce",
+  );
+  assert.equal(
+    fullCallsCount(),
+    beforeFull,
+    "continua sem hidratar todas as notas",
+  );
+
+  await fireDebounce();
+  assert.equal(searchCalls.length, 2);
+  assert.match(
+    page.querySelector(".notes-search-hit").textContent,
+    /Match para ab/,
+  );
+});
+
+test("dateInput dispara apenas uma busca quando input e change ocorrem com o mesmo valor", async (t) => {
+  const notes = [
+    mkNote("n1", {
+      title: "Primeira nota",
+      start: Date.UTC(2026, 3, 19, 10, 0, 0),
+    }),
+  ];
+  const searchCalls = [];
+  const { page } = await mountNotes(t, notes, (req) => {
+    searchCalls.push(req);
+    return [];
+  });
+
+  const dateInput = page.querySelector(".notes-filter-date");
+  dateInput.value = "2026-04-18";
+  dateInput.fire("input");
+  dateInput.fire("change");
+  await flush();
+
+  assert.equal(
+    searchCalls.length,
+    1,
+    "input + change com mesma data deve disparar apenas uma chamada notes_search",
+  );
+  assert.equal(searchCalls[0].date, "2026-04-18");
+});
+
+test("clicar em hit sem lineId após hit de transcrição volta para a aba Resumo e limpa destaque", async (t) => {
+  const notes = [
+    mkNote("n1", {
+      title: "Primeira nota",
+      start: Date.UTC(2026, 3, 19, 10, 0, 0),
+      summary: "Resumo da primeira nota",
+    }),
+    mkNote("n2", {
+      title: "Segunda nota",
+      start: Date.UTC(2026, 3, 18, 10, 0, 0),
+      lines: [
+        { id: "n2-l1", speaker: "A", text: "Introdução", ts: 1 },
+        { id: "n2-l2", speaker: "B", text: "Trecho na transcrição", ts: 2 },
+      ],
+    }),
+  ];
+  const { page } = await mountNotes(t, notes, () => [
+    {
+      id: "n2",
+      title: "Segunda nota",
+      origin: "meeting",
+      start: Date.UTC(2026, 3, 18, 10, 0, 0),
+      snippet: "Trecho na transcrição",
+      highlights: [],
+      matchedField: "transcript",
+      lineId: "n2-l2",
+      needsReview: false,
+    },
+    {
+      id: "n1",
+      title: "Primeira nota",
+      origin: "idea",
+      start: Date.UTC(2026, 3, 19, 10, 0, 0),
+      snippet: "Trecho no resumo",
+      highlights: [],
+      matchedField: "summary",
+      lineId: null,
+      needsReview: false,
+    },
+  ]);
+
+  const dateInput = page.querySelector(".notes-filter-date");
+  dateInput.value = "2026-04-18";
+  dateInput.fire("change");
+  await flush();
+
+  const hits = page.querySelectorAll(".notes-search-hit");
+  assert.equal(hits.length, 2);
+
+  // 1. Clica no hit com lineId -> abre aba transcrição.
+  hits[0].fire("click");
+  await flush();
+  assert.ok(
+    page
+      .querySelector(".hub-note-detail")
+      .querySelectorAll(".hub-line")
+      .some((el) => el.getAttribute("data-line-id") === "n2-l2"),
+  );
+
+  // 2. Clica no hit sem lineId -> volta para aba resumo sem linhas de transcrição destacadas.
+  const hitsAfter = page.querySelectorAll(".notes-search-hit");
+  hitsAfter[1].fire("click");
+  await flush();
+  const detail = page.querySelector(".hub-note-detail");
+  assert.equal(detail.querySelectorAll(".hub-line").length, 0);
+  assert.match(detail.textContent, /Resumo da primeira nota/);
 });
