@@ -13167,6 +13167,24 @@
     "Enter · Copy": {
       "pt-BR": "Enter · Copiar"
     },
+    "Calculator": {
+      "pt-BR": "Calculadora"
+    },
+    "Calculation": {
+      "pt-BR": "Cálculo"
+    },
+    "Percentage calculation": {
+      "pt-BR": "Cálculo de porcentagem"
+    },
+    "Unit conversion": {
+      "pt-BR": "Conversão de unidade"
+    },
+    "Copy result": {
+      "pt-BR": "Copiar resultado"
+    },
+    "Copy equation": {
+      "pt-BR": "Copiar equação"
+    },
     "Filter results by category": {
       "pt-BR": "Filtrar resultados por categoria"
     },

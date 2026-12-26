@@ -10,6 +10,8 @@ export const HUB_ICONS: Record<string, string> = {
   record:
     "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",
   chart: "M5 20v-7M10 20V6M15 20v-9M20 20V9",
+  calculator:
+    "M5.5 3.5h13a1.5 1.5 0 0 1 1.5 1.5v14a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 19V5a1.5 1.5 0 0 1 1.5-1.5zM7.5 7.5h9M8 12h.01M12 12h.01M16 12h.01M8 16h.01M12 16h.01M16 16h.01",
   book: "M5 4.5h10a3 3 0 0 1 3 3V20H8a3 3 0 0 1-3-3V4.5zM5 17a3 3 0 0 1 3-3h10",
   bolt: "M13 3 5 13h6l-1 8 8-10h-6l1-8z",
   // Command buttons of the pill (mochi/buttons.rs), drawn like the rest: strokes, no fill.
