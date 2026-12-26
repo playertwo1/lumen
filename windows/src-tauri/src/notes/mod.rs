@@ -2379,8 +2379,127 @@ fn build_search_snippet(raw: &str, terms: &[&str]) -> (String, Vec<[usize; 2]>) 
     (snippet, highlights)
 }
 
-fn count_matched_terms(folded_text: &str, terms: &[&str]) -> usize {
-    terms.iter().filter(|t| folded_text.contains(*t)).count()
+struct BestFieldMatch {
+    score: u8,
+    matched: usize,
+    field: &'static str,
+    line_id: Option<String>,
+    text: String,
+}
+
+struct NoteMatchAccumulator {
+    total_terms: usize,
+    seen_count: usize,
+    seen_mask: u64,
+    seen_overflow: Vec<bool>,
+    best: Option<BestFieldMatch>,
+}
+
+impl NoteMatchAccumulator {
+    fn new(total_terms: usize) -> Self {
+        let seen_overflow = if total_terms > 64 {
+            vec![false; total_terms - 64]
+        } else {
+            Vec::new()
+        };
+        Self {
+            total_terms,
+            seen_count: 0,
+            seen_mask: 0,
+            seen_overflow,
+            best: None,
+        }
+    }
+
+    fn mark_term(&mut self, idx: usize) {
+        if idx < 64 {
+            let bit = 1u64 << idx;
+            if (self.seen_mask & bit) == 0 {
+                self.seen_mask |= bit;
+                self.seen_count += 1;
+            }
+        } else {
+            let slot = &mut self.seen_overflow[idx - 64];
+            if !*slot {
+                *slot = true;
+                self.seen_count += 1;
+            }
+        }
+    }
+
+    fn all_seen(&self) -> bool {
+        self.seen_count == self.total_terms
+    }
+
+    fn count_and_mark(&mut self, folded_text: &str, terms: &[&str]) -> usize {
+        let mut matched = 0usize;
+        for (idx, term) in terms.iter().enumerate() {
+            if folded_text.contains(*term) {
+                matched += 1;
+                self.mark_term(idx);
+            }
+        }
+        matched
+    }
+
+    fn consider(
+        &mut self,
+        base_score: u8,
+        field: &'static str,
+        line_id: Option<&str>,
+        matched: usize,
+        make_text: impl FnOnce() -> String,
+    ) {
+        if matched == 0 {
+            return;
+        }
+        let score = if matched == self.total_terms {
+            base_score
+        } else {
+            base_score.saturating_sub(7)
+        };
+        let better = match self.best.as_ref() {
+            None => true,
+            Some(prev) => score > prev.score || (score == prev.score && matched > prev.matched),
+        };
+        if better {
+            self.best = Some(BestFieldMatch {
+                score,
+                matched,
+                field,
+                line_id: line_id.filter(|id| !id.is_empty()).map(str::to_string),
+                text: make_text(),
+            });
+        }
+    }
+
+    fn can_exit_before(&self, next_base_score: u8) -> bool {
+        if !self.all_seen() {
+            return false;
+        }
+        match self.best.as_ref() {
+            Some(prev) => {
+                prev.score > next_base_score
+                    || (prev.score == next_base_score && prev.matched == self.total_terms)
+            }
+            None => false,
+        }
+    }
+
+    fn finish(self) -> Option<(u8, &'static str, Option<String>, String)> {
+        if !self.all_seen() {
+            return None;
+        }
+        self.best.map(|b| (b.score, b.field, b.line_id, b.text))
+    }
+}
+
+struct SearchCandidate {
+    note_idx: usize,
+    score: u8,
+    matched_field: &'static str,
+    line_id: Option<String>,
+    raw_snippet: Option<String>,
 }
 
 fn best_match_in_note(
@@ -2388,109 +2507,134 @@ fn best_match_in_note(
     collapsed_query: &str,
     terms: &[&str],
 ) -> Option<(u8, &'static str, Option<String>, String)> {
-    let mut best: Option<(u8, usize, &'static str, Option<String>, String)> = None;
-    let mut consider =
-        |base_score: u8, field: &'static str, line_id: Option<String>, text: &str| {
-            let folded = fold_pt(text);
-            let matched = count_matched_terms(&folded, terms);
-            if matched == 0 {
-                return;
-            }
-            let all_matched = matched == terms.len();
-            let score = if all_matched {
-                base_score
-            } else {
-                base_score.saturating_sub(7)
-            };
-            let better = match best.as_ref() {
-                None => true,
-                Some((b_score, b_matched, _, _, _)) => {
-                    score > *b_score || (score == *b_score && matched > *b_matched)
-                }
-            };
-            if better {
-                best = Some((score, matched, field, line_id, text.to_string()));
-            }
-        };
-
-    let folded_title = fold_pt(note.title.trim())
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    if !folded_title.is_empty() && folded_title == collapsed_query {
+    let folded_title = fold_pt(&note.title);
+    if !collapsed_query.is_empty()
+        && folded_title
+            .split_whitespace()
+            .eq(collapsed_query.split_whitespace())
+    {
         return Some((100, "title", None, note.title.clone()));
     }
 
+    let mut acc = NoteMatchAccumulator::new(terms.len());
+
     // Nunca inclui `note.error` ou `note.audio_notice` na busca ou no snippet.
-    consider(90, "title", None, &note.title);
+    let title_matched = acc.count_and_mark(&folded_title, terms);
+    acc.consider(90, "title", None, title_matched, || note.title.clone());
+
+    if acc.can_exit_before(75) {
+        return acc.finish();
+    }
     if let Some(summary) = note.summary.as_deref() {
-        consider(75, "summary", None, summary);
+        let folded = fold_pt(summary);
+        let matched = acc.count_and_mark(&folded, terms);
+        acc.consider(75, "summary", None, matched, || summary.to_string());
+    }
+
+    if acc.can_exit_before(73) {
+        return acc.finish();
     }
     for point in &note.key_points {
-        consider(73, "key_point", None, point);
+        let folded = fold_pt(point);
+        let matched = acc.count_and_mark(&folded, terms);
+        acc.consider(73, "key_point", None, matched, || point.clone());
+        if acc.can_exit_before(73) {
+            return acc.finish();
+        }
+    }
+
+    if acc.can_exit_before(71) {
+        return acc.finish();
     }
     for todo in &note.todos {
-        consider(71, "todo", None, &todo.text);
+        let folded = fold_pt(&todo.text);
+        let matched = acc.count_and_mark(&folded, terms);
+        acc.consider(71, "todo", None, matched, || todo.text.clone());
+        if acc.can_exit_before(71) {
+            return acc.finish();
+        }
+    }
+
+    if acc.can_exit_before(55) {
+        return acc.finish();
     }
     for line in &note.lines {
-        let lid = (!line.id.is_empty()).then(|| line.id.clone());
-        consider(55, "line", lid, &line.text);
+        let folded = fold_pt(&line.text);
+        let matched = acc.count_and_mark(&folded, terms);
+        acc.consider(55, "line", Some(&line.id), matched, || line.text.clone());
+        if acc.can_exit_before(55) {
+            return acc.finish();
+        }
+    }
+
+    if acc.can_exit_before(35) {
+        return acc.finish();
     }
     for comment in &note.comments {
-        let combined = if comment.character_name.trim().is_empty() {
-            comment.content.clone()
+        let has_author = !comment.character_name.trim().is_empty();
+        let folded_name = if has_author {
+            fold_pt(&comment.character_name)
         } else {
-            format!("{}: {}", comment.character_name, comment.content)
+            String::new()
         };
-        consider(35, "comment", None, &combined);
+        let folded_content = fold_pt(&comment.content);
+        let mut matched = 0usize;
+        for (idx, term) in terms.iter().enumerate() {
+            if (has_author && folded_name.contains(*term)) || folded_content.contains(*term) {
+                matched += 1;
+                acc.mark_term(idx);
+            }
+        }
+        acc.consider(35, "comment", None, matched, || {
+            if has_author {
+                format!("{}: {}", comment.character_name, comment.content)
+            } else {
+                comment.content.clone()
+            }
+        });
+        if acc.can_exit_before(35) {
+            return acc.finish();
+        }
+    }
+
+    if acc.can_exit_before(20) {
+        return acc.finish();
     }
     for speaker in &note.speakers {
-        consider(20, "speaker", None, &speaker.name);
+        let folded = fold_pt(&speaker.name);
+        let matched = acc.count_and_mark(&folded, terms);
+        acc.consider(20, "speaker", None, matched, || speaker.name.clone());
+        if acc.can_exit_before(20) {
+            return acc.finish();
+        }
     }
 
-    best.map(|(score, _, field, line_id, text)| (score, field, line_id, text))
-}
-
-fn note_matches_all_terms(note: &Note, terms: &[&str]) -> bool {
-    let mut parts: Vec<&str> = Vec::with_capacity(
-        4 + note.key_points.len()
-            + note.todos.len()
-            + note.speakers.len()
-            + note.lines.len()
-            + note.comments.len() * 2,
-    );
-    parts.push(&note.title);
-    if let Some(summary) = note.summary.as_deref() {
-        parts.push(summary);
-    }
-    for p in &note.key_points {
-        parts.push(p);
-    }
-    for todo in &note.todos {
-        parts.push(&todo.text);
-    }
-    for s in &note.speakers {
-        parts.push(&s.name);
-    }
-    for l in &note.lines {
-        parts.push(&l.text);
-    }
-    for c in &note.comments {
-        parts.push(&c.character_name);
-        parts.push(&c.content);
-    }
-    let folded_all = fold_pt(&parts.join("\n"));
-    terms.iter().all(|term| folded_all.contains(term))
+    acc.finish()
 }
 
 fn default_note_snippet(note: &Note) -> String {
-    if let Some(summary) = note.summary.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+    if let Some(summary) = note
+        .summary
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
         return summary.to_string();
     }
-    if let Some(point) = note.key_points.iter().map(|s| s.trim()).find(|s| !s.is_empty()) {
+    if let Some(point) = note
+        .key_points
+        .iter()
+        .map(|s| s.trim())
+        .find(|s| !s.is_empty())
+    {
         return point.to_string();
     }
-    if let Some(line) = note.lines.iter().map(|l| l.text.trim()).find(|s| !s.is_empty()) {
+    if let Some(line) = note
+        .lines
+        .iter()
+        .map(|l| l.text.trim())
+        .find(|s| !s.is_empty())
+    {
         return line.to_string();
     }
     String::new()
@@ -2524,10 +2668,13 @@ pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchH
             terms.push(word);
         }
     }
-    let collapsed_query = folded_query.split_whitespace().collect::<Vec<_>>().join(" ");
+    let collapsed_query = folded_query
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
 
-    let mut hits: Vec<NoteSearchHit> = Vec::new();
-    for note in notes {
+    let mut candidates: Vec<SearchCandidate> = Vec::new();
+    for (note_idx, note) in notes.iter().enumerate() {
         if !note_matches_view(note, &input.view) {
             continue;
         }
@@ -2541,9 +2688,53 @@ pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchH
         }
 
         if terms.is_empty() {
-            let raw = default_note_snippet(note);
-            let (snippet, _) = build_search_snippet(&raw, &[]);
-            hits.push(NoteSearchHit {
+            candidates.push(SearchCandidate {
+                note_idx,
+                score: 0,
+                matched_field: "",
+                line_id: None,
+                raw_snippet: None,
+            });
+            continue;
+        }
+
+        let Some((score, matched_field, line_id, raw_snippet)) =
+            best_match_in_note(note, &collapsed_query, &terms)
+        else {
+            continue;
+        };
+        candidates.push(SearchCandidate {
+            note_idx,
+            score,
+            matched_field,
+            line_id,
+            raw_snippet: Some(raw_snippet),
+        });
+    }
+
+    candidates.sort_by(|a, b| {
+        let note_a = &notes[a.note_idx];
+        let note_b = &notes[b.note_idx];
+        b.score
+            .cmp(&a.score)
+            .then_with(|| note_b.start.cmp(&note_a.start))
+            .then_with(|| note_a.id.cmp(&note_b.id))
+    });
+    candidates.truncate(limit);
+
+    candidates
+        .into_iter()
+        .map(|cand| {
+            let note = &notes[cand.note_idx];
+            let (snippet, highlights) = match cand.raw_snippet {
+                Some(raw) => build_search_snippet(&raw, &terms),
+                None => {
+                    let raw = default_note_snippet(note);
+                    let (snippet, _) = build_search_snippet(&raw, &[]);
+                    (snippet, Vec::new())
+                }
+            };
+            NoteSearchHit {
                 id: note.id.clone(),
                 title: note.title.clone(),
                 start: note.start,
@@ -2551,54 +2742,31 @@ pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchH
                 status: note.status,
                 review: note.review,
                 origin: note.origin.clone(),
-                matched_field: String::new(),
-                line_id: None,
+                matched_field: cand.matched_field.to_string(),
+                line_id: cand.line_id,
                 snippet,
-                highlights: Vec::new(),
-                score: 0,
-            });
-            continue;
-        }
-
-        if !note_matches_all_terms(note, &terms) {
-            continue;
-        }
-        let Some((score, matched_field, line_id, raw_snippet)) =
-            best_match_in_note(note, &collapsed_query, &terms)
-        else {
-            continue;
-        };
-        let (snippet, highlights) = build_search_snippet(&raw_snippet, &terms);
-        hits.push(NoteSearchHit {
-            id: note.id.clone(),
-            title: note.title.clone(),
-            start: note.start,
-            start_local: note.start_local.clone(),
-            status: note.status,
-            review: note.review,
-            origin: note.origin.clone(),
-            matched_field: matched_field.to_string(),
-            line_id,
-            snippet,
-            highlights,
-            score,
-        });
-    }
-
-    hits.sort_by(|a, b| {
-        b.score
-            .cmp(&a.score)
-            .then_with(|| b.start.cmp(&a.start))
-            .then_with(|| a.id.cmp(&b.id))
-    });
-    hits.truncate(limit);
-    hits
+                highlights,
+                score: cand.score,
+            }
+        })
+        .collect()
 }
 
 #[tauri::command]
-pub fn notes_search(taker: State<Arc<NoteTaker>>, input: NotesSearchQuery) -> Vec<NoteSearchHit> {
-    let notes = taker.notes.lock_or_recover();
-    search_notes(&notes, &input)
+pub async fn notes_search(
+    taker: State<'_, Arc<NoteTaker>>,
+    input: NotesSearchQuery,
+) -> Result<Vec<NoteSearchHit>, String> {
+    let taker = Arc::clone(&taker);
+    tauri::async_runtime::spawn_blocking(move || {
+        let notes = {
+            let guard = taker.notes.lock_or_recover();
+            guard.clone()
+        };
+        search_notes(&notes, &input)
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -4801,13 +4969,7 @@ mod search_tests {
         let highlighted: Vec<String> = hit
             .highlights
             .iter()
-            .map(|&[s, e]| {
-                hit.snippet
-                    .chars()
-                    .skip(s)
-                    .take(e - s)
-                    .collect::<String>()
-            })
+            .map(|&[s, e]| hit.snippet.chars().skip(s).take(e - s).collect::<String>())
             .collect();
         assert_eq!(highlighted, vec!["Ação", "Reunião"]);
     }
@@ -4993,7 +5155,14 @@ mod search_tests {
     #[test]
     fn enforces_default_and_max_limit_and_requires_all_terms() {
         let notes: Vec<Note> = (0..220)
-            .map(|i| mk(&format!("n-{i:03}"), &format!("Nota comum {i}"), i as u64, "2026-12-20 10:00"))
+            .map(|i| {
+                mk(
+                    &format!("n-{i:03}"),
+                    &format!("Nota comum {i}"),
+                    i as u64,
+                    "2026-12-20 10:00",
+                )
+            })
             .collect();
 
         let default_res = search_notes(
@@ -5033,5 +5202,233 @@ mod search_tests {
             },
         );
         assert!(invalid_date.is_empty());
+    }
+
+    #[test]
+    fn matches_terms_spread_across_different_fields_and_picks_highest_tier() {
+        // Termo 1 no título (parcial 83), termo 2 apenas no falante (20).
+        let mut n_title_speaker = mk("ts1", "Planejamento anual", 1000, "2026-12-20 10:00");
+        n_title_speaker.speakers = vec![Speaker {
+            id: "sp1".into(),
+            name: "Mariana".into(),
+            color: 0,
+            is_me: false,
+        }];
+        let hits = search_notes(
+            &[n_title_speaker],
+            &NotesSearchQuery {
+                query: "planejamento mariana".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].matched_field, "title");
+        assert_eq!(hits[0].score, 83);
+
+        // Termo 1 no resumo (parcial 68), mas key_point contém ambos (73 > 68):
+        // não pode sair cedo antes de key_points.
+        let mut n_summary_vs_kp = mk("sk1", "Nota sem match", 2000, "2026-12-20 10:00");
+        n_summary_vs_kp.summary = Some("Resumo sobre arquitetura.".into());
+        n_summary_vs_kp.key_points = vec![
+            "Ponto apenas com prazo.".into(),
+            "Arquitetura definida com prazo fechado.".into(),
+        ];
+        let hits = search_notes(
+            &[n_summary_vs_kp],
+            &NotesSearchQuery {
+                query: "arquitetura prazo".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].matched_field, "key_point");
+        assert_eq!(hits[0].score, 73);
+        assert_eq!(hits[0].snippet, "Arquitetura definida com prazo fechado.");
+    }
+
+    #[test]
+    fn exact_title_with_extra_whitespace_and_tier_early_exit_preserve_ranking() {
+        let mut n_exact_ws = mk(
+            "ew1",
+            "  Reunião   de   Produto  ",
+            1000,
+            "2026-12-20 10:00",
+        );
+        n_exact_ws.summary = Some("Reunião de Produto no resumo".into());
+        let exact_hits = search_notes(
+            &[n_exact_ws],
+            &NotesSearchQuery {
+                query: "reuniao   de produto".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(exact_hits.len(), 1);
+        assert_eq!(exact_hits[0].score, 100);
+        assert_eq!(exact_hits[0].matched_field, "title");
+
+        // Match parcial no título (83) + segundo termo no resumo (68) vence key_point completo (73).
+        let mut n_partial_title_wins = mk("pt1", "Entrega Q4", 2000, "2026-12-20 10:00");
+        n_partial_title_wins.summary = Some("Detalhe da migração.".into());
+        n_partial_title_wins.key_points = vec!["Entrega Q4 com migração completa.".into()];
+        let partial_hits = search_notes(
+            &[n_partial_title_wins],
+            &NotesSearchQuery {
+                query: "entrega migracao".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(partial_hits.len(), 1);
+        assert_eq!(partial_hits[0].matched_field, "title");
+        assert_eq!(partial_hits[0].score, 83);
+    }
+
+    #[test]
+    fn formats_comment_author_only_when_non_blank_and_matches_across_author_and_content() {
+        let mut n_named = mk("cn1", "Nota A", 1000, "2026-12-20 10:00");
+        n_named.comments = vec![personas::NoteComment {
+            id: "cm1".into(),
+            character_id: "p1".into(),
+            character_name: "Beatriz".into(),
+            author_kind: "persona".into(),
+            content: "Validar cronograma final.".into(),
+            reply_to_id: None,
+            created_at: 1100,
+        }];
+        let mut n_anon = mk("ca1", "Nota B", 2000, "2026-12-20 10:00");
+        n_anon.comments = vec![personas::NoteComment {
+            id: "cm2".into(),
+            character_id: "p2".into(),
+            character_name: "   ".into(),
+            author_kind: "user".into(),
+            content: "Validar cronograma sem autor.".into(),
+            reply_to_id: None,
+            created_at: 2100,
+        }];
+
+        // Multi-termo dividido entre character_name e content no mesmo comentário -> score 35.
+        let named_hits = search_notes(
+            &[n_named],
+            &NotesSearchQuery {
+                query: "beatriz cronograma".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(named_hits.len(), 1);
+        assert_eq!(named_hits[0].matched_field, "comment");
+        assert_eq!(named_hits[0].score, 35);
+        assert_eq!(named_hits[0].snippet, "Beatriz: Validar cronograma final.");
+
+        // Comentário sem character_name não adiciona prefixo ": ".
+        let anon_hits = search_notes(
+            &[n_anon],
+            &NotesSearchQuery {
+                query: "cronograma autor".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(anon_hits.len(), 1);
+        assert_eq!(anon_hits[0].matched_field, "comment");
+        assert_eq!(anon_hits[0].score, 35);
+        assert_eq!(anon_hits[0].snippet, "Validar cronograma sem autor.");
+    }
+
+    #[test]
+    fn empty_query_truncates_before_snippet_generation_and_preserves_order() {
+        let notes: Vec<Note> = (0..30)
+            .map(|i| {
+                let mut n = mk(
+                    &format!("e-{i:02}"),
+                    &format!("Nota {i}"),
+                    (i as u64) * 100,
+                    "2026-12-20 10:00",
+                );
+                n.summary = Some(format!("Resumo da nota {i} com conteúdo sintético."));
+                n
+            })
+            .collect();
+
+        let hits = search_notes(
+            &notes,
+            &NotesSearchQuery {
+                query: String::new(),
+                limit: Some(5),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 5);
+        let ids: Vec<&str> = hits.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids, vec!["e-29", "e-28", "e-27", "e-26", "e-25"]);
+        assert_eq!(hits[0].matched_field, "");
+        assert_eq!(hits[0].score, 0);
+        assert!(hits[0].highlights.is_empty());
+        assert_eq!(hits[0].snippet, "Resumo da nota 29 com conteúdo sintético.");
+    }
+
+    #[test]
+    #[ignore = "benchmark sintético repetível para medir latência de search_notes"]
+    fn bench_search_notes_synthetic_corpus() {
+        let notes: Vec<Note> = (0..250)
+            .map(|i| {
+                let mut n = mk(
+                    &format!("bench-{i:04}"),
+                    &format!("Reunião de alinhamento sprint {i}"),
+                    1_700_000_000_000 + (i as u64) * 60_000,
+                    "2026-12-20 10:00",
+                );
+                n.summary = Some(format!(
+                    "Resumo sintético da nota {i} tratando de métricas, orçamento e entregas."
+                ));
+                n.key_points = vec![
+                    format!("Ponto-chave A da sprint {i} sobre estabilidade."),
+                    format!("Ponto-chave B da sprint {i} sobre revisão técnica."),
+                ];
+                n.lines = (0..40)
+                    .map(|j| Line {
+                        id: format!("l-{i}-{j}"),
+                        speaker: "me".into(),
+                        start: (j as f64) * 5.0,
+                        end: (j as f64) * 5.0 + 4.0,
+                        text: format!(
+                            "Trecho sintético {j} da reunião {i} discutindo arquitetura, desempenho e próximas ações do time."
+                        ),
+                    })
+                    .collect();
+                n
+            })
+            .collect();
+
+        let queries = [
+            NotesSearchQuery {
+                query: "reuniao sprint".into(),
+                limit: Some(50),
+                ..Default::default()
+            },
+            NotesSearchQuery {
+                query: "arquitetura desempenho".into(),
+                limit: Some(50),
+                ..Default::default()
+            },
+            NotesSearchQuery {
+                query: String::new(),
+                limit: Some(50),
+                ..Default::default()
+            },
+        ];
+
+        let started = std::time::Instant::now();
+        let mut total_hits = 0usize;
+        for _ in 0..20 {
+            for q in &queries {
+                total_hits += search_notes(&notes, q).len();
+            }
+        }
+        let elapsed = started.elapsed();
+        assert!(total_hits > 0);
+        eprintln!(
+            "bench_search_notes_synthetic_corpus: 60 queries over {} notes ({} total hits) in {:?}",
+            notes.len(),
+            total_hits,
+            elapsed
+        );
     }
 }
