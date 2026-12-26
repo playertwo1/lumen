@@ -310,9 +310,7 @@ fn ensure_single_primary_with_guards(personas: &mut [PersonaProfile], guards: &P
             .find(|p| p.enabled && !is_id_synced(&p.id, guards))
         {
             first_enabled.is_primary_companion = true;
-        } else if let Some(first_local) = personas
-            .iter_mut()
-            .find(|p| !is_id_synced(&p.id, guards))
+        } else if let Some(first_local) = personas.iter_mut().find(|p| !is_id_synced(&p.id, guards))
         {
             first_local.is_primary_companion = true;
         }

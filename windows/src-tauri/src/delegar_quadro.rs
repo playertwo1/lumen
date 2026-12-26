@@ -602,12 +602,7 @@ pub fn encerrar_cartao(id: &str) -> bool {
     if let Some(enc) = enc {
         if let Some(task_id) = enc.task_id {
             crate::mc_quadro::store_global().registrar_fim_sessao(&task_id, true, ts);
-            crate::mc_delegar::store_global().encerrar_por_sessao(
-                &enc.card_id,
-                &task_id,
-                true,
-                ts,
-            );
+            crate::mc_delegar::store_global().encerrar_por_sessao(&enc.card_id, &task_id, true, ts);
         }
         avisar_hub();
         return true;

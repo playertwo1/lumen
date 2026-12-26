@@ -2010,14 +2010,15 @@ async fn handle_propor_instrucao_sessao(
                         let snap_pos = delegacao_clone
                             .sessoes
                             .finalizar_turno(&sessao_id_task, &res);
-                        let resumo = snap_pos
-                            .and_then(|s| s.ultimo_resultado)
-                            .unwrap_or_else(|| {
-                                crate::sessao_agente::sanitizar_resultado(
-                                    &res.resumo,
-                                    crate::sessao_agente::MAX_RESULTADO_CHARS,
-                                )
-                            });
+                        let resumo =
+                            snap_pos
+                                .and_then(|s| s.ultimo_resultado)
+                                .unwrap_or_else(|| {
+                                    crate::sessao_agente::sanitizar_resultado(
+                                        &res.resumo,
+                                        crate::sessao_agente::MAX_RESULTADO_CHARS,
+                                    )
+                                });
                         if res.cancelado {
                             let _ = runtime_clone.audit.record(
                                 PROPOR_INSTRUCAO_SESSAO_ID,
@@ -2070,10 +2071,8 @@ async fn handle_propor_instrucao_sessao(
                             delegacao_clone.emitir_nota(&format!(
                                 "Resultado da sessão {sessao_id_task} ({rotulo}): falhou — {resumo}"
                             ));
-                            delegacao_clone.emitir_status(build_status(
-                                DelegacaoStatus::Failed,
-                                Some(resumo),
-                            ));
+                            delegacao_clone
+                                .emitir_status(build_status(DelegacaoStatus::Failed, Some(resumo)));
                         }
                     }
                     Err(join_err) => {
@@ -5610,9 +5609,12 @@ mod tests {
             }),
         )
         .await;
-        let st_json: Value =
-            serde_json::from_str(st_after_open["result"]["content"][0]["text"].as_str().unwrap())
-                .unwrap();
+        let st_json: Value = serde_json::from_str(
+            st_after_open["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap(),
+        )
+        .unwrap();
         let sessao_id = st_json["sessao_id"].as_str().unwrap().to_string();
         assert_eq!(st_json["sessao_estado"], "aguardando_instrucao");
         assert!(!st_json.to_string().contains(&pasta));
@@ -5709,10 +5711,7 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(
-            turnos.lock().unwrap().as_slice(),
-            ["Rode os testes finais"]
-        );
+        assert_eq!(turnos.lock().unwrap().as_slice(), ["Rode os testes finais"]);
         let last_prompt = prompts.lock().unwrap().last().unwrap().clone();
         assert_eq!(last_prompt.tool_id, PROPOR_INSTRUCAO_SESSAO_ID);
         assert_eq!(last_prompt.risk, RiskLevel::High);
