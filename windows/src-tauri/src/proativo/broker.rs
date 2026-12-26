@@ -2323,14 +2323,15 @@ pub(crate) async fn execute_vigia(
         None => {}
     }
     // Chat próprio e Toast confirmam (ou não) na hora: o lote inteiro vira uma ocorrência no canal.
-    if let Some(surface) = plan.surface {
-        if surface != Surface::SelfChat || self_chat_attempted {
-            registrar_entrega(
-                &mut lock(),
-                canal_da_superficie(surface),
-                resultado_de(any_delivered),
-            );
-        }
+    if let Some(surface) = plan
+        .surface
+        .filter(|&surface| surface != Surface::SelfChat || self_chat_attempted)
+    {
+        registrar_entrega(
+            &mut lock(),
+            canal_da_superficie(surface),
+            resultado_de(any_delivered),
+        );
     }
     if summary_delivered || !delivered_meetings.is_empty() {
         let day = day_string(now_ms, ZONE);
