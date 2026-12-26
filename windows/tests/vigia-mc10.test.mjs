@@ -19,9 +19,11 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { vigiaPage } = await import("../src/hub/pages/vigia.ts");
 const vigia = await import("../src/core/vigia.ts");
+const { ensureLiveRegions } = await import("../src/core/live-region.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const originalInvoke = internals.invoke;
 const makeCtx = makeCtxFor(root);
+const waitLive = (ms = 70) => new Promise((resolve) => setTimeout(resolve, ms));
 setLanguage("pt-BR");
 
 const baseView = (extra = {}) => ({
@@ -229,19 +231,30 @@ test("mc10: adicionar e ligar vigia de PR mostra aviso com origem e link", async
 test("mc10: pausar pausa só a parte do GitHub e falha ao salvar volta atrás", async () => {
   let state = baseView();
   let failPause = false;
+  let pendingPause = null;
+  let pauseCalls = 0;
+  const regions = ensureLiveRegions();
+  assert.ok(regions);
+  regions.polite.textContent = "";
+  regions.assertive.textContent = "";
   internals.invoke = async (cmd, args) => {
     if (cmd === "vigia_view") return state;
     if (cmd === "vigia_interesses") {
       return { ativos: [], sugeridos: [], limite: 20, maxSugeridos: 3 };
     }
     if (cmd === "vigia_set_mc_resumo_pausado") {
+      pauseCalls += 1;
       if (failPause) throw new Error("falha simulada");
-      state = baseView({
-        summaryOn: true,
-        mcResumoPausado: args.pausado,
-        mcResumo: { ...state.mcResumo, pausado: args.pausado },
+      return new Promise((resolve) => {
+        pendingPause = () => {
+          state = baseView({
+            summaryOn: true,
+            mcResumoPausado: args.pausado,
+            mcResumo: { ...state.mcResumo, pausado: args.pausado },
+          });
+          resolve(state);
+        };
       });
-      return state;
     }
     return state;
   };
@@ -250,12 +263,46 @@ test("mc10: pausar pausa só a parte do GitHub e falha ao salvar volta atrás", 
     await vigiaPage(page, makeCtx());
     await flush();
 
-    const pauseBtn = findAll(
-      page,
-      (n) => n.getAttribute?.("data-focus-key") === "vigia-mc-resumo-pause",
-    )[0];
+    const getPauseBtn = () =>
+      findAll(
+        page,
+        (n) => n.getAttribute?.("data-focus-key") === "vigia-mc-resumo-pause",
+      )[0];
+
+    const pauseBtn = getPauseBtn();
     assert.ok(pauseBtn);
+    pauseBtn.focus();
     pauseBtn.fire("click");
+    await flush();
+
+    // Durante o salvamento pendente, o foco permanece no botão com aria-busy/aria-disabled.
+    const pendingBtn = getPauseBtn();
+    assert.ok(pendingBtn);
+    assert.equal(
+      document.activeElement?.getAttribute?.("data-focus-key"),
+      "vigia-mc-resumo-pause",
+    );
+    assert.equal(pendingBtn.disabled, undefined);
+    assert.equal(pendingBtn.getAttribute("aria-busy"), "true");
+    assert.equal(pendingBtn.getAttribute("aria-disabled"), "true");
+    assert.equal(pauseCalls, 1);
+
+    // Cliques repetidos durante o salvamento são ignorados.
+    pendingBtn.fire("click");
+    await flush();
+    assert.equal(pauseCalls, 1);
+
+    // O aviso de pausa usa statusBanner (role="status", aria-live="off").
+    const pausedBanner = findAll(page, (n) =>
+      n.classList?.contains("vg-mc-state"),
+    )[0];
+    assert.ok(pausedBanner);
+    assert.equal(pausedBanner.getAttribute("role"), "status");
+    assert.equal(pausedBanner.getAttribute("aria-live"), "off");
+
+    assert.ok(pendingPause);
+    pendingPause();
+    pendingPause = null;
     await flush();
 
     // Resumo diário continua ligado; só a parte do GitHub/quadro pausa.
@@ -264,19 +311,79 @@ test("mc10: pausar pausa só a parte do GitHub e falha ao salvar volta atrás", 
     assert.ok(
       allText(page).includes("Parte de GitHub e quadro técnico pausada."),
     );
+    const settledPauseBtn = getPauseBtn();
+    assert.equal(
+      document.activeElement?.getAttribute?.("data-focus-key"),
+      "vigia-mc-resumo-pause",
+    );
+    assert.equal(settledPauseBtn.getAttribute("aria-busy"), null);
+    assert.equal(settledPauseBtn.getAttribute("aria-disabled"), null);
 
-    // Agora simula falha ao salvar: a tela volta ao estado gravado (pausado).
+    await waitLive();
+    assert.equal(
+      regions.polite.textContent,
+      "Parte de GitHub e quadro técnico pausada.",
+    );
+
+    // Agora simula falha ao salvar: a tela volta ao estado gravado (pausado) com anúncio assertivo.
+    regions.polite.textContent = "";
+    regions.assertive.textContent = "";
     failPause = true;
-    const resumeBtn = findAll(
-      page,
-      (n) => n.getAttribute?.("data-focus-key") === "vigia-mc-resumo-pause",
-    )[0];
+    const resumeBtn = getPauseBtn();
+    resumeBtn.focus();
     resumeBtn.fire("click");
     await flush();
 
     assert.equal(state.mcResumoPausado, true);
     assert.ok(
       allText(page).includes("Parte de GitHub e quadro técnico pausada."),
+    );
+    assert.equal(
+      document.activeElement?.getAttribute?.("data-focus-key"),
+      "vigia-mc-resumo-pause",
+    );
+    await waitLive();
+    assert.equal(regions.polite.textContent, "");
+    assert.equal(
+      regions.assertive.textContent,
+      "Falha ao falar com o aplicativo.",
+    );
+
+    // Agora retoma com sucesso: foco permanece no botão e anuncia retomada no canal polite.
+    regions.polite.textContent = "";
+    regions.assertive.textContent = "";
+    failPause = false;
+    const retryResumeBtn = getPauseBtn();
+    retryResumeBtn.focus();
+    retryResumeBtn.fire("click");
+    await flush();
+
+    const pendingResumeBtn = getPauseBtn();
+    assert.equal(
+      document.activeElement?.getAttribute?.("data-focus-key"),
+      "vigia-mc-resumo-pause",
+    );
+    assert.equal(pendingResumeBtn.getAttribute("aria-busy"), "true");
+    assert.equal(pendingResumeBtn.getAttribute("aria-disabled"), "true");
+
+    assert.ok(pendingPause);
+    pendingPause();
+    pendingPause = null;
+    await flush();
+
+    assert.equal(state.mcResumoPausado, false);
+    const settledResumeBtn = getPauseBtn();
+    assert.equal(
+      document.activeElement?.getAttribute?.("data-focus-key"),
+      "vigia-mc-resumo-pause",
+    );
+    assert.equal(settledResumeBtn.getAttribute("aria-busy"), null);
+    assert.equal(settledResumeBtn.getAttribute("aria-disabled"), null);
+
+    await waitLive();
+    assert.equal(
+      regions.polite.textContent,
+      "Parte de GitHub e quadro técnico retomada.",
     );
   } finally {
     internals.invoke = originalInvoke;
