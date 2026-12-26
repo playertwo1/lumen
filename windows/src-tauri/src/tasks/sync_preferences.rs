@@ -740,6 +740,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_cycle(
         store: &mut TaskStore,
         sync: &mut SyncStore,
