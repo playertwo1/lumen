@@ -16,9 +16,79 @@ pub const DEFAULT_MAX_COMMENT_CHARACTERS: usize = 15;
 pub const MAX_PERSONA_TURNS_PER_USER_MESSAGE: usize = 15;
 pub const MAX_CROSS_TALK_REPLIES_PER_WAVE: usize = 5;
 const SEED_VERSION_FILE: &str = ".characters_seed_version";
+const SYNC_GUARDS_FILE: &str = ".sync_guards.json";
+const PRE_SYNC_BACKUP_FILE: &str = "personas.json.bak-pre-sync";
 const DEFAULT_COLORS: &[&str] = &[
     "#6C5CE7", "#00B894", "#E17055", "#0984E3", "#E84393", "#FDCB6E",
 ];
+
+/// Guardas leves de sincronização para proteger personas vindas do celular
+/// e impedir que a semente/restauração recrie personas apagadas (§9.3 + §9.5).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PersonaSyncGuards {
+    #[serde(default)]
+    pub synced_ids: HashSet<String>,
+    #[serde(default)]
+    pub deleted_ids: HashSet<String>,
+}
+
+pub fn load_sync_guards_in(dir: &Path) -> PersonaSyncGuards {
+    let Ok(bytes) = std::fs::read(dir.join(SYNC_GUARDS_FILE)) else {
+        return PersonaSyncGuards::default();
+    };
+    serde_json::from_slice(&bytes).unwrap_or_default()
+}
+
+pub fn save_sync_guards_in(dir: &Path, guards: &PersonaSyncGuards) -> Result<(), String> {
+    let json = serde_json::to_string_pretty(guards).map_err(|e| e.to_string())?;
+    crate::tasks::store::write_atomic(&dir.join(SYNC_GUARDS_FILE), json.as_bytes())
+}
+
+pub fn is_persona_synced_in(dir: &Path, id: &str) -> bool {
+    load_sync_guards_in(dir).synced_ids.contains(id)
+}
+
+#[allow(dead_code)]
+pub fn is_persona_deleted_in(dir: &Path, id: &str) -> bool {
+    load_sync_guards_in(dir).deleted_ids.contains(id)
+}
+
+/// Cria cópia de segurança `personas.json.bak-pre-sync` antes do primeiro sync,
+/// sem sobrescrever caso já exista.
+pub fn backup_personas_pre_sync_in(dir: &Path) -> Result<bool, String> {
+    let src = dir.join("personas.json");
+    let bak = dir.join(PRE_SYNC_BACKUP_FILE);
+    if !src.exists() || bak.exists() {
+        return Ok(false);
+    }
+    let bytes = std::fs::read(&src).map_err(|e| e.to_string())?;
+    crate::tasks::store::write_atomic(&bak, &bytes)?;
+    Ok(true)
+}
+
+/// Deriva `identity` e `rules` a partir do texto `persona` recebido do celular (§9.5),
+/// seguindo exatamente o mesmo critério da semente padrão (`default_personas.rs`).
+pub fn derive_identity_and_rules_from_persona(raw_persona: &str) -> (String, String) {
+    let identity = strip_comment_policy_from_text(raw_persona);
+    let rules = extract_comment_policy_from_text(raw_persona).unwrap_or_default();
+    (identity, rules)
+}
+
+fn is_id_deleted(id: &str, guards: &PersonaSyncGuards) -> bool {
+    guards.deleted_ids.contains(id)
+        || guards
+            .deleted_ids
+            .iter()
+            .any(|d| normalize_legacy_id_match(id, d))
+}
+
+fn is_id_synced(id: &str, guards: &PersonaSyncGuards) -> bool {
+    guards.synced_ids.contains(id)
+        || guards
+            .synced_ids
+            .iter()
+            .any(|s| normalize_legacy_id_match(id, s))
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -152,19 +222,30 @@ fn normalize_legacy_id_match(existing_id: &str, default_id: &str) -> bool {
             .eq_ignore_ascii_case(default_id)
 }
 
-fn merge_defaults_non_destructive(existing: Vec<PersonaProfile>) -> Vec<PersonaProfile> {
+fn merge_defaults_non_destructive(
+    existing: Vec<PersonaProfile>,
+    guards: &PersonaSyncGuards,
+) -> Vec<PersonaProfile> {
     let defaults = default_personas();
     let existing_has_primary = existing.iter().any(|p| p.is_primary_companion);
     let mut matched = vec![false; existing.len()];
     let mut out = Vec::with_capacity(defaults.len() + existing.len());
 
     for mut def in defaults {
+        if is_id_deleted(&def.id, guards) {
+            continue;
+        }
         if let Some((idx, old)) = existing
             .iter()
             .enumerate()
             .find(|(idx, p)| !matched[*idx] && normalize_legacy_id_match(&p.id, &def.id))
         {
             matched[idx] = true;
+            if is_id_synced(&old.id, guards) {
+                // Persona sincronizada do celular é intocável pela semente (§9.5).
+                out.push(old.clone());
+                continue;
+            }
             def.enabled = old.enabled;
             def.is_primary_companion = old.is_primary_companion;
             if !old.user_profile.trim().is_empty() {
@@ -194,15 +275,24 @@ fn merge_defaults_non_destructive(existing: Vec<PersonaProfile>) -> Vec<PersonaP
         }
     }
 
-    ensure_single_primary(&mut out);
+    ensure_single_primary_with_guards(&mut out, guards);
     out
 }
 
-fn ensure_single_primary(personas: &mut [PersonaProfile]) {
+fn ensure_single_primary_with_guards(personas: &mut [PersonaProfile], guards: &PersonaSyncGuards) {
+    let synced_has_primary = personas
+        .iter()
+        .any(|p| p.is_primary_companion && is_id_synced(&p.id, guards));
     let mut seen_primary = false;
     for p in personas.iter_mut() {
         if p.is_primary_companion {
-            if seen_primary {
+            if is_id_synced(&p.id, guards) {
+                if !seen_primary {
+                    seen_primary = true;
+                } else {
+                    p.is_primary_companion = false;
+                }
+            } else if synced_has_primary || seen_primary {
                 p.is_primary_companion = false;
             } else {
                 seen_primary = true;
@@ -210,12 +300,21 @@ fn ensure_single_primary(personas: &mut [PersonaProfile]) {
         }
     }
     if !seen_primary && !personas.is_empty() {
-        if let Some(socio) = personas.iter_mut().find(|p| p.id == "socio_tecnico") {
+        if let Some(socio) = personas
+            .iter_mut()
+            .find(|p| p.id == "socio_tecnico" && !is_id_synced(&p.id, guards))
+        {
             socio.is_primary_companion = true;
-        } else if let Some(first_enabled) = personas.iter_mut().find(|p| p.enabled) {
+        } else if let Some(first_enabled) = personas
+            .iter_mut()
+            .find(|p| p.enabled && !is_id_synced(&p.id, guards))
+        {
             first_enabled.is_primary_companion = true;
-        } else {
-            personas[0].is_primary_companion = true;
+        } else if let Some(first_local) = personas
+            .iter_mut()
+            .find(|p| !is_id_synced(&p.id, guards))
+        {
+            first_local.is_primary_companion = true;
         }
     }
 }
@@ -223,6 +322,7 @@ fn ensure_single_primary(personas: &mut [PersonaProfile]) {
 pub fn ensure_default_personas_seeded(dir: &Path) -> Vec<PersonaProfile> {
     let personas_path = dir.join("personas.json");
     let seed_version = read_seed_version(dir);
+    let guards = load_sync_guards_in(dir);
 
     let raw_opt = std::fs::read(&personas_path).ok();
     let is_missing_or_blank = raw_opt.as_ref().is_none_or(|b| {
@@ -232,7 +332,10 @@ pub fn ensure_default_personas_seeded(dir: &Path) -> Vec<PersonaProfile> {
     });
 
     if is_missing_or_blank {
-        let seeded = default_personas();
+        let seeded: Vec<PersonaProfile> = default_personas()
+            .into_iter()
+            .filter(|p| !is_id_deleted(&p.id, &guards))
+            .collect();
         let _ = write_personas_file(dir, &seeded);
         let _ = write_seed_version(dir, CURRENT_SEED_VERSION);
         return seeded;
@@ -244,14 +347,17 @@ pub fn ensure_default_personas_seeded(dir: &Path) -> Vec<PersonaProfile> {
         .unwrap_or_default();
 
     if existing.is_empty() && seed_version.is_none_or(|v| v < CURRENT_SEED_VERSION) {
-        let seeded = default_personas();
+        let seeded: Vec<PersonaProfile> = default_personas()
+            .into_iter()
+            .filter(|p| !is_id_deleted(&p.id, &guards))
+            .collect();
         let _ = write_personas_file(dir, &seeded);
         let _ = write_seed_version(dir, CURRENT_SEED_VERSION);
         return seeded;
     }
 
     if seed_version.is_none_or(|v| v < CURRENT_SEED_VERSION) {
-        let merged = merge_defaults_non_destructive(existing);
+        let merged = merge_defaults_non_destructive(existing, &guards);
         let _ = write_personas_file(dir, &merged);
         let _ = write_seed_version(dir, CURRENT_SEED_VERSION);
         return merged;
@@ -425,30 +531,58 @@ pub fn append_persona_memory_in(dir: &Path, persona_id: &str, note: &str) -> Res
 }
 
 pub fn reset_default_personas_in(dir: &Path) -> Result<PersonasState, String> {
+    let guards = load_sync_guards_in(dir);
     let existing: Vec<PersonaProfile> = std::fs::read(dir.join("personas.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
         .unwrap_or_default();
 
     let defaults = default_personas();
+    let synced_existing: Vec<PersonaProfile> = existing
+        .iter()
+        .filter(|p| is_id_synced(&p.id, &guards))
+        .cloned()
+        .collect();
     let custom: Vec<PersonaProfile> = existing
         .into_iter()
         .filter(|p| {
-            !defaults
-                .iter()
-                .any(|d| normalize_legacy_id_match(&p.id, &d.id))
+            !is_id_synced(&p.id, &guards)
+                && !defaults
+                    .iter()
+                    .any(|d| normalize_legacy_id_match(&p.id, &d.id))
         })
         .collect();
-    let custom_has_primary = custom.iter().any(|p| p.is_primary_companion);
+    let preserved_has_primary = synced_existing.iter().any(|p| p.is_primary_companion)
+        || custom.iter().any(|p| p.is_primary_companion);
 
-    let mut out = defaults;
-    if custom_has_primary {
-        for p in &mut out {
-            p.is_primary_companion = false;
+    let mut out = Vec::with_capacity(defaults.len() + synced_existing.len() + custom.len());
+    for mut def in defaults {
+        if is_id_deleted(&def.id, &guards) {
+            continue;
+        }
+        if let Some(synced) = synced_existing
+            .iter()
+            .find(|p| normalize_legacy_id_match(&p.id, &def.id))
+        {
+            // Persona sincronizada do celular é intocável por "restaurar padrão" (§9.5).
+            out.push(synced.clone());
+            continue;
+        }
+        if preserved_has_primary {
+            def.is_primary_companion = false;
+        }
+        out.push(def);
+    }
+    for synced in synced_existing {
+        if !out
+            .iter()
+            .any(|p| normalize_legacy_id_match(&p.id, &synced.id))
+        {
+            out.push(synced);
         }
     }
     out.extend(custom);
-    ensure_single_primary(&mut out);
+    ensure_single_primary_with_guards(&mut out, &guards);
 
     write_personas_file(dir, &out)?;
     sync_persona_agent_files_overwrite_in(dir, &out);
@@ -2949,7 +3083,8 @@ pub fn sync_from_adb_in(dir: &Path) -> Result<PersonasState, String> {
         .collect();
 
     let mut merged = merge_imported(cleaned_existing, imported);
-    ensure_single_primary(&mut merged);
+    let guards = load_sync_guards_in(dir);
+    ensure_single_primary_with_guards(&mut merged, &guards);
 
     write_personas_file(dir, &merged)?;
     write_seed_version(dir, CURRENT_SEED_VERSION)?;
