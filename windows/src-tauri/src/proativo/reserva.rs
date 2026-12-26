@@ -78,6 +78,7 @@ pub fn carregar_config_de(dir: &Path) -> ConfigReserva {
 }
 
 /// Lê a reserva base. Qualquer coisa fora do formato vira o padrão, nunca um valor inventado.
+#[cfg(test)]
 pub fn carregar_de(dir: &Path) -> u32 {
     carregar_config_de(dir).base
 }
@@ -93,6 +94,7 @@ pub fn salvar_config_em(dir: &Path, config: ConfigReserva) -> Result<(), String>
 }
 
 /// Grava a reserva base por um temporário e uma troca. Só o número vai ao arquivo.
+#[cfg(test)]
 pub fn salvar_em(dir: &Path, base: u32) -> Result<(), String> {
     salvar_config_em(
         dir,
@@ -139,6 +141,7 @@ pub fn definir_config_no_app(
 }
 
 /// Confere o valor, grava e devolve a reserva nova (preservando `ajuste_manual` já salvo).
+#[cfg(test)]
 pub fn definir_no_app(base: i64) -> Result<u32, String> {
     let nova_base = validar(base)?;
     let _gravando = GRAVACAO.lock().unwrap_or_else(PoisonError::into_inner);

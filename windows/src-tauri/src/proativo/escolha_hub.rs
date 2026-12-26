@@ -24,11 +24,13 @@ use tauri::WebviewWindow;
 use super::cotas_escolha::{self, Entrada};
 use super::dose::{Clock, SystemClock};
 use super::escolha::{
-    cota_fresca, escolher_com_reservas_janela, escolher_conta, escolher_conta_com_reserva,
-    reserva_por_janela, restante_confirmado, saldo_confirmado, Conta, Cota, Escolha, EscolhaConta,
-    Ledger, Pedido, Perfil, Provedor, ReservaJanela, CAPACIDADES_CONHECIDAS,
-    LIMITE_RENOVACAO_PROXIMA_MS, RESERVA_BASE_PADRAO, VALIDADE_COTA_MS,
+    cota_fresca, escolher_com_reservas_janela, escolher_conta_com_reserva, reserva_por_janela,
+    restante_confirmado, saldo_confirmado, Conta, Cota, Escolha, Ledger, Pedido, Perfil, Provedor,
+    ReservaJanela, CAPACIDADES_CONHECIDAS, LIMITE_RENOVACAO_PROXIMA_MS, RESERVA_BASE_PADRAO,
+    VALIDADE_COTA_MS,
 };
+#[cfg(test)]
+use super::escolha::{escolher_conta, EscolhaConta};
 use super::fixadas::{self, ConfigConta, Fixadas};
 use super::reserva::{self, ConfigReserva, RESERVA_MAXIMA};
 use crate::i18n::t;
@@ -402,6 +404,7 @@ pub fn visao_com_reserva(
 }
 
 /// A tela a partir da leitura e da preferência (usando a reserva padrão). Função pura.
+#[cfg(test)]
 pub fn visao(entrada: &Entrada, prefs: &Fixadas, agora_ms: i64) -> VisaoEscolha {
     visao_com_reserva(entrada, prefs, ConfigReserva::default(), agora_ms)
 }
@@ -610,6 +613,7 @@ fn provedor_de_chave(agente: &str) -> Option<Provedor> {
 
 /// A conta sugerida para o provedor e o perfil, a partir da leitura já feita e da preferência. Função pura.
 /// Sem leitura, nada é escolhido. A conta fixada que sumiu da leitura não é trocada: a escolha para com o motivo.
+#[cfg(test)]
 pub fn sugestao(
     entrada: &Entrada,
     prefs: &Fixadas,
@@ -1525,11 +1529,7 @@ mod tests {
             AGORA,
         );
         assert_eq!(auto.conta, None);
-        assert!(
-            auto.motivo.contains("reserva de 15"),
-            "{}",
-            auto.motivo
-        );
+        assert!(auto.motivo.contains("reserva de 15"), "{}", auto.motivo);
 
         // PedidoReserva e PedidoSugestao continuam retrocompatíveis sem os campos opcionais.
         let pr: PedidoReserva = serde_json::from_str(r#"{"base":20}"#).unwrap();

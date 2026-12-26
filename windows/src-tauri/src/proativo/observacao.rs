@@ -1,7 +1,3 @@
-// AP03: parte das funções ainda não tem chamador (sugestão e revalidação do clique esperam a fatia
-// AP03.2); o laço de leitura (`observacao_vigia`) usa `aplicar`, `pode_ler` e `aceitar_resultado`.
-#![allow(dead_code)]
-
 use serde::Serialize;
 
 // A observação supervisionada (AP03): a sessão em que o Lumen pode ler a janela de um app
@@ -41,14 +37,20 @@ pub struct Sessao {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Evento {
-    LigarManual { apps: Vec<String> },
+    LigarManual {
+        apps: Vec<String>,
+    },
     Pausar,
+    #[cfg(test)]
     Retomar,
     Encerrar,
     WindowsBloqueou,
+    #[cfg(test)]
     WindowsDesbloqueou,
     ApresentacaoIniciou,
+    #[cfg(test)]
     ApresentacaoTerminou,
+    #[cfg(test)]
     RevogarAcesso,
     ModoPrivado(bool),
 }
@@ -69,6 +71,7 @@ pub fn aplicar(sessao: &Sessao, evento: Evento) -> Sessao {
                 mudar(&mut s, Estado::Pausada);
             }
         }
+        #[cfg(test)]
         Evento::Retomar => {
             if !s.privado && s.estado == Estado::Pausada {
                 mudar(&mut s, Estado::Ativa);
@@ -83,6 +86,7 @@ pub fn aplicar(sessao: &Sessao, evento: Evento) -> Sessao {
                 mudar(&mut s, Estado::BloqueadaPeloWindows);
             }
         }
+        #[cfg(test)]
         Evento::WindowsDesbloqueou => {
             if s.estado == Estado::BloqueadaPeloWindows {
                 mudar(&mut s, Estado::Pausada);
@@ -93,11 +97,13 @@ pub fn aplicar(sessao: &Sessao, evento: Evento) -> Sessao {
                 mudar(&mut s, Estado::Apresentacao);
             }
         }
+        #[cfg(test)]
         Evento::ApresentacaoTerminou => {
             if s.estado == Estado::Apresentacao {
                 mudar(&mut s, Estado::Pausada);
             }
         }
+        #[cfg(test)]
         Evento::RevogarAcesso => {
             s.geracao += 1;
             s.estado = Estado::Encerrada;
@@ -156,6 +162,7 @@ pub fn aceitar_resultado(sessao: &Sessao, janela_atual: &str, r: &Resultado) -> 
 }
 
 /// De onde sai a leitura. `Acessibilidade` não faz captura.
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FonteLeitura {
     Acessibilidade,
@@ -163,6 +170,7 @@ pub enum FonteLeitura {
     Nenhuma,
 }
 
+#[cfg(test)]
 impl FonteLeitura {
     /// Capturas de tela que este pedido faz.
     pub fn capturas(self) -> u32 {
@@ -174,12 +182,14 @@ impl FonteLeitura {
 }
 
 /// Nunca imagem contínua: no máximo uma captura por pedido.
+#[cfg(test)]
 pub const fn limite_capturas_por_pedido() -> u32 {
     1
 }
 
 /// Escolhe a fonte. Sem leitura permitida, `Nenhuma`. Imagem só se a acessibilidade falhar e a janela
 /// estiver autorizada para captura.
+#[cfg(test)]
 pub fn escolher_fonte(
     sessao: &Sessao,
     app: &str,
@@ -254,6 +264,7 @@ pub fn revalidar_clique(
 }
 
 /// O texto que a ilha mostraria. `Encerrada` mostra "Desligada".
+#[cfg(test)]
 pub fn indicador(sessao: &Sessao) -> &'static str {
     match sessao.estado {
         Estado::Ativa => "Observando",

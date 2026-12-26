@@ -352,7 +352,9 @@ fn superficie_do_canal(canal: Canal) -> Option<Surface> {
         Canal::Ilha => Some(Surface::Island),
         Canal::WhatsAppProprio => Some(Surface::SelfChat),
         Canal::Windows => Some(Surface::Toast),
-        Canal::Hub | Canal::Voz | Canal::SegundaMente => None,
+        Canal::Hub => None,
+        #[cfg(test)]
+        Canal::Voz | Canal::SegundaMente => None,
     }
 }
 

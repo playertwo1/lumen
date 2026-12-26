@@ -14,8 +14,6 @@
 // Aprovação pendente nunca é aceita por silêncio: `SILENCIO_APROVA` é `false` e nenhum veredito
 // resolve um pedido de aprovação.
 
-#![allow(dead_code)] // AP05: ligado nas fatias seguintes
-
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{LazyLock, Mutex, OnceLock, PoisonError};
@@ -30,9 +28,11 @@ use super::politica::{opaque_target, AlertType};
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 
 /// Silêncio nunca aceita um pedido de aprovação. Constante de contrato, não configurável.
+#[cfg(test)]
 pub const SILENCIO_APROVA: bool = false;
 
 /// Quantas sugestões ignoradas seguidas reduzem a frequência de avisos de baixa prioridade.
+#[cfg(test)]
 pub const IGNORADAS_PARA_REDUZIR: u32 = 3;
 
 /// Minutos num dia: janela de silêncio com horários fora dessa faixa é ignorada.
@@ -150,6 +150,7 @@ pub struct Grupo {
     pub prioridade: Prioridade,
 }
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FrequenciaSugestoes {
     pub ignoradas_seguidas: u32,
@@ -401,6 +402,7 @@ pub fn liberar(retidos: &[Aviso], agora_ms: i64) -> Vec<Grupo> {
 
 /// Ignorar sugestões reduz a frequência só para prioridades baixas. Crítica e alta nunca.
 /// Não altera `decidir`: é um sinal para o chamador, que não substitui regra explícita.
+#[cfg(test)]
 pub fn reduzir_frequencia(f: &FrequenciaSugestoes, prioridade: Prioridade) -> bool {
     f.ignoradas_seguidas >= IGNORADAS_PARA_REDUZIR
         && matches!(
@@ -461,6 +463,7 @@ fn explicar(veredito: &Veredito, aviso: &Aviso, contexto: Contexto) -> (String, 
 }
 
 /// Uma prévia só vale para a versão da regra em que foi feita.
+#[cfg(test)]
 pub fn previa_valida(previa_versao: u64, versao_regra_atual: u64) -> bool {
     previa_versao == versao_regra_atual
 }
@@ -468,6 +471,7 @@ pub fn previa_valida(previa_versao: u64, versao_regra_atual: u64) -> bool {
 /// Ao voltar da suspensão do Windows, só libera o que ainda é válido. Não libera nada se a pausa
 /// global, a concentração absoluta, o horário de silêncio ou um contexto de interrupção continuam
 /// valendo; o chamador mantém os retidos.
+#[cfg(test)]
 pub fn retorno_do_windows(
     retidos: &[Aviso],
     modos: &Modos,
@@ -653,6 +657,7 @@ pub fn dir() -> PathBuf {
 }
 
 /// Grava por um temporário e uma troca. Só o que `ArquivoSilencio` declara vai ao arquivo.
+#[cfg(test)]
 pub fn salvar_em(dir: &Path, modos: &Modos, retidos: &[Aviso]) -> bool {
     salvar_com(dir, modos, retidos, &[])
 }
@@ -816,6 +821,7 @@ impl Silencio {
         self.versao
     }
 
+    #[cfg(test)]
     pub fn retidos(&self) -> &[Aviso] {
         &self.estado.retidos
     }
@@ -847,6 +853,7 @@ impl Silencio {
         })
     }
 
+    #[cfg(test)]
     pub fn definir_retidos(&mut self, retidos: Vec<Aviso>) -> Option<Foto> {
         self.mudar(|_, atuais, _| *atuais = retidos)
     }
@@ -1106,10 +1113,6 @@ pub(crate) fn definir_pausa_global(
         foto
     });
     mudou
-}
-
-pub fn definir_retidos(retidos: Vec<Aviso>) {
-    alterar_no_app(|s| s.definir_retidos(retidos));
 }
 
 /// Acrescenta avisos que o broker segurou por concentração.
@@ -3774,7 +3777,7 @@ mod tests {
         // Lê o código de produção (antes do bloco de testes). Normaliza CRLF para não depender do
         // fim de linha do checkout.
         let fonte = include_str!("silencio.rs").replace("\r\n", "\n");
-        let codigo = fonte.split("#[cfg(test)]").next().unwrap();
+        let codigo = fonte.split("#[cfg(test)]\nmod tests {").next().unwrap();
         let corpo = |assinatura: &str| {
             let inicio = codigo.find(assinatura).expect("função presente");
             let resto = &codigo[inicio..];
