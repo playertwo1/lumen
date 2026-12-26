@@ -665,6 +665,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn phone_persona_env(
         mutation_id: &str,
         id: &str,
