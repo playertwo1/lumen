@@ -434,6 +434,8 @@ impl SyncV11Store {
     }
 
     /// Enfileira mutação v1.1 coalescendo por `(entity_type, entity_id)` (uma versão por entidade).
+    /// Para envelopes em partes (`chunk: Some(_)`), todas as partes do mesmo `mutation_id`
+    /// coexistem na outbox.
     pub fn enqueue_mutation(
         &mut self,
         envelope: SyncEnvelopeV11,
@@ -443,35 +445,117 @@ impl SyncV11Store {
         self.persist()
     }
 
-    fn push_outbox_entry_in_memory(&mut self, envelope: SyncEnvelopeV11, now_ms: i64) {
+    /// Substitui todas as entradas/partes pendentes de uma entidade pelos novos envelopes
+    /// (um envelope inteiro ou o conjunto completo de partes com o mesmo `mutation_id`).
+    pub fn enqueue_entity_envelopes(
+        &mut self,
+        envelopes: Vec<SyncEnvelopeV11>,
+        now_ms: i64,
+    ) -> Result<(), String> {
+        if let Some(first) = envelopes.first() {
+            let et = first.entity_type.clone();
+            let eid = first.entity_id.clone();
+            self.state
+                .outbox
+                .retain(|e| !(e.envelope.entity_type == et && e.envelope.entity_id == eid));
+        }
         let queued_at = iso_utc(now_ms);
-        if let Some(existing) = self.state.outbox.iter_mut().find(|e| {
-            e.envelope.entity_type == envelope.entity_type
-                && e.envelope.entity_id == envelope.entity_id
-        }) {
-            existing.envelope.mutation_id = envelope.mutation_id;
-            existing.envelope.new_version = envelope.new_version;
-            existing.envelope.updated_at = envelope.updated_at;
-            existing.envelope.payload = envelope.payload;
-            existing.envelope.chunk = envelope.chunk;
-            existing.queued_at = queued_at;
-            existing.attempts = 0;
-        } else {
+        for envelope in envelopes {
             self.state.outbox.push(OutboxV11Entry {
                 envelope,
-                queued_at,
+                queued_at: queued_at.clone(),
                 attempts: 0,
             });
         }
+        self.persist()
     }
 
-    fn mark_sent_in_memory(&mut self, mutation_id: &str, posted_at_ms: i64, size_bytes: usize) {
-        if let Some(idx) = self
-            .state
-            .outbox
-            .iter()
-            .position(|e| e.envelope.mutation_id == mutation_id)
-        {
+    fn push_outbox_entry_in_memory(&mut self, envelope: SyncEnvelopeV11, now_ms: i64) {
+        let queued_at = iso_utc(now_ms);
+        match &envelope.chunk {
+            None => {
+                // Envelope inteiro (ou tombstone) substitui qualquer mutação/parte anterior da entidade.
+                let mut replaced = false;
+                let et = envelope.entity_type.clone();
+                let eid = envelope.entity_id.clone();
+                self.state.outbox.retain(|e| {
+                    if e.envelope.entity_type == et && e.envelope.entity_id == eid {
+                        if !replaced {
+                            replaced = true;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        true
+                    }
+                });
+                if let Some(existing) = self
+                    .state
+                    .outbox
+                    .iter_mut()
+                    .find(|e| e.envelope.entity_type == et && e.envelope.entity_id == eid)
+                {
+                    existing.envelope.mutation_id = envelope.mutation_id;
+                    existing.envelope.base_version = envelope.base_version;
+                    existing.envelope.new_version = envelope.new_version;
+                    existing.envelope.updated_at = envelope.updated_at;
+                    existing.envelope.payload = envelope.payload;
+                    existing.envelope.chunk = None;
+                    existing.queued_at = queued_at;
+                    existing.attempts = 0;
+                } else {
+                    self.state.outbox.push(OutboxV11Entry {
+                        envelope,
+                        queued_at,
+                        attempts: 0,
+                    });
+                }
+            }
+            Some(new_chunk) => {
+                let et = envelope.entity_type.clone();
+                let eid = envelope.entity_id.clone();
+                let mid = envelope.mutation_id.clone();
+                let idx = new_chunk.index;
+                // Remove partes ou envelopes anteriores da mesma entidade que sejam de outra mutação.
+                self.state.outbox.retain(|e| {
+                    !(e.envelope.entity_type == et
+                        && e.envelope.entity_id == eid
+                        && (e.envelope.chunk.is_none() || e.envelope.mutation_id != mid))
+                });
+                if let Some(existing) = self.state.outbox.iter_mut().find(|e| {
+                    e.envelope.entity_type == et
+                        && e.envelope.entity_id == eid
+                        && e.envelope.mutation_id == mid
+                        && e.envelope.chunk.as_ref().map(|c| c.index) == Some(idx)
+                }) {
+                    existing.envelope.payload = envelope.payload;
+                    existing.envelope.chunk = envelope.chunk;
+                    existing.envelope.updated_at = envelope.updated_at;
+                    existing.queued_at = queued_at;
+                    existing.attempts = 0;
+                } else {
+                    self.state.outbox.push(OutboxV11Entry {
+                        envelope,
+                        queued_at,
+                        attempts: 0,
+                    });
+                }
+            }
+        }
+    }
+
+    fn mark_sent_in_memory(
+        &mut self,
+        mutation_id: &str,
+        chunk_index: Option<u32>,
+        posted_at_ms: i64,
+        size_bytes: usize,
+    ) {
+        if let Some(idx) = self.state.outbox.iter().position(|e| {
+            e.envelope.mutation_id == mutation_id
+                && e.envelope.chunk.as_ref().map(|c| c.index) == chunk_index
+        }) {
             let entry = self.state.outbox.remove(idx);
             self.state.in_flight.push(InFlightV11Entry {
                 envelope: entry.envelope,
@@ -481,13 +565,15 @@ impl SyncV11Store {
         }
     }
 
-    fn increment_attempt(&mut self, mutation_id: &str) -> Result<(), String> {
-        if let Some(entry) = self
-            .state
-            .outbox
-            .iter_mut()
-            .find(|e| e.envelope.mutation_id == mutation_id)
-        {
+    fn increment_attempt(
+        &mut self,
+        mutation_id: &str,
+        chunk_index: Option<u32>,
+    ) -> Result<(), String> {
+        if let Some(entry) = self.state.outbox.iter_mut().find(|e| {
+            e.envelope.mutation_id == mutation_id
+                && e.envelope.chunk.as_ref().map(|c| c.index) == chunk_index
+        }) {
             entry.attempts = entry.attempts.saturating_add(1);
             self.persist()?;
         }
@@ -1163,11 +1249,12 @@ where
             Ok(j) => j,
             Err(err) => return Err(err.to_string()),
         };
+        let chunk_index = entry.envelope.chunk.as_ref().map(|c| c.index);
         let sealed = match seal_mailbox(&km, &creds.room, MailboxRole::Phone, &json) {
             Ok(bytes) => bytes,
             Err(_) => {
                 with_local(&mut |_, _, v11| {
-                    v11.increment_attempt(&entry.envelope.mutation_id)?;
+                    v11.increment_attempt(&entry.envelope.mutation_id, chunk_index)?;
                     v11.set_error("Uma mensagem v1.1 excedeu o limite de 64 KiB.".into())
                 })?;
                 break;
@@ -1186,14 +1273,14 @@ where
             Ok(_) => {
                 let size = sealed.len();
                 with_local(&mut |_, _, v11| {
-                    v11.mark_sent_in_memory(&entry.envelope.mutation_id, now_ms, size);
+                    v11.mark_sent_in_memory(&entry.envelope.mutation_id, chunk_index, now_ms, size);
                     v11.persist()
                 })?;
                 v11_sent += 1;
             }
             Err(err) => {
                 with_local(&mut |_, _, v11| {
-                    v11.increment_attempt(&entry.envelope.mutation_id)?;
+                    v11.increment_attempt(&entry.envelope.mutation_id, chunk_index)?;
                     v11.set_error(safe_http_error(&err))
                 })?;
                 let mut res = record_http_error_v11(err, &mut with_local)?;
