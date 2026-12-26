@@ -64,6 +64,7 @@ impl SyncV11Config {
         self
     }
 
+    #[allow(dead_code)]
     pub fn with_chunks_supported(mut self, supported: bool) -> Self {
         self.chunks_supported = supported;
         self
@@ -153,11 +154,12 @@ pub struct V11StatsOutcome {
     pub requeued_expired: usize,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct QuarantineReplayOutcome {
     pub replayed: usize,
     pub removed_duplicates: usize,
     pub failed: usize,
+    pub applied_entities: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -169,13 +171,32 @@ pub struct SyncV11CycleOutcome {
     pub v11_confirmed: usize,
     pub v11_requeued_expired: usize,
     pub quarantine_replayed: usize,
+    pub applied_entities: Vec<(String, String)>,
 }
 
 /// Handler de aplicação para um `entity_type` v1.1 (exceto `task` e `peer_info`).
 /// Deve persistir a entidade de forma idempotente antes de retornar `Ok`.
 pub trait EntityHandler: Send + Sync {
     fn entity_type(&self) -> &'static str;
-    fn apply(&self, envelope: &SyncEnvelopeV11, seq: u64, now_ms: i64) -> Result<bool, String>;
+    fn apply(
+        &self,
+        envelope: &SyncEnvelopeV11,
+        seq: u64,
+        now_ms: i64,
+        store: &mut TaskStore,
+    ) -> Result<bool, String>;
+
+    fn on_room_changed(&self, _room: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn on_peer_initial_sync_done(&self) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn evicts_outbox_on_apply(&self) -> bool {
+        false
+    }
 }
 
 /// Registro de handlers por `entity_type`.
@@ -209,6 +230,10 @@ impl SyncHandlerRegistry {
     pub fn has(&self, entity_type: &str) -> bool {
         self.handlers.contains_key(entity_type)
     }
+
+    pub fn handlers(&self) -> impl Iterator<Item = &Arc<dyn EntityHandler>> {
+        self.handlers.values()
+    }
 }
 
 pub struct SyncV11Store {
@@ -235,18 +260,22 @@ impl SyncV11Store {
         write_atomic(&self.dir.join(V11_SYNC_FILENAME), &bytes)
     }
 
+    #[allow(dead_code)]
     pub fn remote_peer_info(&self) -> Option<&PeerInfo> {
         self.state.remote_peer_info.as_ref()
     }
 
+    #[allow(dead_code)]
     pub fn local_peer_info(&self) -> Option<&PeerInfo> {
         self.state.local_peer_info.as_ref()
     }
 
+    #[allow(dead_code)]
     pub fn outbox(&self) -> &[OutboxV11Entry] {
         &self.state.outbox
     }
 
+    #[allow(dead_code)]
     pub fn in_flight(&self) -> &[InFlightV11Entry] {
         &self.state.in_flight
     }
@@ -318,6 +347,7 @@ impl SyncV11Store {
 
     /// Enfileira novo `peer_info` se ainda não foi enviado ou se `entity_types`, `chunks`
     /// ou `initial_sync_done` mudaram (§9.1).
+    #[allow(dead_code)]
     pub fn queue_peer_info_if_changed(
         &mut self,
         device_id: &str,
@@ -668,10 +698,27 @@ impl SyncV11Store {
     }
 }
 
+fn apply_v11_handler_envelope(
+    handler: &Arc<dyn EntityHandler>,
+    envelope: &SyncEnvelopeV11,
+    seq: u64,
+    now_ms: i64,
+    store: &mut TaskStore,
+    v11: &mut SyncV11Store,
+) -> Result<bool, String> {
+    let applied = handler.apply(envelope, seq, now_ms, store)?;
+    if applied && handler.evicts_outbox_on_apply() {
+        v11.remove_outbox_entity(&envelope.entity_type, &envelope.entity_id);
+    }
+    v11.record_applied(envelope.mutation_id.clone(), now_ms);
+    Ok(applied)
+}
+
 /// Reaplica da quarentena, na ordem original de chegada, os envelopes cujo tipo passou a ser
 /// suportado (`peer_info` ou handler registrado e habilitado em `config`).
 /// Ignora registros de `mutation_id` feitos apenas pela quarentena em `sync.json` (§9.1).
 pub fn replay_quarantine_for_handlers(
+    store: &mut TaskStore,
     sync: &mut SyncStore,
     v11: &mut SyncV11Store,
     config: &SyncV11Config,
@@ -713,7 +760,13 @@ pub fn replay_quarantine_for_handlers(
                 continue;
             }
             if let Ok(SyncPayload::PeerInfo(info)) = parse_entity(&env) {
+                let was_initial_done = v11.peer_initial_sync_done();
                 v11.receive_peer_info(info);
+                if !was_initial_done && v11.peer_initial_sync_done() {
+                    for handler in registry.handlers() {
+                        handler.on_peer_initial_sync_done()?;
+                    }
+                }
                 v11.record_applied(env.mutation_id, now_ms);
                 outcome.replayed += 1;
                 remove_indices.push(idx);
@@ -722,7 +775,9 @@ pub fn replay_quarantine_for_handlers(
             continue;
         }
 
-        if entity_type == "preference" && !is_known_preference_id_str(env.payload.get("id").and_then(Value::as_str)) {
+        if entity_type == "preference"
+            && !is_known_preference_id_str(env.payload.get("id").and_then(Value::as_str))
+        {
             continue;
         }
         if !config.is_type_enabled(&entity_type) {
@@ -736,9 +791,13 @@ pub fn replay_quarantine_for_handlers(
             remove_indices.push(idx);
             continue;
         }
-        match handler.apply(&env, seq, now_ms) {
-            Ok(_) => {
-                v11.record_applied(env.mutation_id, now_ms);
+        match apply_v11_handler_envelope(handler, &env, seq, now_ms, store, v11) {
+            Ok(applied) => {
+                if applied {
+                    outcome
+                        .applied_entities
+                        .push((env.entity_type.clone(), env.entity_id.clone()));
+                }
                 outcome.replayed += 1;
                 remove_indices.push(idx);
                 v11_dirty = true;
@@ -761,10 +820,19 @@ pub fn replay_quarantine_for_handlers(
 }
 
 enum PulledV11Item {
-    Task(PulledItem),
-    V11 { seq: u64, envelope: SyncEnvelopeV11 },
-    Quarantine { seq: u64, mutation_id: Option<String>, raw: Value },
-    Poison { seq: u64 },
+    Task(Box<PulledItem>),
+    V11 {
+        seq: u64,
+        envelope: SyncEnvelopeV11,
+    },
+    Quarantine {
+        seq: u64,
+        mutation_id: Option<String>,
+        raw: Value,
+    },
+    Poison {
+        seq: u64,
+    },
 }
 
 fn is_known_preference_id_str(id: Option<&str>) -> bool {
@@ -816,7 +884,9 @@ fn decrypt_and_dispatch_batch(
             continue;
         };
         if entity_type == "task" {
-            out.push(PulledV11Item::Task(parse_pulled_json(msg.seq, &json_text)));
+            out.push(PulledV11Item::Task(Box::new(parse_pulled_json(
+                msg.seq, &json_text,
+            ))));
             continue;
         }
         let is_unknown_pref = entity_type == "preference"
@@ -881,13 +951,18 @@ where
     let mut already_revoked = false;
     let mut status_changed = false;
     let mut quarantine_replayed = 0usize;
+    let mut applied_entities: Vec<(String, String)> = Vec::new();
 
     with_local(&mut |store, sync, v11| {
         let task_room_changed = sync.ensure_room(&creds.room, store.all_items(), now_ms)?;
         let device_id = sync.device_id_str().to_string();
         let v11_room_changed = v11.ensure_room(&creds.room, &device_id, config, now_ms)?;
-        let replay = replay_quarantine_for_handlers(sync, v11, config, registry, now_ms)?;
+        for handler in registry.handlers() {
+            handler.on_room_changed(&creds.room)?;
+        }
+        let replay = replay_quarantine_for_handlers(store, sync, v11, config, registry, now_ms)?;
         quarantine_replayed = replay.replayed;
+        applied_entities.extend(replay.applied_entities);
         status_changed = task_room_changed || v11_room_changed || replay.replayed > 0;
         after_seq = sync.last_pc_seq();
         already_revoked = sync.is_revoked();
@@ -908,6 +983,7 @@ where
             v11_confirmed: 0,
             v11_requeued_expired: 0,
             quarantine_replayed,
+            applied_entities,
         });
     }
 
@@ -939,6 +1015,7 @@ where
                     v11_confirmed: 0,
                     v11_requeued_expired: 0,
                     quarantine_replayed,
+                    applied_entities,
                 });
             }
         };
@@ -970,7 +1047,7 @@ where
 
             for item in dispatched {
                 match item {
-                    PulledV11Item::Task(t) => task_items.push(t),
+                    PulledV11Item::Task(t) => task_items.push(*t),
                     PulledV11Item::Poison { seq } => {
                         sync.bump_poison_count();
                         sync_dirty = true;
@@ -1007,8 +1084,14 @@ where
                         if envelope.entity_type == "peer_info" {
                             match parse_entity(&envelope) {
                                 Ok(SyncPayload::PeerInfo(info)) => {
+                                    let was_initial_done = v11.peer_initial_sync_done();
                                     if v11.receive_peer_info(info) {
                                         peer_info_updated = true;
+                                    }
+                                    if !was_initial_done && v11.peer_initial_sync_done() {
+                                        for handler in registry.handlers() {
+                                            handler.on_peer_initial_sync_done()?;
+                                        }
                                     }
                                     v11.record_applied(envelope.mutation_id, now_ms);
                                     v11_dirty = true;
@@ -1022,16 +1105,17 @@ where
                                 max_seq = max_seq.max(seq);
                             }
                         } else if let Some(handler) = registry.get(&envelope.entity_type) {
-                            match handler.apply(&envelope, seq, now_ms) {
+                            match apply_v11_handler_envelope(
+                                handler, &envelope, seq, now_ms, store, v11,
+                            ) {
                                 Ok(applied) => {
-                                    if applied && envelope.entity_type == "preference" {
-                                        v11.remove_outbox_entity(
-                                            &envelope.entity_type,
-                                            &envelope.entity_id,
-                                        );
+                                    if applied {
+                                        v11_applied += 1;
+                                        applied_entities.push((
+                                            envelope.entity_type.clone(),
+                                            envelope.entity_id.clone(),
+                                        ));
                                     }
-                                    v11.record_applied(envelope.mutation_id, now_ms);
-                                    v11_applied += 1;
                                     v11_dirty = true;
                                     if !stop_ack {
                                         max_seq = max_seq.max(seq);
@@ -1089,6 +1173,7 @@ where
                         v11_confirmed: 0,
                         v11_requeued_expired: 0,
                         quarantine_replayed,
+                        applied_entities,
                     });
                 }
             }
@@ -1096,7 +1181,9 @@ where
             break;
         }
 
-        if stop_ack || (count_in_page < u64::from(PULL_PAGE_LIMIT_V1) && list.pending_count <= count_in_page)
+        if stop_ack
+            || (count_in_page < u64::from(PULL_PAGE_LIMIT_V1)
+                && list.pending_count <= count_in_page)
         {
             break;
         }
@@ -1146,6 +1233,7 @@ where
                     v11_confirmed: 0,
                     v11_requeued_expired: 0,
                     quarantine_replayed,
+                    applied_entities,
                 });
             }
         };
@@ -1202,6 +1290,7 @@ where
                     v11_confirmed: 0,
                     v11_requeued_expired: 0,
                     quarantine_replayed,
+                    applied_entities,
                 });
             }
         }
@@ -1278,6 +1367,7 @@ where
                     v11_confirmed: 0,
                     v11_requeued_expired: 0,
                     quarantine_replayed,
+                    applied_entities,
                 });
             }
         }
@@ -1309,6 +1399,7 @@ where
                 v11_confirmed: v11_stats.confirmed,
                 v11_requeued_expired: v11_stats.requeued_expired,
                 quarantine_replayed,
+                applied_entities,
             })
         }
         Err(err) => {
@@ -1323,6 +1414,7 @@ where
                 v11_confirmed: 0,
                 v11_requeued_expired: 0,
                 quarantine_replayed,
+                applied_entities,
             })
         }
     }
@@ -1642,7 +1734,13 @@ mod tests {
             self.entity_type
         }
 
-        fn apply(&self, envelope: &SyncEnvelopeV11, seq: u64, _now_ms: i64) -> Result<bool, String> {
+        fn apply(
+            &self,
+            envelope: &SyncEnvelopeV11,
+            seq: u64,
+            _now_ms: i64,
+            _store: &mut TaskStore,
+        ) -> Result<bool, String> {
             let mut fail = self.fail_next.lock().unwrap();
             if *fail {
                 *fail = false;
@@ -1656,6 +1754,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_v11(
         store: &mut TaskStore,
         sync: &mut SyncStore,
@@ -1675,7 +1774,11 @@ mod tests {
             config,
             registry,
             now_ms,
-            |f: &mut dyn FnMut(&mut TaskStore, &mut SyncStore, &mut SyncV11Store) -> Result<(), String>| {
+            |f: &mut dyn FnMut(
+                &mut TaskStore,
+                &mut SyncStore,
+                &mut SyncV11Store,
+            ) -> Result<(), String>| {
                 let mut g = cell.lock().unwrap();
                 let (ref mut st, ref mut sy, ref mut sv) = *g;
                 f(st, sy, sv)
@@ -1749,7 +1852,14 @@ mod tests {
             .with_enabled_type("preference")
             .with_chunks_supported(true);
         run_v11(
-            &mut store, &mut sync, &mut v11, &target, &creds1, &mailbox, &config2, &registry,
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds1,
+            &mailbox,
+            &config2,
+            &registry,
             now + 2000,
         );
         assert_eq!(v11.local_peer_info().unwrap().version, 2);
@@ -1764,7 +1874,14 @@ mod tests {
             &sample_peer_info_env("phone-01", 2, vec!["task"], false, None),
         );
         let out = run_v11(
-            &mut store, &mut sync, &mut v11, &target, &creds1, &mailbox, &config2, &registry,
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds1,
+            &mailbox,
+            &config2,
+            &registry,
             now + 3000,
         );
         assert!(out.peer_info_updated);
@@ -1775,7 +1892,14 @@ mod tests {
 
         // Novo pareamento (nova sala): limpa peer_info anterior e reinicia versão local.
         run_v11(
-            &mut store, &mut sync, &mut v11, &target, &creds2, &mailbox, &config2, &registry,
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds2,
+            &mailbox,
+            &config2,
+            &registry,
             now + 4000,
         );
         assert!(v11.remote_peer_info().is_none());
@@ -1828,7 +1952,14 @@ mod tests {
         let config_on = SyncV11Config::default().with_enabled_type("preference");
 
         let out = run_v11(
-            &mut store, &mut sync, &mut v11, &target, &creds, &mailbox, &config_on, &registry,
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds,
+            &mailbox,
+            &config_on,
+            &registry,
             now + 1000,
         );
         assert_eq!(out.quarantine_replayed, 2);
@@ -1837,13 +1968,23 @@ mod tests {
         assert!(v11.has_applied("mut-pref-q02"));
         assert_eq!(
             *applied.lock().unwrap(),
-            vec![("mut-pref-q01".to_string(), 1), ("mut-pref-q02".to_string(), 2)]
+            vec![
+                ("mut-pref-q01".to_string(), 1),
+                ("mut-pref-q02".to_string(), 2)
+            ]
         );
 
         // Replay posterior com mesmo mutation_id é bloqueado.
         mailbox.push_for_pc_v11(&creds, &p1);
         run_v11(
-            &mut store, &mut sync, &mut v11, &target, &creds, &mailbox, &config_on, &registry,
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds,
+            &mailbox,
+            &config_on,
+            &registry,
             now + 2000,
         );
         assert_eq!(applied.lock().unwrap().len(), 2);
@@ -1957,7 +2098,14 @@ mod tests {
         }
         *mailbox.pending_phone_override.lock().unwrap() = Some(200);
         let out = run_v11(
-            &mut store, &mut sync, &mut v11, &target, &creds, &mailbox, &config, &registry,
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds,
+            &mailbox,
+            &config,
+            &registry,
             now + 1000,
         );
         assert_eq!(out.v11_sent, V11_MAX_PENDING_MESSAGES);
@@ -1990,13 +2138,27 @@ mod tests {
         store2.upsert_remote(task.clone()).unwrap();
         sync2.enqueue_local_mutation(&task, 0, now).unwrap();
         let out_507 = run_v11(
-            &mut store2, &mut sync2, &mut v11_2, &target, &creds, &mailbox2, &config, &registry,
+            &mut store2,
+            &mut sync2,
+            &mut v11_2,
+            &target,
+            &creds,
+            &mailbox2,
+            &config,
+            &registry,
             now,
         );
         assert_eq!(out_507.base.pause, Some(SyncPauseReason::Backoff));
         assert_eq!(sync2.outbox().len(), 1);
         let out_retry = run_v11(
-            &mut store2, &mut sync2, &mut v11_2, &target, &creds, &mailbox2, &config, &registry,
+            &mut store2,
+            &mut sync2,
+            &mut v11_2,
+            &target,
+            &creds,
+            &mailbox2,
+            &config,
+            &registry,
             now + 1000,
         );
         assert_eq!(out_retry.base.pause, None);
@@ -2033,7 +2195,115 @@ mod tests {
         fs::remove_file(dir.join(V11_SYNC_FILENAME)).unwrap();
         let reloaded = SyncStore::load_at(dir.clone());
         assert_eq!(reloaded.device_id_str(), device_id);
-        assert_eq!(reloaded.status(true).state, super::super::sync::TaskSyncState::Synced);
+        assert_eq!(
+            reloaded.status(true).state,
+            super::super::sync::TaskSyncState::Synced
+        );
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn entity_handler_hooks_and_v11_applied_only_count_true_applies() {
+        struct HookHandler {
+            apply_result: Arc<Mutex<bool>>,
+            rooms: Arc<Mutex<Vec<String>>>,
+            initial_sync_done_calls: Arc<Mutex<usize>>,
+        }
+
+        impl EntityHandler for HookHandler {
+            fn entity_type(&self) -> &'static str {
+                "preference"
+            }
+
+            fn apply(
+                &self,
+                _envelope: &SyncEnvelopeV11,
+                _seq: u64,
+                _now_ms: i64,
+                _store: &mut TaskStore,
+            ) -> Result<bool, String> {
+                Ok(*self.apply_result.lock().unwrap())
+            }
+
+            fn on_room_changed(&self, room: &str) -> Result<(), String> {
+                self.rooms.lock().unwrap().push(room.to_string());
+                Ok(())
+            }
+
+            fn on_peer_initial_sync_done(&self) -> Result<(), String> {
+                *self.initial_sync_done_calls.lock().unwrap() += 1;
+                Ok(())
+            }
+
+            fn evicts_outbox_on_apply(&self) -> bool {
+                true
+            }
+        }
+
+        let dir = temp_dir("hooks-and-applied");
+        let now = 1_798_000_000_000;
+        let (target, creds) = test_creds(62);
+        let mailbox = MemMailbox::default();
+        let mut store = TaskStore::load_at(dir.clone());
+        let mut sync = SyncStore::load_at(dir.clone());
+        let mut v11 = SyncV11Store::load_at(dir.clone());
+
+        let apply_result = Arc::new(Mutex::new(false));
+        let rooms = Arc::new(Mutex::new(Vec::new()));
+        let initial_sync_done_calls = Arc::new(Mutex::new(0));
+        let mut registry = SyncHandlerRegistry::new();
+        registry.register(HookHandler {
+            apply_result: apply_result.clone(),
+            rooms: rooms.clone(),
+            initial_sync_done_calls: initial_sync_done_calls.clone(),
+        });
+        let config = SyncV11Config::default().with_enabled_type("preference");
+
+        // Handler retorna Ok(false): v11_applied permanece 0 e applied_entities vazio.
+        mailbox.push_for_pc_v11(
+            &creds,
+            &sample_pref_env("mut-hook-false", "phone-01", "todo.shortcuts", 1),
+        );
+        mailbox.push_for_pc_v11(
+            &creds,
+            &sample_peer_info_env("phone-01", 1, vec!["task", "preference"], false, Some(true)),
+        );
+        let out1 = run_v11(
+            &mut store, &mut sync, &mut v11, &target, &creds, &mailbox, &config, &registry, now,
+        );
+        assert_eq!(out1.v11_applied, 0);
+        assert!(out1.applied_entities.is_empty());
+        assert_eq!(rooms.lock().unwrap().len(), 1);
+        assert_eq!(*initial_sync_done_calls.lock().unwrap(), 1);
+
+        // Novo peer_info com initial_sync_done já true não dispara o hook de transição novamente.
+        *apply_result.lock().unwrap() = true;
+        mailbox.push_for_pc_v11(
+            &creds,
+            &sample_pref_env("mut-hook-true", "phone-01", "comment.settings", 2),
+        );
+        mailbox.push_for_pc_v11(
+            &creds,
+            &sample_peer_info_env("phone-01", 2, vec!["task", "preference"], false, Some(true)),
+        );
+        let out2 = run_v11(
+            &mut store,
+            &mut sync,
+            &mut v11,
+            &target,
+            &creds,
+            &mailbox,
+            &config,
+            &registry,
+            now + 1000,
+        );
+        assert_eq!(out2.v11_applied, 1);
+        assert_eq!(
+            out2.applied_entities,
+            vec![("preference".to_string(), "comment.settings".to_string())]
+        );
+        assert_eq!(*initial_sync_done_calls.lock().unwrap(), 1);
 
         let _ = fs::remove_dir_all(dir);
     }

@@ -2803,3 +2803,54 @@ test("core/tasks: runVoiceToggle guarda busy e preserva ordem de transições em
     "sync",
   ]);
 });
+
+test("tasksPage: exibe aviso de atalhos bloqueados quando pareado e oculta quando não pareado ou desbloqueado", async () => {
+  const warningText =
+    "Para sincronizar os atalhos do Todo, configure exatamente 3 horários distintos (00:00–23:59).";
+
+  // 1. Pareado + bloqueado -> mostra aviso no banner de sync.
+  const pairedBlocked = await openTasksPage(
+    makeSnapshot({
+      sync: makeSync({ paired: true, state: "synced" }),
+      shortcuts_sync: { blocked: true, warning: warningText },
+    }),
+  );
+  const noticePairedBlocked = pairedBlocked.querySelector(".tasks-sync-notice");
+  assert.ok(
+    noticePairedBlocked,
+    "deve exibir tasks-sync-notice quando pareado e bloqueado",
+  );
+  assert.ok(
+    noticePairedBlocked.textContent.includes(warningText),
+    "deve conter o texto BLOCKED_SHORTCUTS_WARNING",
+  );
+  pageCtx?.cleanup?.();
+
+  // 2. Não pareado + bloqueado -> não exibe aviso de sync.
+  const unpairedBlocked = await openTasksPage(
+    makeSnapshot({
+      sync: makeSync({ paired: false, state: "local_only" }),
+      shortcuts_sync: { blocked: true, warning: warningText },
+    }),
+  );
+  assert.equal(
+    unpairedBlocked.querySelector(".tasks-sync-notice"),
+    null,
+    "não deve exibir aviso de sync quando não pareado",
+  );
+  pageCtx?.cleanup?.();
+
+  // 3. Pareado + desbloqueado -> não exibe aviso.
+  const pairedUnblocked = await openTasksPage(
+    makeSnapshot({
+      sync: makeSync({ paired: true, state: "synced" }),
+      shortcuts_sync: { blocked: false, warning: null },
+    }),
+  );
+  assert.equal(
+    pairedUnblocked.querySelector(".tasks-sync-notice"),
+    null,
+    "não deve exibir aviso quando shortcuts_sync.blocked é false",
+  );
+  pageCtx?.cleanup?.();
+});

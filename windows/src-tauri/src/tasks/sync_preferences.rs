@@ -15,9 +15,7 @@ use super::model::{TodoDateShortcut, TodoShortcutSettings};
 use super::store::{write_atomic, TaskStore};
 use super::sync::{new_uuid_v4, room_tag};
 use super::sync_v11::{EntityHandler, SyncV11Store};
-use crate::notes::personas::{
-    load_comment_settings_in, save_comment_settings_in, CommentSettings,
-};
+use crate::notes::personas::{load_comment_settings_in, save_comment_settings_in, CommentSettings};
 use crate::sync_contract::{
     parse_entity, CommentSettingsPreference, ContractError, OriginRole, SyncEnvelopeV11,
     SyncPayload, TodoShortcutsPreference, COMMENT_SETTINGS_ID, TODO_SHORTCUTS_ID,
@@ -27,7 +25,7 @@ use crate::whatsapp::gateway::{iso_utc, rfc3339_ms};
 pub const PREFERENCES_SYNC_SCHEMA_VERSION: u32 = 1;
 pub const PREFERENCES_SYNC_FILENAME: &str = "sync_preferences_v11.json";
 
-const BLOCKED_SHORTCUTS_WARNING: &str =
+pub const BLOCKED_SHORTCUTS_WARNING: &str =
     "Para sincronizar os atalhos do Todo, configure exatamente 3 horários distintos (00:00–23:59).";
 
 /// Metadados de sync por chave de preferência (armazenados fora dos arquivos de configuração).
@@ -111,6 +109,7 @@ impl PreferenceSyncStore {
         write_atomic(&self.sync_dir.join(PREFERENCES_SYNC_FILENAME), &bytes)
     }
 
+    #[allow(dead_code)]
     pub fn meta(&self, id: &str) -> Option<&PreferenceSyncMeta> {
         self.state.entries.get(id)
     }
@@ -141,6 +140,22 @@ impl PreferenceSyncStore {
         Ok(true)
     }
 
+    /// Marca todas as entradas conhecidas como tendo concluído o primeiro encontro (§9.3)
+    /// quando `peer_info(initial_sync_done: true)` chega do celular.
+    pub fn mark_all_initial_encounter_done(&mut self) -> Result<bool, String> {
+        let mut changed = false;
+        for meta in self.state.entries.values_mut() {
+            if !meta.initial_encounter_done {
+                meta.initial_encounter_done = true;
+                changed = true;
+            }
+        }
+        if changed {
+            self.persist()?;
+        }
+        Ok(changed)
+    }
+
     fn set_shortcuts_blocked(&mut self, blocked: bool, warning: Option<String>) {
         self.state.todo_shortcuts_blocked = blocked;
         self.state.todo_shortcuts_warning = warning;
@@ -154,18 +169,14 @@ impl PreferenceSyncStore {
         self.state.entries.insert(meta.id.clone(), meta);
     }
 
-    /// Verifica se os horários locais do Lumen atendem à §9.4 (exatamente 3 valores distintos em 0..=1439).
-    fn load_local_shortcuts_checked(&self) -> Result<TodoShortcutSettings, String> {
-        let store = TaskStore::load_at(self.todo_dir.clone());
-        let local = store.shortcut_settings().clone();
-        validate_local_time_shortcuts(&local)?;
-        Ok(local)
-    }
-
     /// Aplica uma preferência recebida do par.
     /// Retorna `Ok(true)` quando o valor remoto venceu e foi gravado localmente;
     /// `Ok(false)` quando foi recusado por regra de §9.4 ou perdeu no desempate LWW/primeiro encontro.
-    pub fn apply_remote_envelope(&mut self, envelope: &SyncEnvelopeV11) -> Result<bool, String> {
+    pub fn apply_remote_envelope(
+        &mut self,
+        envelope: &SyncEnvelopeV11,
+        task_store: &mut TaskStore,
+    ) -> Result<bool, String> {
         let parsed = match parse_entity(envelope) {
             Ok(p) => p,
             Err(ContractError::UnknownPreference) => {
@@ -199,7 +210,7 @@ impl PreferenceSyncStore {
         match parsed {
             SyncPayload::TodoShortcuts(pref) => {
                 // §9.4: com a lista local fora da regra, o Lumen não aplica nem envia `todo.shortcuts`.
-                if let Err(err) = self.load_local_shortcuts_checked() {
+                if let Err(err) = validate_local_time_shortcuts(task_store.shortcut_settings()) {
                     self.set_shortcuts_blocked(true, Some(BLOCKED_SHORTCUTS_WARNING.to_string()));
                     self.set_last_error(Some(err));
                     self.persist()?;
@@ -207,7 +218,6 @@ impl PreferenceSyncStore {
                 }
 
                 let new_settings = todo_shortcuts_from_wire(&pref)?;
-                let mut task_store = TaskStore::load_at(self.todo_dir.clone());
                 task_store.set_shortcut_settings(new_settings)?;
 
                 self.set_shortcuts_blocked(false, None);
@@ -269,7 +279,8 @@ impl PreferenceSyncStore {
 
         let prev = self.state.entries.get(TODO_SHORTCUTS_ID);
         let prev_version = prev.map(|m| m.version).unwrap_or(0);
-        let initial_encounter_done = prev.is_some_and(|m| m.initial_encounter_done);
+        let initial_encounter_done =
+            prev.is_some_and(|m| m.initial_encounter_done) || v11.peer_initial_sync_done();
         let new_version = prev_version.saturating_add(1);
         let mut wire = normalized_wire;
         wire.version = new_version;
@@ -322,7 +333,8 @@ impl PreferenceSyncStore {
         self.set_last_error(None);
         let prev = self.state.entries.get(COMMENT_SETTINGS_ID);
         let prev_version = prev.map(|m| m.version).unwrap_or(0);
-        let initial_encounter_done = prev.is_some_and(|m| m.initial_encounter_done);
+        let initial_encounter_done =
+            prev.is_some_and(|m| m.initial_encounter_done) || v11.peer_initial_sync_done();
         let new_version = prev_version.saturating_add(1);
         wire.version = new_version;
 
@@ -383,12 +395,40 @@ impl EntityHandler for PreferenceSyncHandler {
         "preference"
     }
 
-    fn apply(&self, envelope: &SyncEnvelopeV11, _seq: u64, _now_ms: i64) -> Result<bool, String> {
+    fn apply(
+        &self,
+        envelope: &SyncEnvelopeV11,
+        _seq: u64,
+        _now_ms: i64,
+        store: &mut TaskStore,
+    ) -> Result<bool, String> {
         let mut guard = self
             .store
             .lock()
             .map_err(|_| "falha ao acessar estado de preferências".to_string())?;
-        guard.apply_remote_envelope(envelope)
+        guard.apply_remote_envelope(envelope, store)
+    }
+
+    fn on_room_changed(&self, room: &str) -> Result<(), String> {
+        let mut guard = self
+            .store
+            .lock()
+            .map_err(|_| "falha ao acessar estado de preferências".to_string())?;
+        guard.ensure_room(room)?;
+        Ok(())
+    }
+
+    fn on_peer_initial_sync_done(&self) -> Result<(), String> {
+        let mut guard = self
+            .store
+            .lock()
+            .map_err(|_| "falha ao acessar estado de preferências".to_string())?;
+        guard.mark_all_initial_encounter_done()?;
+        Ok(())
+    }
+
+    fn evicts_outbox_on_apply(&self) -> bool {
+        true
     }
 }
 
@@ -429,7 +469,9 @@ fn validate_local_time_shortcuts(settings: &TodoShortcutSettings) -> Result<(), 
     times.sort_unstable();
     times.dedup();
     if times.len() != 3 || times.iter().any(|&m| m > 1439) {
-        return Err("time_shortcuts_minutes precisa ter exatamente 3 valores distintos em 0..=1439.".into());
+        return Err(
+            "time_shortcuts_minutes precisa ter exatamente 3 valores distintos em 0..=1439.".into(),
+        );
     }
     Ok(())
 }
@@ -445,7 +487,9 @@ fn build_todo_shortcuts_wire(
     TodoShortcutsPreference::from_local(&normalized, version).map_err(|e| e.to_string())
 }
 
-fn todo_shortcuts_from_wire(pref: &TodoShortcutsPreference) -> Result<TodoShortcutSettings, String> {
+fn todo_shortcuts_from_wire(
+    pref: &TodoShortcutsPreference,
+) -> Result<TodoShortcutSettings, String> {
     let mut dates = Vec::new();
     for raw in &pref.enabled_date_shortcuts {
         let parsed = match raw.as_str() {
@@ -459,8 +503,8 @@ fn todo_shortcuts_from_wire(pref: &TodoShortcutsPreference) -> Result<TodoShortc
             dates.push(parsed);
         }
     }
-    let default_alert_minutes =
-        i32::try_from(pref.default_alert_minutes).map_err(|_| "default_alert_minutes fora do limite".to_string())?;
+    let default_alert_minutes = i32::try_from(pref.default_alert_minutes)
+        .map_err(|_| "default_alert_minutes fora do limite".to_string())?;
     let settings = TodoShortcutSettings {
         enabled_date_shortcuts: dates,
         time_shortcuts_minutes: pref.time_shortcuts_minutes.clone(),
@@ -484,10 +528,14 @@ mod tests {
         Credentials, MailboxAckResponse, MailboxEnvelopeItem, MailboxHttpError,
         MailboxListResponse, MailboxPostOutcome, MailboxStatsResponse, Target,
     };
-    use crate::phone_link::relay_crypto::{base64url_encode, k_mailbox, open_mailbox, seal_mailbox, MailboxRole, PairingKey};
-    use crate::tasks::sync::{MailboxTransport, SyncStore};
-    use crate::tasks::sync_v11::{run_sync_cycle_v11, SyncHandlerRegistry, SyncV11Config, SyncV11CycleOutcome};
+    use crate::phone_link::relay_crypto::{
+        base64url_encode, k_mailbox, open_mailbox, seal_mailbox, MailboxRole, PairingKey,
+    };
     use crate::sync_contract::PeerInfo;
+    use crate::tasks::sync::{MailboxTransport, SyncStore};
+    use crate::tasks::sync_v11::{
+        run_sync_cycle_v11, SyncHandlerRegistry, SyncV11Config, SyncV11CycleOutcome,
+    };
     use serde_json::{json, Value};
 
     struct TestDirs {
@@ -732,6 +780,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_cycle(
         store: &mut TaskStore,
         sync: &mut SyncStore,
@@ -751,7 +800,11 @@ mod tests {
             &config,
             registry,
             now_ms,
-            |f: &mut dyn FnMut(&mut TaskStore, &mut SyncStore, &mut SyncV11Store) -> Result<(), String>| {
+            |f: &mut dyn FnMut(
+                &mut TaskStore,
+                &mut SyncStore,
+                &mut SyncV11Store,
+            ) -> Result<(), String>| {
                 let mut g = cell.lock().unwrap();
                 let (ref mut st, ref mut sy, ref mut sv) = *g;
                 f(st, sy, sv)
@@ -812,16 +865,36 @@ mod tests {
         assert_eq!(out.v11_applied, 2);
         assert!(v11_store.peer_initial_sync_done());
 
-        let reloaded_todo = TaskStore::load_at(dirs.todo_dir.clone());
+        // Verifica diretamente no TaskStore vivo (sem recarregar do disco).
         assert_eq!(
-            reloaded_todo.shortcut_settings().enabled_date_shortcuts,
+            task_store.shortcut_settings().enabled_date_shortcuts,
             vec![TodoDateShortcut::Today, TodoDateShortcut::NextMonday]
         );
         assert_eq!(
-            reloaded_todo.shortcut_settings().time_shortcuts_minutes,
+            task_store.shortcut_settings().time_shortcuts_minutes,
             vec![480, 780, 1140]
         );
-        assert_eq!(reloaded_todo.shortcut_settings().default_alert_minutes, 15);
+        assert_eq!(task_store.shortcut_settings().default_alert_minutes, 15);
+        // Nova tarefa criada no TaskStore vivo usa imediatamente o novo default_alert_minutes.
+        let created = task_store
+            .create(
+                crate::tasks::store::CreateTaskInput {
+                    text: "Tarefa com novo alerta".into(),
+                    due: None,
+                    due_date: None,
+                    due_time: None,
+                    time_zone: None,
+                    alert_minutes: None,
+                    priority: None,
+                    tags: Vec::new(),
+                    subtasks: Vec::new(),
+                    recurrence: None,
+                    source: None,
+                },
+                now,
+            )
+            .unwrap();
+        assert_eq!(created.alert_minutes, 15);
 
         let reloaded_comments = load_comment_settings_in(&dirs.personas_dir);
         assert!(!reloaded_comments.enable_character_comment);
@@ -883,7 +956,8 @@ mod tests {
     }
 
     #[test]
-    fn first_encounter_phone_wins_even_with_older_timestamp_and_lumen_waits_for_initial_sync_done() {
+    fn first_encounter_phone_wins_even_with_older_timestamp_and_lumen_waits_for_initial_sync_done()
+    {
         let dirs = TestDirs::new("first-encounter");
         let now = 1_798_000_000_000;
         let (target, creds) = test_creds(72);
@@ -988,6 +1062,7 @@ mod tests {
             dirs.todo_dir.clone(),
             dirs.personas_dir.clone(),
         )));
+        let mut task_store = TaskStore::load_at(dirs.todo_dir.clone());
         let mut v11_store = SyncV11Store::load_at(dirs.todo_dir.clone());
 
         // Primeiro encontro concluído com celular v1.
@@ -996,7 +1071,7 @@ mod tests {
         assert!(pref_store
             .lock()
             .unwrap()
-            .apply_remote_envelope(&initial)
+            .apply_remote_envelope(&initial, &mut task_store)
             .unwrap());
 
         // Edição offline no Lumen às 11:00 (max=6, enabled=false).
@@ -1019,7 +1094,7 @@ mod tests {
         assert!(pref_store
             .lock()
             .unwrap()
-            .apply_remote_envelope(&phone_newer)
+            .apply_remote_envelope(&phone_newer, &mut task_store)
             .unwrap());
         let after = load_comment_settings_in(&dirs.personas_dir);
         assert!(after.enable_character_comment);
@@ -1033,9 +1108,12 @@ mod tests {
         assert!(!pref_store
             .lock()
             .unwrap()
-            .apply_remote_envelope(&tie_loser)
+            .apply_remote_envelope(&tie_loser, &mut task_store)
             .unwrap());
-        assert_eq!(load_comment_settings_in(&dirs.personas_dir).max_comment_characters, 9);
+        assert_eq!(
+            load_comment_settings_in(&dirs.personas_dir).max_comment_characters,
+            9
+        );
 
         let tie_winner = SyncEnvelopeV11 {
             device_id: "dev-zzz".into(),
@@ -1044,7 +1122,7 @@ mod tests {
         assert!(pref_store
             .lock()
             .unwrap()
-            .apply_remote_envelope(&tie_winner)
+            .apply_remote_envelope(&tie_winner, &mut task_store)
             .unwrap());
         let after_tie = load_comment_settings_in(&dirs.personas_dir);
         assert!(!after_tie.enable_character_comment);
@@ -1054,26 +1132,31 @@ mod tests {
     #[test]
     fn stale_value_replayed_does_not_overwrite_newer() {
         let dirs = TestDirs::new("stale-replay");
-        let pref_store = PreferenceSyncStore::load_at(
+        let mut pref_store = PreferenceSyncStore::load_at(
             dirs.todo_dir.clone(),
             dirs.todo_dir.clone(),
             dirs.personas_dir.clone(),
         );
-        let mut pref_store = pref_store;
+        let mut task_store = TaskStore::load_at(dirs.todo_dir.clone());
 
-        let newest =
-            phone_comment_settings_env("mut-stale-02", 5, "2026-12-25T14:00:00Z", true, 8);
-        assert!(pref_store.apply_remote_envelope(&newest).unwrap());
+        let newest = phone_comment_settings_env("mut-stale-02", 5, "2026-12-25T14:00:00Z", true, 8);
+        assert!(pref_store
+            .apply_remote_envelope(&newest, &mut task_store)
+            .unwrap());
 
         // Timestamp menor -> recusado.
         let older_ts =
             phone_comment_settings_env("mut-stale-01", 6, "2026-12-25T13:00:00Z", false, 2);
-        assert!(!pref_store.apply_remote_envelope(&older_ts).unwrap());
+        assert!(!pref_store
+            .apply_remote_envelope(&older_ts, &mut task_store)
+            .unwrap());
 
         // Mesmo timestamp e mesmo device_id, versão menor -> recusado.
         let older_ver =
             phone_comment_settings_env("mut-stale-00", 4, "2026-12-25T14:00:00Z", false, 1);
-        assert!(!pref_store.apply_remote_envelope(&older_ver).unwrap());
+        assert!(!pref_store
+            .apply_remote_envelope(&older_ver, &mut task_store)
+            .unwrap());
 
         let current = load_comment_settings_in(&dirs.personas_dir);
         assert!(current.enable_character_comment);
@@ -1147,7 +1230,7 @@ mod tests {
             assert!(!pref_store
                 .lock()
                 .unwrap()
-                .apply_remote_envelope(&bad)
+                .apply_remote_envelope(&bad, &mut task_store)
                 .unwrap());
         }
         assert_eq!(
@@ -1155,9 +1238,7 @@ mod tests {
             initial_comments
         );
         assert_eq!(
-            TaskStore::load_at(dirs.todo_dir.clone())
-                .shortcut_settings()
-                .time_shortcuts_minutes,
+            task_store.shortcut_settings().time_shortcuts_minutes,
             vec![540, 840, 1200]
         );
 
@@ -1189,12 +1270,10 @@ mod tests {
         assert!(!pref_store
             .lock()
             .unwrap()
-            .apply_remote_envelope(&valid_remote_ts)
+            .apply_remote_envelope(&valid_remote_ts, &mut task_store)
             .unwrap());
         assert_eq!(
-            TaskStore::load_at(dirs.todo_dir.clone())
-                .shortcut_settings()
-                .time_shortcuts_minutes,
+            task_store.shortcut_settings().time_shortcuts_minutes,
             vec![540, 840]
         );
 
@@ -1239,5 +1318,389 @@ mod tests {
             Some("future.setting")
         );
         assert!(!v11_store.has_applied("mut-pref-unk01"));
+    }
+
+    #[test]
+    fn local_edit_after_peer_initial_sync_done_rejects_older_phone_envelope() {
+        let dirs = TestDirs::new("local-after-init-done");
+        let now = 1_798_000_000_000;
+        let (target, creds) = test_creds(76);
+        let mailbox = MemMailbox::default();
+
+        let pref_store = Arc::new(Mutex::new(PreferenceSyncStore::load_at(
+            dirs.todo_dir.clone(),
+            dirs.todo_dir.clone(),
+            dirs.personas_dir.clone(),
+        )));
+        let mut registry = SyncHandlerRegistry::new();
+        registry.register(PreferenceSyncHandler::new(pref_store.clone()));
+
+        let mut task_store = TaskStore::load_at(dirs.todo_dir.clone());
+        let mut sync_store = SyncStore::load_at(dirs.todo_dir.clone());
+        let mut v11_store = SyncV11Store::load_at(dirs.todo_dir.clone());
+
+        // Celular conclui sync inicial sem ter enviado preferências antes.
+        mailbox.push_for_pc(&creds, &peer_info_env(1, Some(true)));
+        run_cycle(
+            &mut task_store,
+            &mut sync_store,
+            &mut v11_store,
+            &target,
+            &creds,
+            &mailbox,
+            &registry,
+            now,
+        );
+        assert!(v11_store.peer_initial_sync_done());
+
+        // Desktop edita ambas as preferências às 15:00 -> initial_encounter_done já nasce true!
+        let dev_id = sync_store.device_id_str().to_string();
+        let t_15 = rfc3339_ms(Some("2026-12-25T15:00:00Z")).unwrap();
+        let desktop_shortcuts = TodoShortcutSettings {
+            enabled_date_shortcuts: vec![TodoDateShortcut::Today],
+            time_shortcuts_minutes: vec![480, 780, 1140],
+            default_alert_minutes: 25,
+        };
+        task_store
+            .set_shortcut_settings(desktop_shortcuts.clone())
+            .unwrap();
+        pref_store
+            .lock()
+            .unwrap()
+            .enqueue_local_todo_shortcuts(&mut v11_store, &dev_id, &desktop_shortcuts, t_15)
+            .unwrap()
+            .unwrap();
+
+        let desktop_comments = CommentSettings {
+            enable_character_comment: false,
+            max_comment_characters: 2,
+        };
+        save_comment_settings_in(&dirs.personas_dir, &desktop_comments).unwrap();
+        pref_store
+            .lock()
+            .unwrap()
+            .enqueue_local_comment_settings(&mut v11_store, &dev_id, &desktop_comments, t_15)
+            .unwrap()
+            .unwrap();
+
+        assert!(
+            pref_store
+                .lock()
+                .unwrap()
+                .meta(TODO_SHORTCUTS_ID)
+                .unwrap()
+                .initial_encounter_done
+        );
+        assert!(
+            pref_store
+                .lock()
+                .unwrap()
+                .meta(COMMENT_SETTINGS_ID)
+                .unwrap()
+                .initial_encounter_done
+        );
+
+        // Envelopes mais antigos do celular (10:00) perdem no LWW e não sobrescrevem o desktop.
+        mailbox.push_for_pc(
+            &creds,
+            &phone_todo_shortcuts_env(
+                "mut-old-ts-01",
+                1,
+                "2026-12-25T10:00:00Z",
+                vec!["tomorrow"],
+                vec![540, 840, 1200],
+                5,
+            ),
+        );
+        mailbox.push_for_pc(
+            &creds,
+            &phone_comment_settings_env("mut-old-cs-01", 1, "2026-12-25T10:00:00Z", true, 9),
+        );
+
+        let out = run_cycle(
+            &mut task_store,
+            &mut sync_store,
+            &mut v11_store,
+            &target,
+            &creds,
+            &mailbox,
+            &registry,
+            now + 5_000,
+        );
+        // Nenhum envelope remoto foi aplicado (ambos retornaram Ok(false)).
+        assert_eq!(out.v11_applied, 0);
+        assert!(out.applied_entities.is_empty());
+        assert_eq!(task_store.shortcut_settings().default_alert_minutes, 25);
+        assert!(!load_comment_settings_in(&dirs.personas_dir).enable_character_comment);
+        assert_eq!(
+            load_comment_settings_in(&dirs.personas_dir).max_comment_characters,
+            2
+        );
+    }
+
+    #[test]
+    fn local_edit_before_peer_initial_sync_done_transitions_when_peer_info_arrives() {
+        let dirs = TestDirs::new("transition-on-peer-info");
+        let now = 1_798_000_000_000;
+        let (target, creds) = test_creds(77);
+        let mailbox = MemMailbox::default();
+
+        let pref_store = Arc::new(Mutex::new(PreferenceSyncStore::load_at(
+            dirs.todo_dir.clone(),
+            dirs.todo_dir.clone(),
+            dirs.personas_dir.clone(),
+        )));
+        let mut registry = SyncHandlerRegistry::new();
+        registry.register(PreferenceSyncHandler::new(pref_store.clone()));
+
+        let mut task_store = TaskStore::load_at(dirs.todo_dir.clone());
+        let mut sync_store = SyncStore::load_at(dirs.todo_dir.clone());
+        let mut v11_store = SyncV11Store::load_at(dirs.todo_dir.clone());
+
+        // Antes de peer_initial_sync_done, desktop edita comment.settings às 15:00.
+        let dev_id = sync_store.device_id_str().to_string();
+        let t_15 = rfc3339_ms(Some("2026-12-25T15:00:00Z")).unwrap();
+        let desktop_comments = CommentSettings {
+            enable_character_comment: false,
+            max_comment_characters: 3,
+        };
+        save_comment_settings_in(&dirs.personas_dir, &desktop_comments).unwrap();
+        pref_store
+            .lock()
+            .unwrap()
+            .enqueue_local_comment_settings(&mut v11_store, &dev_id, &desktop_comments, t_15)
+            .unwrap()
+            .unwrap();
+        assert!(
+            !pref_store
+                .lock()
+                .unwrap()
+                .meta(COMMENT_SETTINGS_ID)
+                .unwrap()
+                .initial_encounter_done
+        );
+
+        // Celular envia peer_info(initial_sync_done: true) sem preferência para essa chave.
+        mailbox.push_for_pc(&creds, &peer_info_env(1, Some(true)));
+        run_cycle(
+            &mut task_store,
+            &mut sync_store,
+            &mut v11_store,
+            &target,
+            &creds,
+            &mailbox,
+            &registry,
+            now,
+        );
+        assert!(
+            pref_store
+                .lock()
+                .unwrap()
+                .meta(COMMENT_SETTINGS_ID)
+                .unwrap()
+                .initial_encounter_done
+        );
+
+        // Um envelope mais antigo do celular que chega depois não sobrescreve o desktop.
+        mailbox.push_for_pc(
+            &creds,
+            &phone_comment_settings_env("mut-late-old-01", 1, "2026-12-25T09:00:00Z", true, 10),
+        );
+        let out2 = run_cycle(
+            &mut task_store,
+            &mut sync_store,
+            &mut v11_store,
+            &target,
+            &creds,
+            &mailbox,
+            &registry,
+            now + 5_000,
+        );
+        assert_eq!(out2.v11_applied, 0);
+        assert!(!load_comment_settings_in(&dirs.personas_dir).enable_character_comment);
+        assert_eq!(
+            load_comment_settings_in(&dirs.personas_dir).max_comment_characters,
+            3
+        );
+    }
+
+    #[test]
+    fn quarantine_replay_evicts_superseded_outbox_and_sends_zero_stale_preferences() {
+        let dirs = TestDirs::new("quarantine-evict");
+        let now = 1_798_000_000_000;
+        let (target, creds) = test_creds(78);
+        let mailbox = MemMailbox::default();
+
+        let pref_store = Arc::new(Mutex::new(PreferenceSyncStore::load_at(
+            dirs.todo_dir.clone(),
+            dirs.todo_dir.clone(),
+            dirs.personas_dir.clone(),
+        )));
+        let mut task_store = TaskStore::load_at(dirs.todo_dir.clone());
+        let mut sync_store = SyncStore::load_at(dirs.todo_dir.clone());
+        let mut v11_store = SyncV11Store::load_at(dirs.todo_dir.clone());
+
+        // Ciclo 1: preference ainda desabilitada -> envelope do celular vai para quarentena.
+        mailbox.push_for_pc(
+            &creds,
+            &phone_comment_settings_env("mut-q-phone-01", 2, "2026-12-25T12:00:00Z", true, 6),
+        );
+        mailbox.push_for_pc(&creds, &peer_info_env(1, Some(true)));
+        let config_off = SyncV11Config::default();
+        let empty_reg = SyncHandlerRegistry::new();
+        let cell = Mutex::new((&mut task_store, &mut sync_store, &mut v11_store));
+        run_sync_cycle_v11(
+            &target,
+            &creds,
+            &mailbox,
+            &config_off,
+            &empty_reg,
+            now,
+            |f: &mut dyn FnMut(
+                &mut TaskStore,
+                &mut SyncStore,
+                &mut SyncV11Store,
+            ) -> Result<(), String>| {
+                let mut g = cell.lock().unwrap();
+                let (ref mut st, ref mut sy, ref mut sv) = *g;
+                f(st, sy, sv)
+            },
+        )
+        .unwrap();
+        assert_eq!(sync_store.quarantined().len(), 1);
+        assert!(v11_store.peer_initial_sync_done());
+
+        // Enquanto o envelope do celular estava em quarentena, desktop enfileirou edição mais antiga (11:00).
+        let dev_id = sync_store.device_id_str().to_string();
+        let t_11 = rfc3339_ms(Some("2026-12-25T11:00:00Z")).unwrap();
+        let older_local = CommentSettings {
+            enable_character_comment: false,
+            max_comment_characters: 2,
+        };
+        save_comment_settings_in(&dirs.personas_dir, &older_local).unwrap();
+        pref_store
+            .lock()
+            .unwrap()
+            .enqueue_local_comment_settings(&mut v11_store, &dev_id, &older_local, t_11)
+            .unwrap()
+            .unwrap();
+        assert_eq!(v11_store.outbox().len(), 1);
+
+        // Ciclo 2: desktop ativa preference -> quarentena reaplica envelope vencedor do celular,
+        // remove entrada suplantada da outbox e passo 3 não envia nenhuma preference obsoleta.
+        let mut registry = SyncHandlerRegistry::new();
+        registry.register(PreferenceSyncHandler::new(pref_store.clone()));
+        let out = run_cycle(
+            &mut task_store,
+            &mut sync_store,
+            &mut v11_store,
+            &target,
+            &creds,
+            &mailbox,
+            &registry,
+            now + 5_000,
+        );
+        assert_eq!(out.quarantine_replayed, 1);
+        assert!(out
+            .applied_entities
+            .contains(&("preference".to_string(), COMMENT_SETTINGS_ID.to_string())));
+        assert!(sync_store.quarantined().is_empty());
+        assert!(v11_store.outbox().is_empty());
+        assert!(mailbox
+            .decode_sent(&creds)
+            .iter()
+            .all(|e| e.entity_type != "preference"));
+        let loaded = load_comment_settings_in(&dirs.personas_dir);
+        assert!(loaded.enable_character_comment);
+        assert_eq!(loaded.max_comment_characters, 6);
+    }
+
+    #[test]
+    fn repairing_with_new_room_resets_preference_metadata_and_preserves_local_files() {
+        let dirs = TestDirs::new("repair-room-reset");
+        let now = 1_798_000_000_000;
+        let (target1, creds1) = test_creds(79);
+        let (target2, creds2) = test_creds(80);
+        let mailbox = MemMailbox::default();
+
+        let pref_store = Arc::new(Mutex::new(PreferenceSyncStore::load_at(
+            dirs.todo_dir.clone(),
+            dirs.todo_dir.clone(),
+            dirs.personas_dir.clone(),
+        )));
+        let mut registry = SyncHandlerRegistry::new();
+        registry.register(PreferenceSyncHandler::new(pref_store.clone()));
+
+        let mut task_store = TaskStore::load_at(dirs.todo_dir.clone());
+        let mut sync_store = SyncStore::load_at(dirs.todo_dir.clone());
+        let mut v11_store = SyncV11Store::load_at(dirs.todo_dir.clone());
+
+        // Sala 1: primeiro encontro concluído com timestamp recente (18:00).
+        mailbox.push_for_pc(
+            &creds1,
+            &phone_comment_settings_env("mut-room1-cs", 4, "2026-12-25T18:00:00Z", false, 3),
+        );
+        mailbox.push_for_pc(&creds1, &peer_info_env(1, Some(true)));
+        run_cycle(
+            &mut task_store,
+            &mut sync_store,
+            &mut v11_store,
+            &target1,
+            &creds1,
+            &mailbox,
+            &registry,
+            now,
+        );
+        assert!(pref_store
+            .lock()
+            .unwrap()
+            .meta(COMMENT_SETTINGS_ID)
+            .is_some());
+        assert_eq!(
+            load_comment_settings_in(&dirs.personas_dir).max_comment_characters,
+            3
+        );
+
+        // Repareamento na Sala 2: on_room_changed limpa metadados sem apagar comment_settings.json.
+        run_cycle(
+            &mut task_store,
+            &mut sync_store,
+            &mut v11_store,
+            &target2,
+            &creds2,
+            &mailbox,
+            &registry,
+            now + 5_000,
+        );
+        assert!(pref_store
+            .lock()
+            .unwrap()
+            .meta(COMMENT_SETTINGS_ID)
+            .is_none());
+        // Arquivo local preservado intacto!
+        assert_eq!(
+            load_comment_settings_in(&dirs.personas_dir).max_comment_characters,
+            3
+        );
+
+        // Novo celular na Sala 2 vence o primeiro encontro mesmo com timestamp mais antigo (09:00).
+        mailbox.push_for_pc(
+            &creds2,
+            &phone_comment_settings_env("mut-room2-cs", 1, "2026-12-25T09:00:00Z", true, 9),
+        );
+        let out2 = run_cycle(
+            &mut task_store,
+            &mut sync_store,
+            &mut v11_store,
+            &target2,
+            &creds2,
+            &mailbox,
+            &registry,
+            now + 10_000,
+        );
+        assert_eq!(out2.v11_applied, 1);
+        let loaded = load_comment_settings_in(&dirs.personas_dir);
+        assert!(loaded.enable_character_comment);
+        assert_eq!(loaded.max_comment_characters, 9);
     }
 }
