@@ -9,7 +9,21 @@ pub mod sync;
 pub mod sync_note_comments;
 pub mod sync_notes;
 pub mod sync_personas;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "F12-06: motor v1.1 pronto e testado, ainda não ligado ao ciclo de sync do app"
+    )
+)]
 pub mod sync_preferences;
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "F12-06: motor v1.1 pronto e testado, ainda não ligado ao ciclo de sync do app"
+    )
+)]
 pub mod sync_v11;
 #[cfg(test)]
 mod sync_v11_chaos;

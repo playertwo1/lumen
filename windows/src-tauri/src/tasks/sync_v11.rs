@@ -762,6 +762,7 @@ pub fn replay_quarantine_for_handlers(
     Ok(outcome)
 }
 
+#[allow(clippy::large_enum_variant)]
 enum PulledV11Item {
     Task(PulledItem),
     V11 {
@@ -1674,6 +1675,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_v11(
         store: &mut TaskStore,
         sync: &mut SyncStore,
