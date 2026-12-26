@@ -11,6 +11,8 @@ pub mod sync_notes;
 pub mod sync_personas;
 pub mod sync_preferences;
 pub mod sync_v11;
+#[cfg(test)]
+mod sync_v11_chaos;
 
 pub use self::model::now_utc_ms as now_utc_ms_pub;
 
