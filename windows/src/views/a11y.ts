@@ -7,7 +7,8 @@ import {
   isHiddenOrInert,
   resolveElement,
 } from "./a11y-focus";
-import { clear } from "./dom";
+import { type Attrs, type Child, clear, h } from "./dom";
+import type { Msg } from "../i18n/runtime";
 
 export {
   getFocusable,
@@ -1027,4 +1028,39 @@ export function wireListbox(opts: WireListboxOptions): ListboxHandle {
       }
     },
   };
+}
+
+/**
+ * Renders visually hidden text for assistive technology (`<span class="sr-only">`).
+ * Uses `h()` so live `Msg` translations update automatically on language switch.
+ */
+export function srOnly(text: string | Msg): HTMLSpanElement {
+  return h("span", { class: "sr-only", text });
+}
+
+export interface StatusBadgeOptions {
+  /** Accessible label announced by screen readers via `.sr-only`. */
+  label: string | Msg;
+  /** Optional CSS class(es) applied to the outer `<span>`. */
+  class?: string;
+  /** Optional visible glyph or abbreviated value, wrapped in `aria-hidden="true"`. */
+  visual?: string | Msg;
+  /** Optional native tooltip (`title` attribute) for pointer hover. */
+  title?: string | Msg;
+}
+
+/**
+ * Renders a non-interactive inline status indicator without prohibited
+ * `aria-label` on a roleless `<span>` (WCAG 2.2 SC 4.1.2, G108; avoids F59).
+ */
+export function statusBadge(opts: StatusBadgeOptions): HTMLSpanElement {
+  const attrs: Attrs = {};
+  if (opts.class) attrs.class = opts.class;
+  if (opts.title !== undefined) attrs.title = opts.title;
+  const children: Child[] = [];
+  if (opts.visual !== undefined && opts.visual !== "") {
+    children.push(h("span", { "aria-hidden": "true", text: opts.visual }));
+  }
+  children.push(srOnly(opts.label));
+  return h("span", attrs, ...children);
 }
