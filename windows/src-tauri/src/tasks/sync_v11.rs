@@ -1703,7 +1703,7 @@ mod tests {
                 &mut SyncV11Store,
             ) -> Result<(), String>| {
                 let mut g = cell.lock().unwrap();
-                let (ref mut st, ref mut sy, ref mut sv) = *g;
+                let (st, sy, sv) = &mut *g;
                 f(st, sy, sv)
             },
         )
