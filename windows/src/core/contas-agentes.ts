@@ -254,15 +254,15 @@ export function reservaTexto(reserva: ReservaVisao): string {
   );
 }
 
-/** Frase que indica se o ajuste manual está ativo ou se os fatores D13 automáticos valem. */
+/** Frase que indica se o ajuste manual está ativo ou se os ajustes automáticos da reserva valem. */
 export function reservaManualTexto(reserva: ReservaVisao): string {
   if (reserva.ajusteManual !== undefined && reserva.ajusteManual !== null) {
     return t(
-      "Manual override active: {pct}% (replaces automatic D13 factors).",
+      "Manual override active: {pct}% (replaces automatic reserve adjustments).",
       { pct: String(reserva.ajusteManual) },
     );
   }
-  return t("Automatic reserve (D13 dynamic factors active).");
+  return t("Automatic reserve (adjusts for heavy use and upcoming resets).");
 }
 
 /** Texto da reserva efetiva de uma janela. */
@@ -273,11 +273,11 @@ export function reservaJanelaTexto(r: ReservaJanelaVisao): string {
   });
 }
 
-/** Texto resumindo os fatores D13 que alteraram a reserva (vazio se não houver). */
+/** Texto resumindo os fatores que alteraram a reserva (vazio se não houver). */
 export function fatoresReservaTexto(fatores: FatorReservaVisao[]): string {
   if (fatores.length === 0) return "";
   const lista = fatores
-    .map((f) => `${f.motivo} (${f.delta >= 0 ? "+" : ""}${f.delta})`)
+    .map((f) => `${f.motivo} (${f.delta >= 0 ? "+" : ""}${f.delta}%)`)
     .join("; ");
   return t("Reserve factors: {factors}", { factors: lista });
 }

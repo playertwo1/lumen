@@ -27,7 +27,8 @@ use super::escolha::{
     cota_fresca, escolher_com_reservas_janela, escolher_conta, escolher_conta_com_reserva,
     reserva_por_janela, restante_confirmado, saldo_confirmado, Conta, Cota, Escolha, EscolhaConta,
     Ledger, Pedido, Perfil, Provedor, ReservaJanela, CAPACIDADES_CONHECIDAS,
-    LIMITE_RENOVACAO_PROXIMA_MS, RESERVA_BASE_PADRAO, VALIDADE_COTA_MS,
+    LIMITE_RENOVACAO_PROXIMA_MS, MOTIVO_CONFLITO, MOTIVO_MANUAL, MOTIVO_RENOVACAO,
+    MOTIVO_USO_INTENSO, RESERVA_BASE_PADRAO, VALIDADE_COTA_MS,
 };
 use super::fixadas::{self, ConfigConta, Fixadas};
 use super::reserva::{self, ConfigReserva, RESERVA_MAXIMA};
@@ -197,6 +198,16 @@ fn com_config(conta: &Conta, config: Option<&ConfigConta>) -> Conta {
     nova
 }
 
+fn traduzir_motivo_reserva(motivo: &str) -> String {
+    match motivo {
+        MOTIVO_USO_INTENSO => t("Heavy use: raises reserve"),
+        MOTIVO_RENOVACAO => t("Upcoming reset: lowers reserve, quota refreshes soon"),
+        MOTIVO_CONFLITO => t("Heavy use and upcoming reset: upcoming reset takes priority"),
+        MOTIVO_MANUAL => t("Manual override replaces automatic factors"),
+        outro => outro.to_string(),
+    }
+}
+
 fn reservas_janela_visao(reservas: &[ReservaJanela]) -> Vec<ReservaJanelaVisao> {
     reservas
         .iter()
@@ -208,7 +219,7 @@ fn reservas_janela_visao(reservas: &[ReservaJanela]) -> Vec<ReservaJanelaVisao> 
                 .fatores
                 .iter()
                 .map(|(motivo, delta)| FatorReservaVisao {
-                    motivo: motivo.clone(),
+                    motivo: traduzir_motivo_reserva(motivo),
                     delta: *delta,
                 })
                 .collect(),
@@ -730,7 +741,10 @@ pub fn sugestao_visao_com_reserva(
                 .reserva
                 .fatores
                 .into_iter()
-                .map(|(motivo, delta)| FatorReservaVisao { motivo, delta })
+                .map(|(motivo, delta)| FatorReservaVisao {
+                    motivo: traduzir_motivo_reserva(&motivo),
+                    delta,
+                })
                 .collect();
             (Some(efetiva), Some(fs))
         })
@@ -1525,11 +1539,7 @@ mod tests {
             AGORA,
         );
         assert_eq!(auto.conta, None);
-        assert!(
-            auto.motivo.contains("reserva de 15"),
-            "{}",
-            auto.motivo
-        );
+        assert!(auto.motivo.contains("reserva de 15"), "{}", auto.motivo);
 
         // PedidoReserva e PedidoSugestao continuam retrocompatíveis sem os campos opcionais.
         let pr: PedidoReserva = serde_json::from_str(r#"{"base":20}"#).unwrap();
@@ -1537,5 +1547,76 @@ mod tests {
         let ps: PedidoSugestao =
             serde_json::from_str(r#"{"provedor":"claude","perfil":"curto"}"#).unwrap();
         assert_eq!(ps.direto, None);
+    }
+
+    #[test]
+    fn fatores_de_reserva_sao_localizados_em_ingles_e_pt_br() {
+        let a = Cota {
+            cinco_horas: janela(12, 15),
+            semanal: janela(20, 7 * 24 * 60),
+            atualizada_ms: AGORA,
+        };
+        let e = entrada(vec![(conta("conta-a", Provedor::Claude), a)]);
+        let prefs = liberadas(&e, Fixadas::default());
+        let cfg_auto = ConfigReserva {
+            base: 10,
+            ajuste_manual: None,
+        };
+        let cfg_manual = ConfigReserva {
+            base: 10,
+            ajuste_manual: Some(25),
+        };
+
+        crate::i18n::set_for_test("en");
+        let v_en = visao_com_reserva(&e, &prefs, cfg_auto, AGORA);
+        let ca_en = &do_agente(&v_en, "claude").contas[0];
+        assert!(ca_en.reservas[0]
+            .fatores
+            .iter()
+            .any(|f| f.motivo == "Upcoming reset: lowers reserve, quota refreshes soon"));
+        assert!(ca_en.reservas[0]
+            .fatores
+            .iter()
+            .any(|f| f.motivo == "Heavy use and upcoming reset: upcoming reset takes priority"));
+        assert!(ca_en.reservas[1]
+            .fatores
+            .iter()
+            .any(|f| f.motivo == "Heavy use: raises reserve"));
+
+        let s_en = sugestao_visao_com_reserva(
+            &e,
+            &prefs,
+            Provedor::Claude,
+            Perfil::Longo,
+            cfg_auto,
+            true,
+            AGORA,
+        );
+        assert!(s_en
+            .fatores
+            .as_ref()
+            .is_some_and(|fs| fs.iter().any(|f| f.motivo == "Heavy use: raises reserve")));
+
+        let s_manual_en = sugestao_visao_com_reserva(
+            &e,
+            &prefs,
+            Provedor::Claude,
+            Perfil::Longo,
+            cfg_manual,
+            true,
+            AGORA,
+        );
+        assert!(s_manual_en.fatores.as_ref().is_some_and(|fs| {
+            fs.iter()
+                .any(|f| f.motivo == "Manual override replaces automatic factors")
+        }));
+
+        pt();
+        let v_pt = visao_com_reserva(&e, &prefs, cfg_manual, AGORA);
+        let ca_pt = &do_agente(&v_pt, "claude").contas[0];
+        assert!(ca_pt.reservas[0]
+            .fatores
+            .iter()
+            .any(|f| f.motivo == crate::proativo::escolha::MOTIVO_MANUAL));
     }
 }
