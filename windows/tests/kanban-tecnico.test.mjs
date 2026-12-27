@@ -1447,9 +1447,16 @@ test("Hub Técnico bloqueia WIP global sob filtro de origem/busca e mostra conta
   await flush();
 
   const filteredBySourceBadge = findExecBadge(page);
-  assert.equal(filteredBySourceBadge.textContent, "0 (3/3)");
+  assert.equal(
+    filteredBySourceBadge.querySelector('[aria-hidden="true"]')?.textContent,
+    "0 (3/3)",
+  );
   assert.ok(filteredBySourceBadge.getAttribute("title"));
-  assert.ok(filteredBySourceBadge.getAttribute("aria-label"));
+  assert.equal(filteredBySourceBadge.getAttribute("aria-label"), null);
+  assert.equal(
+    filteredBySourceBadge.querySelector(".sr-only")?.textContent,
+    filteredBySourceBadge.getAttribute("title"),
+  );
 
   const moveReadySelect = page
     .find("select")
@@ -1482,7 +1489,10 @@ test("Hub Técnico bloqueia WIP global sob filtro de origem/busca e mostra conta
   await flush();
 
   const filteredBySearchBadge = findExecBadge(page);
-  assert.equal(filteredBySearchBadge.textContent, "0 (3/3)");
+  assert.equal(
+    filteredBySearchBadge.querySelector('[aria-hidden="true"]')?.textContent,
+    "0 (3/3)",
+  );
 
   const moveReadyAgain = page
     .find("select")
@@ -1553,10 +1563,17 @@ test("Hub Técnico bloqueia WIP global sob filtro de origem/busca e mostra conta
   await flush();
 
   const exceededFiltered = findExecBadge(page2);
-  assert.equal(exceededFiltered.textContent, "1 (4/3)");
+  assert.equal(
+    exceededFiltered.querySelector('[aria-hidden="true"]')?.textContent,
+    "1 (4/3)",
+  );
   assert.ok(exceededFiltered.className.includes("is-exceeded"));
   assert.match(exceededFiltered.getAttribute("title") ?? "", /4\/3/);
-  assert.match(exceededFiltered.getAttribute("aria-label") ?? "", /global/i);
+  assert.equal(exceededFiltered.getAttribute("aria-label"), null);
+  assert.match(
+    exceededFiltered.querySelector(".sr-only")?.textContent ?? "",
+    /global/i,
+  );
 });
 
 test("applyTechMove preserva override em falha de conclusão e recarrega tarefas se toggleDone(false) passar mas snooze falhar", async (t) => {

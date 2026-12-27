@@ -47,6 +47,22 @@ pub fn fold_pt(text: &str) -> String {
         .collect()
 }
 
+/// Returns `true` for Unicode Combining Diacritical Marks (`U+0300..=U+036F`).
+pub fn is_combining_diacritic(c: char) -> bool {
+    matches!(c, '\u{0300}'..='\u{036F}')
+}
+
+/// Lowercases `text`, drops combining diacritical marks (`U+0300..=U+036F`),
+/// and folds the 23 core Portuguese accented characters so NFD text and
+/// expansions such as `'İ'` match plain ASCII queries.
+pub fn fold_pt_search(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .filter(|&c| !is_combining_diacritic(c))
+        .map(fold_pt_char)
+        .collect()
+}
+
 /// Trims surrounding whitespace, lowercases `text`, and folds the 23 core
 /// Portuguese accented characters.
 pub fn fold_pt_trimmed(text: &str) -> String {
@@ -135,6 +151,18 @@ mod tests {
         let expanded = fold_pt("İSTANBUL");
         assert_eq!(expanded, "i\u{307}stanbul");
         assert_eq!(fold_latin_trimmed("  İSTANBUL  "), "i\u{307}stanbul");
+    }
+
+    #[test]
+    fn fold_pt_search_strips_combining_marks_and_keeps_sharp_s() {
+        assert_eq!(
+            fold_pt_search("Reunia\u{0303}o de cafe\u{0301}"),
+            "reuniao de cafe"
+        );
+        assert_eq!(fold_pt_search("İSTANBUL"), "istanbul");
+        assert_eq!(fold_pt_search("I\u{0307}stanbul"), "istanbul");
+        assert_eq!(fold_pt_search("Straße"), "straße");
+        assert_eq!(fold_pt("İSTANBUL"), "i\u{307}stanbul");
     }
 
     #[test]

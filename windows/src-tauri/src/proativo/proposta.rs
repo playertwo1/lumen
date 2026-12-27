@@ -1,6 +1,3 @@
-// AP05c: ligado nas fatias seguintes.
-#![allow(dead_code)]
-
 // Rotina por frase, demonstração ou repetição (AP05c). **Núcleo puro**: não grava, não lê a tela,
 // não chama ferramenta e não dispara nada. As três entradas viram um `Rascunho` pelo mesmo caminho:
 // `montar` e depois `validar`, que é o único validador delas.
@@ -413,6 +410,7 @@ pub fn para_rascunho(
 
 // ── Coleta da demonstração ────────────────────────────────────────────────────
 
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motivo {
     Pausa,
@@ -420,6 +418,7 @@ pub enum Motivo {
     Privado,
 }
 
+#[cfg(test)]
 impl Motivo {
     fn nome(self) -> &'static str {
         match self {
@@ -430,6 +429,7 @@ impl Motivo {
     }
 }
 
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Registro {
     Gravado,
@@ -439,6 +439,7 @@ pub enum Registro {
 }
 
 /// A coleta entre o início e o fim explícitos do dono. `historico` guarda só tipo, app e referência.
+#[cfg(test)]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ColetaDemo {
     pub ativa: bool,
@@ -446,6 +447,7 @@ pub struct ColetaDemo {
     pub historico: Vec<String>,
 }
 
+#[cfg(test)]
 impl ColetaDemo {
     pub fn iniciar(&mut self) {
         self.ativa = true;
@@ -643,8 +645,9 @@ pub fn aprovar(r: &mut Rascunho, vista: &str) -> Result<(), String> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Campo {
     Frequencia(String),
-    Ferramentas(Vec<String>),
+    #[cfg(test)]
     Destinos(Vec<String>),
+    #[cfg(test)]
     Permissoes(Vec<String>),
     /// Troca a referência do passo (índice de 0). Vazia = referência removida.
     Alvo {
@@ -657,8 +660,9 @@ pub enum Campo {
 pub fn alterar(r: &mut Rascunho, campo: Campo) {
     match campo {
         Campo::Frequencia(f) => r.frequencia = f,
-        Campo::Ferramentas(v) => r.ferramentas = v,
+        #[cfg(test)]
         Campo::Destinos(v) => r.destinos = v,
+        #[cfg(test)]
         Campo::Permissoes(v) => r.permissoes = v,
         Campo::Alvo { passo, referencia } => {
             if let Some(p) = r.passos.get_mut(passo) {
@@ -682,6 +686,7 @@ impl Biblioteca {
     }
 
     /// Guarda uma nova versão e devolve o número dela.
+    #[cfg(test)]
     pub fn adicionar(&mut self, mut r: Rascunho) -> u32 {
         let versao = self.proxima_versao();
         r.versao = versao;
@@ -826,6 +831,7 @@ pub fn comparar(antiga: &Rascunho, nova: &Rascunho) -> Diferencas {
 
 /// Muda controle, destino, ferramenta ou permissão: quem chama para, propõe correção, simula de novo
 /// e pede aprovação. Frequência sozinha não para.
+#[cfg(test)]
 pub fn parar_antes_de_agir(a: &Rascunho, b: &Rascunho) -> bool {
     let d = comparar(a, b);
     let controle_mudou = a
@@ -853,6 +859,7 @@ pub fn restaurar(
     Ok(r)
 }
 
+#[cfg(test)]
 fn mesmos(a: &[String], b: &[String]) -> bool {
     let mut x = a.to_vec();
     let mut y = b.to_vec();
@@ -862,6 +869,7 @@ fn mesmos(a: &[String], b: &[String]) -> bool {
 }
 
 /// A primeira rotina já guardada com o mesmo gatilho e os mesmos destinos. Mostrar antes de propor outra.
+#[cfg(test)]
 pub fn rotina_semelhante(lib_existente: &[Rascunho], novo: &Rascunho) -> Option<usize> {
     lib_existente
         .iter()
