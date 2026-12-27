@@ -4,6 +4,8 @@
 //! Versões e `updated_at` ficam em `sync_preferences_v11.json` no diretório de sync,
 //! preservando integralmente o formato de `shortcut_settings.json` e `comment_settings.json`.
 
+#![allow(dead_code)]
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -738,6 +740,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_cycle(
         store: &mut TaskStore,
         sync: &mut SyncStore,
