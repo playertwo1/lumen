@@ -14,6 +14,7 @@ document.visibilityState = "hidden";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { notesPage } = await import("../src/hub/pages/notes.ts");
+const { ensureLiveRegions } = await import("../src/core/live-region.ts");
 const originalInvoke = internals.invoke;
 
 const mkNote = (id, overrides = {}) => ({
@@ -423,4 +424,393 @@ test("clicar em hit com lineId abre a nota, muda para transcrição e destaca/ro
   assert.deepEqual(scrolledLineIds, [
     { id: "n2-l2", opts: { block: "center" } },
   ]);
+});
+
+async function waitLiveRegion(ms = 360) {
+  await new Promise((r) => setTimeout(r, ms));
+  await flush();
+}
+
+test("anuncia contagens de resultados (N, 1, 0) e limpeza de filtros na live region educada", async (t) => {
+  const notes = [
+    mkNote("n1", { title: "Reunião alpha", start: 2000 }),
+    mkNote("n2", { title: "Reunião beta", start: 1000 }),
+  ];
+  let nextHits = [];
+  const { page } = await mountNotes(t, notes, () => nextHits);
+  const { polite } = ensureLiveRegions();
+
+  const origin = page.querySelector(".notes-filter-origin");
+  const date = page.querySelector(".notes-filter-date");
+
+  // 2 resultados
+  nextHits = [
+    {
+      id: "n1",
+      title: "Reunião alpha",
+      start: 2000,
+      startLocal: "2026-12-20 10:00",
+      status: "ready",
+      review: "kept",
+      origin: "meeting",
+      matchedField: "title",
+      lineId: null,
+      snippet: "Reunião alpha",
+      highlights: [],
+      score: 90,
+    },
+    {
+      id: "n2",
+      title: "Reunião beta",
+      start: 1000,
+      startLocal: "2026-12-20 10:00",
+      status: "ready",
+      review: "kept",
+      origin: "meeting",
+      matchedField: "title",
+      lineId: null,
+      snippet: "Reunião beta",
+      highlights: [],
+      score: 80,
+    },
+  ];
+  origin.value = "meeting";
+  origin.fire("change");
+  await waitLiveRegion();
+  assert.equal(polite.getAttribute("role"), "status");
+  assert.equal(polite.getAttribute("aria-live"), "polite");
+  assert.equal(polite.textContent, "2 anotações encontradas.");
+
+  // 1 resultado
+  nextHits = [nextHits[0]];
+  date.value = "2026-12-20";
+  date.fire("change");
+  await waitLiveRegion();
+  assert.equal(polite.textContent, "1 anotação encontrada.");
+
+  // 0 resultados
+  nextHits = [];
+  date.value = "2026-12-25";
+  date.fire("change");
+  await waitLiveRegion();
+  assert.equal(polite.textContent, "Nenhuma anotação encontrada.");
+
+  // Limpar filtros anuncia reset
+  const clearBtn = page
+    .querySelector(".notes-items")
+    .find("button")
+    .find((b) => b.textContent === "Limpar filtros");
+  assert.ok(clearBtn);
+  clearBtn.fire("click");
+  await waitLiveRegion();
+  assert.equal(polite.textContent, "Filtros limpos.");
+});
+
+test("fallback local anuncia contagem e redraws sem mudança de busca não repetem anúncio", async (t) => {
+  const notes = [
+    mkNote("n1", { title: "Planejamento trimestral", origin: "meeting" }),
+    mkNote("n2", { title: "Ideia solta", origin: "voice" }),
+  ];
+  const { page } = await mountNotes(t, notes, () => {
+    throw new Error("search backend indisponível");
+  });
+  const { polite } = ensureLiveRegions();
+
+  const origin = page.querySelector(".notes-filter-origin");
+  origin.value = "meeting";
+  origin.fire("change");
+  await waitLiveRegion();
+  assert.equal(polite.textContent, "1 anotação encontrada.");
+
+  // Redraw sem alteração de busca (selecionar nota já em cache na lista) não deve repetir anúncio
+  polite.textContent = "";
+  const item = page.querySelector(".hub-note-item");
+  assert.ok(item);
+  item.fire("click");
+  await waitLiveRegion();
+  assert.equal(polite.textContent, "");
+});
+
+test("resposta atrasada de notes_search não anuncia contagem obsoleta", async (t) => {
+  const notes = [mkNote("n1"), mkNote("n2")];
+  const slow = deferred();
+  const fast = deferred();
+  let callIndex = 0;
+
+  const { page } = await mountNotes(t, notes, () => {
+    callIndex++;
+    return callIndex === 1 ? slow.promise : fast.promise;
+  });
+  const { polite } = ensureLiveRegions();
+
+  const origin = page.querySelector(".notes-filter-origin");
+  const date = page.querySelector(".notes-filter-date");
+
+  origin.value = "meeting";
+  origin.fire("change");
+  date.value = "2026-12-22";
+  date.fire("change");
+
+  fast.resolve([
+    {
+      id: "n2",
+      title: "Atual",
+      start: 2000,
+      startLocal: "2026-12-22 10:00",
+      status: "ready",
+      review: "kept",
+      origin: "meeting",
+      matchedField: "title",
+      lineId: null,
+      snippet: "Atual",
+      highlights: [],
+      score: 100,
+    },
+  ]);
+  await waitLiveRegion();
+  assert.equal(polite.textContent, "1 anotação encontrada.");
+
+  polite.textContent = "";
+  slow.resolve([
+    {
+      id: "n1",
+      title: "Antiga 1",
+      start: 1000,
+      startLocal: "2026-12-20 10:00",
+      status: "ready",
+      review: "kept",
+      origin: "meeting",
+      matchedField: "title",
+      lineId: null,
+      snippet: "Antiga 1",
+      highlights: [],
+      score: 90,
+    },
+    {
+      id: "n2",
+      title: "Antiga 2",
+      start: 1000,
+      startLocal: "2026-12-20 10:00",
+      status: "ready",
+      review: "kept",
+      origin: "meeting",
+      matchedField: "title",
+      lineId: null,
+      snippet: "Antiga 2",
+      highlights: [],
+      score: 80,
+    },
+  ]);
+  await waitLiveRegion();
+  assert.equal(polite.textContent, "");
+});
+
+test("salto para linha em nota em cache define tabindex=-1, aria-current=location, move foco e limpa ao trocar seleção", async (t) => {
+  const notes = [
+    mkNote("n1", { title: "Nota em cache", start: 2000 }),
+    mkNote("n2", { title: "Outra nota", start: 1000 }),
+  ];
+  const { page } = await mountNotes(t, notes, () => [
+    {
+      id: "n1",
+      title: "Nota em cache",
+      start: 2000,
+      startLocal: "2026-12-20 10:00",
+      status: "ready",
+      review: "kept",
+      origin: "meeting",
+      matchedField: "line",
+      lineId: "n1-l2",
+      snippet: "Trecho detalhado de n1",
+      highlights: [[0, 6]],
+      score: 80,
+    },
+  ]);
+
+  const origin = page.querySelector(".notes-filter-origin");
+  origin.value = "meeting";
+  origin.fire("change");
+  await flush();
+
+  const hit = page.querySelector(".notes-search-hit");
+  assert.ok(hit);
+  hit.focus();
+  assert.equal(document.activeElement, hit);
+
+  hit.fire("click");
+  await flush();
+
+  const detailLines = page
+    .querySelector(".hub-note-detail")
+    .querySelectorAll(".hub-line");
+  const matched = detailLines.find(
+    (el) => el.getAttribute("data-line-id") === "n1-l2",
+  );
+  const other = detailLines.find(
+    (el) => el.getAttribute("data-line-id") === "n1-l1",
+  );
+  assert.ok(matched);
+  assert.equal(matched.getAttribute("tabindex"), "-1");
+  assert.equal(matched.getAttribute("aria-current"), "location");
+  assert.equal(document.activeElement, matched);
+
+  assert.ok(other);
+  assert.equal(other.getAttribute("tabindex"), null);
+  assert.equal(other.getAttribute("aria-current"), null);
+
+  // Limpar filtros e reabrir n1 pela lista normal deve remover destaque e atributos da linha
+  origin.value = "all";
+  origin.fire("change");
+  await flush();
+  const normalItem = page
+    .find(".hub-note-item")
+    .find((el) => el.getAttribute("data-note-id") === "n1");
+  assert.ok(normalItem);
+  normalItem.fire("click");
+  await flush();
+
+  const afterReset = page
+    .querySelector(".hub-note-detail")
+    .querySelectorAll(".hub-line")
+    .find((el) => el.getAttribute("data-line-id") === "n1-l2");
+  assert.ok(afterReset);
+  assert.equal(afterReset.classList.contains("is-search-match"), false);
+  assert.equal(afterReset.getAttribute("tabindex"), null);
+  assert.equal(afterReset.getAttribute("aria-current"), null);
+});
+
+test("salto para linha em carregamento assíncrono move foco apenas quando nota e aba continuam ativas", async (t) => {
+  const notes = [
+    mkNote("n1", { title: "Primeira", start: 3000 }),
+    mkNote("n2", { title: "Segunda assíncrona", start: 2000 }),
+    mkNote("n3", { title: "Terceira assíncrona", start: 1000 }),
+  ];
+  const n2Gate = deferred();
+  const n3Gate = deferred();
+
+  t.mock.method(globalThis, "setInterval", () => 1);
+  t.mock.method(globalThis, "clearInterval", () => {});
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    if (cmd === "notes_list") {
+      return { notes: notes.map(toSummary), recording: null, working: [] };
+    }
+    if (cmd === "notes_get") {
+      if (args.id === "n2") await n2Gate.promise;
+      if (args.id === "n3") await n3Gate.promise;
+      const found = notes.find((n) => n.id === args.id) ?? null;
+      return {
+        note: found ? structuredClone(found) : null,
+        recording: null,
+        working: [],
+        linkedNotes: [],
+        backlinks: [],
+      };
+    }
+    if (cmd === "notes_search") {
+      return [
+        {
+          id: "n2",
+          title: "Segunda assíncrona",
+          start: 2000,
+          startLocal: "2026-12-20 10:00",
+          status: "ready",
+          review: "kept",
+          origin: "meeting",
+          matchedField: "line",
+          lineId: "n2-l2",
+          snippet: "Trecho detalhado de n2",
+          highlights: [[0, 6]],
+          score: 80,
+        },
+        {
+          id: "n3",
+          title: "Terceira assíncrona",
+          start: 1000,
+          startLocal: "2026-12-20 10:00",
+          status: "ready",
+          review: "kept",
+          origin: "meeting",
+          matchedField: "line",
+          lineId: "n3-l2",
+          snippet: "Trecho detalhado de n3",
+          highlights: [[0, 6]],
+          score: 70,
+        },
+      ];
+    }
+    if (cmd === "personas_state") {
+      return {
+        personas: [],
+        settings: { enableCharacterComment: false, maxCommentCharacters: 15 },
+      };
+    }
+    if (cmd === "notes_templates_list") return [];
+    if (cmd === "agenda_detect") return (args.texts ?? []).map(() => false);
+    return originalInvoke(cmd, args);
+  });
+
+  const page = root();
+  const ctx = {
+    hero: () => root(),
+    navigate: () => {},
+    status: { models: { whisper: { state: "ready" }, whisperMb: 1066 } },
+  };
+  await notesPage(page, ctx);
+  t.after(() => ctx.onLeave());
+  await flush();
+
+  const origin = page.querySelector(".notes-filter-origin");
+  origin.value = "meeting";
+  origin.fire("change");
+  await flush();
+
+  // Caso 1: clique em n2 (não em cache) -> foco move após notes_get resolver
+  const hit2 = page
+    .find(".notes-search-hit")
+    .find((el) => el.getAttribute("data-note-id") === "n2");
+  assert.ok(hit2);
+  hit2.focus();
+  hit2.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement?.classList?.contains("hub-line"),
+    false,
+    "foco não deve ir para .hub-line antes de notes_get resolver",
+  );
+
+  n2Gate.resolve();
+  await flush();
+
+  const line2 = page
+    .querySelector(".hub-note-detail")
+    .querySelectorAll(".hub-line")
+    .find((el) => el.getAttribute("data-line-id") === "n2-l2");
+  assert.ok(line2);
+  assert.equal(line2.getAttribute("tabindex"), "-1");
+  assert.equal(line2.getAttribute("aria-current"), "location");
+  assert.equal(document.activeElement, line2);
+
+  // Caso 2: clique em n3 e sair antes de resolver -> foco NÃO deve ir para n3-l2
+  const hit3 = page
+    .find(".notes-search-hit")
+    .find((el) => el.getAttribute("data-note-id") === "n3");
+  assert.ok(hit3);
+  hit3.focus();
+  hit3.fire("click");
+  await flush();
+
+  const searchInput = page.querySelector(".notes-search-input");
+  searchInput.focus();
+  // Troca de nota selecionada antes de n3Gate resolver
+  const hit2Again = page
+    .find(".notes-search-hit")
+    .find((el) => el.getAttribute("data-note-id") === "n2");
+  assert.ok(hit2Again);
+  hit2Again.fire("click");
+  await flush();
+  searchInput.focus();
+
+  n3Gate.resolve();
+  await flush();
+  assert.equal(document.activeElement, searchInput);
 });
