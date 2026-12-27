@@ -1109,7 +1109,11 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         }
       }
     };
-    const preview = h("div", { class: "av-quote", "aria-label": "Prévia" });
+    const preview = h("div", {
+      class: "av-quote",
+      role: "region",
+      "aria-label": "Prévia",
+    });
     const inspectorShell = h("div", { class: "rotinas-inspector-shell" });
     const inspectorTitle = h("h2", {
       text: headingText ?? (draft.id ? t("Edit routine") : t("New routine")),
