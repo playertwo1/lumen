@@ -31,6 +31,7 @@ import {
 import { Ticker } from "./ticker";
 import { collectAttentionFromState } from "../core/attention";
 import { State, type AgentTask } from "../core/state";
+import { isExternalDelegationTool } from "../core/nanobot";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
 import { pruneMiniBots } from "../mochi/minibots";
 import { buildPill } from "./pills";
@@ -1586,7 +1587,7 @@ function buildApproval(
         shownAt = performance.now();
       }
       const isMochi = pending?.coucouKind === "mochi_tool";
-      const externo = isMochi && pending?.tool === "propor_delegacao";
+      const externo = isMochi && isExternalDelegationTool(pending?.tool);
       code.hidden = externo;
       fullText.hidden = !externo;
       approvalCard.setAttribute(

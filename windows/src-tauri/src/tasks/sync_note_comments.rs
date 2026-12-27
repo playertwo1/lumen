@@ -563,6 +563,8 @@ impl EntityHandler for NoteCommentSyncHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
     use crate::notes::builder::{Line, Speaker, Todo};
     use crate::notes::{Review, Status};
     use crate::phone_link::relay_client::{
@@ -576,7 +578,6 @@ mod tests {
     use crate::tasks::store::TaskStore;
     use crate::tasks::sync::{MailboxTransport, SyncStore};
     use crate::tasks::sync_v11::{run_sync_cycle_v11, SyncHandlerRegistry, SyncV11Config};
-    use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn temp_dir(name: &str) -> PathBuf {

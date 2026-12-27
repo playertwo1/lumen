@@ -352,7 +352,6 @@ impl Quadro {
     }
 
     /// Encerra o cartão pelo seu id (ex.: `encerrar_sessao_agente` via MCP), se ainda em andamento.
-    #[cfg_attr(test, allow(dead_code))]
     pub fn encerrar_por_id(&mut self, id: &str, agora: i64) -> Option<SessaoEncerrada> {
         let item = self.itens.iter_mut().find(|s| s.id == id)?;
         if item.coluna != "afazer" {
@@ -368,19 +367,6 @@ impl Quadro {
             card_id: item.id.clone(),
             task_id: item.task_id.clone(),
         })
-    }
-
-    /// Devolve o id do cartão em andamento mais recente para `(agente, pasta)`.
-    #[cfg_attr(test, allow(dead_code))]
-    pub fn ultimo_aberto(&self, agente: &str, pasta: &str) -> Option<String> {
-        let pasta_norm = sem_barra_final(pasta);
-        self.itens
-            .iter()
-            .rev()
-            .find(|s| {
-                s.coluna == "afazer" && s.agente == agente && mesma_pasta(&s.pasta, &pasta_norm)
-            })
-            .map(|s| s.id.clone())
     }
 
     /// Devolve `(sessao, pasta)` para retomar um cartão de sessão, quando há vínculo ou pasta.
@@ -586,15 +572,8 @@ pub fn destino(id: &str) -> Option<(Option<String>, Option<String>)> {
     com_estado(|q| q.destino_sessao(id))
 }
 
-/// Devolve o id do cartão em andamento mais recente para `(agente, pasta)`.
-#[cfg_attr(test, allow(dead_code))]
-pub fn ultimo_cartao_aberto(agente: &str, pasta: &str) -> Option<String> {
-    com_estado(|q| q.ultimo_aberto(agente, pasta))
-}
-
 /// Encerra um cartão de sessão aberta pelo seu id e avisa o Hub/Ilha.
-#[cfg_attr(test, allow(dead_code))]
-pub fn encerrar_cartao(id: &str) -> bool {
+pub fn encerrar_cartao(id: &str, fim_certo: bool) -> bool {
     let ts = agora();
     let enc = com_estado(|q| {
         let enc = q.encerrar_por_id(id, ts);
@@ -605,8 +584,13 @@ pub fn encerrar_cartao(id: &str) -> bool {
     });
     if let Some(enc) = enc {
         if let Some(task_id) = enc.task_id {
-            crate::mc_quadro::store_global().registrar_fim_sessao(&task_id, true, ts);
-            crate::mc_delegar::store_global().encerrar_por_sessao(&enc.card_id, &task_id, true, ts);
+            crate::mc_quadro::store_global().registrar_fim_sessao(&task_id, fim_certo, ts);
+            crate::mc_delegar::store_global().encerrar_por_sessao(
+                &enc.card_id,
+                &task_id,
+                fim_certo,
+                ts,
+            );
         }
         avisar_hub();
         return true;
@@ -1078,6 +1062,30 @@ mod tests {
         for evento in ["Stop", "StopFailure", "Interrupt"] {
             assert!(!fim_de_sessao_certo(evento), "{evento}");
         }
+    }
+
+    #[test]
+    fn encerrar_por_id_move_cartao_aberto_e_ignora_ja_encerrado() {
+        let mut q = Quadro::default();
+        let id = q.abrir_com_task("codex", "site", PASTA, false, None, T0);
+        let id_tec = q.abrir_com_task(
+            "claude",
+            "api",
+            "C:\\sint\\api",
+            false,
+            Some("t-1".into()),
+            T0 + 1,
+        );
+
+        let enc = q.encerrar_por_id(&id, T0 + 10).unwrap();
+        assert_eq!(enc.card_id, id);
+        assert!(enc.task_id.is_none());
+        assert_eq!(coluna(&q, &id), "feito");
+        assert!(q.encerrar_por_id(&id, T0 + 20).is_none());
+
+        let enc_tec = q.encerrar_por_id(&id_tec, T0 + 30).unwrap();
+        assert_eq!(enc_tec.task_id.as_deref(), Some("t-1"));
+        assert_eq!(coluna(&q, &id_tec), "revisao");
     }
 
     #[test]

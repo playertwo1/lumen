@@ -75,6 +75,8 @@ pub struct Janela {
     pub total: u32,
     /// Instante em que a janela renova (ms desde a época).
     pub renova_ms: i64,
+    /// `true` quando `renova_ms` foi estimado (ex.: leitura + 5 h), não lido do provedor.
+    pub renova_estimada: bool,
     pub fonte: FonteCota,
 }
 
@@ -111,7 +113,7 @@ impl Reserva {
     pub fn total(&self) -> u32 {
         let soma =
             i64::from(self.base) + self.fatores.iter().map(|(_, v)| i64::from(*v)).sum::<i64>();
-        u32::try_from(soma.max(0)).unwrap_or(u32::MAX)
+        u32::try_from(soma.clamp(0, 100)).unwrap_or(0)
     }
 }
 
@@ -139,7 +141,7 @@ pub(crate) fn restante_confirmado(j: &Janela, agora_ms: i64) -> Option<u32> {
 
 /// A leitura da cota ainda vale: não é do futuro e tem no máximo `validade_ms`.
 pub(crate) fn cota_fresca(cota: &Cota, agora_ms: i64, validade_ms: i64) -> bool {
-    agora_ms >= cota.atualizada_ms && agora_ms - cota.atualizada_ms <= validade_ms
+    agora_ms >= cota.atualizada_ms && agora_ms.saturating_sub(cota.atualizada_ms) <= validade_ms
 }
 
 fn margem_da_cota(cota: &Cota, agora_ms: i64, validade_ms: i64) -> Result<Margem, String> {
@@ -229,8 +231,11 @@ pub fn uso_intenso_na_janela(janela: &Janela, agora_ms: i64) -> bool {
 }
 
 /// A janela renova dentro de `limite_ms` a partir de `agora_ms`.
+/// Renovação estimada (ex.: janela de 5 h sem data do roteador) nunca conta como próxima.
 pub fn renovacao_proxima_na_janela(janela: &Janela, agora_ms: i64, limite_ms: i64) -> bool {
-    janela.renova_ms > agora_ms && janela.renova_ms - agora_ms <= limite_ms
+    !janela.renova_estimada
+        && janela.renova_ms > agora_ms
+        && janela.renova_ms.saturating_sub(agora_ms) <= limite_ms
 }
 
 /// Alguma janela renova dentro de `limite_ms` a partir de agora.
@@ -282,22 +287,24 @@ fn reserva_da_janela(reservas: &[ReservaJanela], janela: &str) -> Option<u32> {
 
 // ── Reserva ───────────────────────────────────────────────────────────────────
 
-/// Reserva efetiva (D13). O ajuste manual, quando existe, prevalece e ignora os fatores automáticos.
+/// Reserva efetiva (D13), sempre limitada entre 0 e 100.
+/// O ajuste manual, quando existe, prevalece e ignora os fatores automáticos.
 pub fn reserva_efetiva(
     base: u32,
     uso_intenso: bool,
     renovacao_proxima: bool,
     ajuste_manual: Option<u32>,
 ) -> Reserva {
+    let base = base.min(100);
     if let Some(manual) = ajuste_manual {
-        let delta = (i64::from(manual) - i64::from(base))
-            .clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+        let manual = manual.min(100);
+        let delta = i32::try_from(i64::from(manual) - i64::from(base)).unwrap_or(0);
         return Reserva {
             base,
             fatores: vec![(MOTIVO_MANUAL.to_string(), delta)],
         };
     }
-    let metade = i32::try_from(base / 2).unwrap_or(i32::MAX);
+    let metade = i32::try_from(base / 2).unwrap_or(0);
     let mut fatores: Vec<(String, i32)> = Vec::new();
     if renovacao_proxima {
         fatores.push((MOTIVO_RENOVACAO.to_string(), -metade));
@@ -305,7 +312,8 @@ pub fn reserva_efetiva(
             fatores.push((MOTIVO_CONFLITO.to_string(), 0));
         }
     } else if uso_intenso {
-        fatores.push((MOTIVO_USO_INTENSO.to_string(), metade));
+        let delta = (100_i64 - i64::from(base)).clamp(0, i64::from(metade)) as i32;
+        fatores.push((MOTIVO_USO_INTENSO.to_string(), delta));
     }
     Reserva { base, fatores }
 }
@@ -314,13 +322,11 @@ pub fn reserva_efetiva(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entrada {
-    pedido: String,
     conta: String,
     custo: u32,
 }
 
-/// Orçamento já reservado por disparo. Cada `reservar` é atômico: quem chama o usa sob um só
-/// travamento e só dispara depois de receber `Ok`.
+/// Orçamento já reservado por disparo.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Ledger {
     entradas: Vec<Entrada>,
@@ -333,20 +339,6 @@ impl Ledger {
             .filter(|e| e.conta == conta_id)
             .fold(0, |acc, e| acc.saturating_add(e.custo))
     }
-
-    #[cfg(test)]
-    pub fn tem_pedido(&self, pedido_id: &str) -> bool {
-        self.entradas.iter().any(|e| e.pedido == pedido_id)
-    }
-
-    /// Devolve a parcela quando o disparo falhou sem consumir, ou depois de nova leitura da cota
-    /// (senão o consumo entraria em dobro). Devolve `true` se havia reserva.
-    #[cfg(test)]
-    pub fn liberar(&mut self, pedido_id: &str) -> bool {
-        let antes = self.entradas.len();
-        self.entradas.retain(|e| e.pedido != pedido_id);
-        antes != self.entradas.len()
-    }
 }
 
 /// Quanto um pedido pode levar desta conta. Pedido direto usa tudo o que sobra; automação deixa a
@@ -358,45 +350,6 @@ pub fn disponivel_para(janela_restante: u32, reservado: u32, protegida: u32, dir
     } else {
         livre.saturating_sub(protegida)
     }
-}
-
-/// Reserva o custo antes do disparo. Dois trabalhos disputando o último saldo: só o primeiro cabe.
-#[cfg(test)]
-pub fn reservar(
-    ledger: &mut Ledger,
-    conta_id: &str,
-    janela_restante: u32,
-    reserva: u32,
-    pedido: &Pedido,
-) -> Result<(), String> {
-    if ledger.tem_pedido(&pedido.id) {
-        return Err(format!(
-            "o pedido {} já tem orçamento reservado; não repito o disparo",
-            pedido.id
-        ));
-    }
-    let reservado = ledger.reservado(conta_id);
-    let pode = disponivel_para(janela_restante, reservado, reserva, pedido.direto);
-    if pedido.custo > pode {
-        let so_faltou_a_protegida =
-            !pedido.direto && disponivel_para(janela_restante, reservado, 0, true) >= pedido.custo;
-        return Err(if so_faltou_a_protegida {
-            format!(
-                "automação adiada na conta {conta_id}: o que sobra está na parcela protegida, só para pedido direto"
-            )
-        } else {
-            format!(
-                "sem margem na conta {conta_id}: sobram {pode} para custo {}; outro disparo já tem o saldo",
-                pedido.custo
-            )
-        });
-    }
-    ledger.entradas.push(Entrada {
-        pedido: pedido.id.clone(),
-        conta: conta_id.to_string(),
-        custo: pedido.custo,
-    });
-    Ok(())
 }
 
 // ── Escolha ───────────────────────────────────────────────────────────────────
@@ -420,14 +373,18 @@ fn atende(conta: &Conta, capacidade: &str) -> bool {
     conta.capacidades.iter().any(|k| k.as_str() == capacidade)
 }
 
-fn sem_alternativa(capacidade: &str) -> String {
+pub(super) fn conta_fixa_sem_capacidade(id: &str, cap: &str) -> String {
+    format!("conta fixa {id} não tem a capacidade {cap}; não troco em silêncio")
+}
+
+pub(super) fn sem_alternativa(capacidade: &str) -> String {
     format!(
         "sem conta autorizada com a capacidade {capacidade}: mantém funções locais e mostra o que aguarda IA"
     )
 }
 
 fn quando(renova_ms: i64, agora_ms: i64) -> String {
-    let min = (renova_ms - agora_ms) / 60_000;
+    let min = renova_ms.saturating_sub(agora_ms) / 60_000;
     if min <= 0 {
         "já".to_string()
     } else {
@@ -526,9 +483,7 @@ fn escolher_fixa(pedido: &Pedido, id: &str, contas: &[Conta], ctx: &Ctx) -> Esco
         ));
     }
     if !atende(conta, cap) {
-        return Escolha::Adiar(format!(
-            "conta fixa {id} não tem a capacidade {cap}; não troco em silêncio"
-        ));
+        return Escolha::Adiar(conta_fixa_sem_capacidade(id, cap));
     }
     if pedido.contexto_pessoal && !conta.privacidade_ok {
         return Escolha::Adiar(format!(
@@ -560,7 +515,7 @@ fn escolher_fixa(pedido: &Pedido, id: &str, contas: &[Conta], ctx: &Ctx) -> Esco
 }
 
 /// Escolhe a conta para um pedido com reservas dinâmicas D13 por janela (`cinco_horas` e `semanal`).
-/// Não grava nada: use `decidir_e_reservar` ou `reservar` para reservar atomicamente no `Ledger`.
+/// Não grava nada.
 pub fn escolher_com_reservas_janela(
     pedido: &Pedido,
     contas: &[Conta],
@@ -579,80 +534,9 @@ pub fn escolher_com_reservas_janela(
     escolher_no_ctx(pedido, contas, &ctx)
 }
 
-/// Escolhe e reserva atomicamente no `Ledger` aplicando reservas dinâmicas D13 por janela.
-/// Respeita conta fixa, fallback entre contas/provedores quando `pedido.permite_trocar_provedor == true`,
-/// exclusão de `custo_extra` e proteção da reserva para execuções automáticas (`direto == false`).
-#[cfg(test)]
-#[allow(clippy::too_many_arguments)]
-pub fn decidir_e_reservar(
-    pedido: &Pedido,
-    contas: &[Conta],
-    cotas: &[(String, Cota)],
-    base: u32,
-    ajuste_manual: Option<u32>,
-    limite_renovacao_ms: i64,
-    ledger: &mut Ledger,
-    agora_ms: i64,
-) -> Escolha {
-    if ledger.tem_pedido(&pedido.id) {
-        return Escolha::Adiar(format!(
-            "o pedido {} já tem orçamento reservado; não repito o disparo",
-            pedido.id
-        ));
-    }
-    let reservas_janela: Vec<(String, Vec<ReservaJanela>)> = cotas
-        .iter()
-        .map(|(id, cota)| {
-            (
-                id.clone(),
-                reserva_por_janela(cota, base, ajuste_manual, agora_ms, limite_renovacao_ms),
-            )
-        })
-        .collect();
-    let escolha =
-        escolher_com_reservas_janela(pedido, contas, cotas, &reservas_janela, ledger, agora_ms);
-    if let Escolha::Conta { ref id, .. } = escolha {
-        let Some(cota) = cotas.iter().find(|(cid, _)| cid == id).map(|(_, c)| c) else {
-            return Escolha::Adiar(format!(
-                "sem leitura de cota confirmada para {id} no momento da reserva"
-            ));
-        };
-        let (Some(cinco), Some(semana)) = (cota.cinco_horas.as_ref(), cota.semanal.as_ref()) else {
-            return Escolha::Adiar(format!(
-                "falta leitura de janela para {id} no momento da reserva"
-            ));
-        };
-        let (Some(r5), Some(rs)) = (
-            restante_confirmado(cinco, agora_ms),
-            restante_confirmado(semana, agora_ms),
-        ) else {
-            return Escolha::Adiar(format!(
-                "cota de {id} deixou de ser confirmada no momento da reserva"
-            ));
-        };
-        let rj = reservas_janela
-            .iter()
-            .find(|(cid, _)| cid == id)
-            .map(|(_, v)| v.as_slice())
-            .unwrap_or(&[]);
-        let p5 = reserva_da_janela(rj, "cinco_horas").unwrap_or(0);
-        let ps = reserva_da_janela(rj, "semanal").unwrap_or(0);
-        let reservado = ledger.reservado(id);
-        let pode5 = disponivel_para(r5, reservado, p5, pedido.direto);
-        let podes = disponivel_para(rs, reservado, ps, pedido.direto);
-        let (restante_efetivo, reserva_efetiva_janela) =
-            if pode5 <= podes { (r5, p5) } else { (rs, ps) };
-        if let Err(motivo) = reservar(ledger, id, restante_efetivo, reserva_efetiva_janela, pedido)
-        {
-            return Escolha::Adiar(motivo);
-        }
-    }
-    escolha
-}
-
 /// Escolhe a conta para um pedido. Ordem: conta fixa (exclusiva) -> provedor de referência ->
 /// capacidade, privacidade e disponibilidade -> cobrança adicional -> margem -> renovação mais próxima.
-/// Não grava nada: quem chama reserva com `reservar` antes de disparar.
+/// Não grava nada.
 #[cfg(test)]
 pub fn escolher(
     pedido: &Pedido,
@@ -680,7 +564,7 @@ fn escolher_no_ctx(pedido: &Pedido, contas: &[Conta], ctx: &Ctx) -> Escolha {
     let fixa = pedido
         .conta_fixa
         .as_deref()
-        .or_else(|| atendem.iter().find(|c| c.fixada).map(|c| c.id.as_str()));
+        .or_else(|| contas.iter().find(|c| c.fixada).map(|c| c.id.as_str()));
     if let Some(id) = fixa {
         return escolher_fixa(pedido, id, contas, ctx);
     }
@@ -934,69 +818,30 @@ struct Folga {
     renova_ms: i64,
 }
 
-/// Folga da conta. Só vale com as duas janelas confirmadas e frescas (cota desconhecida nunca vira saldo),
-/// e a janela mais apertada precisa passar da reserva. A folga que ordena é a da janela do perfil.
-fn folga_da_conta(
-    conta: &Conta,
-    perfil: Perfil,
-    cotas: &[(String, Cota)],
-    reserva: u32,
-    agora_ms: i64,
-) -> Result<Folga, String> {
-    let desconhecida = || t("Unknown quota: not chosen");
-    let cota = cotas
-        .iter()
-        .find(|(id, _)| *id == conta.id)
-        .map(|(_, c)| c)
-        .filter(|c| cota_fresca(c, agora_ms, VALIDADE_COTA_MS));
-    let Some(cota) = cota else {
-        return Err(desconhecida());
-    };
-    let (Some(cinco), Some(semana)) = (cota.cinco_horas.as_ref(), cota.semanal.as_ref()) else {
-        return Err(desconhecida());
-    };
-    let (Some(r5), Some(rs)) = (
-        restante_confirmado(cinco, agora_ms),
-        restante_confirmado(semana, agora_ms),
-    ) else {
-        return Err(desconhecida());
-    };
-    let apertada = r5.min(rs);
-    if apertada <= reserva {
-        let (reserva_s, livre_s) = (reserva.to_string(), apertada.to_string());
-        return Err(tf(
-            "no margin above the reserve of {reserva}: {livre} left",
-            &[("reserva", reserva_s.as_str()), ("livre", livre_s.as_str())],
-        ));
-    }
-    let (restante, renova_ms) = match perfil {
-        Perfil::Curto => (r5, cinco.renova_ms),
-        Perfil::Longo => (rs, semana.renova_ms),
-    };
-    Ok(Folga {
-        acima_da_reserva: restante.saturating_sub(reserva),
-        renova_ms,
-    })
+/// Parâmetros de política para cálculo da reserva dinâmica D13 na escolha de conta.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParametrosReserva {
+    pub base: u32,
+    pub ajuste_manual: Option<u32>,
+    pub direto: bool,
+    pub agora_ms: i64,
+    pub limite_renovacao_ms: i64,
 }
 
 /// Folga da conta considerando reserva dinâmica D13 por janela e tipo de pedido (`direto` vs. automático).
-#[allow(clippy::too_many_arguments)]
+/// Devolve sempre a reserva efetiva real da janela do perfil (0..=100), mesmo para pedido direto.
 fn folga_da_conta_dinamica(
     conta: &Conta,
     perfil: Perfil,
     cotas: &[(String, Cota)],
-    base: u32,
-    ajuste_manual: Option<u32>,
-    direto: bool,
-    agora_ms: i64,
-    limite_renovacao_ms: i64,
+    params: ParametrosReserva,
 ) -> Result<(Folga, u32), String> {
     let desconhecida = || t("Unknown quota: not chosen");
     let cota = cotas
         .iter()
         .find(|(id, _)| *id == conta.id)
         .map(|(_, c)| c)
-        .filter(|c| cota_fresca(c, agora_ms, VALIDADE_COTA_MS));
+        .filter(|c| cota_fresca(c, params.agora_ms, VALIDADE_COTA_MS));
     let Some(cota) = cota else {
         return Err(desconhecida());
     };
@@ -1004,16 +849,22 @@ fn folga_da_conta_dinamica(
         return Err(desconhecida());
     };
     let (Some(r5), Some(rs)) = (
-        restante_confirmado(cinco, agora_ms),
-        restante_confirmado(semana, agora_ms),
+        restante_confirmado(cinco, params.agora_ms),
+        restante_confirmado(semana, params.agora_ms),
     ) else {
         return Err(desconhecida());
     };
-    let por_janela = reserva_por_janela(cota, base, ajuste_manual, agora_ms, limite_renovacao_ms);
+    let por_janela = reserva_por_janela(
+        cota,
+        params.base,
+        params.ajuste_manual,
+        params.agora_ms,
+        params.limite_renovacao_ms,
+    );
     let p5 = reserva_da_janela(&por_janela, "cinco_horas").unwrap_or(0);
     let ps = reserva_da_janela(&por_janela, "semanal").unwrap_or(0);
-    let pode5 = disponivel_para(r5, 0, p5, direto);
-    let podes = disponivel_para(rs, 0, ps, direto);
+    let pode5 = disponivel_para(r5, 0, p5, params.direto);
+    let podes = disponivel_para(rs, 0, ps, params.direto);
     let (pode_min, livre_apertado, reserva_apertada) = if pode5 <= podes {
         (pode5, r5, p5)
     } else {
@@ -1023,45 +874,39 @@ fn folga_da_conta_dinamica(
         Perfil::Curto => (r5, p5, cinco.renova_ms),
         Perfil::Longo => (rs, ps, semana.renova_ms),
     };
-    let reserva_efetiva_mostrada = if direto { 0 } else { reserva_perfil };
     if pode_min == 0 {
-        let (reserva_s, livre_s) = (
-            (if direto { 0 } else { reserva_apertada }).to_string(),
-            livre_apertado.to_string(),
-        );
-        return Err(tf(
-            "no margin above the reserve of {reserva}: {livre} left",
-            &[("reserva", reserva_s.as_str()), ("livre", livre_s.as_str())],
-        ));
+        let (reserva_s, livre_s) = (reserva_apertada.to_string(), livre_apertado.to_string());
+        let args = [("reserva", reserva_s.as_str()), ("livre", livre_s.as_str())];
+        return Err(if params.direto {
+            tf(
+                "no balance left ({livre} free; direct request may use the reserved {reserva}%)",
+                &args,
+            )
+        } else {
+            tf(
+                "no margin above the reserve of {reserva}: {livre} left",
+                &args,
+            )
+        });
     }
     Ok((
         Folga {
-            acima_da_reserva: disponivel_para(restante_perfil, 0, reserva_perfil, direto),
+            acima_da_reserva: disponivel_para(restante_perfil, 0, reserva_perfil, params.direto),
             renova_ms,
         },
-        reserva_efetiva_mostrada,
+        reserva_perfil,
     ))
 }
 
 /// Escolhe a conta do provedor considerando reservas dinâmicas D13 por janela e se o pedido é direto ou automático.
-#[allow(clippy::too_many_arguments)]
 pub fn escolher_conta_com_reserva(
     provedor: Provedor,
     perfil: Perfil,
     contas_autorizadas: &[Conta],
     cotas: &[(String, Cota)],
-    base: u32,
-    ajuste_manual: Option<u32>,
-    direto: bool,
-    agora_ms: i64,
-    limite_renovacao_ms: i64,
+    params: ParametrosReserva,
 ) -> EscolhaConta {
     let nome = provedor.nome();
-    let reserva_padrao_s = if direto {
-        "0".to_string()
-    } else {
-        ajuste_manual.unwrap_or(base).to_string()
-    };
     let nenhuma = |motivo: String| EscolhaConta {
         conta: None,
         motivo,
@@ -1078,33 +923,33 @@ pub fn escolher_conta_com_reserva(
                 &[("id", fixada.id.as_str())],
             ));
         }
-        return match folga_da_conta_dinamica(
-            fixada,
-            perfil,
-            cotas,
-            base,
-            ajuste_manual,
-            direto,
-            agora_ms,
-            limite_renovacao_ms,
-        ) {
+        return match folga_da_conta_dinamica(fixada, perfil, cotas, params) {
             Ok((f, res_ef)) => {
                 let (livre_s, res_s, quando_s) = (
                     f.acima_da_reserva.to_string(),
                     res_ef.to_string(),
-                    quando(f.renova_ms, agora_ms),
+                    quando(f.renova_ms, params.agora_ms),
                 );
+                let args = [
+                    ("id", fixada.id.as_str()),
+                    ("livre", livre_s.as_str()),
+                    ("reserva", res_s.as_str()),
+                    ("quando", quando_s.as_str()),
+                ];
+                let motivo = if params.direto {
+                    tf(
+                        "Account pinned by you: {id}, with {livre} available (direct request may use the reserved {reserva}%). Renews {quando}.",
+                        &args,
+                    )
+                } else {
+                    tf(
+                        "Account pinned by you: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.",
+                        &args,
+                    )
+                };
                 EscolhaConta {
                     conta: Some(fixada.id.clone()),
-                    motivo: tf(
-                        "Account pinned by you: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.",
-                        &[
-                            ("id", fixada.id.as_str()),
-                            ("livre", livre_s.as_str()),
-                            ("reserva", res_s.as_str()),
-                            ("quando", quando_s.as_str()),
-                        ],
-                    ),
+                    motivo,
                 }
             }
             Err(motivo) => nenhuma(tf(
@@ -1138,16 +983,7 @@ pub fn escolher_conta_com_reserva(
     let mut elegiveis: Vec<(&Conta, Folga, u32)> = Vec::new();
     let mut descartadas: Vec<String> = Vec::new();
     for conta in sem_cobranca {
-        match folga_da_conta_dinamica(
-            conta,
-            perfil,
-            cotas,
-            base,
-            ajuste_manual,
-            direto,
-            agora_ms,
-            limite_renovacao_ms,
-        ) {
+        match folga_da_conta_dinamica(conta, perfil, cotas, params) {
             Ok((f, res_ef)) => elegiveis.push((conta, f, res_ef)),
             Err(motivo) => descartadas.push(format!("{}: {motivo}", conta.id)),
         }
@@ -1155,11 +991,8 @@ pub fn escolher_conta_com_reserva(
     let descartadas_txt = descartadas.join("; ");
     if elegiveis.is_empty() {
         return nenhuma(tf(
-            "No authorized account has margin above the reserve of {reserva}: {lista}.",
-            &[
-                ("reserva", reserva_padrao_s.as_str()),
-                ("lista", descartadas_txt.as_str()),
-            ],
+            "No authorized account has enough margin: {lista}.",
+            &[("lista", descartadas_txt.as_str())],
         ));
     }
 
@@ -1178,160 +1011,25 @@ pub fn escolher_conta_com_reserva(
     let (livre_s, res_s, quando_s) = (
         folga.acima_da_reserva.to_string(),
         res_ef.to_string(),
-        quando(folga.renova_ms, agora_ms),
+        quando(folga.renova_ms, params.agora_ms),
     );
-    let mut motivo = tf(
-        "More balance above the reserve: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.",
-        &[
-            ("id", escolhida.id.as_str()),
-            ("livre", livre_s.as_str()),
-            ("reserva", res_s.as_str()),
-            ("quando", quando_s.as_str()),
-        ],
-    );
-    if !descartadas.is_empty() {
-        motivo.push(' ');
-        motivo.push_str(&tf(
-            "Not chosen: {lista}.",
-            &[("lista", descartadas_txt.as_str())],
-        ));
-    }
-    if !com_cobranca.is_empty() {
-        let lista = ids(&com_cobranca);
-        motivo.push(' ');
-        motivo.push_str(&tf(
-            "Not used: {ids} (extra charge not authorized).",
-            &[("ids", lista.as_str())],
-        ));
-    }
-    EscolhaConta {
-        conta: Some(escolhida.id.clone()),
-        motivo,
-    }
-}
-
-/// Escolhe a conta do provedor para o perfil, entre as autorizadas. Só recomenda: não reserva, não dispara
-/// e não troca de conta. Ordem: conta fixada pelo dono (exclusiva: sem folga, aguarda) -> cobrança adicional
-/// excluída -> maior folga acima da reserva base (cota desconhecida nunca entra) -> empate: custo conhecido,
-/// renovação mais próxima e id. O empate não depende da ordem da lista.
-pub fn escolher_conta(
-    provedor: Provedor,
-    perfil: Perfil,
-    contas_autorizadas: &[Conta],
-    cotas: &[(String, Cota)],
-    reserva_base: u32,
-    agora_ms: i64,
-) -> EscolhaConta {
-    let nome = provedor.nome();
-    let reserva_s = reserva_base.to_string();
-    let nenhuma = |motivo: String| EscolhaConta {
-        conta: None,
-        motivo,
+    let args = [
+        ("id", escolhida.id.as_str()),
+        ("livre", livre_s.as_str()),
+        ("reserva", res_s.as_str()),
+        ("quando", quando_s.as_str()),
+    ];
+    let mut motivo = if params.direto {
+        tf(
+            "More balance available: {id}, with {livre} available (direct request may use the reserved {reserva}%). Renews {quando}.",
+            &args,
+        )
+    } else {
+        tf(
+            "More balance above the reserve: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.",
+            &args,
+        )
     };
-    let do_provedor: Vec<&Conta> = contas_autorizadas
-        .iter()
-        .filter(|c| c.provedor == provedor)
-        .collect();
-
-    // A fixada vale mesmo sem autorização ou sem margem: nesses casos ela aguarda, nunca é trocada.
-    if let Some(fixada) = do_provedor.iter().find(|c| c.fixada) {
-        if !fixada.disponivel {
-            return nenhuma(tf(
-                "Account pinned by you ({id}) is not authorized for the proactive. I do not switch accounts.",
-                &[("id", fixada.id.as_str())],
-            ));
-        }
-        return match folga_da_conta(fixada, perfil, cotas, reserva_base, agora_ms) {
-            Ok(f) => {
-                let (livre_s, quando_s) = (
-                    f.acima_da_reserva.to_string(),
-                    quando(f.renova_ms, agora_ms),
-                );
-                EscolhaConta {
-                    conta: Some(fixada.id.clone()),
-                    motivo: tf(
-                        "Account pinned by you: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.",
-                        &[
-                            ("id", fixada.id.as_str()),
-                            ("livre", livre_s.as_str()),
-                            ("reserva", reserva_s.as_str()),
-                            ("quando", quando_s.as_str()),
-                        ],
-                    ),
-                }
-            }
-            Err(motivo) => nenhuma(tf(
-                "Account pinned by you ({id}), but {motivo}. I do not switch accounts.",
-                &[("id", fixada.id.as_str()), ("motivo", motivo.as_str())],
-            )),
-        };
-    }
-
-    let autorizadas: Vec<&Conta> = do_provedor
-        .iter()
-        .copied()
-        .filter(|c| c.disponivel)
-        .collect();
-    if autorizadas.is_empty() {
-        return nenhuma(tf(
-            "No authorized account for {agente}: keeps local functions and shows what waits for AI.",
-            &[("agente", nome)],
-        ));
-    }
-    let (com_cobranca, sem_cobranca): (Vec<&Conta>, Vec<&Conta>) =
-        autorizadas.into_iter().partition(|c| c.custo_extra);
-    if sem_cobranca.is_empty() {
-        let lista = ids(&com_cobranca);
-        return nenhuma(tf(
-            "Only {agente} accounts with extra charge not authorized ({ids}): the queue waits.",
-            &[("agente", nome), ("ids", lista.as_str())],
-        ));
-    }
-
-    let mut elegiveis: Vec<(&Conta, Folga)> = Vec::new();
-    let mut descartadas: Vec<String> = Vec::new();
-    for conta in sem_cobranca {
-        match folga_da_conta(conta, perfil, cotas, reserva_base, agora_ms) {
-            Ok(f) => elegiveis.push((conta, f)),
-            Err(motivo) => descartadas.push(format!("{}: {motivo}", conta.id)),
-        }
-    }
-    let descartadas_txt = descartadas.join("; ");
-    if elegiveis.is_empty() {
-        return nenhuma(tf(
-            "No authorized account has margin above the reserve of {reserva}: {lista}.",
-            &[
-                ("reserva", reserva_s.as_str()),
-                ("lista", descartadas_txt.as_str()),
-            ],
-        ));
-    }
-
-    elegiveis.sort_by(|a, b| {
-        b.1.acima_da_reserva
-            .cmp(&a.1.acima_da_reserva)
-            .then_with(|| {
-                a.0.custo
-                    .unwrap_or(u32::MAX)
-                    .cmp(&b.0.custo.unwrap_or(u32::MAX))
-            })
-            .then_with(|| a.1.renova_ms.cmp(&b.1.renova_ms))
-            .then_with(|| a.0.id.cmp(&b.0.id))
-    });
-    let (escolhida, folga) = elegiveis[0];
-    let (livre_s, quando_s) = (
-        folga.acima_da_reserva.to_string(),
-        quando(folga.renova_ms, agora_ms),
-    );
-    let mut motivo = tf(
-        "More balance above the reserve: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.",
-        &[
-            ("id", escolhida.id.as_str()),
-            ("livre", livre_s.as_str()),
-            ("reserva", reserva_s.as_str()),
-            ("quando", quando_s.as_str()),
-        ],
-    );
     if !descartadas.is_empty() {
         motivo.push(' ');
         motivo.push_str(&tf(
@@ -1365,6 +1063,7 @@ mod tests {
             restante,
             total: 100,
             renova_ms: AGORA + renova_em_min * MIN,
+            renova_estimada: false,
             fonte: FonteCota::Confirmada,
         })
     }
@@ -1411,24 +1110,6 @@ mod tests {
 
     fn sem_reservas() -> Vec<(String, Reserva)> {
         Vec::new()
-    }
-
-    #[test]
-    fn dois_trabalhos_no_ultimo_saldo_so_um_recebe_a_reserva() {
-        let mut ledger = Ledger::default();
-        // Saldo 3, parcela protegida 2: a automação não pode levar o saldo que é protegido.
-        assert!(reservar(&mut ledger, "c", 3, 2, &pedido("auto", false, 2)).is_err());
-        // O pedido do dono leva o último saldo inteiro.
-        assert!(reservar(&mut ledger, "c", 3, 2, &pedido("dono", true, 3)).is_ok());
-        // Outro pedido, mesmo direto, já não encontra saldo.
-        assert!(reservar(&mut ledger, "c", 3, 2, &pedido("outro", true, 1)).is_err());
-        assert!(reservar(&mut ledger, "c", 3, 2, &pedido("auto2", false, 1)).is_err());
-        assert_eq!(ledger.reservado("c"), 3);
-        // O mesmo pedido não reserva duas vezes.
-        assert!(reservar(&mut ledger, "c", 9, 0, &pedido("dono", true, 1)).is_err());
-        // Liberar devolve a parcela ao disputado.
-        assert!(ledger.liberar("dono"));
-        assert!(reservar(&mut ledger, "c", 3, 0, &pedido("outro", true, 1)).is_ok());
     }
 
     #[test]
@@ -2055,81 +1736,77 @@ mod tests {
     }
 
     #[test]
-    fn decidir_e_reservar_fallback_cross_provider_e_adiamento() {
-        let contas = vec![
-            conta("claude-1", Provedor::Claude),
-            conta("codex-1", Provedor::Codex),
+    fn reserva_efetiva_nunca_passa_de_cem_e_delta_bate_com_total() {
+        let alta = reserva_efetiva(80, true, false, None);
+        assert_eq!(alta.total(), 100);
+        assert_eq!(alta.fatores, vec![(MOTIVO_USO_INTENSO.to_string(), 20)]);
+
+        let manual = reserva_efetiva(80, false, false, Some(150));
+        assert_eq!(manual.total(), 100);
+        assert_eq!(manual.fatores, vec![(MOTIVO_MANUAL.to_string(), 20)]);
+
+        let cem = reserva_efetiva(100, true, false, None);
+        assert_eq!(cem.total(), 100);
+        assert_eq!(cem.fatores, vec![(MOTIVO_USO_INTENSO.to_string(), 0)]);
+    }
+
+    #[test]
+    fn renovacao_estimada_nao_conta_como_proxima_nem_reduz_reserva() {
+        let estimada = Janela {
+            restante: 20,
+            total: 100,
+            renova_ms: AGORA + 10 * MIN,
+            renova_estimada: true,
+            fonte: FonteCota::Confirmada,
+        };
+        assert!(!renovacao_proxima_na_janela(
+            &estimada,
+            AGORA,
+            LIMITE_RENOVACAO_PROXIMA_MS
+        ));
+        let c = Cota {
+            cinco_horas: Some(estimada),
+            semanal: janela(80, 7 * 24 * 60),
+            atualizada_ms: AGORA,
+        };
+        let rj = reserva_por_janela(&c, 10, None, AGORA, LIMITE_RENOVACAO_PROXIMA_MS);
+        let r5 = rj.iter().find(|r| r.janela == "cinco_horas").unwrap();
+        // Uso intenso (20 <= 30) aplica +5 em vez de liberar pela renovação estimada.
+        assert_eq!(r5.reserva.total(), 15);
+        assert!(r5
+            .reserva
+            .fatores
+            .iter()
+            .any(|(m, d)| m == MOTIVO_USO_INTENSO && *d == 5));
+        assert!(!r5
+            .reserva
+            .fatores
+            .iter()
+            .any(|(m, _)| m == MOTIVO_RENOVACAO));
+    }
+
+    #[test]
+    fn conta_fixada_sem_capacidade_adia_sem_trocar_em_silencio() {
+        let mut fixada = conta("claude-fixa", Provedor::Claude);
+        fixada.fixada = true;
+        fixada.capacidades = vec!["imagem".to_string()];
+        let outra = conta("codex-livre", Provedor::Codex);
+        let cotas = vec![
+            par("claude-fixa", cota(80, 80)),
+            par("codex-livre", cota(90, 90)),
         ];
-        // Claude tem 12% na 5h (uso intenso -> reserva 15, livre 0 p/ automação).
-        // Codex tem 60% nas duas janelas (reserva 10 -> 50 livre p/ automação).
-        let cotas = vec![par("claude-1", cota(12, 80)), par("codex-1", cota(60, 60))];
-        let mut ledger = Ledger::default();
-        let e = decidir_e_reservar(
-            &pedido("auto-fb", false, 5),
-            &contas,
+        let e = escolher(
+            &pedido("p-cap", true, 1),
+            &[fixada, outra],
             &cotas,
-            10,
-            None,
-            LIMITE_RENOVACAO_PROXIMA_MS,
-            &mut ledger,
+            &sem_reservas(),
+            &Ledger::default(),
             AGORA,
         );
         assert!(
-            matches!(e, Escolha::Conta { ref id, .. } if id == "codex-1"),
+            matches!(e, Escolha::Adiar(ref m) if m.contains("não tem a capacidade texto") && m.contains("não troco em silêncio")),
             "{e:?}"
         );
-        assert_eq!(ledger.reservado("codex-1"), 5);
-        assert_eq!(ledger.reservado("claude-1"), 0);
-
-        // Mesmo pedido não reserva em duplicidade.
-        let repetido = decidir_e_reservar(
-            &pedido("auto-fb", false, 5),
-            &contas,
-            &cotas,
-            10,
-            None,
-            LIMITE_RENOVACAO_PROXIMA_MS,
-            &mut ledger,
-            AGORA,
-        );
-        assert!(matches!(repetido, Escolha::Adiar(_)), "{repetido:?}");
-        assert_eq!(ledger.reservado("codex-1"), 5);
-
-        // Com conta fixa em claude-1, não faz fallback e não grava no ledger.
-        let mut fixo = pedido("auto-fixo", false, 5);
-        fixo.conta_fixa = Some("claude-1".to_string());
-        let e_fixo = decidir_e_reservar(
-            &fixo,
-            &contas,
-            &cotas,
-            10,
-            None,
-            LIMITE_RENOVACAO_PROXIMA_MS,
-            &mut ledger,
-            AGORA,
-        );
-        assert!(matches!(e_fixo, Escolha::Adiar(_)), "{e_fixo:?}");
-        assert_eq!(ledger.reservado("claude-1"), 0);
-
-        // Sem alternativa sem custo extra: adia e não grava nada.
-        let mut cara = conta("grok-1", Provedor::Grok);
-        cara.custo_extra = true;
-        let mut ledger_custo = Ledger::default();
-        let e_custo = decidir_e_reservar(
-            &pedido("auto-custo", false, 5),
-            &[cara],
-            &[par("grok-1", cota(90, 90))],
-            10,
-            None,
-            LIMITE_RENOVACAO_PROXIMA_MS,
-            &mut ledger_custo,
-            AGORA,
-        );
-        assert!(
-            matches!(e_custo, Escolha::Adiar(ref m) if m.contains("cobrança adicional")),
-            "{e_custo:?}"
-        );
-        assert_eq!(ledger_custo.reservado("grok-1"), 0);
     }
 }
 
@@ -2145,6 +1822,7 @@ mod escolher_conta_tests {
             restante,
             total: 100,
             renova_ms: AGORA + 120 * MIN,
+            renova_estimada: false,
             fonte,
         })
     }
@@ -2181,7 +1859,15 @@ mod escolher_conta_tests {
     }
 
     fn escolher_claude(contas: &[Conta], cotas: &[(String, Cota)], perfil: Perfil) -> EscolhaConta {
-        escolher_conta(Provedor::Claude, perfil, contas, cotas, 10, AGORA)
+        // Reserva manual: fica em 10, sem os fatores dinâmicos.
+        let params = ParametrosReserva {
+            base: 10,
+            ajuste_manual: Some(10),
+            direto: false,
+            agora_ms: AGORA,
+            limite_renovacao_ms: LIMITE_RENOVACAO_PROXIMA_MS,
+        };
+        escolher_conta_com_reserva(Provedor::Claude, perfil, contas, cotas, params)
     }
 
     #[test]

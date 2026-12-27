@@ -948,8 +948,8 @@ async fn usage_today(window: tauri::WebviewWindow) -> Result<uso_agentes::custo:
 }
 
 #[tauri::command]
-fn approval_decision(app: AppHandle, request_id: String, decision: String) {
-    resolve_approval(&app, &request_id, &decision);
+fn approval_decision(app: AppHandle, request_id: String, decision: String) -> bool {
+    resolve_approval(&app, &request_id, &decision)
 }
 
 fn accepts_approval_decision(decision: &str, mochi_allow_always: bool) -> bool {
