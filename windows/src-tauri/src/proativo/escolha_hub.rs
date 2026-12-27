@@ -402,6 +402,7 @@ pub fn visao_com_reserva(
 }
 
 /// A tela a partir da leitura e da preferência (usando a reserva padrão). Função pura.
+#[allow(dead_code)]
 pub fn visao(entrada: &Entrada, prefs: &Fixadas, agora_ms: i64) -> VisaoEscolha {
     visao_com_reserva(entrada, prefs, ConfigReserva::default(), agora_ms)
 }
@@ -610,6 +611,7 @@ fn provedor_de_chave(agente: &str) -> Option<Provedor> {
 
 /// A conta sugerida para o provedor e o perfil, a partir da leitura já feita e da preferência. Função pura.
 /// Sem leitura, nada é escolhido. A conta fixada que sumiu da leitura não é trocada: a escolha para com o motivo.
+#[allow(dead_code)]
 pub fn sugestao(
     entrada: &Entrada,
     prefs: &Fixadas,
