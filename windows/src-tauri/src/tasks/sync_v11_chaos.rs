@@ -170,7 +170,7 @@ impl ChaosHarness {
             now_ms,
             |op| {
                 let mut g = cell.lock().unwrap();
-                let (ref mut task_store, ref mut sync_store, ref mut v11_store) = *g;
+                let (task_store, sync_store, v11_store) = &mut *g;
                 op(task_store, sync_store, v11_store)
             },
         )
