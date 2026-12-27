@@ -5,7 +5,6 @@
 //! Nenhum erro ou código aqui registra segredos ou conteúdo do usuário.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -13,16 +12,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::model::TodoItem;
-use super::store::{write_atomic, TaskStore};
+use super::store::TaskStore;
 use super::sync::{
     apply_pulled_batch, new_uuid_v4, parse_pulled_json, room_tag, safe_http_error,
     MailboxTransport, PulledItem, SyncCycleOutcome, SyncPauseReason, SyncStore,
     OUTBOX_PERSIST_BATCH_SIZE_V1, PULL_PAGE_LIMIT_V1,
 };
+use super::sync_store_common::{
+    is_within_retention, load_json_state, persist_json_state, RETENTION_90_DAYS_MS,
+};
 use crate::phone_link::relay_client::{Credentials, MailboxHttpError, Target};
 use crate::phone_link::relay_crypto::{k_mailbox, open_mailbox, seal_mailbox, MailboxRole};
 use crate::sync_contract::{parse_entity, OriginRole, PeerInfo, SyncEnvelopeV11, SyncPayload};
-use crate::whatsapp::gateway::{iso_utc, rfc3339_ms};
+use crate::whatsapp::gateway::iso_utc;
 
 pub const V11_SYNC_SCHEMA_VERSION: u32 = 1;
 pub const V11_SYNC_FILENAME: &str = "sync_v11.json";
@@ -32,7 +34,6 @@ pub const V11_MAX_PENDING_MESSAGES: usize = 200;
 pub const V11_MAX_PENDING_BYTES: usize = 8 * 1024 * 1024;
 /// §9.3: pendente zerado em `/stats` só confirma entrega antes de 30 dias do `POST`.
 pub const THIRTY_DAYS_MS: i64 = 30 * 86_400 * 1000;
-const APPLIED_RETENTION_MS: i64 = 90 * 86_400 * 1000;
 
 /// Configuração de habilitação por tipo (fatia b: apenas `task` habilitado por padrão).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -218,21 +219,17 @@ pub struct SyncV11Store {
 
 impl SyncV11Store {
     pub fn load_at(dir: PathBuf) -> Self {
-        let _ = fs::create_dir_all(&dir);
-        let path = dir.join(V11_SYNC_FILENAME);
-        let mut state = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<SyncV11FileState>(&bytes).ok())
-            .unwrap_or_default();
-        if state.schema_version == 0 {
-            state.schema_version = V11_SYNC_SCHEMA_VERSION;
-        }
+        let state = load_json_state(
+            &dir,
+            V11_SYNC_FILENAME,
+            V11_SYNC_SCHEMA_VERSION,
+            |s: &mut SyncV11FileState| &mut s.schema_version,
+        );
         Self { dir, state }
     }
 
     pub fn persist(&self) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
-        write_atomic(&self.dir.join(V11_SYNC_FILENAME), &bytes)
+        persist_json_state(&self.dir, V11_SYNC_FILENAME, &self.state)
     }
 
     pub fn remote_peer_info(&self) -> Option<&PeerInfo> {
@@ -278,11 +275,9 @@ impl SyncV11Store {
     }
 
     fn prune_applied_mutations(&mut self, now_ms: i64) {
-        self.state.applied_mutations.retain(|entry| {
-            rfc3339_ms(Some(&entry.applied_at))
-                .map(|ms| now_ms.saturating_sub(ms) <= APPLIED_RETENTION_MS)
-                .unwrap_or(true)
-        });
+        self.state
+            .applied_mutations
+            .retain(|entry| is_within_retention(&entry.applied_at, now_ms, RETENTION_90_DAYS_MS));
     }
 
     /// Detecta novo pareamento (por hash SHA-256 da sala), limpa o `peer_info` anterior
@@ -1372,6 +1367,7 @@ mod tests {
     use crate::phone_link::relay_crypto::{base64url_encode, PairingKey};
     use crate::tasks::model::{TodoPriority, TODO_TIME_ZONE};
     use serde_json::json;
+    use std::fs;
     use std::sync::Mutex;
 
     fn temp_dir(name: &str) -> PathBuf {

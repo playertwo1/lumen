@@ -10,6 +10,7 @@ pub mod sync_note_comments;
 pub mod sync_notes;
 pub mod sync_personas;
 pub mod sync_preferences;
+mod sync_store_common;
 pub mod sync_v11;
 #[cfg(test)]
 mod sync_v11_chaos;

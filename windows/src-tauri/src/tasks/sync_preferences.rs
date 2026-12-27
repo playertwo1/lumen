@@ -5,15 +5,15 @@
 //! preservando integralmente o formato de `shortcut_settings.json` e `comment_settings.json`.
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
 use super::model::{TodoDateShortcut, TodoShortcutSettings};
-use super::store::{write_atomic, TaskStore};
-use super::sync::{new_uuid_v4, room_tag};
+use super::store::TaskStore;
+use super::sync::new_uuid_v4;
+use super::sync_store_common::{begin_room_change, load_json_state, persist_json_state};
 use super::sync_v11::{EntityHandler, SyncV11Store};
 use crate::notes::personas::{
     load_comment_settings_in, save_comment_settings_in, CommentSettings,
@@ -89,15 +89,12 @@ pub struct PreferenceSyncStore {
 
 impl PreferenceSyncStore {
     pub fn load_at(sync_dir: PathBuf, todo_dir: PathBuf, personas_dir: PathBuf) -> Self {
-        let _ = fs::create_dir_all(&sync_dir);
-        let path = sync_dir.join(PREFERENCES_SYNC_FILENAME);
-        let mut state = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<PreferencesSyncFileState>(&bytes).ok())
-            .unwrap_or_default();
-        if state.schema_version == 0 {
-            state.schema_version = PREFERENCES_SYNC_SCHEMA_VERSION;
-        }
+        let state = load_json_state(
+            &sync_dir,
+            PREFERENCES_SYNC_FILENAME,
+            PREFERENCES_SYNC_SCHEMA_VERSION,
+            |s: &mut PreferencesSyncFileState| &mut s.schema_version,
+        );
         Self {
             sync_dir,
             todo_dir,
@@ -107,8 +104,7 @@ impl PreferenceSyncStore {
     }
 
     pub fn persist(&self) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
-        write_atomic(&self.sync_dir.join(PREFERENCES_SYNC_FILENAME), &bytes)
+        persist_json_state(&self.sync_dir, PREFERENCES_SYNC_FILENAME, &self.state)
     }
 
     pub fn meta(&self, id: &str) -> Option<&PreferenceSyncMeta> {
@@ -130,13 +126,14 @@ impl PreferenceSyncStore {
     /// Detecta novo pareamento (§9.3): esquece versões/timestamps anteriores e reinicia
     /// `initial_encounter_done`, preservando os arquivos locais do Lumen intactos.
     pub fn ensure_room(&mut self, room: &str) -> Result<bool, String> {
-        let tag = room_tag(room);
-        if self.state.paired_room.as_deref() == Some(tag.as_str()) {
+        if !begin_room_change(
+            &mut self.state.paired_room,
+            &mut self.state.last_error,
+            room,
+        ) {
             return Ok(false);
         }
-        self.state.paired_room = Some(tag);
         self.state.entries.clear();
-        self.state.last_error = None;
         self.persist()?;
         Ok(true)
     }
@@ -489,6 +486,7 @@ mod tests {
     use crate::tasks::sync_v11::{run_sync_cycle_v11, SyncHandlerRegistry, SyncV11Config, SyncV11CycleOutcome};
     use crate::sync_contract::PeerInfo;
     use serde_json::{json, Value};
+    use std::fs;
 
     struct TestDirs {
         root: PathBuf,
