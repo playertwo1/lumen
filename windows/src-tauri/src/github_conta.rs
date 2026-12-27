@@ -41,6 +41,14 @@ pub enum ErroExec {
     Falha,
 }
 
+pub(crate) fn erro_de_exec(e: &ErroExec) -> &'static str {
+    match e {
+        ErroExec::NaoEncontrado => E_AUSENTE,
+        ErroExec::Prazo => E_PRAZO,
+        ErroExec::Falha => E_FALHA,
+    }
+}
+
 /// Cache em memória do caminho resolvido do `gh` para evitar `gh --version` repetido.
 static GH_PATH_CACHE: Mutex<Option<PathBuf>> = Mutex::new(None);
 
@@ -281,9 +289,7 @@ pub fn token_do_gh(exec: &dyn Executor, candidatos: &[PathBuf]) -> Result<String
             }
         }
         Ok(_) => Err(E_DESLOGADO.into()),
-        Err(ErroExec::Prazo) => Err(E_PRAZO.into()),
-        Err(ErroExec::NaoEncontrado) => Err(E_AUSENTE.into()),
-        Err(ErroExec::Falha) => Err(E_FALHA.into()),
+        Err(e) => Err(erro_de_exec(&e).into()),
     }
 }
 
@@ -576,12 +582,8 @@ fn repos_gh(exec: &dyn Executor, candidatos: &[PathBuf]) -> Result<Vec<Repo>, &'
         "--jq",
         JQ_REPOS,
     ];
-    let saida =
-        rodar_gh_com(exec, candidatos, &args, PRAZO_INVENTARIO, true).map_err(|e| match e {
-            ErroExec::NaoEncontrado => E_AUSENTE,
-            ErroExec::Prazo => E_PRAZO,
-            ErroExec::Falha => E_FALHA,
-        })?;
+    let saida = rodar_gh_com(exec, candidatos, &args, PRAZO_INVENTARIO, true)
+        .map_err(|e| erro_de_exec(&e))?;
     if !saida.ok {
         return Err(erro_da_api(&saida.texto));
     }
@@ -687,9 +689,7 @@ pub fn inventario(
             .filter(|l| login_valido(l))
             .map(String::from),
         Ok(_) => None,
-        Err(ErroExec::NaoEncontrado) => return Err(E_AUSENTE.into()),
-        Err(ErroExec::Prazo) => return Err(E_PRAZO.into()),
-        Err(ErroExec::Falha) => return Err(E_FALHA.into()),
+        Err(e) => return Err(erro_de_exec(&e).into()),
     };
     let Some(login) = login else {
         limpar_caches(dir, None);
@@ -816,53 +816,95 @@ pub fn pagina_repos_graphql(root: &serde_json::Value) -> Result<PaginaReposGraph
     })
 }
 
-async fn inventario_com_token(token: &str, dir: &Path, agora: u64) -> Result<Inventario, String> {
-    let client = reqwest::Client::builder()
-        .timeout(PRAZO_INVENTARIO)
+const GITHUB_GRAPHQL_URL: &str = "https://api.github.com/graphql";
+
+pub(crate) fn cliente_graphql(prazo: Duration) -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .timeout(prazo)
         .build()
-        .map_err(|_| E_FALHA.to_string())?;
+        .map_err(|_| E_FALHA.to_string())
+}
+
+fn erro_de_status_graphql(
+    status: reqwest::StatusCode,
+    rate_remaining: Option<&str>,
+) -> Option<&'static str> {
+    match status.as_u16() {
+        401 => Some(E_DESLOGADO),
+        429 => Some(E_LIMITE),
+        403 if rate_remaining == Some("0") => Some(E_LIMITE),
+        _ if !status.is_success() => Some(E_FALHA),
+        _ => None,
+    }
+}
+
+async fn post_graphql_em(
+    client: &reqwest::Client,
+    url: &str,
+    token: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    let resp = client
+        .post(url)
+        .header("Authorization", format!("Bearer {token}"))
+        .header("Content-Type", "application/json")
+        .header("User-Agent", "Coucou")
+        .json(body)
+        .send()
+        .await
+        .map_err(|e| {
+            if e.is_timeout() {
+                E_PRAZO.to_string()
+            } else {
+                E_FALHA.to_string()
+            }
+        })?;
+    let rate_remaining = resp
+        .headers()
+        .get("x-ratelimit-remaining")
+        .and_then(|v| v.to_str().ok());
+    if let Some(erro) = erro_de_status_graphql(resp.status(), rate_remaining) {
+        return Err(erro.into());
+    }
+    resp.json().await.map_err(|_| E_FALHA.to_string())
+}
+
+pub(crate) async fn post_graphql(
+    client: &reqwest::Client,
+    token: &str,
+    body: &serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    post_graphql_em(client, GITHUB_GRAPHQL_URL, token, body).await
+}
+
+async fn inventario_com_token(token: &str, dir: &Path, agora: u64) -> Result<Inventario, String> {
+    inventario_com_token_em(GITHUB_GRAPHQL_URL, token, dir, agora).await
+}
+
+async fn inventario_com_token_em(
+    url: &str,
+    token: &str,
+    dir: &Path,
+    agora: u64,
+) -> Result<Inventario, String> {
+    let client = cliente_graphql(PRAZO_INVENTARIO)?;
     let mut cursor: Option<String> = None;
     let mut login: Option<String> = None;
     let mut vistos = std::collections::HashSet::new();
     let mut repos = Vec::new();
     for _ in 0..MAX_PAGINAS_TOKEN {
-        let resp = client
-            .post("https://api.github.com/graphql")
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Content-Type", "application/json")
-            .header("User-Agent", "Coucou")
-            .json(&serde_json::json!({
-                "query": QUERY_REPOS_COM_LOGIN,
-                "variables": { "endCursor": cursor }
-            }))
-            .send()
-            .await
-            .map_err(|e| {
-                if e.is_timeout() {
-                    E_PRAZO.to_string()
-                } else {
-                    E_FALHA.to_string()
-                }
-            })?;
-        let status = resp.status();
-        if status.as_u16() == 401 {
-            limpar_caches(dir, None);
-            return Err(E_DESLOGADO.into());
-        }
-        if status.as_u16() == 403 || status.as_u16() == 429 {
-            let rate_zero = resp
-                .headers()
-                .get("x-ratelimit-remaining")
-                .and_then(|v| v.to_str().ok())
-                .is_some_and(|v| v == "0");
-            if rate_zero || status.as_u16() == 429 {
-                return Err(E_LIMITE.into());
+        let body = serde_json::json!({
+            "query": QUERY_REPOS_COM_LOGIN,
+            "variables": { "endCursor": cursor }
+        });
+        let root = match post_graphql_em(&client, url, token, &body).await {
+            Ok(root) => root,
+            Err(erro) if erro == E_DESLOGADO => {
+                limpar_caches(dir, None);
+                return Err(erro);
             }
-        }
-        if !status.is_success() {
-            return Err(E_FALHA.into());
-        }
-        let root: serde_json::Value = resp.json().await.map_err(|_| E_FALHA.to_string())?;
+            Err(erro) => return Err(erro),
+        };
         let pagina = pagina_repos_graphql(&root).map_err(String::from)?;
         if login.is_none() {
             login = pagina.login;
@@ -1714,5 +1756,133 @@ mod tests {
         assert_eq!(pagina.repos.len(), 1);
         assert_eq!(pagina.repos[0].name_with_owner, "playertwo1/lumen");
         assert_eq!(pagina.next_cursor.as_deref(), Some("cursor-2"));
+    }
+
+    #[test]
+    fn erro_de_exec_mapeia_todas_as_variantes() {
+        assert_eq!(erro_de_exec(&ErroExec::NaoEncontrado), E_AUSENTE);
+        assert_eq!(erro_de_exec(&ErroExec::Prazo), E_PRAZO);
+        assert_eq!(erro_de_exec(&ErroExec::Falha), E_FALHA);
+    }
+
+    #[test]
+    fn erro_de_status_graphql_classifica_respostas() {
+        assert_eq!(
+            erro_de_status_graphql(reqwest::StatusCode::UNAUTHORIZED, None),
+            Some(E_DESLOGADO)
+        );
+        assert_eq!(
+            erro_de_status_graphql(reqwest::StatusCode::FORBIDDEN, Some("0")),
+            Some(E_LIMITE)
+        );
+        assert_eq!(
+            erro_de_status_graphql(reqwest::StatusCode::FORBIDDEN, Some("5")),
+            Some(E_FALHA)
+        );
+        assert_eq!(
+            erro_de_status_graphql(reqwest::StatusCode::FORBIDDEN, None),
+            Some(E_FALHA)
+        );
+        assert_eq!(
+            erro_de_status_graphql(reqwest::StatusCode::TOO_MANY_REQUESTS, None),
+            Some(E_LIMITE)
+        );
+        assert_eq!(
+            erro_de_status_graphql(reqwest::StatusCode::TOO_MANY_REQUESTS, Some("0")),
+            Some(E_LIMITE)
+        );
+        assert_eq!(
+            erro_de_status_graphql(reqwest::StatusCode::INTERNAL_SERVER_ERROR, None),
+            Some(E_FALHA)
+        );
+        assert_eq!(
+            erro_de_status_graphql(reqwest::StatusCode::OK, Some("0")),
+            None
+        );
+    }
+
+    async fn servidor_http_unico(resposta_raw: &'static str) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            if let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = [0u8; 4096];
+                let _ = stream.read(&mut buf).await;
+                let _ = stream.write_all(resposta_raw.as_bytes()).await;
+                let _ = stream.shutdown().await;
+            }
+        });
+        format!("http://{addr}/graphql")
+    }
+
+    #[tokio::test]
+    async fn post_graphql_em_mapeia_status_http_e_cabecalhos() {
+        let client = cliente_graphql(Duration::from_secs(5)).unwrap();
+        let body = serde_json::json!({ "query": "query { viewer { login } }" });
+
+        let casos: [(&str, Result<serde_json::Value, String>); 6] = [
+            (
+                "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                Err(E_DESLOGADO.to_string()),
+            ),
+            (
+                "HTTP/1.1 403 Forbidden\r\nx-ratelimit-remaining: 0\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                Err(E_LIMITE.to_string()),
+            ),
+            (
+                "HTTP/1.1 403 Forbidden\r\nx-ratelimit-remaining: 42\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                Err(E_FALHA.to_string()),
+            ),
+            (
+                "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                Err(E_LIMITE.to_string()),
+            ),
+            (
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                Err(E_FALHA.to_string()),
+            ),
+            (
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 11\r\nConnection: close\r\n\r\n{\"ok\":true}",
+                Ok(serde_json::json!({ "ok": true })),
+            ),
+        ];
+
+        for (raw, esperado) in casos {
+            let url = servidor_http_unico(raw).await;
+            let res = post_graphql_em(&client, &url, TOKEN, &body).await;
+            assert_eq!(res, esperado, "resposta: {raw}");
+        }
+    }
+
+    #[tokio::test]
+    async fn inventario_com_token_limpa_cache_em_http_401() {
+        let d = pasta("inv-token-401");
+        std::fs::create_dir_all(&d).unwrap();
+        gravar_cache(
+            &d,
+            &CacheRepos {
+                login: "octocat".into(),
+                lido_em: 1000,
+                repos: vec![Repo {
+                    id: "R_1".into(),
+                    name_with_owner: "octocat/demo".into(),
+                    url: "https://github.com/octocat/demo".into(),
+                    updated_at: "2026-12-20T10:00:00Z".into(),
+                }],
+            },
+        )
+        .unwrap();
+        assert_eq!(cache_arquivos(&d), 1);
+
+        let url = servidor_http_unico(
+            "HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        let res = inventario_com_token_em(&url, TOKEN, &d, 2000).await;
+        assert_eq!(res, Err(E_DESLOGADO.to_string()));
+        assert_eq!(cache_arquivos(&d), 0);
+        let _ = std::fs::remove_dir_all(&d);
     }
 }
