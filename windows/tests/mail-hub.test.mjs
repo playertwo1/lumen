@@ -1268,3 +1268,169 @@ test("hub.css colapsa .mail-triage-workbench.has-proposal para uma coluna em @me
     "expected .mail-sticky-sidebar to remain scoped to @media (min-width: 1141px)",
   );
 });
+
+test("Triagem: cabeçalhos de grupo separam h3 estático de toggle recolhível sem aria-label conflitante e atualizam unidade sr-only", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  const mkMsg = (id, subject, sender) => ({
+    entryId: id,
+    storeId: "mailcraft",
+    account: "",
+    senderName: sender,
+    address: `${id}@exemplo.test`,
+    subject,
+    date: 0,
+    unread: true,
+    flagged: false,
+    local: "",
+  });
+  const classified = [
+    {
+      message: mkMsg("c1", "Fatura de energia", "Energia"),
+      category: "conta",
+      recommend: "ler",
+      reason: "Conta a pagar",
+    },
+    {
+      message: mkMsg("p1", "Cupom 1", "Loja A"),
+      category: "promocao",
+      recommend: "apagar",
+      reason: "Promoção",
+    },
+    {
+      message: mkMsg("p2", "Cupom 2", "Loja B"),
+      category: "promocao",
+      recommend: "apagar",
+      reason: "Promoção",
+    },
+  ];
+  internals.invoke = async (cmd) => {
+    if (cmd === "mail_triage") {
+      return {
+        settings: {
+          autoSort: false,
+          autoSortSince: null,
+          banned: [],
+          vip: [],
+          rules: [],
+        },
+        journal: [],
+        sent: [],
+        today: { sorted: 0, junk: 0, important: 0 },
+        windows: true,
+        outlookOpen: false,
+        backend: "mailcraft",
+        classified,
+      };
+    }
+    if (cmd === "mail_config_get") {
+      return {
+        backend: "mailcraft",
+        mode: "control",
+        host: "127.0.0.1",
+        port: 7991,
+        mcpCommand: "",
+      };
+    }
+    if (cmd === "mail_act") return "Arquivado.";
+    return undefined;
+  };
+
+  const page = root();
+  await mailOverviewPage(page, makeCtx());
+  await flush();
+
+  const headings = page.find(".mail-triage-group-heading");
+  assert.equal(headings.length, 2);
+  for (const heading of headings) {
+    assert.equal(heading.tagName, "H3");
+  }
+
+  // Grupo não recolhível (Contas a pagar): h3 estático sem botão, chevron ou aria-expanded.
+  const contaHeading = headings.find((el) =>
+    el.textContent.includes("Contas a pagar"),
+  );
+  assert.ok(contaHeading);
+  assert.ok(contaHeading.classList.contains("is-static"));
+  assert.equal(contaHeading.find("button").length, 0);
+  assert.equal(contaHeading.find("svg").length, 0);
+  assert.equal(contaHeading.getAttribute("aria-expanded"), null);
+  assert.equal(contaHeading.getAttribute("aria-label"), null);
+  assert.equal(contaHeading.textContent, "Contas a pagar 1 mensagem");
+
+  // Grupo de baixo sinal (Promoções) sem filtro: button dentro de h3, sem aria-label e sem h3 aninhado.
+  const promoHeading = headings.find((el) =>
+    el.textContent.includes("Promoções"),
+  );
+  assert.ok(promoHeading);
+  assert.equal(promoHeading.classList.contains("is-static"), false);
+  const promoToggle = promoHeading.querySelector(".mail-triage-group-toggle");
+  assert.ok(promoToggle);
+  assert.equal(promoToggle.tagName, "BUTTON");
+  assert.equal(promoToggle.parentElement, promoHeading);
+  assert.equal(promoToggle.getAttribute("aria-expanded"), "false");
+  assert.equal(promoToggle.getAttribute("aria-label"), null);
+  assert.equal(promoToggle.find("h3").length, 0);
+  assert.equal(promoToggle.find("svg").length, 1);
+  assert.equal(promoToggle.textContent, "Promoções 2 mensagens");
+
+  // Filtrar transforma até grupos de baixo sinal em cabeçalho estático; "Mostrar tudo" restaura o botão.
+  const apagarTile = page
+    .find("button")
+    .find((b) => b.textContent.endsWith("recomendo apagar"));
+  assert.ok(apagarTile);
+  apagarTile.fire("click");
+  await flush();
+  const filteredPromoHeading = page.querySelector(".mail-triage-group-heading");
+  assert.ok(filteredPromoHeading);
+  assert.equal(filteredPromoHeading.tagName, "H3");
+  assert.ok(filteredPromoHeading.classList.contains("is-static"));
+  assert.equal(filteredPromoHeading.find("button").length, 0);
+  assert.equal(filteredPromoHeading.find("svg").length, 0);
+  assert.equal(filteredPromoHeading.getAttribute("aria-expanded"), null);
+
+  page
+    .find("button")
+    .find((b) => b.textContent === "Mostrar tudo")
+    .fire("click");
+  await flush();
+
+  const restoredToggle = page.querySelector(".mail-triage-group-toggle");
+  assert.ok(restoredToggle);
+  assert.equal(restoredToggle.tagName, "BUTTON");
+  assert.equal(restoredToggle.parentElement?.tagName, "H3");
+  assert.equal(restoredToggle.getAttribute("aria-expanded"), "false");
+  assert.equal(restoredToggle.getAttribute("aria-label"), null);
+
+  // Expandir Promoções e apagar as duas mensagens atualiza contador e unidade .sr-only (2 -> 1 mensagem -> 0 mensagens).
+  restoredToggle.fire("click");
+  await flush();
+  const expandedToggle = page.querySelector(".mail-triage-group-toggle");
+  assert.ok(expandedToggle);
+  assert.equal(expandedToggle.tagName, "BUTTON");
+  assert.equal(expandedToggle.parentElement?.tagName, "H3");
+  assert.equal(expandedToggle.getAttribute("aria-expanded"), "true");
+  const promoCount = expandedToggle.querySelector(".mail-chips-count");
+  const promoUnit = expandedToggle.querySelector(".sr-only");
+  assert.equal(promoCount?.textContent, "2");
+  assert.equal(promoUnit?.textContent, " mensagens");
+
+  const row1 = page.querySelector('[data-message-key="mailcraft/p1"]');
+  const del1 = row1?.find("button").find((b) => b.textContent === "Apagar");
+  assert.ok(del1);
+  del1.fire("click");
+  del1.fire("click");
+  await flush();
+  assert.equal(promoCount?.textContent, "1");
+  assert.equal(promoUnit?.textContent, " mensagem");
+
+  const row2 = page.querySelector('[data-message-key="mailcraft/p2"]');
+  const del2 = row2?.find("button").find((b) => b.textContent === "Apagar");
+  assert.ok(del2);
+  del2.fire("click");
+  del2.fire("click");
+  await flush();
+  assert.equal(promoCount?.textContent, "0");
+  assert.equal(promoUnit?.textContent, " mensagens");
+});

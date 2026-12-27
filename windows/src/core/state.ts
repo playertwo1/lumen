@@ -468,7 +468,17 @@ class AppState {
   /** The pill that was in front when the card came up; it comes back after. */
   focusBeforeApproval: string | null = null;
   /** True enquanto a conversa com o nanobot na aba Agentes está visível (cartões de delegação inline). */
-  painelNanobotVisible = false;
+  private nanobotVisivel = false;
+  /** Avisa a ilha, depois do redesenho, que a visibilidade pode ter mudado. */
+  aoMudarNanobotVisivel: (() => void) | null = null;
+  get painelNanobotVisible(): boolean {
+    return this.nanobotVisivel;
+  }
+  set painelNanobotVisible(visivel: boolean) {
+    if (this.nanobotVisivel === visivel) return;
+    this.nanobotVisivel = visivel;
+    queueMicrotask(() => this.aoMudarNanobotVisivel?.());
+  }
 
   integrations: Record<string, IntegrationInfo> = {};
 

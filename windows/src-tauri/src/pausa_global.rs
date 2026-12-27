@@ -64,6 +64,7 @@ impl PauseEffects for TauriPauseEffects<'_> {
             let _ = runtime.cancel_execution(Some(self.app));
         }
         crate::nanobot::shutdown(self.app);
+        crate::sessao_agente::pausar_ativas();
         #[cfg(windows)]
         if let Some(toasts) = self
             .app
@@ -340,6 +341,10 @@ mod tests {
         assert!(
             body.contains("crate::nanobot::shutdown(self.app)"),
             "TauriPauseEffects::on_pause precisa encerrar o nanobot via crate::nanobot::shutdown(self.app)"
+        );
+        assert!(
+            body.contains("crate::sessao_agente::pausar_ativas()"),
+            "TauriPauseEffects::on_pause precisa matar turnos em andamento via crate::sessao_agente::pausar_ativas()"
         );
     }
 }
