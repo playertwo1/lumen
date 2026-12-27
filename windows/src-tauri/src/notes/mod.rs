@@ -28,7 +28,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::flow::{pill, store::SummaryEngine};
 use crate::i18n::{t, tf};
 use crate::speech::{self, audio, DictationProfile};
-use crate::text_fold::{fold_pt, fold_pt_char, fold_pt_trimmed};
+use crate::text_fold::{fold_pt_char, fold_pt_search, fold_pt_trimmed, is_combining_diacritic};
 use builder::{Line, Speaker, TimedWord, Todo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -2239,7 +2239,7 @@ fn system_local_offset_ms() -> i64 {
     diff_mins * 60_000
 }
 
-fn note_local_date(note: &Note) -> String {
+fn note_local_date_with_offset(note: &Note, offset_ms: i64) -> String {
     let trimmed = note.start_local.trim();
     if trimmed.len() >= 10 && trimmed.is_char_boundary(10) {
         let prefix = &trimmed[..10];
@@ -2247,7 +2247,7 @@ fn note_local_date(note: &Note) -> String {
             return prefix.to_string();
         }
     }
-    let local_days = (note.start as i64 + system_local_offset_ms()).div_euclid(86_400_000);
+    let local_days = (note.start as i64 + offset_ms).div_euclid(86_400_000);
     let (y, m, d) = crate::tasks::model::civil_from_days(local_days);
     crate::tasks::model::format_date(y, m, d)
 }
@@ -2292,15 +2292,21 @@ fn merge_highlight_ranges(mut ranges: Vec<[usize; 2]>) -> Vec<[usize; 2]> {
 }
 
 /// Encontra intervalos `[start, end)` em índices de `char` dentro do texto original `text`,
-/// comparando com acentos pt-BR dobrados (`fold_pt`).
+/// comparando com acentos pt-BR dobrados e marcas combinantes ignoradas (`fold_pt_search`).
+/// Quando o termo termina numa letra seguida por marcas combinantes (`U+0300..=U+036F`),
+/// o intervalo se estende para cobrir base + marcas.
 fn find_char_highlights(text: &str, terms: &[&str]) -> Vec<[usize; 2]> {
     if terms.is_empty() || text.is_empty() {
         return Vec::new();
     }
-    let mut folded_chars: Vec<char> = Vec::new();
-    let mut orig_indices: Vec<usize> = Vec::new();
-    for (orig_idx, ch) in text.chars().enumerate() {
+    let orig_chars: Vec<char> = text.chars().collect();
+    let mut folded_chars: Vec<char> = Vec::with_capacity(orig_chars.len());
+    let mut orig_indices: Vec<usize> = Vec::with_capacity(orig_chars.len());
+    for (orig_idx, &ch) in orig_chars.iter().enumerate() {
         for lower in ch.to_lowercase() {
+            if is_combining_diacritic(lower) {
+                continue;
+            }
             folded_chars.push(fold_pt_char(lower));
             orig_indices.push(orig_idx);
         }
@@ -2315,7 +2321,10 @@ fn find_char_highlights(text: &str, terms: &[&str]) -> Vec<[usize; 2]> {
         while i + needle.len() <= folded_chars.len() {
             if folded_chars[i..i + needle.len()] == needle[..] {
                 let start = orig_indices[i];
-                let end = orig_indices[i + needle.len() - 1] + 1;
+                let mut end = orig_indices[i + needle.len() - 1] + 1;
+                while end < orig_chars.len() && is_combining_diacritic(orig_chars[end]) {
+                    end += 1;
+                }
                 ranges.push([start, end]);
                 i += needle.len();
             } else {
@@ -2365,6 +2374,12 @@ fn build_search_snippet(raw: &str, terms: &[&str]) -> (String, Vec<[usize; 2]>) 
             }
         }
     }
+    while win_start < win_end && is_combining_diacritic(chars[win_start]) {
+        win_start += 1;
+    }
+    while win_end < chars.len() && is_combining_diacritic(chars[win_end]) {
+        win_end += 1;
+    }
     let mut snippet = String::new();
     if win_start > 0 {
         snippet.push('…');
@@ -2391,7 +2406,7 @@ fn best_match_in_note(
     let mut best: Option<(u8, usize, &'static str, Option<String>, String)> = None;
     let mut consider =
         |base_score: u8, field: &'static str, line_id: Option<String>, text: &str| {
-            let folded = fold_pt(text);
+            let folded = fold_pt_search(text);
             let matched = count_matched_terms(&folded, terms);
             if matched == 0 {
                 return;
@@ -2413,7 +2428,7 @@ fn best_match_in_note(
             }
         };
 
-    let folded_title = fold_pt(note.title.trim())
+    let folded_title = fold_pt_search(note.title.trim())
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
@@ -2479,7 +2494,7 @@ fn note_matches_all_terms(note: &Note, terms: &[&str]) -> bool {
         parts.push(&c.character_name);
         parts.push(&c.content);
     }
-    let folded_all = fold_pt(&parts.join("\n"));
+    let folded_all = fold_pt_search(&parts.join("\n"));
     terms.iter().all(|term| folded_all.contains(term))
 }
 
@@ -2511,8 +2526,17 @@ fn default_note_snippet(note: &Note) -> String {
     String::new()
 }
 
+#[cfg(test)]
+fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchHit> {
+    search_notes_with_offset(notes, input, None)
+}
+
 /// Busca local pura sobre as notas em memória, sem I/O nem caminhos de arquivo.
-pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchHit> {
+fn search_notes_with_offset(
+    notes: &[Note],
+    input: &NotesSearchQuery,
+    precomputed_offset_ms: Option<i64>,
+) -> Vec<NoteSearchHit> {
     let limit = input
         .limit
         .unwrap_or(SEARCH_DEFAULT_LIMIT)
@@ -2531,8 +2555,13 @@ pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchH
             return Vec::new();
         }
     }
+    let offset_ms = if date_filter.is_some() {
+        Some(precomputed_offset_ms.unwrap_or_else(system_local_offset_ms))
+    } else {
+        None
+    };
 
-    let folded_query = fold_pt(input.query.trim());
+    let folded_query = fold_pt_search(input.query.trim());
     let mut terms: Vec<&str> = Vec::new();
     for word in folded_query.split_whitespace() {
         if !terms.contains(&word) {
@@ -2552,8 +2581,8 @@ pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchH
         if !note_matches_origin(note, &input.origin) {
             continue;
         }
-        if let Some(date) = date_filter {
-            if note_local_date(note) != date {
+        if let (Some(date), Some(offset)) = (date_filter, offset_ms) {
+            if note_local_date_with_offset(note, offset) != date {
                 continue;
             }
         }
@@ -2614,9 +2643,46 @@ pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchH
 }
 
 #[tauri::command]
-pub fn notes_search(taker: State<Arc<NoteTaker>>, input: NotesSearchQuery) -> Vec<NoteSearchHit> {
-    let notes = taker.notes.lock_or_recover();
-    search_notes(&notes, &input)
+pub async fn notes_search(
+    taker: State<'_, Arc<NoteTaker>>,
+    input: NotesSearchQuery,
+) -> Result<Vec<NoteSearchHit>, String> {
+    let taker = taker.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let date_filter = input
+            .date
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(date) = date_filter {
+            if !crate::tasks::model::is_valid_date(date) {
+                return Vec::new();
+            }
+        }
+        let offset_ms = date_filter.map(|_| system_local_offset_ms());
+        let snapshot: Vec<Note> = {
+            let notes = taker.notes.lock_or_recover();
+            notes
+                .iter()
+                .filter(|n| {
+                    if !note_matches_view(n, &input.view) || !note_matches_origin(n, &input.origin)
+                    {
+                        return false;
+                    }
+                    if let (Some(date), Some(offset)) = (date_filter, offset_ms) {
+                        if note_local_date_with_offset(n, offset) != date {
+                            return false;
+                        }
+                    }
+                    true
+                })
+                .cloned()
+                .collect()
+        };
+        search_notes_with_offset(&snapshot, &input, offset_ms)
+    })
+    .await
+    .map_err(|e| format!("Falha ao buscar anotações: {e}"))
 }
 
 #[tauri::command]
@@ -4909,7 +4975,8 @@ mod search_tests {
         let mut n_unknown = mk("u1", "Nota legada", 5000, "data-invalida");
         n_unknown.origin = None;
         n_unknown.review = Review::None;
-        let expected_unknown_date = note_local_date(&n_unknown);
+        let expected_unknown_date =
+            note_local_date_with_offset(&n_unknown, system_local_offset_ms());
 
         let all = vec![n_idea_voice, n_idea_text, n_meeting, n_archived, n_unknown];
 
@@ -5052,5 +5119,334 @@ mod search_tests {
             },
         );
         assert!(invalid_date.is_empty());
+    }
+
+    #[test]
+    fn matches_terms_spread_across_different_fields_and_picks_highest_tier() {
+        // Termo 1 no título (parcial 83), termo 2 apenas no falante (20).
+        let mut n_title_speaker = mk("ts1", "Planejamento anual", 1000, "2026-12-20 10:00");
+        n_title_speaker.speakers = vec![Speaker {
+            id: "sp1".into(),
+            name: "Mariana".into(),
+            color: 0,
+            is_me: false,
+        }];
+        let hits = search_notes(
+            &[n_title_speaker],
+            &NotesSearchQuery {
+                query: "planejamento mariana".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].matched_field, "title");
+        assert_eq!(hits[0].score, 83);
+
+        // Termo 1 no resumo (parcial 68), mas key_point contém ambos (73 > 68):
+        // não pode sair cedo antes de key_points.
+        let mut n_summary_vs_kp = mk("sk1", "Nota sem match", 2000, "2026-12-20 10:00");
+        n_summary_vs_kp.summary = Some("Resumo sobre arquitetura.".into());
+        n_summary_vs_kp.key_points = vec![
+            "Ponto apenas com prazo.".into(),
+            "Arquitetura definida com prazo fechado.".into(),
+        ];
+        let hits = search_notes(
+            &[n_summary_vs_kp],
+            &NotesSearchQuery {
+                query: "arquitetura prazo".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].matched_field, "key_point");
+        assert_eq!(hits[0].score, 73);
+        assert_eq!(hits[0].snippet, "Arquitetura definida com prazo fechado.");
+    }
+
+    #[test]
+    fn exact_title_with_extra_whitespace_and_tier_early_exit_preserve_ranking() {
+        let mut n_exact_ws = mk(
+            "ew1",
+            "  Reunião   de   Produto  ",
+            1000,
+            "2026-12-20 10:00",
+        );
+        n_exact_ws.summary = Some("Reunião de Produto no resumo".into());
+        let exact_hits = search_notes(
+            &[n_exact_ws],
+            &NotesSearchQuery {
+                query: "reuniao   de produto".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(exact_hits.len(), 1);
+        assert_eq!(exact_hits[0].score, 100);
+        assert_eq!(exact_hits[0].matched_field, "title");
+
+        // Match parcial no título (83) + segundo termo no resumo (68) vence key_point completo (73).
+        let mut n_partial_title_wins = mk("pt1", "Entrega Q4", 2000, "2026-12-20 10:00");
+        n_partial_title_wins.summary = Some("Detalhe da migração.".into());
+        n_partial_title_wins.key_points = vec!["Entrega Q4 com migração completa.".into()];
+        let partial_hits = search_notes(
+            &[n_partial_title_wins],
+            &NotesSearchQuery {
+                query: "entrega migracao".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(partial_hits.len(), 1);
+        assert_eq!(partial_hits[0].matched_field, "title");
+        assert_eq!(partial_hits[0].score, 83);
+    }
+
+    #[test]
+    fn formats_comment_author_only_when_non_blank_and_matches_across_author_and_content() {
+        let mut n_named = mk("cn1", "Nota A", 1000, "2026-12-20 10:00");
+        n_named.comments = vec![personas::NoteComment {
+            id: "cm1".into(),
+            character_id: "p1".into(),
+            character_name: "Beatriz".into(),
+            author_kind: "persona".into(),
+            content: "Validar cronograma final.".into(),
+            reply_to_id: None,
+            created_at: 1100,
+        }];
+        let mut n_anon = mk("ca1", "Nota B", 2000, "2026-12-20 10:00");
+        n_anon.comments = vec![personas::NoteComment {
+            id: "cm2".into(),
+            character_id: "p2".into(),
+            character_name: "   ".into(),
+            author_kind: "user".into(),
+            content: "Validar cronograma sem autor.".into(),
+            reply_to_id: None,
+            created_at: 2100,
+        }];
+
+        // Multi-termo dividido entre character_name e content no mesmo comentário -> score 35.
+        let named_hits = search_notes(
+            &[n_named],
+            &NotesSearchQuery {
+                query: "beatriz cronograma".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(named_hits.len(), 1);
+        assert_eq!(named_hits[0].matched_field, "comment");
+        assert_eq!(named_hits[0].score, 35);
+        assert_eq!(named_hits[0].snippet, "Beatriz: Validar cronograma final.");
+
+        // Comentário sem character_name não adiciona prefixo ": ".
+        let anon_hits = search_notes(
+            &[n_anon],
+            &NotesSearchQuery {
+                query: "cronograma autor".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(anon_hits.len(), 1);
+        assert_eq!(anon_hits[0].matched_field, "comment");
+        assert_eq!(anon_hits[0].score, 35);
+        assert_eq!(anon_hits[0].snippet, "Validar cronograma sem autor.");
+    }
+
+    #[test]
+    fn empty_query_truncates_before_snippet_generation_and_preserves_order() {
+        let notes: Vec<Note> = (0..30)
+            .map(|i| {
+                let mut n = mk(
+                    &format!("e-{i:02}"),
+                    &format!("Nota {i}"),
+                    (i as u64) * 100,
+                    "2026-12-20 10:00",
+                );
+                n.summary = Some(format!("Resumo da nota {i} com conteúdo sintético."));
+                n
+            })
+            .collect();
+
+        let hits = search_notes(
+            &notes,
+            &NotesSearchQuery {
+                query: String::new(),
+                limit: Some(5),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 5);
+        let ids: Vec<&str> = hits.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids, vec!["e-29", "e-28", "e-27", "e-26", "e-25"]);
+        assert_eq!(hits[0].matched_field, "");
+        assert_eq!(hits[0].score, 0);
+        assert!(hits[0].highlights.is_empty());
+        assert_eq!(hits[0].snippet, "Resumo da nota 29 com conteúdo sintético.");
+    }
+
+    #[test]
+    fn highlights_remain_aligned_with_emojis() {
+        let mut n = mk("em1", "Notas", 1000, "2026-12-20 10:00");
+        n.lines = vec![Line {
+            id: "line-em".into(),
+            speaker: "me".into(),
+            start: 0.0,
+            end: 3.0,
+            text: "🚀 Lançamento de foguete 🎯 confirmado".into(),
+        }];
+        let hits = search_notes(
+            &[n],
+            &NotesSearchQuery {
+                query: "foguete lancamento".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        let hit = &hits[0];
+        assert_eq!(hit.line_id.as_deref(), Some("line-em"));
+        let slices: Vec<String> = hit
+            .highlights
+            .iter()
+            .map(|&[s, e]| hit.snippet.chars().skip(s).take(e - s).collect::<String>())
+            .collect();
+        assert_eq!(slices, vec!["Lançamento", "foguete"]);
+    }
+
+    #[test]
+    fn matches_nfd_and_dotted_capital_i_covering_combining_marks() {
+        let mut n = mk("nfd1", "Notas", 1000, "2026-12-20 10:00");
+        n.lines = vec![Line {
+            id: "line-nfd".into(),
+            speaker: "me".into(),
+            start: 0.0,
+            end: 4.0,
+            text: "Reunia\u{0303}o de cafe\u{0301} sobre İSTANBUL".into(),
+        }];
+        let hits = search_notes(
+            &[n],
+            &NotesSearchQuery {
+                query: "reuniao cafe istanbul".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        let hit = &hits[0];
+        let slices: Vec<String> = hit
+            .highlights
+            .iter()
+            .map(|&[s, e]| hit.snippet.chars().skip(s).take(e - s).collect::<String>())
+            .collect();
+        assert_eq!(slices, vec!["Reunia\u{0303}o", "cafe\u{0301}", "İSTANBUL"]);
+
+        let n_sharp = mk("ss1", "Straße", 2000, "2026-12-20 10:00");
+        let sharp_hits = search_notes(
+            &[n_sharp],
+            &NotesSearchQuery {
+                query: "strasse".into(),
+                ..Default::default()
+            },
+        );
+        assert!(sharp_hits.is_empty(), "ß não entra na dobra de busca");
+    }
+
+    #[test]
+    fn truncates_snippets_over_160_chars_keeping_valid_highlights() {
+        let prefix = "Contexto inicial longo para preencher o trecho ".repeat(4);
+        let suffix = " continuação final extensa para testar corte seguro".repeat(4);
+        let mut n = mk("long1", "Nota extensa", 1000, "2026-12-20 10:00");
+        n.lines = vec![Line {
+            id: "line-long".into(),
+            speaker: "me".into(),
+            start: 0.0,
+            end: 10.0,
+            text: format!("{prefix}decisa\u{0303}o 🚀 estratégica{suffix}"),
+        }];
+        let hits = search_notes(
+            &[n],
+            &NotesSearchQuery {
+                query: "decisao estrategica".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        let hit = &hits[0];
+        let char_len = hit.snippet.chars().count();
+        assert!(hit.snippet.starts_with('…'));
+        assert!(hit.snippet.ends_with('…'));
+        assert!(char_len <= SEARCH_SNIPPET_MAX_CHARS + 6);
+        let slices: Vec<String> = hit
+            .highlights
+            .iter()
+            .map(|&[s, e]| {
+                assert!(s < e && e <= char_len);
+                hit.snippet.chars().skip(s).take(e - s).collect::<String>()
+            })
+            .collect();
+        assert_eq!(slices, vec!["decisa\u{0303}o", "estratégica"]);
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_search_1000_synthetic_notes_p95() {
+        let notes: Vec<Note> = (0..1000)
+            .map(|i| {
+                let mut n = mk(
+                    &format!("bench-{i:04}"),
+                    &format!("Reunião semanal #{i}"),
+                    1_766_000_000_000 + i as u64 * 60_000,
+                    if i % 5 == 0 {
+                        "invalida"
+                    } else {
+                        "2026-12-20 10:00"
+                    },
+                );
+                n.summary = Some(format!(
+                    "Resumo sintético sobre planejamento e orçamento da frente {}.",
+                    i % 17
+                ));
+                n.lines = (0..8)
+                    .map(|j| Line {
+                        id: format!("l-{i}-{j}"),
+                        speaker: "me".into(),
+                        start: (j * 5) as f64,
+                        end: (j * 5 + 4) as f64,
+                        text: format!(
+                            "Fala {j} da nota {i} com decisa\u{0303}o 🚀 sobre cronograma e entrega."
+                        ),
+                    })
+                    .collect();
+                n
+            })
+            .collect();
+        let queries = [
+            NotesSearchQuery {
+                query: "orcamento cronograma".into(),
+                ..Default::default()
+            },
+            NotesSearchQuery {
+                query: "decisao entrega".into(),
+                ..Default::default()
+            },
+            NotesSearchQuery {
+                query: "reuniao".into(),
+                date: Some("2026-12-20".into()),
+                ..Default::default()
+            },
+        ];
+        let mut samples = Vec::with_capacity(60);
+        for run in 0..60 {
+            let q = &queries[run % queries.len()];
+            let started = std::time::Instant::now();
+            let hits = search_notes(&notes, q);
+            std::hint::black_box(hits);
+            samples.push(started.elapsed());
+        }
+        samples.sort();
+        let p50 = samples[samples.len() / 2];
+        let p95 = samples[(samples.len() * 95) / 100];
+        let max = samples[samples.len() - 1];
+        println!(
+            "notes_search 1000 notas: p50={:.2}ms p95={:.2}ms max={:.2}ms",
+            p50.as_secs_f64() * 1000.0,
+            p95.as_secs_f64() * 1000.0,
+            max.as_secs_f64() * 1000.0
+        );
     }
 }

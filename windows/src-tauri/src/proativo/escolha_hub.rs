@@ -24,10 +24,11 @@ use tauri::WebviewWindow;
 use super::cotas_escolha::{self, Entrada};
 use super::dose::{Clock, SystemClock};
 use super::escolha::{
-    cota_fresca, escolher_com_reservas_janela, escolher_conta, escolher_conta_com_reserva,
-    reserva_por_janela, restante_confirmado, saldo_confirmado, Conta, Cota, Escolha, EscolhaConta,
-    Ledger, Pedido, Perfil, Provedor, ReservaJanela, CAPACIDADES_CONHECIDAS,
-    LIMITE_RENOVACAO_PROXIMA_MS, RESERVA_BASE_PADRAO, VALIDADE_COTA_MS,
+    conta_fixa_sem_capacidade, cota_fresca, disponivel_para, escolher_com_reservas_janela,
+    escolher_conta_com_reserva, reserva_por_janela, restante_confirmado, saldo_confirmado,
+    sem_alternativa, Conta, Cota, Escolha, Ledger, ParametrosReserva, Pedido, Perfil, Provedor,
+    ReservaJanela, CAPACIDADES_CONHECIDAS, LIMITE_RENOVACAO_PROXIMA_MS, RESERVA_BASE_PADRAO,
+    VALIDADE_COTA_MS,
 };
 use super::fixadas::{self, ConfigConta, Fixadas};
 use super::reserva::{self, ConfigReserva, RESERVA_MAXIMA};
@@ -401,12 +402,6 @@ pub fn visao_com_reserva(
     }
 }
 
-/// A tela a partir da leitura e da preferência (usando a reserva padrão). Função pura.
-#[allow(dead_code)]
-pub fn visao(entrada: &Entrada, prefs: &Fixadas, agora_ms: i64) -> VisaoEscolha {
-    visao_com_reserva(entrada, prefs, ConfigReserva::default(), agora_ms)
-}
-
 /// Confere o pedido de fixar e devolve a preferência nova (sem gravar). O agente precisa ser conhecido e a
 /// conta precisa existir naquele agente na leitura atual. Conta vazia significa automático.
 pub fn pedir_fixacao(
@@ -609,55 +604,88 @@ fn provedor_de_chave(agente: &str) -> Option<Provedor> {
     }
 }
 
-/// A conta sugerida para o provedor e o perfil, a partir da leitura já feita e da preferência. Função pura.
-/// Sem leitura, nada é escolhido. A conta fixada que sumiu da leitura não é trocada: a escolha para com o motivo.
-#[allow(dead_code)]
-pub fn sugestao(
-    entrada: &Entrada,
-    prefs: &Fixadas,
-    provedor: Provedor,
-    perfil: Perfil,
-    reserva_base: u32,
+fn reserva_da_janela_sugestao(
+    cota: &Cota,
+    janela_alvo: &str,
+    config_reserva: ConfigReserva,
     agora_ms: i64,
-) -> EscolhaConta {
-    if entrada.estado != "ok" {
-        return EscolhaConta {
-            conta: None,
-            motivo: t("No account reading now: nothing is chosen."),
-        };
-    }
-    let agente = chave(provedor);
-    let contas: Vec<Conta> = entrada
-        .contas
-        .iter()
-        .filter(|c| c.provedor == provedor)
-        .map(|c| {
-            let mut nova = com_config(c, prefs.config_de(&c.id));
-            nova.fixada = prefs.conta_de(agente) == Some(nova.id.as_str());
-            nova
-        })
-        .collect();
-    if let Some(fixada_id) = prefs.conta_de(agente) {
-        if !contas.iter().any(|c| c.id == fixada_id) {
-            return EscolhaConta {
-                conta: None,
-                motivo: t(
-                    "The pinned account is not in the current reading: I do not switch accounts.",
-                ),
-            };
-        }
-    }
-    escolher_conta(
-        provedor,
-        perfil,
-        &contas,
-        &entrada.cotas,
-        reserva_base,
+) -> Option<(u32, Vec<FatorReservaVisao>)> {
+    let rj = reserva_por_janela(
+        cota,
+        config_reserva.base,
+        config_reserva.ajuste_manual,
         agora_ms,
-    )
+        LIMITE_RENOVACAO_PROXIMA_MS,
+    );
+    rj.into_iter().find(|r| r.janela == janela_alvo).map(|r| {
+        let efetiva = r.reserva.total();
+        let fatores = r
+            .reserva
+            .fatores
+            .into_iter()
+            .map(|(motivo, delta)| FatorReservaVisao { motivo, delta })
+            .collect();
+        (efetiva, fatores)
+    })
+}
+
+fn janela_bloqueante(
+    cota: &Cota,
+    config_reserva: ConfigReserva,
+    direto: bool,
+    agora_ms: i64,
+) -> Option<(&'static str, u32, u32, i64)> {
+    if !cota_fresca(cota, agora_ms, VALIDADE_COTA_MS) {
+        return None;
+    }
+    let (Some(cinco), Some(semana)) = (cota.cinco_horas.as_ref(), cota.semanal.as_ref()) else {
+        return None;
+    };
+    let (Some(r5), Some(rs)) = (
+        restante_confirmado(cinco, agora_ms),
+        restante_confirmado(semana, agora_ms),
+    ) else {
+        return None;
+    };
+    let rj = reserva_por_janela(
+        cota,
+        config_reserva.base,
+        config_reserva.ajuste_manual,
+        agora_ms,
+        LIMITE_RENOVACAO_PROXIMA_MS,
+    );
+    let p5 = rj
+        .iter()
+        .find(|r| r.janela == "cinco_horas")
+        .map(|r| r.reserva.total())
+        .unwrap_or(0);
+    let ps = rj
+        .iter()
+        .find(|r| r.janela == "semanal")
+        .map(|r| r.reserva.total())
+        .unwrap_or(0);
+    let pode5 = disponivel_para(r5, 0, p5, direto);
+    let podes = disponivel_para(rs, 0, ps, direto);
+    let gap = if direto {
+        0
+    } else {
+        p5.saturating_sub(r5).max(ps.saturating_sub(rs))
+    };
+    let janela = if pode5 <= podes {
+        "cinco_horas"
+    } else {
+        "semanal"
+    };
+    Some((
+        janela,
+        gap,
+        pode5.min(podes),
+        cinco.renova_ms.min(semana.renova_ms),
+    ))
 }
 
 /// Sugestão com reserva dinâmica D13 por janela e diferenciação pedido direto vs. execução automática.
+/// No adiamento, devolve a reserva e os fatores da conta elegível mais próxima.
 pub fn sugestao_visao_com_reserva(
     entrada: &Entrada,
     prefs: &Fixadas,
@@ -676,7 +704,7 @@ pub fn sugestao_visao_com_reserva(
         };
     }
     let agente = chave(provedor);
-    let contas: Vec<Conta> = entrada
+    let mut contas: Vec<Conta> = entrada
         .contas
         .iter()
         .filter(|c| c.provedor == provedor)
@@ -698,45 +726,84 @@ pub fn sugestao_visao_com_reserva(
             };
         }
     }
-    let escolha = escolher_conta_com_reserva(
-        provedor,
-        perfil,
-        &contas,
-        &entrada.cotas,
-        config_reserva.base,
-        config_reserva.ajuste_manual,
+    // A mesma exigência do cartão do agente: sem a capacidade marcada a conta não é sugerida.
+    let atende = |c: &Conta| c.capacidades.iter().any(|x| x == CAPACIDADE_REFERENCIA);
+    let sem_capacidade = |motivo: String| SugestaoVisao {
+        conta: None,
+        motivo,
+        reserva_efetiva: None,
+        fatores: None,
+    };
+    if let Some(fixada) = contas.iter().find(|c| c.fixada && c.disponivel) {
+        if !atende(fixada) {
+            return sem_capacidade(conta_fixa_sem_capacidade(&fixada.id, CAPACIDADE_REFERENCIA));
+        }
+    }
+    if contas.iter().any(|c| c.disponivel) {
+        contas.retain(|c| c.fixada || !c.disponivel || atende(c));
+        if !contas.iter().any(|c| c.disponivel) {
+            return sem_capacidade(sem_alternativa(CAPACIDADE_REFERENCIA));
+        }
+    }
+    let params = ParametrosReserva {
+        base: config_reserva.base,
+        ajuste_manual: config_reserva.ajuste_manual,
         direto,
         agora_ms,
-        LIMITE_RENOVACAO_PROXIMA_MS,
-    );
-    let janela_nome = match perfil {
+        limite_renovacao_ms: LIMITE_RENOVACAO_PROXIMA_MS,
+    };
+    let escolha = escolher_conta_com_reserva(provedor, perfil, &contas, &entrada.cotas, params);
+    let janela_perfil = match perfil {
         Perfil::Curto => "cinco_horas",
         Perfil::Longo => "semanal",
     };
-    let alvo_id = escolha.conta.as_deref().or_else(|| prefs.conta_de(agente));
-    let (reserva_efetiva, fatores) = alvo_id
-        .and_then(|id| entrada.cotas.iter().find(|(cid, _)| cid == id))
-        .and_then(|(_, cota)| {
-            let rj = reserva_por_janela(
-                cota,
-                config_reserva.base,
-                config_reserva.ajuste_manual,
-                agora_ms,
-                LIMITE_RENOVACAO_PROXIMA_MS,
-            );
-            rj.into_iter().find(|r| r.janela == janela_nome)
-        })
-        .map(|rj| {
-            let efetiva = rj.reserva.total();
-            let fs = rj
-                .reserva
-                .fatores
-                .into_iter()
-                .map(|(motivo, delta)| FatorReservaVisao { motivo, delta })
-                .collect();
-            (Some(efetiva), Some(fs))
-        })
-        .unwrap_or((None, None));
+    let (reserva_efetiva, fatores) = if let Some(id) = escolha.conta.as_deref() {
+        entrada
+            .cotas
+            .iter()
+            .find(|(cid, _)| cid == id)
+            .and_then(|(_, cota)| {
+                reserva_da_janela_sugestao(cota, janela_perfil, config_reserva, agora_ms)
+            })
+            .map(|(ef, fs)| (Some(ef), Some(fs)))
+            .unwrap_or((None, None))
+    } else if let Some(fixada_id) = prefs.conta_de(agente) {
+        entrada
+            .cotas
+            .iter()
+            .find(|(cid, _)| cid == fixada_id)
+            .and_then(|(_, cota)| {
+                let janela_alvo = janela_bloqueante(cota, config_reserva, direto, agora_ms)
+                    .map(|(j, _, _, _)| j)
+                    .unwrap_or(janela_perfil);
+                reserva_da_janela_sugestao(cota, janela_alvo, config_reserva, agora_ms)
+            })
+            .map(|(ef, fs)| (Some(ef), Some(fs)))
+            .unwrap_or((None, None))
+    } else {
+        contas
+            .iter()
+            .filter(|c| c.disponivel && !c.custo_extra)
+            .filter_map(|c| {
+                let (_, cota) = entrada.cotas.iter().find(|(cid, _)| *cid == c.id)?;
+                let (janela_alvo, gap, pode_min, renova_ms) =
+                    janela_bloqueante(cota, config_reserva, direto, agora_ms)?;
+                Some((
+                    gap,
+                    std::cmp::Reverse(pode_min),
+                    renova_ms,
+                    c.id.as_str(),
+                    cota,
+                    janela_alvo,
+                ))
+            })
+            .min_by_key(|&(gap, pode_rev, renova_ms, id, _, _)| (gap, pode_rev, renova_ms, id))
+            .and_then(|(_, _, _, _, cota, janela_alvo)| {
+                reserva_da_janela_sugestao(cota, janela_alvo, config_reserva, agora_ms)
+            })
+            .map(|(ef, fs)| (Some(ef), Some(fs)))
+            .unwrap_or((None, None))
+    };
     SugestaoVisao {
         conta: escolha.conta,
         motivo: escolha.motivo,
@@ -818,11 +885,16 @@ mod tests {
         }
     }
 
+    fn visao(entrada: &Entrada, prefs: &Fixadas, agora_ms: i64) -> VisaoEscolha {
+        visao_com_reserva(entrada, prefs, ConfigReserva::default(), agora_ms)
+    }
+
     fn janela(restante: u32, renova_em_min: i64) -> Option<Janela> {
         Some(Janela {
             restante,
             total: 100,
             renova_ms: AGORA + renova_em_min * MIN,
+            renova_estimada: false,
             fonte: FonteCota::Confirmada,
         })
     }
@@ -991,6 +1063,7 @@ mod tests {
                 restante: 0,
                 total: 100,
                 renova_ms: AGORA,
+                renova_estimada: false,
                 fonte: FonteCota::Desconhecida,
             }),
             ..cota(90, 0)
@@ -1311,12 +1384,13 @@ mod tests {
             contas: Vec::new(),
             cotas: Vec::new(),
         };
-        let s = sugestao(
+        let s = sugestao_visao_com_reserva(
             &sem_leitura,
             &Fixadas::default(),
             Provedor::Claude,
             Perfil::Curto,
-            10,
+            ConfigReserva::default(),
+            true,
             AGORA,
         );
         assert_eq!(s.conta, None);
@@ -1328,7 +1402,15 @@ mod tests {
         pt();
         let e = claude_a_e_b(cota(40, 60), cota(90, 90));
         let prefs = Fixadas::default().com_config("conta-a", autorizada("claude"));
-        let s = sugestao(&e, &prefs, Provedor::Claude, Perfil::Curto, 10, AGORA);
+        let s = sugestao_visao_com_reserva(
+            &e,
+            &prefs,
+            Provedor::Claude,
+            Perfil::Curto,
+            ConfigReserva::default(),
+            false,
+            AGORA,
+        );
         assert_eq!(s.conta.as_deref(), Some("conta-a"), "{}", s.motivo);
         assert!(
             s.motivo.starts_with("Mais saldo acima da reserva"),
@@ -1338,15 +1420,43 @@ mod tests {
     }
 
     #[test]
+    fn sugestao_exige_a_capacidade_como_o_cartao_do_agente() {
+        pt();
+        let e = claude_a_e_b(cota(80, 90), cota(80, 90));
+        let sem_cap = ConfigConta {
+            capacidades: Vec::new(),
+            ..autorizada("claude")
+        };
+        for (base, trecho) in [
+            (Fixadas::default(), "sem conta autorizada com a capacidade"),
+            (fixada("claude", "conta-a"), "não tem a capacidade"),
+        ] {
+            let prefs = base.com_config("conta-a", sem_cap.clone());
+            let s = sugestao_visao_com_reserva(
+                &e,
+                &prefs,
+                Provedor::Claude,
+                Perfil::Curto,
+                ConfigReserva::default(),
+                false,
+                AGORA,
+            );
+            assert_eq!(s.conta, None);
+            assert!(s.motivo.contains(trecho), "{}", s.motivo);
+        }
+    }
+
+    #[test]
     fn sugestao_sem_nenhuma_autorizada_devolve_nenhuma_com_motivo() {
         pt();
         let e = claude_a_e_b(cota(90, 90), cota(90, 90));
-        let s = sugestao(
+        let s = sugestao_visao_com_reserva(
             &e,
             &Fixadas::default(),
             Provedor::Claude,
             Perfil::Longo,
-            10,
+            ConfigReserva::default(),
+            true,
             AGORA,
         );
         assert_eq!(s.conta, None);
@@ -1362,7 +1472,15 @@ mod tests {
         pt();
         let e = claude_a_e_b(cota(90, 90), cota(90, 90));
         let prefs = liberadas(&e, fixada("claude", "conta-z"));
-        let s = sugestao(&e, &prefs, Provedor::Claude, Perfil::Curto, 10, AGORA);
+        let s = sugestao_visao_com_reserva(
+            &e,
+            &prefs,
+            Provedor::Claude,
+            Perfil::Curto,
+            ConfigReserva::default(),
+            true,
+            AGORA,
+        );
         assert_eq!(s.conta, None, "{s:?}");
         assert!(
             s.motivo.contains("não aparece na leitura atual"),
@@ -1398,8 +1516,8 @@ mod tests {
             }
         );
         pt();
-        assert!(reserva::definir_no_app(101).is_err());
-        assert!(reserva::definir_no_app(-1).is_err());
+        assert!(reserva::definir_config_no_app(101, None).is_err());
+        assert!(reserva::definir_config_no_app(-1, None).is_err());
         assert!(reserva::definir_config_no_app(10, Some(101)).is_err());
     }
 
@@ -1478,6 +1596,7 @@ mod tests {
                 restante: 50,
                 total: 100,
                 renova_ms: AGORA + 60 * MIN,
+                renova_estimada: false,
                 fonte: FonteCota::Desconhecida,
             }),
             ..cota(80, 50)
@@ -1515,6 +1634,13 @@ mod tests {
         );
         assert_eq!(direto.conta.as_deref(), Some("conta-a"));
         assert_eq!(direto.reserva_efetiva, Some(15));
+        assert!(
+            direto
+                .motivo
+                .contains("pedido direto pode usar a parcela reservada de 15%"),
+            "{}",
+            direto.motivo
+        );
         assert!(direto.fatores.as_ref().is_some_and(|fs| !fs.is_empty()));
 
         let auto = sugestao_visao_com_reserva(
@@ -1527,7 +1653,42 @@ mod tests {
             AGORA,
         );
         assert_eq!(auto.conta, None);
+        assert_eq!(auto.reserva_efetiva, Some(15));
+        assert!(auto.fatores.as_ref().is_some_and(|fs| !fs.is_empty()));
         assert!(auto.motivo.contains("reserva de 15"), "{}", auto.motivo);
+        assert!(
+            !auto.motivo.contains("reserva de 10"),
+            "não deve repetir a reserva base quando cada conta já informa a sua: {}",
+            auto.motivo
+        );
+
+        // Com duas contas adiadas, devolve reserva e fatores da janela bloqueante da mais próxima.
+        let perto = Cota {
+            cinco_horas: janela(80, 120),
+            semanal: janela(12, 7 * 24 * 60),
+            atualizada_ms: AGORA,
+        };
+        let longe = Cota {
+            cinco_horas: janela(50, 120),
+            semanal: janela(4, 7 * 24 * 60),
+            atualizada_ms: AGORA,
+        };
+        let e2 = claude_a_e_b(longe, perto);
+        let auto2 = sugestao_visao_com_reserva(
+            &e2,
+            &liberadas(&e2, Fixadas::default()),
+            Provedor::Claude,
+            Perfil::Curto,
+            cfg,
+            false,
+            AGORA,
+        );
+        assert_eq!(auto2.conta, None);
+        assert_eq!(auto2.reserva_efetiva, Some(15));
+        assert!(auto2.fatores.as_ref().is_some_and(|fs| fs
+            .iter()
+            .any(|f| f.motivo == crate::proativo::escolha::MOTIVO_USO_INTENSO)));
+        assert!(!auto2.motivo.contains("reserva de 10"), "{}", auto2.motivo);
 
         // PedidoReserva e PedidoSugestao continuam retrocompatíveis sem os campos opcionais.
         let pr: PedidoReserva = serde_json::from_str(r#"{"base":20}"#).unwrap();

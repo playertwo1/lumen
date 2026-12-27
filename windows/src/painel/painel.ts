@@ -1208,10 +1208,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         saveNanobotModel(provider, model, apiBase, apiKey),
       onDeleteKey: (provider) => void deleteNanobotKey(provider),
       onLogin: (provider, model) => void loginNanobot(provider, model),
-      onApproveDelegation: (requestId) =>
-        void Bridge.approvalDecision(requestId, "allow"),
-      onDenyDelegation: (requestId) =>
-        void Bridge.approvalDecision(requestId, "deny"),
     };
   }
 

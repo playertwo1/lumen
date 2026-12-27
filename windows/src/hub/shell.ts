@@ -659,11 +659,18 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       return status;
     },
     setPrefs: async (change) => {
-      const next = { ...status.prefs };
+      const prevPrefs = status.prefs;
+      const next = { ...prevPrefs };
       change(next);
       status = { ...status, prefs: next };
       drawStatus();
-      await FlowBridge.setPrefs(next);
+      try {
+        await FlowBridge.setPrefs(next);
+      } catch (err) {
+        status = { ...status, prefs: prevPrefs };
+        drawStatus();
+        throw err;
+      }
     },
     hero: (page, title, subtitle, actions = [], compact = false) =>
       hero(page, title, subtitle, actions, compact),

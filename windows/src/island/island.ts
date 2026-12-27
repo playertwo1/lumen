@@ -5,6 +5,7 @@ import { Tracked, Spring, clamp } from "../core/anim";
 import { collectAttentionFromState } from "../core/attention";
 import type { PreparedActionChatContext } from "../core/esperando-voce";
 import { announce } from "../core/live-region";
+import { isExternalDelegationTool } from "../core/nanobot";
 import { MissoesBridge, respostaProativoValida } from "../core/missoes";
 import { userErrorText } from "../core/user-error";
 import {
@@ -2408,7 +2409,7 @@ export class Island {
       State.mode === "expanded" &&
       State.view === "approval" &&
       State.pendingApproval?.coucouKind === "mochi_tool" &&
-      State.pendingApproval?.tool === "propor_delegacao"
+      isExternalDelegationTool(State.pendingApproval?.tool)
     ) {
       h = EXTERNAL_DELEGATION_APPROVAL_H;
     }
