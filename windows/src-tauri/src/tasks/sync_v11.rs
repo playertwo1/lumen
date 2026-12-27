@@ -4,6 +4,8 @@
 //! para que um rollback para versão anterior continue lendo todas as tarefas sem perda.
 //! Nenhum erro ou código aqui registra segredos ou conteúdo do usuário.
 
+#![allow(dead_code)]
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -762,6 +764,7 @@ pub fn replay_quarantine_for_handlers(
     Ok(outcome)
 }
 
+#[allow(clippy::large_enum_variant)]
 enum PulledV11Item {
     Task(PulledItem),
     V11 {
@@ -1674,6 +1677,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_v11(
         store: &mut TaskStore,
         sync: &mut SyncStore,
@@ -1699,7 +1703,7 @@ mod tests {
                 &mut SyncV11Store,
             ) -> Result<(), String>| {
                 let mut g = cell.lock().unwrap();
-                let (ref mut st, ref mut sy, ref mut sv) = *g;
+                let (st, sy, sv) = &mut *g;
                 f(st, sy, sv)
             },
         )
