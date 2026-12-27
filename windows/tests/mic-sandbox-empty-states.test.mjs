@@ -468,7 +468,8 @@ test("notes.ts, vigia.ts, and rotinas.ts show actionable empty states and routin
         (c) =>
           c !== "proativo_missoes" &&
           c !== "proativo_propostas" &&
-          c !== "proativo_escolha",
+          c !== "proativo_escolha" &&
+          c !== "proativo_confirmacoes",
       ),
     ["rotinas_view"],
     "clicking template chip never saves or runs automatically",

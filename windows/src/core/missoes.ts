@@ -43,7 +43,9 @@ export interface FichaMissao {
 
 export type DecisaoProativo = "aprovar" | "recusar";
 
-/** Carga do evento `proativo-missao-confirmacao` emitido pelo broker quando um passo pede confirmação. */
+export type TipoConfirmacaoProativo = "passo" | "missao";
+
+/** Carga do evento `proativo-missao-confirmacao` emitido pelo broker quando um passo ou missão pede confirmação. */
 export interface ConfirmacaoPassoEvento {
   ocorrenciaId: string;
   missaoId: string;
@@ -53,6 +55,23 @@ export interface ConfirmacaoPassoEvento {
   impressao: string;
   motivo: string;
   riscoAlto: boolean;
+  tipo?: TipoConfirmacaoProativo;
+  discreto?: boolean;
+}
+
+export type ConfirmacaoPassoNormalizada = ConfirmacaoPassoEvento & {
+  tipo: TipoConfirmacaoProativo;
+  discreto: boolean;
+};
+
+export function normalizarConfirmacaoProativo(
+  evento: ConfirmacaoPassoEvento,
+): ConfirmacaoPassoNormalizada {
+  return {
+    ...evento,
+    tipo: evento.tipo ?? "passo",
+    discreto: evento.discreto ?? false,
+  };
 }
 
 export type ResultadoRespostaProativo =
@@ -72,6 +91,11 @@ export const MissoesBridge = {
     ask<FichaMissao[]>("proativo_missao_acao", {
       pedido: { id, acao, impressao },
     }),
+  /** Rotina aprovada vira missão, que nasce esperando a aprovação do dono. */
+  deRotina: (id: string, impressao: string) =>
+    ask<FichaMissao[]>("proativo_missao_de_rotina", { id, impressao }),
+  /** Passos que já esperavam o dono quando a página abriu. */
+  confirmacoes: () => ask<ConfirmacaoPassoEvento[]>("proativo_confirmacoes"),
   responder: (
     ocorrenciaId: string,
     versaoPedido: number,
@@ -108,7 +132,9 @@ export function confirmacaoPassoValida(
     typeof v.ferramenta === "string" &&
     typeof v.impressao === "string" &&
     typeof v.motivo === "string" &&
-    typeof v.riscoAlto === "boolean"
+    typeof v.riscoAlto === "boolean" &&
+    (v.tipo === undefined || v.tipo === "passo" || v.tipo === "missao") &&
+    (v.discreto === undefined || typeof v.discreto === "boolean")
   );
 }
 
