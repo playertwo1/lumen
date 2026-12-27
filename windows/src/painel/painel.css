@@ -4399,6 +4399,10 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   border-color: rgba(233, 154, 61, 0.42);
 }
 
+.pn-nb-delegation-working {
+  border-color: rgba(233, 154, 61, 0.3);
+}
+
 .pn-nb-delegation-failed {
   border-color: rgba(255, 90, 78, 0.45);
 }

@@ -14501,11 +14501,20 @@
     "Only {agente} accounts with extra charge not authorized ({ids}): the queue waits.": {
       "pt-BR": "Só há conta de {agente} com cobrança adicional não autorizada ({ids}): a fila aguarda."
     },
-    "No authorized account has margin above the reserve of {reserva}: {lista}.": {
-      "pt-BR": "Nenhuma conta autorizada tem margem acima da reserva de {reserva}: {lista}."
-    },
     "More balance above the reserve: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.": {
       "pt-BR": "Mais saldo acima da reserva: {id}, com {livre} acima da reserva de {reserva}. Renova {quando}."
+    },
+    "Account pinned by you: {id}, with {livre} available (direct request may use the reserved {reserva}%). Renews {quando}.": {
+      "pt-BR": "Conta fixada por você: {id}, com {livre} disponíveis (pedido direto pode usar a parcela reservada de {reserva}%). Renova {quando}."
+    },
+    "More balance available: {id}, with {livre} available (direct request may use the reserved {reserva}%). Renews {quando}.": {
+      "pt-BR": "Mais saldo disponível: {id}, com {livre} disponíveis (pedido direto pode usar a parcela reservada de {reserva}%). Renova {quando}."
+    },
+    "no balance left ({livre} free; direct request may use the reserved {reserva}%)": {
+      "pt-BR": "sem saldo disponível ({livre} livre; pedido direto pode usar a parcela reservada de {reserva}%)"
+    },
+    "No authorized account has enough margin: {lista}.": {
+      "pt-BR": "Nenhuma conta autorizada tem margem suficiente: {lista}."
     },
     "Not chosen: {lista}.": {
       "pt-BR": "Não escolhidas: {lista}."
