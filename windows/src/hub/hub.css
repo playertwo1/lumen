@@ -3417,6 +3417,12 @@ input.hub-input.notes-filter-date {
   padding-right: 8px;
 }
 
+.hub-line.is-search-match:focus,
+.hub-line.is-search-match:focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: 2px;
+}
+
 .notes-items {
   display: flex;
   flex-direction: column;
