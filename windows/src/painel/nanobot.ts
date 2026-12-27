@@ -272,6 +272,7 @@ function messageBubble(
   role: string,
   content: string,
   streaming = false,
+  streamingId: string | null = null,
 ): HTMLElement {
   if (role === "note") {
     const kind = classifyNoteKind(content);
@@ -293,11 +294,32 @@ function messageBubble(
     : isUser
       ? "pn-nb-msg user"
       : "pn-nb-msg assistant";
-  return h(
-    "div",
-    { class: cls, "data-role": isUser ? "user" : "assistant" },
-    h("div", { class: "pn-nb-msg-text", text: content }),
-  );
+  const attrs: Record<string, string> = {
+    class: cls,
+    "data-role": isUser ? "user" : "assistant",
+  };
+  if (streaming && streamingId) {
+    attrs["data-streaming-id"] = streamingId;
+  }
+  return h("div", attrs, h("div", { class: "pn-nb-msg-text", text: content }));
+}
+
+export function patchNanobotStreamingText(
+  root: ParentNode,
+  state: NanobotViewState,
+): boolean {
+  if (state.streamingId === null) return false;
+  const bubble = root.querySelector(
+    ".pn-nb-msg.streaming",
+  ) as HTMLElement | null;
+  if (!bubble) return false;
+  if (bubble.getAttribute("data-streaming-id") !== state.streamingId) {
+    return false;
+  }
+  const textEl = bubble.querySelector(".pn-nb-msg-text") as HTMLElement | null;
+  if (!textEl) return false;
+  textEl.textContent = state.streamingText || t("Thinking…");
+  return true;
 }
 
 function setupNotice(
@@ -851,6 +873,7 @@ export interface NanobotPaneController {
   sync(state: NanobotViewState): void;
   applyEvent(state: NanobotViewState, event: NanobotStreamEvent): void;
   disarmPicker(): boolean;
+  followStreaming(state?: NanobotViewState): void;
   stickToBottom(): void;
   destroy(): void;
 }
@@ -1083,14 +1106,19 @@ export function createNanobotPaneController(
     }
   }
 
-  function ensureStreamingBubble(text: string) {
+  function ensureStreamingBubble(text: string, streamingId: string | null) {
     removeEmptyNotice();
     const display = text || t("Thinking…");
     if (!streamingEl) {
-      streamingEl = messageBubble("assistant", display, true);
+      streamingEl = messageBubble("assistant", display, true, streamingId);
       streamingTextEl = streamingEl.firstElementChild as HTMLElement | null;
       log.append(streamingEl);
       return;
+    }
+    if (streamingId) {
+      streamingEl.setAttribute("data-streaming-id", streamingId);
+    } else {
+      streamingEl.removeAttribute("data-streaming-id");
     }
     if (streamingTextEl) streamingTextEl.textContent = display;
     if (log.children[log.children.length - 1] !== streamingEl) {
@@ -1302,7 +1330,7 @@ export function createNanobotPaneController(
     }
 
     if (state.streamingId !== null) {
-      ensureStreamingBubble(state.streamingText);
+      ensureStreamingBubble(state.streamingText, state.streamingId);
     } else {
       removeStreamingBubble();
     }
@@ -1407,7 +1435,7 @@ export function createNanobotPaneController(
     currentState = state;
     if (event.kind === "delta") {
       const created = !streamingEl;
-      ensureStreamingBubble(state.streamingText);
+      ensureStreamingBubble(state.streamingText, state.streamingId);
       if (created) {
         syncHeader(state);
         syncComposer(state);
@@ -1416,7 +1444,7 @@ export function createNanobotPaneController(
       return;
     }
     if (event.kind === "start") {
-      ensureStreamingBubble(state.streamingText);
+      ensureStreamingBubble(state.streamingText, state.streamingId);
       syncError(state);
       syncHeader(state);
       syncComposer(state);
@@ -1469,6 +1497,11 @@ export function createNanobotPaneController(
     applyEvent,
     disarmPicker() {
       return pickerCtrl?.disarm() ?? false;
+    },
+    followStreaming(state?: NanobotViewState) {
+      if (destroyed) return;
+      if (state) currentState = state;
+      followIfNearBottom();
     },
     stickToBottom() {
       if (!destroyed) pin.stick();
