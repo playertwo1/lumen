@@ -5122,6 +5122,166 @@ mod search_tests {
     }
 
     #[test]
+    fn matches_terms_spread_across_different_fields_and_picks_highest_tier() {
+        // Termo 1 no título (parcial 83), termo 2 apenas no falante (20).
+        let mut n_title_speaker = mk("ts1", "Planejamento anual", 1000, "2026-12-20 10:00");
+        n_title_speaker.speakers = vec![Speaker {
+            id: "sp1".into(),
+            name: "Mariana".into(),
+            color: 0,
+            is_me: false,
+        }];
+        let hits = search_notes(
+            &[n_title_speaker],
+            &NotesSearchQuery {
+                query: "planejamento mariana".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].matched_field, "title");
+        assert_eq!(hits[0].score, 83);
+
+        // Termo 1 no resumo (parcial 68), mas key_point contém ambos (73 > 68):
+        // não pode sair cedo antes de key_points.
+        let mut n_summary_vs_kp = mk("sk1", "Nota sem match", 2000, "2026-12-20 10:00");
+        n_summary_vs_kp.summary = Some("Resumo sobre arquitetura.".into());
+        n_summary_vs_kp.key_points = vec![
+            "Ponto apenas com prazo.".into(),
+            "Arquitetura definida com prazo fechado.".into(),
+        ];
+        let hits = search_notes(
+            &[n_summary_vs_kp],
+            &NotesSearchQuery {
+                query: "arquitetura prazo".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].matched_field, "key_point");
+        assert_eq!(hits[0].score, 73);
+        assert_eq!(hits[0].snippet, "Arquitetura definida com prazo fechado.");
+    }
+
+    #[test]
+    fn exact_title_with_extra_whitespace_and_tier_early_exit_preserve_ranking() {
+        let mut n_exact_ws = mk(
+            "ew1",
+            "  Reunião   de   Produto  ",
+            1000,
+            "2026-12-20 10:00",
+        );
+        n_exact_ws.summary = Some("Reunião de Produto no resumo".into());
+        let exact_hits = search_notes(
+            &[n_exact_ws],
+            &NotesSearchQuery {
+                query: "reuniao   de produto".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(exact_hits.len(), 1);
+        assert_eq!(exact_hits[0].score, 100);
+        assert_eq!(exact_hits[0].matched_field, "title");
+
+        // Match parcial no título (83) + segundo termo no resumo (68) vence key_point completo (73).
+        let mut n_partial_title_wins = mk("pt1", "Entrega Q4", 2000, "2026-12-20 10:00");
+        n_partial_title_wins.summary = Some("Detalhe da migração.".into());
+        n_partial_title_wins.key_points = vec!["Entrega Q4 com migração completa.".into()];
+        let partial_hits = search_notes(
+            &[n_partial_title_wins],
+            &NotesSearchQuery {
+                query: "entrega migracao".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(partial_hits.len(), 1);
+        assert_eq!(partial_hits[0].matched_field, "title");
+        assert_eq!(partial_hits[0].score, 83);
+    }
+
+    #[test]
+    fn formats_comment_author_only_when_non_blank_and_matches_across_author_and_content() {
+        let mut n_named = mk("cn1", "Nota A", 1000, "2026-12-20 10:00");
+        n_named.comments = vec![personas::NoteComment {
+            id: "cm1".into(),
+            character_id: "p1".into(),
+            character_name: "Beatriz".into(),
+            author_kind: "persona".into(),
+            content: "Validar cronograma final.".into(),
+            reply_to_id: None,
+            created_at: 1100,
+        }];
+        let mut n_anon = mk("ca1", "Nota B", 2000, "2026-12-20 10:00");
+        n_anon.comments = vec![personas::NoteComment {
+            id: "cm2".into(),
+            character_id: "p2".into(),
+            character_name: "   ".into(),
+            author_kind: "user".into(),
+            content: "Validar cronograma sem autor.".into(),
+            reply_to_id: None,
+            created_at: 2100,
+        }];
+
+        // Multi-termo dividido entre character_name e content no mesmo comentário -> score 35.
+        let named_hits = search_notes(
+            &[n_named],
+            &NotesSearchQuery {
+                query: "beatriz cronograma".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(named_hits.len(), 1);
+        assert_eq!(named_hits[0].matched_field, "comment");
+        assert_eq!(named_hits[0].score, 35);
+        assert_eq!(named_hits[0].snippet, "Beatriz: Validar cronograma final.");
+
+        // Comentário sem character_name não adiciona prefixo ": ".
+        let anon_hits = search_notes(
+            &[n_anon],
+            &NotesSearchQuery {
+                query: "cronograma autor".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(anon_hits.len(), 1);
+        assert_eq!(anon_hits[0].matched_field, "comment");
+        assert_eq!(anon_hits[0].score, 35);
+        assert_eq!(anon_hits[0].snippet, "Validar cronograma sem autor.");
+    }
+
+    #[test]
+    fn empty_query_truncates_before_snippet_generation_and_preserves_order() {
+        let notes: Vec<Note> = (0..30)
+            .map(|i| {
+                let mut n = mk(
+                    &format!("e-{i:02}"),
+                    &format!("Nota {i}"),
+                    (i as u64) * 100,
+                    "2026-12-20 10:00",
+                );
+                n.summary = Some(format!("Resumo da nota {i} com conteúdo sintético."));
+                n
+            })
+            .collect();
+
+        let hits = search_notes(
+            &notes,
+            &NotesSearchQuery {
+                query: String::new(),
+                limit: Some(5),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 5);
+        let ids: Vec<&str> = hits.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids, vec!["e-29", "e-28", "e-27", "e-26", "e-25"]);
+        assert_eq!(hits[0].matched_field, "");
+        assert_eq!(hits[0].score, 0);
+        assert!(hits[0].highlights.is_empty());
+        assert_eq!(hits[0].snippet, "Resumo da nota 29 com conteúdo sintético.");
+    }
+
+    #[test]
     fn highlights_remain_aligned_with_emojis() {
         let mut n = mk("em1", "Notas", 1000, "2026-12-20 10:00");
         n.lines = vec![Line {

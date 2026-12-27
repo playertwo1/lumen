@@ -29,8 +29,8 @@ use crate::delegar::{self, sem_barra_final};
 use crate::delegar_contas;
 use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
 use crate::mc_quadro::{
-    self, avaliar_precedencia, AgentePermitido, EstadoTarefa, ProjetoRegra, RegrasDono,
-    TarefaTecnica, TestesLocaisEstado,
+    self, avaliar_precedencia, reserva_expirada, AgentePermitido, EstadoTarefa, ProjetoRegra,
+    RegrasDono, TarefaTecnica, TestesLocaisEstado,
 };
 use crate::tasks::store::write_atomic;
 
@@ -1126,6 +1126,7 @@ impl StoreDelegar {
         pausa_global: bool,
         modo: ModoDelegacao,
         registros: &[RegistroDelegacao],
+        agora: i64,
     ) -> Result<(), ErroDelegar> {
         // Bloqueio por disparo incerto não reconciliado.
         if registros
@@ -1199,19 +1200,21 @@ impl StoreDelegar {
             ));
         }
 
-        if tarefa.reserva.is_none() {
+        let Some(reserva) = tarefa.reserva.as_ref() else {
             return Err(ErroDelegar::novo(
                 "sem_reserva",
                 "Reserve a tarefa antes de delegar.",
             ));
+        };
+
+        if reserva_expirada(reserva, agora) {
+            return Err(ErroDelegar::novo(
+                "sem_reserva",
+                "A reserva da tarefa expirou. Reserve novamente antes de delegar.",
+            ));
         }
 
-        if modo == ModoDelegacao::Escrever
-            && tarefa
-                .reserva
-                .as_ref()
-                .is_some_and(|r| r.origem.eq_ignore_ascii_case("mcp"))
-        {
+        if modo == ModoDelegacao::Escrever && reserva.origem.eq_ignore_ascii_case("mcp") {
             return Err(ErroDelegar::novo(
                 "reserva_externa",
                 "Tarefa reservada via MCP: delegação de escrita pelo Hub recusada.",
@@ -1247,8 +1250,17 @@ impl StoreDelegar {
         modo: ModoDelegacao,
         registros: &[RegistroDelegacao],
         env: &dyn AmbienteDelegacao,
+        agora: i64,
     ) -> Result<(), ErroDelegar> {
-        self.validar_regras_em_memoria(tarefa, projeto, agente, pausa_global, modo, registros)?;
+        self.validar_regras_em_memoria(
+            tarefa,
+            projeto,
+            agente,
+            pausa_global,
+            modo,
+            registros,
+            agora,
+        )?;
         Self::validar_agente_disponivel(agente, env)
     }
 
@@ -1281,6 +1293,7 @@ impl StoreDelegar {
             pedido.modo,
             &registros,
             env,
+            agora,
         )?;
 
         let (base_path, base_branch) = resolver_base_e_branch(tarefa, projeto, env)?;
@@ -1405,6 +1418,7 @@ impl StoreDelegar {
                 pausa_global,
                 pendente.modo,
                 &registros,
+                agora,
             )?;
         }
 
@@ -1458,6 +1472,7 @@ impl StoreDelegar {
                     pausa_global,
                     pendente.modo,
                     registros,
+                    agora,
                 )?;
 
                 if let Some(ref wt_str) = worktree_path {
@@ -1606,6 +1621,7 @@ impl StoreDelegar {
                         modo,
                         &outros,
                         env,
+                        agora,
                     )
                     .err()
                     .or_else(|| verificacao_extra.and_then(|f| f().err()))
@@ -1826,6 +1842,7 @@ impl StoreDelegar {
             ModoDelegacao::Escrever,
             &registros,
             env,
+            agora,
         )?;
 
         let (origem, wt_path, base_branch) = self.validar_origem_transferencia(
@@ -1933,6 +1950,7 @@ impl StoreDelegar {
                 pausa_global,
                 ModoDelegacao::Escrever,
                 &registros,
+                agora,
             )?;
 
             let (_origem, wt_path, base_branch) = self.validar_origem_transferencia(
@@ -1969,6 +1987,7 @@ impl StoreDelegar {
                     pausa_global,
                     ModoDelegacao::Escrever,
                     registros,
+                    agora,
                 )?;
 
                 let (_origem, wt_path, base_branch) = self.validar_origem_transferencia(
@@ -4295,6 +4314,99 @@ mod tests {
         run(&ctx.base, &["commit", "-m", "avanco main 2"]);
         let mb2 = env.git_merge_base(&wt, "main").unwrap();
         assert_eq!(mb1, mb2);
+    }
+
+    #[test]
+    fn mc07_lease_mcp_expirado_retorna_sem_reserva_e_permite_reassumir_no_hub() {
+        let ctx = TempCtx::novo("mc07-expirado-hub");
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let proj = projeto_ok(&ctx.base);
+        let mut t = tarefa_ok("t-mcp-exp");
+        t.geracao_reserva_atual = 1;
+        t.reserva = Some(mc_quadro::Reserva {
+            titular_id: "mcp-1111222233334444".into(),
+            origem: "mcp".into(),
+            reservado_em: 100,
+            version_reserva: 1,
+            expira_em: Some(500),
+            geracao: 1,
+        });
+
+        // Antes do vencimento, escrita continua recusada como reserva_externa.
+        let err_ativo = store
+            .preparar(
+                &t,
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-mcp-exp".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Alterar arquivo".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                499,
+            )
+            .unwrap_err();
+        assert_eq!(err_ativo.codigo, "reserva_externa");
+
+        // Após o vencimento, escrita retorna sem_reserva (não reserva_externa).
+        let err_exp = store
+            .preparar(
+                &t,
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-mcp-exp".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Alterar arquivo".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                500,
+            )
+            .unwrap_err();
+        assert_eq!(err_exp.codigo, "sem_reserva");
+
+        // O dono pode reservar via mc_quadro (incrementando geração) e delegar sem liberar antes.
+        let mut quadro = mc_quadro::EnvelopeMc {
+            projetos: vec![proj.clone()],
+            tarefas: vec![t],
+            ..mc_quadro::EnvelopeMc::default()
+        };
+        let reservada = mc_quadro::reservar_em_memoria(
+            &mut quadro,
+            "t-mcp-exp",
+            "hub-dono",
+            "manual",
+            1,
+            false,
+            501,
+        )
+        .unwrap();
+        assert_eq!(reservada.geracao_reserva_atual, 2);
+        assert_eq!(reservada.reserva.as_ref().unwrap().geracao, 2);
+
+        let previa = store
+            .preparar(
+                &reservada,
+                Some(&proj),
+                &PedidoPrevia {
+                    task_id: "t-mcp-exp".into(),
+                    agente: AgentePermitido::Claude,
+                    modo: ModoDelegacao::Escrever,
+                    prompt: "Alterar arquivo".into(),
+                    idempotency_key: None,
+                },
+                false,
+                &env,
+                502,
+            )
+            .unwrap();
+        assert_eq!(previa.modo, ModoDelegacao::Escrever);
     }
 
     struct EnvBarreira {
