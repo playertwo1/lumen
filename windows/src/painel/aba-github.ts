@@ -24,6 +24,7 @@ import {
   safeGitHubUrl,
   shortRepo,
   weekColumn,
+  type ContributionDay,
   type GitHubActivity,
   type GitHubPR,
   type GitHubPulse,
@@ -276,8 +277,20 @@ function monthLabel(date: string): string {
 /**
  * A grade de contribuições do último ano, uma coluna por semana, esticada na largura do painel. Os
  * quadrados dividem a largura disponível e param em 14 px; o mês aparece em cima da semana em que começa.
+ * Usa tabindex itinerante (roving tabindex) para manter um único ponto de Tab com navegação por setas,
+ * Home, End, Enter, Espaço e Escape.
  */
-function contributionGrid(activity: GitHubActivity): HTMLElement {
+function contributionGrid(
+  activity: GitHubActivity,
+  onSelectDay: (day: ContributionDay | null) => void,
+): HTMLElement {
+  interface GridSlot {
+    col: number;
+    row: number;
+    day: ContributionDay;
+    el: HTMLButtonElement;
+  }
+
   const weeks = lastWeeks(activity, YEAR_WEEKS);
   const style = `--weeks:${weeks.length}`;
   const months = h("div", {
@@ -285,27 +298,218 @@ function contributionGrid(activity: GitHubActivity): HTMLElement {
     style,
     "aria-hidden": "true",
   });
-  const grid = h("div", { class: "pn-grid", style });
-  for (const week of weeks) {
-    const days = weekColumn(week);
+  const grid = h("div", {
+    class: "pn-grid",
+    style,
+    role: "group",
+    "aria-label": `${GH_STRINGS.activity}. Use arrow keys, Home, or End to inspect days.`,
+  });
+
+  const columns: (GridSlot | null)[][] = [];
+  const flatDays: GridSlot[] = [];
+
+  for (let col = 0; col < weeks.length; col++) {
+    const days = weekColumn(weeks[col]);
     const first = days.find((d) => d !== null);
     months.append(h("span", { text: first ? monthLabel(first.date) : "" }));
     const column = h("div", { class: "pn-grid-week" });
-    for (const day of days) {
+    const slots: (GridSlot | null)[] = [];
+    for (let row = 0; row < days.length; row++) {
+      const day = days[row];
       if (!day) {
-        column.append(h("i", { class: "pn-grid-cell empty" }));
+        column.append(
+          h("i", { class: "pn-grid-cell empty", "aria-hidden": "true" }),
+        );
+        slots.push(null);
         continue;
       }
-      column.append(
-        h("i", {
-          class: "pn-grid-cell",
-          style: `background:${contributionColor(day.level)}`,
-          title: `${dayLabel(day.date)} · ${contributionsLabel(day.count)}`,
-        }),
-      );
+      const label = `${dayLabel(day.date)} · ${contributionsLabel(day.count)}`;
+      const cell = h("button", {
+        type: "button",
+        class: "pn-grid-cell",
+        tabindex: "-1",
+        style: `background:${contributionColor(day.level)}`,
+        title: label,
+        "aria-label": label,
+        "aria-pressed": "false",
+        "data-level": String(day.level),
+        "data-focus-key": `gh:grid:${day.date}`,
+      });
+      const slot: GridSlot = { col, row, day, el: cell };
+      slots.push(slot);
+      flatDays.push(slot);
+      column.append(cell);
     }
+    columns.push(slots);
     grid.append(column);
   }
+
+  let tabStop: GridSlot | null =
+    flatDays.length > 0 ? flatDays[flatDays.length - 1] : null;
+  if (tabStop) {
+    tabStop.el.setAttribute("tabindex", "0");
+  }
+
+  let active: GridSlot | null = null;
+  let pinned: GridSlot | null = null;
+
+  const moveTabStop = (slot: GridSlot) => {
+    if (tabStop && tabStop !== slot) {
+      tabStop.el.setAttribute("tabindex", "-1");
+    }
+    tabStop = slot;
+    slot.el.setAttribute("tabindex", "0");
+  };
+
+  const setPinned = (slot: GridSlot | null) => {
+    if (pinned && pinned !== slot) {
+      pinned.el.setAttribute("aria-pressed", "false");
+    }
+    pinned = slot;
+    if (slot) {
+      slot.el.setAttribute("aria-pressed", "true");
+    }
+  };
+
+  const setActive = (slot: GridSlot | null) => {
+    if (active && active !== slot) {
+      active.el.classList.remove("active");
+    }
+    active = slot;
+    if (slot) {
+      slot.el.classList.add("active");
+      onSelectDay(slot.day);
+    } else {
+      onSelectDay(null);
+    }
+  };
+
+  const nearestInColumn = (col: number, targetRow: number): GridSlot | null => {
+    const slots = columns[col];
+    if (!slots) return null;
+    if (slots[targetRow]) return slots[targetRow];
+    let best: GridSlot | null = null;
+    let bestDist = Infinity;
+    for (const s of slots) {
+      if (!s) continue;
+      const d = Math.abs(s.row - targetRow);
+      if (d < bestDist) {
+        best = s;
+        bestDist = d;
+      }
+    }
+    return best;
+  };
+
+  for (const slot of flatDays) {
+    slot.el.addEventListener("pointerenter", () => {
+      setActive(slot);
+    });
+    slot.el.addEventListener("click", () => {
+      moveTabStop(slot);
+      if (pinned && pinned.day.date === slot.day.date) {
+        setPinned(null);
+        setActive(null);
+      } else {
+        setPinned(slot);
+        setActive(slot);
+      }
+    });
+    slot.el.addEventListener("focus", () => {
+      moveTabStop(slot);
+      setActive(slot);
+    });
+    slot.el.addEventListener("blur", () => {
+      setActive(pinned);
+    });
+  }
+
+  grid.addEventListener("pointerleave", () => {
+    setActive(pinned);
+  });
+
+  grid.addEventListener("keydown", (e) => {
+    if (flatDays.length === 0) return;
+    const cur =
+      flatDays.find((s) => s.el === e.target) ??
+      active ??
+      pinned ??
+      tabStop ??
+      flatDays[flatDays.length - 1];
+    let next: GridSlot | null = null;
+
+    switch (e.key) {
+      case "ArrowRight": {
+        for (let c = cur.col + 1; c < columns.length; c++) {
+          const candidate = nearestInColumn(c, cur.row);
+          if (candidate) {
+            next = candidate;
+            break;
+          }
+        }
+        next = next ?? cur;
+        break;
+      }
+      case "ArrowLeft": {
+        for (let c = cur.col - 1; c >= 0; c--) {
+          const candidate = nearestInColumn(c, cur.row);
+          if (candidate) {
+            next = candidate;
+            break;
+          }
+        }
+        next = next ?? cur;
+        break;
+      }
+      case "ArrowDown": {
+        const idx = flatDays.indexOf(cur);
+        next = flatDays[Math.min(flatDays.length - 1, idx + 1)];
+        break;
+      }
+      case "ArrowUp": {
+        const idx = flatDays.indexOf(cur);
+        next = flatDays[Math.max(0, idx - 1)];
+        break;
+      }
+      case "Home": {
+        next = flatDays[0];
+        break;
+      }
+      case "End": {
+        next = flatDays[flatDays.length - 1];
+        break;
+      }
+      case "Enter":
+      case " ": {
+        e.preventDefault();
+        moveTabStop(cur);
+        if (pinned && pinned.day.date === cur.day.date) {
+          setPinned(null);
+          setActive(cur);
+        } else {
+          setPinned(cur);
+          setActive(cur);
+        }
+        return;
+      }
+      case "Escape": {
+        if (!pinned && !active) return;
+        e.preventDefault();
+        e.stopPropagation();
+        setPinned(null);
+        setActive(null);
+        return;
+      }
+      default:
+        return;
+    }
+
+    e.preventDefault();
+    moveTabStop(next);
+    setActive(next);
+    next.el.focus();
+  });
+
   return h("div", { class: "pn-grid-wrap" }, months, grid);
 }
 
@@ -349,12 +553,17 @@ function activityDetail(
     ),
   );
   if (activity) {
+    const readout = h("div", {
+      class: "pn-small pn-grid-readout",
+      "aria-live": "polite",
+      "aria-atomic": "true",
+      text: activityHeader(activity, stats, null),
+    });
     out.push(
-      h("div", {
-        class: "pn-small",
-        text: activityHeader(activity, stats, null),
+      readout,
+      contributionGrid(activity, (day) => {
+        readout.textContent = activityHeader(activity, stats, day);
       }),
-      contributionGrid(activity),
     );
   } else {
     out.push(empty(GH_STRINGS.loading));
