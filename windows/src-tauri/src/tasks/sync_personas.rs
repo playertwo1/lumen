@@ -23,9 +23,7 @@ use crate::notes::personas::{
     agent_dir_in, backup_personas_pre_sync_in, derive_identity_and_rules_from_persona,
     load_personas_in, save_personas_in, save_sync_guards_in, PersonaProfile, PersonaSyncGuards,
 };
-use crate::sync_contract::{
-    parse_entity, OriginRole, SyncEnvelopeV11, SyncPayload, SyncPersona,
-};
+use crate::sync_contract::{parse_entity, OriginRole, SyncEnvelopeV11, SyncPayload, SyncPersona};
 use crate::whatsapp::gateway::{iso_utc, rfc3339_ms};
 
 pub const PERSONAS_SYNC_SCHEMA_VERSION: u32 = 1;
@@ -216,9 +214,7 @@ impl PersonaSyncStore {
                 && personas.iter().any(|p| p.id == *id)
         });
         for p in personas {
-            if !self.state.synced_ids.contains(&p.id)
-                && default_color_for_id(&p.id).is_none()
-            {
+            if !self.state.synced_ids.contains(&p.id) && default_color_for_id(&p.id).is_none() {
                 self.state.local_only_ids.insert(p.id.clone());
             }
         }
@@ -483,8 +479,8 @@ impl PersonaSyncStore {
         let prev_meta = self.state.entries.get(persona_id).cloned();
         let prev_version = prev_meta.as_ref().map(|m| m.version).unwrap_or(0);
         let new_version = prev_version.saturating_add(1);
-        let wire = SyncPersona::from_local(&personas[pos], new_version)
-            .map_err(|e| e.to_string())?;
+        let wire =
+            SyncPersona::from_local(&personas[pos], new_version).map_err(|e| e.to_string())?;
         let payload = serde_json::to_value(&wire).map_err(|e| e.to_string())?;
         let updated_at = iso_utc(now_ms);
         let envelope = SyncEnvelopeV11 {
@@ -528,9 +524,7 @@ fn build_profile_from_phone(
 ) -> PersonaProfile {
     let (identity, rules) = derive_identity_and_rules_from_persona(&wire.persona);
     let role = existing.and_then(|e| e.role.clone());
-    let user_profile = existing
-        .map(|e| e.user_profile.clone())
-        .unwrap_or_default();
+    let user_profile = existing.map(|e| e.user_profile.clone()).unwrap_or_default();
     let color = existing
         .map(|e| e.color.trim().to_string())
         .filter(|c| !c.is_empty())
@@ -665,6 +659,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn phone_persona_env(
         mutation_id: &str,
         id: &str,
@@ -749,7 +744,13 @@ mod tests {
         let dirs = TestDirs::new("first-encounter");
         let initial = load_personas_in(&dirs.personas_dir);
         assert_eq!(initial.len(), 15);
-        assert!(initial.iter().find(|p| p.id == "socio_tecnico").unwrap().enabled);
+        assert!(
+            initial
+                .iter()
+                .find(|p| p.id == "socio_tecnico")
+                .unwrap()
+                .enabled
+        );
 
         let mut store = PersonaSyncStore::load_at(dirs.sync_dir.clone(), dirs.personas_dir.clone());
         store.ensure_room("room-test-1").unwrap();
@@ -764,7 +765,9 @@ mod tests {
             1,
             "2026-12-25T10:00:00Z",
         );
-        let applied = store.apply_remote_envelope(&env, 1_798_000_000_000).unwrap();
+        let applied = store
+            .apply_remote_envelope(&env, 1_798_000_000_000)
+            .unwrap();
         assert!(applied);
 
         // Backup pré-sync criado e não é sobrescrito em chamadas seguintes.
@@ -786,7 +789,10 @@ mod tests {
     fn editing_persona_recomputes_identity_and_rules_preserving_local_fields() {
         let dirs = TestDirs::new("recompute-prompt");
         let mut personas = load_personas_in(&dirs.personas_dir);
-        let socio = personas.iter_mut().find(|p| p.id == "socio_tecnico").unwrap();
+        let socio = personas
+            .iter_mut()
+            .find(|p| p.id == "socio_tecnico")
+            .unwrap();
         socio.role = Some("Conselheiro principal".into());
         socio.user_profile = "Prefere respostas objetivas.".into();
         socio.color = "#123456".into();
@@ -806,7 +812,9 @@ mod tests {
             2,
             "2026-12-25T11:00:00Z",
         );
-        assert!(store.apply_remote_envelope(&env, 1_798_000_100_000).unwrap());
+        assert!(store
+            .apply_remote_envelope(&env, 1_798_000_100_000)
+            .unwrap());
 
         let updated = load_personas_in(&dirs.personas_dir);
         let socio = updated.iter().find(|p| p.id == "socio_tecnico").unwrap();
@@ -917,7 +925,13 @@ mod tests {
         // Antes de `initial_sync_done: true`, não enfileira.
         set_peer_initial_sync_done(&mut v11, false);
         let enq_before = store
-            .set_enabled_and_enqueue(&mut v11, "dev-pc-01", "socio_tecnico", false, 1_798_000_060_000)
+            .set_enabled_and_enqueue(
+                &mut v11,
+                "dev-pc-01",
+                "socio_tecnico",
+                false,
+                1_798_000_060_000,
+            )
             .unwrap();
         assert!(enq_before.is_none());
         assert!(v11.outbox().is_empty());
@@ -943,9 +957,17 @@ mod tests {
             1,
             "2026-12-25T10:05:00Z",
         );
-        assert!(!store.apply_remote_envelope(&stale, pc_ts_ms + 1000).unwrap());
+        assert!(!store
+            .apply_remote_envelope(&stale, pc_ts_ms + 1000)
+            .unwrap());
         let after_stale = load_personas_in(&dirs.personas_dir);
-        assert!(!after_stale.iter().find(|p| p.id == "socio_tecnico").unwrap().enabled);
+        assert!(
+            !after_stale
+                .iter()
+                .find(|p| p.id == "socio_tecnico")
+                .unwrap()
+                .enabled
+        );
 
         // Remoto mais novo (10:15Z) vence LWW e religa `enabled`.
         let newer = phone_persona_env(
@@ -958,9 +980,17 @@ mod tests {
             2,
             "2026-12-25T10:15:00Z",
         );
-        assert!(store.apply_remote_envelope(&newer, pc_ts_ms + 2000).unwrap());
+        assert!(store
+            .apply_remote_envelope(&newer, pc_ts_ms + 2000)
+            .unwrap());
         let after_new = load_personas_in(&dirs.personas_dir);
-        assert!(after_new.iter().find(|p| p.id == "socio_tecnico").unwrap().enabled);
+        assert!(
+            after_new
+                .iter()
+                .find(|p| p.id == "socio_tecnico")
+                .unwrap()
+                .enabled
+        );
     }
 
     #[test]
