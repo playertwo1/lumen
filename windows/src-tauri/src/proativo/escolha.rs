@@ -1,4 +1,3 @@
-#![allow(dead_code)] // AP05x: ligado nas fatias seguintes
 //! AP05d: escolha de agente, cota e reserva (núcleo puro).
 //!
 //! Sem E/S, sem rede e sem relógio real: o tempo entra por `agora_ms`. Não lê cota real, não troca
@@ -65,6 +64,7 @@ pub enum FonteCota {
     /// Lida do próprio provedor e ainda dentro da validade.
     Confirmada,
     /// Projeção local. Pode aparecer rotulada; nunca vira saldo confirmado.
+    #[cfg(test)]
     Estimada,
     Desconhecida,
 }
@@ -178,6 +178,7 @@ pub fn saldo_confirmado(cota: &Cota, agora_ms: i64, validade_ms: i64) -> Option<
 }
 
 /// Rótulos para o painel: consumo observado, estimado ou desconhecido, por janela.
+#[cfg(test)]
 pub fn rotulo_consumo(cota: &Cota) -> Vec<String> {
     [
         ("5 h", cota.cinco_horas.as_ref()),
@@ -233,6 +234,7 @@ pub fn renovacao_proxima_na_janela(janela: &Janela, agora_ms: i64, limite_ms: i6
 }
 
 /// Alguma janela renova dentro de `limite_ms` a partir de agora.
+#[cfg(test)]
 pub fn renovacao_proxima(cota: &Cota, agora_ms: i64, limite_ms: i64) -> bool {
     [cota.cinco_horas.as_ref(), cota.semanal.as_ref()]
         .into_iter()
@@ -332,12 +334,14 @@ impl Ledger {
             .fold(0, |acc, e| acc.saturating_add(e.custo))
     }
 
+    #[cfg(test)]
     pub fn tem_pedido(&self, pedido_id: &str) -> bool {
         self.entradas.iter().any(|e| e.pedido == pedido_id)
     }
 
     /// Devolve a parcela quando o disparo falhou sem consumir, ou depois de nova leitura da cota
     /// (senão o consumo entraria em dobro). Devolve `true` se havia reserva.
+    #[cfg(test)]
     pub fn liberar(&mut self, pedido_id: &str) -> bool {
         let antes = self.entradas.len();
         self.entradas.retain(|e| e.pedido != pedido_id);
@@ -357,6 +361,7 @@ pub fn disponivel_para(janela_restante: u32, reservado: u32, protegida: u32, dir
 }
 
 /// Reserva o custo antes do disparo. Dois trabalhos disputando o último saldo: só o primeiro cabe.
+#[cfg(test)]
 pub fn reservar(
     ledger: &mut Ledger,
     conta_id: &str,
@@ -577,6 +582,8 @@ pub fn escolher_com_reservas_janela(
 /// Escolhe e reserva atomicamente no `Ledger` aplicando reservas dinâmicas D13 por janela.
 /// Respeita conta fixa, fallback entre contas/provedores quando `pedido.permite_trocar_provedor == true`,
 /// exclusão de `custo_extra` e proteção da reserva para execuções automáticas (`direto == false`).
+#[cfg(test)]
+#[allow(clippy::too_many_arguments)]
 pub fn decidir_e_reservar(
     pedido: &Pedido,
     contas: &[Conta],
@@ -646,6 +653,7 @@ pub fn decidir_e_reservar(
 /// Escolhe a conta para um pedido. Ordem: conta fixa (exclusiva) -> provedor de referência ->
 /// capacidade, privacidade e disponibilidade -> cobrança adicional -> margem -> renovação mais próxima.
 /// Não grava nada: quem chama reserva com `reservar` antes de disparar.
+#[cfg(test)]
 pub fn escolher(
     pedido: &Pedido,
     contas: &[Conta],
@@ -761,6 +769,7 @@ fn escolher_no_ctx(pedido: &Pedido, contas: &[Conta], ctx: &Ctx) -> Escolha {
 
 // ── Identidade do executor ────────────────────────────────────────────────────
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Confirmacao {
     Confirmada,
@@ -768,6 +777,7 @@ pub enum Confirmacao {
     NaoConfirmada,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Selecao {
     Automatica,
@@ -775,12 +785,14 @@ pub enum Selecao {
 }
 
 /// Lacuna registrada quando a conta efetiva não pode ser confirmada como a pedida.
+#[cfg(test)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lacuna {
     pub pedida: String,
     pub motivo: String,
 }
 
+#[cfg(test)]
 pub fn conta_efetiva_confirmada(pedida: &str, efetiva: Option<&str>) -> Confirmacao {
     match efetiva {
         None => Confirmacao::NaoConfirmada,
@@ -791,6 +803,7 @@ pub fn conta_efetiva_confirmada(pedida: &str, efetiva: Option<&str>) -> Confirma
 }
 
 /// Sem confirmação, a seleção fica manual e a lacuna fica registrada. Nunca se anuncia troca.
+#[cfg(test)]
 pub fn selecao_apos_confirmacao(confirmacao: Confirmacao) -> Selecao {
     match confirmacao {
         Confirmacao::Confirmada => Selecao::Automatica,
@@ -798,6 +811,7 @@ pub fn selecao_apos_confirmacao(confirmacao: Confirmacao) -> Selecao {
     }
 }
 
+#[cfg(test)]
 pub fn registrar_lacuna(pedida: &str, confirmacao: Confirmacao) -> Option<Lacuna> {
     let motivo = match confirmacao {
         Confirmacao::Confirmada => return None,
@@ -815,6 +829,7 @@ pub fn registrar_lacuna(pedida: &str, confirmacao: Confirmacao) -> Option<Lacuna
 // ── Transferência de contexto ─────────────────────────────────────────────────
 
 /// Dado que não deve seguir para outro agente: e-mail, link ou sequência longa de dígitos.
+#[cfg(test)]
 fn parece_dado_pessoal(texto: &str) -> bool {
     let mut seguidos = 0usize;
     let mut maior = 0usize;
@@ -831,6 +846,7 @@ fn parece_dado_pessoal(texto: &str) -> bool {
 
 /// Só objetivo e estado confirmado, mais as pendências que estão na lista de permitidas. Itens
 /// vazios, duplicados ou com cara de dado pessoal ficam de fora.
+#[cfg(test)]
 pub fn transferir(
     estado_confirmado: &[String],
     pendencias: &[String],
@@ -852,6 +868,7 @@ pub fn transferir(
 
 // ── Disparo incerto ───────────────────────────────────────────────────────────
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EstadoDisparo {
     Confirmado,
@@ -859,6 +876,7 @@ pub enum EstadoDisparo {
     Ausente,
 }
 
+#[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Acao {
     NaoRepetir,
@@ -867,6 +885,7 @@ pub enum Acao {
 }
 
 /// Antes de repetir um disparo, confere se a primeira tentativa já gravou. Incerto não é ausente.
+#[cfg(test)]
 pub fn reconciliar_antes_de_repetir(estado: EstadoDisparo) -> Acao {
     match estado {
         EstadoDisparo::Confirmado => Acao::NaoRepetir,
@@ -961,6 +980,7 @@ fn folga_da_conta(
 }
 
 /// Folga da conta considerando reserva dinâmica D13 por janela e tipo de pedido (`direto` vs. automático).
+#[allow(clippy::too_many_arguments)]
 fn folga_da_conta_dinamica(
     conta: &Conta,
     perfil: Perfil,
@@ -989,8 +1009,7 @@ fn folga_da_conta_dinamica(
     ) else {
         return Err(desconhecida());
     };
-    let por_janela =
-        reserva_por_janela(cota, base, ajuste_manual, agora_ms, limite_renovacao_ms);
+    let por_janela = reserva_por_janela(cota, base, ajuste_manual, agora_ms, limite_renovacao_ms);
     let p5 = reserva_da_janela(&por_janela, "cinco_horas").unwrap_or(0);
     let ps = reserva_da_janela(&por_janela, "semanal").unwrap_or(0);
     let pode5 = disponivel_para(r5, 0, p5, direto);
@@ -1940,7 +1959,10 @@ mod tests {
             semanal: janela(20, 7 * 24 * 60),
             atualizada_ms: AGORA,
         };
-        assert!(!uso_intenso_na_janela(c.cinco_horas.as_ref().unwrap(), AGORA));
+        assert!(!uso_intenso_na_janela(
+            c.cinco_horas.as_ref().unwrap(),
+            AGORA
+        ));
         assert!(uso_intenso_na_janela(c.semanal.as_ref().unwrap(), AGORA));
 
         let reservas = reserva_por_janela(&c, 10, None, AGORA, LIMITE_RENOVACAO_PROXIMA_MS);
@@ -1973,7 +1995,11 @@ mod tests {
         let reservas = reserva_por_janela(&c, 10, None, AGORA, LIMITE_RENOVACAO_PROXIMA_MS);
         let r5 = reservas.iter().find(|r| r.janela == "cinco_horas").unwrap();
         assert_eq!(r5.reserva.total(), 5);
-        assert!(r5.reserva.fatores.iter().any(|(m, _)| m == MOTIVO_RENOVACAO));
+        assert!(r5
+            .reserva
+            .fatores
+            .iter()
+            .any(|(m, _)| m == MOTIVO_RENOVACAO));
         assert!(r5.reserva.fatores.iter().any(|(m, _)| m == MOTIVO_CONFLITO));
 
         // Ajuste manual substitui fatores automáticos em ambas as janelas.
@@ -2036,10 +2062,7 @@ mod tests {
         ];
         // Claude tem 12% na 5h (uso intenso -> reserva 15, livre 0 p/ automação).
         // Codex tem 60% nas duas janelas (reserva 10 -> 50 livre p/ automação).
-        let cotas = vec![
-            par("claude-1", cota(12, 80)),
-            par("codex-1", cota(60, 60)),
-        ];
+        let cotas = vec![par("claude-1", cota(12, 80)), par("codex-1", cota(60, 60))];
         let mut ledger = Ledger::default();
         let e = decidir_e_reservar(
             &pedido("auto-fb", false, 5),

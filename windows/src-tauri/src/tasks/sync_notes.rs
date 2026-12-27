@@ -161,26 +161,15 @@ impl NoteSyncStore {
             .count()
     }
 
-    pub fn version(&self, note_id: &str) -> Option<u32> {
-        self.state.versions.get(note_id).copied()
-    }
-
     pub fn is_synced(&self, note_id: &str) -> bool {
         self.state.synced_note_ids.contains(note_id)
-    }
-
-    pub fn synced_note_ids(&self) -> &BTreeSet<String> {
-        &self.state.synced_note_ids
-    }
-
-    pub fn tombstone(&self, note_id: &str) -> Option<&NoteTombstone> {
-        self.state.tombstones.get(note_id)
     }
 
     pub fn is_deleted(&self, note_id: &str) -> bool {
         self.state.tombstones.contains_key(note_id)
     }
 
+    #[cfg(test)]
     pub fn last_error(&self) -> Option<&str> {
         self.state.last_error.as_deref()
     }
@@ -899,7 +888,7 @@ mod tests {
         // Receptor de `note` no Lumen ignora sem erro nem alteração.
         let handler = NoteSyncHandler;
         assert_eq!(handler.entity_type(), "note");
-        assert_eq!(handler.apply(&env, 1, now_ms).unwrap(), false);
+        assert!(!handler.apply(&env, 1, now_ms).unwrap());
 
         let _ = fs::remove_dir_all(&dir);
     }

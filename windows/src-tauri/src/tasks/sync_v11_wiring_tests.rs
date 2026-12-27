@@ -852,7 +852,7 @@ fn wiring_phone_reply_is_handed_to_memory_without_echo() {
         &target,
         &creds,
         &mailbox,
-        &[note.clone()],
+        std::slice::from_ref(&note),
         NOW_MS,
     )
     .unwrap();

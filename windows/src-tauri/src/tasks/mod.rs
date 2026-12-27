@@ -116,7 +116,7 @@ pub struct ConfirmProposalInput {
     pub recurrence: Option<TodoRecurrence>,
 }
 
-struct LocalState {
+pub(crate) struct LocalState {
     store: TaskStore,
     sync: SyncStore,
     v11: SyncV11Store,
@@ -185,6 +185,7 @@ pub(crate) fn build_sync_v11_config() -> SyncV11Config {
 /// 5. `note_store` (`NoteSyncStore`)
 /// 6. `comment_store` (`NoteCommentSyncStore`)
 /// 7. `sync_runtime` (`SyncRuntimeState`)
+///
 /// `dirty` é trava folha; `NoteTaker::notes` nunca é aninhado com travas de `TaskManager`.
 pub(crate) struct SyncV11Bundle {
     pub pref_store: Arc<Mutex<PreferenceSyncStore>>,
@@ -991,10 +992,9 @@ fn run_sync_once_for_app(
         &notes_snapshot,
         now_ms,
     )
-    .map_err(|err| {
+    .inspect_err(|_| {
         // O ciclo pode falhar depois de aplicar mudanças: elas valem mesmo assim.
         publish_dirty(app, mgr.v11_bundle.take_dirty());
-        err
     })?;
 
     let next_wait = {

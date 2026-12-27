@@ -1,5 +1,3 @@
-#![allow(dead_code)] // AP05x: ligado nas fatias seguintes
-
 // A memória pessoal (AP05a): o que o Lumen pode lembrar, de onde veio, por quanto tempo, e como o
 // dono corrige ou esquece. **Núcleo puro**: sem disco, sem cifra, sem rede e sem relógio do
 // sistema. Quem chama passa `agora_ms` e o consentimento da fonte. A única E/S fica depois das
@@ -520,6 +518,7 @@ pub fn esquecer(estado: &mut Estado, criterio: Esquecido) -> Result<usize, Strin
 }
 
 /// Refaz o índice a partir de memórias antigas, sem o que foi esquecido e sem duplicatas.
+#[cfg(test)]
 pub fn reconstruir_indice(estado: &Estado, memorias_antigas: &[Memoria]) -> Vec<Memoria> {
     let mut indice: Vec<Memoria> = Vec::new();
     for m in memorias_antigas {
@@ -537,6 +536,7 @@ pub fn reconstruir_indice(estado: &Estado, memorias_antigas: &[Memoria]) -> Vec<
 /// Devolve memórias de um backup ou resumo antigo. Nunca traz item esquecido, nem duplicata, nem
 /// nada de um assunto que tenha correção explícita, nem item com instante em período privado. Com o
 /// modo privado ligado, não traz nada. Devolve quantas entraram.
+#[cfg(test)]
 pub fn restaurar(estado: &mut Estado, backup: &[Memoria], privado: bool) -> usize {
     if privado {
         return 0;
@@ -605,6 +605,7 @@ pub fn consolidar_do_dia(estado: &mut Estado, agora_ms: i64, dia: i64) -> bool {
 /// duplicatas e corta permanências que não são mais permitidas.
 /// O decaimento roda uma vez por dia. Chamadas repetidas no mesmo dia não decaem de novo.
 /// O dia é o UTC de `agora_ms`; o ciclo do app usa `consolidar_do_dia` com o dia local.
+#[cfg(test)]
 pub fn consolidar_dia(estado: &mut Estado, agora_ms: i64) {
     consolidar_no_dia(estado, agora_ms, dia_de(agora_ms));
 }
@@ -707,6 +708,7 @@ pub fn ativas(estado: &Estado, agora_ms: i64) -> Vec<Memoria> {
 
 /// Sincronização só leva o que não é sensível e não foi esquecido. Sensível sai mesmo confirmado:
 /// a confirmação libera a permanência local, não a saída para outro lugar.
+#[cfg(test)]
 pub fn exportavel(estado: &Estado) -> Vec<Memoria> {
     estado
         .memorias
@@ -717,6 +719,7 @@ pub fn exportavel(estado: &Estado) -> Vec<Memoria> {
 }
 
 /// Verdadeiro se a saída de sincronização não tem nenhuma memória sensível.
+#[cfg(test)]
 pub fn conteudo_privado_ausente(estado: &Estado) -> bool {
     exportavel(estado).iter().all(|m| !m.sensivel)
 }
@@ -844,6 +847,7 @@ impl Cofre {
         self.estado.as_mut()
     }
 
+    #[cfg(test)]
     pub fn bloqueado(&self) -> bool {
         self.estado.is_none()
     }
@@ -1445,7 +1449,6 @@ mod armazenamento_tests {
     use std::sync::Mutex;
 
     const T0: i64 = 1_800_000_000_000;
-    const DIA: i64 = 86_400_000;
     const APRENDE: Consentimento = Consentimento {
         consulta: true,
         aprendizado: true,

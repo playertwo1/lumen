@@ -14,11 +14,15 @@ use serde_json::Value;
 
 use super::model::{normalize_tags, TodoItem, TodoSubtask, TODO_TIME_ZONE};
 use super::store::{write_atomic, TaskStore};
+#[cfg(test)]
+use crate::phone_link::relay_client::MailboxEnvelopeItem;
 use crate::phone_link::relay_client::{
-    self, Credentials, MailboxAckResponse, MailboxEnvelopeItem, MailboxHttpError,
-    MailboxListResponse, MailboxPostOutcome, MailboxStatsResponse, Target,
+    self, Credentials, MailboxAckResponse, MailboxHttpError, MailboxListResponse,
+    MailboxPostOutcome, MailboxStatsResponse, Target,
 };
-use crate::phone_link::relay_crypto::{k_mailbox, open_mailbox, seal_mailbox, MailboxRole};
+use crate::phone_link::relay_crypto::MailboxRole;
+#[cfg(test)]
+use crate::phone_link::relay_crypto::{k_mailbox, open_mailbox, seal_mailbox};
 use crate::whatsapp::gateway::{iso_utc, rfc3339_ms};
 
 pub const SYNC_SCHEMA_VERSION: u32 = 1;
@@ -274,16 +278,19 @@ impl SyncStore {
         &self.state.quarantine
     }
 
+    #[allow(dead_code)]
     pub fn device_id_str(&self) -> &str {
         &self.state.device_id
     }
 
+    #[allow(dead_code)]
     pub(crate) fn quarantined_slice(&self) -> &[QuarantinedEnvelope] {
         &self.state.quarantine
     }
 
     /// Adiciona à quarentena sem registrar `mutation_id` em `applied_mutations`
     /// (F12-06b, §9.1: o envelope pode ser reaplicado quando um handler for registrado).
+    #[allow(dead_code)]
     pub(crate) fn push_quarantine_without_applied(
         &mut self,
         seq: u64,
@@ -310,6 +317,7 @@ impl SyncStore {
     }
 
     /// Remove da quarentena as entradas nos índices informados (em qualquer ordem).
+    #[allow(dead_code)]
     pub(crate) fn remove_quarantine_indices(&mut self, indices: &[usize]) -> bool {
         if indices.is_empty() {
             return false;
@@ -325,6 +333,7 @@ impl SyncStore {
         self.state.quarantine.len() != before
     }
 
+    #[allow(dead_code)]
     pub(crate) fn bump_poison_count(&mut self) {
         self.state.poison_count = self.state.poison_count.saturating_add(1);
     }
@@ -765,7 +774,9 @@ pub struct SyncCycleOutcome {
     pub status_changed: bool,
 }
 
+#[allow(dead_code)]
 pub(crate) const PULL_PAGE_LIMIT_V1: u32 = PULL_PAGE_LIMIT;
+#[allow(dead_code)]
 pub(crate) const OUTBOX_PERSIST_BATCH_SIZE_V1: usize = OUTBOX_PERSIST_BATCH_SIZE;
 
 #[allow(clippy::large_enum_variant)]
@@ -788,6 +799,7 @@ pub(crate) enum PulledItem {
 
 /// Executa um ciclo completo (`pull` → aplicação atômica → `ack` contíguo → `push` FIFO → `stats`),
 /// sem nunca manter `local_lock` travado durante chamadas de rede.
+#[cfg(test)]
 pub fn run_sync_cycle<F, R>(
     target: &Target,
     creds: &Credentials,
@@ -997,6 +1009,7 @@ where
     }
 }
 
+#[cfg(test)]
 fn record_http_error<F, R>(
     err: MailboxHttpError,
     with_local: &mut F,
@@ -1058,6 +1071,7 @@ pub fn safe_http_error(err: &MailboxHttpError) -> String {
     }
 }
 
+#[cfg(test)]
 fn decrypt_and_parse_batch(
     km: &crate::phone_link::relay_crypto::Secret32,
     room: &str,

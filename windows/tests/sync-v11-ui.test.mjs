@@ -63,7 +63,8 @@ test("notesPage: botão de notas anteriores fica oculto sem peer_info com note e
   // 1) Par não anuncia `note` -> oculto
   let enqueued = 0;
   internals.invoke = async (cmd) => {
-    if (cmd === "notes_list") return { notes: [], recording: null, working: [] };
+    if (cmd === "notes_list")
+      return { notes: [], recording: null, working: [] };
     if (cmd === "personas_state")
       return {
         personas: [],

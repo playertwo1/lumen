@@ -149,40 +149,24 @@ impl PersonaSyncStore {
         Ok(true)
     }
 
-    pub fn meta(&self, id: &str) -> Option<&PersonaSyncMeta> {
-        self.state.entries.get(id)
-    }
-
-    pub fn tombstone(&self, id: &str) -> Option<&PersonaTombstone> {
-        self.state.tombstones.get(id)
-    }
-
+    #[cfg(test)]
     pub fn is_synced_from_phone(&self, id: &str) -> bool {
         self.state.synced_ids.contains(id)
     }
 
+    #[cfg(test)]
     pub fn is_local_only(&self, id: &str) -> bool {
         self.state.local_only_ids.contains(id)
     }
 
+    #[cfg(test)]
     pub fn is_deleted(&self, id: &str) -> bool {
         self.state.tombstones.contains_key(id)
     }
 
-    pub fn synced_ids(&self) -> &BTreeSet<String> {
-        &self.state.synced_ids
-    }
-
-    pub fn local_only_ids(&self) -> &BTreeSet<String> {
-        &self.state.local_only_ids
-    }
-
+    #[cfg(test)]
     pub fn pre_sync_backup_done(&self) -> bool {
         self.state.pre_sync_backup_done
-    }
-
-    pub fn last_error(&self) -> Option<&str> {
-        self.state.last_error.as_deref()
     }
 
     /// Remove tombstones com mais de 90 dias (§9.3).
@@ -219,6 +203,7 @@ impl PersonaSyncStore {
     }
 
     /// Aplica um envelope `persona` vindo do celular (ou tombstone curto).
+    #[cfg(test)]
     pub fn apply_remote_envelope(
         &mut self,
         envelope: &SyncEnvelopeV11,
@@ -230,6 +215,7 @@ impl PersonaSyncStore {
 
     /// Variante que invoca `on_rename(old_id, new_id)` se uma persona local não padrão
     /// colidir com o ID vindo do celular e precisar ser renomeada para `pc-<uuid>`.
+    #[cfg(test)]
     pub fn apply_remote_envelope_with_rename(
         &mut self,
         envelope: &SyncEnvelopeV11,
@@ -667,6 +653,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn phone_persona_env(
         mutation_id: &str,
         id: &str,

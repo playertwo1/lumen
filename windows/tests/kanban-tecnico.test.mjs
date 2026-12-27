@@ -1447,9 +1447,16 @@ test("Hub Técnico bloqueia WIP global sob filtro de origem/busca e mostra conta
   await flush();
 
   const filteredBySourceBadge = findExecBadge(page);
-  assert.equal(filteredBySourceBadge.textContent, "0 (3/3)");
+  assert.equal(
+    filteredBySourceBadge.querySelector('[aria-hidden="true"]')?.textContent,
+    "0 (3/3)",
+  );
   assert.ok(filteredBySourceBadge.getAttribute("title"));
-  assert.ok(filteredBySourceBadge.getAttribute("aria-label"));
+  assert.equal(filteredBySourceBadge.getAttribute("aria-label"), null);
+  assert.equal(
+    filteredBySourceBadge.querySelector(".sr-only")?.textContent,
+    filteredBySourceBadge.getAttribute("title"),
+  );
 
   const moveReadySelect = page
     .find("select")
@@ -1482,7 +1489,10 @@ test("Hub Técnico bloqueia WIP global sob filtro de origem/busca e mostra conta
   await flush();
 
   const filteredBySearchBadge = findExecBadge(page);
-  assert.equal(filteredBySearchBadge.textContent, "0 (3/3)");
+  assert.equal(
+    filteredBySearchBadge.querySelector('[aria-hidden="true"]')?.textContent,
+    "0 (3/3)",
+  );
 
   const moveReadyAgain = page
     .find("select")
@@ -1553,10 +1563,17 @@ test("Hub Técnico bloqueia WIP global sob filtro de origem/busca e mostra conta
   await flush();
 
   const exceededFiltered = findExecBadge(page2);
-  assert.equal(exceededFiltered.textContent, "1 (4/3)");
+  assert.equal(
+    exceededFiltered.querySelector('[aria-hidden="true"]')?.textContent,
+    "1 (4/3)",
+  );
   assert.ok(exceededFiltered.className.includes("is-exceeded"));
   assert.match(exceededFiltered.getAttribute("title") ?? "", /4\/3/);
-  assert.match(exceededFiltered.getAttribute("aria-label") ?? "", /global/i);
+  assert.equal(exceededFiltered.getAttribute("aria-label"), null);
+  assert.match(
+    exceededFiltered.querySelector(".sr-only")?.textContent ?? "",
+    /global/i,
+  );
 });
 
 test("applyTechMove preserva override em falha de conclusão e recarrega tarefas se toggleDone(false) passar mas snooze falhar", async (t) => {
@@ -1652,8 +1669,14 @@ test("applyTechMove preserva override em falha de conclusão e recarrega tarefas
           d.getAttribute("data-tech-card") === "true" &&
           d.getAttribute("data-origin-id") === id,
       );
-  assert.equal(findTechCard("t-exec").getAttribute("data-tech-column"), "executando");
-  assert.equal(findTechCard("s-exec").getAttribute("data-tech-column"), "executando");
+  assert.equal(
+    findTechCard("t-exec").getAttribute("data-tech-column"),
+    "executando",
+  );
+  assert.equal(
+    findTechCard("s-exec").getAttribute("data-tech-column"),
+    "executando",
+  );
 
   // Falha em TasksBridge.toggleDone(true): override em executando é mantido.
   const selTaskDone = page
@@ -1662,7 +1685,10 @@ test("applyTechMove preserva override em falha de conclusão e recarrega tarefas
   selTaskDone.value = "concluido";
   selTaskDone.fire("change");
   await flush();
-  assert.equal(findTechCard("t-exec").getAttribute("data-tech-column"), "executando");
+  assert.equal(
+    findTechCard("t-exec").getAttribute("data-tech-column"),
+    "executando",
+  );
 
   // Falha em KanbanBridge.move: override em executando é mantido.
   const selCardDone = page
@@ -1671,7 +1697,10 @@ test("applyTechMove preserva override em falha de conclusão e recarrega tarefas
   selCardDone.value = "concluido";
   selCardDone.fire("change");
   await flush();
-  assert.equal(findTechCard("s-exec").getAttribute("data-tech-column"), "executando");
+  assert.equal(
+    findTechCard("s-exec").getAttribute("data-tech-column"),
+    "executando",
+  );
 
   // Tarefa concluída -> adiar: toggleDone(false) salva e snooze falha -> recarrega tasks_state.
   const readsBefore = tasksStateReads;
@@ -1683,7 +1712,10 @@ test("applyTechMove preserva override em falha de conclusão e recarrega tarefas
   await flush();
   assert.ok(tasksStateReads > readsBefore, "deve recarregar tasks_state");
   assert.equal(todoState.find((t) => t.id === "t-done").done, false);
-  assert.equal(findTechCard("t-done").getAttribute("data-tech-column"), "pronto");
+  assert.equal(
+    findTechCard("t-done").getAttribute("data-tech-column"),
+    "pronto",
+  );
 });
 
 test("Hub Técnico não oferece Reabrir nem seletor de mover para Orbit concluído/adiado e recusa atalho", async (t) => {
@@ -1747,7 +1779,9 @@ test("Hub Técnico não oferece Reabrir nem seletor de mover para Orbit concluí
     assert.equal(
       page
         .find("button")
-        .find((b) => b.getAttribute("data-focus-key") === `kb-tech-reopen-${id}`),
+        .find(
+          (b) => b.getAttribute("data-focus-key") === `kb-tech-reopen-${id}`,
+        ),
       undefined,
     );
     assert.equal(

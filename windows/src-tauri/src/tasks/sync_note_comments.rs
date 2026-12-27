@@ -137,12 +137,9 @@ impl NoteCommentSyncStore {
         self.state.tombstones.contains_key(comment_id)
     }
 
+    #[cfg(test)]
     pub fn tombstone(&self, comment_id: &str) -> Option<&NoteCommentTombstone> {
         self.state.tombstones.get(comment_id)
-    }
-
-    pub fn last_error(&self) -> Option<&str> {
-        self.state.last_error.as_deref()
     }
 
     /// Remove tombstones com mais de 90 dias (§9.3).
@@ -579,6 +576,7 @@ mod tests {
     use crate::tasks::store::TaskStore;
     use crate::tasks::sync::{MailboxTransport, SyncStore};
     use crate::tasks::sync_v11::{run_sync_cycle_v11, SyncHandlerRegistry, SyncV11Config};
+    use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -637,14 +635,14 @@ mod tests {
         }
     }
 
-    fn write_note_on_disk(notes_dir: &PathBuf, note: &Note) {
+    fn write_note_on_disk(notes_dir: &Path, note: &Note) {
         let dir = notes_dir.join(&note.id);
         fs::create_dir_all(&dir).unwrap();
         let bytes = serde_json::to_vec_pretty(note).unwrap();
         fs::write(dir.join("note.json"), bytes).unwrap();
     }
 
-    fn read_note_from_disk(notes_dir: &PathBuf, note_id: &str) -> Note {
+    fn read_note_from_disk(notes_dir: &Path, note_id: &str) -> Note {
         let text = fs::read_to_string(notes_dir.join(note_id).join("note.json")).unwrap();
         serde_json::from_str(&text).unwrap()
     }
