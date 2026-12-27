@@ -325,10 +325,12 @@ export interface Note {
   audioNotice?: string | null;
   /** IDs das notas vinculadas manualmente. Ausente em notas antigas. */
   linkedNoteIds?: string[];
+  /** Timestamp (ms desde 1970) em que a nota foi movida para a Lixeira. */
+  deletedAt?: number | null;
 }
 
 export type NoteReview = "none" | "pending" | "kept" | "archived";
-export type NotesView = "review" | "all" | "archived";
+export type NotesView = "review" | "all" | "archived" | "trash";
 export type NotesOriginFilter = "all" | "idea" | "meeting" | "unknown";
 export type ReviewAction = "send" | "keep" | "archive" | "restore";
 
@@ -355,23 +357,38 @@ export interface NoteSearchHit {
   score: number;
 }
 
-/** Notas esperando revisão (em Revisar). */
-export function reviewCount(notes: readonly { review?: NoteReview }[]): number {
-  return notes.filter((n) => n.review === "pending").length;
+/** Notas esperando revisão (em Revisar), excluindo itens na Lixeira. */
+export function reviewCount(
+  notes: readonly { review?: NoteReview; deletedAt?: number | null }[],
+): number {
+  return notes.filter((n) => n.deletedAt == null && n.review === "pending")
+    .length;
 }
 
-/** O que cada aba mostra: Revisar = pendentes; Todas = tudo menos arquivadas; Arquivadas = só elas. */
-export function notesForView<T extends { review?: NoteReview }>(
-  notes: readonly T[],
-  view: NotesView,
-): T[] {
+/** Notas na Lixeira aguardando restauração ou limpeza automática em 30 dias. */
+export function trashCount(
+  notes: readonly { deletedAt?: number | null }[],
+): number {
+  return notes.filter((n) => n.deletedAt != null).length;
+}
+
+/** O que cada aba mostra: Revisar = pendentes; Todas = tudo menos arquivadas/lixeira; Arquivadas = só elas; Lixeira = só excluídas. */
+export function notesForView<
+  T extends { review?: NoteReview; deletedAt?: number | null },
+>(notes: readonly T[], view: NotesView): T[] {
   switch (view) {
+    case "trash":
+      return notes.filter((n) => n.deletedAt != null);
     case "review":
-      return notes.filter((n) => n.review === "pending");
+      return notes.filter((n) => n.deletedAt == null && n.review === "pending");
     case "archived":
-      return notes.filter((n) => n.review === "archived");
+      return notes.filter(
+        (n) => n.deletedAt == null && n.review === "archived",
+      );
     default:
-      return notes.filter((n) => n.review !== "archived");
+      return notes.filter(
+        (n) => n.deletedAt == null && n.review !== "archived",
+      );
   }
 }
 
@@ -456,6 +473,7 @@ export interface NoteSummary {
   review?: NoteReview;
   origin?: string | null;
   commentCount: number;
+  deletedAt?: number | null;
 }
 
 export interface NotesState {
@@ -466,6 +484,7 @@ export interface NotesState {
 
 export interface NotesList {
   notes: NoteSummary[];
+  trashed?: NoteSummary[];
   recording: string | null;
   working: string[];
 }
@@ -792,6 +811,9 @@ export const FlowBridge = {
   noteToTask: (id: string, title: string) =>
     callOrThrow<Note>("notes_to_task", { id, title }),
   deleteNote: (id: string) => callOrThrow<void>("notes_delete", { id }),
+  restoreNote: (id: string) => callOrThrow<Note>("notes_restore", { id }),
+  purgeNote: (id: string) => callOrThrow<void>("notes_purge", { id }),
+  emptyNoteTrash: () => callOrThrow<number>("notes_empty_trash"),
   summarize: (
     id: string,
     templateId?: string | null,

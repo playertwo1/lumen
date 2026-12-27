@@ -4397,6 +4397,7 @@ mod tests {
             template_id: None,
             audio_notice: None,
             linked_note_ids: Vec::new(),
+            deleted_at: None,
         };
         let match_words = resumo::words("Reunião com Carla");
         let notes: Vec<NoteCtx> =
@@ -4479,6 +4480,7 @@ mod tests {
             template_id: None,
             audio_notice: None,
             linked_note_ids: Vec::new(),
+            deleted_at: None,
         };
         let itens: Vec<pauta::ItemPauta> = pauta_cues_from_slice(&[note], false)
             .into_iter()

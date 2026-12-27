@@ -20,6 +20,7 @@ import {
   notesForView,
   reviewCount,
   speakerColor,
+  trashCount,
   type CaptureMode,
   type CommentSettings,
   type Note,
@@ -210,6 +211,71 @@ function personaAvatar(
   return wrap;
 }
 
+function isEditableFocusTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== "object") return false;
+  const el = target as {
+    tagName?: unknown;
+    isContentEditable?: unknown;
+    getAttribute?: (name: string) => string | null;
+  };
+  const tag = typeof el.tagName === "string" ? el.tagName.toUpperCase() : "";
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (el.isContentEditable === true) return true;
+  const ce = el.getAttribute?.("contenteditable");
+  return ce === "" || ce === "true";
+}
+
+function normalizeNotesList(raw: NotesList): NotesList {
+  if (!raw.trashed || raw.trashed.length === 0) return raw;
+  const seen = new Set(raw.notes.map((n) => n.id));
+  const merged = [...raw.notes];
+  for (const item of raw.trashed) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      merged.push(item);
+    }
+  }
+  return { ...raw, notes: merged };
+}
+
+function formatDeletedMeta(deletedAt: number, origin?: string | null): string {
+  const now = new Date();
+  const dt = new Date(deletedAt);
+  const startOfToday = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+  ).getTime();
+  const startOfDeleted = new Date(
+    dt.getFullYear(),
+    dt.getMonth(),
+    dt.getDate(),
+  ).getTime();
+  const diffDays = Math.max(
+    0,
+    Math.round((startOfToday - startOfDeleted) / 86_400_000),
+  );
+  let whenText: string;
+  if (diffDays === 0) {
+    const time = dt.toLocaleTimeString(lang(), {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    whenText = `Excluída hoje às ${time}`;
+  } else if (diffDays === 1) {
+    whenText = "Excluída ontem";
+  } else {
+    whenText = `Excluída há ${diffDays} dias`;
+  }
+  const kind =
+    origin === "meeting"
+      ? "Reunião"
+      : origin === "text" || origin === "voice"
+        ? "Ideia"
+        : "";
+  return kind ? `${whenText} · ${kind}` : whenText;
+}
+
 export async function notesPage(page: HTMLElement, ctx: HubContext) {
   const navTarget = ctx.consumeNavigationTarget?.() ?? null;
   let listLoadError: string | null = null;
@@ -225,7 +291,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   if (IS_TAURI) {
     try {
       const loaded = await FlowBridge.notesListOrThrow();
-      if (loaded) state = loaded;
+      if (loaded) state = normalizeNotesList(loaded);
       listLoaded = true;
     } catch (err) {
       listLoadError = userErrorText(
@@ -235,7 +301,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
     }
   } else {
-    state = (await FlowBridge.notesList()) ?? state;
+    const loaded = await FlowBridge.notesList();
+    if (loaded) state = normalizeNotesList(loaded);
   }
   const noteLoadErrors = new Map<string, string>();
   let personasState: PersonasState =
@@ -281,14 +348,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     targetNote?.id ??
     restoredSelected ??
     state.recording ??
+    state.notes.find((n) => n.deletedAt == null)?.id ??
     state.notes[0]?.id ??
     null;
   let tab: "summary" | "transcript" = savedState?.tab ?? "summary";
   // Revisar abre primeiro só se houver pendências; notas antigas ficam em Todas.
   let view: NotesView = targetNote
-    ? targetNote.review === "archived"
-      ? "archived"
-      : "all"
+    ? targetNote.deletedAt != null
+      ? "trash"
+      : targetNote.review === "archived"
+        ? "archived"
+        : "all"
     : (savedState?.view ?? (reviewCount(state.notes) > 0 ? "review" : "all"));
   let taskDraft: {
     id: string;
@@ -302,6 +372,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   const personaDeleteConfirm = createInlineConfirmScope();
   const personaResetConfirm = createInlineConfirmScope();
   const noteDeleteConfirm = createInlineConfirmScope();
+  const trashEmptyConfirm = createInlineConfirmScope();
+  let noteUndo: {
+    id: string;
+    title: string;
+    prevView: NotesView;
+  } | null = null;
+  let undoBusy = false;
   let startError = "";
   let quickError = "";
   let commentError = "";
@@ -761,6 +838,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       review: note.review,
       origin: note.origin ?? null,
       commentCount: note.comments?.length ?? 0,
+      deletedAt: note.deletedAt ?? null,
     };
   }
 
@@ -830,7 +908,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       for (let i = 0; i < rel.linkedNotes.length; i++) {
         if (rel.linkedNotes[i].id !== changedId) continue;
         touched = true;
-        if (changedNote) {
+        if (changedNote && changedNote.deletedAt == null) {
           rel.linkedNotes[i] = {
             id: changedNote.id,
             title: changedNote.title,
@@ -857,7 +935,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           continue;
         }
         touched = true;
-        if (changedNote) {
+        if (changedNote && changedNote.deletedAt == null) {
           nextBacklinks.push({
             id: changedNote.id,
             title: changedNote.title,
@@ -977,15 +1055,16 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     noteRelations.clear();
     allNotesHydrated = false;
     searchHydratePromise = null;
-    if (next) state = next;
+    if (next) state = normalizeNotesList(next);
     const keepIds = new Set(state.notes.map((n) => n.id));
     for (const cachedId of eventDetectCache.keys()) {
       if (!keepIds.has(cachedId)) eventDetectCache.delete(cachedId);
     }
+    const visibleAfterReload = notesForView(state.notes, view);
     if (selected && !state.notes.some((n) => n.id === selected)) {
-      selected = state.notes[0]?.id ?? null;
-    } else if (!selected && state.notes.length > 0) {
-      selected = state.recording ?? state.notes[0]?.id ?? null;
+      selected = visibleAfterReload[0]?.id ?? state.notes[0]?.id ?? null;
+    } else if (!selected && visibleAfterReload.length > 0) {
+      selected = state.recording ?? visibleAfterReload[0]?.id ?? null;
     }
     if (selected) {
       await loadSelectedNote(selected, false);
@@ -1050,10 +1129,23 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
               ? patchRelationsForChangedNote(id, snap.note)
               : false;
           let selectedChanged = false;
+          const visibleNow = notesForView(state.notes, view);
           if (snap.note === null && wasSelected) {
-            selected = state.notes[0]?.id ?? null;
+            selected = visibleNow[0]?.id ?? null;
             selectedChanged = true;
-          } else if (snap.note !== null && selected === null) {
+          } else if (
+            snap.note !== null &&
+            wasSelected &&
+            ((view !== "trash" && snap.note.deletedAt != null) ||
+              (view === "trash" && snap.note.deletedAt == null))
+          ) {
+            selected = visibleNow[0]?.id ?? null;
+            selectedChanged = true;
+          } else if (
+            snap.note !== null &&
+            selected === null &&
+            (view === "trash") === (snap.note.deletedAt != null)
+          ) {
             selected = snap.note.id;
             selectedChanged = true;
           }
@@ -1256,19 +1348,36 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     saveBtn,
   );
 
-  const viewOptions: NotesView[] = ["review", "all", "archived"];
+  const viewOptions: NotesView[] = ["review", "all", "archived", "trash"];
+  const initialTrashCount = trashCount(state.notes);
   const viewSeg = segmented<NotesView>(
     [
       ["review", `Revisar (${reviewCount(state.notes)})`],
       ["all", "Todas"],
       ["archived", "Arquivadas"],
+      [
+        "trash",
+        initialTrashCount > 0 ? `Lixeira (${initialTrashCount})` : "Lixeira",
+      ],
     ],
     view,
     (v) => {
       view = v;
+      trashEmptyConfirm.close(false);
       persistState();
       if (isSearchActive()) runSearch(true);
+      const visible = notesForView(state.notes, view);
+      if (!selected || !visible.some((n) => n.id === selected)) {
+        selected = visible[0]?.id ?? null;
+        if (
+          selected &&
+          !(fullNotes.has(selected) && noteRelations.has(selected))
+        ) {
+          void loadSelectedNote(selected);
+        }
+      }
       drawList();
+      drawDetail();
     },
   );
   const viewButtons = Array.from(viewSeg.children) as HTMLButtonElement[];
@@ -1297,6 +1406,44 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     originSelect,
     dateInput,
   );
+  const trashCountLabel = h("span", { class: "notes-trash-count" });
+  const trashEmptyConfirmSlot = h("div", { class: "hub-confirm-slot" });
+  const emptyTrashBtn = button(
+    "Esvaziar lixeira",
+    () => {
+      trashEmptyConfirm.open({
+        message:
+          "Excluir permanentemente todas as notas da Lixeira? Esta ação não pode ser desfeita.",
+        confirmLabel: "Esvaziar lixeira",
+        trigger: emptyTrashBtn,
+        host: trashEmptyConfirmSlot,
+        onConfirm: () => {
+          void reportActionError(
+            FlowBridge.emptyNoteTrash().then(() => {
+              state.notes = state.notes.filter((n) => n.deletedAt == null);
+              for (const [id, cached] of fullNotes.entries()) {
+                if (cached.deletedAt != null) fullNotes.delete(id);
+              }
+              if (noteUndo) noteUndo = null;
+              if (view === "trash") selected = null;
+              drawList();
+              drawDetail();
+            }),
+          );
+        },
+      });
+    },
+    "danger",
+    true,
+  );
+  emptyTrashBtn.classList.add("notes-empty-trash-btn");
+  const trashUtilityEl = h(
+    "div",
+    { class: "notes-trash-utility" },
+    h("div", { class: "notes-trash-bar" }, trashCountLabel, emptyTrashBtn),
+    trashEmptyConfirmSlot,
+  );
+  let trashUtilityMounted = false;
   let filterControlsMounted = false;
   let startErrorEl: HTMLElement | null = null;
   const listReloadErrorBanner = liveBannerSlot({
@@ -1374,6 +1521,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       if (viewButtons[0] && viewButtons[0].textContent !== reviewLabel) {
         viewButtons[0].textContent = reviewLabel;
       }
+      const tc = trashCount(state.notes);
+      const trashLabel = tc > 0 ? `Lixeira (${tc})` : "Lixeira";
+      if (viewButtons[3] && viewButtons[3].textContent !== trashLabel) {
+        viewButtons[3].textContent = trashLabel;
+      }
       viewOptions.forEach((opt, i) => {
         const b = viewButtons[i];
         if (!b) return;
@@ -1381,6 +1533,21 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         b.classList.toggle("on", active);
         b.setAttribute("aria-pressed", String(active));
       });
+    }
+
+    const tc = trashCount(state.notes);
+    const wantTrashUtility = view === "trash" && tc > 0;
+    if (wantTrashUtility) {
+      trashCountLabel.textContent =
+        tc === 1 ? "1 nota na lixeira" : `${tc} notas na lixeira`;
+      if (!trashUtilityMounted) {
+        listEl.insertBefore(trashUtilityEl, startErrorEl ?? itemsWrap);
+        trashUtilityMounted = true;
+      }
+    } else if (trashUtilityMounted) {
+      trashEmptyConfirm.close(false);
+      trashUtilityEl.remove();
+      trashUtilityMounted = false;
     }
 
     if (startError) {
@@ -1409,6 +1576,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   let renderedRecordingForItems: string | null = state.recording;
 
   function noteItemMeta(n: NoteSummary): string {
+    if (n.deletedAt != null) {
+      return formatDeletedMeta(n.deletedAt, n.origin);
+    }
     const commentCount = n.commentCount ?? 0;
     const meta =
       n.status === "recording"
@@ -1667,7 +1837,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         }),
         button("Tentar novamente", () => void reloadAll(), "", true),
       );
-    } else if (state.notes.length === 0 && !isSearchActive()) {
+    } else if (
+      state.notes.length === 0 &&
+      !isSearchActive() &&
+      view !== "trash"
+    ) {
       itemsWrap.append(
         h("p", {
           class: "hub-note notes-list-status",
@@ -1715,6 +1889,25 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
               "Ver todas as notas",
               () => {
                 view = "all";
+                drawList(true);
+                drawDetail();
+              },
+              "primary",
+              true,
+            ),
+          ],
+        );
+      } else if (view === "trash") {
+        emptyCard = emptyState(
+          "Lixeira vazia",
+          "Notas excluídas ficam aqui por 30 dias antes de serem removidas permanentemente.",
+          [
+            button(
+              "Ver todas as notas",
+              () => {
+                view = "all";
+                const visible = notesForView(state.notes, view);
+                selected = visible[0]?.id ?? null;
                 drawList(true);
                 drawDetail();
               },
@@ -2504,7 +2697,96 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     focusDetailHeading();
   }
 
+  async function restoreTrashedNote(
+    id: string,
+    fromUndo: boolean,
+    prevView?: NotesView,
+  ): Promise<void> {
+    if (undoBusy) return;
+    undoBusy = true;
+    actionError = "";
+    try {
+      const restored = await FlowBridge.restoreNote(id);
+      if (left) return;
+      if (noteUndo?.id === id) noteUndo = null;
+      if (restored) {
+        mergeNoteIntoState(restored.id, restored);
+        patchRelationsForChangedNote(restored.id, restored);
+      } else {
+        const idx = state.notes.findIndex((n) => n.id === id);
+        if (idx !== -1)
+          state.notes[idx] = { ...state.notes[idx], deletedAt: null };
+        const cached = fullNotes.get(id);
+        if (cached) fullNotes.set(id, { ...cached, deletedAt: null });
+      }
+      if (fromUndo) {
+        view = prevView && prevView !== "trash" ? prevView : "all";
+        selected = id;
+      } else if (view === "trash") {
+        const remaining = notesForView(state.notes, "trash");
+        selected = remaining[0]?.id ?? null;
+      }
+      drawList();
+      drawDetail();
+      if (
+        selected &&
+        !(fullNotes.has(selected) && noteRelations.has(selected))
+      ) {
+        void loadSelectedNote(selected);
+      }
+    } catch (err) {
+      if (left) return;
+      actionError = userErrorText(
+        err,
+        "Não foi possível restaurar a anotação.",
+        { context: "hub.notes.restore" },
+      );
+      drawDetail();
+    } finally {
+      undoBusy = false;
+    }
+  }
+
+  function buildUndoBar(): HTMLElement | null {
+    if (!noteUndo) return null;
+    const current = noteUndo;
+    const undoBtn = button(
+      "Desfazer",
+      () => void restoreTrashedNote(current.id, true, current.prevView),
+      "primary",
+      true,
+    );
+    const closeBtn = button(
+      "Fechar",
+      () => {
+        noteUndo = null;
+        drawDetail();
+      },
+      "",
+      true,
+    );
+    return statusBanner(
+      {
+        class: "tasks-undo-bar notes-undo-bar",
+        dedupeKey: `notes:undo:${current.id}`,
+      },
+      h(
+        "div",
+        { class: "tasks-undo-copy" },
+        h("span", { class: "tasks-undo-dot", "aria-hidden": "true" }),
+        h("span", {
+          class: "tasks-undo-text",
+          text: `Nota "${current.title}" movida para a Lixeira.`,
+        }),
+        h("kbd", { class: "tasks-undo-kbd", text: "Ctrl+Z" }),
+      ),
+      h("div", { class: "tasks-undo-actions" }, undoBtn, closeBtn),
+    );
+  }
+
   function renderDetailContent() {
+    const undoBanner = buildUndoBar();
+    if (undoBanner) detail.append(undoBanner);
     const note = selected ? (fullNotes.get(selected) ?? null) : null;
     if (!note && selected && state.notes.some((n) => n.id === selected)) {
       const detailErr = noteLoadErrors.get(selected);
@@ -2588,13 +2870,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     const docSheet = h("div", { class: "hub-card notes-doc-sheet" });
     detail.append(docSheet);
 
+    const isTrashed = note.deletedAt != null;
     const title = h("h2", {
-      class: "notes-doc-title",
+      class: isTrashed
+        ? "notes-doc-title notes-doc-title-readonly"
+        : "notes-doc-title",
       tabindex: "-1",
       text: note.title,
-      title: t("Edit"),
+      ...(isTrashed ? {} : { title: t("Edit") }),
     });
     const startRename = () => {
+      if (isTrashed) return;
       const input = h("input", {
         class: "hub-input notes-doc-title-input",
         "aria-label": t("Edit"),
@@ -2611,15 +2897,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       input.focus();
       input.select();
     };
-    title.addEventListener("click", startRename);
-    const renameBtn = iconButton("pencil", t("Edit"), startRename);
-    renameBtn.classList.add("notes-rename-btn");
-    const titleRow = h(
-      "div",
-      { class: "notes-doc-title-row" },
-      title,
-      renameBtn,
-    );
+    const titleRow = h("div", { class: "notes-doc-title-row" }, title);
+    if (!isTrashed) {
+      title.addEventListener("click", startRename);
+      const renameBtn = iconButton("pencil", t("Edit"), startRename);
+      renameBtn.classList.add("notes-rename-btn");
+      titleRow.append(renameBtn);
+    }
 
     const when = new Date(note.start).toLocaleString(lang(), {
       weekday: "long",
@@ -2636,173 +2920,260 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     const tools = h("div", { class: "notes-doc-actions" });
     const deleteConfirmSlot = h("div", { class: "hub-confirm-slot" });
     const confirm = h("div", {}, deleteConfirmSlot);
-    if (note.status === "ready") {
+    if (isTrashed) {
       const noteId = note.id;
+      const noteTitle = note.title?.trim() || t("(no title)");
       tools.append(
         button(
-          t("Copy as Markdown"),
-          async () => {
-            const md = await FlowBridge.markdown(note.id);
-            if (md && (await FlowBridge.copy(md))) {
-              copied.show(t("Copied"), { force: true });
-              setTimeout(() => copied.clear(), 1500);
-            }
-          },
-          "",
+          "Restaurar",
+          () => void restoreTrashedNote(noteId, false),
+          "primary",
           true,
         ),
       );
-      const exportControl = button(
-        t("Export as Markdown…"),
-        () => void exportNote(),
-        "",
+      const purgeBtn = button(
+        "Excluir permanentemente",
+        () => {
+          noteDeleteConfirm.open({
+            message: `Excluir permanentemente a nota “${noteTitle}”? Esta ação não pode ser desfeita.`,
+            confirmLabel: "Excluir permanentemente",
+            trigger: purgeBtn,
+            host: deleteConfirmSlot,
+            onConfirm: () => {
+              reportActionError(
+                FlowBridge.purgeNote(noteId).then(() => {
+                  if (noteUndo?.id === noteId) noteUndo = null;
+                  mergeNoteIntoState(noteId, null);
+                  if (selected === noteId) {
+                    const remaining = notesForView(state.notes, view);
+                    selected = remaining[0]?.id ?? null;
+                  }
+                  drawList();
+                  drawDetail();
+                  if (
+                    selected &&
+                    !(fullNotes.has(selected) && noteRelations.has(selected))
+                  ) {
+                    void loadSelectedNote(selected);
+                  }
+                }),
+              );
+            },
+          });
+        },
+        "danger",
         true,
       );
-      exportControl.disabled = exporting;
-      tools.append(exportControl);
-      async function exportNote() {
-        if (exporting || left) return;
-        exporting = true;
-        exportResult = null;
-        exportControl.disabled = true;
-        try {
-          const path = await FlowBridge.exportNote(noteId);
-          if (path) exportResult = { id: noteId, path };
-        } catch (error) {
-          exportResult = {
-            id: noteId,
-            error: userErrorText(error, "Não foi possível exportar a nota.", {
-              context: "hub.notes.export",
-            }),
-          };
-        } finally {
-          exporting = false;
-          if (!left) drawDetail();
-        }
-      }
-    }
-    if (note.status === "ready" || note.status === "failed") {
-      const noteId = note.id;
-      const act = (action: ReviewAction) => () =>
-        void runReview(noteId, action);
-      const review = note.review ?? "none";
-      if (review === "pending") {
-        tools.append(button("Manter", act("keep"), "", true));
-      } else if (review !== "archived") {
-        tools.append(button("Enviar para revisão", act("send"), "", true));
-      }
-      if (review === "archived") {
-        tools.append(button("Restaurar", act("restore"), "", true));
-      } else {
-        tools.append(button("Arquivar", act("archive"), "", true));
-      }
-      if (note.status === "ready" && !note.taskId) {
-        tools.append(
-          button(
-            "Virar tarefa…",
-            () => {
-              taskDraft = {
-                id: noteId,
-                title: note.title,
-                busy: false,
-                error: "",
-              };
-              drawDetail();
-            },
-            "",
-            true,
-          ),
-        );
-      }
-    }
-    if (note.status !== "recording") {
-      const deleteNoteBtn = iconButton("trash", t("Delete"), () => {
-        noteDeleteConfirm.open({
-          message: t("Delete note “{name}” and its comments?", {
-            name: note.title?.trim() || t("(no title)"),
-          }),
-          trigger: deleteNoteBtn,
-          host: deleteConfirmSlot,
-          onConfirm: () => reportActionError(FlowBridge.deleteNote(note.id)),
-        });
-      });
-      tools.append(deleteNoteBtn);
-    }
-    tools.append(copied.el);
-
-    const reviewStatus =
-      note.review === "pending"
-        ? "Esta nota está em Revisar."
-        : note.review === "archived"
-          ? "Esta nota está arquivada: fora da lista padrão, com texto e exportação preservados."
-          : "";
-    if (reviewStatus)
+      tools.append(purgeBtn);
       confirm.append(
         statusBanner({
-          class: "hub-note",
-          text: reviewStatus,
-          dedupeKey: `notes:review:${note.id}`,
+          class: "hub-note notes-trash-notice",
+          text: "Esta nota está na Lixeira e será excluída permanentemente após 30 dias.",
+          dedupeKey: `notes:trash:${note.id}`,
         }),
       );
-    if (note.taskId) {
-      confirm.append(
-        statusBanner(
-          { class: "hub-note", dedupeKey: `notes:task:${note.id}` },
-          "Tarefa criada a partir desta nota. ",
-          button("Abrir Tarefas", () => ctx.navigate("tasks"), "", true),
-        ),
-      );
-    }
-    if (taskDraft && taskDraft.id === note.id && !note.taskId) {
-      const draft = taskDraft;
-      const input = h("input", {
-        class: "hub-input",
-        type: "text",
-        maxlength: "200",
-        "aria-label": "Título da tarefa",
-      }) as HTMLInputElement;
-      input.value = draft.title;
-      input.addEventListener("input", () => (draft.title = input.value));
-      const ok = button(
-        draft.busy ? "Criando…" : "Criar tarefa",
-        () => void confirmTask(draft),
-        "",
-        true,
-      );
-      ok.disabled = draft.busy;
-      confirm.append(
-        h(
-          "div",
-          {
-            class: "hub-note notes-confirm-banner",
-            role: "group",
-            "aria-label": "Confirmar tarefa",
-          },
-          h("span", {
-            class: "notes-confirm-text",
-            text: "Criar uma tarefa com este título?",
-          }),
-          input,
-          ok,
+    } else {
+      if (note.status === "ready") {
+        const noteId = note.id;
+        tools.append(
           button(
-            "Cancelar",
-            () => {
-              taskDraft = null;
-              drawDetail();
+            t("Copy as Markdown"),
+            async () => {
+              const md = await FlowBridge.markdown(note.id);
+              if (md && (await FlowBridge.copy(md))) {
+                copied.show(t("Copied"), { force: true });
+                setTimeout(() => copied.clear(), 1500);
+              }
             },
             "",
             true,
           ),
-        ),
-      );
-      if (draft.error)
+        );
+        const exportControl = button(
+          t("Export as Markdown…"),
+          () => void exportNote(),
+          "",
+          true,
+        );
+        exportControl.disabled = exporting;
+        tools.append(exportControl);
+        async function exportNote() {
+          if (exporting || left) return;
+          exporting = true;
+          exportResult = null;
+          exportControl.disabled = true;
+          try {
+            const path = await FlowBridge.exportNote(noteId);
+            if (path) exportResult = { id: noteId, path };
+          } catch (error) {
+            exportResult = {
+              id: noteId,
+              error: userErrorText(error, "Não foi possível exportar a nota.", {
+                context: "hub.notes.export",
+              }),
+            };
+          } finally {
+            exporting = false;
+            if (!left) drawDetail();
+          }
+        }
+      }
+      if (note.status === "ready" || note.status === "failed") {
+        const noteId = note.id;
+        const act = (action: ReviewAction) => () =>
+          void runReview(noteId, action);
+        const review = note.review ?? "none";
+        if (review === "pending") {
+          tools.append(button("Manter", act("keep"), "", true));
+        } else if (review !== "archived") {
+          tools.append(button("Enviar para revisão", act("send"), "", true));
+        }
+        if (review === "archived") {
+          tools.append(button("Restaurar", act("restore"), "", true));
+        } else {
+          tools.append(button("Arquivar", act("archive"), "", true));
+        }
+        if (note.status === "ready" && !note.taskId) {
+          tools.append(
+            button(
+              "Virar tarefa…",
+              () => {
+                taskDraft = {
+                  id: noteId,
+                  title: note.title,
+                  busy: false,
+                  error: "",
+                };
+                drawDetail();
+              },
+              "",
+              true,
+            ),
+          );
+        }
+      }
+      if (note.status !== "recording" && note.status !== "processing") {
+        const deleteNoteBtn = iconButton("trash", t("Delete"), () => {
+          const noteTitle = note.title?.trim() || t("(no title)");
+          const noteId = note.id;
+          const prevView = view;
+          noteDeleteConfirm.open({
+            message: t("Delete note “{name}” and its comments?", {
+              name: noteTitle,
+            }),
+            trigger: deleteNoteBtn,
+            host: deleteConfirmSlot,
+            onConfirm: () => {
+              reportActionError(
+                FlowBridge.deleteNote(noteId).then(() => {
+                  const deletedAt = Date.now();
+                  const existingFull = fullNotes.get(noteId);
+                  if (existingFull) {
+                    const trashedCopy = { ...existingFull, deletedAt };
+                    mergeNoteIntoState(noteId, trashedCopy);
+                    patchRelationsForChangedNote(noteId, trashedCopy);
+                  } else {
+                    const idx = state.notes.findIndex((n) => n.id === noteId);
+                    if (idx !== -1) {
+                      state.notes[idx] = { ...state.notes[idx], deletedAt };
+                    }
+                  }
+                  noteUndo = { id: noteId, title: noteTitle, prevView };
+                  if (selected === noteId && view !== "trash") {
+                    const remaining = notesForView(state.notes, view);
+                    selected = remaining[0]?.id ?? null;
+                  }
+                  drawList();
+                  drawDetail();
+                  if (
+                    selected &&
+                    !(fullNotes.has(selected) && noteRelations.has(selected))
+                  ) {
+                    void loadSelectedNote(selected);
+                  }
+                }),
+              );
+            },
+          });
+        });
+        tools.append(deleteNoteBtn);
+      }
+      tools.append(copied.el);
+
+      const reviewStatus =
+        note.review === "pending"
+          ? "Esta nota está em Revisar."
+          : note.review === "archived"
+            ? "Esta nota está arquivada: fora da lista padrão, com texto e exportação preservados."
+            : "";
+      if (reviewStatus)
         confirm.append(
-          alertBanner({
-            class: "hub-warn",
-            text: draft.error,
-            dedupeKey: `notes:draft-error:${note.id}`,
+          statusBanner({
+            class: "hub-note",
+            text: reviewStatus,
+            dedupeKey: `notes:review:${note.id}`,
           }),
         );
+      if (note.taskId) {
+        confirm.append(
+          statusBanner(
+            { class: "hub-note", dedupeKey: `notes:task:${note.id}` },
+            "Tarefa criada a partir desta nota. ",
+            button("Abrir Tarefas", () => ctx.navigate("tasks"), "", true),
+          ),
+        );
+      }
+      if (taskDraft && taskDraft.id === note.id && !note.taskId) {
+        const draft = taskDraft;
+        const input = h("input", {
+          class: "hub-input",
+          type: "text",
+          maxlength: "200",
+          "aria-label": "Título da tarefa",
+        }) as HTMLInputElement;
+        input.value = draft.title;
+        input.addEventListener("input", () => (draft.title = input.value));
+        const ok = button(
+          draft.busy ? "Criando…" : "Criar tarefa",
+          () => void confirmTask(draft),
+          "",
+          true,
+        );
+        ok.disabled = draft.busy;
+        confirm.append(
+          h(
+            "div",
+            {
+              class: "hub-note notes-confirm-banner",
+              role: "group",
+              "aria-label": "Confirmar tarefa",
+            },
+            h("span", {
+              class: "notes-confirm-text",
+              text: "Criar uma tarefa com este título?",
+            }),
+            input,
+            ok,
+            button(
+              "Cancelar",
+              () => {
+                taskDraft = null;
+                drawDetail();
+              },
+              "",
+              true,
+            ),
+          ),
+        );
+        if (draft.error)
+          confirm.append(
+            alertBanner({
+              class: "hub-warn",
+              text: draft.error,
+              dedupeKey: `notes:draft-error:${note.id}`,
+            }),
+          );
+      }
     }
 
     docSheet.append(
@@ -4858,6 +5229,24 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       void loadTemplates();
     },
   );
+  const onDocumentKeydown = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || !noteUndo || undoBusy) return;
+    const activeEl =
+      typeof document !== "undefined" ? document.activeElement : null;
+    if (isEditableFocusTarget(e.target) || isEditableFocusTarget(activeEl)) {
+      return;
+    }
+    if (
+      (e.ctrlKey || e.metaKey) &&
+      !e.shiftKey &&
+      !e.altKey &&
+      e.key.toLowerCase() === "z"
+    ) {
+      e.preventDefault();
+      void restoreTrashedNote(noteUndo.id, true, noteUndo.prevView);
+    }
+  };
+  document.addEventListener?.("keydown", onDocumentKeydown);
   const timer = window.setInterval(() => {
     if (!state.recording) return;
     const next = captureControls();
@@ -4873,6 +5262,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     personaDeleteConfirm.close(false);
     personaResetConfirm.close(false);
     noteDeleteConfirm.close(false);
+    trashEmptyConfirm.close(false);
+    document.removeEventListener?.("keydown", onDocumentKeydown);
     const quickDraft = getQuickDraft();
     if (quickDraft) {
       hubDrafts.save(NOTES_QUICK_DRAFT_KEY, quickDraft);

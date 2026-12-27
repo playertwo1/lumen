@@ -1351,6 +1351,7 @@ mod tests {
             template_id: Some("local".into()),
             audio_notice: Some("local".into()),
             linked_note_ids: vec!["note-local".into()],
+            deleted_at: None,
         };
         let wire = SyncNote::from_local(&note, 3).unwrap();
         let value = serde_json::to_value(&wire).unwrap();

@@ -3,13 +3,32 @@ import assert from "node:assert/strict";
 import { tick as flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals, resetCalls } from "./tauri.mjs";
-import { notesForView, reviewCount } from "../src/core/flow.ts";
+import { notesForView, reviewCount, trashCount } from "../src/core/flow.ts";
 import { setLanguage } from "../src/i18n/i18n.ts";
 
 beforeEach(resetCalls);
 
 const { root } = installFakeDom();
-document.addEventListener = () => {};
+const docListeners = new Map();
+document.addEventListener = (type, fn) => {
+  if (!docListeners.has(type)) docListeners.set(type, new Set());
+  docListeners.get(type).add(fn);
+};
+document.removeEventListener = (type, fn) => {
+  docListeners.get(type)?.delete(fn);
+};
+function dispatchDocKeydown(event) {
+  for (const fn of [...(docListeners.get("keydown") ?? [])]) {
+    fn({
+      defaultPrevented: false,
+      preventDefault() {
+        this.defaultPrevented = true;
+      },
+      target: null,
+      ...event,
+    });
+  }
+}
 window.addEventListener ??= () => {};
 document.documentElement = { lang: "en" };
 document.visibilityState = "hidden";
@@ -75,7 +94,9 @@ async function openPage(t, notes, handlers = {}) {
           keyPoints: n.keyPoints ?? [],
           todos: n.todos ?? [],
           review: n.review,
+          origin: n.origin ?? null,
           commentCount: n.comments?.length ?? 0,
+          deletedAt: n.deletedAt ?? null,
         })),
         recording: null,
         working: [],
@@ -331,4 +352,130 @@ test("excluir persona personalizada pede confirmação inline, mantém um banner
   assert.deepEqual(seen.at(-1), ["personas_delete", { id: "bruno" }]);
   assert.doesNotMatch(page.textContent, /Bruno \(@bruno\)/);
   assert.match(page.textContent, /Clara \(@clara\)/);
+});
+
+test("notesForView e trashCount isolam notas na Lixeira das abas ativas", () => {
+  const now = Date.now();
+  const notes = [
+    mk("a", "pending"),
+    mk("b", "kept"),
+    mk("c", "archived"),
+    mk("d", "pending", { deletedAt: now - 5_000 }),
+    mk("e", "kept", { deletedAt: now - 10_000 }),
+  ];
+  assert.equal(reviewCount(notes), 1);
+  assert.equal(trashCount(notes), 2);
+  assert.deepEqual(
+    notesForView(notes, "review").map((n) => n.id),
+    ["a"],
+  );
+  assert.deepEqual(
+    notesForView(notes, "all").map((n) => n.id),
+    ["a", "b"],
+  );
+  assert.deepEqual(
+    notesForView(notes, "archived").map((n) => n.id),
+    ["c"],
+  );
+  assert.deepEqual(
+    notesForView(notes, "trash").map((n) => n.id),
+    ["d", "e"],
+  );
+});
+
+test("excluir nota exibe barra de desfazer com Ctrl+Z e restaura via botão Desfazer ou atalho", async (t) => {
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const note = mk("n1", "kept", { title: "Alinhamento semanal Q3" });
+  const { page, seen, btn } = await openPage(t, [note], {
+    notes_delete: () => undefined,
+    notes_restore: ({ id }) => ({ ...note, id, deletedAt: null }),
+  });
+
+  const deleteBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("aria-label") === "Apagar");
+  deleteBtn.fire("click");
+  page
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Confirmar exclusão")
+    .fire("click");
+  await flush();
+
+  assert.deepEqual(seen[0], ["notes_delete", { id: "n1" }]);
+  assert.match(
+    page.textContent,
+    /Nota "Alinhamento semanal Q3" movida para a Lixeira\./,
+  );
+  assert.match(page.textContent, /Ctrl\+Z/);
+  assert.match(page.textContent, /Lixeira \(1\)/);
+  assert.ok(btn("Desfazer"));
+
+  // Ctrl+Z chama notes_restore e limpa a barra de desfazer.
+  document.activeElement = null;
+  dispatchDocKeydown({ ctrlKey: true, key: "z" });
+  await flush();
+  assert.deepEqual(seen[1], ["notes_restore", { id: "n1" }]);
+  assert.doesNotMatch(page.textContent, /movida para a Lixeira\./);
+  assert.doesNotMatch(page.textContent, /Lixeira \(1\)/);
+});
+
+test("aba Lixeira exibe aviso de 30 dias, Restaurar, Excluir permanentemente e Esvaziar lixeira", async (t) => {
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const now = Date.now();
+  const notes = [
+    mk("t1", "kept", {
+      title: "Alinhamento semanal Q3",
+      origin: "meeting",
+      deletedAt: now - 10_000,
+    }),
+    mk("t2", "kept", {
+      title: "Rascunho arquitetura sync",
+      origin: "text",
+      deletedAt: now - 3 * 86_400_000,
+    }),
+  ];
+  const { page, seen, btn } = await openPage(t, notes, {
+    notes_purge: () => undefined,
+    notes_empty_trash: () => 1,
+  });
+
+  const trashTab = btn("Lixeira (2)");
+  assert.ok(trashTab, "aba Lixeira (2) existe");
+  trashTab.fire("click");
+  await flush();
+
+  assert.match(page.textContent, /2 notas na lixeira/);
+  assert.match(
+    page.textContent,
+    /Esta nota está na Lixeira e será excluída permanentemente após 30 dias\./,
+  );
+  assert.ok(btn("Restaurar"));
+  assert.ok(btn("Excluir permanentemente"));
+
+  // Excluir permanentemente pede confirmação inline antes de chamar notes_purge.
+  btn("Excluir permanentemente").fire("click");
+  assert.equal(seen.filter(([c]) => c === "notes_purge").length, 0);
+  page
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Excluir permanentemente")
+    .fire("click");
+  await flush();
+  assert.deepEqual(seen[0], ["notes_purge", { id: "t1" }]);
+  assert.match(page.textContent, /1 nota na lixeira/);
+
+  // Esvaziar lixeira pede confirmação inline antes de chamar notes_empty_trash.
+  btn("Esvaziar lixeira").fire("click");
+  assert.equal(seen.filter(([c]) => c === "notes_empty_trash").length, 0);
+  page
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Esvaziar lixeira")
+    .fire("click");
+  await flush();
+  assert.deepEqual(seen[1], ["notes_empty_trash", {}]);
+  assert.match(page.textContent, /Lixeira vazia/);
 });

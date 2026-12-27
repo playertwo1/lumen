@@ -581,6 +581,7 @@ mod tests {
             template_id: None,
             audio_notice: None,
             linked_note_ids: Vec::new(),
+            deleted_at: None,
         }
     }
 

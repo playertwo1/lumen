@@ -147,6 +147,9 @@ pub struct Note {
     /// IDs das notas vinculadas manualmente. Só local: não entra no envelope de sync.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub linked_note_ids: Vec<String>,
+    /// Timestamp (ms desde 1970) em que a nota foi movida para a Lixeira. Só local.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<u64>,
 }
 
 /// One side of the call being written to disk, with what the live transcript
@@ -217,6 +220,7 @@ struct Recording {
 
 pub struct NoteTaker {
     notes: Mutex<Vec<Note>>,
+    trashed: Mutex<Vec<Note>>,
     recording: Mutex<Option<Recording>>,
     /// Notes whose transcript, summary or persona comments are being written (ref-counted per note ID).
     working: Mutex<HashMap<String, usize>>,
@@ -278,12 +282,109 @@ fn working_ids(map: &HashMap<String, usize>) -> Vec<String> {
     ids
 }
 
+const TRASH_DIR_NAME: &str = ".trash";
+const TRASH_RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1000;
+
 pub fn folder() -> PathBuf {
     crate::settings::local_dir().join("Notes")
 }
 
 fn note_dir(id: &str) -> PathBuf {
     folder().join(id)
+}
+
+fn trash_folder_in(notes_root: &std::path::Path) -> PathBuf {
+    notes_root.join(TRASH_DIR_NAME)
+}
+
+fn trash_folder() -> PathBuf {
+    trash_folder_in(&folder())
+}
+
+fn is_valid_note_id(id: &str) -> bool {
+    !id.is_empty()
+        && id != "."
+        && id != ".."
+        && !id.contains('/')
+        && !id.contains('\\')
+        && !id.starts_with('.')
+}
+
+fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::Result<()> {
+    crate::platform::ensure_private_dir(dst)?;
+    for entry in std::fs::read_dir(src)? {
+        let entry = entry?;
+        let src_path = entry.path();
+        let dst_path = dst.join(entry.file_name());
+        if entry.file_type()?.is_dir() {
+            copy_dir_recursive(&src_path, &dst_path)?;
+        } else {
+            std::fs::copy(&src_path, &dst_path)?;
+        }
+    }
+    Ok(())
+}
+
+fn move_dir(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+    if !src.exists() {
+        return Ok(());
+    }
+    if let Some(parent) = dst.parent() {
+        crate::platform::ensure_private_dir(parent).map_err(|e| e.to_string())?;
+    }
+    if dst.exists() {
+        std::fs::remove_dir_all(dst).map_err(|e| e.to_string())?;
+    }
+    match std::fs::rename(src, dst) {
+        Ok(()) => Ok(()),
+        Err(_) => {
+            if let Err(err) = copy_dir_recursive(src, dst) {
+                let _ = std::fs::remove_dir_all(dst);
+                return Err(err.to_string());
+            }
+            std::fs::remove_dir_all(src).map_err(|e| e.to_string())
+        }
+    }
+}
+
+fn is_hidden_entry(entry: &std::fs::DirEntry) -> bool {
+    entry
+        .file_name()
+        .to_str()
+        .is_some_and(|name| name.starts_with('.'))
+}
+
+fn load_trash_from_dir(trash_root: &std::path::Path, now: u64) -> Vec<Note> {
+    let mut loaded: Vec<Note> = Vec::new();
+    let Ok(entries) = std::fs::read_dir(trash_root) else {
+        return loaded;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(path.join("note.json")) else {
+            continue;
+        };
+        let Ok(mut note) = serde_json::from_str::<Note>(&text) else {
+            continue;
+        };
+        let deleted_at = note.deleted_at.unwrap_or(note.start);
+        if now.saturating_sub(deleted_at) >= TRASH_RETENTION_MS {
+            let _ = std::fs::remove_dir_all(&path);
+            continue;
+        }
+        note.deleted_at = Some(deleted_at);
+        loaded.push(note);
+    }
+    loaded.sort_by(|a, b| {
+        b.deleted_at
+            .unwrap_or(0)
+            .cmp(&a.deleted_at.unwrap_or(0))
+            .then_with(|| b.start.cmp(&a.start))
+    });
+    loaded
 }
 
 /// J10.8: as notas mais recentes que podem ir anexadas ao chat (id, título, tamanho do texto).
@@ -381,6 +482,9 @@ pub fn reload_from_disk(app: &AppHandle) -> Result<(), String> {
     let mut loaded: Vec<Note> = Vec::new();
     if let Ok(entries) = std::fs::read_dir(folder()) {
         for entry in entries.flatten() {
+            if is_hidden_entry(&entry) {
+                continue;
+            }
             if let Ok(text) = std::fs::read_to_string(entry.path().join("note.json")) {
                 if let Ok(note) = serde_json::from_str::<Note>(&text) {
                     loaded.push(note);
@@ -389,7 +493,9 @@ pub fn reload_from_disk(app: &AppHandle) -> Result<(), String> {
         }
     }
     loaded.sort_by_key(|a| std::cmp::Reverse(a.start));
+    let trashed = load_trash_from_dir(&trash_folder(), now_ms());
     *taker.notes.lock_or_recover() = loaded;
+    *taker.trashed.lock_or_recover() = trashed;
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
     Ok(())
 }
@@ -554,6 +660,7 @@ impl NoteTaker {
 pub fn setup(app: &AppHandle) {
     let taker = Arc::new(NoteTaker {
         notes: Mutex::new(Vec::new()),
+        trashed: Mutex::new(Vec::new()),
         recording: Mutex::new(None),
         working: Mutex::new(HashMap::new()),
         commenting: Mutex::new(HashSet::new()),
@@ -566,6 +673,9 @@ pub fn setup(app: &AppHandle) {
         let mut loaded: Vec<Note> = Vec::new();
         if let Ok(entries) = std::fs::read_dir(folder()) {
             for entry in entries.flatten() {
+                if is_hidden_entry(&entry) {
+                    continue;
+                }
                 if let Ok(text) = std::fs::read_to_string(entry.path().join("note.json")) {
                     if let Ok(note) = serde_json::from_str::<Note>(&text) {
                         loaded.push(note);
@@ -573,6 +683,7 @@ pub fn setup(app: &AppHandle) {
                 }
             }
         }
+        let loaded_trash = load_trash_from_dir(&trash_folder(), now_ms());
         // A call left recording or being written when Coucou last quit: written now.
         let unfinished: Vec<String> = loaded
             .iter()
@@ -592,6 +703,21 @@ pub fn setup(app: &AppHandle) {
                 }
             }
             notes.sort_by_key(|a| std::cmp::Reverse(a.start));
+        }
+        {
+            let mut trashed = taker.trashed.lock_or_recover();
+            let existing: HashSet<String> = trashed.iter().map(|n| n.id.clone()).collect();
+            for note in loaded_trash {
+                if !existing.contains(&note.id) {
+                    trashed.push(note);
+                }
+            }
+            trashed.sort_by(|a, b| {
+                b.deleted_at
+                    .unwrap_or(0)
+                    .cmp(&a.deleted_at.unwrap_or(0))
+                    .then_with(|| b.start.cmp(&a.start))
+            });
         }
         let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
         for id in unfinished {
@@ -737,6 +863,7 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         template_id: None,
         audio_notice: None,
         linked_note_ids: Vec::new(),
+        deleted_at: None,
     };
     let dir = note_dir(&id);
     crate::platform::ensure_private_dir(&dir).map_err(|e| e.to_string())?;
@@ -1431,6 +1558,7 @@ fn create_text_note_record(
         template_id: None,
         audio_notice: None,
         linked_note_ids: Vec::new(),
+        deleted_at: None,
     }
 }
 
@@ -2002,6 +2130,8 @@ pub struct NoteSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
     pub comment_count: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted_at: Option<u64>,
 }
 
 #[derive(Serialize)]
@@ -2016,6 +2146,8 @@ pub struct NotesState {
 #[serde(rename_all = "camelCase")]
 pub struct NotesList {
     notes: Vec<NoteSummary>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    trashed: Vec<NoteSummary>,
     recording: Option<String>,
     working: Vec<String>,
 }
@@ -2043,24 +2175,55 @@ pub struct NoteSnapshot {
     backlinks: Vec<NoteLinkRef>,
 }
 
+fn summarize_notes(notes: &[Note]) -> Vec<NoteSummary> {
+    notes
+        .iter()
+        .map(|n| NoteSummary {
+            id: n.id.clone(),
+            title: n.title.clone(),
+            start: n.start,
+            start_local: n.start_local.clone(),
+            status: n.status,
+            summary: n.summary.clone(),
+            key_points: n.key_points.clone(),
+            todos: n.todos.clone(),
+            review: n.review,
+            origin: n.origin.clone(),
+            comment_count: n.comments.len(),
+            deleted_at: n.deleted_at,
+        })
+        .collect()
+}
+
+#[cfg(test)]
 fn list_notes(notes: &[Note], recording: Option<String>, working: Vec<String>) -> NotesList {
     NotesList {
-        notes: notes
-            .iter()
-            .map(|n| NoteSummary {
-                id: n.id.clone(),
-                title: n.title.clone(),
-                start: n.start,
-                start_local: n.start_local.clone(),
-                status: n.status,
-                summary: n.summary.clone(),
-                key_points: n.key_points.clone(),
-                todos: n.todos.clone(),
-                review: n.review,
-                origin: n.origin.clone(),
-                comment_count: n.comments.len(),
-            })
-            .collect(),
+        notes: summarize_notes(notes),
+        trashed: Vec::new(),
+        recording,
+        working,
+    }
+}
+
+fn list_notes_with_trash(
+    notes: &[Note],
+    trashed: &[Note],
+    view: Option<&str>,
+    recording: Option<String>,
+    working: Vec<String>,
+) -> NotesList {
+    let trashed_summaries = summarize_notes(trashed);
+    if view.map(str::trim) == Some("trash") {
+        return NotesList {
+            notes: trashed_summaries.clone(),
+            trashed: trashed_summaries,
+            recording,
+            working,
+        };
+    }
+    NotesList {
+        notes: summarize_notes(notes),
+        trashed: trashed_summaries,
         recording,
         working,
     }
@@ -2160,15 +2323,16 @@ pub fn notes_state(taker: State<Arc<NoteTaker>>) -> NotesState {
 }
 
 #[tauri::command]
-pub fn notes_list(taker: State<Arc<NoteTaker>>) -> NotesList {
+pub fn notes_list(taker: State<Arc<NoteTaker>>, view: Option<String>) -> NotesList {
     let notes = taker.notes.lock_or_recover();
+    let trashed = taker.trashed.lock_or_recover();
     let recording = taker
         .recording
         .lock_or_recover()
         .as_ref()
         .map(|r| r.id.clone());
     let working = working_ids(&taker.working.lock_or_recover());
-    list_notes(&notes, recording, working)
+    list_notes_with_trash(&notes, &trashed, view.as_deref(), recording, working)
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -2254,9 +2418,10 @@ fn note_local_date(note: &Note) -> String {
 
 fn note_matches_view(note: &Note, view: &str) -> bool {
     match view.trim() {
-        "review" => note.review == Review::Pending,
-        "archived" => note.review == Review::Archived,
-        _ => note.review != Review::Archived,
+        "trash" => note.deleted_at.is_some(),
+        "review" => note.deleted_at.is_none() && note.review == Review::Pending,
+        "archived" => note.deleted_at.is_none() && note.review == Review::Archived,
+        _ => note.deleted_at.is_none() && note.review != Review::Archived,
     }
 }
 
@@ -2597,6 +2762,10 @@ pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchH
 
 #[tauri::command]
 pub fn notes_search(taker: State<Arc<NoteTaker>>, input: NotesSearchQuery) -> Vec<NoteSearchHit> {
+    if input.view.trim() == "trash" {
+        let trashed = taker.trashed.lock_or_recover();
+        return search_notes(&trashed, &input);
+    }
     let notes = taker.notes.lock_or_recover();
     search_notes(&notes, &input)
 }
@@ -2610,7 +2779,24 @@ pub fn notes_get(taker: State<Arc<NoteTaker>>, id: String) -> NoteSnapshot {
         .as_ref()
         .map(|r| r.id.clone());
     let working = working_ids(&taker.working.lock_or_recover());
-    snapshot_note(&notes, &id, recording, working)
+    let snap = snapshot_note(&notes, &id, recording.clone(), working.clone());
+    if snap.note.is_some() {
+        return snap;
+    }
+    drop(notes);
+    let trashed_note = taker
+        .trashed
+        .lock_or_recover()
+        .iter()
+        .find(|n| n.id == id)
+        .cloned();
+    NoteSnapshot {
+        note: trashed_note,
+        recording,
+        working,
+        linked_notes: Vec::new(),
+        backlinks: Vec::new(),
+    }
 }
 
 /// The "Note an idea" shortcut: start the one-voice note, or stop it.
@@ -2961,6 +3147,132 @@ pub fn notes_unlink(
     Ok(updated)
 }
 
+fn move_note_to_trash(
+    notes_root: &std::path::Path,
+    active: &mut Vec<Note>,
+    trashed: &mut Vec<Note>,
+    id: &str,
+    now: u64,
+) -> Result<Note, String> {
+    if !is_valid_note_id(id) {
+        return Err("Identificador de anotação inválido.".into());
+    }
+    let pos = active
+        .iter()
+        .position(|n| n.id == id)
+        .ok_or_else(|| "Nota não encontrada.".to_string())?;
+    if matches!(active[pos].status, Status::Recording | Status::Processing) {
+        return Err(
+            "Não é possível excluir uma anotação enquanto ela está sendo gravada ou processada."
+                .into(),
+        );
+    }
+    let mut draft = active[pos].clone();
+    draft.deleted_at = Some(now);
+
+    let src = notes_root.join(id);
+    let dst = trash_folder_in(notes_root).join(id);
+    let had_src = src.exists();
+    if had_src {
+        move_dir(&src, &dst)
+            .map_err(|e| format!("Não foi possível mover a anotação para a Lixeira ({e})."))?;
+    }
+    if let Err(err) = persist_note(&dst, &draft) {
+        if had_src {
+            let _ = move_dir(&dst, &src);
+        }
+        return Err(format!(
+            "Não foi possível salvar a anotação na Lixeira ({err})."
+        ));
+    }
+
+    active.remove(pos);
+    trashed.retain(|n| n.id != id);
+    trashed.push(draft.clone());
+    trashed.sort_by(|a, b| {
+        b.deleted_at
+            .unwrap_or(0)
+            .cmp(&a.deleted_at.unwrap_or(0))
+            .then_with(|| b.start.cmp(&a.start))
+    });
+    Ok(draft)
+}
+
+fn restore_note_from_trash(
+    notes_root: &std::path::Path,
+    active: &mut Vec<Note>,
+    trashed: &mut Vec<Note>,
+    id: &str,
+) -> Result<Note, String> {
+    if !is_valid_note_id(id) {
+        return Err("Identificador de anotação inválido.".into());
+    }
+    let pos = trashed
+        .iter()
+        .position(|n| n.id == id)
+        .ok_or_else(|| "Nota não encontrada na Lixeira.".to_string())?;
+    let mut draft = trashed[pos].clone();
+    draft.deleted_at = None;
+
+    let src = trash_folder_in(notes_root).join(id);
+    let dst = notes_root.join(id);
+    let had_src = src.exists();
+    if had_src {
+        move_dir(&src, &dst)
+            .map_err(|e| format!("Não foi possível restaurar a anotação ({e})."))?;
+    }
+    if let Err(err) = persist_note(&dst, &draft) {
+        if had_src {
+            let _ = move_dir(&dst, &src);
+        }
+        return Err(format!(
+            "Não foi possível salvar a anotação restaurada ({err})."
+        ));
+    }
+
+    trashed.remove(pos);
+    active.retain(|n| n.id != id);
+    active.push(draft.clone());
+    active.sort_by_key(|a| std::cmp::Reverse(a.start));
+    Ok(draft)
+}
+
+fn purge_note_from_trash(
+    notes_root: &std::path::Path,
+    trashed: &mut Vec<Note>,
+    id: &str,
+) -> Result<(), String> {
+    if !is_valid_note_id(id) {
+        return Err("Identificador de anotação inválido.".into());
+    }
+    let dir = trash_folder_in(notes_root).join(id);
+    delete_note_dir(&dir)?;
+    trashed.retain(|n| n.id != id);
+    Ok(())
+}
+
+fn empty_trash_dir(notes_root: &std::path::Path, trashed: &mut Vec<Note>) -> Result<usize, String> {
+    let trash_root = trash_folder_in(notes_root);
+    let mut removed = 0usize;
+    let ids: Vec<String> = trashed.iter().map(|n| n.id.clone()).collect();
+    for id in ids {
+        delete_note_dir(&trash_root.join(&id))?;
+        trashed.retain(|n| n.id != id);
+        removed += 1;
+    }
+    if let Ok(entries) = std::fs::read_dir(&trash_root) {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                delete_note_dir(&path)?;
+            } else {
+                let _ = std::fs::remove_file(&path);
+            }
+        }
+    }
+    Ok(removed)
+}
+
 #[tauri::command]
 pub fn notes_delete(
     app: AppHandle,
@@ -2972,15 +3284,55 @@ pub fn notes_delete(
         .lock_or_recover()
         .as_ref()
         .is_some_and(|r| r.id == id)
+        || taker.working.lock_or_recover().contains_key(&id)
     {
-        return Ok(());
+        return Err(
+            "Não é possível excluir uma anotação enquanto ela está sendo gravada ou processada."
+                .into(),
+        );
     }
-    // Primeiro o disco: se a pasta não puder ser removida, a nota continua na
-    // lista (e no disco) e o erro aparece, em vez de reaparecer no próximo início.
-    delete_note_dir(&note_dir(&id))?;
-    taker.notes.lock_or_recover().retain(|n| n.id != id);
+    {
+        let mut active = taker.notes.lock_or_recover();
+        let mut trashed = taker.trashed.lock_or_recover();
+        move_note_to_trash(&folder(), &mut active, &mut trashed, &id, now_ms())?;
+    }
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
     Ok(())
+}
+
+#[tauri::command]
+pub fn notes_restore(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+) -> Result<Note, String> {
+    let restored = {
+        let mut active = taker.notes.lock_or_recover();
+        let mut trashed = taker.trashed.lock_or_recover();
+        restore_note_from_trash(&folder(), &mut active, &mut trashed, &id)?
+    };
+    let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &restored.id);
+    Ok(restored)
+}
+
+#[tauri::command]
+pub fn notes_purge(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String) -> Result<(), String> {
+    {
+        let mut trashed = taker.trashed.lock_or_recover();
+        purge_note_from_trash(&folder(), &mut trashed, &id)?;
+    }
+    let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn notes_empty_trash(app: AppHandle, taker: State<Arc<NoteTaker>>) -> Result<usize, String> {
+    let removed = {
+        let mut trashed = taker.trashed.lock_or_recover();
+        empty_trash_dir(&folder(), &mut trashed)?
+    };
+    let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
+    Ok(removed)
 }
 
 fn delete_note_dir(dir: &std::path::Path) -> Result<(), String> {
@@ -4534,6 +4886,7 @@ mod inline_edit_and_templates_tests {
             template_id: None,
             audio_notice: None,
             linked_note_ids: Vec::new(),
+            deleted_at: None,
         };
         let comment = personas::NoteComment {
             id: "c1".into(),
@@ -5033,5 +5386,178 @@ mod search_tests {
             },
         );
         assert!(invalid_date.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod trash_tests {
+    use super::*;
+
+    fn temp_notes_root(tag: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-notes-trash-{tag}-{}-{}",
+            std::process::id(),
+            now_ms()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn sample_note(id: &str, title: &str, status: Status) -> Note {
+        Note {
+            id: id.into(),
+            title: title.into(),
+            title_edited: true,
+            start: 1_700_000_000_000,
+            end: Some(1_700_000_060_000),
+            app: Some("Teams".into()),
+            status,
+            speakers: Vec::new(),
+            lines: vec![Line {
+                id: "l1".into(),
+                start: 0.0,
+                end: 1.0,
+                speaker: "me".into(),
+                text: "Conteúdo importante da reunião".into(),
+            }],
+            summary: Some("Resumo preservado".into()),
+            key_points: vec!["Ponto 1".into()],
+            todos: Vec::new(),
+            error: None,
+            start_local: "2026-12-20 14:00".into(),
+            comments: Vec::new(),
+            comment_hash: None,
+            review: Review::Kept,
+            origin: Some("meeting".into()),
+            task_id: None,
+            summary_edited: false,
+            template_id: None,
+            audio_notice: None,
+            linked_note_ids: vec!["n-other".into()],
+            deleted_at: None,
+        }
+    }
+
+    #[test]
+    fn move_to_trash_and_restore_preserves_fields_and_links() {
+        let root = temp_notes_root("move-restore");
+        let n1 = sample_note("n-1", "Alinhamento semanal", Status::Ready);
+        let mut n2 = sample_note("n-other", "Nota conectada", Status::Ready);
+        n2.linked_note_ids = vec!["n-1".into()];
+        persist_note(&root.join(&n1.id), &n1).unwrap();
+        persist_note(&root.join(&n2.id), &n2).unwrap();
+
+        let mut active = vec![n1.clone(), n2.clone()];
+        let mut trashed = Vec::new();
+        let now = 1_750_000_000_000;
+
+        let moved = move_note_to_trash(&root, &mut active, &mut trashed, "n-1", now).unwrap();
+        assert_eq!(moved.deleted_at, Some(now));
+        assert!(!root.join("n-1").exists());
+        assert!(trash_folder_in(&root)
+            .join("n-1")
+            .join("note.json")
+            .exists());
+        assert_eq!(active.len(), 1);
+        assert_eq!(trashed.len(), 1);
+
+        // Incoming link from n-other to trashed n-1 is marked missing while n-1 is in trash.
+        let snap_while_trashed = snapshot_note(&active, "n-other", None, Vec::new());
+        assert_eq!(snap_while_trashed.linked_notes.len(), 1);
+        assert!(snap_while_trashed.linked_notes[0].missing);
+
+        // Search in view="trash" finds trashed note; active views do not.
+        let trash_hits = search_notes(
+            &trashed,
+            &NotesSearchQuery {
+                query: "Alinhamento".into(),
+                view: "trash".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(trash_hits.len(), 1);
+        assert_eq!(trash_hits[0].id, "n-1");
+
+        let active_hits = search_notes(
+            &trashed,
+            &NotesSearchQuery {
+                query: "Alinhamento".into(),
+                view: "all".into(),
+                ..Default::default()
+            },
+        );
+        assert!(active_hits.is_empty());
+
+        let restored = restore_note_from_trash(&root, &mut active, &mut trashed, "n-1").unwrap();
+        assert_eq!(restored.deleted_at, None);
+        assert_eq!(restored.summary.as_deref(), Some("Resumo preservado"));
+        assert_eq!(restored.linked_note_ids, vec!["n-other".to_string()]);
+        assert!(root.join("n-1").join("note.json").exists());
+        assert!(!trash_folder_in(&root).join("n-1").exists());
+        assert_eq!(active.len(), 2);
+        assert!(trashed.is_empty());
+
+        // Incoming link resolves again once restored.
+        let snap_restored = snapshot_note(&active, "n-other", None, Vec::new());
+        assert_eq!(snap_restored.linked_notes.len(), 1);
+        assert!(!snap_restored.linked_notes[0].missing);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn rejects_deleting_recording_or_processing_notes() {
+        let root = temp_notes_root("reject-busy");
+        let rec = sample_note("n-rec", "Gravando", Status::Recording);
+        let proc_note = sample_note("n-proc", "Processando", Status::Processing);
+        let mut active = vec![rec, proc_note];
+        let mut trashed = Vec::new();
+
+        assert!(move_note_to_trash(&root, &mut active, &mut trashed, "n-rec", 1_000).is_err());
+        assert!(move_note_to_trash(&root, &mut active, &mut trashed, "n-proc", 1_000).is_err());
+        assert_eq!(active.len(), 2);
+        assert!(trashed.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn purge_single_empty_trash_and_30_day_expiry() {
+        let root = temp_notes_root("purge-expiry");
+        let trash_root = trash_folder_in(&root);
+        let now = 2_000_000_000_000u64;
+
+        let mut expired = sample_note("n-old", "Antiga", Status::Ready);
+        expired.deleted_at = Some(now - TRASH_RETENTION_MS - 1_000);
+        let mut recent1 = sample_note("n-r1", "Recente 1", Status::Ready);
+        recent1.deleted_at = Some(now - 60_000);
+        let mut recent2 = sample_note("n-r2", "Recente 2", Status::Ready);
+        recent2.deleted_at = Some(now - 120_000);
+
+        persist_note(&trash_root.join(&expired.id), &expired).unwrap();
+        persist_note(&trash_root.join(&recent1.id), &recent1).unwrap();
+        persist_note(&trash_root.join(&recent2.id), &recent2).unwrap();
+
+        let mut loaded = load_trash_from_dir(&trash_root, now);
+        assert!(
+            !trash_root.join("n-old").exists(),
+            "expired note must be purged"
+        );
+        assert_eq!(
+            loaded.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            vec!["n-r1", "n-r2"]
+        );
+
+        purge_note_from_trash(&root, &mut loaded, "n-r1").unwrap();
+        assert!(!trash_root.join("n-r1").exists());
+        assert_eq!(loaded.len(), 1);
+
+        let removed = empty_trash_dir(&root, &mut loaded).unwrap();
+        assert_eq!(removed, 1);
+        assert!(loaded.is_empty());
+        assert!(!trash_root.join("n-r2").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
