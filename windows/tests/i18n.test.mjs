@@ -1381,6 +1381,24 @@ test("plurals follow each language's rules", () => {
       "✓ Conectado · 2 modelos",
     );
   });
+  assert.equal(
+    tn("{count} result found", "{count} results found", 1),
+    "1 result found",
+  );
+  assert.equal(
+    tn("{count} result found", "{count} results found", 4),
+    "4 results found",
+  );
+  inLanguage("pt-BR", () => {
+    assert.equal(
+      tn("{count} result found", "{count} results found", 1),
+      "1 resultado encontrado",
+    );
+    assert.equal(
+      tn("{count} result found", "{count} results found", 4),
+      "4 resultados encontrados",
+    );
+  });
 });
 
 test("labels() tables and dates read in the current language", () => {

@@ -468,3 +468,217 @@ test("General settings Primeiros passos row reopens guide and resets all onboard
   assert.ok(polite);
   assert.match(polite.textContent, /redefinido/i);
 });
+
+test("onboarding Step 3 completes via mic callback even when startMicTest takes >150ms", async () => {
+  let resolveStart;
+  stubCleanWorkspace({
+    flow_mic_test_start: () =>
+      new Promise((resolve) => {
+        resolveStart = resolve;
+      }),
+    flow_mic_test_stop: undefined,
+  });
+
+  const status = makeStatus({
+    prefs: { enabled: true },
+    models: { whisper: { state: "ready" }, whisperMb: 1066 },
+  });
+  const ctx = {
+    ...makeCtx(),
+    status,
+    setPrefs: async (fn) => {
+      fn(status.prefs);
+    },
+    navigate: () => {},
+  };
+
+  const page = root();
+  document.body.append(page);
+  await onboardingPage(page, ctx);
+  await flush();
+
+  // Navigate to Step 3 (voice)
+  page.querySelector('[data-onboarding-step="voice"]').fire("click");
+  await flush();
+
+  const micBtn = page
+    .find("button")
+    .find((b) => b.textContent === "Testar microfone");
+  assert.ok(micBtn);
+  micBtn.fire("click");
+  await flush();
+
+  // Wait >150ms while startMicTest is still pending: step must not complete early
+  await new Promise((r) => setTimeout(r, 180));
+  assert.equal(
+    page
+      .querySelector('[data-onboarding-step="voice"]')
+      .getAttribute("data-done"),
+    "false",
+  );
+  assert.doesNotMatch(
+    page.querySelector(".ob-test-status").textContent,
+    /Microfone testado localmente/,
+  );
+
+  // Now resolve startMicTest -> callback completes Step 3
+  resolveStart();
+  await settle();
+  assert.equal(
+    page
+      .querySelector('[data-onboarding-step="voice"]')
+      .getAttribute("data-done"),
+    "true",
+  );
+  assert.match(
+    page.querySelector(".ob-test-status").textContent,
+    /Microfone testado localmente/,
+  );
+
+  ctx.onLeave?.();
+  page.remove();
+});
+
+test("onboarding live events preserve stepper focus and hide Step 3 readinessHint in place", async () => {
+  stubCleanWorkspace({
+    flow_mic_test_start: undefined,
+    flow_mic_test_stop: undefined,
+  });
+
+  const status = makeStatus({
+    prefs: { enabled: false },
+    models: { whisper: { state: "missing" }, whisperMb: 1066 },
+  });
+  const ctx = {
+    ...makeCtx(),
+    status,
+    setPrefs: async (fn) => {
+      fn(status.prefs);
+    },
+    navigate: () => {},
+  };
+
+  const page = root();
+  document.body.append(page);
+  await onboardingPage(page, ctx);
+  await flush();
+
+  // Go to Step 3 where readinessHint is visible
+  page.querySelector('[data-onboarding-step="voice"]').fire("click");
+  await flush();
+
+  const hintBefore = page.querySelector(".ob-inline-hint");
+  assert.ok(hintBefore, "readinessHint is present");
+  assert.ok(!hintBefore.hidden);
+  const testBoxBefore = page.querySelector("[data-dictation-test-box]");
+  assert.ok(testBoxBefore);
+
+  // Focus a stepper button and emit live status updates
+  const step2Btn = page.querySelector('[data-onboarding-step="dictation"]');
+  assert.equal(
+    step2Btn.getAttribute("data-focus-key"),
+    "onboarding-step-dictation",
+  );
+  step2Btn.focus();
+  assert.equal(document.activeElement, step2Btn);
+
+  status.prefs.enabled = true;
+  emit("flow-prefs", status.prefs);
+  await settle();
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "onboarding-step-dictation",
+    "stepper focus is preserved across flow-prefs redraw",
+  );
+
+  // Move focus onto the readinessHint back button, then finish model download
+  const hintBackBtn = hintBefore.find("button")[0];
+  assert.ok(hintBackBtn);
+  hintBackBtn.focus();
+  assert.equal(document.activeElement, hintBackBtn);
+
+  status.models = { whisper: { state: "ready" }, whisperMb: 1066 };
+  emit("speech-models", status.models);
+  await settle();
+
+  // readinessHint hides in place without recreating testBox, and focus moves off hidden button
+  assert.equal(hintBefore.hidden, true);
+  assert.equal(
+    page.querySelector("[data-dictation-test-box]"),
+    testBoxBefore,
+    "Step 3 sandbox is preserved in place",
+  );
+  assert.notEqual(
+    document.activeElement,
+    hintBackBtn,
+    "focus moves out of hidden readinessHint",
+  );
+  assert.equal(document.activeElement?.tagName, "H2");
+
+  ctx.onLeave?.();
+  page.remove();
+});
+
+test("onboarding dictation controls roll back and show inline error when flow_set_prefs fails", async () => {
+  stubCleanWorkspace({
+    flow_set_prefs: async () => {
+      throw new Error("disk full");
+    },
+    flow_mic_test_start: undefined,
+    flow_mic_test_stop: undefined,
+  });
+
+  const hubRoot = dom.root();
+  document.body.append(hubRoot);
+  const hub = await startHub(hubRoot, {
+    version: "test",
+    flowPages: {
+      onboarding: onboardingPage,
+      kanban: (c) => c.append(h("h1", { text: "Kanban" })),
+    },
+    renderNotch: async () => {},
+  });
+  await flush();
+
+  // Advance to Step 2 (dictation)
+  hubRoot.querySelector('[data-onboarding-step="dictation"]').fire("click");
+  await flush();
+
+  const enableSwitch = hubRoot.querySelector('[role="switch"]');
+  assert.ok(enableSwitch);
+  assert.equal(enableSwitch.getAttribute("aria-checked"), "false");
+
+  enableSwitch.fire("click");
+  await settle();
+
+  assert.equal(
+    enableSwitch.getAttribute("aria-checked"),
+    "false",
+    "enableSwitch rolls back when flow_set_prefs rejects",
+  );
+  assert.equal(enableSwitch.classList.contains("on"), false);
+
+  const errorBanner = hubRoot.querySelector(".ob-prefs-error");
+  assert.ok(errorBanner);
+  assert.equal(errorBanner.hidden, false);
+  assert.match(errorBanner.textContent, /Não foi possível salvar/);
+
+  // Test micSelect rollback as well
+  const micSelect = hubRoot.querySelector(".ob-mic-select");
+  assert.ok(micSelect);
+  assert.equal(micSelect.value, "");
+  micSelect.value = "Headset USB";
+  micSelect.fire("change");
+  await settle();
+
+  assert.equal(
+    micSelect.value,
+    "",
+    "micSelect rolls back when flow_set_prefs rejects",
+  );
+  assert.equal(errorBanner.hidden, false);
+  assert.match(errorBanner.textContent, /microfone/);
+
+  hub.destroy?.();
+  hubRoot.remove();
+});
