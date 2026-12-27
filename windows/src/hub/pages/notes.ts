@@ -409,6 +409,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
   const SEARCH_DEBOUNCE_MS = 150;
   const SEARCH_RESULT_LIMIT = 50;
+  const SEARCH_STATUS_THROTTLE_MS = 250;
+  const SEARCH_STATUS_COALESCE_KEY = "notes-search-status";
   type SearchLifecycleState =
     | "idle"
     | "pending"
@@ -428,9 +430,26 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let searchState: SearchLifecycleState = "idle";
   let searchHits: NoteSearchHit[] = [];
+  let lastAnnouncedSearchStatus: string | null = null;
 
   const isSearchActive = () =>
     Boolean(query.trim() || originFilter !== "all" || dateFilter.trim());
+
+  function formatSearchResultCount(count: number): string {
+    if (count === 0) return "Nenhuma anotação encontrada.";
+    if (count === 1) return "1 anotação encontrada.";
+    return `${count} anotações encontradas.`;
+  }
+
+  function announceSearchStatus(message: string, signature: string): void {
+    if (left || lastAnnouncedSearchStatus === signature) return;
+    lastAnnouncedSearchStatus = signature;
+    announce(message, {
+      politeness: "polite",
+      throttleMs: SEARCH_STATUS_THROTTLE_MS,
+      coalesceKey: SEARCH_STATUS_COALESCE_KEY,
+    });
+  }
 
   function cancelSearchTimer() {
     if (searchTimer !== null) {
@@ -537,6 +556,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     if (!target) return;
     pendingScrollLineId = null;
     target.scrollIntoView?.({ block: "center" });
+    target.focus?.({ preventScroll: true });
   }
 
   function runSearch(immediate = false): void {
@@ -656,6 +676,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   dateInput.addEventListener("change", onDateFilterChange);
 
   function clearAllFilters(focusSearch = true, resetView = false): void {
+    const hadActiveFilters = isSearchActive() || (resetView && view !== "all");
     cancelSearchTimer();
     searchSeq++;
     searchState = "idle";
@@ -670,6 +691,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     persistState();
     drawList(focusSearch);
     if (resetView) drawDetail();
+    if (hadActiveFilters) {
+      announceSearchStatus("Filtros limpos.", "cleared");
+    }
   }
 
   const quickTitle = h("input", {
@@ -1593,7 +1617,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         } else {
           drawDetail();
           void loadSelectedNote(hit.id).then(() => {
-            if (!left && selected === hit.id) {
+            if (!left && selected === hit.id && tab === "transcript") {
               scrollToHighlightedLine();
             }
           });
@@ -1621,14 +1645,23 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     if (typing) search.focus();
 
     if (isSearchActive() && searchState !== "fallback") {
-      redrawPreservingFocus(itemsWrap, () => renderSearchHits(searchHits));
+      const hits = searchHits;
+      redrawPreservingFocus(itemsWrap, () => renderSearchHits(hits));
       renderedItemNodes.clear();
       renderedItemIds = [];
       renderedItemDays = [];
       renderedSelectedId = showPersonas ? null : selected;
       renderedWorking = new Set(state.working);
       renderedRecordingForItems = state.recording;
+      if (searchState === "ready") {
+        const sig = `hits:${view}:${originFilter}:${dateFilter.trim()}:${query.trim()}:${hits.length}`;
+        announceSearchStatus(formatSearchResultCount(hits.length), sig);
+      }
       return;
+    }
+
+    if (!isSearchActive()) {
+      lastAnnouncedSearchStatus = null;
     }
 
     if (searchState === "fallback" && query.trim() && !allNotesHydrated) {
@@ -1643,6 +1676,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         matchesDateFilter(x, dateFilter) &&
         noteSummaryMatches(x, query),
     );
+    if (
+      isSearchActive() &&
+      searchState === "fallback" &&
+      (listLoaded || !listLoadError)
+    ) {
+      const sig = `fallback:${view}:${originFilter}:${dateFilter.trim()}:${query.trim()}:${filtered.length}`;
+      announceSearchStatus(formatSearchResultCount(filtered.length), sig);
+    }
     const nextIds = filtered.map((n) => n.id);
     const nextDays = filtered.map((n) => new Date(n.start).toDateString());
     const nextSelectedId = showPersonas ? null : selected;
@@ -1718,7 +1759,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         : "notes-search-status",
       "data-search-state": searchState,
       text: searchStatusText(hits),
-      dedupeKey: "notes:search-status",
+      silent: true,
     };
     if (isSearching) statusAttrs["aria-busy"] = "true";
     itemsWrap.append(statusBanner(statusAttrs));
@@ -4796,13 +4837,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       ? h("div", { class: "notes-line-said-row" }, saidEl, lineEditBtn)
       : saidEl;
     const bodyChildren: (HTMLElement | null)[] = [whoEl, saidNode, slot];
+    const isSearchMatch = Boolean(
+      highlightedLineId && line.id === highlightedLineId,
+    );
     const lineAttrs: Parameters<typeof h>[1] = {
-      class:
-        highlightedLineId && line.id === highlightedLineId
-          ? "hub-line is-search-match"
-          : "hub-line",
+      class: isSearchMatch ? "hub-line is-search-match" : "hub-line",
     };
     if (line.id) lineAttrs["data-line-id"] = line.id;
+    if (isSearchMatch) {
+      lineAttrs.tabindex = "-1";
+      lineAttrs["aria-current"] = "location";
+    }
     const el = h(
       "div",
       lineAttrs,
