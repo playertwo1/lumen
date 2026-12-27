@@ -3460,10 +3460,12 @@ pub fn personas_set_comment_settings(
     enable_character_comment: bool,
     max_comment_characters: usize,
 ) -> Result<personas::PersonasState, String> {
-    personas::save_comment_settings(personas::CommentSettings {
+    let settings = personas::CommentSettings {
         enable_character_comment,
         max_comment_characters,
-    })?;
+    };
+    personas::save_comment_settings(settings.clone())?;
+    crate::tasks::enqueue_comment_settings_sync(&app, &settings)?;
     let _ = app.emit_to(crate::HUB_LABEL, "personas-changed", ());
     Ok(personas::load_state())
 }

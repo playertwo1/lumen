@@ -88,7 +88,13 @@ impl EntityHandler for NoteSyncHandler {
         "note"
     }
 
-    fn apply(&self, _envelope: &SyncEnvelopeV11, _seq: u64, _now_ms: i64) -> Result<bool, String> {
+    fn apply(
+        &self,
+        _envelope: &SyncEnvelopeV11,
+        _seq: u64,
+        _now_ms: i64,
+        _store: &mut super::store::TaskStore,
+    ) -> Result<bool, String> {
         Ok(false)
     }
 }
@@ -853,8 +859,9 @@ mod tests {
 
         // Receptor de `note` no Lumen ignora sem erro nem alteração.
         let handler = NoteSyncHandler;
+        let mut task_store = crate::tasks::store::TaskStore::load_at(dir.clone());
         assert_eq!(handler.entity_type(), "note");
-        assert!(!handler.apply(&env, 1, now_ms).unwrap());
+        assert!(!handler.apply(&env, 1, now_ms, &mut task_store).unwrap());
 
         let _ = fs::remove_dir_all(&dir);
     }

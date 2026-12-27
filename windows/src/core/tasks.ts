@@ -183,9 +183,15 @@ export interface TaskSyncStatus {
   unsynced_item_ids: string[];
 }
 
+export interface TodoShortcutsSyncStatus {
+  blocked: boolean;
+  warning: string | null;
+}
+
 export interface TasksSnapshot {
   items: TodoItem[];
   shortcuts: TodoShortcutSettings;
+  shortcuts_sync?: TodoShortcutsSyncStatus;
   windows_notifications_available: boolean;
   voice_ready: boolean;
   recording: boolean;
