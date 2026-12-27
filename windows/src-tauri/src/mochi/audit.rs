@@ -178,14 +178,13 @@ impl AuditLog {
 
 /// Higieniza e mascara caminhos pessoais e possíveis segredos em textos de resumo/erro.
 pub fn redact_summary(raw: &str) -> String {
-    let normalized = normalize_controls_and_spaces(raw);
-    if normalized.is_empty() {
-        return String::new();
-    }
+    truncate_chars(&redact_unbounded(raw), MAX_SUMMARY_CHARS)
+}
 
-    let redacted = scan_and_redact(&normalized);
-    let collapsed = collapse_spaces(&redacted);
-    truncate_chars(&collapsed, MAX_SUMMARY_CHARS)
+/// A mesma máscara de `redact_summary`, sem o limite de tamanho.
+pub(crate) fn redact_unbounded(raw: &str) -> String {
+    let normalized = normalize_controls_and_spaces(raw);
+    collapse_spaces(&scan_and_redact(&normalized))
 }
 
 fn sanitize_tool_id_for_audit(tool_id: &str) -> String {

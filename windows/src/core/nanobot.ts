@@ -9,8 +9,25 @@ import type {
   NanobotToolCallEvent,
 } from "./bridge";
 
+export type NanobotDelegationDecision = "allow" | "deny";
+
+const EXTERNAL_DELEGATION_TOOLS = new Set([
+  "propor_delegacao",
+  "propor_instrucao_sessao",
+  "encerrar_sessao_agente",
+]);
+
+export function isExternalDelegationTool(
+  tool: string | null | undefined,
+): boolean {
+  return typeof tool === "string" && EXTERNAL_DELEGATION_TOOLS.has(tool);
+}
+
 export interface NanobotDelegationCard extends NanobotDelegationEvent {
   shownAt: number;
+  afterMessageId?: string | null;
+  submittingDecision?: NanobotDelegationDecision | null;
+  submitError?: string | null;
 }
 
 export interface NanobotToolCall {
@@ -73,11 +90,22 @@ export function hydrateNanobotDelegations(
 ): NanobotDelegationCard[] {
   if (incoming == null) return prev;
   if (incoming.length === 0) return [];
-  const shownById = new Map(prev.map((d) => [d.propostaId, d.shownAt]));
-  return incoming.map((ev) => ({
-    ...ev,
-    shownAt: shownById.get(ev.propostaId) ?? now,
-  }));
+  const prevById = new Map(prev.map((d) => [d.propostaId, d]));
+  return incoming.map((ev) => {
+    const existing = prevById.get(ev.propostaId);
+    const pending = ev.status === "pending";
+    return {
+      ...ev,
+      pasta: ev.pasta || existing?.pasta || "",
+      tarefa: ev.tarefa || existing?.tarefa || "",
+      shownAt: existing?.shownAt ?? now,
+      afterMessageId: existing?.afterMessageId ?? null,
+      submittingDecision: pending
+        ? (existing?.submittingDecision ?? null)
+        : null,
+      submitError: pending ? (existing?.submitError ?? null) : null,
+    };
+  });
 }
 
 const MAX_TOOL_CALLS = 20;
@@ -117,18 +145,36 @@ function upsertDelegation(
   list: NanobotDelegationCard[],
   ev: NanobotDelegationEvent,
   now: number,
+  afterMessageId: string | null,
 ): NanobotDelegationCard[] {
   const idx = list.findIndex((item) => item.propostaId === ev.propostaId);
+  const pending = ev.status === "pending";
   if (idx >= 0) {
     const existing = list[idx];
     const next = list.slice();
     next[idx] = {
       ...ev,
+      pasta: ev.pasta || existing.pasta,
+      tarefa: ev.tarefa || existing.tarefa,
       shownAt: existing.shownAt,
+      afterMessageId: existing.afterMessageId ?? afterMessageId,
+      submittingDecision: pending
+        ? (existing.submittingDecision ?? null)
+        : null,
+      submitError: pending ? (existing.submitError ?? null) : null,
     };
     return next;
   }
-  const next = [...list, { ...ev, shownAt: now }];
+  const next = [
+    ...list,
+    {
+      ...ev,
+      shownAt: now,
+      afterMessageId,
+      submittingDecision: null,
+      submitError: null,
+    },
+  ];
   return next.length > 10 ? next.slice(next.length - 10) : next;
 }
 
@@ -216,9 +262,15 @@ export function applyNanobotEvent(
   }
   if (event.kind === "delegation_status") {
     if (!event.delegation) return state;
+    const anchorId = state.messages.at(-1)?.id ?? null;
     return {
       ...state,
-      delegations: upsertDelegation(state.delegations, event.delegation, now),
+      delegations: upsertDelegation(
+        state.delegations,
+        event.delegation,
+        now,
+        anchorId,
+      ),
     };
   }
   if (event.kind === "done") {
