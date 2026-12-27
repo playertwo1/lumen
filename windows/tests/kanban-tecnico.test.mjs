@@ -1652,8 +1652,14 @@ test("applyTechMove preserva override em falha de conclusão e recarrega tarefas
           d.getAttribute("data-tech-card") === "true" &&
           d.getAttribute("data-origin-id") === id,
       );
-  assert.equal(findTechCard("t-exec").getAttribute("data-tech-column"), "executando");
-  assert.equal(findTechCard("s-exec").getAttribute("data-tech-column"), "executando");
+  assert.equal(
+    findTechCard("t-exec").getAttribute("data-tech-column"),
+    "executando",
+  );
+  assert.equal(
+    findTechCard("s-exec").getAttribute("data-tech-column"),
+    "executando",
+  );
 
   // Falha em TasksBridge.toggleDone(true): override em executando é mantido.
   const selTaskDone = page
@@ -1662,7 +1668,10 @@ test("applyTechMove preserva override em falha de conclusão e recarrega tarefas
   selTaskDone.value = "concluido";
   selTaskDone.fire("change");
   await flush();
-  assert.equal(findTechCard("t-exec").getAttribute("data-tech-column"), "executando");
+  assert.equal(
+    findTechCard("t-exec").getAttribute("data-tech-column"),
+    "executando",
+  );
 
   // Falha em KanbanBridge.move: override em executando é mantido.
   const selCardDone = page
@@ -1671,7 +1680,10 @@ test("applyTechMove preserva override em falha de conclusão e recarrega tarefas
   selCardDone.value = "concluido";
   selCardDone.fire("change");
   await flush();
-  assert.equal(findTechCard("s-exec").getAttribute("data-tech-column"), "executando");
+  assert.equal(
+    findTechCard("s-exec").getAttribute("data-tech-column"),
+    "executando",
+  );
 
   // Tarefa concluída -> adiar: toggleDone(false) salva e snooze falha -> recarrega tasks_state.
   const readsBefore = tasksStateReads;
@@ -1683,7 +1695,10 @@ test("applyTechMove preserva override em falha de conclusão e recarrega tarefas
   await flush();
   assert.ok(tasksStateReads > readsBefore, "deve recarregar tasks_state");
   assert.equal(todoState.find((t) => t.id === "t-done").done, false);
-  assert.equal(findTechCard("t-done").getAttribute("data-tech-column"), "pronto");
+  assert.equal(
+    findTechCard("t-done").getAttribute("data-tech-column"),
+    "pronto",
+  );
 });
 
 test("Hub Técnico não oferece Reabrir nem seletor de mover para Orbit concluído/adiado e recusa atalho", async (t) => {
@@ -1747,7 +1762,9 @@ test("Hub Técnico não oferece Reabrir nem seletor de mover para Orbit concluí
     assert.equal(
       page
         .find("button")
-        .find((b) => b.getAttribute("data-focus-key") === `kb-tech-reopen-${id}`),
+        .find(
+          (b) => b.getAttribute("data-focus-key") === `kb-tech-reopen-${id}`,
+        ),
       undefined,
     );
     assert.equal(

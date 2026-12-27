@@ -4,6 +4,8 @@
 //! Versões e `updated_at` ficam em `sync_preferences_v11.json` no diretório de sync,
 //! preservando integralmente o formato de `shortcut_settings.json` e `comment_settings.json`.
 
+#![allow(dead_code)]
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -15,9 +17,7 @@ use super::store::TaskStore;
 use super::sync::new_uuid_v4;
 use super::sync_store_common::{begin_room_change, load_json_state, persist_json_state};
 use super::sync_v11::{EntityHandler, SyncV11Store};
-use crate::notes::personas::{
-    load_comment_settings_in, save_comment_settings_in, CommentSettings,
-};
+use crate::notes::personas::{load_comment_settings_in, save_comment_settings_in, CommentSettings};
 use crate::sync_contract::{
     parse_entity, CommentSettingsPreference, ContractError, OriginRole, SyncEnvelopeV11,
     SyncPayload, TodoShortcutsPreference, COMMENT_SETTINGS_ID, TODO_SHORTCUTS_ID,
@@ -426,7 +426,9 @@ fn validate_local_time_shortcuts(settings: &TodoShortcutSettings) -> Result<(), 
     times.sort_unstable();
     times.dedup();
     if times.len() != 3 || times.iter().any(|&m| m > 1439) {
-        return Err("time_shortcuts_minutes precisa ter exatamente 3 valores distintos em 0..=1439.".into());
+        return Err(
+            "time_shortcuts_minutes precisa ter exatamente 3 valores distintos em 0..=1439.".into(),
+        );
     }
     Ok(())
 }
@@ -442,7 +444,9 @@ fn build_todo_shortcuts_wire(
     TodoShortcutsPreference::from_local(&normalized, version).map_err(|e| e.to_string())
 }
 
-fn todo_shortcuts_from_wire(pref: &TodoShortcutsPreference) -> Result<TodoShortcutSettings, String> {
+fn todo_shortcuts_from_wire(
+    pref: &TodoShortcutsPreference,
+) -> Result<TodoShortcutSettings, String> {
     let mut dates = Vec::new();
     for raw in &pref.enabled_date_shortcuts {
         let parsed = match raw.as_str() {
@@ -456,8 +460,8 @@ fn todo_shortcuts_from_wire(pref: &TodoShortcutsPreference) -> Result<TodoShortc
             dates.push(parsed);
         }
     }
-    let default_alert_minutes =
-        i32::try_from(pref.default_alert_minutes).map_err(|_| "default_alert_minutes fora do limite".to_string())?;
+    let default_alert_minutes = i32::try_from(pref.default_alert_minutes)
+        .map_err(|_| "default_alert_minutes fora do limite".to_string())?;
     let settings = TodoShortcutSettings {
         enabled_date_shortcuts: dates,
         time_shortcuts_minutes: pref.time_shortcuts_minutes.clone(),
@@ -481,10 +485,14 @@ mod tests {
         Credentials, MailboxAckResponse, MailboxEnvelopeItem, MailboxHttpError,
         MailboxListResponse, MailboxPostOutcome, MailboxStatsResponse, Target,
     };
-    use crate::phone_link::relay_crypto::{base64url_encode, k_mailbox, open_mailbox, seal_mailbox, MailboxRole, PairingKey};
-    use crate::tasks::sync::{MailboxTransport, SyncStore};
-    use crate::tasks::sync_v11::{run_sync_cycle_v11, SyncHandlerRegistry, SyncV11Config, SyncV11CycleOutcome};
+    use crate::phone_link::relay_crypto::{
+        base64url_encode, k_mailbox, open_mailbox, seal_mailbox, MailboxRole, PairingKey,
+    };
     use crate::sync_contract::PeerInfo;
+    use crate::tasks::sync::{MailboxTransport, SyncStore};
+    use crate::tasks::sync_v11::{
+        run_sync_cycle_v11, SyncHandlerRegistry, SyncV11Config, SyncV11CycleOutcome,
+    };
     use serde_json::{json, Value};
     use std::fs;
 
@@ -730,6 +738,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn run_cycle(
         store: &mut TaskStore,
         sync: &mut SyncStore,
@@ -749,7 +758,11 @@ mod tests {
             &config,
             registry,
             now_ms,
-            |f: &mut dyn FnMut(&mut TaskStore, &mut SyncStore, &mut SyncV11Store) -> Result<(), String>| {
+            |f: &mut dyn FnMut(
+                &mut TaskStore,
+                &mut SyncStore,
+                &mut SyncV11Store,
+            ) -> Result<(), String>| {
                 let mut g = cell.lock().unwrap();
                 let (ref mut st, ref mut sy, ref mut sv) = *g;
                 f(st, sy, sv)
@@ -881,7 +894,8 @@ mod tests {
     }
 
     #[test]
-    fn first_encounter_phone_wins_even_with_older_timestamp_and_lumen_waits_for_initial_sync_done() {
+    fn first_encounter_phone_wins_even_with_older_timestamp_and_lumen_waits_for_initial_sync_done()
+    {
         let dirs = TestDirs::new("first-encounter");
         let now = 1_798_000_000_000;
         let (target, creds) = test_creds(72);
@@ -1033,7 +1047,10 @@ mod tests {
             .unwrap()
             .apply_remote_envelope(&tie_loser)
             .unwrap());
-        assert_eq!(load_comment_settings_in(&dirs.personas_dir).max_comment_characters, 9);
+        assert_eq!(
+            load_comment_settings_in(&dirs.personas_dir).max_comment_characters,
+            9
+        );
 
         let tie_winner = SyncEnvelopeV11 {
             device_id: "dev-zzz".into(),
@@ -1059,8 +1076,7 @@ mod tests {
         );
         let mut pref_store = pref_store;
 
-        let newest =
-            phone_comment_settings_env("mut-stale-02", 5, "2026-12-25T14:00:00Z", true, 8);
+        let newest = phone_comment_settings_env("mut-stale-02", 5, "2026-12-25T14:00:00Z", true, 8);
         assert!(pref_store.apply_remote_envelope(&newest).unwrap());
 
         // Timestamp menor -> recusado.
