@@ -68,6 +68,10 @@ export function contasAgentesSecao(ativa: () => boolean): {
   const sugestaoPorAgente = new Map<string, SugestaoContaVisao>();
   const sugestaoSeq = new Map<string, number>();
   let visaoSeq = 0;
+  let reservaSeq = 0;
+  let erroReserva: string | null = null;
+  /** As contas não carregaram: esse erro vale mais que o da reserva e não é trocado por ele. */
+  let contasFalharam = false;
 
   async function consultarSugestao(
     agente: string,
@@ -103,7 +107,11 @@ export function contasAgentesSecao(ativa: () => boolean): {
       preserveFocusAroundRedraw(lista, desenhar);
       return;
     }
-    aviso.clear();
+    if (erroReserva) {
+      aviso.show(erroReserva, { force: true });
+    } else {
+      aviso.clear();
+    }
     sugestaoPorAgente.set(agente, res.value);
     preserveFocusAroundRedraw(lista, desenhar);
   }
@@ -373,8 +381,9 @@ export function contasAgentesSecao(ativa: () => boolean): {
   }
 
   function salvarReserva(base: number, ajusteManual?: number | null) {
+    const seqReserva = ++reservaSeq;
     return ContasBridge.definirReserva(base, ajusteManual).then((res) => {
-      if (!ativa()) return;
+      if (!ativa() || seqReserva !== reservaSeq) return;
       if (!res.ok) {
         aviso.show(res.error, { force: true });
         return;
@@ -385,6 +394,7 @@ export function contasAgentesSecao(ativa: () => boolean): {
         });
         return;
       }
+      erroReserva = null;
       aviso.clear();
       reserva = res.value;
       for (const [agente, perfil] of perfilSelecionado) {
@@ -394,9 +404,20 @@ export function contasAgentesSecao(ativa: () => boolean): {
         }
       }
       preserveFocusAroundRedraw(lista, desenhar);
-      const seq = ++visaoSeq;
-      return ContasBridge.visao().then((visaoRes) => receber(visaoRes, seq));
+      const seqVisao = ++visaoSeq;
+      return ContasBridge.visao().then((visaoRes) =>
+        receber(visaoRes, seqVisao),
+      );
     });
+  }
+
+  function lerInteiroNaFaixa(bruto: string, maxima: number): number | null {
+    if (!/^\d+$/.test(bruto)) return null;
+    const parsed = Number(bruto);
+    if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > maxima) {
+      return null;
+    }
+    return parsed;
   }
 
   function blocoReserva(r: ReservaVisao): HTMLElement {
@@ -422,9 +443,8 @@ export function contasAgentesSecao(ativa: () => boolean): {
       "aria-label": t("Manual override (optional)"),
     }) as HTMLInputElement;
     const aplicar = () => {
-      const bruto = input.value.trim();
-      const parsed = bruto === "" ? Number.NaN : Math.round(Number(bruto));
-      if (!Number.isFinite(parsed) || parsed < 0 || parsed > r.maxima) {
+      const parsed = lerInteiroNaFaixa(input.value.trim(), r.maxima);
+      if (parsed === null) {
         aviso.show(
           t("The reserve must be between 0 and {max}.", {
             max: String(r.maxima),
@@ -441,12 +461,8 @@ export function contasAgentesSecao(ativa: () => boolean): {
       const brutoManual = inputManual.value.trim();
       let parsedManual: number | null = null;
       if (brutoManual !== "") {
-        const numManual = Math.round(Number(brutoManual));
-        if (
-          !Number.isFinite(numManual) ||
-          numManual < 0 ||
-          numManual > r.maxima
-        ) {
+        const numManual = lerInteiroNaFaixa(brutoManual, r.maxima);
+        if (numManual === null) {
           aviso.show(
             t("The manual override must be between 0 and {max}.", {
               max: String(r.maxima),
@@ -553,12 +569,21 @@ export function contasAgentesSecao(ativa: () => boolean): {
     for (const a of v.agentes) lista.append(cartao(a));
   }
 
-  function receberReserva(resultado: AskResult<ReservaVisao>) {
-    if (!ativa()) return;
-    if (resultado.ok && visaoReservaValida(resultado.value)) {
-      reserva = resultado.value;
-      if (visao) preserveFocusAroundRedraw(lista, desenhar);
+  function receberReserva(resultado: AskResult<ReservaVisao>, seq: number) {
+    if (!ativa() || seq !== reservaSeq) return;
+    if (!resultado.ok) {
+      erroReserva = resultado.error;
+      if (!contasFalharam) aviso.show(erroReserva, { force: true });
+      return;
     }
+    if (!visaoReservaValida(resultado.value)) {
+      erroReserva = t("Could not load agent accounts right now. Try again.");
+      if (!contasFalharam) aviso.show(erroReserva, { force: true });
+      return;
+    }
+    erroReserva = null;
+    reserva = resultado.value;
+    if (visao) preserveFocusAroundRedraw(lista, desenhar);
   }
 
   function receber(
@@ -567,6 +592,7 @@ export function contasAgentesSecao(ativa: () => boolean): {
     agentesAfetados?: readonly string[],
   ): Promise<void> {
     if (!ativa() || seq !== visaoSeq) return Promise.resolve();
+    contasFalharam = !resultado.ok || !visaoContasValida(resultado.value);
     if (!resultado.ok) {
       aviso.show(resultado.error, { force: true });
       // Volta os controles para o que a última resposta boa mostrou (um interruptor já mudou de cara).
@@ -579,7 +605,11 @@ export function contasAgentesSecao(ativa: () => boolean): {
       });
       return Promise.resolve();
     }
-    aviso.clear();
+    if (erroReserva) {
+      aviso.show(erroReserva, { force: true });
+    } else {
+      aviso.clear();
+    }
     visao = resultado.value;
     const agentesPresentes = new Set(visao.agentes.map((a) => a.agente));
     for (const agente of sugestaoPorAgente.keys()) {
@@ -609,10 +639,11 @@ export function contasAgentesSecao(ativa: () => boolean): {
   return {
     el,
     reload: () => {
-      const seq = ++visaoSeq;
+      const seqVisao = ++visaoSeq;
+      const seqReserva = ++reservaSeq;
       return Promise.all([
-        ContasBridge.visao().then((res) => receber(res, seq)),
-        ContasBridge.reserva().then(receberReserva),
+        ContasBridge.visao().then((res) => receber(res, seqVisao)),
+        ContasBridge.reserva().then((res) => receberReserva(res, seqReserva)),
       ]).then(() => {});
     },
   };

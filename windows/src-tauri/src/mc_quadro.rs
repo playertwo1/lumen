@@ -642,13 +642,21 @@ pub(crate) fn wip_limit_do_projeto(env: &EnvelopeMc, repo: &str) -> u32 {
         .unwrap_or(DEFAULT_WIP_LIMIT)
 }
 
-pub(crate) fn ativas_no_projeto(env: &EnvelopeMc, repo: &str, ignorar_task_id: &str) -> u32 {
+pub(crate) fn ativas_no_projeto(
+    env: &EnvelopeMc,
+    repo: &str,
+    ignorar_task_id: &str,
+    agora: i64,
+) -> u32 {
     env.tarefas
         .iter()
         .filter(|t| {
             t.task_id != ignorar_task_id
                 && t.project_repo.eq_ignore_ascii_case(repo)
-                && (t.estado == EstadoTarefa::Executando || t.reserva.is_some())
+                && (t.estado == EstadoTarefa::Executando
+                    || t.reserva
+                        .as_ref()
+                        .is_some_and(|r| !reserva_expirada(r, agora)))
                 && !matches!(t.estado, EstadoTarefa::Concluido | EstadoTarefa::Cancelado)
         })
         .count() as u32
@@ -952,7 +960,6 @@ pub fn reservar_com_lease_em_memoria(
             motivo: "delegacao_bloqueante".into(),
         });
     }
-    let mut substituindo_expirada = false;
     if let Some(res) = &env.tarefas[idx].reserva {
         let vencida = reserva_expirada(res, agora);
         if res.titular_id == titular && !vencida {
@@ -969,19 +976,16 @@ pub fn reservar_com_lease_em_memoria(
                 motivo: "titular_conectado".into(),
             });
         }
-        substituindo_expirada = true;
     }
 
-    if !substituindo_expirada {
-        let repo = env.tarefas[idx].project_repo.clone();
-        let limite = wip_limit_do_projeto(env, &repo);
-        let em_andamento = ativas_no_projeto(env, &repo, task_id);
-        if em_andamento >= limite {
-            return Err(ErroReserva::WipExcedido {
-                limite,
-                atual: em_andamento,
-            });
-        }
+    let repo = env.tarefas[idx].project_repo.clone();
+    let limite = wip_limit_do_projeto(env, &repo);
+    let em_andamento = ativas_no_projeto(env, &repo, task_id, agora);
+    if em_andamento >= limite {
+        return Err(ErroReserva::WipExcedido {
+            limite,
+            atual: em_andamento,
+        });
     }
 
     let nova_versao = env.tarefas[idx].version.saturating_add(1);
@@ -3819,5 +3823,125 @@ mod tests {
         assert_eq!(res.geracao, 0);
         assert_eq!(leitura.envelope.tarefas[0].geracao_reserva_atual, 0);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn mcp_lease_expirado_libera_wip_e_substituicao_revalida_limite() {
+        let mut env = EnvelopeMc {
+            projetos: vec![ProjetoRegra {
+                repo: "dono/piloto".into(),
+                wip_limit: 1,
+                mcp_habilitado: true,
+                ..Default::default()
+            }],
+            tarefas: vec![
+                tarefa_base("t-1", "dono/piloto"),
+                tarefa_base("t-2", "dono/piloto"),
+            ],
+            ..EnvelopeMc::default()
+        };
+
+        // Reserva MCP em t-1 com lease de 60s (vence em t = 61_000).
+        let t1_res = reservar_com_lease_em_memoria(
+            &mut env,
+            "t-1",
+            "mcp-a",
+            "mcp",
+            1,
+            Some(60_000),
+            false,
+            false,
+            false,
+            1_000,
+        )
+        .unwrap();
+        assert_eq!(t1_res.geracao_reserva_atual, 1);
+
+        // Enquanto o lease está ativo, t-1 ocupa a vaga WIP e bloqueia t-2.
+        assert_eq!(ativas_no_projeto(&env, "dono/piloto", "", 60_999), 1);
+        let err_ativo = reservar_com_lease_em_memoria(
+            &mut env,
+            "t-2",
+            "mcp-b",
+            "mcp",
+            1,
+            Some(60_000),
+            false,
+            false,
+            false,
+            60_999,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err_ativo,
+            ErroReserva::WipExcedido {
+                limite: 1,
+                atual: 1
+            }
+        ));
+
+        // Quando o lease de t-1 vence, o WIP é liberado sem mutar t-1.reserva.
+        assert_eq!(ativas_no_projeto(&env, "dono/piloto", "", 61_000), 0);
+        assert!(env.tarefas[0].reserva.is_some());
+        assert_eq!(env.tarefas[0].geracao_reserva_atual, 1);
+
+        // t-2 consegue assumir a vaga liberada.
+        let t2_res = reservar_com_lease_em_memoria(
+            &mut env,
+            "t-2",
+            "mcp-b",
+            "mcp",
+            1,
+            Some(60_000),
+            false,
+            false,
+            false,
+            61_000,
+        )
+        .unwrap();
+        assert_eq!(t2_res.geracao_reserva_atual, 1);
+
+        // Tentar substituir o lease expirado de t-1 agora respeita o limite WIP (evita overcommit).
+        let err_subst = reservar_com_lease_em_memoria(
+            &mut env,
+            "t-1",
+            "hub-dono",
+            "manual",
+            t1_res.version,
+            None,
+            false,
+            false,
+            false,
+            61_001,
+        )
+        .unwrap_err();
+        assert!(matches!(
+            err_subst,
+            ErroReserva::WipExcedido {
+                limite: 1,
+                atual: 1
+            }
+        ));
+
+        // Depois que t-2 também vence, t-1 pode ser reservada com geração monotônica.
+        let t1_novo = reservar_com_lease_em_memoria(
+            &mut env,
+            "t-1",
+            "hub-dono",
+            "manual",
+            t1_res.version,
+            None,
+            false,
+            false,
+            false,
+            121_000,
+        )
+        .unwrap();
+        assert_eq!(t1_novo.geracao_reserva_atual, 2);
+        assert_eq!(t1_novo.reserva.as_ref().unwrap().geracao, 2);
+
+        // Tarefa em Executando com lease expirado continua contando para WIP.
+        env.tarefas[1].estado = EstadoTarefa::Executando;
+        assert_eq!(ativas_no_projeto(&env, "dono/piloto", "", 121_000), 2);
     }
 }
