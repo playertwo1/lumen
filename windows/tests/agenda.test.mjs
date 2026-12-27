@@ -611,15 +611,6 @@ test("a releitura de 60 s não tira o foco de um botão de fonte", async (t) => 
   ctx.onLeave();
 });
 
-const todayMiddayMs = () => {
-  const [y, m, d] = agenda
-    .dateIn(Date.now(), agenda.OWNER_ZONE)
-    .split("-")
-    .map(Number);
-  // 15:00 UTC = 12:00 em America/Sao_Paulo (UTC-3), evitando cruzar a meia-noite com +1h.
-  return Date.UTC(y, m - 1, d, 15, 0);
-};
-
 test("linhas da Agenda exibem Entrar só com link e Gravar reunião em todas as linhas", async (t) => {
   t.after(() => {
     internals.invoke = originalInvoke;
@@ -630,7 +621,7 @@ test("linhas da Agenda exibem Entrar só com link e Gravar reunião em todas as 
   // caiam sempre no mesmo dia no fuso do dono, mesmo quando o CI roda entre 23:00 e 23:59 BRT.
   t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 11, 25, 15, 0) });
   const calls = [];
-  const now = todayMiddayMs();
+  const now = Date.now();
   internals.invoke = async (cmd, args) => {
     if (cmd === "plugin:event|listen") return originalInvoke(cmd, args);
     if (cmd.startsWith("plugin:")) return undefined;
