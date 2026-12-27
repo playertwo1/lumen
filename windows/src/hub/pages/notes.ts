@@ -417,6 +417,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
   const SEARCH_DEBOUNCE_MS = 150;
   const SEARCH_LIMIT = 50;
+  const SEARCH_STATUS_THROTTLE_MS = 250;
+  const SEARCH_STATUS_COALESCE_KEY = "notes-search-status";
   let query = targetNote ? "" : (savedState?.query ?? "");
   let originFilter: NotesOriginFilter = targetNote
     ? "all"
@@ -432,10 +434,29 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   let searchBusy = false;
   let searchError: string | null = null;
   let searchFallbackActive = false;
-  let lastAnnouncedSearchKey: string | null = null;
+  let lastAnnouncedSearchStatus: string | null = null;
 
   const isSearchActive = () =>
     Boolean(query.trim() || originFilter !== "all" || dateFilter.trim());
+
+  function formatSearchResultCount(count: number): string {
+    if (count === 0) return "Nenhuma anotação encontrada.";
+    if (count === 1) return "1 anotação encontrada.";
+    if (searchHits !== null && count >= SEARCH_LIMIT) {
+      return `Mostrando os ${SEARCH_LIMIT} primeiros resultados. Refine a busca para ver mais.`;
+    }
+    return `${count} anotações encontradas.`;
+  }
+
+  function announceSearchStatus(message: string, signature: string): void {
+    if (left || lastAnnouncedSearchStatus === signature) return;
+    lastAnnouncedSearchStatus = signature;
+    announce(message, {
+      politeness: "polite",
+      throttleMs: SEARCH_STATUS_THROTTLE_MS,
+      coalesceKey: SEARCH_STATUS_COALESCE_KEY,
+    });
+  }
 
   function cancelSearchTimer() {
     if (searchTimer !== null) {
@@ -556,21 +577,6 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     target.focus?.({ preventScroll: true });
   }
 
-  function announceSearchResult(hits: NoteSearchHit[]): void {
-    const key = `${hits.length}|${hits.map((h) => `${h.id}:${h.lineId ?? ""}`).join(",")}`;
-    if (key === lastAnnouncedSearchKey) return;
-    lastAnnouncedSearchKey = key;
-    const msg =
-      hits.length === 0
-        ? "Nenhuma anotação encontrada."
-        : hits.length >= SEARCH_LIMIT
-          ? `Mostrando os ${SEARCH_LIMIT} primeiros resultados. Refine a busca para ver mais.`
-          : hits.length === 1
-            ? "1 anotação encontrada."
-            : `${hits.length} anotações encontradas.`;
-    announce(msg, { politeness: "polite", coalesceKey: "notes-search-count" });
-  }
-
   function runSearch(immediate = false): void {
     cancelSearchTimer();
     if (!isSearchActive()) {
@@ -579,7 +585,6 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       searchBusy = false;
       searchError = null;
       searchFallbackActive = false;
-      lastAnnouncedSearchKey = null;
       drawList();
       return;
     }
@@ -619,7 +624,6 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         searchHits = hits;
         searchError = null;
         searchFallbackActive = false;
-        announceSearchResult(hits);
       } else if (unavailable) {
         searchHits = null;
         searchError = null;
@@ -707,13 +711,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   dateInput.addEventListener("change", onDateFilterChange);
 
   function clearAllFilters(focusSearch = true, resetView = false): void {
+    const hadActiveFilters = isSearchActive() || (resetView && view !== "all");
     cancelSearchTimer();
     searchSeq++;
     searchBusy = false;
     searchHits = null;
     searchError = null;
     searchFallbackActive = false;
-    lastAnnouncedSearchKey = null;
     query = "";
     search.value = "";
     originFilter = "all";
@@ -724,6 +728,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     persistState();
     drawList(focusSearch);
     if (resetView) drawDetail();
+    if (hadActiveFilters) {
+      announceSearchStatus("Filtros limpos.", "cleared");
+    }
   }
 
   const quickTitle = h("input", {
@@ -1630,7 +1637,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         } else {
           drawDetail();
           void loadSelectedNote(hit.id).then(() => {
-            if (!left && selected === hit.id) {
+            if (!left && selected === hit.id && tab === "transcript") {
               scrollToHighlightedLine();
             }
           });
@@ -1683,16 +1690,23 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
 
     if (isSearchActive() && searchHits !== null) {
-      redrawPreservingFocus(itemsWrap, () =>
-        renderSearchHits(searchHits ?? []),
-      );
+      const hits = searchHits;
+      redrawPreservingFocus(itemsWrap, () => renderSearchHits(hits));
       renderedItemNodes.clear();
       renderedItemIds = [];
       renderedItemDays = [];
       renderedSelectedId = showPersonas ? null : selected;
       renderedWorking = new Set(state.working);
       renderedRecordingForItems = state.recording;
+      if (!searchBusy && searchTimer === null) {
+        const sig = `hits:${view}:${originFilter}:${dateFilter.trim()}:${query.trim()}:${hits.length}`;
+        announceSearchStatus(formatSearchResultCount(hits.length), sig);
+      }
       return;
+    }
+
+    if (!isSearchActive()) {
+      lastAnnouncedSearchStatus = null;
     }
 
     const inView =
@@ -1703,6 +1717,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         matchesDateFilter(x, dateFilter) &&
         noteSummaryMatches(x, query),
     );
+    if (
+      isSearchActive() &&
+      !searchBusy &&
+      searchTimer === null &&
+      (listLoaded || !listLoadError)
+    ) {
+      const sig = `fallback:${view}:${originFilter}:${dateFilter.trim()}:${query.trim()}:${filtered.length}`;
+      announceSearchStatus(formatSearchResultCount(filtered.length), sig);
+    }
     const nextIds = filtered.map((n) => n.id);
     const nextDays = filtered.map((n) => new Date(n.start).toDateString());
     const nextSelectedId = showPersonas ? null : selected;
@@ -4876,6 +4899,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       lineAttrs["aria-current"] = "location";
     }
     if (line.id) lineAttrs["data-line-id"] = line.id;
+    if (isSearchMatch) {
+      lineAttrs.tabindex = "-1";
+      lineAttrs["aria-current"] = "location";
+    }
     const el = h(
       "div",
       lineAttrs,

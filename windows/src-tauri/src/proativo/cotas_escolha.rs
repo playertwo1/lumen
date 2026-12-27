@@ -1,4 +1,3 @@
-#![allow(dead_code)] // AP05d: ligado na seleção real de conta (fatia seguinte)
 //! AP05d: adaptador da leitura de cotas do OpenUsage (`cotas_openusage`) para a entrada do núcleo de
 //! escolha (`escolha.rs`). Não abre processo novo: quem lê é `cotas_openusage::ler`. Aqui só se traduz.
 //!
