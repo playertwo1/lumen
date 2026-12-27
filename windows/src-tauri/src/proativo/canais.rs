@@ -1,9 +1,8 @@
-#![allow(dead_code)] // AP05x: ligado nas fatias seguintes
-                     // AP05b: continuidade de uma missão em outro canal. Núcleo puro, sem E/S: não envia, não lê disco
-                     // e não conhece a UI. Escolhe um único canal por aviso, registra entregas por identificador opaco,
-                     // revalida após falha confirmada, reconcilia entrega incerta antes de reenviar e aceita só a
-                     // primeira resposta válida. Fones conectados nunca concedem voz.
-                     // Tipos próprios: não depende de `silencio.rs`, que está em outro PR.
+// AP05b: continuidade de uma missão em outro canal. Núcleo puro, sem E/S: não envia, não lê disco
+// e não conhece a UI. Escolhe um único canal por aviso, registra entregas por identificador opaco,
+// revalida após falha confirmada, reconcilia entrega incerta antes de reenviar e aceita só a
+// primeira resposta válida. Fones conectados nunca concedem voz.
+// Tipos próprios: não depende de `silencio.rs`, que está em outro PR.
 
 use std::collections::BTreeMap;
 
@@ -14,12 +13,15 @@ pub enum Canal {
     /// Janela do Hub no PC. Só responde; não entra na ordem de entrega (`ORDEM`).
     Hub,
     Windows,
+    #[cfg(test)]
     Voz,
     WhatsAppProprio,
+    #[cfg(test)]
     SegundaMente,
 }
 
 /// Ordem fixa de preferência entre canais.
+#[cfg(test)]
 const ORDEM: [Canal; 5] = [
     Canal::Ilha,
     Canal::Windows,
@@ -140,6 +142,7 @@ pub struct Registro {
 }
 
 impl Registro {
+    #[cfg(test)]
     pub fn new() -> Self {
         Self::default()
     }
@@ -149,12 +152,9 @@ impl Registro {
     }
 
     /// Quantas ocorrências estão registradas.
+    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.ocorrencias.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.ocorrencias.is_empty()
     }
 
     /// Descarta as ocorrências de menor chave até restarem `max`. O chamador usa ids de largura
@@ -205,6 +205,7 @@ fn pode_usar(canal: Canal, perm: &Permissoes) -> bool {
         return false;
     }
     match canal {
+        #[cfg(test)]
         Canal::Voz => perm.voz_autorizada,
         _ => true,
     }
@@ -212,18 +213,17 @@ fn pode_usar(canal: Canal, perm: &Permissoes) -> bool {
 
 /// Canal privado: nada aparece na tela compartilhada nem é lido em voz alta.
 fn e_privado(canal: Canal) -> bool {
-    matches!(canal, Canal::WhatsAppProprio | Canal::SegundaMente)
+    match canal {
+        Canal::WhatsAppProprio => true,
+        #[cfg(test)]
+        Canal::SegundaMente => true,
+        _ => false,
+    }
 }
 
 /// Verdadeiro quando o aviso deve sair sem dado pessoal (tela compartilhada ou bloqueada).
 pub fn aviso_discreto(aviso: &Aviso, sit: &Situacao) -> bool {
     aviso.contem_dado_pessoal && (sit.compartilhando_tela || sit.tela_bloqueada)
-}
-
-/// Canais autorizados para a ação, na ordem de preferência. Em aprovação, os de aprovação
-/// habilitada vêm primeiro (o aviso pode sair por outro canal, mas a resposta vai ao PC).
-pub fn canais_por_acao(aviso: &Aviso, perm: &Permissoes) -> Vec<Canal> {
-    canais_na_ordem(aviso, perm, &ORDEM)
 }
 
 fn canais_na_ordem(aviso: &Aviso, perm: &Permissoes, ordem: &[Canal]) -> Vec<Canal> {
@@ -239,6 +239,7 @@ fn canais_na_ordem(aviso: &Aviso, perm: &Permissoes, ordem: &[Canal]) -> Vec<Can
 }
 
 /// Escolhe um único canal autorizado, ou aguarda, ou bloqueia (ordem global `ORDEM`).
+#[cfg(test)]
 pub fn escolher_canal(aviso: &Aviso, perm: &Permissoes, sit: &Situacao, agora_ms: i64) -> Escolha {
     escolher_canal_na_ordem(aviso, perm, sit, agora_ms, &ORDEM)
 }
@@ -268,8 +269,11 @@ pub fn escolher_canal_na_ordem(
         }
         match c {
             Canal::Ilha | Canal::Hub | Canal::Windows => !sit.fora_do_pc,
+            #[cfg(test)]
             Canal::Voz => !sit.em_reuniao,
-            Canal::WhatsAppProprio | Canal::SegundaMente => true,
+            Canal::WhatsAppProprio => true,
+            #[cfg(test)]
+            Canal::SegundaMente => true,
         }
     });
     match escolhido {
