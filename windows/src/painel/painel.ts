@@ -124,6 +124,7 @@ import {
   createNanobotPaneController,
   type NanobotPaneCallbacks,
   type NanobotPaneController,
+  patchNanobotStreamingText,
 } from "./nanobot";
 import {
   countdown,
@@ -1125,14 +1126,56 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let nanobotSeq = 0;
   let nanobotSendSeq = 0;
   let nanobotController: NanobotPaneController | null = null;
+  let nanobotDeltaRaf: number | null = null;
+  let nanobotDeltaPending = false;
+
+  function cancelNanobotDeltaFrame() {
+    if (
+      nanobotDeltaRaf != null &&
+      typeof globalThis.cancelAnimationFrame === "function"
+    ) {
+      globalThis.cancelAnimationFrame(nanobotDeltaRaf);
+    }
+    nanobotDeltaRaf = null;
+    nanobotDeltaPending = false;
+  }
+
+  function flushNanobotDelta() {
+    if (!shown || area !== "agentes" || !nanobotController) return;
+    if (patchNanobotStreamingText(body, st.nanobot)) {
+      nanobotController.followStreaming(st.nanobot);
+    } else {
+      draw();
+    }
+  }
+
+  function scheduleNanobotDeltaFrame() {
+    if (nanobotDeltaPending) return;
+    if (typeof globalThis.requestAnimationFrame === "function") {
+      nanobotDeltaPending = true;
+      const handle = globalThis.requestAnimationFrame(() => {
+        if (!nanobotDeltaPending) return;
+        nanobotDeltaRaf = null;
+        nanobotDeltaPending = false;
+        flushNanobotDelta();
+      });
+      if (nanobotDeltaPending) {
+        nanobotDeltaRaf = handle;
+      }
+      return;
+    }
+    flushNanobotDelta();
+  }
 
   function destroyNanobotController() {
+    cancelNanobotDeltaFrame();
     nanobotController?.destroy();
     nanobotController = null;
   }
 
   function syncNanobotPane(stick = false) {
     if (area !== "agentes") return;
+    cancelNanobotDeltaFrame();
     if (nanobotController) {
       nanobotController.sync(st.nanobot);
       if (stick) nanobotController.stickToBottom();
@@ -1178,10 +1221,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const seq = ++nanobotListenSeq;
     void onEvent<NanobotStreamEvent>("nanobot:event", (ev) => {
       if (!shown || seq !== nanobotListenSeq) return;
-      st.nanobot = applyNanobotEvent(st.nanobot, ev);
-      if (area === "agentes" && nanobotController) {
-        nanobotController.applyEvent(st.nanobot, ev);
+      const prev = st.nanobot;
+      const next = applyNanobotEvent(prev, ev);
+      st.nanobot = next;
+      if (next === prev || area !== "agentes" || !nanobotController) return;
+      if (ev.kind === "delta") {
+        scheduleNanobotDeltaFrame();
+        return;
       }
+      cancelNanobotDeltaFrame();
+      nanobotController.applyEvent(next, ev);
     }).then((unlisten) => {
       if (!shown || seq !== nanobotListenSeq) unlisten();
       else nanobotUnlisten = unlisten;
@@ -1189,6 +1238,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function stopNanobotListener() {
+    cancelNanobotDeltaFrame();
     nanobotListenSeq++;
     nanobotUnlisten?.();
     nanobotUnlisten = null;
@@ -6427,6 +6477,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function draw(explicitFocusKey?: string) {
+    cancelNanobotDeltaFrame();
     State.painelNanobotVisible = false;
     st.waDirty = false;
     st.tabSignature = currentTabSignature();
