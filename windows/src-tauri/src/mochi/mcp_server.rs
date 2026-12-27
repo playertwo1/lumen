@@ -6825,9 +6825,12 @@ mod tests {
         }
 
         let dir = TestDir::new("nb4-lock-precoce");
-        let projeto_dir = dir.path.join("repo-lock");
-        std::fs::create_dir_all(&projeto_dir).unwrap();
-        let pasta = projeto_dir.to_string_lossy().into_owned();
+        let projeto_dir_a = dir.path.join("repo-lock-a");
+        let projeto_dir_b = dir.path.join("repo-lock-b");
+        std::fs::create_dir_all(&projeto_dir_a).unwrap();
+        std::fs::create_dir_all(&projeto_dir_b).unwrap();
+        let pasta_a = projeto_dir_a.to_string_lossy().into_owned();
+        let pasta_b = projeto_dir_b.to_string_lossy().into_owned();
         let ep = dir.path.join(MCP_ENDPOINT_FILE_NAME);
         let runtime = test_runtime(&dir.path, ToolRegistry::with_default_tools());
 
@@ -6840,7 +6843,7 @@ mod tests {
 
         let sessoes = crate::sessao_agente::GerenciadorSessoes::default();
         let (snap_a, _) = sessoes
-            .registrar_e_preparar_primeiro_turno("codex", &pasta, "prop-a")
+            .registrar_e_preparar_primeiro_turno("codex", &pasta_a, "prop-a")
             .unwrap();
         let ses_a = snap_a.sessao_id;
         let _ = sessoes.finalizar_turno(
@@ -6854,7 +6857,7 @@ mod tests {
             },
         );
         let (snap_b, _) = sessoes
-            .registrar_e_preparar_primeiro_turno("claude", &pasta, "prop-b")
+            .registrar_e_preparar_primeiro_turno("claude", &pasta_b, "prop-b")
             .unwrap();
         let ses_b = snap_b.sessao_id;
         let _ = sessoes.finalizar_turno(
@@ -6867,7 +6870,6 @@ mod tests {
                 cli_session_id: Some("cli-b".to_string()),
             },
         );
-        let ses_a_runner = ses_a.clone();
 
         let mut delegacao = DelegacaoExternaState::production(None);
         delegacao.next_id = Arc::new(AtomicU64::new(10));
@@ -6875,9 +6877,9 @@ mod tests {
         delegacao.on_status = Some(Arc::new(move |ev| {
             eventos_c.lock().unwrap().push(ev);
         }));
-        delegacao.projetos_override = Some(vec![pasta.clone()]);
+        delegacao.projetos_override = Some(vec![pasta_a, pasta_b]);
         delegacao.turn_runner = Arc::new(move |turno, _instrucao| {
-            if turno.sessao_id == ses_a_runner {
+            if turno.cli_session_id.as_deref() == Some("cli-a") {
                 turn_a_started_c.store(true, Ordering::SeqCst);
                 while !release_a_c.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(10));
