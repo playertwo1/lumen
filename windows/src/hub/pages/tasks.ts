@@ -1391,6 +1391,18 @@ export async function tasksPage(
         }),
       );
     }
+    if (snap.todo_shortcuts_status?.blocked) {
+      const warningText =
+        snap.todo_shortcuts_status.warning ??
+        "Para sincronizar os atalhos do Todo, configure exatamente 3 horários distintos (00:00–23:59).";
+      syncBar.append(
+        statusBanner({
+          class: "tasks-sync-notice warn",
+          text: warningText,
+          dedupeKey: "tasks:shortcuts-sync-blocked",
+        }),
+      );
+    }
   }
 
   function renderBanners() {
@@ -1695,6 +1707,7 @@ export async function tasksPage(
       time_shortcuts_minutes: nextList,
     });
     snap = { ...snap, shortcuts: saved };
+    void reload();
     return saved;
   }
 
@@ -1710,6 +1723,7 @@ export async function tasksPage(
       time_shortcuts_minutes: nextList,
     });
     snap = { ...snap, shortcuts: saved };
+    void reload();
     return saved;
   }
 

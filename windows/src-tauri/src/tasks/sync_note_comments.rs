@@ -18,11 +18,9 @@
 //!
 //! Erros registrados em `last_error` nunca incluem conteúdo do usuário.
 
-#![allow(dead_code)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -33,7 +31,7 @@ use super::sync::{new_uuid_v4, room_tag};
 use super::sync_notes::NoteSyncStore;
 use super::sync_v11::{EntityHandler, SyncV11Store};
 use crate::notes::personas::NoteComment;
-use crate::notes::Note;
+use crate::notes::{Note, RemoteNoteOp};
 use crate::sync_contract::{
     parse_entity, OriginRole, SyncEnvelopeV11, SyncNoteComment, SyncPayload, Tombstone,
 };
@@ -404,8 +402,7 @@ impl NoteCommentSyncStore {
         if self.is_deleted(&wire.id) || self.has_known(&wire.id) {
             return Ok(false);
         }
-        let Some(created_ms) = rfc3339_ms(Some(&wire.created_at)).and_then(|ms| u64::try_from(ms).ok())
-        else {
+        let Some(created_ms) = comment_created_ms(&wire) else {
             self.state.last_error = Some("note_comment: created_at inválido".into());
             self.persist()?;
             return Ok(false);
@@ -416,15 +413,7 @@ impl NoteCommentSyncStore {
 
         let already_in_note = note.comments.iter().any(|c| c.id == wire.id);
         if !already_in_note {
-            note.comments.push(NoteComment {
-                id: wire.id.clone(),
-                character_id: wire.character_id,
-                character_name: wire.character_name,
-                author_kind: "user".to_string(),
-                content: wire.content,
-                reply_to_id: wire.reply_to_id,
-                created_at: created_ms,
-            });
+            note.comments.push(local_user_comment(&wire, created_ms));
             self.save_note_to_disk(&note)?;
         }
 
@@ -475,6 +464,70 @@ impl NoteCommentSyncStore {
         self.persist()?;
         Ok(true)
     }
+}
+
+fn comment_created_ms(wire: &SyncNoteComment) -> Option<u64> {
+    rfc3339_ms(Some(&wire.created_at)).and_then(|ms| u64::try_from(ms).ok())
+}
+
+fn local_user_comment(wire: &SyncNoteComment, created_ms: u64) -> NoteComment {
+    NoteComment {
+        id: wire.id.clone(),
+        character_id: wire.character_id.clone(),
+        character_name: wire.character_name.clone(),
+        author_kind: "user".to_string(),
+        content: wire.content.clone(),
+        reply_to_id: wire.reply_to_id.clone(),
+        created_at: created_ms,
+    }
+}
+
+/// Mudança de comentário já aplicada em disco, para repetir na memória das notas.
+pub fn note_op_from_envelope(envelope: &SyncEnvelopeV11) -> Option<RemoteNoteOp> {
+    match parse_entity(envelope).ok()? {
+        SyncPayload::NoteComment(wire) => Some(RemoteNoteOp::AddComment {
+            comment: local_user_comment(&wire, comment_created_ms(&wire)?),
+            note_id: wire.note_id,
+        }),
+        SyncPayload::Tombstone(tomb) => Some(RemoteNoteOp::DeleteComment {
+            note_id: tomb.note_id?,
+            comment_id: tomb.id,
+        }),
+        _ => None,
+    }
+}
+
+/// Troca `character_id` de `old_id` para `new_id` nos comentários de todas as notas em disco,
+/// gravando cada arquivo alterado de forma atômica (§9.5 / F12-06h).
+pub fn rename_persona_in_notes_on_disk(notes_dir: &Path, old_id: &str, new_id: &str) -> usize {
+    let Ok(entries) = fs::read_dir(notes_dir) else {
+        return 0;
+    };
+    let mut updated_notes = 0usize;
+    for entry in entries.flatten() {
+        let note_path = entry.path().join("note.json");
+        let Ok(raw) = fs::read_to_string(&note_path) else {
+            continue;
+        };
+        let Ok(mut note) = serde_json::from_str::<Note>(&raw) else {
+            continue;
+        };
+        let mut changed = false;
+        for comment in &mut note.comments {
+            if comment.character_id == old_id {
+                comment.character_id = new_id.to_string();
+                changed = true;
+            }
+        }
+        if changed {
+            if let Ok(bytes) = serde_json::to_vec_pretty(&note) {
+                if write_atomic(&note_path, &bytes).is_ok() {
+                    updated_notes += 1;
+                }
+            }
+        }
+    }
+    updated_notes
 }
 
 /// Handler de `entity_type = "note_comment"` para o motor comum (`SyncHandlerRegistry`).
@@ -632,7 +685,8 @@ mod tests {
             _for_role: MailboxRole,
             after_seq: u64,
             _limit: u32,
-        ) -> Result<MailboxListResponse, crate::phone_link::relay_client::MailboxHttpError> {
+        ) -> Result<MailboxListResponse, crate::phone_link::relay_client::MailboxHttpError>
+        {
             let messages: Vec<_> = self
                 .incoming
                 .lock()
@@ -663,7 +717,8 @@ mod tests {
             &self,
             _target: &Target,
             _creds: &Credentials,
-        ) -> Result<MailboxStatsResponse, crate::phone_link::relay_client::MailboxHttpError> {
+        ) -> Result<MailboxStatsResponse, crate::phone_link::relay_client::MailboxHttpError>
+        {
             Ok(MailboxStatsResponse {
                 pending_phone: 0,
                 revoked: false,
@@ -718,12 +773,25 @@ mod tests {
         // Nota ainda não sincronizada: comentários não saem.
         assert_eq!(
             cmt_sync
-                .enqueue_existing_comments_for_note(&synced_note, &note_sync, &mut v11, "dev-pc-01", now_ms)
+                .enqueue_existing_comments_for_note(
+                    &synced_note,
+                    &note_sync,
+                    &mut v11,
+                    "dev-pc-01",
+                    now_ms
+                )
                 .unwrap(),
             0
         );
         assert!(!cmt_sync
-            .enqueue_comment_created("note-local", &unsynced_comment, &note_sync, &mut v11, "dev-pc-01", now_ms)
+            .enqueue_comment_created(
+                "note-local",
+                &unsynced_comment,
+                &note_sync,
+                &mut v11,
+                "dev-pc-01",
+                now_ms
+            )
             .unwrap());
         assert!(v11.outbox().is_empty());
 
@@ -733,7 +801,13 @@ mod tests {
             .unwrap());
         assert_eq!(
             cmt_sync
-                .enqueue_existing_comments_for_note(&synced_note, &note_sync, &mut v11, "dev-pc-01", now_ms + 100)
+                .enqueue_existing_comments_for_note(
+                    &synced_note,
+                    &note_sync,
+                    &mut v11,
+                    "dev-pc-01",
+                    now_ms + 100
+                )
                 .unwrap(),
             1
         );
@@ -750,12 +824,21 @@ mod tests {
         assert_eq!(env.payload["author_kind"], "persona");
         assert_eq!(env.payload["note_id"], "note-synced");
         let created_at = env.payload["created_at"].as_str().unwrap();
-        assert!(created_at.ends_with(".123Z"), "esperado ISO UTC com ms: {created_at}");
+        assert!(
+            created_at.ends_with(".123Z"),
+            "esperado ISO UTC com ms: {created_at}"
+        );
 
         // Repetir chamada não duplica na outbox nem no estado.
         assert_eq!(
             cmt_sync
-                .enqueue_existing_comments_for_note(&synced_note, &note_sync, &mut v11, "dev-pc-01", now_ms + 200)
+                .enqueue_existing_comments_for_note(
+                    &synced_note,
+                    &note_sync,
+                    &mut v11,
+                    "dev-pc-01",
+                    now_ms + 200
+                )
                 .unwrap(),
             0
         );
@@ -772,7 +855,14 @@ mod tests {
             created_at: 1_766_000_001_007,
         };
         assert!(cmt_sync
-            .enqueue_comment_created("note-synced", &new_comment, &note_sync, &mut v11, "dev-pc-01", now_ms + 1_000)
+            .enqueue_comment_created(
+                "note-synced",
+                &new_comment,
+                &note_sync,
+                &mut v11,
+                "dev-pc-01",
+                now_ms + 1_000
+            )
             .unwrap());
         assert_eq!(v11.outbox().len(), 3);
         assert_eq!(v11.outbox()[2].envelope.payload["author_kind"], "persona");
@@ -784,7 +874,13 @@ mod tests {
         // Nota não sincronizada continua bloqueada.
         assert_eq!(
             cmt_sync
-                .enqueue_existing_comments_for_note(&unsynced_note, &note_sync, &mut v11, "dev-pc-01", now_ms + 2_000)
+                .enqueue_existing_comments_for_note(
+                    &unsynced_note,
+                    &note_sync,
+                    &mut v11,
+                    "dev-pc-01",
+                    now_ms + 2_000
+                )
                 .unwrap(),
             0
         );
@@ -818,7 +914,11 @@ mod tests {
             id: "dev-phone-01".to_string(),
             app: "segundamente".to_string(),
             app_version: "1.0.0".to_string(),
-            entity_types: vec!["task".to_string(), "note".to_string(), "note_comment".to_string()],
+            entity_types: vec![
+                "task".to_string(),
+                "note".to_string(),
+                "note_comment".to_string(),
+            ],
             chunks: true,
             initial_sync_done: None,
             version: 1,
@@ -834,7 +934,10 @@ mod tests {
         )));
 
         let mut registry = SyncHandlerRegistry::new();
-        registry.register(NoteCommentSyncHandler::new(cmt_sync.clone(), note_sync.clone()));
+        registry.register(NoteCommentSyncHandler::new(
+            cmt_sync.clone(),
+            note_sync.clone(),
+        ));
 
         let reply_env = SyncEnvelopeV11 {
             contract_version: 1,
@@ -868,8 +971,16 @@ mod tests {
         };
 
         let transport = MockTransport::default();
-        transport.incoming.lock().unwrap().push(seal_env(&creds, &reply_env, 1));
-        transport.incoming.lock().unwrap().push(seal_env(&creds, &replay_env, 2));
+        transport
+            .incoming
+            .lock()
+            .unwrap()
+            .push(seal_env(&creds, &reply_env, 1));
+        transport
+            .incoming
+            .lock()
+            .unwrap()
+            .push(seal_env(&creds, &replay_env, 2));
 
         let outcome = run_sync_cycle_v11(
             &target,
@@ -988,7 +1099,11 @@ mod tests {
             reply_to_id: Some("cmt-p1".to_string()),
             created_at: 1_766_000_000_200,
         };
-        let note = make_note("note-del", start_ms, vec![persona_cmt.clone(), user_cmt.clone()]);
+        let note = make_note(
+            "note-del",
+            start_ms,
+            vec![persona_cmt.clone(), user_cmt.clone()],
+        );
         write_note_on_disk(&notes_dir, &note);
 
         let mut v11 = SyncV11Store::load_at(sync_dir.clone());
@@ -1000,7 +1115,13 @@ mod tests {
             .unwrap());
         assert_eq!(
             cmt_sync
-                .enqueue_existing_comments_for_note(&note, &note_sync, &mut v11, "dev-pc-01", now_ms + 10)
+                .enqueue_existing_comments_for_note(
+                    &note,
+                    &note_sync,
+                    &mut v11,
+                    "dev-pc-01",
+                    now_ms + 10
+                )
                 .unwrap(),
             2
         );
@@ -1065,11 +1186,21 @@ mod tests {
         assert!(!cmt_sync
             .apply_remote_envelope(&recreate_env, &note_sync, now_ms + 40)
             .unwrap());
-        assert_eq!(read_note_from_disk(&notes_dir, "note-del").comments.len(), 1);
+        assert_eq!(
+            read_note_from_disk(&notes_dir, "note-del").comments.len(),
+            1
+        );
 
         // Lumen apaga o comentário do usuário: gera tombstone curto com `note_id`, `version: 2`, `deleted_at`.
         assert!(cmt_sync
-            .enqueue_comment_delete("note-del", "cmt-u1", &note_sync, &mut v11, "dev-pc-01", now_ms + 50)
+            .enqueue_comment_delete(
+                "note-del",
+                "cmt-u1",
+                &note_sync,
+                &mut v11,
+                "dev-pc-01",
+                now_ms + 50
+            )
             .unwrap());
         let del_entry = v11
             .outbox()
@@ -1083,7 +1214,10 @@ mod tests {
         assert!(del_entry.envelope.payload.get("content").is_none());
 
         // Tombstone com < 90 dias sobrevive à limpeza; com > 90 dias é podado.
-        assert_eq!(cmt_sync.prune_old_tombstones(now_ms + 60 * 86_400 * 1000), 0);
+        assert_eq!(
+            cmt_sync.prune_old_tombstones(now_ms + 60 * 86_400 * 1000),
+            0
+        );
         assert!(cmt_sync.is_deleted("cmt-p1"));
 
         // Nota apagada no Lumen: limpa comentários/estado/outbox sem gerar mutação por comentário.

@@ -470,6 +470,11 @@ export interface NotesList {
   working: string[];
 }
 
+export interface NotesOlderSyncStatus {
+  peerSupportsNote: boolean;
+  olderCount: number;
+}
+
 export interface NoteLinkRef {
   id: string;
   title: string;
@@ -792,6 +797,11 @@ export const FlowBridge = {
   noteToTask: (id: string, title: string) =>
     callOrThrow<Note>("notes_to_task", { id, title }),
   deleteNote: (id: string) => callOrThrow<void>("notes_delete", { id }),
+  deleteNoteComment: (id: string, commentId: string) =>
+    callOrThrow<Note>("notes_delete_comment", { id, commentId }),
+  notesOlderSyncStatus: () =>
+    call<NotesOlderSyncStatus>("notes_sync_older_status"),
+  enqueueOlderNotes: () => callOrThrow<number>("notes_enqueue_older_notes"),
   summarize: (
     id: string,
     templateId?: string | null,

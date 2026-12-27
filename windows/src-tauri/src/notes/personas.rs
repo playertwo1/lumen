@@ -257,9 +257,12 @@ fn merge_defaults_non_destructive(
             if old.role.is_some() {
                 def.role = old.role.clone();
             }
-            // Se existirem duplicatas legadas hifenizadas (ex: socio-tecnico), marca todas como migradas.
+            // Se existirem duplicatas legadas hifenizadas (ex: socio-tecnico), marca apenas as não sincronizadas como migradas.
             for (j, extra) in existing.iter().enumerate() {
-                if !matched[j] && normalize_legacy_id_match(&extra.id, &def.id) {
+                if !matched[j]
+                    && !is_id_synced(&extra.id, guards)
+                    && normalize_legacy_id_match(&extra.id, &def.id)
+                {
                     matched[j] = true;
                 }
             }
@@ -310,9 +313,7 @@ fn ensure_single_primary_with_guards(personas: &mut [PersonaProfile], guards: &P
             .find(|p| p.enabled && !is_id_synced(&p.id, guards))
         {
             first_enabled.is_primary_companion = true;
-        } else if let Some(first_local) = personas
-            .iter_mut()
-            .find(|p| !is_id_synced(&p.id, guards))
+        } else if let Some(first_local) = personas.iter_mut().find(|p| !is_id_synced(&p.id, guards))
         {
             first_local.is_primary_companion = true;
         }
@@ -640,25 +641,86 @@ pub fn save_comment_settings_in(dir: &Path, settings: &CommentSettings) -> Resul
     crate::tasks::store::write_atomic(&dir.join("comment_settings.json"), json.as_bytes())
 }
 
+/// Atualiza atomicamente referências `@<old_id>` -> `@<new_id>` nos arquivos da persona
+/// após colisão de ID no primeiro encontro (§9.5 / F12-06h).
+pub fn rename_persona_files_in(dir: &Path, old_id: &str, new_id: &str) -> usize {
+    let p_dir = agent_dir_in(dir, new_id);
+    let old_tag = format!("@{old_id}");
+    let new_tag = format!("@{new_id}");
+    let mut updated = 0usize;
+    for filename in ["MEMORY.md", "AGENTS.md"] {
+        let path = p_dir.join(filename);
+        let Ok(content) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        if !content.contains(&old_tag) {
+            continue;
+        }
+        let replaced = content.replace(&old_tag, &new_tag);
+        if crate::tasks::store::write_atomic(&path, replaced.as_bytes()).is_ok() {
+            updated += 1;
+        }
+    }
+    updated
+}
+
 /// Mescla personas importadas por `id` (atualizando campos quando já existir o mesmo `id`).
 pub fn merge_imported(
     existing: Vec<PersonaProfile>,
     imported: Vec<PersonaProfile>,
 ) -> Vec<PersonaProfile> {
+    merge_imported_with_guards(existing, imported, &PersonaSyncGuards::default())
+}
+
+/// Mescla personas importadas respeitando as guardas de sync (§9.5):
+/// - nunca altera nem apaga persona vinda do celular (`synced_ids`);
+/// - nunca recria ID com marca de exclusão (`deleted_ids`);
+/// - nunca deixa importação roubar `is_primary_companion` de persona sincronizada.
+pub fn merge_imported_with_guards(
+    existing: Vec<PersonaProfile>,
+    imported: Vec<PersonaProfile>,
+    guards: &PersonaSyncGuards,
+) -> Vec<PersonaProfile> {
     let mut out = existing;
-    let imported_has_primary = imported.iter().any(|p| p.is_primary_companion);
+    let synced_has_primary = out
+        .iter()
+        .any(|p| p.is_primary_companion && is_id_synced(&p.id, guards));
+    let filtered_imported: Vec<PersonaProfile> = imported
+        .into_iter()
+        .filter(|item| {
+            if is_id_deleted(&item.id, guards) || is_id_synced(&item.id, guards) {
+                return false;
+            }
+            let collides_with_synced = out.iter().any(|p| {
+                is_id_synced(&p.id, guards)
+                    && (p.id.eq_ignore_ascii_case(&item.id)
+                        || normalize_legacy_id_match(&p.id, &item.id))
+            });
+            !collides_with_synced
+        })
+        .collect();
+    let imported_has_primary =
+        !synced_has_primary && filtered_imported.iter().any(|p| p.is_primary_companion);
     if imported_has_primary {
         for p in &mut out {
-            p.is_primary_companion = false;
+            if !is_id_synced(&p.id, guards) {
+                p.is_primary_companion = false;
+            }
         }
     }
-    for (idx, mut item) in imported.into_iter().enumerate() {
+    for (idx, mut item) in filtered_imported.into_iter().enumerate() {
+        if synced_has_primary {
+            item.is_primary_companion = false;
+        }
         if item.color.trim().is_empty() {
             item.color = default_color_for_id(&item.id)
                 .unwrap_or(DEFAULT_COLORS[idx % DEFAULT_COLORS.len()])
                 .to_string();
         }
         if let Some(pos) = out.iter().position(|p| p.id.eq_ignore_ascii_case(&item.id)) {
+            if is_id_synced(&out[pos].id, guards) {
+                continue;
+            }
             out[pos] = item;
         } else {
             out.push(item);
@@ -3072,18 +3134,20 @@ pub fn sync_from_adb_in(dir: &Path) -> Result<PersonasState, String> {
         imported.push(profile);
     }
 
-    // Remove eventuais aliases hifenizados antigos antes de mesclar os IDs oficiais com underscore.
+    let guards = load_sync_guards_in(dir);
+    // Remove eventuais aliases hifenizados antigos não sincronizados antes de mesclar os IDs oficiais com underscore.
     let cleaned_existing: Vec<PersonaProfile> = existing
         .into_iter()
         .filter(|old| {
-            !imported.iter().any(|imp| {
-                !old.id.eq_ignore_ascii_case(&imp.id) && normalize_legacy_id_match(&old.id, &imp.id)
-            })
+            is_id_synced(&old.id, &guards)
+                || !imported.iter().any(|imp| {
+                    !old.id.eq_ignore_ascii_case(&imp.id)
+                        && normalize_legacy_id_match(&old.id, &imp.id)
+                })
         })
         .collect();
 
-    let mut merged = merge_imported(cleaned_existing, imported);
-    let guards = load_sync_guards_in(dir);
+    let mut merged = merge_imported_with_guards(cleaned_existing, imported, &guards);
     ensure_single_primary_with_guards(&mut merged, &guards);
 
     write_personas_file(dir, &merged)?;

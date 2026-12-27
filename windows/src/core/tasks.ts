@@ -183,6 +183,11 @@ export interface TaskSyncStatus {
   unsynced_item_ids: string[];
 }
 
+export interface TodoShortcutsSyncStatus {
+  blocked: boolean;
+  warning: string | null;
+}
+
 export interface TasksSnapshot {
   items: TodoItem[];
   shortcuts: TodoShortcutSettings;
@@ -191,6 +196,7 @@ export interface TasksSnapshot {
   recording: boolean;
   quarantined_file: string | null;
   sync?: TaskSyncStatus;
+  todo_shortcuts_status?: TodoShortcutsSyncStatus;
 }
 
 export interface TaskReminderPayload {
