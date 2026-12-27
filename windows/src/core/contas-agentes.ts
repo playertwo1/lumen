@@ -150,6 +150,7 @@ function reservaJanelaValida(v: unknown): v is ReservaJanelaVisao {
     typeof o.efetiva === "number" &&
     Number.isFinite(o.efetiva) &&
     o.efetiva >= 0 &&
+    o.efetiva <= 100 &&
     Array.isArray(o.fatores) &&
     o.fatores.every(fatorReservaValido)
   );
@@ -235,6 +236,7 @@ export function visaoReservaValida(value: unknown): value is ReservaVisao {
     typeof r.maxima === "number" &&
     Number.isInteger(r.maxima) &&
     r.maxima > 0 &&
+    r.maxima <= 100 &&
     r.base <= r.maxima &&
     manualOk
   );
@@ -409,7 +411,8 @@ export function visaoSugestaoValida(
     s.reservaEfetiva === undefined ||
     (typeof s.reservaEfetiva === "number" &&
       Number.isFinite(s.reservaEfetiva) &&
-      s.reservaEfetiva >= 0);
+      s.reservaEfetiva >= 0 &&
+      s.reservaEfetiva <= 100);
   const fatoresOk =
     s.fatores === undefined ||
     (Array.isArray(s.fatores) && s.fatores.every(fatorReservaValido));

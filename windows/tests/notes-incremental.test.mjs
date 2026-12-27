@@ -624,7 +624,11 @@ test("clicar em nota não carregada busca notes_get uma única vez e cliques rá
   assert.equal(invoked.filter(([cmd]) => cmd === "notes_get").length, 0);
 });
 
-test("busca não vazia hidrata fullNotes via notes_state uma vez e encontra texto na transcrição", async (t) => {
+test("sem notes_search, a busca hidrata via notes_state uma vez, só depois do debounce, e encontra texto na transcrição", async (t) => {
+  const passaDebounce = async () => {
+    await new Promise((r) => setTimeout(r, 200));
+    await flush();
+  };
   const now = Date.now();
   const n1 = mkNote("n1", { title: "Reunião semanal", start: now });
   const n2 = mkNote("n2", {
@@ -656,6 +660,9 @@ test("busca não vazia hidrata fullNotes via notes_state uma vez e encontra text
   searchInput.value = "quantica";
   searchInput.fire("input");
   await flush();
+  // Nada de carregar todas as notas a cada tecla: só no fallback, após o debounce.
+  assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 0);
+  await passaDebounce();
 
   assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 1);
   const items = page.find(".hub-note-item");
@@ -665,7 +672,7 @@ test("busca não vazia hidrata fullNotes via notes_state uma vez e encontra text
   // Subsequent searches reuse hydrated cache without calling notes_state again.
   searchInput.value = "secreta";
   searchInput.fire("input");
-  await flush();
+  await passaDebounce();
   assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 1);
 });
 
