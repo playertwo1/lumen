@@ -11,6 +11,17 @@ import type {
 
 export type NanobotDelegationDecision = "allow" | "deny";
 
+const EXTERNAL_DELEGATION_TOOLS = new Set([
+  "propor_delegacao",
+  "propor_instrucao_sessao",
+  "encerrar_sessao_agente",
+]);
+
+export function isExternalDelegationTool(
+  tool: string | null | undefined,
+): boolean {
+  return typeof tool === "string" && EXTERNAL_DELEGATION_TOOLS.has(tool);
+}
 export interface NanobotDelegationCard extends NanobotDelegationEvent {
   shownAt: number;
   afterMessageId?: string | null;
@@ -84,6 +95,8 @@ export function hydrateNanobotDelegations(
     const pending = ev.status === "pending";
     return {
       ...ev,
+      pasta: ev.pasta || existing?.pasta || "",
+      tarefa: ev.tarefa || existing?.tarefa || "",
       shownAt: existing?.shownAt ?? now,
       afterMessageId: existing?.afterMessageId ?? null,
       submittingDecision: pending
@@ -140,8 +153,10 @@ function upsertDelegation(
     const next = list.slice();
     next[idx] = {
       ...ev,
+      pasta: ev.pasta || existing.pasta,
+      tarefa: ev.tarefa || existing.tarefa,
       shownAt: existing.shownAt,
-      afterMessageId: existing.afterMessageId ?? null,
+      afterMessageId: existing.afterMessageId ?? afterMessageId,
       submittingDecision: pending
         ? (existing.submittingDecision ?? null)
         : null,

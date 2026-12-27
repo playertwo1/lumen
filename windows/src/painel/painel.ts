@@ -113,12 +113,9 @@ import {
 } from "../core/bridge";
 import {
   applyNanobotEvent,
-  beginNanobotDelegationDecision,
   createNanobotViewState,
-  failNanobotDelegationDecision,
   hydrateNanobotDelegations,
   isNanobotBusy,
-  type NanobotDelegationDecision,
   type NanobotViewState,
   openNanobotPicker,
   selectNanobotProvider,
@@ -1216,37 +1213,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       onSaveKey: (provider, apiKey) => void saveNanobotKey(provider, apiKey),
       onDeleteKey: (provider) => void deleteNanobotKey(provider),
       onLogin: (provider, model) => void loginNanobot(provider, model),
-      onApproveDelegation: (requestId) =>
-        void decideNanobotDelegation(requestId, "allow"),
-      onDenyDelegation: (requestId) =>
-        void decideNanobotDelegation(requestId, "deny"),
     };
-  }
-
-  async function decideNanobotDelegation(
-    requestId: string,
-    decision: NanobotDelegationDecision,
-  ) {
-    const mine = st;
-    const next = beginNanobotDelegationDecision(
-      st.nanobot,
-      requestId,
-      decision,
-    );
-    if (next === st.nanobot) return;
-    st.nanobot = next;
-    syncNanobotPane(false);
-    try {
-      await NanobotBridge.approvalDecision(requestId, decision);
-    } catch (err) {
-      if (!shown || st !== mine) return;
-      st.nanobot = failNanobotDelegationDecision(
-        st.nanobot,
-        requestId,
-        failureText(err, "Não foi possível enviar a decisão. Tente novamente."),
-      );
-      syncNanobotPane(false);
-    }
   }
 
   function startNanobotListener() {

@@ -113,6 +113,7 @@ impl Tabela {
             Canal::Hub => Some(self.hub),
             Canal::Windows => Some(self.windows),
             Canal::WhatsAppProprio => Some(self.chat_proprio),
+            #[cfg(test)]
             Canal::Voz | Canal::SegundaMente => None,
         }
     }
@@ -123,6 +124,7 @@ impl Tabela {
             Canal::Hub => Some(&mut self.hub),
             Canal::Windows => Some(&mut self.windows),
             Canal::WhatsAppProprio => Some(&mut self.chat_proprio),
+            #[cfg(test)]
             Canal::Voz | Canal::SegundaMente => None,
         }
     }
@@ -413,7 +415,7 @@ mod tests {
     fn comando_de_mudanca_so_do_hub_e_leitura_da_ilha_e_do_hub() {
         // Não há janela de teste: a guarda é conferida no código-fonte, com CRLF normalizado.
         let codigo = include_str!("permissoes.rs").replace("\r\n", "\n");
-        let codigo = codigo.split("#[cfg(test)]").next().unwrap();
+        let codigo = codigo.split("#[cfg(test)]\nmod tests {").next().unwrap();
         let (_, leitura) = codigo.split_once("pub fn proativo_permissoes(").unwrap();
         let leitura = leitura.split("\n}\n").next().unwrap();
         assert!(leitura.contains(

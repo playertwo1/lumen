@@ -347,10 +347,19 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   let linkPickerOpen = false;
   let linkPickerQuery = "";
   let linkBusy = false;
-  let highlightedLineId: string | null = null;
-  let pendingScrollLineId: string | null = null;
+  interface LineTarget {
+    noteId: string;
+    lineId: string;
+  }
+  let highlightedLine: LineTarget | null = null;
+  let pendingScrollLine: LineTarget | null = null;
 
-  const resetInlineEditors = (clearLineHighlight = true) => {
+  const clearLineHighlight = () => {
+    highlightedLine = null;
+    pendingScrollLine = null;
+  };
+
+  const resetInlineEditors = (clearLineHighlightFlag = true) => {
     editingSummaryNoteId = null;
     summaryDraft = "";
     editingPoint = null;
@@ -366,9 +375,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     confirmRegenerateNoteId = null;
     linkPickerOpen = false;
     linkPickerQuery = "";
-    if (clearLineHighlight) {
-      highlightedLineId = null;
-      pendingScrollLineId = null;
+    if (clearLineHighlightFlag) {
+      clearLineHighlight();
     }
   };
 
@@ -408,6 +416,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   const SEARCH_DEBOUNCE_MS = 150;
+  const SEARCH_LIMIT = 50;
   const SEARCH_STATUS_THROTTLE_MS = 250;
   const SEARCH_STATUS_COALESCE_KEY = "notes-search-status";
   let query = targetNote ? "" : (savedState?.query ?? "");
@@ -423,6 +432,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   let searchTimer: ReturnType<typeof setTimeout> | null = null;
   let searchHits: NoteSearchHit[] | null = null;
   let searchBusy = false;
+  let searchError: string | null = null;
+  let searchFallbackActive = false;
   let lastAnnouncedSearchStatus: string | null = null;
 
   const isSearchActive = () =>
@@ -431,6 +442,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   function formatSearchResultCount(count: number): string {
     if (count === 0) return "Nenhuma anotação encontrada.";
     if (count === 1) return "1 anotação encontrada.";
+    if (searchHits !== null && count >= SEARCH_LIMIT) {
+      return `Mostrando os ${SEARCH_LIMIT} primeiros resultados. Refine a busca para ver mais.`;
+    }
     return `${count} anotações encontradas.`;
   }
 
@@ -541,13 +555,24 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function scrollToHighlightedLine(): void {
-    if (!pendingScrollLineId || tab !== "transcript") return;
+    if (!pendingScrollLine || tab !== "transcript") return;
+    if (selected !== pendingScrollLine.noteId) {
+      clearLineHighlight();
+      return;
+    }
+    const targetNoteId = pendingScrollLine.noteId;
+    const targetLineId = pendingScrollLine.lineId;
     const lines = detail.querySelectorAll(".hub-line");
     const target = Array.from(lines).find(
-      (el) => el.getAttribute("data-line-id") === pendingScrollLineId,
+      (el) => el.getAttribute("data-line-id") === targetLineId,
     ) as HTMLElement | undefined;
-    if (!target) return;
-    pendingScrollLineId = null;
+    if (!target) {
+      if (fullNotes.has(targetNoteId)) {
+        clearLineHighlight();
+      }
+      return;
+    }
+    pendingScrollLine = null;
     target.scrollIntoView?.({ block: "center" });
     target.focus?.({ preventScroll: true });
   }
@@ -558,34 +583,63 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       searchSeq++;
       searchHits = null;
       searchBusy = false;
+      searchError = null;
+      searchFallbackActive = false;
       drawList();
       return;
     }
+    const seq = ++searchSeq;
     searchBusy = true;
+    searchError = null;
+    searchFallbackActive = false;
     const dispatch = async () => {
-      const seq = ++searchSeq;
-      searchBusy = true;
+      if (left || seq !== searchSeq) return;
       const req = {
         query,
         view,
         origin: originFilter,
         date: dateFilter.trim() || null,
-        limit: 50,
+        limit: SEARCH_LIMIT,
       };
       let hits: NoteSearchHit[] | null = null;
+      let failed = false;
+      let unavailable = false;
       if (typeof FlowBridge.searchNotes === "function") {
         try {
-          hits = await FlowBridge.searchNotes(req);
+          const result = await FlowBridge.searchNotes(req);
+          if (Array.isArray(result)) {
+            hits = result;
+          } else {
+            failed = true;
+          }
         } catch {
-          hits = null;
+          failed = true;
         }
+      } else {
+        unavailable = true;
       }
       if (left || seq !== searchSeq) return;
       searchBusy = false;
-      if (Array.isArray(hits)) {
+      if (hits !== null) {
         searchHits = hits;
-      } else {
+        searchError = null;
+        searchFallbackActive = false;
+      } else if (unavailable) {
         searchHits = null;
+        searchError = null;
+        searchFallbackActive = true;
+        if (query.trim() && !allNotesHydrated) {
+          void hydrateAllNotesForSearch();
+        }
+      } else if (failed) {
+        searchHits = null;
+        searchFallbackActive = true;
+        searchError =
+          "Não foi possível concluir a busca completa. Os resultados abaixo são apenas locais e podem estar incompletos.";
+        announce(searchError, {
+          politeness: "assertive",
+          coalesceKey: "notes-search-error",
+        });
         if (query.trim() && !allNotesHydrated) {
           void hydrateAllNotesForSearch();
         }
@@ -614,7 +668,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     query = search.value;
     persistState();
     runSearch(false);
-    drawList(true);
+    if (isSearchActive()) drawList(true);
   });
 
   const originSelect = h(
@@ -635,7 +689,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       val === "idea" || val === "meeting" || val === "unknown" ? val : "all";
     persistState();
     runSearch(true);
-    drawList();
+    if (isSearchActive()) drawList();
   });
 
   const dateInput = h("input", {
@@ -646,11 +700,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   }) as HTMLInputElement;
   dateInput.value = dateFilter;
   const onDateFilterChange = () => {
-    if (dateInput.value === dateFilter) return;
-    dateFilter = dateInput.value;
+    const next = dateInput.value;
+    if (next === dateFilter) return;
+    dateFilter = next;
     persistState();
     runSearch(true);
-    drawList();
+    if (isSearchActive()) drawList();
   };
   dateInput.addEventListener("input", onDateFilterChange);
   dateInput.addEventListener("change", onDateFilterChange);
@@ -661,6 +716,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     searchSeq++;
     searchBusy = false;
     searchHits = null;
+    searchError = null;
+    searchFallbackActive = false;
     query = "";
     search.value = "";
     originFilter = "all";
@@ -812,7 +869,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           fullNotes.set(fullNote.id, fullNote);
         }
         allNotesHydrated = true;
-        if (query.trim()) drawList();
+        if (query.trim() && (searchFallbackActive || searchError)) drawList();
       }
     })().finally(() => {
       if (searchHydratePromise === req) searchHydratePromise = null;
@@ -827,7 +884,18 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       fullNotes.delete(id);
       noteRelations.delete(id);
       eventDetectCache.delete(id);
+      if (highlightedLine?.noteId === id || pendingScrollLine?.noteId === id) {
+        clearLineHighlight();
+      }
       return;
+    }
+    if (
+      (highlightedLine?.noteId === note.id &&
+        !note.lines.some((l) => l.id === highlightedLine?.lineId)) ||
+      (pendingScrollLine?.noteId === note.id &&
+        !note.lines.some((l) => l.id === pendingScrollLine?.lineId))
+    ) {
+      clearLineHighlight();
     }
     fullNotes.set(note.id, note);
     const summaryNote = toNoteSummary(note);
@@ -1009,6 +1077,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     } else if (!selected && state.notes.length > 0) {
       selected = state.recording ?? state.notes[0]?.id ?? null;
     }
+    if (
+      (highlightedLine && !keepIds.has(highlightedLine.noteId)) ||
+      (pendingScrollLine && !keepIds.has(pendingScrollLine.noteId))
+    ) {
+      clearLineHighlight();
+    }
     if (selected) {
       await loadSelectedNote(selected, false);
       if (left || gen !== fullReloadGen) return;
@@ -1051,6 +1125,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           }
           drawList();
           if (selected !== prevSel) {
+            clearLineHighlight();
             drawDetail();
             if (selected && !fullNotes.has(selected)) {
               void loadSelectedNote(selected);
@@ -1309,6 +1384,15 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     icon("search"),
     search,
   );
+  const clearFiltersBtn = button(
+    t("Clear"),
+    () => clearAllFilters(true, false),
+    "",
+    true,
+  );
+  clearFiltersBtn.classList.add("notes-filter-clear");
+  clearFiltersBtn.setAttribute("aria-label", t("Clear filters"));
+  clearFiltersBtn.hidden = !isSearchActive();
   const filterRowEl = h(
     "div",
     {
@@ -1318,6 +1402,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     },
     originSelect,
     dateInput,
+    clearFiltersBtn,
   );
   let filterControlsMounted = false;
   let startErrorEl: HTMLElement | null = null;
@@ -1378,6 +1463,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
 
     const wantFilters = state.notes.length > 0 || isSearchActive();
+    const activeSearch = isSearchActive();
+    clearFiltersBtn.hidden = !activeSearch;
+    if (activeSearch) clearFiltersBtn.removeAttribute("hidden");
+    else clearFiltersBtn.setAttribute("hidden", "");
+    filterRowEl.classList.toggle("has-clear", activeSearch);
     if (wantFilters && !filterControlsMounted) {
       const anchorNode = startErrorEl ?? itemsWrap;
       listEl.insertBefore(viewSwitchEl, anchorNode);
@@ -1510,11 +1600,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         : hit.review === "archived"
           ? "Arquivada · "
           : "";
-    const timeText = new Date(hit.start).toLocaleTimeString(lang(), {
+    const whenText = new Date(hit.start).toLocaleString(lang(), {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
     });
-    const metaText = `${reviewPrefix}${originLabel(hit.origin)} · ${timeText}`;
+    const metaText = `${reviewPrefix}${originLabel(hit.origin)} · ${whenText}`;
     const attrs: Parameters<typeof h>[1] = {
       type: "button",
       class: isCurrent
@@ -1526,15 +1619,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         showPersonas = false;
         replyToId = null;
         commentError = "";
-        resetInlineEditors(!hit.lineId);
+        resetInlineEditors(true);
         if (hit.lineId) {
           tab = "transcript";
-          highlightedLineId = hit.lineId;
-          pendingScrollLineId = hit.lineId;
+          highlightedLine = { noteId: hit.id, lineId: hit.lineId };
+          pendingScrollLine = { noteId: hit.id, lineId: hit.lineId };
         } else {
           tab = "summary";
-          highlightedLineId = null;
-          pendingScrollLineId = null;
+          clearLineHighlight();
         }
         persistState();
         drawList();
@@ -1572,9 +1664,30 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     syncSidebarControls();
     if (typing) search.focus();
 
-    if (isSearchActive() && searchBusy) {
+    if (isSearchActive() && searchBusy && searchHits === null) {
+      itemsWrap.setAttribute("aria-busy", "true");
+      redrawPreservingFocus(itemsWrap, () => {
+        itemsWrap.append(
+          h("div", {
+            class: "hub-note notes-search-status",
+            text: "Buscando…",
+          }),
+        );
+      });
+      renderedItemNodes.clear();
+      renderedItemIds = [];
+      renderedItemDays = [];
+      renderedSelectedId = showPersonas ? null : selected;
+      renderedWorking = new Set(state.working);
+      renderedRecordingForItems = state.recording;
       return;
     }
+    // Os resultados anteriores ficam na tela até a nova busca responder.
+    if (isSearchActive() && searchBusy) {
+      itemsWrap.setAttribute("aria-busy", "true");
+      return;
+    }
+    itemsWrap.removeAttribute("aria-busy");
 
     if (isSearchActive() && searchHits !== null) {
       const hits = searchHits;
@@ -1594,15 +1707,6 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     if (!isSearchActive()) {
       lastAnnouncedSearchStatus = null;
-    }
-
-    if (
-      query.trim() &&
-      !searchBusy &&
-      !allNotesHydrated &&
-      typeof FlowBridge.searchNotes !== "function"
-    ) {
-      void hydrateAllNotesForSearch();
     }
 
     const inView =
@@ -1627,6 +1731,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     const nextSelectedId = showPersonas ? null : selected;
 
     const sameStructure =
+      !(isSearchActive() && (searchError || searchFallbackActive)) &&
       nextIds.length > 0 &&
       nextIds.length === renderedItemIds.length &&
       nextIds.every(
@@ -1696,6 +1801,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       itemsWrap.append(emptyCard);
       return;
     }
+    if (hits.length >= SEARCH_LIMIT) {
+      itemsWrap.append(
+        h("div", {
+          class: "hub-note notes-search-limit-note",
+          text: `Mostrando os ${SEARCH_LIMIT} primeiros resultados. Refine a busca ou os filtros para ver mais.`,
+        }),
+      );
+    }
     for (const hit of hits) {
       itemsWrap.append(createSearchHitItem(hit));
     }
@@ -1709,6 +1822,25 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     renderedItemNodes.clear();
     renderedItemIds = [];
     renderedItemDays = [];
+
+    if (isSearchActive() && searchError) {
+      itemsWrap.append(
+        h(
+          "div",
+          { class: "hub-warn notes-search-error" },
+          h("span", { text: searchError }),
+          button(
+            "Tentar novamente",
+            () => {
+              runSearch(true);
+              drawList();
+            },
+            "",
+            true,
+          ),
+        ),
+      );
+    }
 
     if (!listLoaded && listLoadError) {
       itemsWrap.append(
@@ -1727,7 +1859,20 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
     } else if (filtered.length === 0) {
       let emptyCard: HTMLElement;
-      if (isSearchActive()) {
+      if (isSearchActive() && searchError) {
+        emptyCard = emptyState(
+          "Nenhum resultado local encontrado",
+          "A busca completa falhou, então este resultado pode estar incompleto.",
+          [
+            button(
+              "Limpar filtros",
+              () => clearAllFilters(true, false),
+              "primary",
+              true,
+            ),
+          ],
+        );
+      } else if (isSearchActive()) {
         emptyCard = emptyState(
           "Nenhuma anotação encontrada",
           "Nenhuma anotação corresponde à busca ou aos filtros selecionados.",
@@ -4742,11 +4887,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       : saidEl;
     const bodyChildren: (HTMLElement | null)[] = [whoEl, saidNode, slot];
     const isSearchMatch = Boolean(
-      highlightedLineId && line.id === highlightedLineId,
+      highlightedLine &&
+        highlightedLine.noteId === note.id &&
+        highlightedLine.lineId === line.id,
     );
     const lineAttrs: Parameters<typeof h>[1] = {
       class: isSearchMatch ? "hub-line is-search-match" : "hub-line",
     };
+    if (isSearchMatch) {
+      lineAttrs.tabindex = "-1";
+      lineAttrs["aria-current"] = "location";
+    }
     if (line.id) lineAttrs["data-line-id"] = line.id;
     if (isSearchMatch) {
       lineAttrs.tabindex = "-1";

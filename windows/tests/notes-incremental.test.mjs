@@ -1,6 +1,6 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { tick as flush, waitFor } from "./helpers.mjs";
+import { tick as flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { emit, internals, resetCalls } from "./tauri.mjs";
 
@@ -624,7 +624,11 @@ test("clicar em nota não carregada busca notes_get uma única vez e cliques rá
   assert.equal(invoked.filter(([cmd]) => cmd === "notes_get").length, 0);
 });
 
-test("busca não vazia hidrata fullNotes via notes_state uma vez e encontra texto na transcrição", async (t) => {
+test("sem notes_search, a busca hidrata via notes_state uma vez, só depois do debounce, e encontra texto na transcrição", async (t) => {
+  const passaDebounce = async () => {
+    await new Promise((r) => setTimeout(r, 200));
+    await flush();
+  };
   const now = Date.now();
   const n1 = mkNote("n1", { title: "Reunião semanal", start: now });
   const n2 = mkNote("n2", {
@@ -655,12 +659,10 @@ test("busca não vazia hidrata fullNotes via notes_state uma vez e encontra text
   const searchInput = page.querySelector(".notes-search-input");
   searchInput.value = "quantica";
   searchInput.fire("input");
-  await waitFor(
-    () =>
-      invoked.filter(([cmd]) => cmd === "notes_state").length === 1 &&
-      page.find(".hub-note-item").length === 1,
-  );
   await flush();
+  // Nada de carregar todas as notas a cada tecla: só no fallback, após o debounce.
+  assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 0);
+  await passaDebounce();
 
   assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 1);
   const items = page.find(".hub-note-item");
@@ -668,16 +670,9 @@ test("busca não vazia hidrata fullNotes via notes_state uma vez e encontra text
   assert.match(items[0].textContent, /Ideia solta/);
 
   // Subsequent searches reuse hydrated cache without calling notes_state again.
-  const searchesBefore = invoked.filter(
-    ([cmd]) => cmd === "notes_search",
-  ).length;
   searchInput.value = "secreta";
   searchInput.fire("input");
-  await waitFor(
-    () =>
-      invoked.filter(([cmd]) => cmd === "notes_search").length > searchesBefore,
-  );
-  await flush();
+  await passaDebounce();
   assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 1);
 });
 
