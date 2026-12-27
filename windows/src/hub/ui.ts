@@ -28,7 +28,13 @@ export {
   type ProgressIndeterminateOptions,
   type ProgressSetOptions,
 } from "../core/progress";
-import { getFocusable } from "../views/a11y";
+import {
+  getFocusable,
+  srOnly,
+  statusBadge,
+  type StatusBadgeOptions,
+} from "../views/a11y";
+export { srOnly, statusBadge, type StatusBadgeOptions };
 import {
   h,
   decorativeCanvas,

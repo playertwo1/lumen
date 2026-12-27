@@ -135,6 +135,7 @@ test("Spec 19: keyboard navigation, single-message archive + undo, and triage sh
     hints && !hints.classList.contains("is-empty"),
     "shortcut hints bar is visible",
   );
+  assert.equal(hints.getAttribute("role"), "group");
   assert.match(hints.textContent, /d \(2x\) excluir/);
   assert.match(hints.textContent, /z desfazer/);
 
@@ -150,7 +151,10 @@ test("Spec 19: keyboard navigation, single-message archive + undo, and triage sh
   // Initial unread & flag DOM state on row 0
   assert.ok(getRows()[0].classList.contains("is-unread"));
   assert.equal(getRows()[0].getAttribute("data-unread"), "true");
-  assert.ok(getRows()[0].querySelector(".mail-triage-unread-dot"));
+  const unreadDot = getRows()[0].querySelector(".mail-triage-unread-dot");
+  assert.ok(unreadDot);
+  assert.equal(unreadDot.getAttribute("aria-label"), null);
+  assert.equal(unreadDot.querySelector(".sr-only")?.textContent, "Não lida");
   assert.ok(!getRows()[0].classList.contains("is-flagged"));
   assert.equal(getRows()[0].getAttribute("data-flagged"), "false");
   assert.equal(getRows()[0].querySelector(".mail-triage-flag-badge"), null);
@@ -180,7 +184,7 @@ test("Spec 19: keyboard navigation, single-message archive + undo, and triage sh
   dispatchKey(getRows()[1], "k");
   assert.ok(getRows()[0].classList.contains("is-cursor"));
 
-  // 's' toggles flag and renders ★ indicator with aria-label="Importante"
+  // 's' toggles flag and renders ★ indicator with .sr-only="Importante"
   dispatchKey(getRows()[0], "s");
   await flush();
   assert.ok(
@@ -196,8 +200,12 @@ test("Spec 19: keyboard navigation, single-message archive + undo, and triage sh
   assert.equal(getRows()[0].getAttribute("data-flagged"), "true");
   const flagBadge = getRows()[0].querySelector(".mail-triage-flag-badge");
   assert.ok(flagBadge, "flag badge rendered after flagging");
-  assert.equal(flagBadge.textContent, "★");
-  assert.equal(flagBadge.getAttribute("aria-label"), "Importante");
+  assert.equal(flagBadge.getAttribute("aria-label"), null);
+  assert.equal(
+    flagBadge.querySelector('[aria-hidden="true"]')?.textContent,
+    "★",
+  );
+  assert.equal(flagBadge.querySelector(".sr-only")?.textContent, "Importante");
 
   // 'u' marks as read and clears unread dot / classes
   dispatchKey(getRows()[0], "u");
@@ -515,8 +523,10 @@ test("Overflow menu read and flag actions update row DOM indicators", async () =
   assert.ok(row.classList.contains("is-flagged"));
   assert.equal(row.getAttribute("data-flagged"), "true");
   const star = row.querySelector(".mail-triage-flag-badge");
-  assert.ok(star && star.textContent === "★");
-  assert.equal(star.getAttribute("aria-label"), "Importante");
+  assert.ok(star);
+  assert.equal(star.getAttribute("aria-label"), null);
+  assert.equal(star.querySelector('[aria-hidden="true"]')?.textContent, "★");
+  assert.equal(star.querySelector(".sr-only")?.textContent, "Importante");
 
   host.remove();
 });
