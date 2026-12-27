@@ -67,6 +67,7 @@ import {
   label,
   row,
   select,
+  statusBadge,
   textInput,
   toggle,
 } from "../ui";
@@ -526,6 +527,7 @@ function mailCraftTriageCard(
     "div",
     {
       class: "mail-shortcut-hints is-empty",
+      role: "group",
       "aria-label": "Atalhos de teclado da triagem",
     },
     h(
@@ -1472,14 +1474,14 @@ function mailCraftTriageCard(
           item.recommend === "ler"
             ? h("span", { class: "mail-rule-outcome accent", text: "Ler" })
             : null;
-        const unreadDot = h("span", {
+        const unreadDot = statusBadge({
           class: "mail-triage-unread-dot",
-          "aria-label": "Não lida",
+          label: "Não lida",
         });
-        const flagBadge = h("span", {
+        const flagBadge = statusBadge({
           class: "mail-triage-flag-badge",
-          text: "★",
-          "aria-label": "Importante",
+          visual: "★",
+          label: "Importante",
         });
         const senderEl = h("b", {
           class: "mail-triage-sender",

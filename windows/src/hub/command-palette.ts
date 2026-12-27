@@ -541,7 +541,6 @@ export function createCommandPalette(
       "div",
       {
         class: "hub-palette-actions-popover",
-        "aria-label": t("Actions menu"),
       },
       header,
       list,

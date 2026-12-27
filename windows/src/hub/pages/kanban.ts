@@ -175,6 +175,7 @@ import {
   loadingState,
   sectionHeading,
   setContextualLabel,
+  statusBadge,
 } from "../ui";
 
 export { ONBOARDING_DISMISSED_KEY, isOnboardingDismissed };
@@ -5086,16 +5087,17 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
                 "div",
                 { class: "kb-column-head" },
                 sectionHeading(techColumnTitle(column), "kb-col-title"),
-                h("span", {
-                  class: countClass,
-                  text: countText,
-                  ...(countExplanation
-                    ? {
-                        title: countExplanation,
-                        "aria-label": countExplanation,
-                      }
-                    : {}),
-                }),
+                countExplanation
+                  ? statusBadge({
+                      class: countClass,
+                      visual: countText,
+                      label: countExplanation,
+                      title: countExplanation,
+                    })
+                  : h("span", {
+                      class: countClass,
+                      text: countText,
+                    }),
               ),
               body,
             ),
