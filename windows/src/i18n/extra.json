@@ -13185,6 +13185,62 @@
     "No results found": {
       "pt-BR": "Nenhum resultado encontrado"
     },
+    "{count} results found": {
+      "zh-Hans": {
+        "other": "找到 {count} 个结果"
+      },
+      "hi": {
+        "one": "{count} परिणाम मिला",
+        "other": "{count} परिणाम मिले"
+      },
+      "es": {
+        "one": "{count} resultado encontrado",
+        "other": "{count} resultados encontrados"
+      },
+      "ar": {
+        "zero": "لم يتم العثور على نتائج",
+        "one": "تم العثور على نتيجة واحدة",
+        "two": "تم العثور على نتيجتين",
+        "few": "تم العثور على {count} نتائج",
+        "many": "تم العثور على {count} نتيجة",
+        "other": "تم العثور على {count} نتيجة"
+      },
+      "fr": {
+        "one": "{count} résultat trouvé",
+        "other": "{count} résultats trouvés"
+      },
+      "bn": {
+        "one": "{count}টি ফলাফল পাওয়া গেছে",
+        "other": "{count}টি ফলাফল পাওয়া গেছে"
+      },
+      "pt-BR": {
+        "one": "{count} resultado encontrado",
+        "other": "{count} resultados encontrados"
+      },
+      "ru": {
+        "one": "Найден {count} результат",
+        "few": "Найдено {count} результата",
+        "many": "Найдено {count} результатов",
+        "other": "Найдено {count} результата"
+      },
+      "id": {
+        "other": "{count} hasil ditemukan"
+      },
+      "de": {
+        "one": "{count} Ergebnis gefunden",
+        "other": "{count} Ergebnisse gefunden"
+      },
+      "tr": {
+        "one": "{count} sonuç bulundu",
+        "other": "{count} sonuç bulundu"
+      },
+      "ko": {
+        "other": "결과 {count}개 찾음"
+      },
+      "ja": {
+        "other": "{count} 件の結果が見つかりました"
+      }
+    },
     "New task: {0}": {
       "pt-BR": "Nova tarefa: {0}"
     },
