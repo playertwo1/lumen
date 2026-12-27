@@ -794,3 +794,211 @@ test("a GitHub error without data still replaces the view with the error", () =>
   assert.equal(info.data.pulse, undefined);
   assert.equal(info.error, "GitHub returned an invalid response.");
 });
+
+test("Big Panel githubTab contribution grid supports roving tabindex, keyboard navigation, live readout, and pointer sync", async () => {
+  const { installFakeDom } = await import("./fakedom.mjs");
+  installFakeDom();
+  const { setLanguage } = await import("../src/i18n/i18n.ts");
+  setLanguage("en");
+  const { githubTab } = await import("../src/painel/aba-github.ts");
+
+  const view = githubTab({
+    info: {
+      configured: true,
+      error: null,
+      loaded: true,
+      data: {
+        pulse: {
+          login: "me",
+          fetchedAt: 1,
+          myPRs: [],
+          toReview: [],
+          mainCI: [],
+        },
+        totalRepos: 8,
+        totalStars: 3,
+        activity,
+      },
+    },
+    proposals: [],
+    selected: null,
+    select: () => {},
+    connect: () => {},
+    retry: () => {},
+    proposalDetail: () => [],
+    copyLink: () => {},
+  });
+
+  const grid = view.find(".pn-grid")[0];
+  assert.ok(grid, "renders .pn-grid container");
+  assert.equal(grid.getAttribute("role"), "group");
+  assert.match(grid.getAttribute("aria-label") ?? "", /arrow keys/i);
+
+  const readout = view.find(".pn-grid-readout")[0];
+  assert.ok(readout, "renders live readout header");
+  assert.equal(readout.getAttribute("aria-live"), "polite");
+  assert.equal(readout.getAttribute("aria-atomic"), "true");
+  assert.equal(readout.textContent, "42 past year · 8 repos");
+
+  const emptyCells = view
+    .find(".pn-grid-cell")
+    .filter((c) => c.classList.contains("empty"));
+  assert.equal(
+    emptyCells.length,
+    5,
+    "incomplete second week has 5 empty slots",
+  );
+  for (const emptyCell of emptyCells) {
+    assert.equal(emptyCell.getAttribute("aria-hidden"), "true");
+    assert.equal(emptyCell.getAttribute("tabindex"), null);
+  }
+
+  const dayCells = view
+    .find("BUTTON")
+    .filter((b) => b.classList.contains("pn-grid-cell"));
+  assert.equal(dayCells.length, 9, "9 populated days render as native buttons");
+  for (const cell of dayCells) {
+    assert.equal(cell.getAttribute("type"), "button");
+    assert.ok(cell.getAttribute("aria-label"));
+    assert.notEqual(cell.getAttribute("data-level"), null);
+  }
+
+  const tabbable = () =>
+    dayCells.filter((c) => c.getAttribute("tabindex") === "0");
+  assert.equal(tabbable().length, 1, "grid exposes a single Tab stop");
+  assert.equal(
+    tabbable()[0].getAttribute("aria-label"),
+    "Jan 13 · 10 contributions",
+    "initial Tab stop is the newest populated day",
+  );
+  assert.equal(dayCells[4].getAttribute("data-level"), "4");
+
+  const activeCells = () =>
+    dayCells.filter((c) => c.classList.contains("active"));
+
+  // Focus starts on newest day (Jan 13) and updates live readout
+  const newest = tabbable()[0];
+  newest.fire("focus");
+  assert.equal(readout.textContent, "Jan 13 · 10 contributions");
+  assert.equal(activeCells().length, 1);
+
+  // ArrowLeft moves to previous week, same weekday (Jan 6 · 1 contribution)
+  newest.fire("keydown", { key: "ArrowLeft" });
+  assert.equal(readout.textContent, "Jan 6 · 1 contribution");
+  assert.equal(document.activeElement, dayCells[1]);
+  assert.equal(tabbable().length, 1);
+  assert.equal(tabbable()[0], dayCells[1]);
+
+  // ArrowDown moves to next day (Jan 7 · 4 contributions)
+  dayCells[1].fire("keydown", { key: "ArrowDown" });
+  assert.equal(readout.textContent, "Jan 7 · 4 contributions");
+  assert.equal(document.activeElement, dayCells[2]);
+
+  // ArrowUp moves back (Jan 6 · 1 contribution)
+  dayCells[2].fire("keydown", { key: "ArrowUp" });
+  assert.equal(readout.textContent, "Jan 6 · 1 contribution");
+  assert.equal(document.activeElement, dayCells[1]);
+
+  // ArrowRight from weekday 4 (Jan 9) clamps to nearest populated weekday in incomplete week 1 (Jan 13)
+  dayCells[4].fire("focus");
+  assert.equal(readout.textContent, "Jan 9 · 12 contributions");
+  dayCells[4].fire("keydown", { key: "ArrowRight" });
+  assert.equal(readout.textContent, "Jan 13 · 10 contributions");
+  assert.equal(document.activeElement, dayCells[8]);
+
+  // Home jumps to first day (Jan 5 · No contributions)
+  dayCells[8].fire("keydown", { key: "Home" });
+  assert.equal(readout.textContent, "Jan 5 · No contributions");
+  assert.equal(document.activeElement, dayCells[0]);
+
+  // End jumps to last day (Jan 13 · 10 contributions)
+  dayCells[0].fire("keydown", { key: "End" });
+  assert.equal(readout.textContent, "Jan 13 · 10 contributions");
+  assert.equal(document.activeElement, dayCells[8]);
+
+  // Enter pins the active day so blur preserves the readout
+  dayCells[8].fire("keydown", { key: "Enter" });
+  assert.equal(dayCells[8].getAttribute("aria-pressed"), "true");
+  dayCells[8].fire("blur");
+  assert.equal(readout.textContent, "Jan 13 · 10 contributions");
+
+  // Space unpins the pinned day; blur then restores yearly summary
+  dayCells[8].fire("focus");
+  dayCells[8].fire("keydown", { key: " " });
+  assert.equal(dayCells[8].getAttribute("aria-pressed"), "false");
+  dayCells[8].fire("blur");
+  assert.equal(readout.textContent, "42 past year · 8 repos");
+  assert.equal(activeCells().length, 0);
+
+  // Pointer hover previews a day and pointerleave restores yearly summary when unpinned
+  dayCells[4].fire("pointerenter");
+  assert.equal(readout.textContent, "Jan 9 · 12 contributions");
+  assert.equal(activeCells().length, 1);
+  grid.fire("pointerleave");
+  assert.equal(readout.textContent, "42 past year · 8 repos");
+  assert.equal(activeCells().length, 0);
+
+  // Click pins a day and updates roving tabindex; Escape clears it back to yearly summary
+  dayCells[3].fire("click");
+  assert.equal(dayCells[3].getAttribute("aria-pressed"), "true");
+  assert.equal(tabbable()[0], dayCells[3]);
+  assert.equal(readout.textContent, "Jan 8 · 8 contributions");
+  grid.fire("pointerleave");
+  assert.equal(readout.textContent, "Jan 8 · 8 contributions");
+
+  dayCells[3].fire("keydown", { key: "Escape" });
+  assert.equal(dayCells[3].getAttribute("aria-pressed"), "false");
+  assert.equal(readout.textContent, "42 past year · 8 repos");
+  assert.equal(activeCells().length, 0);
+
+  // Clicking a pinned day a second time toggles it off
+  dayCells[2].fire("click");
+  assert.equal(readout.textContent, "Jan 7 · 4 contributions");
+  dayCells[2].fire("click");
+  assert.equal(readout.textContent, "42 past year · 8 repos");
+});
+
+test("Big Panel githubTab contribution grid handles empty activity weeks safely", async () => {
+  const { installFakeDom } = await import("./fakedom.mjs");
+  installFakeDom();
+  const { setLanguage } = await import("../src/i18n/i18n.ts");
+  setLanguage("en");
+  const { githubTab } = await import("../src/painel/aba-github.ts");
+
+  const view = githubTab({
+    info: {
+      configured: true,
+      error: null,
+      loaded: true,
+      data: {
+        pulse: {
+          login: "me",
+          fetchedAt: 1,
+          myPRs: [],
+          toReview: [],
+          mainCI: [],
+        },
+        totalRepos: 0,
+        totalStars: 0,
+        activity: { total: 0, weeks: [], fetchedAt: 1 },
+      },
+    },
+    proposals: [],
+    selected: null,
+    select: () => {},
+    connect: () => {},
+    retry: () => {},
+    proposalDetail: () => [],
+    copyLink: () => {},
+  });
+
+  const grid = view.find(".pn-grid")[0];
+  assert.ok(grid);
+  assert.equal(grid.find(".pn-grid-cell").length, 0);
+  assert.equal(grid.getAttribute("tabindex"), null);
+  assert.doesNotThrow(() => {
+    grid.fire("keydown", { key: "ArrowRight" });
+    grid.fire("keydown", { key: "Home" });
+    grid.fire("keydown", { key: "Escape" });
+  });
+});
