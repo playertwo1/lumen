@@ -7,7 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use super::escolha::RESERVA_BASE_PADRAO;
 use crate::i18n::t;
@@ -33,9 +33,9 @@ impl Default for ConfigReserva {
     }
 }
 
-/// Formato do arquivo. Campo ausente vira o padrão (retrocompatível com `{"base":20}`).
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", default)]
+/// Formato do arquivo gravado.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ArquivoReserva {
     base: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -58,29 +58,31 @@ pub fn validar_ajuste_manual(ajuste_manual: Option<i64>) -> Result<Option<u32>, 
     }
 }
 
-/// Lê a configuração completa da reserva. Qualquer campo fora do formato vira o padrão/automático.
+/// Lê a configuração completa da reserva. Campo fora do formato (inclusive `ajusteManual` inválido)
+/// é descartado sem perder a base válida.
 pub fn carregar_config_de(dir: &Path) -> ConfigReserva {
-    let Some(arquivo) = std::fs::read(dir.join(ARQUIVO_RESERVA))
+    let Some(valor) = std::fs::read(dir.join(ARQUIVO_RESERVA))
         .ok()
-        .and_then(|bytes| serde_json::from_slice::<ArquivoReserva>(&bytes).ok())
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
     else {
         return ConfigReserva::default();
     };
-    let base = arquivo
-        .base
+    let Some(obj) = valor.as_object() else {
+        return ConfigReserva::default();
+    };
+    let base = obj
+        .get("base")
+        .and_then(serde_json::Value::as_i64)
         .and_then(|v| validar(v).ok())
         .unwrap_or(RESERVA_BASE_PADRAO);
-    let ajuste_manual = arquivo.ajuste_manual.and_then(|v| validar(v).ok());
+    let ajuste_manual = obj
+        .get("ajusteManual")
+        .and_then(serde_json::Value::as_i64)
+        .and_then(|v| validar(v).ok());
     ConfigReserva {
         base,
         ajuste_manual,
     }
-}
-
-/// Lê a reserva base. Qualquer coisa fora do formato vira o padrão, nunca um valor inventado.
-#[cfg(test)]
-pub fn carregar_de(dir: &Path) -> u32 {
-    carregar_config_de(dir).base
 }
 
 /// Grava a configuração completa por um temporário e uma troca. Sem ajuste manual, grava apenas `base`.
@@ -91,18 +93,6 @@ pub fn salvar_config_em(dir: &Path, config: ConfigReserva) -> Result<(), String>
     })
     .map_err(|e| e.to_string())?;
     crate::tasks::store::write_atomic(&dir.join(ARQUIVO_RESERVA), &bytes)
-}
-
-/// Grava a reserva base por um temporário e uma troca. Só o número vai ao arquivo.
-#[cfg(test)]
-pub fn salvar_em(dir: &Path, base: u32) -> Result<(), String> {
-    salvar_config_em(
-        dir,
-        ConfigReserva {
-            base,
-            ajuste_manual: None,
-        },
-    )
 }
 
 /// Pasta da reserva: a mesma do resto do pró-ativo.
@@ -116,11 +106,6 @@ static GRAVACAO: Mutex<()> = Mutex::new(());
 /// A configuração completa da reserva que vale agora, lida do disco.
 pub fn config_no_app() -> ConfigReserva {
     carregar_config_de(&dir())
-}
-
-/// A reserva base que vale agora, lida do disco.
-pub fn base_no_app() -> u32 {
-    config_no_app().base
 }
 
 /// Confere base e ajuste manual, grava e devolve a configuração nova.
@@ -138,23 +123,6 @@ pub fn definir_config_no_app(
         t("Could not save the reserve now. Try again.")
     })?;
     Ok(nova)
-}
-
-/// Confere o valor, grava e devolve a reserva nova (preservando `ajuste_manual` já salvo).
-#[cfg(test)]
-pub fn definir_no_app(base: i64) -> Result<u32, String> {
-    let nova_base = validar(base)?;
-    let _gravando = GRAVACAO.lock().unwrap_or_else(PoisonError::into_inner);
-    let atual = carregar_config_de(&dir());
-    let nova = ConfigReserva {
-        base: nova_base,
-        ajuste_manual: atual.ajuste_manual,
-    };
-    salvar_config_em(&dir(), nova).map_err(|_| {
-        crate::log::line("proativo: não foi possível gravar a reserva base");
-        t("Could not save the reserve now. Try again.")
-    })?;
-    Ok(nova_base)
 }
 
 #[cfg(test)]
@@ -179,18 +147,21 @@ mod tests {
 
     #[test]
     fn arquivo_ausente_vale_o_padrao_do_nucleo() {
-        assert_eq!(carregar_de(&pasta_de_teste("ausente")), RESERVA_BASE_PADRAO);
+        assert_eq!(
+            carregar_config_de(&pasta_de_teste("ausente")).base,
+            RESERVA_BASE_PADRAO
+        );
     }
 
     #[test]
     fn arquivo_corrompido_ou_de_tipo_errado_vale_o_padrao() {
         let corrompido = pasta_de_teste("corrompido");
         std::fs::write(corrompido.join(ARQUIVO_RESERVA), b"{ nao e json").unwrap();
-        assert_eq!(carregar_de(&corrompido), RESERVA_BASE_PADRAO);
+        assert_eq!(carregar_config_de(&corrompido).base, RESERVA_BASE_PADRAO);
 
         let tipo = pasta_de_teste("tipo");
         std::fs::write(tipo.join(ARQUIVO_RESERVA), br#"{"base": "dez"}"#).unwrap();
-        assert_eq!(carregar_de(&tipo), RESERVA_BASE_PADRAO);
+        assert_eq!(carregar_config_de(&tipo).base, RESERVA_BASE_PADRAO);
     }
 
     #[test]
@@ -202,27 +173,56 @@ mod tests {
                 format!(r#"{{"base": {ruim}}}"#).as_bytes(),
             )
             .unwrap();
-            assert_eq!(carregar_de(&dir), RESERVA_BASE_PADRAO, "{ruim}");
+            assert_eq!(carregar_config_de(&dir).base, RESERVA_BASE_PADRAO, "{ruim}");
         }
     }
 
     #[test]
     fn gravar_e_ler_de_volta_preserva_o_valor() {
         let dir = pasta_de_teste("ida-volta");
-        assert!(salvar_em(&dir, 35).is_ok());
-        assert_eq!(carregar_de(&dir), 35);
-        assert!(salvar_em(&dir, 0).is_ok());
-        assert_eq!(carregar_de(&dir), 0);
-        assert!(salvar_em(&dir, 100).is_ok());
-        assert_eq!(carregar_de(&dir), 100);
+        for base in [35, 0, 100] {
+            let cfg = ConfigReserva {
+                base,
+                ajuste_manual: None,
+            };
+            assert!(salvar_config_em(&dir, cfg).is_ok());
+            assert_eq!(carregar_config_de(&dir).base, base);
+        }
     }
 
     #[test]
     fn arquivo_nao_guarda_nada_alem_do_numero() {
         let dir = pasta_de_teste("so-numero");
-        assert!(salvar_em(&dir, 20).is_ok());
+        assert!(salvar_config_em(
+            &dir,
+            ConfigReserva {
+                base: 20,
+                ajuste_manual: None,
+            }
+        )
+        .is_ok());
         let texto = std::fs::read_to_string(dir.join(ARQUIVO_RESERVA)).unwrap();
         assert_eq!(texto, r#"{"base":20}"#);
+    }
+
+    #[test]
+    fn ajuste_manual_de_tipo_invalido_preserva_base_valida() {
+        let dir = pasta_de_teste("manual-invalido");
+        for ruim in [r#""abc""#, "12.5", "true", "[]", "null", "150", "-5"] {
+            std::fs::write(
+                dir.join(ARQUIVO_RESERVA),
+                format!(r#"{{"base":25,"ajusteManual":{ruim}}}"#).as_bytes(),
+            )
+            .unwrap();
+            assert_eq!(
+                carregar_config_de(&dir),
+                ConfigReserva {
+                    base: 25,
+                    ajuste_manual: None,
+                },
+                "ajusteManual={ruim} deveria preservar base=25"
+            );
+        }
     }
 
     #[test]

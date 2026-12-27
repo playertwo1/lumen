@@ -145,14 +145,13 @@ fn janela_do_prazo(janelas: &[JanelaCota], prazo: Prazo, agora_ms: i64) -> Optio
     let escolhida = candidatas
         .iter()
         .min_by(|a, b| a.livre_pct.total_cmp(&b.livre_pct))?;
-    let leitura_ms = agora_ms - i64::from(idade_min) * MINUTO_MS;
-    let renova_ms = match prazo {
-        Prazo::CincoHoras => leitura_ms + CINCO_HORAS_MS,
-        Prazo::Semanal => escolhida
-            .renova_em
-            .as_deref()
-            .and_then(iso_para_ms)
-            .unwrap_or(leitura_ms + SEMANA_MS),
+    let leitura_ms = agora_ms.saturating_sub(i64::from(idade_min).saturating_mul(MINUTO_MS));
+    let (renova_ms, renova_estimada) = match prazo {
+        Prazo::CincoHoras => (leitura_ms.saturating_add(CINCO_HORAS_MS), true),
+        Prazo::Semanal => match escolhida.renova_em.as_deref().and_then(iso_para_ms) {
+            Some(ms) => (ms, false),
+            None => (leitura_ms.saturating_add(SEMANA_MS), true),
+        },
     };
     // `livre` está em 0..=100 (garantido por `idade_se_confiavel`), então o piso cabe em u32.
     let restante = escolhida.livre_pct.floor() as u32;
@@ -161,9 +160,10 @@ fn janela_do_prazo(janelas: &[JanelaCota], prazo: Prazo, agora_ms: i64) -> Optio
             restante,
             total: 100,
             renova_ms,
+            renova_estimada,
             fonte: FonteCota::Confirmada,
         },
-        i64::from(idade_min) * MINUTO_MS,
+        i64::from(idade_min).saturating_mul(MINUTO_MS),
     ))
 }
 
@@ -172,6 +172,7 @@ fn desconhecida(agora_ms: i64) -> Janela {
         restante: 0,
         total: 100,
         renova_ms: agora_ms,
+        renova_estimada: true,
         fonte: FonteCota::Desconhecida,
     }
 }
@@ -189,7 +190,7 @@ fn cota_da_conta(conta: &ContaCota, agora_ms: i64) -> Cota {
     Cota {
         cinco_horas: cinco.map(|(j, _)| j),
         semanal: semana.map(|(j, _)| j),
-        atualizada_ms: agora_ms - idade_ms,
+        atualizada_ms: agora_ms.saturating_sub(idade_ms),
     }
 }
 
@@ -276,14 +277,16 @@ mod tests {
         let cota = cota_de(&e, "claude-exemplo-b");
         let cinco = cota.cinco_horas.as_ref().expect("janela de 5 h");
         assert_eq!((cinco.fonte, cinco.restante), (FonteCota::Confirmada, 80));
-        // Sem data no roteador: leitura de 1 min + 5 h.
+        // Sem data no roteador: leitura de 1 min + 5 h, marcada como estimada.
         assert_eq!(cinco.renova_ms, agora() - MINUTO_MS + CINCO_HORAS_MS);
+        assert!(cinco.renova_estimada);
         let semana = cota.semanal.as_ref().expect("semanal");
         assert_eq!((semana.fonte, semana.restante), (FonteCota::Confirmada, 13));
         assert_eq!(
             semana.renova_ms,
             iso_para_ms("2026-12-20T15:00:00Z").expect("data de teste")
         );
+        assert!(!semana.renova_estimada);
         assert_eq!(cota.atualizada_ms, agora() - MINUTO_MS);
         // O menor restante entre as duas janelas é o saldo confirmado.
         assert_eq!(saldo(&e, "claude-exemplo-b"), Some(13));
@@ -301,6 +304,7 @@ mod tests {
         assert!(cota.cinco_horas.is_none(), "sem janela de 5 h não há saldo");
         let semana = cota.semanal.as_ref().expect("semanal");
         assert_eq!(semana.renova_ms, agora() - 2 * MINUTO_MS + SEMANA_MS);
+        assert!(semana.renova_estimada);
         assert_eq!(saldo(&e, "grok-exemplo"), None);
     }
 
