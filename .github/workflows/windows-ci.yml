@@ -39,9 +39,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
-    runs-on: windows-latest
-    timeout-minutes: 45
+  rustfmt:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
     defaults:
       run:
         working-directory: windows
@@ -56,6 +56,18 @@ jobs:
 
       - name: Synthetic host Rust formatting
         run: cargo fmt --manifest-path synthetic/host/Cargo.toml -- --check
+
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: windows
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # The tests run the TypeScript sources directly, which needs Node 22.18
       # or newer; 24 is the version they are run with locally.
