@@ -17,6 +17,7 @@ pub const MAX_PERSONA_TURNS_PER_USER_MESSAGE: usize = 15;
 pub const MAX_CROSS_TALK_REPLIES_PER_WAVE: usize = 5;
 const SEED_VERSION_FILE: &str = ".characters_seed_version";
 const SYNC_GUARDS_FILE: &str = ".sync_guards.json";
+#[allow(dead_code)]
 const PRE_SYNC_BACKUP_FILE: &str = "personas.json.bak-pre-sync";
 const DEFAULT_COLORS: &[&str] = &[
     "#6C5CE7", "#00B894", "#E17055", "#0984E3", "#E84393", "#FDCB6E",
@@ -39,6 +40,7 @@ pub fn load_sync_guards_in(dir: &Path) -> PersonaSyncGuards {
     serde_json::from_slice(&bytes).unwrap_or_default()
 }
 
+#[allow(dead_code)]
 pub fn save_sync_guards_in(dir: &Path, guards: &PersonaSyncGuards) -> Result<(), String> {
     let json = serde_json::to_string_pretty(guards).map_err(|e| e.to_string())?;
     crate::tasks::store::write_atomic(&dir.join(SYNC_GUARDS_FILE), json.as_bytes())
@@ -55,6 +57,7 @@ pub fn is_persona_deleted_in(dir: &Path, id: &str) -> bool {
 
 /// Cria cópia de segurança `personas.json.bak-pre-sync` antes do primeiro sync,
 /// sem sobrescrever caso já exista.
+#[allow(dead_code)]
 pub fn backup_personas_pre_sync_in(dir: &Path) -> Result<bool, String> {
     let src = dir.join("personas.json");
     let bak = dir.join(PRE_SYNC_BACKUP_FILE);
@@ -68,6 +71,7 @@ pub fn backup_personas_pre_sync_in(dir: &Path) -> Result<bool, String> {
 
 /// Deriva `identity` e `rules` a partir do texto `persona` recebido do celular (§9.5),
 /// seguindo exatamente o mesmo critério da semente padrão (`default_personas.rs`).
+#[allow(dead_code)]
 pub fn derive_identity_and_rules_from_persona(raw_persona: &str) -> (String, String) {
     let identity = strip_comment_policy_from_text(raw_persona);
     let rules = extract_comment_policy_from_text(raw_persona).unwrap_or_default();
@@ -310,9 +314,7 @@ fn ensure_single_primary_with_guards(personas: &mut [PersonaProfile], guards: &P
             .find(|p| p.enabled && !is_id_synced(&p.id, guards))
         {
             first_enabled.is_primary_companion = true;
-        } else if let Some(first_local) = personas
-            .iter_mut()
-            .find(|p| !is_id_synced(&p.id, guards))
+        } else if let Some(first_local) = personas.iter_mut().find(|p| !is_id_synced(&p.id, guards))
         {
             first_local.is_primary_companion = true;
         }
