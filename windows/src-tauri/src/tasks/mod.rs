@@ -6,6 +6,8 @@ pub mod model;
 pub mod proposal;
 pub mod store;
 pub mod sync;
+pub mod sync_conversations;
+pub mod sync_memory;
 pub mod sync_note_comments;
 pub mod sync_notes;
 pub mod sync_personas;
