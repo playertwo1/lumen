@@ -199,7 +199,7 @@ test("abrir só lê; cada conta mostra o saldo, e a desconhecida diz 'cota desco
   assert.match(texto, /Escolhida agora: conta-exemplo-a/);
   assert.match(texto, /Reserva efetiva \(5 horas\): 5%/);
   assert.match(texto, /Reserva efetiva \(Semana\): 15%/);
-  assert.match(texto, /uso intenso: sobe a reserva \(\+5\)/);
+  assert.match(texto, /uso intenso: sobe a reserva \(\+5%\)/);
   assert.match(texto, /Execução automática agora: adiada/);
   assert.match(
     texto,
@@ -247,8 +247,9 @@ test("mostra a reserva viva de pedidos diretos e salva novo valor e ajuste manua
   assert.match(sec.el.textContent, /20%/);
   assert.match(
     sec.el.textContent,
-    /Reserva automática \(fatores dinâmicos D13 ativos\)\./,
+    /Reserva automática \(ajusta conforme uso intenso e renovação próxima\)\./,
   );
+  assert.doesNotMatch(sec.el.textContent, /\bD13\b/);
   assert.doesNotMatch(sec.el.textContent, /Nenhuma reserva definida ainda/);
 
   const inputs = sec.el
@@ -272,8 +273,9 @@ test("mostra a reserva viva de pedidos diretos e salva novo valor e ajuste manua
   assert.match(sec.el.textContent, /35%/);
   assert.match(
     sec.el.textContent,
-    /Ajuste manual ativo: 12% \(substitui os fatores automáticos D13\)\./,
+    /Ajuste manual ativo: 12% \(substitui os ajustes automáticos da reserva\)\./,
   );
+  assert.doesNotMatch(sec.el.textContent, /\bD13\b/);
 
   // Botão "Voltar ao automático" limpa o ajuste manual preservando a base.
   const clearBtn = sec.el
@@ -287,7 +289,7 @@ test("mostra a reserva viva de pedidos diretos e salva novo valor e ajuste manua
   });
   assert.match(
     sec.el.textContent,
-    /Reserva automática \(fatores dinâmicos D13 ativos\)\./,
+    /Reserva automática \(ajusta conforme uso intenso e renovação próxima\)\./,
   );
 });
 
@@ -696,7 +698,7 @@ test("escolher um perfil de uso e tipo de pedido chama proativo_conta_sugerida e
     /Por quê: Mais folga na janela de 5 h acima da reserva\./,
   );
   assert.match(host.textContent, /Reserva efetiva: 15%/);
-  assert.match(host.textContent, /uso intenso: sobe a reserva \(\+5\)/);
+  assert.match(host.textContent, /uso intenso: sobe a reserva \(\+5%\)/);
 
   // Alternar para execução automática reconsulta com direto: false.
   const seletorTipo2 = host
@@ -806,7 +808,7 @@ test("validadores e helpers puros de reserva dinâmica e escolha automática", (
       { motivo: "renovação próxima", delta: -5 },
       { motivo: "conflito", delta: 0 },
     ]),
-    "Fatores da reserva: renovação próxima (-5); conflito (+0)",
+    "Fatores da reserva: renovação próxima (-5%); conflito (+0%)",
   );
   assert.equal(contas.fatoresReservaTexto([]), "");
   assert.equal(
@@ -1157,12 +1159,12 @@ test("fixar conta ou alternar permissão reconsulta a prévia aberta e falha lim
       maxima: 90,
       ajusteManual: null,
     }),
-    proativo_conta_fixar: (args) => {
+    proativo_escolha_fixar: (args) => {
       estadoAtual = visao();
       estadoAtual.agentes[0].fixada = args.pedido.conta;
       return estadoAtual;
     },
-    proativo_conta_configurar: (args) => {
+    proativo_escolha_configurar: (args) => {
       estadoAtual = visao();
       estadoAtual.agentes[0].contas[0].autorizada = args.pedido.autorizada;
       return estadoAtual;
@@ -1261,4 +1263,102 @@ test("respostas fora de ordem da prévia não sobrescrevem seleção ou edição
   await flush();
   assert.match(host.textContent, /Conta sugerida: conta-exemplo-b/);
   assert.doesNotMatch(host.textContent, /resposta antiga atrasada/);
+});
+
+test("seletor de tipo de pedido fica desabilitado com nota auxiliar até escolher um perfil", async () => {
+  const { host, calls } = await montar(visao(), {
+    proativo_conta_sugerida: () => ({
+      conta: "conta-exemplo-a",
+      motivo: "margem suficiente",
+      reservaEfetiva: 15,
+      fatores: [{ motivo: "uso intenso: sobe a reserva", delta: 5 }],
+    }),
+  });
+
+  const seletorTipo = host
+    .find("select")
+    .find(
+      (s) =>
+        s.getAttribute("aria-label") ===
+        "Tipo de pedido na prévia para Claude Code",
+    );
+  assert.ok(seletorTipo);
+  assert.equal(seletorTipo.disabled, true);
+  const descId = seletorTipo.getAttribute("aria-describedby");
+  assert.ok(descId, "seletor desabilitado deve apontar para a nota auxiliar");
+  const nota = host.find("div").find((d) => d.id === descId);
+  assert.ok(nota);
+  assert.equal(
+    nota.textContent,
+    "Escolha um perfil de uso primeiro para simular o tipo de pedido.",
+  );
+
+  // Disparar change sem perfil selecionado não pode chamar proativo_conta_sugerida.
+  seletorTipo.value = "automatico";
+  seletorTipo.fire("change");
+  await flush();
+  assert.equal(
+    calls.filter((c) => c[0] === "proativo_conta_sugerida").length,
+    0,
+  );
+
+  // Escolher um perfil habilita o seletor e remove a nota auxiliar.
+  const seletorPerfil = host
+    .find("select")
+    .find(
+      (s) => s.getAttribute("aria-label") === "Simular perfil para Claude Code",
+    );
+  seletorPerfil.value = "curto";
+  seletorPerfil.fire("change");
+  await flush();
+
+  const seletorTipoApos = host
+    .find("select")
+    .find(
+      (s) =>
+        s.getAttribute("aria-label") ===
+        "Tipo de pedido na prévia para Claude Code",
+    );
+  assert.equal(seletorTipoApos.disabled, false);
+  assert.equal(seletorTipoApos.getAttribute("aria-describedby"), null);
+  assert.doesNotMatch(
+    host.textContent,
+    /Escolha um perfil de uso primeiro para simular o tipo de pedido\./,
+  );
+});
+
+test("textos de reserva em inglês não expõem D13 e exibem unidade % nos fatores", () => {
+  setLanguage("en");
+  try {
+    const autoText = contas.reservaManualTexto({
+      base: 20,
+      padrao: 20,
+      maxima: 90,
+      ajusteManual: null,
+    });
+    const manualText = contas.reservaManualTexto({
+      base: 20,
+      padrao: 20,
+      maxima: 90,
+      ajusteManual: 35,
+    });
+    assert.equal(
+      autoText,
+      "Automatic reserve (adjusts for heavy use and upcoming resets).",
+    );
+    assert.equal(
+      manualText,
+      "Manual override active: 35% (replaces automatic reserve adjustments).",
+    );
+    assert.doesNotMatch(autoText, /\bD13\b/);
+    assert.doesNotMatch(manualText, /\bD13\b/);
+    assert.equal(
+      contas.fatoresReservaTexto([
+        { motivo: "Heavy use: raises reserve", delta: 5 },
+      ]),
+      "Reserve factors: Heavy use: raises reserve (+5%)",
+    );
+  } finally {
+    setLanguage("pt-BR");
+  }
 });

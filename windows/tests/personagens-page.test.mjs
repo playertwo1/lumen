@@ -176,6 +176,31 @@ test("Personagens attaches data-anchor='personagens' and aligns Settings Search 
   ctx.onLeave?.();
 });
 
+test("Personagens mounts a .mv3-page child without nested .hub-page descendants", () => {
+  const container = root();
+  const ctx = makeCtx();
+  personagensPage(container, ctx);
+
+  const page = container.children[0];
+  assert.ok(page, "expected mounted page child");
+  assert.ok(
+    page.classList.contains("mv3-page"),
+    "mounted child must have .mv3-page class",
+  );
+  assert.equal(
+    container.querySelectorAll(".mv3-page").length,
+    1,
+    "container must contain exactly one .mv3-page element",
+  );
+  assert.equal(
+    container.querySelectorAll(".hub-page").length,
+    0,
+    "personagensPage must not mount any nested .hub-page descendants",
+  );
+
+  ctx.onLeave?.();
+});
+
 test("Personagens renders accessible state badges and updates sprite aria-labels for every clip", () => {
   const container = root();
   const ctx = makeCtx();

@@ -23,16 +23,23 @@ import {
 } from "../core/ilha-info";
 import { State } from "../core/state";
 import { washRGBA } from "../core/layout";
+import { preserveFocusAroundRedraw } from "./a11y";
 import { clear, h, scrollableRegion, toggleButton } from "./dom";
 import type { ViewActions, ViewHost } from "./views";
 
 const DAYS_AHEAD = 7;
 
-function joinButton(event: IslandEvent, compact = false): HTMLElement | null {
+function joinButton(
+  event: IslandEvent,
+  scope: "top" | "row",
+  compact = false,
+): HTMLElement | null {
   const link = event.link;
   if (!link) return null;
   return h("button", {
+    type: "button",
     class: compact ? "ag-join small" : "ag-join",
+    "data-focus-key": `ag-join-${scope}-${event.id}`,
     title: "Entrar na videochamada",
     "aria-label": `Entrar na videochamada: ${event.title}`,
     // Só o clique abre; o Rust confere o endereço de novo antes de abrir.
@@ -116,7 +123,7 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
       row.append(
         h("span", { class: "ag-when", text: countdown(event.startMs, now) }),
       );
-    const join = joinButton(event, true);
+    const join = joinButton(event, "row", true);
     if (join) row.append(join);
     return row;
   }
@@ -138,7 +145,7 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
           text: next.title,
         }),
       );
-      const join = joinButton(next);
+      const join = joinButton(next, "top");
       if (join) left.append(join);
     } else {
       // Sem próximo compromisso, a linha diz que dia é hoje; o "nada marcado" fica só na lista.
@@ -170,7 +177,9 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
           { class: "ag-day" },
           h("span", { text: longDayTitle(day) }),
           h("button", {
+            type: "button",
             class: "link-btn ag-clear",
+            "data-focus-key": "ag-clear",
             text: "Próximos dias",
             onclick: () => {
               selected = null;
@@ -227,10 +236,29 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
     const away =
       month.getFullYear() !== current.getFullYear() ||
       month.getMonth() !== current.getMonth();
-    const title = h("b", { class: "ag-month-title", text: monthTitle(month) });
+    const label = monthTitle(month);
+    // Fora do mês atual, um clique no título volta para hoje.
+    const title = away
+      ? h("button", {
+          type: "button",
+          class: "link-btn ag-month-title away",
+          "data-focus-key": "ag-month-reset",
+          title: "Voltar para hoje",
+          "aria-label": `${label}: Voltar para hoje`,
+          text: label,
+          onclick: () =>
+            shiftMonth(
+              (current.getFullYear() - month.getFullYear()) * 12 +
+                current.getMonth() -
+                month.getMonth(),
+            ),
+        })
+      : h("b", { class: "ag-month-title", text: label });
     monthHead.append(
       h("button", {
+        type: "button",
         class: "link-btn ag-nav",
+        "data-focus-key": "ag-nav-prev",
         text: "‹",
         "aria-label": "Mês anterior",
         title: "Mês anterior",
@@ -238,30 +266,15 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
       }),
       title,
       h("button", {
+        type: "button",
         class: "link-btn ag-nav",
+        "data-focus-key": "ag-nav-next",
         text: "›",
         "aria-label": "Próximo mês",
         title: "Próximo mês",
         onclick: () => shiftMonth(1),
       }),
     );
-    // Fora do mês atual, um clique no título volta para hoje.
-    if (away) {
-      title.classList.add("away");
-      title.setAttribute("role", "button");
-      title.setAttribute("tabindex", "0");
-      title.setAttribute("title", "Voltar para hoje");
-      const back = () =>
-        shiftMonth(
-          (current.getFullYear() - month.getFullYear()) * 12 +
-            current.getMonth() -
-            month.getMonth(),
-        );
-      title.addEventListener("click", back);
-      title.addEventListener("keydown", (e) => {
-        if ((e as KeyboardEvent).key === "Enter") back();
-      });
-    }
     const todayKey = dayKey(current);
     const source = monthEvents ?? IlhaInfo.events;
     const days = monthWeeks(monthDays(month), month);
@@ -280,6 +293,7 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
         attrs: {
           class: classes.join(" "),
           "data-day": key,
+          "data-focus-key": `ag-day-${key}`,
           "aria-label": `${date.toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })} · ${count === 1 ? "1 compromisso" : `${count} compromissos`}`,
         },
         // Um segundo clique no dia escolhido volta aos próximos dias.
@@ -296,32 +310,39 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
   }
 
   function draw() {
-    const now = Date.now();
-    const none = IlhaInfo.loaded && nothingConnected(IlhaInfo.sources);
-    body.style.display = none ? "none" : "";
-    clear(empty);
-    empty.style.display = none ? "" : "none";
-    if (none) {
-      empty.append(
-        h("div", { class: "ag-empty-title", text: "Nenhuma agenda conectada" }),
-        h("div", {
-          class: "ag-none",
-          text: "Conecte o Google Agenda, o Orbit ou o Cal.com para ver os compromissos aqui.",
-        }),
-        h(
-          "button",
-          {
-            class: "btn primary ag-connect",
-            onclick: () => actions.openSettingsWindow("agenda"),
-          },
-          h("span", { text: "Conectar agenda" }),
-        ),
-      );
-      return;
-    }
-    drawTop(now);
-    drawList(now);
-    drawMonth(now);
+    preserveFocusAroundRedraw(card, () => {
+      const now = Date.now();
+      const none = IlhaInfo.loaded && nothingConnected(IlhaInfo.sources);
+      body.style.display = none ? "none" : "";
+      clear(empty);
+      empty.style.display = none ? "" : "none";
+      if (none) {
+        empty.append(
+          h("div", {
+            class: "ag-empty-title",
+            text: "Nenhuma agenda conectada",
+          }),
+          h("div", {
+            class: "ag-none",
+            text: "Conecte o Google Agenda, o Orbit ou o Cal.com para ver os compromissos aqui.",
+          }),
+          h(
+            "button",
+            {
+              type: "button",
+              class: "btn primary ag-connect",
+              "data-focus-key": "ag-connect",
+              onclick: () => actions.openSettingsWindow("agenda"),
+            },
+            h("span", { text: "Conectar agenda" }),
+          ),
+        );
+        return;
+      }
+      drawTop(now);
+      drawList(now);
+      drawMonth(now);
+    });
   }
 
   return {
