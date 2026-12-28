@@ -6,6 +6,7 @@
 
 #![allow(dead_code)]
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -611,8 +612,19 @@ impl SyncV11Store {
     }
 
     /// Reenfileira entradas `in_flight` cujo `POST` completou 30 dias ou mais (§9.3),
-    /// atribuindo um novo `mutation_id`.
+    /// atribuindo um novo `mutation_id` compartilhado por grupo de mutação.
     pub fn requeue_expired_in_flight(&mut self, now_ms: i64) -> usize {
+        struct PreExistingOutbox {
+            mutation_ids: BTreeSet<String>,
+            has_non_chunk: bool,
+        }
+        struct LatestExpired {
+            new_version: u32,
+            posted_at_ms: i64,
+            order: usize,
+            mutation_id: String,
+        }
+
         let mut kept = Vec::with_capacity(self.state.in_flight.len());
         let mut expired = Vec::new();
         for entry in self.state.in_flight.drain(..) {
@@ -623,21 +635,144 @@ impl SyncV11Store {
             }
         }
         self.state.in_flight = kept;
-        let count = expired.len();
+        if expired.is_empty() {
+            return 0;
+        }
+
+        let mut pre_existing_outbox: BTreeMap<(String, String), PreExistingOutbox> =
+            BTreeMap::new();
+        let mut pre_existing_outbox_slots: BTreeSet<(String, String, String, Option<u32>)> =
+            BTreeSet::new();
+        for entry in &self.state.outbox {
+            let entity_key = (
+                entry.envelope.entity_type.clone(),
+                entry.envelope.entity_id.clone(),
+            );
+            let info = pre_existing_outbox
+                .entry(entity_key)
+                .or_insert_with(|| PreExistingOutbox {
+                    mutation_ids: BTreeSet::new(),
+                    has_non_chunk: false,
+                });
+            info.mutation_ids.insert(entry.envelope.mutation_id.clone());
+            if entry.envelope.chunk.is_none() {
+                info.has_non_chunk = true;
+            }
+            pre_existing_outbox_slots.insert((
+                entry.envelope.entity_type.clone(),
+                entry.envelope.entity_id.clone(),
+                entry.envelope.mutation_id.clone(),
+                entry.envelope.chunk.as_ref().map(|c| c.index),
+            ));
+        }
+
+        let mut latest_expired: BTreeMap<(String, String), LatestExpired> = BTreeMap::new();
+        for (order, entry) in expired.iter().enumerate() {
+            let entity_key = (
+                entry.envelope.entity_type.clone(),
+                entry.envelope.entity_id.clone(),
+            );
+            let candidate = (entry.envelope.new_version, entry.posted_at_ms, order);
+            match latest_expired.entry(entity_key) {
+                Entry::Occupied(mut occupied) => {
+                    let current = (
+                        occupied.get().new_version,
+                        occupied.get().posted_at_ms,
+                        occupied.get().order,
+                    );
+                    if candidate > current {
+                        occupied.insert(LatestExpired {
+                            new_version: entry.envelope.new_version,
+                            posted_at_ms: entry.posted_at_ms,
+                            order,
+                            mutation_id: entry.envelope.mutation_id.clone(),
+                        });
+                    }
+                }
+                Entry::Vacant(vacant) => {
+                    vacant.insert(LatestExpired {
+                        new_version: entry.envelope.new_version,
+                        posted_at_ms: entry.posted_at_ms,
+                        order,
+                        mutation_id: entry.envelope.mutation_id.clone(),
+                    });
+                }
+            }
+        }
+
+        let requeued_at = iso_utc(now_ms);
+        let mut group_mutation_ids: BTreeMap<(String, String, String), String> = BTreeMap::new();
+        let mut requeued_chunks: BTreeSet<(String, String, Option<u32>)> = BTreeSet::new();
+        let mut requeued = 0usize;
+
         for entry in expired {
-            let already_queued = self.state.outbox.iter().any(|o| {
-                o.envelope.entity_type == entry.envelope.entity_type
-                    && o.envelope.entity_id == entry.envelope.entity_id
-            });
-            if already_queued {
+            let entity_key = (
+                entry.envelope.entity_type.clone(),
+                entry.envelope.entity_id.clone(),
+            );
+            if latest_expired
+                .get(&entity_key)
+                .map(|latest| latest.mutation_id.as_str())
+                != Some(entry.envelope.mutation_id.as_str())
+            {
                 continue;
             }
+            if let Some(existing) = pre_existing_outbox.get(&entity_key) {
+                let has_other_mutation = existing
+                    .mutation_ids
+                    .iter()
+                    .any(|mid| mid != &entry.envelope.mutation_id);
+                if has_other_mutation || existing.has_non_chunk || entry.envelope.chunk.is_none() {
+                    continue;
+                }
+            }
+            let chunk_index = entry.envelope.chunk.as_ref().map(|c| c.index);
+            let old_mutation_id = entry.envelope.mutation_id.clone();
+            if pre_existing_outbox_slots.contains(&(
+                entity_key.0.clone(),
+                entity_key.1.clone(),
+                old_mutation_id.clone(),
+                chunk_index,
+            )) {
+                continue;
+            }
+            if !requeued_chunks.insert((entity_key.0.clone(), entity_key.1.clone(), chunk_index)) {
+                continue;
+            }
+
+            let group_key = (
+                entity_key.0.clone(),
+                entity_key.1.clone(),
+                old_mutation_id.clone(),
+            );
+            let new_mutation_id = match group_mutation_ids.entry(group_key) {
+                Entry::Occupied(occupied) => occupied.get().clone(),
+                Entry::Vacant(vacant) => {
+                    let mid = new_uuid_v4();
+                    if entry.envelope.chunk.is_some() {
+                        for outbox_entry in &mut self.state.outbox {
+                            if outbox_entry.envelope.entity_type == entity_key.0
+                                && outbox_entry.envelope.entity_id == entity_key.1
+                                && outbox_entry.envelope.chunk.is_some()
+                                && outbox_entry.envelope.mutation_id == old_mutation_id
+                            {
+                                outbox_entry.envelope.mutation_id = mid.clone();
+                                outbox_entry.envelope.updated_at = requeued_at.clone();
+                            }
+                        }
+                    }
+                    vacant.insert(mid.clone());
+                    mid
+                }
+            };
+
             let mut env = entry.envelope;
-            env.mutation_id = new_uuid_v4();
-            env.updated_at = iso_utc(now_ms);
+            env.mutation_id = new_mutation_id;
+            env.updated_at = requeued_at.clone();
             self.push_outbox_entry_in_memory(env, now_ms);
+            requeued += 1;
         }
-        count
+        requeued
     }
 
     /// Aplica o resultado de `GET /stats` respeitando a regra de 30 dias (§9.3):
@@ -652,13 +787,14 @@ impl SyncV11Store {
         if revoked || pending_phone != 0 {
             return Ok(outcome);
         }
+        let had_in_flight = !self.state.in_flight.is_empty();
         let requeued = self.requeue_expired_in_flight(now_ms);
         let confirmed = self.state.in_flight.len();
         self.state.in_flight.clear();
         self.state.last_error = None;
         outcome.confirmed = confirmed;
         outcome.requeued_expired = requeued;
-        if confirmed > 0 || requeued > 0 {
+        if had_in_flight || requeued > 0 {
             self.persist()?;
         }
         Ok(outcome)
@@ -2168,6 +2304,229 @@ mod tests {
 
         let _ = fs::remove_dir_all(dir);
         let _ = fs::remove_dir_all(dir2);
+    }
+
+    fn sample_chunked_note_envelopes(
+        mutation_id: &str,
+        device_id: &str,
+        entity_id: &str,
+        version: u32,
+        fill_char: char,
+    ) -> (Vec<SyncEnvelopeV11>, Value) {
+        let body: String = std::iter::repeat_n(fill_char, 100_000).collect();
+        let payload = json!({
+            "id": entity_id,
+            "title": format!("Nota {entity_id} v{version}"),
+            "body": body,
+            "version": version,
+            "deleted_at": null
+        });
+        let header = SyncEnvelopeV11 {
+            contract_version: 1,
+            mutation_id: mutation_id.into(),
+            device_id: device_id.into(),
+            origin_role: OriginRole::Pc,
+            entity_type: "note".into(),
+            entity_id: entity_id.into(),
+            base_version: version.saturating_sub(1),
+            new_version: version,
+            updated_at: "2026-12-25T12:00:00Z".into(),
+            payload: Value::Null,
+            chunk: None,
+        };
+        let payload_bytes = serde_json::to_vec(&payload).unwrap();
+        let chunks = crate::sync_contract::split_payload(&header, &payload_bytes).unwrap();
+        assert!(chunks.len() >= 3);
+        (chunks, payload)
+    }
+
+    #[test]
+    fn requeue_expired_chunked_mutation_shares_mutation_id_and_reassembles() {
+        let dir = temp_dir("expired-chunks-shared-id");
+        let now = 1_798_000_000_000;
+        let mut v11 = SyncV11Store::load_at(dir.clone());
+        let (chunks, expected_payload) =
+            sample_chunked_note_envelopes("mut-note-chunk-01", "pc-01", "note-1", 1, 'a');
+        let chunk_count = chunks.len();
+        v11.enqueue_entity_envelopes(chunks, now).unwrap();
+        for idx in 0..chunk_count {
+            v11.mark_sent_in_memory("mut-note-chunk-01", Some(idx as u32), now, 45_000);
+        }
+        v11.persist().unwrap();
+        assert!(v11.outbox().is_empty());
+        assert_eq!(v11.in_flight().len(), chunk_count);
+
+        let stats_res = v11.apply_stats(0, false, now + THIRTY_DAYS_MS).unwrap();
+        assert_eq!(stats_res.confirmed, 0);
+        assert_eq!(stats_res.requeued_expired, chunk_count);
+        assert!(v11.in_flight().is_empty());
+        assert_eq!(v11.outbox().len(), chunk_count);
+
+        let new_mut_id = v11.outbox()[0].envelope.mutation_id.clone();
+        let new_updated_at = v11.outbox()[0].envelope.updated_at.clone();
+        assert_ne!(new_mut_id, "mut-note-chunk-01");
+        assert_eq!(new_updated_at, iso_utc(now + THIRTY_DAYS_MS));
+        for (expected_idx, entry) in v11.outbox().iter().enumerate() {
+            assert_eq!(entry.envelope.mutation_id, new_mut_id);
+            assert_eq!(entry.envelope.updated_at, new_updated_at);
+            assert_eq!(
+                entry.envelope.chunk.as_ref().map(|c| c.index),
+                Some(expected_idx as u32)
+            );
+        }
+
+        let mut assembler =
+            crate::sync_contract::PartAssembler::new(&v11.outbox()[0].envelope).unwrap();
+        for entry in &v11.outbox()[1..] {
+            assembler = assembler.add(&entry.envelope).unwrap();
+        }
+        let reassembled = assembler.finish().unwrap();
+        assert_eq!(reassembled.mutation_id, new_mut_id);
+        assert_eq!(reassembled.payload, expected_payload);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn requeue_expired_skips_when_newer_outbox_exists_and_persists_pruned_in_flight() {
+        let dir = temp_dir("expired-chunks-newer-outbox");
+        let now = 1_798_000_000_000;
+        let mut v11 = SyncV11Store::load_at(dir.clone());
+        let (old_chunks, _) =
+            sample_chunked_note_envelopes("mut-note-old-01", "pc-01", "note-2", 1, 'a');
+        let old_count = old_chunks.len();
+        v11.enqueue_entity_envelopes(old_chunks, now).unwrap();
+        for idx in 0..old_count {
+            v11.mark_sent_in_memory("mut-note-old-01", Some(idx as u32), now, 45_000);
+        }
+        let (new_chunks, _) =
+            sample_chunked_note_envelopes("mut-note-new-02", "pc-01", "note-2", 2, 'b');
+        let new_count = new_chunks.len();
+        v11.enqueue_entity_envelopes(new_chunks, now + 1000)
+            .unwrap();
+
+        let stats_res = v11.apply_stats(0, false, now + THIRTY_DAYS_MS).unwrap();
+        assert_eq!(stats_res.confirmed, 0);
+        assert_eq!(stats_res.requeued_expired, 0);
+        assert!(v11.in_flight().is_empty());
+        assert_eq!(v11.outbox().len(), new_count);
+        assert!(v11
+            .outbox()
+            .iter()
+            .all(|e| e.envelope.mutation_id == "mut-note-new-02"));
+
+        // Recarrega do disco para garantir que as entradas expiradas ignoradas não voltem.
+        let reloaded = SyncV11Store::load_at(dir.clone());
+        assert!(reloaded.in_flight().is_empty());
+        assert_eq!(reloaded.outbox().len(), new_count);
+        assert!(reloaded
+            .outbox()
+            .iter()
+            .all(|e| e.envelope.mutation_id == "mut-note-new-02"));
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn requeue_expired_partial_send_rotates_unsent_sibling_chunks_in_outbox() {
+        let dir = temp_dir("expired-chunks-partial-send");
+        let now = 1_798_000_000_000;
+        let mut v11 = SyncV11Store::load_at(dir.clone());
+        let (chunks, expected_payload) =
+            sample_chunked_note_envelopes("mut-note-part-01", "pc-01", "note-3", 1, 'c');
+        let chunk_count = chunks.len();
+        v11.enqueue_entity_envelopes(chunks, now).unwrap();
+        // Apenas os 2 primeiros chunks foram enviados; o restante ficou na outbox.
+        v11.mark_sent_in_memory("mut-note-part-01", Some(0), now, 45_000);
+        v11.mark_sent_in_memory("mut-note-part-01", Some(1), now, 45_000);
+        v11.persist().unwrap();
+
+        let expiry_ms = now + THIRTY_DAYS_MS;
+        let stats_res = v11.apply_stats(0, false, expiry_ms).unwrap();
+        assert_eq!(stats_res.confirmed, 0);
+        assert_eq!(stats_res.requeued_expired, 2);
+        assert!(v11.in_flight().is_empty());
+        assert_eq!(v11.outbox().len(), chunk_count);
+
+        let new_mut_id = v11.outbox()[0].envelope.mutation_id.clone();
+        let expected_updated_at = iso_utc(expiry_ms);
+        assert_ne!(new_mut_id, "mut-note-part-01");
+        let mut seen_indices = BTreeSet::new();
+        for entry in v11.outbox() {
+            assert_eq!(entry.envelope.mutation_id, new_mut_id);
+            assert_eq!(entry.envelope.updated_at, expected_updated_at);
+            seen_indices.insert(entry.envelope.chunk.as_ref().unwrap().index);
+        }
+        assert_eq!(seen_indices.len(), chunk_count);
+
+        let mut assembler =
+            crate::sync_contract::PartAssembler::new(&v11.outbox()[0].envelope).unwrap();
+        for entry in &v11.outbox()[1..] {
+            assembler = assembler.add(&entry.envelope).unwrap();
+        }
+        let reassembled = assembler.finish().unwrap();
+        assert_eq!(reassembled.mutation_id, new_mut_id);
+        assert_eq!(reassembled.payload, expected_payload);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn requeue_expired_keeps_only_latest_mutation_and_deduplicates_chunks() {
+        let dir = temp_dir("expired-chunks-latest-and-dedup");
+        let now = 1_798_000_000_000;
+        let mut v11 = SyncV11Store::load_at(dir.clone());
+        let (v1_chunks, _) =
+            sample_chunked_note_envelopes("mut-note-v1-0001", "pc-01", "note-4", 1, 'x');
+        let (v2_chunks, expected_v2_payload) =
+            sample_chunked_note_envelopes("mut-note-v2-0002", "pc-01", "note-4", 2, 'y');
+        let v2_count = v2_chunks.len();
+
+        for env in v1_chunks {
+            v11.state.in_flight.push(InFlightV11Entry {
+                envelope: env,
+                posted_at_ms: now,
+                size_bytes: 45_000,
+            });
+        }
+        // Inclui uma cópia duplicada do chunk 0 da v2 para validar deduplicação na contagem.
+        v11.state.in_flight.push(InFlightV11Entry {
+            envelope: v2_chunks[0].clone(),
+            posted_at_ms: now + 1000,
+            size_bytes: 45_000,
+        });
+        for env in v2_chunks {
+            v11.state.in_flight.push(InFlightV11Entry {
+                envelope: env,
+                posted_at_ms: now + 1000,
+                size_bytes: 45_000,
+            });
+        }
+        v11.persist().unwrap();
+
+        let stats_res = v11
+            .apply_stats(0, false, now + 1000 + THIRTY_DAYS_MS)
+            .unwrap();
+        assert_eq!(stats_res.confirmed, 0);
+        assert_eq!(stats_res.requeued_expired, v2_count);
+        assert!(v11.in_flight().is_empty());
+        assert_eq!(v11.outbox().len(), v2_count);
+
+        let new_mut_id = v11.outbox()[0].envelope.mutation_id.clone();
+        assert!(v11
+            .outbox()
+            .iter()
+            .all(|e| e.envelope.new_version == 2 && e.envelope.mutation_id == new_mut_id));
+
+        let mut assembler =
+            crate::sync_contract::PartAssembler::new(&v11.outbox()[0].envelope).unwrap();
+        for entry in &v11.outbox()[1..] {
+            assembler = assembler.add(&entry.envelope).unwrap();
+        }
+        let reassembled = assembler.finish().unwrap();
+        assert_eq!(reassembled.payload, expected_v2_payload);
+
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]
