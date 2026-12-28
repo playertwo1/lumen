@@ -2,6 +2,15 @@
 
 # Releases Windows do fork
 
+### Windows 0.9.8 — Mission Control, nanobot e sincronização v1.1 com o celular
+
+- [x] Pedido do dono em 2026-12-28: publicar a 0.9.8. Notas: [windows-v0.9.8-notes.md](windows-v0.9.8-notes.md). Tag `windows-v0.9.8` em `6c904be1`, da PR #897, com o mesmo conteúdo do ensaio. A tag tinha sido criada antes em `2e42a24f`; aquele [workflow](https://github.com/playertwo1/lumen/actions/runs/52309414649) falhou na conferência de versão, sem publicar nada, e a tag foi movida com autorização do dono.
+- [x] [Ensaio](https://github.com/playertwo1/lumen/actions/runs/52307630787) e [workflow da tag](https://github.com/playertwo1/lumen/actions/runs/52339559781) verdes, este na segunda tentativa. Hashes conferidos com `SHA256SUMS` (os da `windows-latest` são iguais), proveniência verificada e Defender sem ameaças.
+  - EXE `Lumen-Windows-0.9.8-setup.exe` (28.377.748 bytes): `cbf4a72a3df9f1b6b49bf263d6dbabeb8755f622a2173c7d0fa78b2ce1062007`
+  - MSI `Lumen-Windows-0.9.8.msi` (34.033.664 bytes): `40ca730a59ca56b96a5e67f536ce880e278b147f571eef27f63fb472c19e1941`
+- [ ] **Achado:** na primeira tentativa falharam dois testes sensíveis à velocidade da máquina: a latência de busca em `command-palette-fuzzy.test.mjs` (23,95 ms para um limite de 16 ms) e o anúncio de resultados em `live-region.test.mjs`. Passaram na repetição, no mesmo commit.
+- [ ] **NOT_RUN:** instalação no PC do dono, teste de tela, voz, celular, envio de mensagens e tela de novidades.
+
 ### Windows 0.9.7 — layout da aba GitHub e consolidação da PR #771
 
 - [x] Pedido do dono em 2026-12-24: publicar a 0.9.7 e testar de novo. Notas: [windows-v0.9.7-notes.md](windows-v0.9.7-notes.md). Tag `windows-v0.9.7` em `01b87112`, já com a PR #772, que ficou fora da 0.9.6. A PR #771 passou por auditoria somente leitura.
