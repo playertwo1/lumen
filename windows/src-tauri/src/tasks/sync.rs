@@ -14,11 +14,15 @@ use serde_json::Value;
 
 use super::model::{normalize_tags, TodoItem, TodoSubtask, TODO_TIME_ZONE};
 use super::store::{write_atomic, TaskStore};
+#[cfg(test)]
+use crate::phone_link::relay_client::MailboxEnvelopeItem;
 use crate::phone_link::relay_client::{
-    self, Credentials, MailboxAckResponse, MailboxEnvelopeItem, MailboxHttpError,
-    MailboxListResponse, MailboxPostOutcome, MailboxStatsResponse, Target,
+    self, Credentials, MailboxAckResponse, MailboxHttpError, MailboxListResponse,
+    MailboxPostOutcome, MailboxStatsResponse, Target,
 };
-use crate::phone_link::relay_crypto::{k_mailbox, open_mailbox, seal_mailbox, MailboxRole};
+use crate::phone_link::relay_crypto::MailboxRole;
+#[cfg(test)]
+use crate::phone_link::relay_crypto::{k_mailbox, open_mailbox, seal_mailbox};
 use crate::whatsapp::gateway::{iso_utc, rfc3339_ms};
 
 pub const SYNC_SCHEMA_VERSION: u32 = 1;
@@ -788,7 +792,7 @@ pub(crate) enum PulledItem {
 
 /// Executa um ciclo completo (`pull` → aplicação atômica → `ack` contíguo → `push` FIFO → `stats`),
 /// sem nunca manter `local_lock` travado durante chamadas de rede.
-#[allow(dead_code)]
+#[cfg(test)]
 pub fn run_sync_cycle<F, R>(
     target: &Target,
     creds: &Credentials,
@@ -998,7 +1002,7 @@ where
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn record_http_error<F, R>(
     err: MailboxHttpError,
     with_local: &mut F,
@@ -1060,7 +1064,7 @@ pub fn safe_http_error(err: &MailboxHttpError) -> String {
     }
 }
 
-#[allow(dead_code)]
+#[cfg(test)]
 fn decrypt_and_parse_batch(
     km: &crate::phone_link::relay_crypto::Secret32,
     room: &str,

@@ -510,6 +510,11 @@ export interface NotesList {
   working: string[];
 }
 
+export interface NotesOlderSyncStatus {
+  peerSupportsNote: boolean;
+  olderCount: number;
+}
+
 export interface NoteLinkRef {
   id: string;
   title: string;
@@ -836,6 +841,11 @@ export const FlowBridge = {
   restoreNote: (id: string) => callOrThrow<Note>("notes_restore", { id }),
   purgeNote: (id: string) => callOrThrow<void>("notes_purge", { id }),
   emptyNoteTrash: () => callOrThrow<number>("notes_empty_trash"),
+  deleteNoteComment: (id: string, commentId: string) =>
+    callOrThrow<Note>("notes_delete_comment", { id, commentId }),
+  notesOlderSyncStatus: () =>
+    call<NotesOlderSyncStatus>("notes_sync_older_status"),
+  enqueueOlderNotes: () => callOrThrow<number>("notes_enqueue_older_notes"),
   summarize: (
     id: string,
     templateId?: string | null,

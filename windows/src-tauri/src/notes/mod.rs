@@ -504,6 +504,85 @@ pub fn reload_from_disk(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Snapshot somente-leitura das notas em memória (libera a trava imediatamente).
+pub fn snapshot_all_notes(app: &AppHandle) -> Vec<Note> {
+    get(app)
+        .map(|taker| taker.notes.lock_or_recover().clone())
+        .unwrap_or_default()
+}
+
+/// Mudança recebida do celular que o sync já gravou no `note.json`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoteNoteOp {
+    AddComment {
+        note_id: String,
+        comment: personas::NoteComment,
+    },
+    DeleteComment {
+        note_id: String,
+        comment_id: String,
+    },
+    RenamePersona {
+        old_id: String,
+        new_id: String,
+    },
+}
+
+/// Repete as mudanças nas notas em memória e devolve os índices a gravar. A nota visada volta
+/// ao disco mesmo sem diferença: uma edição local simultânea pode ter gravado a versão antiga.
+fn merge_remote_ops(notes: &mut [Note], ops: &[RemoteNoteOp]) -> HashSet<usize> {
+    let mut touched = HashSet::new();
+    for op in ops {
+        match op {
+            RemoteNoteOp::AddComment { note_id, comment } => {
+                if let Some(i) = notes.iter().position(|n| n.id == *note_id) {
+                    if !notes[i].comments.iter().any(|c| c.id == comment.id) {
+                        notes[i].comments.push(comment.clone());
+                    }
+                    touched.insert(i);
+                }
+            }
+            RemoteNoteOp::DeleteComment {
+                note_id,
+                comment_id,
+            } => {
+                if let Some(i) = notes.iter().position(|n| n.id == *note_id) {
+                    notes[i].comments.retain(|c| c.id != *comment_id);
+                    touched.insert(i);
+                }
+            }
+            RemoteNoteOp::RenamePersona { old_id, new_id } => {
+                for (i, note) in notes.iter_mut().enumerate() {
+                    for comment in &mut note.comments {
+                        if comment.character_id == *old_id {
+                            comment.character_id = new_id.clone();
+                            touched.insert(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    touched
+}
+
+/// Aplica o que o sync recebeu às notas abertas, sem reler o disco nem reenviar ao celular.
+/// Chamar sem nenhuma trava de `tasks` presa (a ordem do app é `notes` -> `tasks`).
+pub fn apply_remote_ops(app: &AppHandle, ops: &[RemoteNoteOp]) {
+    let Some(taker) = get(app) else {
+        return;
+    };
+    {
+        let mut notes = taker.notes.lock_or_recover();
+        for i in merge_remote_ops(&mut notes, ops) {
+            if taker.save(&notes[i]).is_err() {
+                crate::log::line("notes: could not save a synced comment");
+            }
+        }
+    }
+    let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
+}
+
 fn now_ms() -> u64 {
     crate::flow::store::now_ms()
 }
@@ -625,6 +704,9 @@ impl NoteTaker {
             let mut notes = self.notes.lock_or_recover();
             apply_change_checked(&mut notes, id, f, |n| self.save(n))?
         };
+        if updated.status == Status::Ready {
+            crate::tasks::sync_hook_note_upsert(app, &updated);
+        }
         let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated.id);
         Ok(updated)
     }
@@ -1669,9 +1751,14 @@ fn push_comment_live(
     hash_if_auto: Option<&str>,
 ) {
     let entry = comment.clone();
-    taker.change(app, note_id, |n| {
-        apply_comment_live(n, entry, hash_if_auto);
-    });
+    if taker
+        .change(app, note_id, |n| {
+            apply_comment_live(n, entry, hash_if_auto);
+        })
+        .is_some()
+    {
+        crate::tasks::sync_hook_comment_created(app, note_id, comment);
+    }
 }
 
 async fn invoke_persona_subagent(
@@ -3441,6 +3528,10 @@ pub fn notes_delete(
         let mut trashed = taker.trashed.lock_or_recover();
         move_note_to_trash(&folder(), &mut active, &mut trashed, &id, now_ms())?;
     }
+    crate::tasks::sync_hook_note_deleted(&app, &id);
+    // Um comentário do celular aplicado no mesmo instante pode ter recriado a pasta. Depois da
+    // marca de exclusão acima, o sync não grava mais nesta nota.
+    delete_note_dir(&note_dir(&id))?;
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
     Ok(())
 }
@@ -3456,6 +3547,7 @@ pub fn notes_restore(
         let mut trashed = taker.trashed.lock_or_recover();
         restore_note_from_trash(&folder(), &mut active, &mut trashed, &id)?
     };
+    crate::tasks::sync_hook_note_upsert(&app, &restored);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &restored.id);
     Ok(restored)
 }
@@ -3735,6 +3827,7 @@ pub fn notes_create_text(
         )
     })?;
     taker.notes.lock_or_recover().insert(0, note.clone());
+    crate::tasks::sync_hook_note_upsert(&app, &note);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "note-created", &id);
 
@@ -3774,11 +3867,13 @@ pub fn notes_add_comment(
         reply_to_id: reply_to_id.clone(),
         created_at: now_ms(),
     };
+    let comment_for_sync = comment.clone();
     let updated = taker
         .change(&app, &id, |n| {
             n.comments.push(comment);
         })
         .ok_or_else(|| "Nota não encontrada.".to_string())?;
+    crate::tasks::sync_hook_comment_created(&app, &id, &comment_for_sync);
 
     let bg_app = app.clone();
     std::thread::spawn(move || {
@@ -3790,6 +3885,54 @@ pub fn notes_add_comment(
             reply_to_id.as_deref(),
         );
     });
+    Ok(updated)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NotesOlderSyncStatus {
+    pub peer_supports_note: bool,
+    pub older_count: usize,
+}
+
+#[tauri::command]
+pub fn notes_sync_older_status(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+) -> NotesOlderSyncStatus {
+    let notes = taker.notes.lock_or_recover().clone();
+    let (peer_supports_note, older_count) = crate::tasks::notes_older_sync_status(&app, &notes);
+    NotesOlderSyncStatus {
+        peer_supports_note,
+        older_count,
+    }
+}
+
+#[tauri::command]
+pub fn notes_enqueue_older_notes(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+) -> Result<usize, String> {
+    let notes = taker.notes.lock_or_recover().clone();
+    crate::tasks::enqueue_older_notes_for_sync(&app, &notes)
+}
+
+#[tauri::command]
+pub fn notes_delete_comment(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    comment_id: String,
+) -> Result<Note, String> {
+    let mut removed = false;
+    let updated = taker.try_change(&app, &id, |n| {
+        let before = n.comments.len();
+        n.comments.retain(|c| c.id != comment_id);
+        removed = n.comments.len() != before;
+    })?;
+    if removed {
+        crate::tasks::sync_hook_comment_deleted(&app, &id, &comment_id);
+    }
     Ok(updated)
 }
 
@@ -3810,7 +3953,8 @@ pub fn personas_state() -> personas::PersonasState {
 #[tauri::command]
 pub fn personas_import(app: AppHandle, raw: String) -> Result<personas::PersonasState, String> {
     let imported = personas::parse_import_json(&raw)?;
-    let merged = personas::merge_imported(personas::load_personas(), imported);
+    let guards = personas::load_sync_guards_in(&personas::store_dir());
+    let merged = personas::merge_imported_with_guards(personas::load_personas(), imported, &guards);
     personas::save_personas(&merged)?;
     let _ = app.emit_to(crate::HUB_LABEL, "personas-changed", ());
     Ok(personas::load_state())
@@ -3822,13 +3966,17 @@ pub fn personas_toggle(
     id: String,
     enabled: bool,
 ) -> Result<personas::PersonasState, String> {
-    let mut all = personas::load_personas();
-    let target = all
-        .iter_mut()
-        .find(|p| p.id == id)
-        .ok_or_else(|| "Persona não encontrada.".to_string())?;
-    target.enabled = enabled;
-    personas::save_personas(&all)?;
+    if let Some(res) = crate::tasks::sync_hook_persona_toggle(&app, &id, enabled) {
+        res?;
+    } else {
+        let mut all = personas::load_personas();
+        let target = all
+            .iter_mut()
+            .find(|p| p.id == id)
+            .ok_or_else(|| "Persona não encontrada.".to_string())?;
+        target.enabled = enabled;
+        personas::save_personas(&all)?;
+    }
     let _ = app.emit_to(crate::HUB_LABEL, "personas-changed", ());
     Ok(personas::load_state())
 }
@@ -3873,12 +4021,11 @@ pub fn personas_set_comment_settings(
     enable_character_comment: bool,
     max_comment_characters: usize,
 ) -> Result<personas::PersonasState, String> {
-    let settings = personas::CommentSettings {
+    let saved = personas::save_comment_settings(personas::CommentSettings {
         enable_character_comment,
         max_comment_characters,
-    };
-    personas::save_comment_settings(settings.clone())?;
-    crate::tasks::enqueue_comment_settings_sync(&app, &settings)?;
+    })?;
+    crate::tasks::sync_hook_comment_settings(&app, &saved);
     let _ = app.emit_to(crate::HUB_LABEL, "personas-changed", ());
     Ok(personas::load_state())
 }
@@ -6193,3 +6340,6 @@ mod trash_tests {
         let _ = std::fs::remove_dir_all(&root);
     }
 }
+
+#[cfg(test)]
+mod remote_ops_tests;

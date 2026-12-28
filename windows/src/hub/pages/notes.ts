@@ -31,6 +31,7 @@ import {
   type NoteSummary,
   type NotesImportSummary,
   type NotesList,
+  type NotesOlderSyncStatus,
   type NotesOriginFilter,
   type NotesView,
   type ReviewAction,
@@ -374,12 +375,18 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   const personaResetConfirm = createInlineConfirmScope();
   const noteDeleteConfirm = createInlineConfirmScope();
   const trashEmptyConfirm = createInlineConfirmScope();
+  const olderNotesConfirm = createInlineConfirmScope();
+  const commentDeleteConfirm = createInlineConfirmScope();
   let noteUndo: {
     id: string;
     title: string;
     prevView: NotesView;
   } | null = null;
   let undoBusy = false;
+  let olderSyncStatus: NotesOlderSyncStatus | null = null;
+  let olderSyncBusy = false;
+  let olderSyncFeedback = "";
+  let olderSyncError = "";
   let startError = "";
   let quickError = "";
   let commentError = "";
@@ -1649,6 +1656,108 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     h("div", { class: "notes-items" }),
     tl("Notes"),
   );
+  const olderSyncWrap = h("div", {
+    class: "notes-older-sync",
+    hidden: true,
+  });
+  const olderSyncConfirmSlot = h("div", { class: "hub-confirm-slot" });
+  const olderSyncFeedbackEl = h("div", {
+    class: "hub-hint",
+    hidden: true,
+  });
+  const olderSyncErrorBanner = liveBannerSlot({
+    class: "hub-warn",
+    politeness: "assertive",
+    hideWhenEmpty: true,
+  });
+  const olderSyncBtn = button(
+    "",
+    () => {
+      if (!olderSyncStatus || olderSyncStatus.olderCount <= 0 || olderSyncBusy)
+        return;
+      const count = olderSyncStatus.olderCount;
+      olderSyncFeedback = "";
+      olderSyncError = "";
+      olderNotesConfirm.open({
+        trigger: olderSyncBtn,
+        message:
+          count === 1
+            ? "Enviar 1 nota anterior ao celular?"
+            : `Enviar ${count} notas anteriores ao celular?`,
+        confirmLabel: "Enviar",
+        cancelLabel: "Cancelar",
+        host: olderSyncConfirmSlot,
+        onConfirm: async () => {
+          olderSyncBusy = true;
+          syncOlderSyncControls();
+          try {
+            const sent = await FlowBridge.enqueueOlderNotes();
+            olderSyncFeedback =
+              sent === 1
+                ? "1 nota anterior colocada na fila de envio."
+                : `${sent} notas anteriores colocadas na fila de envio.`;
+            olderSyncError = "";
+          } catch (err) {
+            olderSyncError = userErrorText(
+              err,
+              "Não foi possível enviar as notas anteriores.",
+              { context: "hub.notes.olderSync" },
+            );
+          } finally {
+            olderSyncBusy = false;
+            await refreshOlderSyncStatus();
+          }
+        },
+      });
+    },
+    "",
+    true,
+  );
+  olderSyncBtn.setAttribute("data-testid", "notes-send-older");
+  olderSyncWrap.append(
+    olderSyncBtn,
+    olderSyncConfirmSlot,
+    olderSyncFeedbackEl,
+    olderSyncErrorBanner.el,
+  );
+
+  function syncOlderSyncControls() {
+    const show = Boolean(
+      olderSyncStatus?.peerSupportsNote &&
+        (olderSyncStatus.olderCount > 0 || olderSyncFeedback || olderSyncError),
+    );
+    olderSyncWrap.hidden = !show;
+    if (!show) {
+      olderNotesConfirm.close(false);
+      olderSyncErrorBanner.clear();
+      return;
+    }
+    const count = olderSyncStatus?.olderCount ?? 0;
+    olderSyncBtn.hidden = count <= 0;
+    olderSyncBtn.disabled = olderSyncBusy || count <= 0;
+    olderSyncBtn.textContent = olderSyncBusy
+      ? "Enviando…"
+      : `Enviar notas anteriores ao celular (${count})`;
+    olderSyncFeedbackEl.hidden = !olderSyncFeedback;
+    olderSyncFeedbackEl.textContent = olderSyncFeedback;
+    if (olderSyncError) olderSyncErrorBanner.show(olderSyncError);
+    else olderSyncErrorBanner.clear();
+  }
+
+  async function refreshOlderSyncStatus() {
+    if (!IS_TAURI) return;
+    try {
+      const next = await FlowBridge.notesOlderSyncStatus();
+      if (left) return;
+      olderSyncStatus = next;
+      syncOlderSyncControls();
+    } catch {
+      if (left) return;
+      olderSyncStatus = null;
+      syncOlderSyncControls();
+    }
+  }
+
   const dropHintEl = h(
     "div",
     { class: "notes-drop-hint" },
@@ -1666,6 +1775,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     composerEl,
     listReloadErrorBanner.el,
     itemsWrap,
+    olderSyncWrap,
     dropHintEl,
     railFootEl,
   );
@@ -2926,6 +3036,27 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             ? pageAccent()
             : (persona?.color ?? pageAccent());
         const parent = c.replyToId ? byId.get(c.replyToId) : undefined;
+        const deleteSlot = h("div", { class: "hub-confirm-slot" });
+        const deleteBtn = iconButton("trash", "Apagar comentário", () => {
+          commentDeleteConfirm.open({
+            message: "Apagar este comentário aqui e no celular?",
+            trigger: deleteBtn,
+            host: deleteSlot,
+            onConfirm: async () => {
+              commentError = "";
+              try {
+                await FlowBridge.deleteNoteComment(note.id, c.id);
+              } catch (err) {
+                commentError = userErrorText(
+                  err,
+                  "Não foi possível apagar o comentário.",
+                  { context: "hub.notes.commentDelete" },
+                );
+                drawDetail();
+              }
+            },
+          });
+        });
         thread.append(
           h(
             "div",
@@ -2964,8 +3095,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                     true,
                   )
                 : null,
+              deleteBtn,
             ),
             h("div", { class: "notes-comment-body", text: c.content }),
+            deleteSlot,
           ),
         );
       }
@@ -3841,6 +3974,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
   function drawDetail() {
     noteDeleteConfirm.close(false);
+    commentDeleteConfirm.close(false);
     liveDetail = null;
     if (showPersonas) {
       renderPersonasManager();
@@ -5707,8 +5841,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     targetBtn?.scrollIntoView?.({ block: "nearest" });
     targetBtn?.focus?.();
   }
+  void refreshOlderSyncStatus();
   const unlistenNotes = await onEvent<string>("notes-changed", (id) => {
-    void reloadNote(typeof id === "string" ? id : "");
+    const noteId = typeof id === "string" ? id : "";
+    void reloadNote(noteId);
+    // Atualização incremental de uma nota preserva o contrato de chamar apenas `notes_get(id)`.
+    if (!noteId) void refreshOlderSyncStatus();
   });
   const unlistenDragDrop = await onDragDrop((event) => {
     if (left) return;
@@ -5736,6 +5874,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       void loadTemplates();
     },
   );
+  const unlistenTaskSync = await onEvent<unknown>("task-sync-state", () => {
+    void refreshOlderSyncStatus();
+  });
   const onDocumentKeydown = (e: KeyboardEvent) => {
     if (e.defaultPrevented || !noteUndo || undoBusy) return;
     const activeEl =
@@ -5770,6 +5911,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     personaResetConfirm.close(false);
     noteDeleteConfirm.close(false);
     trashEmptyConfirm.close(false);
+    olderNotesConfirm.close(false);
+    commentDeleteConfirm.close(false);
     document.removeEventListener?.("keydown", onDocumentKeydown);
     const quickDraft = getQuickDraft();
     if (quickDraft) {
@@ -5781,6 +5924,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     unlistenDragDrop();
     unlistenPersonas();
     unlistenTemplates();
+    unlistenTaskSync();
     window.clearInterval(timer);
     prevLeave?.();
   };
