@@ -276,8 +276,17 @@ pub trait VerificadorPermissao: Send + Sync {
     fn permissao_vigente(&self, missao: &Missao, passo: &Passo) -> bool;
 }
 
-/// Verificador real contra o `ToolRegistry`: a lista permitida não pode estar vazia e a ferramenta
-/// precisa estar registrada e habilitada.
+fn risco_do_motor(risco: Risco) -> RiskLevel {
+    match risco {
+        Risco::Baixo => RiskLevel::Low,
+        Risco::Medio => RiskLevel::Medium,
+        Risco::Alto => RiskLevel::High,
+    }
+}
+
+/// Verificador real contra o `ToolRegistry`: a lista permitida não pode estar vazia, a ferramenta
+/// precisa estar registrada e habilitada, e o risco dela tem de ser o que o dono aprovou. Uma
+/// atualização que mude o risco nega o passo, em vez de rodar com a regra antiga.
 struct VerificadorRegistro<'a> {
     registro: &'a crate::mochi::registry::ToolRegistry,
 }
@@ -288,7 +297,10 @@ impl VerificadorPermissao for VerificadorRegistro<'_> {
             return false;
         }
         missao.ferramentas_permitidas.contains(&passo.ferramenta)
-            && self.registro.definition(&passo.ferramenta).is_some()
+            && self
+                .registro
+                .definition(&passo.ferramenta)
+                .is_some_and(|d| d.risk == risco_do_motor(passo.risco))
     }
 }
 
@@ -380,12 +392,8 @@ impl ExecutorDePasso for ExecutorRotinas {
         let escreve = passo.escreve();
         // Todo passo acima de risco baixo só chega aqui com o clique do dono já consumido no portão:
         // o motor de permissão recebe esse clique, sem abrir um segundo pedido fora do broker.
-        let risco = match passo.risco {
-            Risco::Baixo => RiskLevel::Low,
-            Risco::Medio => RiskLevel::Medium,
-            Risco::Alto => RiskLevel::High,
-        };
-        let confirmado = ConfirmedCardApprovalRequester::new(ferramenta.clone(), risco);
+        let confirmado =
+            ConfirmedCardApprovalRequester::new(ferramenta.clone(), risco_do_motor(passo.risco));
         Box::pin(async move {
             let tool_ctx = crate::mochi::host::context(super::pausa_global_ativa()).await;
             let res = crate::rotinas::executor::executar_passo_unico(
@@ -1286,6 +1294,25 @@ mod tests {
             1,
             "efeito já presente não se repete"
         );
+    }
+
+    #[test]
+    fn risco_da_ferramenta_diferente_do_aprovado_nega_o_passo() {
+        let registro = crate::mochi::registry::ToolRegistry::with_default_tools();
+        let risco = registro.definition("ping").unwrap().risk;
+        let mut m = missao_leitura_e_escrita().missao;
+        m.ferramentas_permitidas = vec!["ping".into()];
+        m.passos[0].ferramenta = "ping".into();
+        let verificador = VerificadorRegistro {
+            registro: &registro,
+        };
+        for r in [Risco::Baixo, Risco::Medio, Risco::Alto] {
+            m.passos[0].risco = r;
+            assert_eq!(
+                verificador.permissao_vigente(&m, &m.passos[0]),
+                risco_do_motor(r) == risco
+            );
+        }
     }
 
     #[test]

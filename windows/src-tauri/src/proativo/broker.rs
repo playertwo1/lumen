@@ -692,17 +692,20 @@ fn despachar_confirmacao_em_canal(app: &AppHandle, canal: Canal, evento: Confirm
     let ocorrencia_id = evento.ocorrencia_id.clone();
     match canal {
         Canal::Ilha | Canal::Hub => {
-            let ok_hub = app
+            // O Hub sempre recebe a cópia para a lista dele; a ilha, só quando foi a escolhida.
+            let mut ok = app
                 .emit_to(crate::HUB_LABEL, "proativo-missao-confirmacao", &evento)
                 .is_ok();
-            let ok_ilha = app
-                .emit_to(
-                    crate::island::WINDOW_LABEL,
-                    "proativo-missao-confirmacao",
-                    &evento,
-                )
-                .is_ok();
-            concluir_entrega(&mut lock(), &ocorrencia_id, ok_hub || ok_ilha);
+            if canal == Canal::Ilha {
+                ok = app
+                    .emit_to(
+                        crate::island::WINDOW_LABEL,
+                        "proativo-missao-confirmacao",
+                        &evento,
+                    )
+                    .is_ok();
+            }
+            concluir_entrega(&mut lock(), &ocorrencia_id, ok);
         }
         Canal::WhatsAppProprio => {
             tauri::async_runtime::spawn(async move {
@@ -809,6 +812,7 @@ fn solicitar_confirmacao_passo_com(
         .iter()
         .find(|(id, c)| {
             c.missao_id == conf.missao_id
+                && c.versao_pedido == conf.versao_pedido
                 && c.passo_id == conf.passo_id
                 && c.impressao_esperada == conf.impressao_esperada
                 && agora_ms < c.vence_ms
