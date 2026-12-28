@@ -15,11 +15,13 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use serde_json::json;
-use tauri::{AppHandle, WebviewWindow};
+use serde_json::{json, Value};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use super::dose::{Clock, SystemClock};
 use crate::mochi::guardas::canonico;
+use crate::mochi::registry::{RiskLevel, ToolRegistry};
+use crate::rotinas::modelo::Rotina;
 
 /// Continuidade da missão (D4): onde ela pode rodar quando não está observando a tela.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -100,6 +102,19 @@ pub struct Passo {
     pub exclusivo_do_chat: bool,
     /// Manda algo para fora do PC, para outra pessoa ou serviço.
     pub envia_a_terceiros: bool,
+    /// O que vai para a ferramenta. Entra na impressão: mudar um valor exige nova aprovação.
+    #[serde(default = "sem_argumentos", skip_serializing_if = "sem_valor")]
+    pub argumentos: Value,
+}
+
+pub(crate) fn sem_argumentos() -> Value {
+    Value::Object(serde_json::Map::new())
+}
+
+fn sem_valor(argumentos: &Value) -> bool {
+    argumentos
+        .as_object()
+        .is_some_and(serde_json::Map::is_empty)
 }
 
 impl Passo {
@@ -138,14 +153,21 @@ pub fn impressao(m: &Missao) -> String {
         "ferramentas": m.ferramentas_permitidas,
         "so_leitura": m.so_leitura,
         "modo": m.modo.chave(),
-        "passos": m.passos.iter().map(|p| json!({
-            "id": p.id,
-            "f": p.ferramenta,
-            "r": p.risco.chave(),
-            "d": p.destino,
-            "c": p.exclusivo_do_chat,
-            "t": p.envia_a_terceiros,
-        })).collect::<Vec<_>>(),
+        "passos": m.passos.iter().map(|p| {
+            let mut v = json!({
+                "id": p.id,
+                "f": p.ferramenta,
+                "r": p.risco.chave(),
+                "d": p.destino,
+                "c": p.exclusivo_do_chat,
+                "t": p.envia_a_terceiros,
+            });
+            // Só entra quando usado: a impressão das missões antigas não muda.
+            if !sem_valor(&p.argumentos) {
+                v["a"] = p.argumentos.clone();
+            }
+            v
+        }).collect::<Vec<_>>(),
     });
     let digest = ring::digest::digest(&ring::digest::SHA256, canonico(&corpo).as_bytes());
     digest.as_ref().iter().map(|b| format!("{b:02x}")).collect()
@@ -629,7 +651,6 @@ impl Missoes {
     }
 
     /// Entra uma missão nova, ou substitui a que tem o mesmo id.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub fn adicionar(&mut self, registro: Registro) -> Option<FotoMissoes> {
         let antes = self.registros.clone();
         match self
@@ -641,6 +662,29 @@ impl Missoes {
             None => self.registros.push(registro),
         }
         self.foto_se_mudou(&antes)
+    }
+
+    /// Entra a missão de uma rotina. Enquanto a anterior, igual, ainda não terminou, não entra outra
+    /// nem perde o que já foi feito; terminada, cancelada ou mudada, começa uma versão nova, sem aprovação.
+    pub fn adicionar_de_rotina(&mut self, mut nova: Missao) -> Result<Option<FotoMissoes>, String> {
+        if let Some(atual) = self.registros.iter().find(|r| r.missao.id == nova.id) {
+            let terminou = atual.ultimo_passo_verificado.is_some()
+                && atual.ultimo_passo_verificado.as_deref()
+                    == atual.missao.passos.last().map(|p| p.id.as_str());
+            if !atual.missao.cancelada && !terminou && impressao(&atual.missao) == impressao(&nova)
+            {
+                return Err("Esta rotina já tem uma missão em andamento.".into());
+            }
+            nova.versao = atual.missao.versao.saturating_add(1);
+        }
+        Ok(self.adicionar(Registro {
+            missao: nova,
+            reservas: Vec::new(),
+            tentativas: Vec::new(),
+            ultimo_passo_verificado: None,
+            cancelada_em_ms: None,
+            permissao_vigente: false,
+        }))
     }
 
     pub fn aprovar(
@@ -874,6 +918,102 @@ pub fn ficha_publica(r: &Registro) -> FichaPublica {
     }
 }
 
+/// Ferramentas que só leem. Fora desta lista, o passo conta como alteração e pede clique próprio.
+fn so_le(ferramenta: &str) -> bool {
+    matches!(
+        ferramenta,
+        "ping"
+            | crate::tasks::ferramentas::BUSCAR_ID
+            | crate::computer_use::leitura::ID
+            | crate::web::leitura::ID
+    )
+}
+
+/// A missão de uma rotina aprovada: os mesmos passos e valores, sem herdar a aprovação da rotina.
+fn missao_de_rotina(rotina: &Rotina, registro: &ToolRegistry) -> Result<Missao, String> {
+    if !rotina.aprovada() {
+        return Err("Aprove a rotina antes de acompanhar como missão.".into());
+    }
+    let mut passos = Vec::with_capacity(rotina.passos.len());
+    let mut ferramentas_permitidas: Vec<String> = Vec::new();
+    for (i, p) in rotina.passos.iter().enumerate() {
+        let n = i + 1;
+        let definicao = registro
+            .definition(&p.ferramenta)
+            .filter(|_| crate::rotinas::modelo::pode_ser_passo_de_rotina(&p.ferramenta))
+            .ok_or_else(|| format!("Passo {n}: ferramenta desconhecida ou desligada."))?;
+        let risco = match definicao.risk {
+            RiskLevel::Low => Risco::Baixo,
+            RiskLevel::Medium => Risco::Medio,
+            RiskLevel::High => Risco::Alto,
+        };
+        let prefixo = if so_le(&p.ferramenta) {
+            PREFIXO_LEITURA
+        } else {
+            "acao:"
+        };
+        if !ferramentas_permitidas.contains(&p.ferramenta) {
+            ferramentas_permitidas.push(p.ferramenta.clone());
+        }
+        passos.push(Passo {
+            id: format!("p{n}"),
+            ferramenta: p.ferramenta.clone(),
+            risco,
+            destino: format!("{prefixo}local"),
+            exclusivo_do_chat: false,
+            envia_a_terceiros: p.ferramenta == crate::web::acao::ID_ENVIO,
+            argumentos: p.argumentos.clone(),
+        });
+    }
+    let so_leitura = passos.iter().all(|p| !p.escreve());
+    Ok(Missao {
+        id: format!("ms-{}", rotina.id),
+        versao: 1,
+        origem: Origem::PedidoDireto,
+        modo: if so_leitura {
+            Modo::SegundoPlanoLocal
+        } else {
+            Modo::PcDisponivel
+        },
+        objetivo: rotina.nome.clone(),
+        fontes: Vec::new(),
+        ferramentas_permitidas,
+        so_leitura,
+        passos,
+        aprovada_impressao: None,
+        pausada: false,
+        cancelada: false,
+    })
+}
+
+/// Botão "Acompanhar como missão" de uma rotina aprovada. A missão nasce esperando a aprovação do dono.
+#[tauri::command]
+pub fn proativo_missao_de_rotina(
+    window: WebviewWindow,
+    runtime: tauri::State<'_, crate::mochi::MochiRuntime>,
+    id: String,
+    impressao: String,
+) -> Result<Vec<FichaPublica>, String> {
+    crate::window_guard::only_hub(&window)?;
+    let rotina = crate::rotinas::rotinas_em_memoria()
+        .into_iter()
+        .find(|r| r.id == id)
+        .ok_or("Esta rotina não existe mais.")?;
+    if rotina.impressao() != impressao {
+        return Err("A rotina mudou desde que você a viu. Revise e tente de novo.".into());
+    }
+    let nova = missao_de_rotina(&rotina, &runtime.registry)?;
+    let missao_id = nova.id.clone();
+    let foto = trancar().adicionar_de_rotina(nova)?;
+    gravar_depois(foto);
+    // Pedidos da versão anterior não valem mais.
+    super::broker::limpar_confirmacoes_missao(&missao_id);
+    let app = window.app_handle();
+    super::broker::avisar_pendentes_no_app(Some(app));
+    super::broker::emitir_missoes_changed(app);
+    Ok(trancar().registros().iter().map(ficha_publica).collect())
+}
+
 /// Ação que o Hub pede sobre uma missão. Cancelar é confirmado no front, em dois cliques.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -918,7 +1058,7 @@ pub fn aplicar_acao(
 #[tauri::command]
 pub fn proativo_missoes(window: WebviewWindow) -> Result<Vec<FichaPublica>, String> {
     crate::window_guard::only_hub(&window)?;
-    super::broker::avisar_pendentes();
+    super::broker::avisar_pendentes_no_app(Some(window.app_handle()));
     let missoes = trancar();
     Ok(missoes.registros().iter().map(ficha_publica).collect())
 }
@@ -937,6 +1077,7 @@ pub fn proativo_missao_acao(
         let fichas: Vec<FichaPublica> = missoes.registros().iter().map(ficha_publica).collect();
         (foto, fichas)
     };
+    let mudou = foto.is_some();
     gravar_depois(foto);
     match pedido.acao {
         AcaoMissao::Aprovar | AcaoMissao::Retomar => {
@@ -945,6 +1086,9 @@ pub fn proativo_missao_acao(
         AcaoMissao::Pausar | AcaoMissao::Cancelar => {
             super::broker::limpar_confirmacoes_missao(&pedido.id);
         }
+    }
+    if mudou {
+        super::broker::emitir_missoes_changed(&app);
     }
     Ok(fichas)
 }
@@ -961,6 +1105,7 @@ mod tests {
             risco,
             destino: destino.into(),
             exclusivo_do_chat: false,
+            argumentos: sem_argumentos(),
             envia_a_terceiros: false,
         }
     }
@@ -1202,6 +1347,7 @@ mod tests {
         m.ferramentas_permitidas.push("proposta_chat".into());
         let proposta = Passo {
             exclusivo_do_chat: true,
+            argumentos: sem_argumentos(),
             ..passo("p2", "proposta_chat", Risco::Baixo, "leitura:proposta")
         };
         m.passos.push(proposta.clone());
@@ -2041,5 +2187,83 @@ mod tests {
         assert!(
             serde_json::from_value::<PedidoMissao>(json!({"id": "x", "acao": "apagar"})).is_err()
         );
+    }
+
+    fn rotina_aprovada(passos: Vec<(&str, Value)>) -> Rotina {
+        let mut r: Rotina = serde_json::from_value(json!({
+            "id": "r1",
+            "nome": "Conferir o dia",
+            "passos": passos
+                .into_iter()
+                .map(|(f, a)| json!({ "ferramenta": f, "argumentos": a }))
+                .collect::<Vec<_>>(),
+        }))
+        .unwrap();
+        r.aprovacao = Some(r.impressao());
+        r
+    }
+
+    #[test]
+    fn rotina_aprovada_vira_missao_com_os_argumentos_e_sem_aprovacao_herdada() {
+        let registro = ToolRegistry::with_default_tools();
+        let rotina = rotina_aprovada(vec![
+            ("ping", json!({})),
+            ("brilho", json!({ "nivel": 40 })),
+        ]);
+        let m = missao_de_rotina(&rotina, &registro).unwrap();
+        assert_eq!(m.id, "ms-r1");
+        assert!(!aprovada(&m));
+        assert!(!m.passos[0].escreve(), "ping só lê");
+        assert!(m.passos[1].escreve(), "mudar o brilho pede clique próprio");
+        assert_eq!(m.passos[1].argumentos, json!({ "nivel": 40 }));
+
+        // O valor faz parte do que o dono aprova.
+        let mut outra = m.clone();
+        outra.passos[1].argumentos = json!({ "nivel": 90 });
+        assert_ne!(impressao(&m), impressao(&outra));
+
+        let mut sem_aprovacao = rotina.clone();
+        sem_aprovacao.aprovacao = None;
+        assert!(missao_de_rotina(&sem_aprovacao, &registro).is_err());
+        let desconhecida = rotina_aprovada(vec![("ping", json!({})), ("nao_existe", json!({}))]);
+        assert!(missao_de_rotina(&desconhecida, &registro).is_err());
+    }
+
+    #[test]
+    fn missao_de_rotina_em_andamento_nao_duplica_e_terminada_recomeca_sem_aprovacao() {
+        let registro = ToolRegistry::with_default_tools();
+        let nova = || missao_de_rotina(&rotina_aprovada(vec![("ping", json!({}))]), &registro);
+        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-rotina"));
+        assert!(missoes
+            .adicionar_de_rotina(nova().unwrap())
+            .unwrap()
+            .is_some());
+        let imp = impressao(&missoes.registros()[0].missao);
+        missoes.aprovar("ms-r1", &imp).unwrap();
+        missoes.reservar("ms-r1", "ms-r1:1:local:p1").unwrap();
+
+        assert!(missoes.adicionar_de_rotina(nova().unwrap()).is_err());
+        assert_eq!(missoes.registros().len(), 1);
+        assert_eq!(missoes.registros()[0].reservas.len(), 1);
+        assert!(aprovada(&missoes.registros()[0].missao));
+
+        missoes.registros[0].ultimo_passo_verificado = Some("p1".into());
+        assert!(missoes
+            .adicionar_de_rotina(nova().unwrap())
+            .unwrap()
+            .is_some());
+        let r = &missoes.registros()[0];
+        assert_eq!((missoes.registros().len(), r.missao.versao), (1, 2));
+        assert!(r.reservas.is_empty() && !aprovada(&r.missao));
+    }
+
+    #[test]
+    fn missao_antiga_sem_argumentos_carrega_com_a_mesma_impressao() {
+        let m = missao();
+        let v = serde_json::to_value(&m).unwrap();
+        assert!(v["passos"][0].get("argumentos").is_none());
+        let lida: Missao = serde_json::from_value(v).unwrap();
+        assert_eq!(impressao(&lida), impressao(&m));
+        assert_eq!(lida.passos[0].argumentos, sem_argumentos());
     }
 }

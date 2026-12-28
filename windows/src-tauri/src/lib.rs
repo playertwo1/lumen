@@ -948,8 +948,8 @@ async fn usage_today(window: tauri::WebviewWindow) -> Result<uso_agentes::custo:
 }
 
 #[tauri::command]
-fn approval_decision(app: AppHandle, request_id: String, decision: String) {
-    resolve_approval(&app, &request_id, &decision);
+fn approval_decision(app: AppHandle, request_id: String, decision: String) -> bool {
+    resolve_approval(&app, &request_id, &decision)
 }
 
 fn accepts_approval_decision(decision: &str, mochi_allow_always: bool) -> bool {
@@ -2114,6 +2114,7 @@ pub fn run() {
             proativo::broker::proativo_compromisso_entregue,
             proativo::broker::proativo_marcar_compromisso,
             proativo::broker::proativo_confirmar_entrega,
+            proativo::broker::proativo_confirmacoes,
             proativo::broker::proativo_responder,
             proativo::permissoes::proativo_permissoes,
             proativo::permissoes::proativo_permitir_canal,
@@ -2140,6 +2141,7 @@ pub fn run() {
             proativo::silencio::proativo_previa,
             proativo::missao::proativo_missoes,
             proativo::missao::proativo_missao_acao,
+            proativo::missao::proativo_missao_de_rotina,
             proativo::proposta_hub::proativo_propostas,
             proativo::proposta_hub::proativo_proposta_editar,
             proativo::proposta_hub::proativo_proposta_aprovar,

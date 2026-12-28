@@ -135,8 +135,11 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Account pinned by you ({id}), but {motivo}. I do not switch accounts.",
   "No authorized account for {agente}: keeps local functions and shows what waits for AI.",
   "Only {agente} accounts with extra charge not authorized ({ids}): the queue waits.",
-  "No authorized account has margin above the reserve of {reserva}: {lista}.",
   "More balance above the reserve: {id}, with {livre} above the reserve of {reserva}. Renews {quando}.",
+  "Account pinned by you: {id}, with {livre} available (direct request may use the reserved {reserva}%). Renews {quando}.",
+  "More balance available: {id}, with {livre} available (direct request may use the reserved {reserva}%). Renews {quando}.",
+  "no balance left ({livre} free; direct request may use the reserved {reserva}%)",
+  "No authorized account has enough margin: {lista}.",
   "Not chosen: {lista}.",
   "Not used: {ids} (extra charge not authorized).",
   "The reserve must be between 0 and 100.",
@@ -1302,6 +1305,10 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Copy clone command",
   "Clone command copied",
   "Ask an agent",
+  "See details",
+  "Mission awaiting approval",
+  "Lumen needs your decision",
+  "Open Routines in the Hub to review.",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */
@@ -1379,6 +1386,24 @@ test("plurals follow each language's rules", () => {
     assert.equal(
       tn("✓ Connected · {count} model", "✓ Connected · {count} models", 2),
       "✓ Conectado · 2 modelos",
+    );
+  });
+  assert.equal(
+    tn("{count} result found", "{count} results found", 1),
+    "1 result found",
+  );
+  assert.equal(
+    tn("{count} result found", "{count} results found", 4),
+    "4 results found",
+  );
+  inLanguage("pt-BR", () => {
+    assert.equal(
+      tn("{count} result found", "{count} results found", 1),
+      "1 resultado encontrado",
+    );
+    assert.equal(
+      tn("{count} result found", "{count} results found", 4),
+      "4 resultados encontrados",
     );
   });
 });

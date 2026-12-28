@@ -15,14 +15,19 @@ import {
   redrawPreservingFocus,
 } from "../../views/a11y";
 import { clear, h, scrollableRegion } from "../../views/dom";
+import type { AskResult } from "../../core/ask";
 import { onEvent } from "../../core/bridge";
 import {
   MissoesBridge,
   confirmacaoPassoValida,
+  normalizarConfirmacaoProativo,
   respostaProativoValida,
   riscoPassoLabel,
   type ConfirmacaoPassoEvento,
+  type ConfirmacaoPassoNormalizada,
   type DecisaoProativo,
+  type FichaMissao,
+  type RespostaProativo,
 } from "../../core/missoes";
 import {
   RotinasBridge,
@@ -142,7 +147,19 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     h("div", { class: "av-list" }),
   );
   const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
-  const missoes = missoesSecao(() => !left);
+  const confirmacoesPendentes: ConfirmacaoPassoNormalizada[] = [];
+  const confirmacoesEmEnvio = new Set<string>();
+  const confirmacoesMensagens = new Map<string, string>();
+  let missoesCarregadas = false;
+  let syncConfirmacoesComMissoes:
+    | ((fichasAtualizadas: readonly FichaMissao[]) => void)
+    | null = null;
+  const missoes = missoesSecao(() => !left, {
+    onChange: (fichasAtualizadas) => {
+      missoesCarregadas = true;
+      syncConfirmacoesComMissoes?.(fichasAtualizadas);
+    },
+  });
   let rotinasLoadError: string | null = null;
   let rotinasInvalidPayload = false;
   let propostasLoadError: string | null = null;
@@ -859,7 +876,29 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       if (runningIds.has(r.id)) {
         setButtonBusy(runBtn, true, true);
       }
-      actions.append(runBtn);
+      const missaoBtn = contextualButton(
+        "Acompanhar como missão",
+        r.nome,
+        () => {
+          if (left || pendingRoutineIds.has(r.id)) return;
+          setButtonBusy(missaoBtn, true, true);
+          void MissoesBridge.deRotina(r.id, r.impressao).then((res) => {
+            if (left) return;
+            setButtonBusy(missaoBtn, false, false);
+            report.show(
+              res.ok
+                ? "Missão criada. Aprove na seção Missões para começar."
+                : res.error,
+              { politeness: res.ok ? "polite" : "assertive", force: true },
+            );
+            if (res.ok) void missoes.reload();
+          });
+        },
+        "",
+        true,
+      );
+      missaoBtn.setAttribute("data-focus-key", `rotina-${r.id}-missao`);
+      actions.append(runBtn, missaoBtn);
     }
     const confirmSlot = h("div", { class: "hub-confirm-slot" });
     deleteBtn = contextualButton(
@@ -1109,7 +1148,11 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         }
       }
     };
-    const preview = h("div", { class: "av-quote", "aria-label": "Prévia" });
+    const preview = h("div", {
+      class: "av-quote",
+      role: "region",
+      "aria-label": "Prévia",
+    });
     const inspectorShell = h("div", { class: "rotinas-inspector-shell" });
     const inspectorTitle = h("h2", {
       text: headingText ?? (draft.id ? t("Edit routine") : t("New routine")),
@@ -1835,9 +1878,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
-  const confirmacoesPendentes: ConfirmacaoPassoEvento[] = [];
-  const confirmacoesEmEnvio = new Set<string>();
-
   function drawConfirmacoes() {
     if (left) return;
     redrawPreservingFocus(
@@ -1849,45 +1889,83 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         );
         for (const item of confirmacoesPendentes) {
           const busy = confirmacoesEmEnvio.has(item.ocorrenciaId);
-          const { el: card, heading } = assistantCard(item.ferramenta, {
+          const isMissao = item.tipo === "missao";
+          const isDiscreto = item.discreto;
+          const titulo = isDiscreto
+            ? t("Pending confirmation")
+            : isMissao
+              ? item.motivo || t("Waiting for your approval")
+              : item.ferramenta;
+          const { el: card, heading } = assistantCard(titulo, {
             className: "av-card",
             headingClassName: "av-title",
             attrs: {
               "data-kind": "missao-confirmacao",
+              "data-tipo": item.tipo,
+              "data-discreto": String(isDiscreto),
               "data-ocorrencia": item.ocorrenciaId,
               "data-risco": item.riscoAlto ? "alto" : "medio",
             },
           });
           const riscoNota = h("div", {
-            class: item.riscoAlto ? "hub-note ac-error" : "hub-note",
-            text: riscoPassoLabel(item.riscoAlto),
+            class:
+              item.riscoAlto && !isDiscreto ? "hub-note ac-error" : "hub-note",
+            text: isDiscreto
+              ? t("Needs your confirmation before running")
+              : isMissao
+                ? item.riscoAlto
+                  ? riscoPassoLabel(true)
+                  : t("Waiting for your approval")
+                : riscoPassoLabel(item.riscoAlto),
           });
-          const motivoNota = h("div", {
-            class: "hub-note",
-            text: item.motivo || item.ferramenta,
-          });
-          const aprovarBtn = contextualButton(
-            t("Approve"),
-            item.ferramenta,
-            () => void responderConfirmacao(item, "aprovar"),
-            "primary",
-            true,
-          );
+          const motivoNota =
+            !isDiscreto && !isMissao
+              ? h("div", {
+                  class: "hub-note",
+                  text: item.motivo || item.ferramenta,
+                })
+              : null;
+          const erroCard = confirmacoesMensagens.get(item.ocorrenciaId);
+          const erroNota = erroCard
+            ? alertBanner({
+                class: "hub-note ac-error",
+                silent: true,
+                text: erroCard,
+              })
+            : null;
+          const botoes: HTMLButtonElement[] = [];
+          if (!isDiscreto) {
+            const aprovarBtn = contextualButton(
+              t("Approve"),
+              titulo,
+              () => void responderConfirmacao(item, "aprovar"),
+              "primary",
+              true,
+            );
+            aprovarBtn.setAttribute(
+              "data-focus-key",
+              `missao-confirmacao-${item.ocorrenciaId}-approve`,
+            );
+            setButtonBusy(aprovarBtn, busy, busy);
+            botoes.push(aprovarBtn);
+          }
           const recusarBtn = contextualButton(
             t("Reject"),
-            item.ferramenta,
+            titulo,
             () => void responderConfirmacao(item, "recusar"),
             "danger",
             true,
           );
-          aprovarBtn.disabled = busy;
-          recusarBtn.disabled = busy;
-          card.append(
-            heading,
-            riscoNota,
-            motivoNota,
-            h("div", { class: "av-actions" }, aprovarBtn, recusarBtn),
+          recusarBtn.setAttribute(
+            "data-focus-key",
+            `missao-confirmacao-${item.ocorrenciaId}-reject`,
           );
+          setButtonBusy(recusarBtn, busy, busy);
+          botoes.push(recusarBtn);
+          card.append(heading, riscoNota);
+          if (motivoNota) card.append(motivoNota);
+          if (erroNota) card.append(erroNota);
+          card.append(h("div", { class: "av-actions" }, ...botoes));
           confirmacaoBox.append(card);
         }
       },
@@ -1895,39 +1973,79 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     );
   }
 
+  syncConfirmacoesComMissoes = (fichasAtualizadas) => {
+    const ids = new Set(fichasAtualizadas.map((f) => f.id));
+    const estadosPorId = new Map(
+      fichasAtualizadas.map((f) => [f.id, f.estado]),
+    );
+    let mudou = false;
+    for (let i = confirmacoesPendentes.length - 1; i >= 0; i--) {
+      const c = confirmacoesPendentes[i];
+      const estado = estadosPorId.get(c.missaoId);
+      const removeMissaoDuplicada = c.tipo === "missao" && ids.has(c.missaoId);
+      const removePassoInativo =
+        c.tipo === "passo" && (estado === "cancelada" || estado === "pausada");
+      if (removeMissaoDuplicada || removePassoInativo) {
+        confirmacoesPendentes.splice(i, 1);
+        confirmacoesMensagens.delete(c.ocorrenciaId);
+        mudou = true;
+      }
+    }
+    if (mudou) {
+      drawConfirmacoes();
+    }
+  };
+
   async function responderConfirmacao(
-    item: ConfirmacaoPassoEvento,
+    item: ConfirmacaoPassoNormalizada,
     decisao: DecisaoProativo,
   ) {
     if (left || confirmacoesEmEnvio.has(item.ocorrenciaId)) return;
     confirmacoesEmEnvio.add(item.ocorrenciaId);
+    confirmacoesMensagens.delete(item.ocorrenciaId);
     drawConfirmacoes();
-    const res = await MissoesBridge.responder(
-      item.ocorrenciaId,
-      item.versaoPedido,
-      decisao,
-      item.impressao,
-    );
-    confirmacoesEmEnvio.delete(item.ocorrenciaId);
+    let res: AskResult<RespostaProativo>;
+    try {
+      res = await MissoesBridge.responder(
+        item.ocorrenciaId,
+        item.versaoPedido,
+        decisao,
+        item.impressao,
+      );
+    } finally {
+      confirmacoesEmEnvio.delete(item.ocorrenciaId);
+    }
     if (left) return;
-    const idx = confirmacoesPendentes.findIndex(
-      (c) => c.ocorrenciaId === item.ocorrenciaId,
-    );
-    if (idx >= 0) confirmacoesPendentes.splice(idx, 1);
-    drawConfirmacoes();
     if (!res.ok) {
+      confirmacoesMensagens.set(item.ocorrenciaId, res.error);
+      drawConfirmacoes();
       message.show(res.error, { force: true });
       return;
     }
     if (!respostaProativoValida(res.value)) {
-      message.show(t("Could not send your response right now."), {
-        force: true,
-      });
+      const fallback = t("Could not send your response right now.");
+      confirmacoesMensagens.set(item.ocorrenciaId, fallback);
+      drawConfirmacoes();
+      message.show(fallback, { force: true });
       return;
     }
-    if (res.value.resultado !== "efeito") {
-      if (res.value.mensagem) {
-        message.show(res.value.mensagem, { force: true });
+    const { resultado, mensagem } = res.value;
+    if (resultado === "encaminhada" || resultado === "recusada") {
+      const texto = mensagem || t("Could not send your response right now.");
+      confirmacoesMensagens.set(item.ocorrenciaId, texto);
+      drawConfirmacoes();
+      message.show(texto, { force: true });
+      return;
+    }
+    const idx = confirmacoesPendentes.findIndex(
+      (c) => c.ocorrenciaId === item.ocorrenciaId,
+    );
+    if (idx >= 0) confirmacoesPendentes.splice(idx, 1);
+    confirmacoesMensagens.delete(item.ocorrenciaId);
+    drawConfirmacoes();
+    if (resultado === "ignorada") {
+      if (mensagem) {
+        message.show(mensagem, { force: true });
       }
       return;
     }
@@ -1944,6 +2062,27 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     }
     return RotinasBridge.view().then(show);
   };
+  /** O Rust diz quais passos ainda esperam: entra o que faltava, sai o respondido em outro lugar. */
+  async function lerConfirmacoes() {
+    const res = await MissoesBridge.confirmacoes();
+    if (left || !res.ok || !Array.isArray(res.value)) return;
+    const abertas = res.value
+      .filter(confirmacaoPassoValida)
+      .map(normalizarConfirmacaoProativo);
+    const ids = new Set(abertas.map((c) => c.ocorrenciaId));
+    const ficam = confirmacoesPendentes.filter(
+      (c) =>
+        c.tipo === "missao" ||
+        (!ids.has(c.ocorrenciaId) && confirmacoesEmEnvio.has(c.ocorrenciaId)),
+    );
+    confirmacoesPendentes.splice(
+      0,
+      confirmacoesPendentes.length,
+      ...ficam,
+      ...abertas,
+    );
+    drawConfirmacoes();
+  }
   const unlisten = await onEvent("rotinas-changed", () => {
     void reload();
     void propostas.reload();
@@ -1951,20 +2090,29 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   const unlistenMissoes = await onEvent("proativo-missoes-changed", () => {
     if (left) return;
     void missoes.reload();
+    void lerConfirmacoes();
   });
   const unlistenConfirmacao = await onEvent<ConfirmacaoPassoEvento>(
     "proativo-missao-confirmacao",
     (payload) => {
       if (left || !confirmacaoPassoValida(payload)) return;
+      const ev = normalizarConfirmacaoProativo(payload);
+      if (ev.tipo === "missao" && missoes.hasMission(ev.missaoId)) {
+        if (missoesCarregadas && !missoes.isAwaitingApproval(ev.missaoId)) {
+          void missoes.reload();
+        }
+        return;
+      }
       if (
-        confirmacoesPendentes.some(
-          (c) => c.ocorrenciaId === payload.ocorrenciaId,
-        )
+        confirmacoesPendentes.some((c) => c.ocorrenciaId === ev.ocorrenciaId)
       ) {
         return;
       }
-      confirmacoesPendentes.push({ ...payload });
+      confirmacoesPendentes.push(ev);
       drawConfirmacoes();
+      if (ev.tipo === "missao" && missoesCarregadas) {
+        void missoes.reload();
+      }
     },
   );
   ctx.onLeave = () => {
@@ -1981,6 +2129,11 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     unlistenMissoes();
     unlistenConfirmacao();
   };
-  await Promise.all([reload(), missoes.reload(), propostas.reload()]);
+  await Promise.all([
+    reload(),
+    missoes.reload(),
+    propostas.reload(),
+    lerConfirmacoes(),
+  ]);
   syncUnifiedLoadError();
 }
