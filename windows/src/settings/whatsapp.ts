@@ -217,7 +217,8 @@ export function whatsappSection(host: WhatsAppSettingsHost): HTMLElement {
           view = { ...view, prefs: { ...view.prefs, ...next } };
         }
       }
-      return true;
+      // Uma escolha mais nova já saiu: quem manda na pílula é ela.
+      return seq === optionsSeq;
     } catch (err) {
       if (seq !== optionsSeq) return false;
       clear(optionsFeedback);

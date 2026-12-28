@@ -607,7 +607,13 @@ impl EntityHandler for PersonaSyncHandler {
         "persona"
     }
 
-    fn apply(&self, envelope: &SyncEnvelopeV11, _seq: u64, now_ms: i64) -> Result<bool, String> {
+    fn apply(
+        &self,
+        envelope: &SyncEnvelopeV11,
+        _seq: u64,
+        now_ms: i64,
+        _store: &mut super::store::TaskStore,
+    ) -> Result<bool, String> {
         let mut guard = self
             .store
             .lock()

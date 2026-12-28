@@ -367,6 +367,8 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
                 busyChats.delete(chat.id);
                 btn.disabled = false;
                 btn.removeAttribute("aria-busy");
+                // A lista pode ter sido refeita durante a espera, com o botão novo travado.
+                if (!disposed) draw();
               }
             },
           });
@@ -484,6 +486,11 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
 
     const chats = sortChats(v.chats);
     const renderedRows = new Map<string, RenderedChatRow>();
+    // Refazer a lista tira o banner do DOM por um instante e o navegador solta o foco.
+    const focused = document.activeElement as HTMLElement | null;
+    const confirmFocus = chatConfirmScope.active?.contains?.(focused)
+      ? focused
+      : null;
     chatList.replaceChildren(
       ...(chats.length
         ? chats.map((chat) => {
@@ -507,9 +514,10 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
           host: target.confirmSlot,
           trigger: target.noReadBtn,
         });
+        confirmFocus?.focus();
       } else {
         chatConfirmScope.close(false);
-        chatList.focus();
+        if (confirmFocus) chatList.focus();
       }
     }
     if (v.storedChats <= 0) {

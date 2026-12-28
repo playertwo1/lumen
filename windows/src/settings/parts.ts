@@ -264,11 +264,8 @@ export function bindSettingsSection<T>(
   };
 
   settingsState.pageCleanups.push(dispose);
-
-  const isDisconnected = () => opts.section.isConnected === false;
-
   const showLoadError = () => {
-    if (disposed || isDisconnected() || hasView) return;
+    if (disposed || hasView) return;
     opts.enableRow.style.display = "none";
     opts.body.style.display = "none";
     clear(opts.stateBox);
@@ -283,7 +280,7 @@ export function bindSettingsSection<T>(
   };
 
   const apply = (v: T | null) => {
-    if (disposed || isDisconnected()) return;
+    if (disposed) return;
     if (!v) {
       showLoadError();
       return;
@@ -295,14 +292,14 @@ export function bindSettingsSection<T>(
   };
 
   const reload = async () => {
-    if (loading || disposed || isDisconnected()) return;
+    if (loading || disposed) return;
     loading = true;
     try {
       const v = await opts.load();
-      if (disposed || isDisconnected()) return;
+      if (disposed) return;
       apply(v);
     } catch {
-      if (disposed || isDisconnected()) return;
+      if (disposed) return;
       showLoadError();
     } finally {
       loading = false;
@@ -313,7 +310,7 @@ export function bindSettingsSection<T>(
   const subscribe = opts.subscribe ?? onEvent;
   void subscribe(opts.event, (v) => {
     if (disposed) return;
-    if (isDisconnected() || (!opts.section.isConnected && hasView)) {
+    if (!opts.section.isConnected && hasView) {
       dispose();
       return;
     }
