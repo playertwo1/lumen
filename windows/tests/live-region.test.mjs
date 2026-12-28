@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { registerHooks } from "node:module";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, emit, internals } from "./tauri.mjs";
-import { tick } from "./helpers.mjs";
+import { tick, waitFor } from "./helpers.mjs";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -636,7 +636,7 @@ test("Hub mounts live regions at boot, renders native button .hub-status, announ
   // Subsequent status transition announces once via centralized polite channel.
   emit("flow-prefs", { enabled: true, key: "right_ctrl" });
   emit("speech-models", { parakeet: { state: "ready" } });
-  await wait();
+  await waitFor(() => polite.textContent !== "", 10_000);
   const updatedStatusText = statusLine.querySelector(".hub-status-text");
   assert.ok(updatedStatusText);
   assert.equal(updatedStatusText.getAttribute("aria-live"), null);
@@ -656,9 +656,11 @@ test("Hub mounts live regions at boot, renders native button .hub-status, announ
   assert.ok(searchInput);
 
   // Empty search result announces politely after debounce (use # scope to omit contextual new-task row)
+  const beforeSearch = polite.textContent;
   searchInput.value = "#zzzz-nonexistent-task-xyz";
   searchInput.fire("input");
-  await wait(350);
+  assert.equal(polite.textContent, beforeSearch, "announcement is debounced");
+  await waitFor(() => /No results found/.test(polite.textContent), 10_000);
   const emptyEl = docA.body.querySelector(".hub-palette-empty");
   assert.ok(emptyEl);
   assert.equal(emptyEl.getAttribute("role"), "status");
@@ -668,8 +670,8 @@ test("Hub mounts live regions at boot, renders native button .hub-status, announ
   // Matching search result announces result count politely after debounce
   searchInput.value = "Claude";
   searchInput.fire("input");
-  await wait(350);
-  assert.match(polite.textContent, /\d+ results? found/);
+  assert.doesNotMatch(polite.textContent, /\d+ results? found/);
+  await waitFor(() => /\d+ results? found/.test(polite.textContent), 10_000);
   searchInput.fire("keydown", { key: "Escape" });
 });
 
