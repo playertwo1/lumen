@@ -561,6 +561,67 @@ export class Island {
   }
 
   /**
+   * Tira da tela as confirmações pró-ativas que `sai` escolher (respondidas por outro lugar ou
+   * vencidas), sem enviar aprovação nem recusa.
+   */
+  dismissProativoConfirmacao(sai: (ocorrenciaId: string) => boolean) {
+    const match = (item: { coucouKind?: string; requestId: string }) =>
+      item.coucouKind === "proativo_passo" &&
+      sai(item.requestId.slice("proativo:".length));
+
+    const beforeLen = State.approvalQueue.length;
+    if (beforeLen > 0) {
+      State.approvalQueue = State.approvalQueue.filter((item) => !match(item));
+    }
+    const queueChanged = State.approvalQueue.length !== beforeLen;
+
+    const current = State.pendingApproval;
+    if (!current || !match(current)) {
+      if (queueChanged) State.notify();
+      return;
+    }
+
+    const wasExpanded = State.mode === "expanded";
+    const wasApprovalView = State.view === "approval";
+    const inPainel = wasExpanded && State.view === "painel";
+    State.endApproval();
+
+    if (!State.pendingApproval && this.painelAntesDaAprovacao) {
+      this.painelAntesDaAprovacao = false;
+      if (!inPainel && wasExpanded) {
+        void this.voltarAoPainel();
+        return;
+      }
+    }
+    if (inPainel && !State.pendingApproval) {
+      State.notify();
+      return;
+    }
+    if (State.pendingApproval) {
+      if (wasExpanded) {
+        const view = State.pendingApproval.questions ? "question" : "approval";
+        this.setView(view);
+        Sound.play(view);
+      } else {
+        State.notify();
+        this.dirty = true;
+        this.ensureRunning();
+      }
+      return;
+    }
+
+    this.recomputePinning(true);
+    if (wasExpanded && wasApprovalView) {
+      this.setView(State.defaultView());
+    } else {
+      if (wasApprovalView) State.view = State.defaultView();
+      State.notify();
+      this.dirty = true;
+      this.ensureRunning();
+    }
+  }
+
+  /**
    * Folds a card that is waiting for an answer down to the compact island,
    * without answering it (Mac #290). Nothing is decided: the request keeps
    * waiting, the island stays on screen, and opening it shows the card again.
@@ -659,6 +720,7 @@ export class Island {
         void Bridge.log(`decide ${d} req=${req?.requestId ?? "none"}`);
         if (!req) return;
         if (req.coucouKind === "proativo_passo" && req.proativo) {
+          if (req.proativo.discreto) return;
           const decisao = d === "deny" ? "recusar" : "aprovar";
           const p = req.proativo;
           Sound.play(decisao === "recusar" ? "blip" : "approve");
