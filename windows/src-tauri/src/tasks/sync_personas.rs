@@ -38,12 +38,22 @@ pub type CollisionRenameCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
 pub struct PersonaSyncMeta {
     pub id: String,
     pub version: u32,
+    /// Última versão vinda do celular. `version` também sobe quando este PC troca `enabled`,
+    /// e uma edição feita no celular ao mesmo tempo não pode parecer antiga por isso.
+    #[serde(default)]
+    pub phone_version: Option<u32>,
     pub enabled_updated_at: String,
     pub enabled_device_id: String,
     #[serde(default)]
     pub enabled_version: u32,
     #[serde(default)]
     pub synced_from_phone: bool,
+}
+
+impl PersonaSyncMeta {
+    fn known_phone_version(&self) -> u32 {
+        self.phone_version.unwrap_or(self.version)
+    }
 }
 
 /// Marca de exclusão (tombstone) de persona (§9.3).
@@ -251,7 +261,7 @@ impl PersonaSyncStore {
                     }
                 }
                 if let Some(prev_meta) = self.state.entries.get(&tomb.id) {
-                    if tomb.version <= prev_meta.version {
+                    if tomb.version <= prev_meta.known_phone_version() {
                         return Ok((false, None));
                     }
                 }
@@ -274,6 +284,7 @@ impl PersonaSyncStore {
                     PersonaSyncMeta {
                         id: tomb.id,
                         version: tomb.version,
+                        phone_version: Some(tomb.version),
                         enabled_updated_at: tomb.deleted_at,
                         enabled_device_id: envelope.device_id.clone(),
                         enabled_version: tomb.version,
@@ -310,7 +321,7 @@ impl PersonaSyncStore {
                 };
                 let is_newer_version = match &local_meta {
                     None => true,
-                    Some(meta) => envelope.new_version > meta.version,
+                    Some(meta) => envelope.new_version > meta.known_phone_version(),
                 };
 
                 if !is_newer_version && !enabled_wins {
@@ -391,6 +402,12 @@ impl PersonaSyncStore {
                         .as_ref()
                         .map(|m| m.version.max(envelope.new_version))
                         .unwrap_or(envelope.new_version),
+                    phone_version: Some(
+                        local_meta
+                            .as_ref()
+                            .map(|m| m.known_phone_version().max(envelope.new_version))
+                            .unwrap_or(envelope.new_version),
+                    ),
                     enabled_updated_at: if enabled_wins {
                         envelope.updated_at.clone()
                     } else {
@@ -461,17 +478,16 @@ impl PersonaSyncStore {
             return Ok(None);
         }
 
-        let prev_meta = self.state.entries.get(persona_id).cloned();
+        // Sem registro neste pareamento, a persona veio de outro celular: o atual não a conhece.
+        let Some(prev_meta) = self.state.entries.get(persona_id).cloned() else {
+            return Ok(None);
+        };
         // Repetir um valor que este PC já enviou não duplica. Se a troca foi feita antes do
         // envio inicial, o último registro ainda é do celular e a repetição precisa sair.
-        if unchanged
-            && prev_meta
-                .as_ref()
-                .is_some_and(|m| m.enabled_device_id == device_id)
-        {
+        if unchanged && prev_meta.enabled_device_id == device_id {
             return Ok(None);
         }
-        let prev_version = prev_meta.as_ref().map(|m| m.version).unwrap_or(0);
+        let prev_version = prev_meta.version;
         let new_version = prev_version.saturating_add(1);
         let wire =
             SyncPersona::from_local(&personas[pos], new_version).map_err(|e| e.to_string())?;
@@ -496,6 +512,7 @@ impl PersonaSyncStore {
             PersonaSyncMeta {
                 id: persona_id.to_string(),
                 version: new_version,
+                phone_version: Some(prev_meta.known_phone_version()),
                 enabled_updated_at: updated_at,
                 enabled_device_id: device_id.to_string(),
                 enabled_version: new_version,

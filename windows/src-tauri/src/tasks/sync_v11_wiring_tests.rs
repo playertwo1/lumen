@@ -30,8 +30,32 @@ use crate::tasks::model::{TodoDateShortcut, TodoPriority, TodoShortcutSettings};
 use crate::tasks::store::{CreateTaskInput, TaskStore};
 use crate::tasks::sync::{new_uuid_v4, MailboxTransport, SyncPauseReason, SyncStore};
 use crate::tasks::sync_v11::SyncV11Store;
-use crate::tasks::{execute_sync_cycle_v11, LocalState, SyncV11Bundle};
+use crate::tasks::{LocalState, SyncGate, SyncV11Bundle, SyncV11CycleOutcome, SyncV11DirtyFlags};
 use crate::whatsapp::gateway::iso_utc;
+
+/// Ciclo de produção, juntando o que cada lote publicou.
+fn execute_sync_cycle_v11(
+    local: &Mutex<LocalState>,
+    bundle: &SyncV11Bundle,
+    target: &Target,
+    creds: &Credentials,
+    transport: &dyn MailboxTransport,
+    notes: &[Note],
+    now_ms: i64,
+) -> Result<(SyncV11CycleOutcome, SyncV11DirtyFlags), String> {
+    let all = Mutex::new(SyncV11DirtyFlags::default());
+    let publish = |dirty: SyncV11DirtyFlags| {
+        let mut all = all.lock().unwrap();
+        all.shortcuts_changed |= dirty.shortcuts_changed;
+        all.personas_changed |= dirty.personas_changed;
+        all.note_ops.extend(dirty.note_ops);
+    };
+    let outcome = crate::tasks::execute_sync_cycle_v11(
+        local, bundle, target, creds, transport, notes, now_ms, &publish,
+    )?;
+    let dirty = all.lock().unwrap().clone();
+    Ok((outcome, dirty))
+}
 
 const DAY_MS: i64 = 86_400 * 1000;
 const NOW_MS: i64 = 1_798_200_000_000; // 2026-12-25 sintético
@@ -94,6 +118,7 @@ struct FakeMailboxState {
     next_seq: u64,
     revoked: bool,
     fail_stats_once: bool,
+    acks: Vec<u64>,
 }
 
 #[derive(Clone, Default)]
@@ -184,8 +209,9 @@ impl MailboxTransport for FakeMailbox {
         _target: &Target,
         _creds: &Credentials,
         _for_role: MailboxRole,
-        _upto_seq: u64,
+        upto_seq: u64,
     ) -> Result<MailboxAckResponse, MailboxHttpError> {
+        self.state.lock().unwrap().acks.push(upto_seq);
         Ok(MailboxAckResponse)
     }
 
@@ -966,4 +992,338 @@ fn wiring_no_deadlock_with_concurrent_local_edits_and_sync_cycles() {
         "execução concorrente demorou demais (possível contenção/deadlock)"
     );
     let _ = mailbox.sent_to_phone_peek(&creds);
+}
+
+// ── Achados da auditoria da F12-06h ─────────────────────────────────────────
+
+fn phone_shortcuts_env(default_alert_minutes: i64) -> SyncEnvelopeV11 {
+    SyncEnvelopeV11 {
+        contract_version: 1,
+        mutation_id: new_uuid_v4(),
+        device_id: "phone-synth-1".into(),
+        origin_role: OriginRole::Phone,
+        entity_type: "preference".into(),
+        entity_id: TODO_SHORTCUTS_ID.into(),
+        base_version: 0,
+        new_version: 1,
+        updated_at: iso_utc(NOW_MS),
+        payload: json!({
+            "id": TODO_SHORTCUTS_ID,
+            "enabled_date_shortcuts": ["today"],
+            "time_shortcuts_minutes": [480, 720, 1080],
+            "default_alert_minutes": default_alert_minutes,
+            "version": 1,
+            "deleted_at": null
+        }),
+        chunk: None,
+    }
+}
+
+#[test]
+fn audit_received_changes_are_published_before_ack_and_without_locks() {
+    let dirs = TestDirs::new("publish-before-ack");
+    let (target, creds) = test_creds(31);
+    let (local, bundle) = build_prod_pair(&dirs);
+    let mailbox = FakeMailbox::default();
+    mailbox.push_to_pc(&creds, &phone_shortcuts_env(25));
+
+    let published = Mutex::new(0usize);
+    crate::tasks::execute_sync_cycle_v11(
+        &local,
+        &bundle,
+        &target,
+        &creds,
+        &mailbox,
+        &[],
+        NOW_MS,
+        &|dirty| {
+            assert!(dirty.shortcuts_changed);
+            assert!(mailbox.state.lock().unwrap().acks.is_empty());
+            // Os atalhos já valem na memória, sem reiniciar o app.
+            let l = local.try_lock().expect("publicar sem trava presa");
+            assert_eq!(l.store.shortcut_settings().default_alert_minutes, 25);
+            *published.lock().unwrap() += 1;
+        },
+    )
+    .unwrap();
+    assert_eq!(*published.lock().unwrap(), 1);
+    assert_eq!(mailbox.state.lock().unwrap().acks, vec![1]);
+}
+
+#[test]
+fn audit_out_of_range_shortcuts_are_refused_without_blocking_the_queue() {
+    let dirs = TestDirs::new("shortcuts-range");
+    let (target, creds) = test_creds(32);
+    let (local, bundle) = build_prod_pair(&dirs);
+    let mailbox = FakeMailbox::default();
+    mailbox.push_to_pc(&creds, &phone_shortcuts_env(i64::from(i32::MAX) + 1));
+    mailbox.push_to_pc(
+        &creds,
+        &phone_persona_env("p-depois", "Depois", 1, true, NOW_MS),
+    );
+    execute_sync_cycle_v11(&local, &bundle, &target, &creds, &mailbox, &[], NOW_MS).unwrap();
+    assert!(load_personas_in(&dirs.personas_dir)
+        .iter()
+        .any(|p| p.id == "p-depois"));
+    assert_eq!(mailbox.state.lock().unwrap().acks, vec![2]);
+}
+
+#[test]
+fn audit_concurrent_phone_edit_and_delete_survive_a_local_toggle() {
+    let dirs = TestDirs::new("persona-concurrent");
+    let (target, creds) = test_creds(33);
+    let (local, bundle) = build_prod_pair(&dirs);
+    let mailbox = FakeMailbox::default();
+    mailbox.push_to_pc(
+        &creds,
+        &peer_info_env(1, &["task", "persona"], true, Some(true)),
+    );
+    for id in ["p-edit", "p-del"] {
+        mailbox.push_to_pc(&creds, &phone_persona_env(id, "Antes", 1, true, NOW_MS));
+    }
+    execute_sync_cycle_v11(&local, &bundle, &target, &creds, &mailbox, &[], NOW_MS).unwrap();
+
+    {
+        let mut l = local.lock().unwrap();
+        let mut ps = bundle.persona_store.lock().unwrap();
+        for id in ["p-edit", "p-del"] {
+            for (i, enabled) in [false, true, false].into_iter().enumerate() {
+                ps.set_enabled_and_enqueue(
+                    &mut l.v11,
+                    "pc-1",
+                    id,
+                    enabled,
+                    NOW_MS + 5000 + i as i64,
+                )
+                .unwrap()
+                .unwrap();
+            }
+        }
+    }
+
+    // O celular ainda estava na versão 1 quando editou uma e apagou a outra.
+    mailbox.push_to_pc(
+        &creds,
+        &phone_persona_env("p-edit", "Depois", 2, true, NOW_MS + 1000),
+    );
+    let mut deleted = phone_persona_env("p-del", "", 2, true, NOW_MS + 1000);
+    deleted.payload = json!({ "id": "p-del", "version": 2, "deleted_at": iso_utc(NOW_MS + 1000) });
+    mailbox.push_to_pc(&creds, &deleted);
+    execute_sync_cycle_v11(
+        &local,
+        &bundle,
+        &target,
+        &creds,
+        &mailbox,
+        &[],
+        NOW_MS + 9000,
+    )
+    .unwrap();
+
+    let personas = load_personas_in(&dirs.personas_dir);
+    let edited = personas.iter().find(|p| p.id == "p-edit").unwrap();
+    assert_eq!(edited.name, "Depois");
+    assert!(
+        !edited.enabled,
+        "a troca local, mais nova, continua valendo"
+    );
+    assert!(personas.iter().all(|p| p.id != "p-del"));
+}
+
+#[test]
+fn audit_persona_from_a_previous_phone_is_not_sent_to_the_new_one() {
+    let dirs = TestDirs::new("persona-other-phone");
+    let (target, first) = test_creds(34);
+    let (local, bundle) = build_prod_pair(&dirs);
+    let announce = peer_info_env(1, &["task", "persona"], true, Some(true));
+    let mailbox = FakeMailbox::default();
+    mailbox.push_to_pc(&first, &announce);
+    mailbox.push_to_pc(
+        &first,
+        &phone_persona_env("p-antiga", "Antiga", 1, true, NOW_MS),
+    );
+    execute_sync_cycle_v11(&local, &bundle, &target, &first, &mailbox, &[], NOW_MS).unwrap();
+
+    let (_, second) = test_creds(44);
+    let mailbox = FakeMailbox::default();
+    mailbox.push_to_pc(&second, &announce);
+    execute_sync_cycle_v11(&local, &bundle, &target, &second, &mailbox, &[], NOW_MS).unwrap();
+    let mut l = local.lock().unwrap();
+    let sent = bundle
+        .persona_store
+        .lock()
+        .unwrap()
+        .set_enabled_and_enqueue(&mut l.v11, "pc-1", "p-antiga", false, NOW_MS + 1)
+        .unwrap();
+    assert!(sent.is_none());
+    let personas = load_personas_in(&dirs.personas_dir);
+    assert!(
+        !personas
+            .iter()
+            .find(|p| p.id == "p-antiga")
+            .unwrap()
+            .enabled
+    );
+}
+
+fn queue_env(entity_type: &str, id: &str, payload: Value) -> SyncEnvelopeV11 {
+    SyncEnvelopeV11 {
+        contract_version: 1,
+        mutation_id: new_uuid_v4(),
+        device_id: "pc-1".into(),
+        origin_role: OriginRole::Pc,
+        entity_type: entity_type.into(),
+        entity_id: id.into(),
+        base_version: 0,
+        new_version: 1,
+        updated_at: iso_utc(NOW_MS),
+        payload,
+        chunk: None,
+    }
+}
+
+#[test]
+fn audit_oversized_message_does_not_block_the_ones_behind_it() {
+    let dirs = TestDirs::new("oversized");
+    let (target, creds) = test_creds(35);
+    let (local, bundle) = build_prod_pair(&dirs);
+    let mailbox = FakeMailbox::default();
+    mailbox.push_to_pc(
+        &creds,
+        &peer_info_env(1, &["task", "persona", "note_comment"], true, Some(true)),
+    );
+    execute_sync_cycle_v11(&local, &bundle, &target, &creds, &mailbox, &[], NOW_MS).unwrap();
+    mailbox.take_sent_to_phone(&creds);
+    {
+        let mut l = local.lock().unwrap();
+        let huge = json!({ "id": "grande", "persona": "x".repeat(70_000) });
+        l.v11
+            .enqueue_mutation(queue_env("persona", "grande", huge), NOW_MS)
+            .unwrap();
+        l.v11
+            .enqueue_mutation(
+                queue_env("note_comment", "c1", json!({ "id": "c1" })),
+                NOW_MS,
+            )
+            .unwrap();
+    }
+    execute_sync_cycle_v11(&local, &bundle, &target, &creds, &mailbox, &[], NOW_MS).unwrap();
+    let sent = mailbox.take_sent_to_phone(&creds);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0]["entity_id"], "c1");
+    assert!(local.lock().unwrap().v11.outbox().is_empty());
+}
+
+#[test]
+fn audit_expired_note_parts_are_requeued_together() {
+    let dirs = TestDirs::new("expired-parts");
+    let (target, creds) = test_creds(36);
+    let (local, bundle) = build_prod_pair(&dirs);
+    let mailbox = FakeMailbox::default();
+    mailbox.push_to_pc(
+        &creds,
+        &peer_info_env(1, &["task", "note"], true, Some(true)),
+    );
+    // O /stats falha: as partes ficam em voo, sem confirmação.
+    mailbox.state.lock().unwrap().fail_stats_once = true;
+    let mut note = make_note("grande", NOW_MS as u64, Review::Kept, Vec::new());
+    note.summary = Some("resumo sintético ".repeat(8_000));
+    execute_sync_cycle_v11(&local, &bundle, &target, &creds, &mailbox, &[note], NOW_MS).unwrap();
+
+    let mut l = local.lock().unwrap();
+    let parts = |l: &LocalState| -> Vec<(String, u32)> {
+        l.v11
+            .outbox()
+            .iter()
+            .filter(|e| e.envelope.entity_type == "note")
+            .map(|e| {
+                (
+                    e.envelope.mutation_id.clone(),
+                    e.envelope.chunk.as_ref().unwrap().index,
+                )
+            })
+            .collect()
+    };
+    assert!(parts(&l).is_empty());
+    let old_id = l
+        .v11
+        .in_flight()
+        .iter()
+        .find(|e| e.envelope.entity_type == "note")
+        .unwrap()
+        .envelope
+        .mutation_id
+        .clone();
+    l.v11.apply_stats(0, false, NOW_MS + 31 * DAY_MS).unwrap();
+    let requeued = parts(&l);
+    assert!(requeued.len() >= 3, "todas as partes voltam: {requeued:?}");
+    assert!(requeued
+        .iter()
+        .enumerate()
+        .all(|(i, (id, index))| *id == requeued[0].0 && *index as usize == i));
+    assert_ne!(requeued[0].0, old_id);
+}
+
+#[test]
+fn audit_sync_gate_waits_for_the_running_cycle_and_blocks_new_ones() {
+    let gate = Arc::new(SyncGate::default());
+    let running = gate.enter().unwrap();
+    let paused = Arc::new(Mutex::new(false));
+    let handle = {
+        let (gate, paused) = (gate.clone(), paused.clone());
+        thread::spawn(move || {
+            gate.pause();
+            *paused.lock().unwrap() = true;
+        })
+    };
+    while !gate.is_paused() {
+        thread::yield_now();
+    }
+    assert!(!*paused.lock().unwrap(), "pausar espera o ciclo em curso");
+    drop(running);
+    handle.join().unwrap();
+    assert!(gate.enter().is_none());
+    gate.resume();
+    assert!(gate.enter().is_some());
+}
+
+#[test]
+fn audit_expired_resend_never_beats_a_newer_edit() {
+    let dirs = TestDirs::new("expired-old-edit");
+    let (target, creds) = test_creds(37);
+    let (local, bundle) = build_prod_pair(&dirs);
+    let mailbox = FakeMailbox::default();
+    mailbox.push_to_pc(
+        &creds,
+        &peer_info_env(1, &["task", "note_comment"], true, Some(true)),
+    );
+    // Duas edições da mesma entidade, enviadas em dias diferentes e nunca confirmadas.
+    for (version, day) in [(1, 0), (2, 10)] {
+        let mut env = queue_env("note_comment", "c1", json!({ "id": "c1", "v": version }));
+        env.new_version = version;
+        env.updated_at = iso_utc(NOW_MS + day * DAY_MS);
+        local
+            .lock()
+            .unwrap()
+            .v11
+            .enqueue_mutation(env, NOW_MS)
+            .unwrap();
+        mailbox.state.lock().unwrap().fail_stats_once = true;
+        let now = NOW_MS + day * DAY_MS;
+        execute_sync_cycle_v11(&local, &bundle, &target, &creds, &mailbox, &[], now).unwrap();
+    }
+    let queued = |days: i64| -> Vec<(u32, String)> {
+        let mut store = SyncV11Store::load_at(dirs.todo_dir.clone());
+        store.apply_stats(0, false, NOW_MS + days * DAY_MS).unwrap();
+        store
+            .outbox()
+            .iter()
+            .filter(|e| e.envelope.entity_id == "c1")
+            .map(|e| (e.envelope.new_version, e.envelope.updated_at.clone()))
+            .collect()
+    };
+    let saved = fs::read(dirs.todo_dir.join("sync_v11.json")).unwrap();
+    assert!(queued(31).is_empty(), "a mais nova já foi entregue");
+    fs::write(dirs.todo_dir.join("sync_v11.json"), saved).unwrap();
+    assert_eq!(queued(45), vec![(2, iso_utc(NOW_MS + 10 * DAY_MS))]);
 }

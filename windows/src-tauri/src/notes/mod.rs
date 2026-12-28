@@ -3151,6 +3151,9 @@ pub fn notes_delete(
     delete_note_dir(&note_dir(&id))?;
     taker.notes.lock_or_recover().retain(|n| n.id != id);
     crate::tasks::sync_hook_note_deleted(&app, &id);
+    // Um comentário do celular aplicado no mesmo instante pode ter recriado a pasta. Depois da
+    // marca de exclusão acima, o sync não grava mais nesta nota.
+    delete_note_dir(&note_dir(&id))?;
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
     Ok(())
 }

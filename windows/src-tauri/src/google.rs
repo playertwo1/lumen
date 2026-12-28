@@ -709,6 +709,8 @@ where
 #[tauri::command]
 pub async fn google_restore_backup(app: AppHandle) -> Result<GoogleRestoreSummary, String> {
     crate::notes::ensure_idle_for_restore(&app)?;
+    // Até a recarga, a memória ainda tem os dados de antes: o sync não pode gravá-los nem enviá-los.
+    let _sync_pause = crate::tasks::pause_sync_for_restore(&app).await;
     let restore_result = restore_backup_at(
         &SystemCredentialStore,
         &GoogleEndpoints::default(),

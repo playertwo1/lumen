@@ -587,32 +587,92 @@ impl SyncV11Store {
 
     /// Reenfileira entradas `in_flight` cujo `POST` completou 30 dias ou mais (§9.3),
     /// atribuindo um novo `mutation_id`.
+    /// As partes de uma mesma mutação voltam juntas, com um único `mutation_id` (§9.2).
     pub fn requeue_expired_in_flight(&mut self, now_ms: i64) -> usize {
-        let mut kept = Vec::with_capacity(self.state.in_flight.len());
-        let mut expired = Vec::new();
-        for entry in self.state.in_flight.drain(..) {
-            if now_ms.saturating_sub(entry.posted_at_ms) >= THIRTY_DAYS_MS {
-                expired.push(entry);
-            } else {
-                kept.push(entry);
-            }
-        }
+        let expired_ids: BTreeSet<String> = self
+            .state
+            .in_flight
+            .iter()
+            .filter(|e| now_ms.saturating_sub(e.posted_at_ms) >= THIRTY_DAYS_MS)
+            .map(|e| e.envelope.mutation_id.clone())
+            .collect();
+        let (expired, kept): (Vec<_>, Vec<_>) = self
+            .state
+            .in_flight
+            .drain(..)
+            .partition(|e| expired_ids.contains(&e.envelope.mutation_id));
         self.state.in_flight = kept;
         let count = expired.len();
+
+        let mut sets: Vec<Vec<SyncEnvelopeV11>> = Vec::new();
         for entry in expired {
-            let already_queued = self.state.outbox.iter().any(|o| {
-                o.envelope.entity_type == entry.envelope.entity_type
-                    && o.envelope.entity_id == entry.envelope.entity_id
+            match sets
+                .iter_mut()
+                .find(|s| s[0].mutation_id == entry.envelope.mutation_id)
+            {
+                Some(set) => set.push(entry.envelope),
+                None => sets.push(vec![entry.envelope]),
+            }
+        }
+        // Uma versão mais nova da mesma entidade, já em voo ou no fim desta lista, basta.
+        let same_entity = |a: &SyncEnvelopeV11, b: &SyncEnvelopeV11| {
+            a.entity_type == b.entity_type && a.entity_id == b.entity_id
+        };
+        let current: Vec<bool> = sets
+            .iter()
+            .enumerate()
+            .map(|(i, set)| {
+                !sets[i + 1..].iter().any(|s| same_entity(&s[0], &set[0]))
+                    && !self
+                        .state
+                        .in_flight
+                        .iter()
+                        .any(|e| same_entity(&e.envelope, &set[0]))
+            })
+            .collect();
+        for (set, _) in sets.into_iter().zip(current).filter(|(_, keep)| *keep) {
+            let old_id = set[0].mutation_id.clone();
+            let superseded = self.state.outbox.iter().any(|o| {
+                o.envelope.entity_type == set[0].entity_type
+                    && o.envelope.entity_id == set[0].entity_id
+                    && o.envelope.mutation_id != old_id
             });
-            if already_queued {
+            if superseded {
                 continue;
             }
-            let mut env = entry.envelope;
-            env.mutation_id = new_uuid_v4();
-            env.updated_at = iso_utc(now_ms);
-            self.push_outbox_entry_in_memory(env, now_ms);
+            let still_queued = self
+                .state
+                .outbox
+                .iter()
+                .filter(|o| o.envelope.mutation_id == old_id)
+                .count();
+            let total = set[0].chunk.as_ref().map_or(1, |c| c.count as usize);
+            // Se o par já confirmou alguma parte, o conjunto só fecha com o `mutation_id` antigo.
+            let renewed = (set.len() + still_queued >= total).then(new_uuid_v4);
+            if let Some(id) = &renewed {
+                for o in &mut self.state.outbox {
+                    if o.envelope.mutation_id == old_id {
+                        o.envelope.mutation_id.clone_from(id);
+                    }
+                }
+            }
+            for mut env in set {
+                // `updated_at` continua o da edição: reenviar não pode vencer uma mudança mais nova.
+                if let Some(id) = &renewed {
+                    env.mutation_id.clone_from(id);
+                }
+                self.push_outbox_entry_in_memory(env, now_ms);
+            }
         }
         count
+    }
+
+    /// Tira da fila uma mutação que nunca caberá no relay, para não prender as demais.
+    fn drop_unsendable(&mut self, mutation_id: &str) -> Result<(), String> {
+        self.state
+            .outbox
+            .retain(|e| e.envelope.mutation_id != mutation_id);
+        self.set_error("Uma mensagem v1.1 excedeu o limite de 64 KiB.".into())
     }
 
     /// Aplica o resultado de `GET /stats` respeitando a regra de 30 dias (§9.3):
@@ -1258,11 +1318,8 @@ where
         let sealed = match seal_mailbox(&km, &creds.room, MailboxRole::Phone, &json) {
             Ok(bytes) => bytes,
             Err(_) => {
-                with_local(&mut |_, _, v11| {
-                    v11.increment_attempt(&entry.envelope.mutation_id, chunk_index)?;
-                    v11.set_error("Uma mensagem v1.1 excedeu o limite de 64 KiB.".into())
-                })?;
-                break;
+                with_local(&mut |_, _, v11| v11.drop_unsendable(&entry.envelope.mutation_id))?;
+                continue;
             }
         };
         if entry.envelope.entity_type != "peer_info"

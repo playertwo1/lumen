@@ -278,19 +278,16 @@ impl SyncStore {
         &self.state.quarantine
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "F12-06: só o motor v1.1 usa"))]
     pub fn device_id_str(&self) -> &str {
         &self.state.device_id
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "F12-06: só o motor v1.1 usa"))]
     pub(crate) fn quarantined_slice(&self) -> &[QuarantinedEnvelope] {
         &self.state.quarantine
     }
 
     /// Adiciona à quarentena sem registrar `mutation_id` em `applied_mutations`
     /// (F12-06b, §9.1: o envelope pode ser reaplicado quando um handler for registrado).
-    #[cfg_attr(not(test), expect(dead_code, reason = "F12-06: só o motor v1.1 usa"))]
     pub(crate) fn push_quarantine_without_applied(
         &mut self,
         seq: u64,
@@ -317,7 +314,6 @@ impl SyncStore {
     }
 
     /// Remove da quarentena as entradas nos índices informados (em qualquer ordem).
-    #[cfg_attr(not(test), expect(dead_code, reason = "F12-06: só o motor v1.1 usa"))]
     pub(crate) fn remove_quarantine_indices(&mut self, indices: &[usize]) -> bool {
         if indices.is_empty() {
             return false;
@@ -333,7 +329,6 @@ impl SyncStore {
         self.state.quarantine.len() != before
     }
 
-    #[cfg_attr(not(test), expect(dead_code, reason = "F12-06: só o motor v1.1 usa"))]
     pub(crate) fn bump_poison_count(&mut self) {
         self.state.poison_count = self.state.poison_count.saturating_add(1);
     }
@@ -774,9 +769,7 @@ pub struct SyncCycleOutcome {
     pub status_changed: bool,
 }
 
-#[cfg_attr(not(test), expect(dead_code, reason = "F12-06: só o motor v1.1 usa"))]
 pub(crate) const PULL_PAGE_LIMIT_V1: u32 = PULL_PAGE_LIMIT;
-#[cfg_attr(not(test), expect(dead_code, reason = "F12-06: só o motor v1.1 usa"))]
 pub(crate) const OUTBOX_PERSIST_BATCH_SIZE_V1: usize = OUTBOX_PERSIST_BATCH_SIZE;
 
 #[allow(clippy::large_enum_variant)]

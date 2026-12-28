@@ -178,7 +178,7 @@ pub(crate) fn build_sync_v11_config() -> SyncV11Config {
 ///
 /// Ordem única de travas (sempre adquirir nesta ordem; nunca segurar trava durante rede nem
 /// chamar `wake_*` / `emit*` com trava presa):
-/// 1. `sync_exec_lock`
+/// 1. `sync_gate`
 /// 2. `local` (`TaskStore`, `SyncStore`, `SyncV11Store`)
 /// 3. `pref_store` (`PreferenceSyncStore`)
 /// 4. `persona_store` (`PersonaSyncStore`)
@@ -287,8 +287,57 @@ impl SyncV11Bundle {
     }
 }
 
+/// Porta de entrada dos ciclos de sync: um por vez, e nenhum durante a restauração de um backup.
+#[derive(Default)]
+pub(crate) struct SyncGate {
+    exec: Mutex<()>,
+    paused: AtomicBool,
+}
+
+impl SyncGate {
+    /// Espera a vez; `None` se o sync estiver pausado.
+    fn enter(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+        let guard = self.exec.lock().unwrap();
+        (!self.is_paused()).then_some(guard)
+    }
+
+    /// Barra novos ciclos e espera terminar o que estiver em curso.
+    fn pause(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+        drop(self.exec.lock().unwrap());
+    }
+
+    fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+    }
+
+    fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+}
+
+/// Mantém o sync pausado; ao sair de escopo, libera e acorda o ciclo.
+pub(crate) struct SyncPause(Arc<TaskManager>);
+
+impl Drop for SyncPause {
+    fn drop(&mut self) {
+        self.0.sync_gate.resume();
+        let _ = self.0.sync_wake_tx.send(());
+    }
+}
+
+pub(crate) async fn pause_sync_for_restore(app: &AppHandle) -> Option<SyncPause> {
+    let mgr = get(app)?;
+    let pause = SyncPause(mgr.clone());
+    // O ciclo em curso pode estar na rede: espera fora do executor assíncrono.
+    let _ = tokio::task::spawn_blocking(move || mgr.sync_gate.pause()).await;
+    Some(pause)
+}
+
 /// Executa um ciclo completo de sync v1.1 usando a mesma montagem de config/registro/stores
-/// da produção (testável sem `AppHandle`).
+/// da produção (testável sem `AppHandle`). `publish` recebe o que cada lote aplicou, sem trava
+/// presa e antes do `ack`: a memória das notas não fica atrás do disco enquanto o ciclo usa a rede.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn execute_sync_cycle_v11(
     local_mutex: &Mutex<LocalState>,
     bundle: &SyncV11Bundle,
@@ -297,7 +346,8 @@ pub(crate) fn execute_sync_cycle_v11(
     transport: &dyn sync::MailboxTransport,
     notes_snapshot: &[Note],
     now_ms: i64,
-) -> Result<(SyncV11CycleOutcome, SyncV11DirtyFlags), String> {
+    publish: &(dyn Fn(SyncV11DirtyFlags) + Sync),
+) -> Result<SyncV11CycleOutcome, String> {
     // 1) ensure_room de TODOS os stores v1.1 antes do pull e da reaplicação de quarentena.
     let _ = bundle.pref_store.lock().unwrap().ensure_room(&creds.room)?;
     let _ = bundle
@@ -357,7 +407,7 @@ pub(crate) fn execute_sync_cycle_v11(
     }
 
     // 3) Executa ciclo v1.1 (nenhuma trava presa durante rede).
-    let outcome = run_sync_cycle_v11(
+    run_sync_cycle_v11(
         target,
         creds,
         transport,
@@ -365,14 +415,23 @@ pub(crate) fn execute_sync_cycle_v11(
         &bundle.registry,
         now_ms,
         |op| {
-            let mut local = local_mutex.lock().unwrap();
-            let LocalState { store, sync, v11 } = &mut *local;
-            op(store, sync, v11)
+            let (result, dirty) = {
+                let mut local = local_mutex.lock().unwrap();
+                let LocalState { store, sync, v11 } = &mut *local;
+                let result = op(store, sync, v11);
+                let dirty = bundle.take_dirty();
+                if dirty.shortcuts_changed {
+                    store.reload_shortcut_settings();
+                }
+                (result, dirty)
+            };
+            // Mesmo com erro, o que já foi gravado vale.
+            if dirty != SyncV11DirtyFlags::default() {
+                publish(dirty);
+            }
+            result
         },
-    )?;
-
-    let dirty = bundle.take_dirty();
-    Ok((outcome, dirty))
+    )
 }
 
 impl LocalState {
@@ -660,7 +719,7 @@ pub struct TaskManager {
     fired: Mutex<HashMap<String, (u32, i64)>>,
     wake_tx: Sender<()>,
     sync_wake_tx: Sender<()>,
-    sync_exec_lock: Mutex<()>,
+    sync_gate: SyncGate,
     sync_runtime: Mutex<SyncRuntimeState>,
     stop_flag: Arc<AtomicBool>,
     /// J10.7: a última limpeza de lápides (no máximo uma por dia, sem timer próprio).
@@ -818,7 +877,7 @@ pub fn setup(app: &AppHandle) {
         fired: Mutex::new(HashMap::new()),
         wake_tx,
         sync_wake_tx,
-        sync_exec_lock: Mutex::new(()),
+        sync_gate: SyncGate::default(),
         sync_runtime: Mutex::new(SyncRuntimeState::default()),
         stop_flag: stop_flag.clone(),
         purged_at_ms: Mutex::new(None),
@@ -966,7 +1025,9 @@ fn run_sync_once_for_app(
         return Ok(None);
     };
     let fp = SyncRuntimeState::creds_fingerprint(&target, &creds);
-    let _exec_guard = mgr.sync_exec_lock.lock().unwrap();
+    let Some(_exec_guard) = mgr.sync_gate.enter() else {
+        return Ok(None);
+    };
 
     {
         let mut rt = mgr.sync_runtime.lock().unwrap();
@@ -983,7 +1044,7 @@ fn run_sync_once_for_app(
     let notes_snapshot = crate::notes::snapshot_all_notes(app);
     let transport = RelayMailboxTransport;
     let now_ms = now_utc_ms();
-    let (outcome, dirty) = execute_sync_cycle_v11(
+    let outcome = execute_sync_cycle_v11(
         &mgr.local,
         &mgr.v11_bundle,
         &target,
@@ -991,11 +1052,8 @@ fn run_sync_once_for_app(
         &transport,
         &notes_snapshot,
         now_ms,
-    )
-    .inspect_err(|_| {
-        // O ciclo pode falhar depois de aplicar mudanças: elas valem mesmo assim.
-        publish_dirty(app, mgr.v11_bundle.take_dirty());
-    })?;
+        &|dirty| publish_dirty(app, dirty),
+    )?;
 
     let next_wait = {
         let mut rt = mgr.sync_runtime.lock().unwrap();
@@ -1016,7 +1074,6 @@ fn run_sync_once_for_app(
     {
         emit_tasks_changed(app);
     }
-    publish_dirty(app, dirty);
     emit_task_sync_state(app, mgr);
 
     Ok(Some((outcome, next_wait)))
@@ -1325,7 +1382,8 @@ fn build_snapshot(app: &AppHandle, mgr: &TaskManager) -> TasksSnapshot {
     let mut room_changed = false;
     let (items, shortcuts, quarantined_file, sync) = {
         let mut local = mgr.local.lock().unwrap();
-        if let Some((_, ref c)) = creds {
+        // Na restauração, a memória ainda é a de antes e não pode entrar na sala nova.
+        if let Some((_, ref c)) = creds.as_ref().filter(|_| !mgr.sync_gate.is_paused()) {
             let LocalState { store, sync, .. } = &mut *local;
             if let Ok(changed) = sync.ensure_room(&c.room, store.all_items(), now_utc_ms()) {
                 room_changed = changed;
