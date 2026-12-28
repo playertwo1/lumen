@@ -680,19 +680,21 @@ test("CommandIndex - query latency stays below 16ms on 1,000 local items", async
     // Warm up caches
     index.query("md", "all");
 
-    // Best run per query: a slow algorithm is slow every time, while a GC pause or a busy CI
-    // runner only spoils some samples. Test files run in parallel, so a busy spell can outlast
-    // five runs in a row; in that case pause and sample again. The 16ms budget never changes.
+    // Median of five runs, so one lucky sample cannot hide a slow query. Test files run in
+    // parallel and a busy CI runner can spoil a whole round; in that case pause and measure a
+    // new round. Some round must have its median under the 16ms budget, which never changes.
     const queries = ["md", "tarefs", "ditdao", "proposta", "cfg"];
     for (const q of queries) {
       let elapsed = Number.POSITIVE_INFINITY;
       for (let round = 0; round < 20 && elapsed >= 16; round += 1) {
         if (round > 0) await new Promise((r) => setTimeout(r, 250));
+        const samples = [];
         for (let run = 0; run < 5; run += 1) {
           const start = performance.now();
           index.query(q, "all");
-          elapsed = Math.min(elapsed, performance.now() - start);
+          samples.push(performance.now() - start);
         }
+        elapsed = samples.sort((a, b) => a - b)[2];
       }
       assert.ok(
         elapsed < 16,

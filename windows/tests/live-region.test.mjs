@@ -655,24 +655,43 @@ test("Hub mounts live regions at boot, renders native button .hub-status, announ
   const searchInput = docA.body.querySelector(".hub-palette-input");
   assert.ok(searchInput);
 
-  // Empty search result announces politely after debounce (use # scope to omit contextual new-task row)
-  const beforeSearch = polite.textContent;
-  searchInput.value = "#zzzz-nonexistent-task-xyz";
-  searchInput.fire("input");
-  assert.equal(polite.textContent, beforeSearch, "announcement is debounced");
-  await waitFor(() => /No results found/.test(polite.textContent), 10_000);
-  const emptyEl = docA.body.querySelector(".hub-palette-empty");
-  assert.ok(emptyEl);
-  assert.equal(emptyEl.getAttribute("role"), "status");
-  assert.equal(emptyEl.getAttribute("aria-live"), "off");
-  assert.equal(polite.textContent, emptyEl.textContent);
+  // Controlled clock: 200 ms debounce, then the region clears and settles for 50 ms.
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    // Two searches inside the debounce window: only the last one is announced.
+    const beforeSearch = polite.textContent;
+    assert.notEqual(beforeSearch, "");
+    searchInput.value = "Claude";
+    searchInput.fire("input");
+    mock.timers.tick(150);
+    // Empty search result (use # scope to omit contextual new-task row)
+    searchInput.value = "#zzzz-nonexistent-task-xyz";
+    searchInput.fire("input");
+    mock.timers.tick(199);
+    assert.equal(polite.textContent, beforeSearch, "superseded or early");
+    mock.timers.tick(1);
+    assert.equal(polite.textContent, "");
+    mock.timers.tick(50);
+    const emptyEl = docA.body.querySelector(".hub-palette-empty");
+    assert.ok(emptyEl);
+    assert.equal(emptyEl.getAttribute("role"), "status");
+    assert.equal(emptyEl.getAttribute("aria-live"), "off");
+    assert.match(polite.textContent, /No results found/);
+    assert.equal(polite.textContent, emptyEl.textContent);
 
-  // Matching search result announces result count politely after debounce
-  searchInput.value = "Claude";
-  searchInput.fire("input");
-  assert.doesNotMatch(polite.textContent, /\d+ results? found/);
-  await waitFor(() => /\d+ results? found/.test(polite.textContent), 10_000);
-  searchInput.fire("keydown", { key: "Escape" });
+    // Matching search result announces result count politely after the same debounce
+    searchInput.value = "Claude";
+    searchInput.fire("input");
+    mock.timers.tick(199);
+    assert.equal(polite.textContent, emptyEl.textContent);
+    mock.timers.tick(1);
+    assert.equal(polite.textContent, "");
+    mock.timers.tick(50);
+    assert.match(polite.textContent, /\d+ results? found/);
+    searchInput.fire("keydown", { key: "Escape" });
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("liveBannerSlot sets aria-live=off, routes speech via announce, supports children/dedupe/force/silent/clear", async () => {
