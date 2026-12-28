@@ -387,7 +387,7 @@ pub fn alerts_text(lines: &[AlertLine]) -> String {
                     .filter(|s| !s.is_empty());
 
                 if tema_s.is_empty() {
-                    out.push_str("O radar detectou mudança em uma fonte permitida");
+                    out.push_str("O radar detectou mudança em uma fonte");
                 } else {
                     out.push_str(&format!("O radar detectou mudança em {tema_s}"));
                 }
@@ -731,7 +731,7 @@ fn push_radar_prepared_actions(
         } else if let Some(src) = &src_label {
             format!("Abrir fonte do radar: {src}")
         } else {
-            "Abrir fonte permitida do radar".to_string()
+            "Abrir fonte do radar".to_string()
         };
         out.push(PreparedActionSpec {
             idempotency_key: format!("vigia:radar:source:{at_ms}:{idx}"),
@@ -739,7 +739,7 @@ fn push_radar_prepared_actions(
             kind: PreparedActionKind::InspectTarget,
             title: inspect_title,
             context: base_context,
-            action_label: "Abrir fonte permitida".to_string(),
+            action_label: "Abrir fonte".to_string(),
             quota_state: DraftQuotaState::Deterministic,
             ttl_ms: None,
             payload: PreparedPayload::InspectTarget {
@@ -947,8 +947,8 @@ fn prepared_actions_for_alert_targets(
                 let base_context = match (&src_label, &excerpt_s) {
                     (Some(src), Some(ex)) => format!("Fonte: {src} — {ex}"),
                     (None, Some(ex)) => format!("Mudança detectada: {ex}"),
-                    (Some(src), None) => format!("Mudança detectada na fonte permitida {src}."),
-                    (None, None) => "Mudança detectada na fonte permitida do radar.".to_string(),
+                    (Some(src), None) => format!("Mudança detectada na fonte {src}."),
+                    (None, None) => "Mudança detectada na fonte do radar.".to_string(),
                 };
                 push_radar_prepared_actions(
                     &mut out,
@@ -1991,7 +1991,7 @@ mod tests {
             },
         ]);
         assert!(radar.contains("O radar detectou mudança em Lançamento do Parser."));
-        assert!(radar.contains("O radar detectou mudança em uma fonte permitida."));
+        assert!(radar.contains("O radar detectou mudança em uma fonte."));
         assert!(radar.contains(
             "O radar detectou mudança em Rust 1.90 (docs.exemplo.com): Nova versão estável publicada."
         ));
@@ -2269,7 +2269,7 @@ mod tests {
         let source_card = radar_actions
             .iter()
             .find(|a| a.kind == PreparedActionKind::InspectTarget)
-            .expect("alerta do radar com URL deve gerar ação direta para abrir fonte permitida");
+            .expect("alerta do radar com URL deve gerar ação direta para abrir fonte");
         match &source_card.payload {
             crate::prepared_actions::PreparedPayload::InspectTarget { target, route } => {
                 assert_eq!(route, "external_url");
