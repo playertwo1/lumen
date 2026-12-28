@@ -3039,6 +3039,7 @@ fn assemble_before_context_com_memoria(
         .take(MAX_BEFORE_ITEMS)
         .collect();
     Context {
+        event_key: String::new(),
         title,
         minutes,
         chats,
@@ -3166,7 +3167,7 @@ fn before_context_with_ids(
     };
     let memoria_geracao = crate::proativo::memoria_hub::geracao_do_app();
     let memoria_bloco = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
-    let ctx = assemble_before_context_com_memoria(
+    let mut ctx = assemble_before_context_com_memoria(
         title,
         minutes,
         chats,
@@ -3177,6 +3178,7 @@ fn before_context_with_ids(
         promises,
         memoria_bloco,
     );
+    ctx.event_key = p.who.clone();
     (ctx, chat_ids, mail_ids, memoria_geracao)
 }
 
@@ -4868,6 +4870,7 @@ mod tests {
             comment_hash: None,
             review: Review::Kept,
             origin: Some("meeting".into()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,
@@ -4950,6 +4953,7 @@ mod tests {
             comment_hash: None,
             review: Review::Pending,
             origin: Some("meeting".into()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,

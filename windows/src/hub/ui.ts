@@ -893,6 +893,12 @@ export function toggle(
   return el;
 }
 
+/** Restores visual and ARIA checked state on a `toggle()` switch element. */
+export function syncToggle(el: HTMLElement, on: boolean): void {
+  el.classList.toggle("on", on);
+  el.setAttribute("aria-checked", String(on));
+}
+
 export interface ConfirmSwitchCardOptions {
   title: string;
   detail: string;
@@ -1235,6 +1241,18 @@ export function segmented<T extends string>(
   return el;
 }
 
+/** Restores active visual and ARIA pressed state on a `segmented()` control. */
+export function syncSegmented<T extends string>(
+  el: HTMLElement,
+  value: T,
+): void {
+  for (const btn of el.querySelectorAll("button")) {
+    const isTarget = btn.getAttribute("data-value") === value;
+    btn.classList.toggle("on", isTarget);
+    btn.setAttribute("aria-pressed", String(isTarget));
+  }
+}
+
 export type SelectLabel =
   | string
   | Msg
@@ -1275,6 +1293,14 @@ export function select<T extends string>(
   el.value = value;
   el.addEventListener("change", () => onChange(el.value as T));
   return el;
+}
+
+/** Restores the selected value on a `select()` element. */
+export function syncSelect<T extends string>(
+  el: HTMLSelectElement,
+  value: T,
+): void {
+  el.value = value;
 }
 
 export interface FieldRowOptions {

@@ -1224,13 +1224,6 @@ pub fn sujeitos_confirmados(agora_ms: i64, limit: usize) -> Vec<String> {
     filtrar_sujeitos_confirmados(&ativas, &fontes_desligadas, limit)
 }
 
-/// Limpa o cofre em memória e invalida caches após uma restauração de backup no disco.
-pub(crate) fn recarregar_apos_restauracao() {
-    let mut vivo = trancar();
-    vivo.cofre = None;
-    vivo.geracao = vivo.geracao.wrapping_add(1);
-}
-
 /// Chamado pelo ciclo do app (`proativo::after_cycle`, a cada minuto com a ponte pessoal). Consolida
 /// a memória uma vez por dia local, na primeira passada depois da virada. Não cria thread nem timer.
 pub fn consolidar_no_ciclo(agora_ms: i64) {

@@ -622,6 +622,7 @@ pub fn reconstruir_indice(estado: &Estado, memorias_antigas: &[Memoria]) -> Vec<
 /// nada de um assunto que tenha correção explícita, nem item com instante em período privado, nem
 /// inferência de fonte atualmente desligada. Com o modo privado ligado, não traz nada. Devolve
 /// quantas entraram.
+#[cfg(test)]
 pub fn restaurar(estado: &mut Estado, backup: &[Memoria], privado: bool) -> usize {
     if privado {
         return 0;

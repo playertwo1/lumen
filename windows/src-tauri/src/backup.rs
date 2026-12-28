@@ -28,9 +28,6 @@ const APP_NAME: &str = "Lumen";
 const MAX_FILE: u64 = 2 * 1024 * 1024;
 const MAX_ENTRIES: usize = 64;
 
-/// Nome no zip do arquivo cifrado de memória pessoal.
-pub const MEMORIA_ARCHIVE_NAME: &str = "proativo/memoria.lumen";
-
 /// Os arquivos que entram no backup, com o nome que a tela mostra.
 /// `Flow/history.json` (selado com DPAPI) e `Flow/stats.json` nunca entram.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -43,7 +40,6 @@ pub const INCLUDED: &[(&str, &str)] = &[
     ("Flow/snippets.json", "Frases-atalho"),
     ("Flow/styles.json", "Estilos por app"),
     ("Flow/prefs.json", "Preferências do ditado"),
-    (MEMORIA_ARCHIVE_NAME, "Memória pessoal"),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,10 +163,6 @@ impl BackupDirs {
             BackupRoot::FlowDir => self.flow_dir.join(spec.disk_name),
         })
     }
-
-    pub fn proativo_dir(&self) -> PathBuf {
-        self.config_dir.join("proativo")
-    }
 }
 
 /// Chaves do settings.json que dizem respeito a este computador ou dão poder ao app. Não saem no backup
@@ -201,9 +193,6 @@ fn has_userinfo(url: &str) -> bool {
 }
 
 pub fn label_of(name: &str) -> Option<&'static str> {
-    if name == MEMORIA_ARCHIVE_NAME {
-        return Some("Memória pessoal");
-    }
     spec_of(name).map(|s| s.label)
 }
 
@@ -435,7 +424,7 @@ pub fn plan_item(name: &str, current: Option<&Value>, final_value: &Value) -> Op
 
 /// Os arquivos da lista que existem em `dirs` e são válidos, já prontos para o backup.
 pub fn collect_dirs(dirs: &BackupDirs) -> Vec<(String, Vec<u8>)> {
-    let mut out: Vec<(String, Vec<u8>)> = SPECS
+    SPECS
         .iter()
         .filter_map(|spec| {
             let path = dirs.path_for(spec.archive_name)?;
@@ -445,15 +434,7 @@ pub fn collect_dirs(dirs: &BackupDirs) -> Vec<(String, Vec<u8>)> {
                 exported(spec.archive_name, &bytes)?,
             ))
         })
-        .collect();
-    let mem_path = dirs.proativo_dir().join(crate::proativo::memoria::ARQUIVO);
-    if let Ok(bytes) = std::fs::read(mem_path) {
-        if bytes.len() as u64 <= MAX_FILE && crate::proativo::memoria::parece_arquivo_valido(&bytes)
-        {
-            out.push((MEMORIA_ARCHIVE_NAME.to_string(), bytes));
-        }
-    }
-    out
+        .collect()
 }
 
 /// Os arquivos da lista que existem em `config_dir` (e `config_dir/Flow`), já prontos para o backup.
@@ -495,8 +476,6 @@ pub struct Incoming {
     pub manifest: Manifest,
     /// Só nomes de `INCLUDED`, cada um um JSON de objeto.
     pub files: Vec<(String, Value)>,
-    /// Conteúdo cifrado de `proativo/memoria.lumen`, se presente no backup.
-    pub memoria: Option<Vec<u8>>,
 }
 
 /// Lê e confere o zip: manifest válido, só arquivos da lista, tamanhos pequenos, JSON de objeto. Nada vai
@@ -511,7 +490,6 @@ pub fn read_zip(path: &Path) -> Result<Incoming, String> {
     }
     let mut manifest = None;
     let mut files = Vec::new();
-    let mut memoria = None;
     for i in 0..archive.len() {
         let entry = archive
             .by_index(i)
@@ -537,11 +515,6 @@ pub fn read_zip(path: &Path) -> Result<Incoming, String> {
         }
         if name == MANIFEST_NAME {
             manifest = Some(parse_manifest(&bytes)?);
-        } else if name == MEMORIA_ARCHIVE_NAME {
-            if !crate::proativo::memoria::parece_arquivo_valido(&bytes) {
-                return Err("O backup da memória está danificado.".into());
-            }
-            memoria = Some(bytes);
         } else {
             let value: Value = serde_json::from_slice(&bytes)
                 .map_err(|_| "O backup está danificado.".to_string())?;
@@ -550,14 +523,10 @@ pub fn read_zip(path: &Path) -> Result<Incoming, String> {
         }
     }
     let manifest = manifest.ok_or_else(|| "Este arquivo não é um backup do Lumen.".to_string())?;
-    if files.is_empty() && memoria.is_none() {
+    if files.is_empty() {
         return Err("Este backup está vazio.".into());
     }
-    Ok(Incoming {
-        manifest,
-        files,
-        memoria,
-    })
+    Ok(Incoming { manifest, files })
 }
 
 fn read_json(path: &Path) -> Option<Value> {
@@ -591,25 +560,10 @@ pub fn final_files(config_dir: &Path, incoming: &Incoming) -> Vec<(String, Value
 }
 
 pub fn preview_dirs(dirs: &BackupDirs, incoming: &Incoming) -> Vec<Item> {
-    let mut items: Vec<Item> = final_files_dirs(dirs, incoming)
+    final_files_dirs(dirs, incoming)
         .iter()
         .filter_map(|(name, value, current)| plan_item(name, current.as_ref(), value))
-        .collect();
-    if let Some(mem_bytes) = incoming.memoria.as_deref() {
-        let path = dirs.proativo_dir().join(crate::proativo::memoria::ARQUIVO);
-        let (state, changed) = match std::fs::read(&path) {
-            Err(_) => (State::New, 0),
-            Ok(atual) if atual == mem_bytes => (State::Same, 0),
-            Ok(_) => (State::Changes, 1),
-        };
-        items.push(Item {
-            name: MEMORIA_ARCHIVE_NAME.into(),
-            label: "Memória pessoal".into(),
-            state,
-            changed,
-        });
-    }
-    items
+        .collect()
 }
 
 #[cfg(test)]
@@ -945,84 +899,6 @@ pub struct Restored {
     pub count: usize,
     /// O nome do zip com o que havia antes.
     pub saved_as: String,
-    /// Aviso quando a memória pessoal não pôde ser mesclada (cofre bloqueado/ilegível).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub warning: Option<String>,
-}
-
-/// Resultado da restauração filtrada de `proativo/memoria.lumen`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum RestauracaoMemoria {
-    Aplicada(bool),
-    IgnoradaComAviso(String),
-}
-
-/// Restaura `proativo/memoria.lumen` filtrando por `memoria::restaurar`:
-/// - itens esquecidos depois do backup e períodos privados não voltam;
-/// - fontes desligadas continuam desligadas;
-/// - se o cofre atual estiver bloqueado ou o arquivo não abrir, mantém a memória intacta e devolve aviso.
-pub fn restaurar_memoria_em_com(
-    proativo_dir: &Path,
-    backup_bytes: &[u8],
-    fonte: &dyn crate::proativo::memoria::FonteDeChave,
-    privado: bool,
-    registro: &dyn Fn(&str),
-) -> RestauracaoMemoria {
-    let arquivo_atual = proativo_dir.join(crate::proativo::memoria::ARQUIVO);
-    let arquivo_existia = arquivo_atual.exists();
-    let mut cofre = crate::proativo::memoria::Cofre::abrir_com(proativo_dir, fonte, registro);
-    if cofre.estado().is_none() {
-        return RestauracaoMemoria::IgnoradaComAviso(
-            "A memória pessoal está bloqueada ou o arquivo atual não abriu; os outros ajustes foram restaurados sem trocar a memória.".to_string(),
-        );
-    }
-    let Some(backup_estado) = crate::proativo::memoria::decifrar_estado(backup_bytes, fonte) else {
-        return RestauracaoMemoria::IgnoradaComAviso(
-            "Não foi possível abrir a memória deste backup; a memória atual foi mantida."
-                .to_string(),
-        );
-    };
-    if privado {
-        return RestauracaoMemoria::IgnoradaComAviso(
-            "Modo privado ligado: a memória do backup não foi restaurada.".to_string(),
-        );
-    }
-    let Some(estado) = cofre.estado_mut() else {
-        return RestauracaoMemoria::IgnoradaComAviso(
-            "A memória pessoal está bloqueada; a memória atual foi mantida.".to_string(),
-        );
-    };
-    if !arquivo_existia {
-        estado.fontes_sem_aprendizado = backup_estado.fontes_sem_aprendizado;
-        estado.esquecidos = backup_estado.esquecidos;
-        estado.periodos_privados = backup_estado
-            .periodos_privados
-            .into_iter()
-            .filter(|p| p.fim_ms.is_some())
-            .collect();
-    } else {
-        for criterio in backup_estado.esquecidos {
-            if !estado.esquecidos.contains(&criterio) {
-                estado.esquecidos.push(criterio);
-            }
-        }
-        for periodo in backup_estado.periodos_privados {
-            if periodo.fim_ms.is_some() && !estado.periodos_privados.contains(&periodo) {
-                estado.periodos_privados.push(periodo);
-            }
-        }
-    }
-    let restauradas = crate::proativo::memoria::restaurar(estado, &backup_estado.memorias, privado);
-    if !arquivo_existia || restauradas > 0 {
-        if cofre.gravar().is_err() {
-            return RestauracaoMemoria::IgnoradaComAviso(
-                "Não foi possível gravar a memória restaurada; a memória atual foi mantida."
-                    .to_string(),
-            );
-        }
-        return RestauracaoMemoria::Aplicada(true);
-    }
-    RestauracaoMemoria::Aplicada(false)
 }
 
 /// "Restaurar": guarda um zip datado do que há agora e só então grava.
@@ -1042,50 +918,23 @@ pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restore
         .map_err(|_| "Não consegui guardar o que há agora. Nada foi mudado.".to_string())?;
     let safety = dir.join(format!("antes-de-restaurar-{file_stamp}.zip"));
     // Os arquivos de agora, como estão em disco, sem filtro: é o caminho de volta.
-    let mut now: Vec<(String, Vec<u8>)> = originals
+    let now: Vec<(String, Vec<u8>)> = originals
         .iter()
         .filter_map(|(name, bytes)| bytes.as_ref().map(|b| (name.clone(), b.clone())))
         .collect();
-    if incoming.memoria.is_some() {
-        let mem_atual = dirs.proativo_dir().join(crate::proativo::memoria::ARQUIVO);
-        if let Ok(bytes) = std::fs::read(mem_atual) {
-            now.push((MEMORIA_ARCHIVE_NAME.to_string(), bytes));
-        }
-    }
     if !now.is_empty() {
         write_zip(&safety, &now, crate::update::current_version(), &human)
             .map_err(|_| "Não consegui guardar o que há agora. Nada foi mudado.".to_string())?;
     }
     // Nada grava as configurações da memória por cima do que está sendo restaurado.
     crate::settings::block_saves(true);
-    let mut count = match write_files_with_rollback_dirs(&dirs, &files, &originals) {
+    let count = match write_files_with_rollback_dirs(&dirs, &files, &originals) {
         Ok(count) => count,
         Err(e) => {
             crate::settings::block_saves(false);
             return Err(e);
         }
     };
-    let mut warning = None;
-    if let Some(mem_bytes) = incoming.memoria.as_deref() {
-        let privado = crate::proativo::silencio::modos_no_app().privado;
-        match restaurar_memoria_em_com(
-            &dirs.proativo_dir(),
-            mem_bytes,
-            &crate::proativo::memoria::CredentialManager,
-            privado,
-            &|m| crate::log::line(m),
-        ) {
-            RestauracaoMemoria::Aplicada(alterou) => {
-                crate::proativo::memoria_hub::recarregar_apos_restauracao();
-                if alterou {
-                    count += 1;
-                }
-            }
-            RestauracaoMemoria::IgnoradaComAviso(aviso) => {
-                warning = Some(aviso);
-            }
-        }
-    }
     crate::log::line(format!("backup: restored {count} file(s), restarting"));
     // O Lumen guarda as configurações na memória: reinicia sozinho, depois de a tela dizer isso.
     std::thread::spawn(move || {
@@ -1099,7 +948,6 @@ pub fn backup_restaurar(window: WebviewWindow, app: AppHandle) -> Result<Restore
         } else {
             file_name_of(&safety)
         },
-        warning,
     })
 }
 
@@ -1613,220 +1461,6 @@ mod tests {
             br#"{"words":["Old"],"replacements":[]}"#
         );
         assert!(!flow.join("styles.json").exists());
-        let _ = std::fs::remove_dir_all(config);
-        let _ = std::fs::remove_dir_all(flow);
-    }
-
-    struct ChaveTeste {
-        chave: Option<[u8; 32]>,
-        trancada: bool,
-    }
-
-    impl crate::proativo::memoria::FonteDeChave for ChaveTeste {
-        fn ler(&self) -> Result<Option<[u8; 32]>, String> {
-            if self.trancada {
-                return Err("cofre trancado".to_string());
-            }
-            Ok(self.chave)
-        }
-
-        fn guardar(&self, _chave: &[u8; 32]) -> Result<(), String> {
-            if self.trancada {
-                return Err("cofre trancado".to_string());
-            }
-            Ok(())
-        }
-    }
-
-    #[test]
-    fn restauracao_filtra_memoria_sem_voltar_esquecido_privado_e_mantem_fontes_desligadas() {
-        use crate::proativo::memoria::{
-            consentimento_da_fonte, definir_aprendizado_fonte, esquecer, marcar_privado,
-            pode_aprender, registrar_evento, Cofre, Consentimento, Esquecido, Evento, Resultado,
-        };
-
-        let config = temp_dir("mem-restore-config");
-        let flow = temp_dir("mem-restore-flow");
-        let dirs = BackupDirs::new(&config, &flow);
-        let chave = ChaveTeste {
-            chave: Some([5u8; 32]),
-            trancada: false,
-        };
-        let t0: i64 = 1_800_000_000_000;
-        let aprende = Consentimento {
-            consulta: true,
-            aprendizado: true,
-        };
-
-        // 1. Estado no momento do backup: 3 memórias (A, B, C).
-        std::fs::write(config.join("settings.json"), br#"{"language":"pt-BR"}"#).unwrap();
-        {
-            let mut cofre = Cofre::abrir_com(&dirs.proativo_dir(), &chave, &|_| {});
-            let estado = cofre.estado_mut().unwrap();
-            for (id, suj, ts, fonte, pedido) in [
-                ("pA", "Pessoa A", t0, "hub", true),
-                ("pB", "Pessoa B", t0 + 1_000, "hub", true),
-                ("pC", "Pessoa C", t0 + 10_000, "hub", true),
-            ] {
-                let ev = Evento {
-                    id_evento: id.into(),
-                    fonte: fonte.into(),
-                    categoria: "preferencia".into(),
-                    sujeito: suj.into(),
-                    valor: "valor".into(),
-                    em_ms: ts,
-                    pedido_explicito: pedido,
-                    sensivel: false,
-                    ambigua: false,
-                    relevante: false,
-                };
-                assert_eq!(
-                    registrar_evento(estado, &ev, &aprende, false, ts),
-                    Resultado::Aprendeu
-                );
-            }
-            cofre.gravar().unwrap();
-        }
-        let collected = collect_dirs(&dirs);
-        assert!(collected.iter().any(|(n, _)| n == MEMORIA_ARCHIVE_NAME));
-        let zip_path = config.join("mem-backup.zip");
-        write_zip(&zip_path, &collected, "0.9.7", "2026-12-28 10:00").unwrap();
-        let incoming = read_zip(&zip_path).unwrap();
-        let mem_backup_bytes = incoming.memoria.as_deref().unwrap();
-
-        // 2. Depois do backup: esquece B, marca período privado cobrindo C, desliga fonte e remove A.
-        {
-            let mut cofre = Cofre::abrir_com(&dirs.proativo_dir(), &chave, &|_| {});
-            let estado = cofre.estado_mut().unwrap();
-            esquecer(
-                estado,
-                Esquecido {
-                    sujeito: Some("pessoa b".into()),
-                    ..Default::default()
-                },
-            )
-            .unwrap();
-            assert!(marcar_privado(estado, true, t0 + 9_000));
-            assert!(marcar_privado(estado, false, t0 + 11_000));
-            assert!(definir_aprendizado_fonte(estado, "sinal-silencio", false));
-            estado.memorias.clear();
-            cofre.gravar().unwrap();
-        }
-
-        // 3. Restauração: A volta; B (esquecida) e C (período privado) não voltam; fonte segue desligada.
-        let res = restaurar_memoria_em_com(
-            &dirs.proativo_dir(),
-            mem_backup_bytes,
-            &chave,
-            false,
-            &|_| {},
-        );
-        assert_eq!(res, RestauracaoMemoria::Aplicada(true));
-
-        let cofre_pos = Cofre::abrir_com(&dirs.proativo_dir(), &chave, &|_| {});
-        let estado_pos = cofre_pos.estado().unwrap();
-        assert_eq!(estado_pos.memorias.len(), 1);
-        assert_eq!(estado_pos.memorias[0].sujeito, "Pessoa A");
-        assert!(!pode_aprender(&consentimento_da_fonte(
-            estado_pos,
-            "sinal-silencio"
-        )));
-
-        let _ = std::fs::remove_dir_all(config);
-        let _ = std::fs::remove_dir_all(flow);
-    }
-
-    #[test]
-    fn restauracao_com_cofre_bloqueado_ou_arquivo_corrompido_avisa_sem_falhar_o_resto() {
-        use crate::proativo::memoria::{registrar_evento, Cofre, Consentimento, Evento};
-
-        let config = temp_dir("mem-locked-config");
-        let flow = temp_dir("mem-locked-flow");
-        let dirs = BackupDirs::new(&config, &flow);
-        let chave_boa = ChaveTeste {
-            chave: Some([6u8; 32]),
-            trancada: false,
-        };
-        let t0: i64 = 1_800_000_000_000;
-
-        // Prepara backup válido com settings.json + memoria.lumen.
-        std::fs::write(config.join("settings.json"), br#"{"language":"en"}"#).unwrap();
-        {
-            let mut cofre = Cofre::abrir_com(&dirs.proativo_dir(), &chave_boa, &|_| {});
-            let ev = Evento {
-                id_evento: "p1".into(),
-                fonte: "hub".into(),
-                categoria: "preferencia".into(),
-                sujeito: "Pessoa A".into(),
-                valor: "valor".into(),
-                em_ms: t0,
-                pedido_explicito: true,
-                sensivel: false,
-                ambigua: false,
-                relevante: false,
-            };
-            registrar_evento(
-                cofre.estado_mut().unwrap(),
-                &ev,
-                &Consentimento {
-                    consulta: true,
-                    aprendizado: true,
-                },
-                false,
-                t0,
-            );
-            cofre.gravar().unwrap();
-        }
-        let zip_path = config.join("locked.zip");
-        write_zip(&zip_path, &collect_dirs(&dirs), "0.9.7", "2026-12-28 10:00").unwrap();
-        let incoming = read_zip(&zip_path).unwrap();
-
-        // Altera settings.json e corrompe memoria.lumen atual no disco.
-        std::fs::write(config.join("settings.json"), br#"{"language":"pt-BR"}"#).unwrap();
-        let mem_path = dirs.proativo_dir().join(crate::proativo::memoria::ARQUIVO);
-        std::fs::write(&mem_path, b"corrompido").unwrap();
-
-        // Restaura settings.json normalmente mesmo com a memória bloqueada/corrompida.
-        let planned = final_files_dirs(&dirs, &incoming);
-        let originals = snapshot_files_dirs(&dirs, &planned).unwrap();
-        let written = write_files_with_rollback_dirs(&dirs, &planned, &originals).unwrap();
-        assert_eq!(written, 1);
-        assert_eq!(
-            read_json(&config.join("settings.json")).unwrap(),
-            json!({"language": "en"})
-        );
-
-        let res_corrompido = restaurar_memoria_em_com(
-            &dirs.proativo_dir(),
-            incoming.memoria.as_deref().unwrap(),
-            &chave_boa,
-            false,
-            &|_| {},
-        );
-        assert!(matches!(
-            res_corrompido,
-            RestauracaoMemoria::IgnoradaComAviso(_)
-        ));
-        assert_eq!(std::fs::read(&mem_path).unwrap(), b"corrompido");
-
-        // Também avisa sem falhar quando o cofre está trancado.
-        let chave_trancada = ChaveTeste {
-            chave: None,
-            trancada: true,
-        };
-        let res_trancado = restaurar_memoria_em_com(
-            &dirs.proativo_dir(),
-            incoming.memoria.as_deref().unwrap(),
-            &chave_trancada,
-            false,
-            &|_| {},
-        );
-        assert!(matches!(
-            res_trancado,
-            RestauracaoMemoria::IgnoradaComAviso(_)
-        ));
-        assert_eq!(std::fs::read(&mem_path).unwrap(), b"corrompido");
-
         let _ = std::fs::remove_dir_all(config);
         let _ = std::fs::remove_dir_all(flow);
     }
