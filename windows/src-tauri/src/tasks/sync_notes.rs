@@ -4,8 +4,6 @@
 //! O estado de sync fica em `sync_notes_v11.json` no diretório de sync, sem alterar `note.json`.
 //! Erros registrados em `last_error` nunca incluem conteúdo da nota.
 
-#![allow(dead_code)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::PathBuf;
@@ -58,6 +56,8 @@ struct NotesSyncFileState {
     #[serde(default)]
     synced_note_ids: BTreeSet<String>,
     #[serde(default)]
+    last_payload_hashes: BTreeMap<String, String>,
+    #[serde(default)]
     tombstones: BTreeMap<String, NoteTombstone>,
     #[serde(default)]
     last_error: Option<String>,
@@ -74,10 +74,23 @@ impl Default for NotesSyncFileState {
             paired_room: None,
             versions: BTreeMap::new(),
             synced_note_ids: BTreeSet::new(),
+            last_payload_hashes: BTreeMap::new(),
             tombstones: BTreeMap::new(),
             last_error: None,
         }
     }
+}
+
+fn note_payload_hash(note: &Note) -> Result<String, String> {
+    let wire = SyncNote::from_local(note, 0).map_err(|e| e.to_string())?;
+    let bytes = serde_json::to_vec(&wire).map_err(|e| e.to_string())?;
+    let digest = ring::digest::digest(&ring::digest::SHA256, &bytes);
+    let mut hex = String::with_capacity(64);
+    for b in digest.as_ref() {
+        use std::fmt::Write;
+        let _ = write!(&mut hex, "{b:02x}");
+    }
+    Ok(hex)
 }
 
 /// Receptor de `note` no Lumen: como o PC é a fonte única, envelopes remotos são ignorados.
@@ -139,31 +152,30 @@ impl NoteSyncStore {
         self.state.paired_room = Some(tag);
         self.state.versions.clear();
         self.state.synced_note_ids.clear();
+        self.state.last_payload_hashes.clear();
         self.state.last_error = None;
         self.persist()?;
         Ok(true)
     }
 
-    pub fn version(&self, note_id: &str) -> Option<u32> {
-        self.state.versions.get(note_id).copied()
+    pub fn count_older_unsynced_notes(&self, notes: &[Note]) -> usize {
+        notes
+            .iter()
+            .filter(|n| {
+                n.status == Status::Ready && !self.is_deleted(&n.id) && !self.is_synced(&n.id)
+            })
+            .count()
     }
 
     pub fn is_synced(&self, note_id: &str) -> bool {
         self.state.synced_note_ids.contains(note_id)
     }
 
-    pub fn synced_note_ids(&self) -> &BTreeSet<String> {
-        &self.state.synced_note_ids
-    }
-
-    pub fn tombstone(&self, note_id: &str) -> Option<&NoteTombstone> {
-        self.state.tombstones.get(note_id)
-    }
-
     pub fn is_deleted(&self, note_id: &str) -> bool {
         self.state.tombstones.contains_key(note_id)
     }
 
+    #[cfg(test)]
     pub fn last_error(&self) -> Option<&str> {
         self.state.last_error.as_deref()
     }
@@ -186,6 +198,24 @@ impl NoteSyncStore {
         device_id: &str,
         now_ms: i64,
     ) -> Result<bool, String> {
+        let payload_hash = match note_payload_hash(note) {
+            Ok(h) => h,
+            Err(err) => {
+                self.state.last_error = Some(err.to_string());
+                self.persist()?;
+                return Ok(false);
+            }
+        };
+        if self.state.synced_note_ids.contains(&note.id)
+            && self
+                .state
+                .last_payload_hashes
+                .get(&note.id)
+                .map(String::as_str)
+                == Some(payload_hash.as_str())
+        {
+            return Ok(false);
+        }
         let base_version = self.state.versions.get(&note.id).copied().unwrap_or(0);
         let new_version = base_version.saturating_add(1);
         let wire = match SyncNote::from_local(note, new_version) {
@@ -226,6 +256,9 @@ impl NoteSyncStore {
         v11.enqueue_entity_envelopes(envelopes, now_ms)?;
         self.state.versions.insert(note.id.clone(), new_version);
         self.state.synced_note_ids.insert(note.id.clone());
+        self.state
+            .last_payload_hashes
+            .insert(note.id.clone(), payload_hash);
         self.persist()?;
         Ok(true)
     }
@@ -367,6 +400,7 @@ impl NoteSyncStore {
         };
         let removed = v11.remove_outbox_entity("note", note_id);
         self.state.versions.insert(note_id.to_string(), new_version);
+        self.state.last_payload_hashes.remove(note_id);
         self.state
             .tombstones
             .insert(note_id.to_string(), tomb.clone());

@@ -692,10 +692,26 @@ pub async fn google_backup_now(app: AppHandle) -> Result<GoogleBackupStatus, Str
     Ok(summary)
 }
 
+/// Encerra o pareamento do celular apenas quando a restauração conclui com sucesso (§9.3).
+async fn finish_restore_with_unpair<F, Fut>(
+    restore_result: Result<GoogleRestoreSummary, String>,
+    unpair: F,
+) -> Result<GoogleRestoreSummary, String>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = ()>,
+{
+    let summary = restore_result?;
+    unpair().await;
+    Ok(summary)
+}
+
 #[tauri::command]
 pub async fn google_restore_backup(app: AppHandle) -> Result<GoogleRestoreSummary, String> {
     crate::notes::ensure_idle_for_restore(&app)?;
-    let summary = restore_backup_at(
+    // Até a recarga, a memória ainda tem os dados de antes: o sync não pode gravá-los nem enviá-los.
+    let _sync_pause = crate::tasks::pause_sync_for_restore(&app).await;
+    let restore_result = restore_backup_at(
         &SystemCredentialStore,
         &GoogleEndpoints::default(),
         &crate::tasks::folder(),
@@ -705,6 +721,11 @@ pub async fn google_restore_backup(app: AppHandle) -> Result<GoogleRestoreSummar
         &crate::settings::local_dir().join("BackupRestoreSafety"),
         now_utc_ms(),
     )
+    .await;
+    // Pareamento encerrado antes de devolver o controle, mesmo se a recarga abaixo falhar (§9.3).
+    let summary = finish_restore_with_unpair(restore_result, || {
+        crate::phone_link::unpair_after_restore(&app)
+    })
     .await?;
     let personas_restored = summary.personas_restored;
     let reload_app = app.clone();
@@ -4826,5 +4847,33 @@ mod tests {
 
         let _ = fs::remove_dir_all(&root_src);
         let _ = fs::remove_dir_all(&root_dst);
+    }
+
+    #[tokio::test]
+    async fn finish_restore_unpairs_only_on_success() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let calls = AtomicUsize::new(0);
+        let err = super::finish_restore_with_unpair(Err("falha simulada".into()), || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+        })
+        .await;
+        assert!(err.is_err());
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+
+        let summary = GoogleRestoreSummary {
+            backup_created_at: "2026-12-25T10:00:00Z".into(),
+            sha256: "abc".into(),
+            tasks_restored: false,
+            notes_restored: 0,
+            personas_restored: false,
+            settings_restored: false,
+            safety_snapshot: String::new(),
+        };
+        let ok = super::finish_restore_with_unpair(Ok(summary), || async {
+            calls.fetch_add(1, Ordering::SeqCst);
+        })
+        .await;
+        assert!(ok.is_ok());
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 }
