@@ -14,6 +14,8 @@ mod sync_store_common;
 pub mod sync_v11;
 #[cfg(test)]
 mod sync_v11_chaos;
+#[cfg(test)]
+mod sync_v11_wiring_tests;
 
 pub use self::model::now_utc_ms as now_utc_ms_pub;
 
@@ -39,13 +41,24 @@ use self::store::{
     UpdateTaskInput,
 };
 use self::sync::{
-    RelayMailboxTransport, SyncCycleOutcome, SyncPauseReason, SyncStore, TaskSyncState,
-    TaskSyncStatus,
+    RelayMailboxTransport, SyncPauseReason, SyncStore, TaskSyncState, TaskSyncStatus,
 };
+use self::sync_note_comments::{
+    note_op_from_envelope, rename_persona_in_notes_on_disk, NoteCommentSyncHandler,
+    NoteCommentSyncStore,
+};
+use self::sync_notes::{is_within_initial_window, NoteSyncHandler, NoteSyncStore};
+use self::sync_personas::{PersonaSyncHandler, PersonaSyncStore};
 use self::sync_preferences::{PreferenceSyncHandler, PreferenceSyncStore, TodoShortcutsSyncStatus};
-use self::sync_v11::{SyncHandlerRegistry, SyncV11Config, SyncV11Store};
+use self::sync_v11::{
+    run_sync_cycle_v11, EntityHandler, SyncHandlerRegistry, SyncV11Config, SyncV11CycleOutcome,
+    SyncV11Store,
+};
+use crate::notes::personas::{rename_persona_files_in, CommentSettings, NoteComment};
+use crate::notes::{Note, RemoteNoteOp, Status as NoteStatus};
+use crate::phone_link::relay_client::{Credentials, Target};
 use crate::speech::{self, audio};
-use crate::sync_contract::{COMMENT_SETTINGS_ID, TODO_SHORTCUTS_ID};
+use crate::sync_contract::{SyncEnvelopeV11, TODO_SHORTCUTS_ID};
 
 const MAX_VOICE_SAMPLES: usize = speech::SAMPLE_RATE as usize * 60;
 const TRIGGER_GRACE_MS: i64 = 5 * 60_000;
@@ -104,26 +117,348 @@ pub struct ConfirmProposalInput {
     pub recurrence: Option<TodoRecurrence>,
 }
 
-struct LocalState {
+pub(crate) struct LocalState {
     store: TaskStore,
     sync: SyncStore,
     v11: SyncV11Store,
-    prefs: Arc<Mutex<PreferenceSyncStore>>,
+}
+
+/// Sinalizadores acumulados durante a aplicação de envelopes v1.1 num ciclo.
+/// Trava folha: nunca aninha nenhuma outra trava.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct SyncV11DirtyFlags {
+    pub shortcuts_changed: bool,
+    pub personas_changed: bool,
+    /// Mudanças de comentário já gravadas no `note.json`, a repetir na memória do `NoteTaker`
+    /// depois do ciclo: a cópia em memória não pode sobrescrever o que chegou do celular.
+    pub note_ops: Vec<RemoteNoteOp>,
+}
+
+struct NotifyingHandler<H> {
+    inner: H,
+    dirty: Arc<Mutex<SyncV11DirtyFlags>>,
+}
+
+impl<H: EntityHandler> EntityHandler for NotifyingHandler<H> {
+    fn entity_type(&self) -> &'static str {
+        self.inner.entity_type()
+    }
+
+    fn apply(
+        &self,
+        envelope: &SyncEnvelopeV11,
+        seq: u64,
+        now_ms: i64,
+        store: &mut TaskStore,
+    ) -> Result<bool, String> {
+        let applied = self.inner.apply(envelope, seq, now_ms, store)?;
+        if applied {
+            let mut flags = self.dirty.lock().unwrap();
+            match envelope.entity_type.as_str() {
+                "preference" => {
+                    if envelope.entity_id == TODO_SHORTCUTS_ID {
+                        flags.shortcuts_changed = true;
+                    } else {
+                        flags.personas_changed = true;
+                    }
+                }
+                "persona" => flags.personas_changed = true,
+                "note_comment" => flags.note_ops.extend(note_op_from_envelope(envelope)),
+                _ => {}
+            }
+        }
+        Ok(applied)
+    }
+
+    fn on_room_changed(&self, room: &str) -> Result<(), String> {
+        self.inner.on_room_changed(room)
+    }
+
+    fn on_peer_initial_sync_done(&self) -> Result<(), String> {
+        self.inner.on_peer_initial_sync_done()
+    }
+
+    fn evicts_outbox_on_apply(&self) -> bool {
+        self.inner.evicts_outbox_on_apply()
+    }
+}
+
+/// Configuração canônica do sync v1.1 no Lumen (habilita os 4 tipos e partes).
+pub(crate) fn build_sync_v11_config() -> SyncV11Config {
+    SyncV11Config::default()
+        .with_enabled_type("preference")
+        .with_enabled_type("persona")
+        .with_enabled_type("note")
+        .with_enabled_type("note_comment")
+        .with_chunks_supported(true)
+}
+
+/// Conjunto completo de stores, config e handlers v1.1 — compartilhado entre produção e testes.
+///
+/// Ordem única de travas (sempre adquirir nesta ordem; nunca segurar trava durante rede nem
+/// chamar `wake_*` / `emit*` com trava presa):
+/// 1. `sync_gate`
+/// 2. `local` (`TaskStore`, `SyncStore`, `SyncV11Store`)
+/// 3. `pref_store` (`PreferenceSyncStore`)
+/// 4. `persona_store` (`PersonaSyncStore`)
+/// 5. `note_store` (`NoteSyncStore`)
+/// 6. `comment_store` (`NoteCommentSyncStore`)
+/// 7. `sync_runtime` (`SyncRuntimeState`)
+///
+/// `dirty` é trava folha; `NoteTaker::notes` nunca é aninhado com travas de `TaskManager`.
+pub(crate) struct SyncV11Bundle {
+    pub pref_store: Arc<Mutex<PreferenceSyncStore>>,
+    pub persona_store: Arc<Mutex<PersonaSyncStore>>,
+    pub note_store: Arc<Mutex<NoteSyncStore>>,
+    pub comment_store: Arc<Mutex<NoteCommentSyncStore>>,
+    pub config: SyncV11Config,
+    pub registry: SyncHandlerRegistry,
+    dirty: Arc<Mutex<SyncV11DirtyFlags>>,
+    sync_dir: PathBuf,
+    todo_dir: PathBuf,
+    personas_dir: PathBuf,
+    notes_dir: PathBuf,
+}
+
+impl SyncV11Bundle {
+    pub(crate) fn load_at(
+        sync_dir: PathBuf,
+        todo_dir: PathBuf,
+        personas_dir: PathBuf,
+        notes_dir: PathBuf,
+    ) -> Self {
+        let pref_store = Arc::new(Mutex::new(PreferenceSyncStore::load_at(
+            sync_dir.clone(),
+            todo_dir.clone(),
+            personas_dir.clone(),
+        )));
+        let persona_store = Arc::new(Mutex::new(PersonaSyncStore::load_at(
+            sync_dir.clone(),
+            personas_dir.clone(),
+        )));
+        let note_store = Arc::new(Mutex::new(NoteSyncStore::load_at(sync_dir.clone())));
+        let comment_store = Arc::new(Mutex::new(NoteCommentSyncStore::load_at(
+            sync_dir.clone(),
+            notes_dir.clone(),
+        )));
+        let dirty = Arc::new(Mutex::new(SyncV11DirtyFlags::default()));
+
+        let rename_notes_dir = notes_dir.clone();
+        let rename_personas_dir = personas_dir.clone();
+        let rename_dirty = dirty.clone();
+        let on_rename = Arc::new(move |old_id: &str, new_id: &str| {
+            rename_persona_in_notes_on_disk(&rename_notes_dir, old_id, new_id);
+            let _ = rename_persona_files_in(&rename_personas_dir, old_id, new_id);
+            let mut flags = rename_dirty.lock().unwrap();
+            flags.personas_changed = true;
+            flags.note_ops.push(RemoteNoteOp::RenamePersona {
+                old_id: old_id.to_string(),
+                new_id: new_id.to_string(),
+            });
+        });
+
+        let mut registry = SyncHandlerRegistry::new();
+        registry.register(NotifyingHandler {
+            inner: PreferenceSyncHandler::new(pref_store.clone()),
+            dirty: dirty.clone(),
+        });
+        registry.register(NotifyingHandler {
+            inner: PersonaSyncHandler::new(persona_store.clone()).with_rename_callback(on_rename),
+            dirty: dirty.clone(),
+        });
+        registry.register(NoteSyncHandler);
+        registry.register(NotifyingHandler {
+            inner: NoteCommentSyncHandler::new(comment_store.clone(), note_store.clone()),
+            dirty: dirty.clone(),
+        });
+
+        Self {
+            pref_store,
+            persona_store,
+            note_store,
+            comment_store,
+            config: build_sync_v11_config(),
+            registry,
+            dirty,
+            sync_dir,
+            todo_dir,
+            personas_dir,
+            notes_dir,
+        }
+    }
+
+    pub(crate) fn reload_from_disk(&self) {
+        *self.pref_store.lock().unwrap() = PreferenceSyncStore::load_at(
+            self.sync_dir.clone(),
+            self.todo_dir.clone(),
+            self.personas_dir.clone(),
+        );
+        *self.persona_store.lock().unwrap() =
+            PersonaSyncStore::load_at(self.sync_dir.clone(), self.personas_dir.clone());
+        *self.note_store.lock().unwrap() = NoteSyncStore::load_at(self.sync_dir.clone());
+        *self.comment_store.lock().unwrap() =
+            NoteCommentSyncStore::load_at(self.sync_dir.clone(), self.notes_dir.clone());
+        *self.dirty.lock().unwrap() = SyncV11DirtyFlags::default();
+    }
+
+    pub(crate) fn take_dirty(&self) -> SyncV11DirtyFlags {
+        std::mem::take(&mut *self.dirty.lock().unwrap())
+    }
+}
+
+/// Porta de entrada dos ciclos de sync: um por vez, e nenhum durante a restauração de um backup.
+#[derive(Default)]
+pub(crate) struct SyncGate {
+    exec: Mutex<()>,
+    paused: AtomicBool,
+}
+
+impl SyncGate {
+    /// Espera a vez; `None` se o sync estiver pausado.
+    fn enter(&self) -> Option<std::sync::MutexGuard<'_, ()>> {
+        let guard = self.exec.lock().unwrap();
+        (!self.is_paused()).then_some(guard)
+    }
+
+    /// Barra novos ciclos e espera terminar o que estiver em curso.
+    fn pause(&self) {
+        self.paused.store(true, Ordering::SeqCst);
+        drop(self.exec.lock().unwrap());
+    }
+
+    fn resume(&self) {
+        self.paused.store(false, Ordering::SeqCst);
+    }
+
+    fn is_paused(&self) -> bool {
+        self.paused.load(Ordering::SeqCst)
+    }
+}
+
+/// Mantém o sync pausado; ao sair de escopo, libera e acorda o ciclo.
+pub(crate) struct SyncPause(Arc<TaskManager>);
+
+impl Drop for SyncPause {
+    fn drop(&mut self) {
+        self.0.sync_gate.resume();
+        let _ = self.0.sync_wake_tx.send(());
+    }
+}
+
+pub(crate) async fn pause_sync_for_restore(app: &AppHandle) -> Option<SyncPause> {
+    let mgr = get(app)?;
+    let pause = SyncPause(mgr.clone());
+    // O ciclo em curso pode estar na rede: espera fora do executor assíncrono.
+    let _ = tokio::task::spawn_blocking(move || mgr.sync_gate.pause()).await;
+    Some(pause)
+}
+
+/// Executa um ciclo completo de sync v1.1 usando a mesma montagem de config/registro/stores
+/// da produção (testável sem `AppHandle`). `publish` recebe o que cada lote aplicou, sem trava
+/// presa e antes do `ack`: a memória das notas não fica atrás do disco enquanto o ciclo usa a rede.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn execute_sync_cycle_v11(
+    local_mutex: &Mutex<LocalState>,
+    bundle: &SyncV11Bundle,
+    target: &Target,
+    creds: &Credentials,
+    transport: &dyn sync::MailboxTransport,
+    notes_snapshot: &[Note],
+    now_ms: i64,
+    publish: &(dyn Fn(SyncV11DirtyFlags) + Sync),
+) -> Result<SyncV11CycleOutcome, String> {
+    // 1) ensure_room de TODOS os stores v1.1 antes do pull e da reaplicação de quarentena.
+    let _ = bundle.pref_store.lock().unwrap().ensure_room(&creds.room)?;
+    let _ = bundle
+        .persona_store
+        .lock()
+        .unwrap()
+        .ensure_room(&creds.room)?;
+    let note_room_changed = bundle.note_store.lock().unwrap().ensure_room(&creds.room)?;
+    let _ = bundle
+        .comment_store
+        .lock()
+        .unwrap()
+        .ensure_room(&creds.room)?;
+
+    // 2) Prepara sala em `sync`/`v11`, envia notas iniciais (30d) e comentários das notas enviadas.
+    // Ordem de travas: local (2) -> note_store (5) -> comment_store (6).
+    {
+        let mut local = local_mutex.lock().unwrap();
+        let LocalState { store, sync, v11 } = &mut *local;
+        let _ = sync.ensure_room(&creds.room, store.all_items(), now_ms)?;
+        let device_id = sync.device_id_str().to_string();
+        let _ = v11.ensure_room(&creds.room, &device_id, &bundle.config, now_ms)?;
+
+        let mut note_store = bundle.note_store.lock().unwrap();
+        let mut comment_store = bundle.comment_store.lock().unwrap();
+        if note_room_changed {
+            let _ = note_store.queue_initial_sync(notes_snapshot, v11, &device_id, now_ms)?;
+        } else {
+            for note in notes_snapshot {
+                if note.status == NoteStatus::Ready
+                    && !note_store.is_deleted(&note.id)
+                    && !note_store.is_synced(&note.id)
+                    && is_within_initial_window(note.start, now_ms)
+                {
+                    let _ = note_store.enqueue_note_upsert(note, v11, &device_id, now_ms)?;
+                }
+            }
+        }
+        // Comentários existentes só de notas já enviadas, sempre depois da nota.
+        for note in notes_snapshot {
+            if note_store.is_synced(&note.id) && !note_store.is_deleted(&note.id) {
+                let has_unsent = note
+                    .comments
+                    .iter()
+                    .any(|c| !comment_store.has_known(&c.id) && !comment_store.is_deleted(&c.id));
+                if has_unsent {
+                    let _ = comment_store.enqueue_existing_comments_for_note(
+                        note,
+                        &note_store,
+                        v11,
+                        &device_id,
+                        now_ms,
+                    )?;
+                }
+            }
+        }
+    }
+
+    // 3) Executa ciclo v1.1 (nenhuma trava presa durante rede).
+    run_sync_cycle_v11(
+        target,
+        creds,
+        transport,
+        &bundle.config,
+        &bundle.registry,
+        now_ms,
+        |op| {
+            let (result, dirty) = {
+                let mut local = local_mutex.lock().unwrap();
+                let LocalState { store, sync, v11 } = &mut *local;
+                let result = op(store, sync, v11);
+                let dirty = bundle.take_dirty();
+                (result, dirty)
+            };
+            // Mesmo com erro, o que já foi gravado vale.
+            if dirty != SyncV11DirtyFlags::default() {
+                publish(dirty);
+            }
+            result
+        },
+    )
 }
 
 impl LocalState {
-    fn load_at(dir: PathBuf, personas_dir: PathBuf) -> Self {
+    fn load_at(dir: PathBuf) -> Self {
         Self {
             store: TaskStore::load_at(dir.clone()),
             sync: SyncStore::load_at(dir.clone()),
-            v11: SyncV11Store::load_at(dir.clone()),
-            prefs: Arc::new(Mutex::new(PreferenceSyncStore::load_at(
-                dir.clone(),
-                dir,
-                personas_dir,
-            ))),
+            v11: SyncV11Store::load_at(dir),
         }
     }
+
     fn create_and_enqueue(
         &mut self,
         input: CreateTaskInput,
@@ -403,11 +738,12 @@ impl SyncRuntimeState {
 
 pub struct TaskManager {
     local: Mutex<LocalState>,
+    v11_bundle: SyncV11Bundle,
     voice: Mutex<Option<VoiceSession>>,
     fired: Mutex<HashMap<String, (u32, i64)>>,
     wake_tx: Sender<()>,
     sync_wake_tx: Sender<()>,
-    sync_exec_lock: Mutex<()>,
+    sync_gate: SyncGate,
     sync_runtime: Mutex<SyncRuntimeState>,
     stop_flag: Arc<AtomicBool>,
     /// J10.7: a última limpeza de lápides (no máximo uma por dia, sem timer próprio).
@@ -528,11 +864,11 @@ pub fn get_item(app: &AppHandle, id: &str) -> Option<TodoItem> {
 pub fn reload_from_disk(app: &AppHandle) {
     let Some(mgr) = get(app) else { return };
     let dir = folder();
-    let personas_dir = crate::notes::personas::store_dir();
     {
         let mut local = mgr.local.lock().unwrap();
-        *local = LocalState::load_at(dir, personas_dir);
+        *local = LocalState::load_at(dir);
     }
+    mgr.v11_bundle.reload_from_disk();
     purge_tombstones_if_due(app, &mgr, now_utc_ms(), true);
     mgr.fired.lock().unwrap().clear();
     let _ = mgr.wake_tx.send(());
@@ -547,14 +883,17 @@ pub fn setup(app: &AppHandle) {
     let stop_flag = Arc::new(AtomicBool::new(false));
     let dir = folder();
     let personas_dir = crate::notes::personas::store_dir();
+    let notes_dir = crate::notes::folder();
     let _ = APP.set(app.clone());
+    let v11_bundle = SyncV11Bundle::load_at(dir.clone(), dir.clone(), personas_dir, notes_dir);
     let manager = Arc::new(TaskManager {
-        local: Mutex::new(LocalState::load_at(dir, personas_dir)),
+        local: Mutex::new(LocalState::load_at(dir)),
+        v11_bundle,
         voice: Mutex::new(None),
         fired: Mutex::new(HashMap::new()),
         wake_tx,
         sync_wake_tx,
-        sync_exec_lock: Mutex::new(()),
+        sync_gate: SyncGate::default(),
         sync_runtime: Mutex::new(SyncRuntimeState::default()),
         stop_flag: stop_flag.clone(),
         purged_at_ms: Mutex::new(None),
@@ -696,13 +1035,15 @@ fn run_sync_once_for_app(
     app: &AppHandle,
     mgr: &TaskManager,
     manual: bool,
-) -> Result<Option<(SyncCycleOutcome, Duration)>, String> {
+) -> Result<Option<(SyncV11CycleOutcome, Duration)>, String> {
     let Some((target, creds)) = crate::phone_link::mailbox_credentials(app) else {
         *mgr.sync_runtime.lock().unwrap() = SyncRuntimeState::default();
         return Ok(None);
     };
     let fp = SyncRuntimeState::creds_fingerprint(&target, &creds);
-    let _exec_guard = mgr.sync_exec_lock.lock().unwrap();
+    let Some(_exec_guard) = mgr.sync_gate.enter() else {
+        return Ok(None);
+    };
 
     {
         let mut rt = mgr.sync_runtime.lock().unwrap();
@@ -715,60 +1056,56 @@ fn run_sync_once_for_app(
         }
     }
 
+    // Carrega notas fora das travas do TaskManager para evitar inversão com `NoteTaker::notes`.
+    let notes_snapshot = crate::notes::snapshot_all_notes(app);
     let transport = RelayMailboxTransport;
     let now_ms = now_utc_ms();
-    let prefs = mgr.local.lock().unwrap().prefs.clone();
-    let config = SyncV11Config::default().with_enabled_type("preference");
-    let mut registry = SyncHandlerRegistry::new();
-    registry.register(PreferenceSyncHandler::new(prefs));
-
-    let v11_outcome = sync_v11::run_sync_cycle_v11(
+    let outcome = execute_sync_cycle_v11(
+        &mgr.local,
+        &mgr.v11_bundle,
         &target,
         &creds,
         &transport,
-        &config,
-        &registry,
+        &notes_snapshot,
         now_ms,
-        |op| {
-            let mut local = mgr.local.lock().unwrap();
-            let LocalState {
-                store, sync, v11, ..
-            } = &mut *local;
-            op(store, sync, v11)
-        },
+        &|dirty| publish_dirty(app, dirty),
     )?;
-
-    let outcome = v11_outcome.base;
-    let shortcuts_changed = v11_outcome
-        .applied_entities
-        .iter()
-        .any(|(et, id)| et == "preference" && id == TODO_SHORTCUTS_ID);
-    let comments_changed = v11_outcome
-        .applied_entities
-        .iter()
-        .any(|(et, id)| et == "preference" && id == COMMENT_SETTINGS_ID);
 
     let next_wait = {
         let mut rt = mgr.sync_runtime.lock().unwrap();
         rt.sync_credentials(fp);
-        rt.record_outcome(outcome.pause)
+        rt.record_outcome(outcome.base.pause)
     };
 
-    for id in &outcome.dismiss_ids {
+    for id in &outcome.base.dismiss_ids {
         dismiss_if_active(app, mgr, id);
     }
-    if outcome.changed_tasks {
+    if outcome.base.changed_tasks {
         let _ = mgr.wake_tx.send(());
     }
-    if outcome.changed_tasks || shortcuts_changed || outcome.status_changed {
+    if outcome.base.changed_tasks
+        || outcome.base.status_changed
+        || outcome.v11_sent > 0
+        || outcome.v11_confirmed > 0
+    {
         emit_tasks_changed(app);
-    }
-    if comments_changed {
-        let _ = app.emit_to(crate::HUB_LABEL, "personas-changed", ());
     }
     emit_task_sync_state(app, mgr);
 
     Ok(Some((outcome, next_wait)))
+}
+
+/// Leva à interface e à memória das notas o que o ciclo aplicou. Chamar sem trava presa.
+fn publish_dirty(app: &AppHandle, dirty: SyncV11DirtyFlags) {
+    if dirty.shortcuts_changed {
+        emit_tasks_changed(app);
+    }
+    if dirty.personas_changed {
+        let _ = app.emit_to(crate::HUB_LABEL, "personas-changed", ());
+    }
+    if !dirty.note_ops.is_empty() {
+        crate::notes::apply_remote_ops(app, &dirty.note_ops);
+    }
 }
 
 fn sync_loop(
@@ -1061,13 +1398,19 @@ fn build_snapshot(app: &AppHandle, mgr: &TaskManager) -> TasksSnapshot {
     let mut room_changed = false;
     let (items, shortcuts, shortcuts_sync, quarantined_file, sync) = {
         let mut local = mgr.local.lock().unwrap();
-        if let Some((_, ref c)) = creds {
+        // Na restauração, a memória ainda é a de antes e não pode entrar na sala nova.
+        if let Some((_, ref c)) = creds.as_ref().filter(|_| !mgr.sync_gate.is_paused()) {
             let LocalState { store, sync, .. } = &mut *local;
             if let Ok(changed) = sync.ensure_room(&c.room, store.all_items(), now_utc_ms()) {
                 room_changed = changed;
             }
         }
-        let shortcuts_sync = local.prefs.lock().unwrap().todo_shortcuts_status();
+        let shortcuts_sync = mgr
+            .v11_bundle
+            .pref_store
+            .lock()
+            .unwrap()
+            .todo_shortcuts_status();
         (
             local.store.active_items(),
             local.store.shortcut_settings().clone(),
@@ -1109,6 +1452,242 @@ fn build_snapshot(app: &AppHandle, mgr: &TaskManager) -> TasksSnapshot {
         quarantined_file,
         sync,
     }
+}
+
+// ── Ganchos locais do sync v1.1 (F12-06h) ────────────────────────────────────
+
+/// Enfileira alteração local de `comment.settings`. Falha de sync nunca impede salvar localmente.
+pub fn sync_hook_comment_settings(app: &AppHandle, settings: &CommentSettings) {
+    let Some(mgr) = get(app) else { return };
+    let now_ms = now_utc_ms();
+    let enqueued = {
+        let mut local = mgr.local.lock().unwrap();
+        let LocalState { sync, v11, .. } = &mut *local;
+        let device_id = sync.device_id_str().to_string();
+        // Nunca pareado: nada a enviar; no primeiro encontro vale o celular (§9.3).
+        if !v11.has_room() {
+            return;
+        }
+        let mut pref = mgr.v11_bundle.pref_store.lock().unwrap();
+        match pref.enqueue_local_comment_settings(v11, &device_id, settings, now_ms) {
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(_) => {
+                crate::log::line("sync v1.1: falha ao enfileirar comment.settings");
+                false
+            }
+        }
+    };
+    if enqueued {
+        let _ = mgr.sync_wake_tx.send(());
+    }
+}
+
+/// Alterna `enabled` da persona localmente e enfileira se for sincronizada do celular.
+/// Retorna `None` se `TaskManager` não estiver ativo (caller faz fallback local).
+pub fn sync_hook_persona_toggle(
+    app: &AppHandle,
+    persona_id: &str,
+    enabled: bool,
+) -> Option<Result<(), String>> {
+    let mgr = get(app)?;
+    let now_ms = now_utc_ms();
+    let (res, enqueued) = {
+        let mut local = mgr.local.lock().unwrap();
+        let LocalState { sync, v11, .. } = &mut *local;
+        let device_id = sync.device_id_str().to_string();
+        let mut persona_store = mgr.v11_bundle.persona_store.lock().unwrap();
+        match persona_store.set_enabled_and_enqueue(v11, &device_id, persona_id, enabled, now_ms) {
+            Ok(Some(_)) => (Ok(()), true),
+            Ok(None) => (Ok(()), false),
+            Err(err) => {
+                // Só propaga erro de domínio ("Persona não encontrada."); falha de sync é registrada.
+                if err.contains("não encontrada") {
+                    (Err(err), false)
+                } else {
+                    crate::log::line("sync v1.1: falha ao enfileirar toggle de persona");
+                    (Ok(()), false)
+                }
+            }
+        }
+    };
+    if enqueued {
+        let _ = mgr.sync_wake_tx.send(());
+    }
+    Some(res)
+}
+
+/// Enfileira nota pronta recém-criada ou editada (deduplicada por hash do payload).
+pub fn sync_hook_note_upsert(app: &AppHandle, note: &Note) {
+    if note.status != NoteStatus::Ready {
+        return;
+    }
+    let Some(mgr) = get(app) else { return };
+    let now_ms = now_utc_ms();
+    let enqueued = {
+        let mut local = mgr.local.lock().unwrap();
+        let LocalState { sync, v11, .. } = &mut *local;
+        let device_id = sync.device_id_str().to_string();
+        // Nunca pareado: não acumula notas; o envio inicial leva o estado atual.
+        if !v11.has_room() {
+            return;
+        }
+        let mut note_store = mgr.v11_bundle.note_store.lock().unwrap();
+        match note_store.enqueue_note_upsert(note, v11, &device_id, now_ms) {
+            Ok(v) => v,
+            Err(_) => {
+                crate::log::line("sync v1.1: falha ao enfileirar nota");
+                false
+            }
+        }
+    };
+    if enqueued {
+        let _ = mgr.sync_wake_tx.send(());
+    }
+}
+
+/// Registra tombstone curto de nota apagada e limpa comentários locais associados sem gerar
+/// mutação por comentário (§9.6 / §9.7).
+pub fn sync_hook_note_deleted(app: &AppHandle, note_id: &str) {
+    let Some(mgr) = get(app) else { return };
+    let now_ms = now_utc_ms();
+    let enqueued = {
+        let mut local = mgr.local.lock().unwrap();
+        let LocalState { sync, v11, .. } = &mut *local;
+        let device_id = sync.device_id_str().to_string();
+        let mut note_store = mgr.v11_bundle.note_store.lock().unwrap();
+        let mut comment_store = mgr.v11_bundle.comment_store.lock().unwrap();
+        let sent_note = match note_store.enqueue_note_delete(note_id, v11, &device_id, now_ms) {
+            Ok(v) => v,
+            Err(_) => {
+                crate::log::line("sync v1.1: falha ao enfileirar exclusão de nota");
+                false
+            }
+        };
+        if comment_store
+            .cleanup_for_deleted_note(note_id, v11)
+            .is_err()
+        {
+            crate::log::line("sync v1.1: falha ao limpar comentários de nota excluída");
+        }
+        sent_note
+    };
+    if enqueued {
+        let _ = mgr.sync_wake_tx.send(());
+    }
+}
+
+/// Enfileira comentário recém-criado (de persona ou usuário) se a nota já foi sincronizada.
+pub fn sync_hook_comment_created(app: &AppHandle, note_id: &str, comment: &NoteComment) {
+    let Some(mgr) = get(app) else { return };
+    let now_ms = now_utc_ms();
+    let enqueued = {
+        let mut local = mgr.local.lock().unwrap();
+        let LocalState { sync, v11, .. } = &mut *local;
+        let device_id = sync.device_id_str().to_string();
+        let note_store = mgr.v11_bundle.note_store.lock().unwrap();
+        let mut comment_store = mgr.v11_bundle.comment_store.lock().unwrap();
+        match comment_store.enqueue_comment_created(
+            note_id,
+            comment,
+            &note_store,
+            v11,
+            &device_id,
+            now_ms,
+        ) {
+            Ok(v) => v,
+            Err(_) => {
+                crate::log::line("sync v1.1: falha ao enfileirar comentário");
+                false
+            }
+        }
+    };
+    if enqueued {
+        let _ = mgr.sync_wake_tx.send(());
+    }
+}
+
+/// Enfileira tombstone curto de comentário apagado.
+pub fn sync_hook_comment_deleted(app: &AppHandle, note_id: &str, comment_id: &str) {
+    let Some(mgr) = get(app) else { return };
+    let now_ms = now_utc_ms();
+    let enqueued = {
+        let mut local = mgr.local.lock().unwrap();
+        let LocalState { sync, v11, .. } = &mut *local;
+        let device_id = sync.device_id_str().to_string();
+        let note_store = mgr.v11_bundle.note_store.lock().unwrap();
+        let mut comment_store = mgr.v11_bundle.comment_store.lock().unwrap();
+        match comment_store.enqueue_comment_delete(
+            note_id,
+            comment_id,
+            &note_store,
+            v11,
+            &device_id,
+            now_ms,
+        ) {
+            Ok(v) => v,
+            Err(_) => {
+                crate::log::line("sync v1.1: falha ao enfileirar exclusão de comentário");
+                false
+            }
+        }
+    };
+    if enqueued {
+        let _ = mgr.sync_wake_tx.send(());
+    }
+}
+
+/// Informa se há celular pareado anunciando `note` e quantas notas prontas anteriores ainda não saíram.
+pub fn notes_older_sync_status(app: &AppHandle, notes: &[Note]) -> (bool, usize) {
+    let Some(mgr) = get(app) else {
+        return (false, 0);
+    };
+    let paired = crate::phone_link::mailbox_credentials(app).is_some();
+    if !paired {
+        return (false, 0);
+    }
+    let peer_supports_note = mgr.local.lock().unwrap().v11.peer_supports("note", false);
+    if !peer_supports_note {
+        return (false, 0);
+    }
+    let older_count = mgr
+        .v11_bundle
+        .note_store
+        .lock()
+        .unwrap()
+        .count_older_unsynced_notes(notes);
+    (true, older_count)
+}
+
+/// Botão "Enviar notas anteriores ao celular" (D-097): enfileira notas anteriores prontas e seus
+/// comentários (depois das notas).
+pub fn enqueue_older_notes_for_sync(app: &AppHandle, notes: &[Note]) -> Result<usize, String> {
+    let mgr = get(app).ok_or_else(|| "Gerenciador de tarefas indisponível.".to_string())?;
+    let now_ms = now_utc_ms();
+    let enqueued = {
+        let mut local = mgr.local.lock().unwrap();
+        let LocalState { sync, v11, .. } = &mut *local;
+        let device_id = sync.device_id_str().to_string();
+        let mut note_store = mgr.v11_bundle.note_store.lock().unwrap();
+        let mut comment_store = mgr.v11_bundle.comment_store.lock().unwrap();
+        let count = note_store.enqueue_older_notes(notes, v11, &device_id, now_ms)?;
+        for note in notes {
+            if note_store.is_synced(&note.id) && !note_store.is_deleted(&note.id) {
+                let _ = comment_store.enqueue_existing_comments_for_note(
+                    note,
+                    &note_store,
+                    v11,
+                    &device_id,
+                    now_ms,
+                )?;
+            }
+        }
+        count
+    };
+    if enqueued > 0 {
+        let _ = mgr.sync_wake_tx.send(());
+    }
+    Ok(enqueued)
 }
 
 /// Tarefa só com o título: sem data, hora, prioridade, alarme nem subtarefas.
@@ -1557,50 +2136,42 @@ pub fn tasks_remove_subtask(
     Ok(item)
 }
 
-/// Enfileira alteração local de `comment.settings` na fila v1.1 e acorda o laço de sync.
-pub fn enqueue_comment_settings_sync(
-    app: &AppHandle,
-    settings: &crate::notes::personas::CommentSettings,
-) -> Result<(), String> {
-    let Some(mgr) = get(app) else {
-        return Ok(());
-    };
-    {
-        let mut local = mgr.local.lock().unwrap();
-        let LocalState {
-            sync, v11, prefs, ..
-        } = &mut *local;
-        let device_id = sync.device_id_str().to_string();
-        let mut prefs_guard = prefs.lock().unwrap();
-        prefs_guard.enqueue_local_comment_settings(v11, &device_id, settings, now_utc_ms())?;
-    }
-    let _ = mgr.sync_wake_tx.send(());
-    emit_task_sync_state(app, &mgr);
-    Ok(())
-}
-
 #[tauri::command]
 pub fn tasks_save_shortcut_settings(
     app: AppHandle,
     mgr: State<Arc<TaskManager>>,
     settings: TodoShortcutSettings,
 ) -> Result<TodoShortcutSettings, String> {
-    let saved = {
+    let now_ms = now_utc_ms();
+    let (saved, enqueued) = {
         let mut local = mgr.local.lock().unwrap();
-        let LocalState {
-            store,
-            sync,
-            v11,
-            prefs,
-        } = &mut *local;
-        store.set_shortcut_settings(settings)?;
-        let saved = store.shortcut_settings().clone();
+        local.store.set_shortcut_settings(settings)?;
+        let saved = local.store.shortcut_settings().clone();
+        let LocalState { sync, v11, .. } = &mut *local;
         let device_id = sync.device_id_str().to_string();
-        let mut prefs_guard = prefs.lock().unwrap();
-        prefs_guard.enqueue_local_todo_shortcuts(v11, &device_id, &saved, now_utc_ms())?;
-        saved
+        let mut pref = mgr.v11_bundle.pref_store.lock().unwrap();
+        // Chama sempre (atualiza o aviso de horários), mas só fica na fila com sala conhecida.
+        let has_room = v11.has_room();
+        let enqueued = match pref.enqueue_local_todo_shortcuts(v11, &device_id, &saved, now_ms) {
+            Ok(Some(_)) if !has_room => {
+                v11.remove_outbox_entity("preference", TODO_SHORTCUTS_ID);
+                if v11.persist().is_err() {
+                    crate::log::line("sync v1.1: falha ao gravar a fila");
+                }
+                false
+            }
+            Ok(Some(_)) => true,
+            Ok(None) => false,
+            Err(_) => {
+                crate::log::line("sync v1.1: falha ao enfileirar todo.shortcuts");
+                false
+            }
+        };
+        (saved, enqueued)
     };
-    let _ = mgr.sync_wake_tx.send(());
+    if enqueued {
+        let _ = mgr.sync_wake_tx.send(());
+    }
     emit_tasks_changed(&app);
     emit_task_sync_state(&app, &mgr);
     Ok(saved)
@@ -1918,7 +2489,7 @@ mod tests {
     #[test]
     fn local_state_enqueues_all_mutations_and_recurrence_two_entries() {
         let dir = temp_dir("mutations");
-        let mut local = LocalState::load_at(dir.clone(), dir.join("personas"));
+        let mut local = LocalState::load_at(dir.clone());
         let t0 = 1_763_120_000_000i64;
         let created = local
             .create_and_enqueue(
@@ -2084,7 +2655,7 @@ mod tests {
     fn local_state_resolve_conflict_updates_item_and_clears_conflict() {
         let dir = temp_dir("conflict");
         let (target, creds) = test_creds(9);
-        let mut local = LocalState::load_at(dir.clone(), dir.join("personas"));
+        let mut local = LocalState::load_at(dir.clone());
         let t0 = 1_763_120_000_000i64;
         let created = local
             .create_and_enqueue(
@@ -2228,7 +2799,7 @@ mod tests {
     #[test]
     fn plain_task_from_note_has_no_schedule_and_is_enqueued() {
         let dir = temp_dir("plain");
-        let mut local = LocalState::load_at(dir.clone(), dir.join("personas"));
+        let mut local = LocalState::load_at(dir.clone());
         let item = local
             .create_and_enqueue(
                 plain_task_input("Enviar proposta".into()),

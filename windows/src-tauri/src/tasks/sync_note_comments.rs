@@ -18,11 +18,9 @@
 //!
 //! Erros registrados em `last_error` nunca incluem conteúdo do usuário.
 
-#![allow(dead_code)]
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
@@ -33,11 +31,10 @@ use super::sync::new_uuid_v4;
 use super::sync_notes::NoteSyncStore;
 use super::sync_store_common::{
     begin_room_change, load_json_state, persist_json_state, prune_tombstone_map,
-    RETENTION_90_DAYS_MS,
 };
 use super::sync_v11::{EntityHandler, SyncV11Store};
 use crate::notes::personas::NoteComment;
-use crate::notes::Note;
+use crate::notes::{Note, RemoteNoteOp};
 use crate::sync_contract::{
     parse_entity, OriginRole, SyncEnvelopeV11, SyncNoteComment, SyncPayload, Tombstone,
 };
@@ -45,8 +42,6 @@ use crate::whatsapp::gateway::{iso_utc, rfc3339_ms};
 
 pub const NOTE_COMMENTS_SYNC_SCHEMA_VERSION: u32 = 1;
 pub const NOTE_COMMENTS_SYNC_FILENAME: &str = "sync_note_comments_v11.json";
-/// §9.3: marcas de exclusão ficam no mínimo 90 dias.
-pub const TOMBSTONE_RETENTION_MS: i64 = RETENTION_90_DAYS_MS;
 
 /// Marca de exclusão curta de comentário (§9.3 / §9.7).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -140,12 +135,9 @@ impl NoteCommentSyncStore {
         self.state.tombstones.contains_key(comment_id)
     }
 
+    #[cfg(test)]
     pub fn tombstone(&self, comment_id: &str) -> Option<&NoteCommentTombstone> {
         self.state.tombstones.get(comment_id)
-    }
-
-    pub fn last_error(&self) -> Option<&str> {
-        self.state.last_error.as_deref()
     }
 
     /// Remove tombstones com mais de 90 dias (§9.3).
@@ -399,9 +391,7 @@ impl NoteCommentSyncStore {
         if self.is_deleted(&wire.id) || self.has_known(&wire.id) {
             return Ok(false);
         }
-        let Some(created_ms) =
-            rfc3339_ms(Some(&wire.created_at)).and_then(|ms| u64::try_from(ms).ok())
-        else {
+        let Some(created_ms) = comment_created_ms(&wire) else {
             self.state.last_error = Some("note_comment: created_at inválido".into());
             self.persist()?;
             return Ok(false);
@@ -412,15 +402,7 @@ impl NoteCommentSyncStore {
 
         let already_in_note = note.comments.iter().any(|c| c.id == wire.id);
         if !already_in_note {
-            note.comments.push(NoteComment {
-                id: wire.id.clone(),
-                character_id: wire.character_id,
-                character_name: wire.character_name,
-                author_kind: "user".to_string(),
-                content: wire.content,
-                reply_to_id: wire.reply_to_id,
-                created_at: created_ms,
-            });
+            note.comments.push(local_user_comment(&wire, created_ms));
             self.save_note_to_disk(&note)?;
         }
 
@@ -471,6 +453,70 @@ impl NoteCommentSyncStore {
         self.persist()?;
         Ok(true)
     }
+}
+
+fn comment_created_ms(wire: &SyncNoteComment) -> Option<u64> {
+    rfc3339_ms(Some(&wire.created_at)).and_then(|ms| u64::try_from(ms).ok())
+}
+
+fn local_user_comment(wire: &SyncNoteComment, created_ms: u64) -> NoteComment {
+    NoteComment {
+        id: wire.id.clone(),
+        character_id: wire.character_id.clone(),
+        character_name: wire.character_name.clone(),
+        author_kind: "user".to_string(),
+        content: wire.content.clone(),
+        reply_to_id: wire.reply_to_id.clone(),
+        created_at: created_ms,
+    }
+}
+
+/// Mudança de comentário já aplicada em disco, para repetir na memória das notas.
+pub fn note_op_from_envelope(envelope: &SyncEnvelopeV11) -> Option<RemoteNoteOp> {
+    match parse_entity(envelope).ok()? {
+        SyncPayload::NoteComment(wire) => Some(RemoteNoteOp::AddComment {
+            comment: local_user_comment(&wire, comment_created_ms(&wire)?),
+            note_id: wire.note_id,
+        }),
+        SyncPayload::Tombstone(tomb) => Some(RemoteNoteOp::DeleteComment {
+            note_id: tomb.note_id?,
+            comment_id: tomb.id,
+        }),
+        _ => None,
+    }
+}
+
+/// Troca `character_id` de `old_id` para `new_id` nos comentários de todas as notas em disco,
+/// gravando cada arquivo alterado de forma atômica (§9.5 / F12-06h).
+pub fn rename_persona_in_notes_on_disk(notes_dir: &Path, old_id: &str, new_id: &str) -> usize {
+    let Ok(entries) = fs::read_dir(notes_dir) else {
+        return 0;
+    };
+    let mut updated_notes = 0usize;
+    for entry in entries.flatten() {
+        let note_path = entry.path().join("note.json");
+        let Ok(raw) = fs::read_to_string(&note_path) else {
+            continue;
+        };
+        let Ok(mut note) = serde_json::from_str::<Note>(&raw) else {
+            continue;
+        };
+        let mut changed = false;
+        for comment in &mut note.comments {
+            if comment.character_id == old_id {
+                comment.character_id = new_id.to_string();
+                changed = true;
+            }
+        }
+        if changed {
+            if let Ok(bytes) = serde_json::to_vec_pretty(&note) {
+                if write_atomic(&note_path, &bytes).is_ok() {
+                    updated_notes += 1;
+                }
+            }
+        }
+    }
+    updated_notes
 }
 
 /// Handler de `entity_type = "note_comment"` para o motor comum (`SyncHandlerRegistry`).

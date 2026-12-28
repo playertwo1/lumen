@@ -6,7 +6,6 @@
 
 #![allow(dead_code)]
 
-use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -260,7 +259,11 @@ impl SyncV11Store {
         persist_json_state(&self.dir, V11_SYNC_FILENAME, &self.state)
     }
 
-    #[allow(dead_code)]
+    /// Se este PC já trocou dados com algum celular.
+    pub fn has_room(&self) -> bool {
+        self.state.paired_room.is_some()
+    }
+
     pub fn remote_peer_info(&self) -> Option<&PeerInfo> {
         self.state.remote_peer_info.as_ref()
     }
@@ -607,167 +610,99 @@ impl SyncV11Store {
     }
 
     /// Reenfileira entradas `in_flight` cujo `POST` completou 30 dias ou mais (§9.3),
-    /// atribuindo um novo `mutation_id` compartilhado por grupo de mutação.
+    /// atribuindo um novo `mutation_id`.
+    /// As partes de uma mesma mutação voltam juntas, com um único `mutation_id` (§9.2).
     pub fn requeue_expired_in_flight(&mut self, now_ms: i64) -> usize {
-        struct PreExistingOutbox {
-            mutation_ids: BTreeSet<String>,
-            has_non_chunk: bool,
-        }
-        struct LatestExpired {
-            new_version: u32,
-            posted_at_ms: i64,
-            order: usize,
-            mutation_id: String,
-        }
-
-        let mut kept = Vec::with_capacity(self.state.in_flight.len());
-        let mut expired = Vec::new();
-        for entry in self.state.in_flight.drain(..) {
-            if now_ms.saturating_sub(entry.posted_at_ms) >= THIRTY_DAYS_MS {
-                expired.push(entry);
-            } else {
-                kept.push(entry);
-            }
-        }
+        let expired_ids: BTreeSet<String> = self
+            .state
+            .in_flight
+            .iter()
+            .filter(|e| now_ms.saturating_sub(e.posted_at_ms) >= THIRTY_DAYS_MS)
+            .map(|e| e.envelope.mutation_id.clone())
+            .collect();
+        let (expired, kept): (Vec<_>, Vec<_>) = self
+            .state
+            .in_flight
+            .drain(..)
+            .partition(|e| expired_ids.contains(&e.envelope.mutation_id));
         self.state.in_flight = kept;
-        if expired.is_empty() {
-            return 0;
-        }
-
-        let mut pre_existing_outbox: BTreeMap<(String, String), PreExistingOutbox> =
-            BTreeMap::new();
-        let mut pre_existing_outbox_slots: BTreeSet<(String, String, String, Option<u32>)> =
-            BTreeSet::new();
-        for entry in &self.state.outbox {
-            let entity_key = (
-                entry.envelope.entity_type.clone(),
-                entry.envelope.entity_id.clone(),
-            );
-            let info = pre_existing_outbox
-                .entry(entity_key)
-                .or_insert_with(|| PreExistingOutbox {
-                    mutation_ids: BTreeSet::new(),
-                    has_non_chunk: false,
-                });
-            info.mutation_ids.insert(entry.envelope.mutation_id.clone());
-            if entry.envelope.chunk.is_none() {
-                info.has_non_chunk = true;
-            }
-            pre_existing_outbox_slots.insert((
-                entry.envelope.entity_type.clone(),
-                entry.envelope.entity_id.clone(),
-                entry.envelope.mutation_id.clone(),
-                entry.envelope.chunk.as_ref().map(|c| c.index),
-            ));
-        }
-
-        let mut latest_expired: BTreeMap<(String, String), LatestExpired> = BTreeMap::new();
-        for (order, entry) in expired.iter().enumerate() {
-            let entity_key = (
-                entry.envelope.entity_type.clone(),
-                entry.envelope.entity_id.clone(),
-            );
-            let candidate = (entry.envelope.new_version, entry.posted_at_ms, order);
-            match latest_expired.entry(entity_key) {
-                Entry::Occupied(mut occupied) => {
-                    let current = (
-                        occupied.get().new_version,
-                        occupied.get().posted_at_ms,
-                        occupied.get().order,
-                    );
-                    if candidate > current {
-                        occupied.insert(LatestExpired {
-                            new_version: entry.envelope.new_version,
-                            posted_at_ms: entry.posted_at_ms,
-                            order,
-                            mutation_id: entry.envelope.mutation_id.clone(),
-                        });
-                    }
-                }
-                Entry::Vacant(vacant) => {
-                    vacant.insert(LatestExpired {
-                        new_version: entry.envelope.new_version,
-                        posted_at_ms: entry.posted_at_ms,
-                        order,
-                        mutation_id: entry.envelope.mutation_id.clone(),
-                    });
-                }
-            }
-        }
-
-        let requeued_at = iso_utc(now_ms);
-        let mut group_mutation_ids: BTreeMap<(String, String, String), String> = BTreeMap::new();
-        let mut requeued_chunks: BTreeSet<(String, String, Option<u32>)> = BTreeSet::new();
         let mut requeued = 0usize;
 
+        let mut sets: Vec<Vec<SyncEnvelopeV11>> = Vec::new();
         for entry in expired {
-            let entity_key = (
-                entry.envelope.entity_type.clone(),
-                entry.envelope.entity_id.clone(),
-            );
-            if latest_expired
-                .get(&entity_key)
-                .map(|latest| latest.mutation_id.as_str())
-                != Some(entry.envelope.mutation_id.as_str())
+            match sets
+                .iter_mut()
+                .find(|s| s[0].mutation_id == entry.envelope.mutation_id)
             {
-                continue;
-            }
-            if let Some(existing) = pre_existing_outbox.get(&entity_key) {
-                let has_other_mutation = existing
-                    .mutation_ids
-                    .iter()
-                    .any(|mid| mid != &entry.envelope.mutation_id);
-                if has_other_mutation || existing.has_non_chunk || entry.envelope.chunk.is_none() {
-                    continue;
-                }
-            }
-            let chunk_index = entry.envelope.chunk.as_ref().map(|c| c.index);
-            let old_mutation_id = entry.envelope.mutation_id.clone();
-            if pre_existing_outbox_slots.contains(&(
-                entity_key.0.clone(),
-                entity_key.1.clone(),
-                old_mutation_id.clone(),
-                chunk_index,
-            )) {
-                continue;
-            }
-            if !requeued_chunks.insert((entity_key.0.clone(), entity_key.1.clone(), chunk_index)) {
-                continue;
-            }
-
-            let group_key = (
-                entity_key.0.clone(),
-                entity_key.1.clone(),
-                old_mutation_id.clone(),
-            );
-            let new_mutation_id = match group_mutation_ids.entry(group_key) {
-                Entry::Occupied(occupied) => occupied.get().clone(),
-                Entry::Vacant(vacant) => {
-                    let mid = new_uuid_v4();
-                    if entry.envelope.chunk.is_some() {
-                        for outbox_entry in &mut self.state.outbox {
-                            if outbox_entry.envelope.entity_type == entity_key.0
-                                && outbox_entry.envelope.entity_id == entity_key.1
-                                && outbox_entry.envelope.chunk.is_some()
-                                && outbox_entry.envelope.mutation_id == old_mutation_id
-                            {
-                                outbox_entry.envelope.mutation_id = mid.clone();
-                                outbox_entry.envelope.updated_at = requeued_at.clone();
-                            }
-                        }
+                Some(set) => {
+                    let index = |e: &SyncEnvelopeV11| e.chunk.as_ref().map(|c| c.index);
+                    if !set.iter().any(|e| index(e) == index(&entry.envelope)) {
+                        set.push(entry.envelope);
                     }
-                    vacant.insert(mid.clone());
-                    mid
                 }
-            };
-
-            let mut env = entry.envelope;
-            env.mutation_id = new_mutation_id;
-            env.updated_at = requeued_at.clone();
-            self.push_outbox_entry_in_memory(env, now_ms);
-            requeued += 1;
+                None => sets.push(vec![entry.envelope]),
+            }
+        }
+        // Uma versão mais nova da mesma entidade, já em voo ou no fim desta lista, basta.
+        let same_entity = |a: &SyncEnvelopeV11, b: &SyncEnvelopeV11| {
+            a.entity_type == b.entity_type && a.entity_id == b.entity_id
+        };
+        let current: Vec<bool> = sets
+            .iter()
+            .enumerate()
+            .map(|(i, set)| {
+                !sets[i + 1..].iter().any(|s| same_entity(&s[0], &set[0]))
+                    && !self
+                        .state
+                        .in_flight
+                        .iter()
+                        .any(|e| same_entity(&e.envelope, &set[0]))
+            })
+            .collect();
+        for (set, _) in sets.into_iter().zip(current).filter(|(_, keep)| *keep) {
+            let old_id = set[0].mutation_id.clone();
+            let superseded = self.state.outbox.iter().any(|o| {
+                o.envelope.entity_type == set[0].entity_type
+                    && o.envelope.entity_id == set[0].entity_id
+                    && o.envelope.mutation_id != old_id
+            });
+            if superseded {
+                continue;
+            }
+            let still_queued = self
+                .state
+                .outbox
+                .iter()
+                .filter(|o| o.envelope.mutation_id == old_id)
+                .count();
+            let total = set[0].chunk.as_ref().map_or(1, |c| c.count as usize);
+            // Se o par já confirmou alguma parte, o conjunto só fecha com o `mutation_id` antigo.
+            let renewed = (set.len() + still_queued >= total).then(new_uuid_v4);
+            if let Some(id) = &renewed {
+                for o in &mut self.state.outbox {
+                    if o.envelope.mutation_id == old_id {
+                        o.envelope.mutation_id.clone_from(id);
+                    }
+                }
+            }
+            for mut env in set {
+                // `updated_at` continua o da edição: reenviar não pode vencer uma mudança mais nova.
+                if let Some(id) = &renewed {
+                    env.mutation_id.clone_from(id);
+                }
+                self.push_outbox_entry_in_memory(env, now_ms);
+                requeued += 1;
+            }
         }
         requeued
+    }
+
+    /// Tira da fila uma mutação que nunca caberá no relay, para não prender as demais.
+    fn drop_unsendable(&mut self, mutation_id: &str) -> Result<(), String> {
+        self.state
+            .outbox
+            .retain(|e| e.envelope.mutation_id != mutation_id);
+        self.set_error("Uma mensagem v1.1 excedeu o limite de 64 KiB.".into())
     }
 
     /// Aplica o resultado de `GET /stats` respeitando a regra de 30 dias (§9.3):
@@ -1459,11 +1394,8 @@ where
         let sealed = match seal_mailbox(&km, &creds.room, MailboxRole::Phone, &json) {
             Ok(bytes) => bytes,
             Err(_) => {
-                with_local(&mut |_, _, v11| {
-                    v11.increment_attempt(&entry.envelope.mutation_id, chunk_index)?;
-                    v11.set_error("Uma mensagem v1.1 excedeu o limite de 64 KiB.".into())
-                })?;
-                break;
+                with_local(&mut |_, _, v11| v11.drop_unsendable(&entry.envelope.mutation_id))?;
+                continue;
             }
         };
         if entry.envelope.entity_type != "peer_info"
@@ -2344,6 +2276,7 @@ mod tests {
         let (chunks, expected_payload) =
             sample_chunked_note_envelopes("mut-note-chunk-01", "pc-01", "note-1", 1, 'a');
         let chunk_count = chunks.len();
+        let original_updated_at = chunks[0].updated_at.clone();
         v11.enqueue_entity_envelopes(chunks, now).unwrap();
         for idx in 0..chunk_count {
             v11.mark_sent_in_memory("mut-note-chunk-01", Some(idx as u32), now, 45_000);
@@ -2361,7 +2294,8 @@ mod tests {
         let new_mut_id = v11.outbox()[0].envelope.mutation_id.clone();
         let new_updated_at = v11.outbox()[0].envelope.updated_at.clone();
         assert_ne!(new_mut_id, "mut-note-chunk-01");
-        assert_eq!(new_updated_at, iso_utc(now + THIRTY_DAYS_MS));
+        // Reenvio mantém o horário da edição: não pode vencer uma mudança mais nova do par.
+        assert_eq!(new_updated_at, original_updated_at);
         for (expected_idx, entry) in v11.outbox().iter().enumerate() {
             assert_eq!(entry.envelope.mutation_id, new_mut_id);
             assert_eq!(entry.envelope.updated_at, new_updated_at);
@@ -2431,6 +2365,7 @@ mod tests {
         let (chunks, expected_payload) =
             sample_chunked_note_envelopes("mut-note-part-01", "pc-01", "note-3", 1, 'c');
         let chunk_count = chunks.len();
+        let original_updated_at = chunks[0].updated_at.clone();
         v11.enqueue_entity_envelopes(chunks, now).unwrap();
         // Apenas os 2 primeiros chunks foram enviados; o restante ficou na outbox.
         v11.mark_sent_in_memory("mut-note-part-01", Some(0), now, 45_000);
@@ -2445,12 +2380,12 @@ mod tests {
         assert_eq!(v11.outbox().len(), chunk_count);
 
         let new_mut_id = v11.outbox()[0].envelope.mutation_id.clone();
-        let expected_updated_at = iso_utc(expiry_ms);
+        // Reenvio mantém o horário da edição: não pode vencer uma mudança mais nova do par.
         assert_ne!(new_mut_id, "mut-note-part-01");
         let mut seen_indices = BTreeSet::new();
         for entry in v11.outbox() {
             assert_eq!(entry.envelope.mutation_id, new_mut_id);
-            assert_eq!(entry.envelope.updated_at, expected_updated_at);
+            assert_eq!(entry.envelope.updated_at, original_updated_at);
             seen_indices.insert(entry.envelope.chunk.as_ref().unwrap().index);
         }
         assert_eq!(seen_indices.len(), chunk_count);

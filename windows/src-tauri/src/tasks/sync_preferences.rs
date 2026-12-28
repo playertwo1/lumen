@@ -218,7 +218,15 @@ impl PreferenceSyncStore {
                     return Ok(false);
                 }
 
-                let new_settings = todo_shortcuts_from_wire(&pref)?;
+                // §9.4: valor fora da regra é recusado e registrado, sem prender a fila.
+                let new_settings = match todo_shortcuts_from_wire(&pref) {
+                    Ok(settings) => settings,
+                    Err(err) => {
+                        self.set_last_error(Some(err));
+                        self.persist()?;
+                        return Ok(false);
+                    }
+                };
                 task_store.set_shortcut_settings(new_settings)?;
 
                 self.set_shortcuts_blocked(false, None);
