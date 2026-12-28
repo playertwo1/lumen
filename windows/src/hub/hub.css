@@ -12113,12 +12113,27 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 }
 
 .kb-task-card.is-done {
-  opacity: 0.72;
+  background: var(--muted-card-bg);
+  border-color: var(--muted-card-border);
 }
 
 .kb-task-card.is-done .kb-task-title {
   text-decoration: line-through;
-  color: var(--hub-secondary);
+  color: var(--muted-card-fg);
+}
+
+.kb-task-card.is-done .kb-task-title:hover,
+.kb-task-card.is-done .kb-task-title:focus-visible {
+  color: var(--hub-accent);
+}
+
+.kb-task-card.is-done .hub-note {
+  color: var(--muted-card-meta);
+}
+
+.kb-task-card.is-done .hub-tag {
+  background: var(--muted-card-tag-bg);
+  color: var(--muted-card-meta);
 }
 
 .kb-task-card.is-editing {

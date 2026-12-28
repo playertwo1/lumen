@@ -1637,3 +1637,143 @@ test("Nanobot interactive controls (.pn-nb-input, .pn-nb-provider, .pn-nb-field-
     );
   }
 });
+
+test("semantic muted tokens meet WCAG 2.2 AA (>= 4.5:1) and completed cards / out-of-month days avoid opacity dimming", () => {
+  const tokens = parseTokens(tokensCss);
+  const cleanHub = stripComments(hubCss);
+  const cleanPainel = stripComments(painelCss);
+  const cleanStyle = stripComments(styleCss);
+
+  // All semantic muted tokens must exist and resolve to opaque 6-digit hex colors.
+  const mutedBgHex = resolveColor(tokens, "var(--muted-card-bg)");
+  const mutedBorderHex = resolveColor(tokens, "var(--muted-card-border)");
+  const mutedFgHex = resolveColor(tokens, "var(--muted-card-fg)");
+  const mutedMetaHex = resolveColor(tokens, "var(--muted-card-meta)");
+  const mutedTagBgHex = resolveColor(tokens, "var(--muted-card-tag-bg)");
+  const calOutFgHex = resolveColor(tokens, "var(--cal-out-fg)");
+
+  const mutedBgRgb = hexToRgb(mutedBgHex);
+  hexToRgb(mutedBorderHex);
+  const mutedFgRgb = hexToRgb(mutedFgHex);
+  const mutedMetaRgb = hexToRgb(mutedMetaHex);
+  const mutedTagBgRgb = hexToRgb(mutedTagBgHex);
+  const calOutFgRgb = hexToRgb(calOutFgHex);
+
+  const hubTagOverCard = compositeOver([255, 255, 255, 0.07], "#18191c");
+  const hubTagOverMuted = compositeOver([255, 255, 255, 0.07], mutedBgHex);
+
+  const cardBackgrounds = [
+    ["#0b0c0e", hexToRgb("#0b0c0e")],
+    ["#141518", hexToRgb("#141518")],
+    ["#18191c", hexToRgb("#18191c")],
+    ["#232426", hexToRgb("#232426")],
+    [`--muted-card-bg (${mutedBgHex})`, mutedBgRgb],
+    [`--muted-card-tag-bg (${mutedTagBgHex})`, mutedTagBgRgb],
+    [".hub-tag over #18191c", hubTagOverCard],
+    [".hub-tag over --muted-card-bg", hubTagOverMuted],
+  ];
+
+  for (const [tokenName, fgHex, fgRgb] of [
+    ["--muted-card-fg", mutedFgHex, mutedFgRgb],
+    ["--muted-card-meta", mutedMetaHex, mutedMetaRgb],
+  ]) {
+    for (const [bgLabel, bgRgb] of cardBackgrounds) {
+      const ratio = contrastRatio(fgRgb, bgRgb);
+      assert.ok(
+        ratio >= 4.5,
+        `${tokenName} (${fgHex}) on ${bgLabel} has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+      );
+    }
+  }
+
+  for (const bgHex of ["#0b0c0e", "#141518", "#18191c", "#232426"]) {
+    const ratio = contrastRatio(calOutFgRgb, hexToRgb(bgHex));
+    assert.ok(
+      ratio >= 4.5,
+      `--cal-out-fg (${calOutFgHex}) on ${bgHex} has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
+    );
+  }
+
+  // Guardrail: none of the three active muted selectors may set opacity < 1.
+  const assertNoSubUnitOpacity = (css, selector, label) => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const matches = [
+      ...css.matchAll(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, "g")),
+    ];
+    assert.ok(matches.length > 0, `expected ${selector} rule in ${label}`);
+    for (const match of matches) {
+      const opacityMatches = [
+        ...match[1].matchAll(/opacity\s*:\s*([0-9.]+)/gi),
+      ];
+      for (const om of opacityMatches) {
+        const val = Number(om[1]);
+        assert.ok(
+          val >= 1,
+          `${label} ${selector} must not set opacity < 1 (found opacity: ${om[1]})`,
+        );
+      }
+    }
+    return matches.map((m) => m[1]).join("\n");
+  };
+
+  // Hub Kanban completed card
+  const kbDone = assertNoSubUnitOpacity(
+    cleanHub,
+    ".kb-task-card.is-done",
+    "hub.css",
+  );
+  assert.match(kbDone, /background:\s*var\(--muted-card-bg\)/);
+  assert.match(kbDone, /border-color:\s*var\(--muted-card-border\)/);
+  assert.match(
+    cleanHub,
+    /\.kb-task-card\.is-done\s+\.kb-task-title\s*\{[^}]*color:\s*var\(--muted-card-fg\)/,
+  );
+  assert.match(
+    cleanHub,
+    /\.kb-task-card\.is-done\s+\.hub-note\s*\{[^}]*color:\s*var\(--muted-card-meta\)/,
+  );
+  assert.match(
+    cleanHub,
+    /\.kb-task-card\.is-done\s+\.hub-tag\s*\{[^}]*background:\s*var\(--muted-card-tag-bg\)[^}]*color:\s*var\(--muted-card-meta\)/,
+  );
+
+  // Big Panel Tasks completed card
+  const pnDone = assertNoSubUnitOpacity(
+    cleanPainel,
+    ".pn-q-task-card.is-done",
+    "painel.css",
+  );
+  assert.match(pnDone, /background:\s*var\(--muted-card-bg\)/);
+  assert.match(pnDone, /border-color:\s*var\(--muted-card-border\)/);
+  assert.match(
+    cleanPainel,
+    /\.pn-q-task-card\.is-done\s+\.pn-q-task-title\s*\{[^}]*color:\s*var\(--muted-card-fg\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn-q-task-card\.is-done\s+\.pn-q-due[\s\S]*?color:\s*var\(--muted-card-meta\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn-q-task-card\.is-done\s+\.pn-q-task-act\s*\{[^}]*color:\s*var\(--muted-card-meta\)/,
+  );
+  assert.match(
+    cleanPainel,
+    /\.pn-q-task-card\.is-done\s+\.pn-q-prio\s*\{[^}]*background:\s*var\(--muted-card-tag-bg\)[^}]*color:\s*var\(--muted-card-meta\)/,
+  );
+
+  // Island Agenda out-of-month day button
+  const agOut = assertNoSubUnitOpacity(
+    cleanStyle,
+    ".ag-day-btn.out",
+    "style.css",
+  );
+  assert.match(agOut, /color:\s*var\(--cal-out-fg\)/);
+  const outIdx = cleanStyle.indexOf(".ag-day-btn.out");
+  const todayIdx = cleanStyle.indexOf(".ag-day-btn.today");
+  const selIdx = cleanStyle.indexOf(".ag-day-btn.sel");
+  assert.ok(
+    outIdx !== -1 && todayIdx > outIdx && selIdx > outIdx,
+    ".ag-day-btn.today and .ag-day-btn.sel must appear after .ag-day-btn.out to preserve active states",
+  );
+});

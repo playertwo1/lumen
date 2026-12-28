@@ -3613,12 +3613,28 @@ button.pn-q-open:focus-visible {
 }
 
 .pn-q-task-card.is-done {
-  opacity: 0.72;
+  background: var(--muted-card-bg);
+  border-color: var(--muted-card-border);
 }
 
 .pn-q-task-card.is-done .pn-q-task-title {
   text-decoration: line-through;
-  color: var(--hub-secondary);
+  color: var(--muted-card-fg);
+}
+
+.pn-q-task-card.is-done .pn-q-task-title:hover,
+.pn-q-task-card.is-done .pn-q-task-title:focus-visible {
+  color: var(--hub-accent);
+}
+
+.pn-q-task-card.is-done .pn-q-due,
+.pn-q-task-card.is-done .pn-q-task-act {
+  color: var(--muted-card-meta);
+}
+
+.pn-q-task-card.is-done .pn-q-prio {
+  background: var(--muted-card-tag-bg);
+  color: var(--muted-card-meta);
 }
 
 .pn-q-task-card.is-editing {
