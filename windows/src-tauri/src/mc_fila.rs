@@ -1472,6 +1472,7 @@ mod tests {
             &[AgentePermitido::Codex],
             &[cota_ok(AgentePermitido::Codex, 80.0, 70.0)],
             None,
+            NOW_MS,
         );
         assert_eq!(visao.itens.len(), 2);
 
