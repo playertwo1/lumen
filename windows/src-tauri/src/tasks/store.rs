@@ -991,6 +991,22 @@ fn load_shortcut_settings(dir: &Path) -> TodoShortcutSettings {
     }
 }
 
+/// Guarda um arquivo que não lê (JSON inválido) ao lado, como `<nome>.ilegivel-<ms>`, para que a
+/// próxima gravação, que parte de vazio, não o apague sem volta. Só o nome vai para o log.
+pub(crate) fn guardar_ilegivel(path: &Path) {
+    let Some(nome) = path.file_name().and_then(|n| n.to_str()) else {
+        return;
+    };
+    let destino = path.with_file_name(format!("{nome}.ilegivel-{}", now_utc_ms()));
+    // Se a troca de nome falhar, pelo menos a cópia fica para o dono recuperar.
+    let guardado = fs::rename(path, &destino).is_ok() || fs::copy(path, &destino).is_ok();
+    if guardado {
+        crate::log::line(format!("Arquivo ilegível guardado: {nome}"));
+    } else {
+        crate::log::line(format!("Arquivo ilegível não pôde ser guardado: {nome}"));
+    }
+}
+
 /// Substitui `path` sem janela em que o destino some: grava um temporário
 /// único ao lado, força para o disco e troca por renomeação (no Windows e no
 /// Unix o `rename` do Rust já substitui o destino existente). Em qualquer
@@ -1584,5 +1600,33 @@ mod tests {
         assert_eq!(cleared.due_time, None);
 
         let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn guardar_ilegivel_renomeia_com_sufixo_e_preserva_o_conteudo() {
+        let dir = temp_dir("ilegivel");
+        let path = dir.join("exemplo.json");
+        fs::write(&path, b"conteudo original").unwrap();
+        guardar_ilegivel(&path);
+        assert!(!path.exists());
+        let achados = leftovers_com(&dir, "exemplo.json.ilegivel-");
+        assert_eq!(achados.len(), 1);
+        assert_eq!(
+            fs::read(dir.join(&achados[0])).unwrap(),
+            b"conteudo original"
+        );
+        // Sem arquivo, não faz nada.
+        guardar_ilegivel(&path);
+        assert_eq!(leftovers_com(&dir, "exemplo.json.ilegivel-").len(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    fn leftovers_com(dir: &Path, prefixo: &str) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with(prefixo))
+            .collect()
     }
 }

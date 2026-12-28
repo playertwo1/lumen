@@ -586,14 +586,24 @@ pub fn podar_reservas(registros: &[Registro], agora_ms: i64) -> Vec<Registro> {
         .collect()
 }
 
-/// Lê as missões. Arquivo ausente, ilegível ou de formato errado (inclusive uma missão com campo
-/// desconhecido) vira lista vazia: nada roda. Ao carregar, a aprovação só vale se a impressão
-/// recalculada bater com a gravada; senão a missão volta a aguardar aprovação.
+/// Lê as missões. Arquivo ausente vira lista vazia; ilegível ou de formato errado (inclusive uma
+/// missão com campo desconhecido) é guardado ao lado e vira lista vazia: nada roda. Ao carregar, a
+/// aprovação só vale se a impressão recalculada bater com a gravada; senão a missão volta a aguardar
+/// aprovação.
 pub fn carregar_de(dir: &Path) -> Vec<Registro> {
-    let lidos: Vec<Registro> = std::fs::read(dir.join(ARQUIVO_MISSOES))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default();
+    let path = dir.join(ARQUIVO_MISSOES);
+    let lidos: Vec<Registro> = match std::fs::read(&path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+            crate::tasks::store::guardar_ilegivel(&path);
+            Vec::new()
+        }),
+        Err(e) => {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                crate::tasks::store::guardar_ilegivel(&path);
+            }
+            Vec::new()
+        }
+    };
     lidos
         .into_iter()
         .map(|mut r| {
@@ -2265,5 +2275,39 @@ mod tests {
         let lida: Missao = serde_json::from_value(v).unwrap();
         assert_eq!(impressao(&lida), impressao(&m));
         assert_eq!(lida.passos[0].argumentos, sem_argumentos());
+    }
+
+    #[test]
+    fn arquivo_ilegivel_fica_guardado_e_a_gravacao_seguinte_nao_o_apaga() {
+        let dir = pasta_de_teste("ilegivel");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(ARQUIVO_MISSOES), b"[ isto nao e json").unwrap();
+
+        assert!(carregar_de(&dir).is_empty());
+        assert!(!dir.join(ARQUIVO_MISSOES).exists());
+        let achados: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with("missoes.json.ilegivel-"))
+            .collect();
+        assert_eq!(achados.len(), 1);
+        assert_eq!(
+            std::fs::read(dir.join(&achados[0])).unwrap(),
+            b"[ isto nao e json"
+        );
+
+        // Gravar a partir de vazio não pode apagar o conteúdo original.
+        assert!(salvar_em(&dir, &[]));
+        assert_eq!(
+            std::fs::read(dir.join(&achados[0])).unwrap(),
+            b"[ isto nao e json"
+        );
+
+        // Arquivo ausente não cria nada.
+        let sem_pasta = dir.join("sem-pasta");
+        assert!(carregar_de(&sem_pasta).is_empty());
+        assert!(!sem_pasta.exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

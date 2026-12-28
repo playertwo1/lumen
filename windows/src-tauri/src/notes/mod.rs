@@ -349,9 +349,42 @@ fn move_dir(src: &std::path::Path, dst: &std::path::Path, overwrite: bool) -> Re
                 let _ = std::fs::remove_dir_all(dst);
                 return Err(err.to_string());
             }
-            std::fs::remove_dir_all(src).map_err(|e| e.to_string())
+            // Tirar a nota primeiro: sem note.json a pasta de origem deixa de ser nota.
+            // Se isso falhar, src segue intacto e dst (cópia) é descartado.
+            if let Err(err) = std::fs::remove_file(src.join("note.json")) {
+                if err.kind() != std::io::ErrorKind::NotFound {
+                    let _ = std::fs::remove_dir_all(dst);
+                    return Err(err.to_string());
+                }
+            }
+            // Daqui em diante dst é a única cópia completa: nunca é apagado.
+            if let Err(err) = std::fs::remove_dir_all(src) {
+                crate::log::line(format!("Sobra de pasta de nota não removida ({err})."));
+            }
+            Ok(())
         }
     }
+}
+
+/// Há um note.json (ou não se sabe se há): a pasta é uma nota e não pode ser tocada.
+fn tem_note_json(dir: &std::path::Path) -> bool {
+    !matches!(
+        std::fs::metadata(dir.join("note.json")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound
+    )
+}
+
+/// Remove `notes_root/<id>` só se é sobra sem note.json (melhor esforço).
+fn remover_sobra_sem_nota(notes_root: &std::path::Path, id: &str) {
+    let dir = notes_root.join(id);
+    if is_valid_note_id(id) && dir.is_dir() && !tem_note_json(&dir) {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+/// Uma nota ativa com este id ainda está no disco: a cópia da Lixeira não é a única.
+fn nota_ativa_no_disco(notes_root: &std::path::Path, id: &str) -> bool {
+    is_valid_note_id(id) && tem_note_json(&notes_root.join(id))
 }
 
 fn is_hidden_entry(entry: &std::fs::DirEntry) -> bool {
@@ -424,7 +457,13 @@ fn load_trash_from_dir(trash_root: &std::path::Path, now: u64) -> TrashLoad {
         };
         if now.saturating_sub(deleted_at) >= TRASH_RETENTION_MS {
             if std::fs::remove_dir_all(&path).is_ok() {
-                expired_ids.push(note.id);
+                let ativa = match trash_root.parent() {
+                    Some(root) => nota_ativa_no_disco(root, &note.id),
+                    None => true,
+                };
+                if !ativa {
+                    expired_ids.push(note.id);
+                }
             }
             continue;
         }
@@ -3495,6 +3534,9 @@ fn restore_note_from_trash(
 
     let src = trash_folder_in(notes_root).join(id);
     let dst = notes_root.join(id);
+    if !active.iter().any(|n| n.id == id) {
+        remover_sobra_sem_nota(notes_root, id);
+    }
     if active.iter().any(|n| n.id == id) || dst.exists() {
         return Err("Já existe uma anotação ativa com este identificador.".into());
     }
@@ -3530,7 +3572,12 @@ fn purge_note_from_trash(
     let existed_on_disk = dir.exists();
     let before = trashed.len();
     delete_note_dir(&dir)?;
+    remover_sobra_sem_nota(notes_root, id);
     trashed.retain(|n| n.id != id);
+    // Com a nota ativa no disco, a marca de exclusão não pode ir ao sync.
+    if nota_ativa_no_disco(notes_root, id) {
+        return Ok(false);
+    }
     Ok(existed_on_disk || trashed.len() != before)
 }
 
@@ -3554,8 +3601,11 @@ fn empty_trash_dir_with(
     for id in ids {
         match delete_dir(&trash_root.join(&id)) {
             Ok(()) => {
+                remover_sobra_sem_nota(notes_root, &id);
                 trashed.retain(|n| n.id != id);
-                purged_ids.push(id);
+                if !nota_ativa_no_disco(notes_root, &id) {
+                    purged_ids.push(id);
+                }
                 removed += 1;
             }
             Err(err) => {
@@ -3580,7 +3630,11 @@ fn empty_trash_dir_with(
                 match delete_dir(&path) {
                     Ok(()) => {
                         if let Some(name) = name_opt {
-                            if is_valid_note_id(&name) && !purged_ids.iter().any(|id| id == &name) {
+                            remover_sobra_sem_nota(notes_root, &name);
+                            if is_valid_note_id(&name)
+                                && !purged_ids.iter().any(|id| id == &name)
+                                && !nota_ativa_no_disco(notes_root, &name)
+                            {
                                 purged_ids.push(name);
                             }
                         }
@@ -3633,7 +3687,10 @@ pub fn notes_delete(
     // A marca de exclusão do sync é definitiva (CONTRATO-SYNC.md) e só é enfileirada quando a
     // nota sai da Lixeira em definitivo (exclusão permanente, esvaziar ou expiração de 30 dias).
     // Ainda assim, remove eventual pasta ativa recriada no mesmo instante por comentário remoto.
-    delete_note_dir(&note_dir(&id))?;
+    // A nota já está na Lixeira: falha aqui não desfaz a exclusão.
+    if let Err(err) = delete_note_dir(&note_dir(&id)) {
+        crate::log::line(format!("Pasta ativa da anotação não removida ({err})."));
+    }
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
     Ok(())
 }
@@ -6880,6 +6937,104 @@ mod trash_tests {
         let ids: Vec<&str> = restored.comments.iter().map(|c| c.id.as_str()).collect();
         assert_eq!(ids, vec!["cmt-phone"]);
 
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn sobra_sem_note_json_nao_impede_restaurar() {
+        let root = temp_notes_root("sobra-restore");
+        let trash_root = trash_folder_in(&root);
+        let mut trashed_note = sample_note("n-sobra", "Restaurar", Status::Ready);
+        trashed_note.deleted_at = Some(1_750_000_000_000);
+        persist_note(&trash_root.join("n-sobra"), &trashed_note).unwrap();
+        // Sobra de uma cópia interrompida: pasta ativa sem note.json.
+        std::fs::create_dir_all(root.join("n-sobra")).unwrap();
+        std::fs::write(root.join("n-sobra").join("audio.wav"), b"x").unwrap();
+
+        let mut active = Vec::new();
+        let mut trashed = vec![trashed_note];
+        let restored =
+            restore_note_from_trash(&root, &mut active, &mut trashed, "n-sobra").unwrap();
+        assert_eq!(restored.id, "n-sobra");
+        assert!(root.join("n-sobra").join("note.json").exists());
+        assert!(!root.join("n-sobra").join("audio.wav").exists());
+        assert!(trashed.is_empty());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn copia_ativa_no_disco_nao_vai_ao_sync_na_exclusao_definitiva() {
+        let root = temp_notes_root("ativa-no-sync");
+        let trash_root = trash_folder_in(&root);
+        let now = 2_000_000_000_000u64;
+
+        // Esvaziar a Lixeira.
+        let a = sample_note("n-a", "A", Status::Ready);
+        persist_note(&root.join("n-a"), &a).unwrap();
+        let mut a_trash = a.clone();
+        a_trash.deleted_at = Some(now - 1_000);
+        persist_note(&trash_root.join("n-a"), &a_trash).unwrap();
+        let outcome = empty_trash_dir(&root, &mut vec![a_trash]);
+        assert!(outcome.first_error.is_none());
+        assert_eq!(outcome.removed, 1);
+        assert!(outcome.purged_ids.is_empty());
+        assert!(!trash_root.join("n-a").exists());
+        assert!(root.join("n-a").join("note.json").exists());
+
+        // Exclusão definitiva.
+        let b = sample_note("n-b", "B", Status::Ready);
+        persist_note(&root.join("n-b"), &b).unwrap();
+        let mut b_trash = b.clone();
+        b_trash.deleted_at = Some(now - 1_000);
+        persist_note(&trash_root.join("n-b"), &b_trash).unwrap();
+        assert!(!purge_note_from_trash(&root, &mut vec![b_trash], "n-b").unwrap());
+        assert!(!trash_root.join("n-b").exists());
+        assert!(root.join("n-b").join("note.json").exists());
+
+        // Expiração de 30 dias.
+        let c = sample_note("n-c", "C", Status::Ready);
+        persist_note(&root.join("n-c"), &c).unwrap();
+        let mut c_trash = c.clone();
+        c_trash.deleted_at = Some(now - TRASH_RETENTION_MS - 1_000);
+        persist_note(&trash_root.join("n-c"), &c_trash).unwrap();
+        let TrashLoad {
+            trashed,
+            expired_ids,
+        } = load_trash_from_dir(&trash_root, now);
+        assert!(trashed.is_empty());
+        assert!(expired_ids.is_empty());
+        assert!(!trash_root.join("n-c").exists());
+        assert!(root.join("n-c").join("note.json").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mover_para_lixeira_com_arquivo_aberto_mantem_a_copia_completa() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let root = temp_notes_root("move-aberto");
+        let note = sample_note("n-aberto", "Arquivo aberto", Status::Ready);
+        persist_note(&root.join(&note.id), &note).unwrap();
+        std::fs::write(root.join(&note.id).join("audio.wav"), b"audio").unwrap();
+        // Só FILE_SHARE_READ: a pasta não pode ser renomeada nem o arquivo apagado.
+        let aberto = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(1)
+            .open(root.join(&note.id).join("audio.wav"))
+            .unwrap();
+
+        let mut active = vec![note];
+        let mut trashed = Vec::new();
+        move_note_to_trash(&root, &mut active, &mut trashed, "n-aberto", now_ms()).unwrap();
+
+        let no_lixo = trash_folder_in(&root).join("n-aberto");
+        assert!(no_lixo.join("note.json").exists());
+        assert_eq!(std::fs::read(no_lixo.join("audio.wav")).unwrap(), b"audio");
+        assert!(!root.join("n-aberto").join("note.json").exists());
+
+        drop(aberto);
         let _ = std::fs::remove_dir_all(&root);
     }
 }

@@ -346,14 +346,6 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     state.notes.some((n) => n.id === savedState.selected)
       ? savedState.selected
       : null;
-  let selected: string | null =
-    targetNote?.id ??
-    restoredSelected ??
-    state.recording ??
-    state.notes.find((n) => n.deletedAt == null)?.id ??
-    state.notes[0]?.id ??
-    null;
-  let tab: "summary" | "transcript" = savedState?.tab ?? "summary";
   // Revisar abre primeiro só se houver pendências; notas antigas ficam em Todas.
   let view: NotesView = targetNote
     ? targetNote.deletedAt != null
@@ -362,6 +354,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         ? "archived"
         : "all"
     : (savedState?.view ?? (reviewCount(state.notes) > 0 ? "review" : "all"));
+  // O fallback só escolhe nota da aba atual: sem isso, uma nota da Lixeira abriria em Todas.
+  let selected: string | null =
+    targetNote?.id ??
+    restoredSelected ??
+    state.recording ??
+    notesForView(state.notes, view)[0]?.id ??
+    null;
+  let tab: "summary" | "transcript" = savedState?.tab ?? "summary";
   let taskDraft: {
     id: string;
     title: string;
@@ -1165,7 +1165,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
     const visibleAfterReload = notesForView(state.notes, view);
     if (selected && !state.notes.some((n) => n.id === selected)) {
-      selected = visibleAfterReload[0]?.id ?? state.notes[0]?.id ?? null;
+      selected = visibleAfterReload[0]?.id ?? null;
     } else if (!selected && visibleAfterReload.length > 0) {
       selected = state.recording ?? visibleAfterReload[0]?.id ?? null;
     }

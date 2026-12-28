@@ -840,6 +840,58 @@ test("o e-mail mostra o corpo, Responder em rascunho e Abrir não enviam, e Excl
   painel.setShown(false);
 });
 
+test("abrir um e-mail pela caixa e depois outro por Precisa de você mostra o corpo do segundo, nunca o do primeiro", async (t) => {
+  finish(t);
+  setLanguage("pt-BR");
+  const corpos = {
+    fedcba9876543210: "Corpo do orçamento sintético.",
+    aabbccddeeff0011: "Corpo das fotos sintéticas.",
+  };
+  const fotos = mailCard({
+    id: "aabbccddeeff0011",
+    title: "Clara Sintetica",
+    mail: { sender: "Clara Sintetica", subject: "Fotos sintéticas" },
+    moveToken: "tok-f",
+  });
+  fakeRust({
+    board: {
+      available: true,
+      brain: "ok",
+      mailPersonal: true,
+      cards: [mailCard(), fotos],
+    },
+    on: {
+      painel_mail_detail: ({ id }) => ({ text: corpos[id], attachments: [] }),
+    },
+  });
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("email");
+  await flush();
+  mailRow(page, "Bruno Sintetico").fire("click");
+  await flush();
+  assert.match(page.textContent, /Corpo do orçamento sintético\./);
+
+  painel.select("dia");
+  await flush();
+  const abrirFotos = page
+    .find("button")
+    .find(
+      (b) =>
+        b.textContent === "Abrir" &&
+        (b.getAttribute("aria-label") ?? "").includes("Clara Sintetica"),
+    );
+  assert.ok(abrirFotos, "Precisa de você lista o e-mail da Clara");
+  abrirFotos.fire("click");
+  await flush();
+  assert.match(page.textContent, /Corpo das fotos sintéticas\./);
+  assert.ok(
+    !page.textContent.includes("Corpo do orçamento sintético."),
+    "o corpo do e-mail anterior não aparece sob o assunto novo",
+  );
+  painel.setShown(false);
+});
+
 test("Resumir caixa e Fazer triagem trocam o lado direito; a triagem só recomenda e Excluir age no primeiro clique", async (t) => {
   finish(t);
   setLanguage("pt-BR");
@@ -5403,6 +5455,52 @@ test("Meu dia: refresh de fundo não perde foco de INPUT.pn-dia-input nem do edi
   // Segundo Esc: fecha o painel.
   pressEsc();
   assert.equal(calls.close, 1, "segundo Esc fecha o painel");
+});
+
+test("a faixa Hoje redesenhada pelo refresh de 20 s mantém o foco em Pergunte ao Lumen", async (t) => {
+  finish(t);
+  hojeFinish(t);
+  setLanguage("pt-BR");
+  let boardRev = 0;
+  fakeRust({
+    messages: { messages: [], more: "" },
+    on: {
+      painel_board: () => ({
+        available: true,
+        brain: "ok",
+        cards: boardRev
+          ? [card({ id: `c-${boardRev}`, title: `Nova ${boardRev}` })]
+          : [],
+      }),
+    },
+  });
+  const { painel, page } = mount();
+  let tickRefresh = null;
+  const origSetInterval = window.setInterval;
+  window.setInterval = (fn, ms) => {
+    if (ms === REFRESH_MS) tickRefresh = fn;
+    return origSetInterval(fn, ms);
+  };
+  t.after(() => {
+    window.setInterval = origSetInterval;
+    painel.setShown(false);
+  });
+  painel.setShown(true);
+  await flush();
+  assert.equal(typeof tickRefresh, "function", "registrou timer de refresh");
+
+  const ask = page.find(".pn-ask")[0];
+  ask.focus();
+  assert.equal(document.activeElement, ask);
+
+  boardRev = 1;
+  tickRefresh();
+  await flush();
+  assert.ok(
+    document.activeElement?.classList.contains("pn-ask"),
+    "o foco continua em Pergunte ao Lumen depois do refresh",
+  );
+  assert.equal(document.activeElement, page.find(".pn-ask")[0]);
 });
 
 test("Meu dia: Quadro troca para a aba interna Quadro sem abrir Ajustes do Hub, preservando Conectar agenda", async (t) => {
