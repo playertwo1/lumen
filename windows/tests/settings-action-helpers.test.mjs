@@ -20,6 +20,7 @@ globalThis.window.__TAURI_INTERNALS__ = internals;
 
 const {
   bindSettingsSection,
+  createSettingsEventScope,
   guardAsyncButton,
   wireConnectionTest,
   wireDestructiveAction,
@@ -507,4 +508,148 @@ test("wireConnectionTest handles success, error banner, and beforeTest abort pre
 
   btn.remove();
   errorHost.remove();
+});
+
+test("createSettingsEventScope unlistens immediately when disposed before subscribe resolves", async () => {
+  const pending = deferred();
+  const cleanups = [];
+  let subscribed = 0;
+  let unlistened = 0;
+  let emitEvent = null;
+  const received = [];
+
+  const scope = createSettingsEventScope({
+    cleanups,
+    subscribe: async (_event, handler) => {
+      subscribed += 1;
+      emitEvent = handler;
+      return pending.promise;
+    },
+  });
+
+  assert.equal(cleanups.length, 1, "registers dispose in cleanups");
+  assert.equal(scope.isDisposed(), false);
+  assert.equal(scope.isAlive(), true);
+
+  scope.listen("pipe-error", (payload) => received.push(payload));
+  assert.equal(subscribed, 1);
+
+  // Dispose before subscribe resolves
+  cleanups[0]();
+  assert.equal(scope.isDisposed(), true);
+  assert.equal(scope.isAlive(), false);
+
+  // New listen calls after dispose must not subscribe
+  scope.listen("late-event", (payload) => received.push(payload));
+  assert.equal(subscribed, 1);
+
+  // Resolving subscribe after dispose immediately invokes unlisten
+  pending.resolve(() => {
+    unlistened += 1;
+  });
+  await flush();
+  assert.equal(unlistened, 1, "unlistens immediately upon late resolve");
+
+  // Events fired after dispose are ignored
+  emitEvent("ignored");
+  assert.deepEqual(received, []);
+});
+
+test("createSettingsEventScope makes dispose idempotent and runs onDispose once", async () => {
+  let onDisposeCalls = 0;
+  let unlistenCalls = 0;
+
+  const scope = createSettingsEventScope({
+    onDispose: () => {
+      onDisposeCalls += 1;
+    },
+    subscribe: async () => () => {
+      unlistenCalls += 1;
+    },
+  });
+
+  scope.listen("a", () => {});
+  scope.listen("b", () => {});
+  await flush();
+
+  scope.dispose();
+  scope.dispose();
+  assert.equal(onDisposeCalls, 1, "onDispose runs at most once");
+  assert.equal(unlistenCalls, 2, "each listener unlistens once");
+});
+
+test("createSettingsEventScope auto-disposes when isDisconnected returns true", async () => {
+  let disconnected = false;
+  let onDisposeCalls = 0;
+  let unlistenCalls = 0;
+  let emitEvent = null;
+  const received = [];
+
+  const scope = createSettingsEventScope({
+    isDisconnected: () => disconnected,
+    onDispose: () => {
+      onDisposeCalls += 1;
+    },
+    subscribe: async (_event, handler) => {
+      emitEvent = handler;
+      return () => {
+        unlistenCalls += 1;
+      };
+    },
+  });
+
+  scope.listen("proativo-changed", (payload) => received.push(payload));
+  await flush();
+
+  emitEvent("first");
+  assert.deepEqual(received, ["first"]);
+  assert.equal(scope.isAlive(), true);
+  assert.equal(unlistenCalls, 0);
+
+  disconnected = true;
+  emitEvent("second");
+  assert.deepEqual(received, ["first"], "skips handler once disconnected");
+  assert.equal(scope.isDisposed(), true);
+  assert.equal(scope.isAlive(), false);
+  assert.equal(onDisposeCalls, 1);
+  assert.equal(unlistenCalls, 1);
+});
+
+test("createSettingsEventScope swallows sync throws and rejected promises from unlisten", async () => {
+  let unlistenCount = 0;
+  let callIndex = 0;
+
+  const scope = createSettingsEventScope({
+    subscribe: async () => {
+      const idx = callIndex++;
+      if (idx === 0) {
+        return () => {
+          unlistenCount += 1;
+          throw new Error("sync unlisten boom");
+        };
+      }
+      if (idx === 1) {
+        return async () => {
+          unlistenCount += 1;
+          throw new Error("async unlisten boom");
+        };
+      }
+      return () => {
+        unlistenCount += 1;
+      };
+    },
+  });
+
+  scope.listen("ev-sync", () => {});
+  scope.listen("ev-async", () => {});
+  scope.listen("ev-ok", () => {});
+  await flush();
+
+  assert.doesNotThrow(() => scope.dispose());
+  await flush();
+  assert.equal(
+    unlistenCount,
+    3,
+    "runs all unlisten callbacks despite earlier sync/async failures",
+  );
 });

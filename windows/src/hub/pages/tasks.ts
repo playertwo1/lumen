@@ -12,7 +12,11 @@ import {
 } from "../../core/live-region";
 import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
-import { createModalHost, trapFocus } from "../../views/a11y";
+import {
+  createModalHost,
+  isBlockedByOpenOverlay,
+  trapFocus,
+} from "../../views/a11y";
 import { t } from "../../i18n/i18n";
 import {
   GoogleBridge,
@@ -120,8 +124,12 @@ function isEditableFocusTarget(target: EventTarget | null): boolean {
 
 function isOverlayOrPopoverOpen(
   fieldsHandle: ScheduleFieldsHandle | null,
+  inspectorModalActive = false,
+  blockedViewEl?: HTMLElement | null,
 ): boolean {
+  if (inspectorModalActive) return true;
   if (fieldsHandle?.hasOpenPopover()) return true;
+  if (blockedViewEl && isBlockedByOpenOverlay(blockedViewEl)) return true;
   if (typeof document === "undefined") return false;
   const paletteScrim = document.querySelector?.(
     ".hub-palette-scrim",
@@ -203,6 +211,7 @@ function emptySnapshot(): TasksSnapshot {
   return {
     items: [],
     shortcuts: { ...DEFAULT_SHORTCUT_SETTINGS },
+    shortcuts_sync: { blocked: false, warning: null },
     windows_notifications_available: false,
     voice_ready: false,
     recording: false,
@@ -234,6 +243,7 @@ function completeSnapshot(
     ...empty,
     ...loaded,
     shortcuts: loaded.shortcuts ?? empty.shortcuts,
+    shortcuts_sync: loaded.shortcuts_sync ?? empty.shortcuts_sync,
   };
 }
 
@@ -1382,24 +1392,18 @@ export async function tasksPage(
           : `${sync.poison_count} mensagens inválidas ignoradas`,
       );
     }
+    if (sync?.paired && snap.shortcuts_sync?.blocked) {
+      notices.push(
+        snap.shortcuts_sync.warning ||
+          "Para sincronizar os atalhos do Todo, configure exatamente 3 horários distintos (00:00–23:59).",
+      );
+    }
     if (notices.length > 0) {
       syncBar.append(
         statusBanner({
           class: "tasks-sync-notice",
           text: notices.join(" · "),
           dedupeKey: "tasks:sync-notice",
-        }),
-      );
-    }
-    if (snap.todo_shortcuts_status?.blocked) {
-      const warningText =
-        snap.todo_shortcuts_status.warning ??
-        "Para sincronizar os atalhos do Todo, configure exatamente 3 horários distintos (00:00–23:59).";
-      syncBar.append(
-        statusBanner({
-          class: "tasks-sync-notice warn",
-          text: warningText,
-          dedupeKey: "tasks:shortcuts-sync-blocked",
         }),
       );
     }
@@ -3416,12 +3420,42 @@ export async function tasksPage(
     pageStatusBanner.el,
   );
 
+  const tasksPageEl = h(
+    "div",
+    { class: "tasks-page" },
+    pageHeader,
+    captureCard,
+    workspaceEl,
+    shortcutHintsBar,
+  );
+
+  const getInertTargets = (): HTMLElement[] => {
+    const targets: HTMLElement[] = [
+      mainCol,
+      pageHeader,
+      captureCard,
+      shortcutHintsBar,
+    ];
+    let current: HTMLElement | null = tasksPageEl;
+    while (current?.parentElement) {
+      const parent: HTMLElement = current.parentElement;
+      for (const child of Array.from(parent.children)) {
+        if (child !== current && !child.hasAttribute("data-live-region")) {
+          targets.push(child as HTMLElement);
+        }
+      }
+      if (typeof document !== "undefined" && parent === document.body) break;
+      current = parent;
+    }
+    return targets;
+  };
+
   const inspectorModalHost = createModalHost({
     container: inspectorSlot,
     role: "dialog",
     label: t("Task details"),
     semanticsWhileActive: true,
-    inertTargets: [mainCol, pageHeader, captureCard],
+    getInertTargets,
     shouldHandleEscape: () => !activeFieldsHandle?.hasOpenPopover(),
     onEscape: () => closeInspector(true),
   });
@@ -3471,16 +3505,7 @@ export async function tasksPage(
   narrowQuery?.addEventListener?.("change", onNarrowChange);
 
   clear(container);
-  container.append(
-    h(
-      "div",
-      { class: "tasks-page" },
-      pageHeader,
-      captureCard,
-      workspaceEl,
-      shortcutHintsBar,
-    ),
-  );
+  container.append(tasksPageEl);
 
   pruneStaleEditDrafts(snap.items);
   if (navTarget?.captureText !== undefined) {
@@ -3512,15 +3537,21 @@ export async function tasksPage(
     const inEditable =
       isEditableFocusTarget(e.target) || isEditableFocusTarget(activeEl);
 
+    const overlayOpen = isOverlayOrPopoverOpen(
+      activeFieldsHandle,
+      inspectorModalHost.isActive(),
+      mainCol,
+    );
+
     if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey) {
       const lowerMod = e.key.toLowerCase();
       if (lowerMod === "z") {
-        if (!undoAction || inEditable) return;
+        if (!undoAction || inEditable || overlayOpen) return;
         e.preventDefault();
         void executeUndo();
         return;
       }
-      if (!inEditable && !isOverlayOrPopoverOpen(activeFieldsHandle)) {
+      if (!inEditable && !overlayOpen) {
         if (lowerMod === "f" || e.code === "KeyF") {
           e.preventDefault();
           searchInput.focus();
@@ -3538,7 +3569,7 @@ export async function tasksPage(
 
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (inEditable) return;
-    if (isOverlayOrPopoverOpen(activeFieldsHandle)) {
+    if (overlayOpen) {
       if (e.key === "Escape" && activeFieldsHandle?.hasOpenPopover()) {
         e.preventDefault();
         activeFieldsHandle.closePopover(true);

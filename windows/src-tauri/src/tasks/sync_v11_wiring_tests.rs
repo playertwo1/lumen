@@ -308,6 +308,7 @@ fn make_note(id: &str, start_ms: u64, review: Review, comments: Vec<NoteComment>
         comment_hash: None,
         review,
         origin: Some("meeting".into()),
+        tags: Vec::new(),
         task_id: None,
         summary_edited: false,
         template_id: None,

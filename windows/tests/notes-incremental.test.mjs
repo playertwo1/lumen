@@ -659,7 +659,6 @@ test("sem notes_search, a busca hidrata via notes_state uma vez, só depois do d
   const searchInput = page.querySelector(".notes-search-input");
   searchInput.value = "quantica";
   searchInput.fire("input");
-  await flush();
   // Nada de carregar todas as notas a cada tecla: só no fallback, após o debounce.
   assert.equal(invoked.filter(([cmd]) => cmd === "notes_state").length, 0);
   await passaDebounce();

@@ -283,11 +283,6 @@ impl TaskStore {
         Ok(Some((prev_version, updated)))
     }
 
-    /// Relê os atalhos do disco, onde o sync grava os que chegam do celular.
-    pub fn reload_shortcut_settings(&mut self) {
-        self.shortcuts = load_shortcut_settings(&self.dir);
-    }
-
     pub fn shortcut_settings(&self) -> &TodoShortcutSettings {
         &self.shortcuts
     }

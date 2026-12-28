@@ -87,12 +87,12 @@ pub struct TaskReminderPayload {
 pub struct TasksSnapshot {
     pub items: Vec<TodoItem>,
     pub shortcuts: TodoShortcutSettings,
+    pub shortcuts_sync: TodoShortcutsSyncStatus,
     pub windows_notifications_available: bool,
     pub voice_ready: bool,
     pub recording: bool,
     pub quarantined_file: Option<String>,
     pub sync: TaskSyncStatus,
-    pub todo_shortcuts_status: TodoShortcutsSyncStatus,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -143,8 +143,14 @@ impl<H: EntityHandler> EntityHandler for NotifyingHandler<H> {
         self.inner.entity_type()
     }
 
-    fn apply(&self, envelope: &SyncEnvelopeV11, seq: u64, now_ms: i64) -> Result<bool, String> {
-        let applied = self.inner.apply(envelope, seq, now_ms)?;
+    fn apply(
+        &self,
+        envelope: &SyncEnvelopeV11,
+        seq: u64,
+        now_ms: i64,
+        store: &mut TaskStore,
+    ) -> Result<bool, String> {
+        let applied = self.inner.apply(envelope, seq, now_ms, store)?;
         if applied {
             let mut flags = self.dirty.lock().unwrap();
             match envelope.entity_type.as_str() {
@@ -161,6 +167,18 @@ impl<H: EntityHandler> EntityHandler for NotifyingHandler<H> {
             }
         }
         Ok(applied)
+    }
+
+    fn on_room_changed(&self, room: &str) -> Result<(), String> {
+        self.inner.on_room_changed(room)
+    }
+
+    fn on_peer_initial_sync_done(&self) -> Result<(), String> {
+        self.inner.on_peer_initial_sync_done()
+    }
+
+    fn evicts_outbox_on_apply(&self) -> bool {
+        self.inner.evicts_outbox_on_apply()
     }
 }
 
@@ -420,9 +438,6 @@ pub(crate) fn execute_sync_cycle_v11(
                 let LocalState { store, sync, v11 } = &mut *local;
                 let result = op(store, sync, v11);
                 let dirty = bundle.take_dirty();
-                if dirty.shortcuts_changed {
-                    store.reload_shortcut_settings();
-                }
                 (result, dirty)
             };
             // Mesmo com erro, o que já foi gravado vale.
@@ -435,6 +450,14 @@ pub(crate) fn execute_sync_cycle_v11(
 }
 
 impl LocalState {
+    fn load_at(dir: PathBuf) -> Self {
+        Self {
+            store: TaskStore::load_at(dir.clone()),
+            sync: SyncStore::load_at(dir.clone()),
+            v11: SyncV11Store::load_at(dir),
+        }
+    }
+
     fn create_and_enqueue(
         &mut self,
         input: CreateTaskInput,
@@ -842,11 +865,7 @@ pub fn reload_from_disk(app: &AppHandle) {
     let dir = folder();
     {
         let mut local = mgr.local.lock().unwrap();
-        *local = LocalState {
-            store: TaskStore::load_at(dir.clone()),
-            sync: SyncStore::load_at(dir.clone()),
-            v11: SyncV11Store::load_at(dir),
-        };
+        *local = LocalState::load_at(dir);
     }
     mgr.v11_bundle.reload_from_disk();
     purge_tombstones_if_due(app, &mgr, now_utc_ms(), true);
@@ -867,11 +886,7 @@ pub fn setup(app: &AppHandle) {
     let _ = APP.set(app.clone());
     let v11_bundle = SyncV11Bundle::load_at(dir.clone(), dir.clone(), personas_dir, notes_dir);
     let manager = Arc::new(TaskManager {
-        local: Mutex::new(LocalState {
-            store: TaskStore::load_at(dir.clone()),
-            sync: SyncStore::load_at(dir.clone()),
-            v11: SyncV11Store::load_at(dir),
-        }),
+        local: Mutex::new(LocalState::load_at(dir)),
         v11_bundle,
         voice: Mutex::new(None),
         fired: Mutex::new(HashMap::new()),
@@ -1380,7 +1395,7 @@ fn build_snapshot(app: &AppHandle, mgr: &TaskManager) -> TasksSnapshot {
     let creds = crate::phone_link::mailbox_credentials(app);
     let paired = creds.is_some();
     let mut room_changed = false;
-    let (items, shortcuts, quarantined_file, sync) = {
+    let (items, shortcuts, shortcuts_sync, quarantined_file, sync) = {
         let mut local = mgr.local.lock().unwrap();
         // Na restauração, a memória ainda é a de antes e não pode entrar na sala nova.
         if let Some((_, ref c)) = creds.as_ref().filter(|_| !mgr.sync_gate.is_paused()) {
@@ -1389,19 +1404,20 @@ fn build_snapshot(app: &AppHandle, mgr: &TaskManager) -> TasksSnapshot {
                 room_changed = changed;
             }
         }
+        let shortcuts_sync = mgr
+            .v11_bundle
+            .pref_store
+            .lock()
+            .unwrap()
+            .todo_shortcuts_status();
         (
             local.store.active_items(),
             local.store.shortcut_settings().clone(),
+            shortcuts_sync,
             local.store.quarantined_file().map(str::to_string),
             local.sync.status(paired),
         )
     };
-    let todo_shortcuts_status = mgr
-        .v11_bundle
-        .pref_store
-        .lock()
-        .unwrap()
-        .todo_shortcuts_status();
     if let Some((ref target, ref c)) = creds {
         let fp = SyncRuntimeState::creds_fingerprint(target, c);
         let creds_changed = {
@@ -1428,12 +1444,12 @@ fn build_snapshot(app: &AppHandle, mgr: &TaskManager) -> TasksSnapshot {
     TasksSnapshot {
         items,
         shortcuts,
+        shortcuts_sync,
         windows_notifications_available,
         voice_ready: speech::is_ready(),
         recording,
         quarantined_file,
         sync,
-        todo_shortcuts_status,
     }
 }
 
@@ -2156,6 +2172,7 @@ pub fn tasks_save_shortcut_settings(
         let _ = mgr.sync_wake_tx.send(());
     }
     emit_tasks_changed(&app);
+    emit_task_sync_state(&app, &mgr);
     Ok(saved)
 }
 
@@ -2471,11 +2488,7 @@ mod tests {
     #[test]
     fn local_state_enqueues_all_mutations_and_recurrence_two_entries() {
         let dir = temp_dir("mutations");
-        let mut local = LocalState {
-            store: TaskStore::load_at(dir.clone()),
-            sync: SyncStore::load_at(dir.clone()),
-            v11: SyncV11Store::load_at(dir.clone()),
-        };
+        let mut local = LocalState::load_at(dir.clone());
         let t0 = 1_763_120_000_000i64;
         let created = local
             .create_and_enqueue(
@@ -2641,11 +2654,7 @@ mod tests {
     fn local_state_resolve_conflict_updates_item_and_clears_conflict() {
         let dir = temp_dir("conflict");
         let (target, creds) = test_creds(9);
-        let mut local = LocalState {
-            store: TaskStore::load_at(dir.clone()),
-            sync: SyncStore::load_at(dir.clone()),
-            v11: SyncV11Store::load_at(dir.clone()),
-        };
+        let mut local = LocalState::load_at(dir.clone());
         let t0 = 1_763_120_000_000i64;
         let created = local
             .create_and_enqueue(
@@ -2789,11 +2798,7 @@ mod tests {
     #[test]
     fn plain_task_from_note_has_no_schedule_and_is_enqueued() {
         let dir = temp_dir("plain");
-        let mut local = LocalState {
-            store: TaskStore::load_at(dir.clone()),
-            sync: SyncStore::load_at(dir.clone()),
-            v11: SyncV11Store::load_at(dir.clone()),
-        };
+        let mut local = LocalState::load_at(dir.clone());
         let item = local
             .create_and_enqueue(
                 plain_task_input("Enviar proposta".into()),

@@ -191,12 +191,12 @@ export interface TodoShortcutsSyncStatus {
 export interface TasksSnapshot {
   items: TodoItem[];
   shortcuts: TodoShortcutSettings;
+  shortcuts_sync?: TodoShortcutsSyncStatus;
   windows_notifications_available: boolean;
   voice_ready: boolean;
   recording: boolean;
   quarantined_file: string | null;
   sync?: TaskSyncStatus;
-  todo_shortcuts_status?: TodoShortcutsSyncStatus;
 }
 
 export interface TaskReminderPayload {

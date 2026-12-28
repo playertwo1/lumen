@@ -11,6 +11,7 @@ pub mod builder;
 pub mod default_personas;
 #[cfg(windows)]
 mod export;
+pub mod import;
 pub mod personas;
 pub mod proactive_cues;
 pub mod templates;
@@ -129,9 +130,12 @@ pub struct Note {
     /// Revisar / Manter / Arquivar. Só local: não entra no envelope de sync.
     #[serde(default)]
     pub review: Review,
-    /// De onde a nota veio: "text", "voice" ou "meeting". Ausente em notas antigas.
+    /// De onde a nota veio: "text", "voice", "meeting" ou "import". Ausente em notas antigas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// Tags extraídas de frontmatter YAML ou atribuídas à nota. Ausente em notas antigas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// Tarefa criada a partir da nota inteira (chave de idempotência).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
@@ -814,6 +818,7 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         comment_hash: None,
         review: Review::None,
         origin: Some(if idea { "voice" } else { "meeting" }.to_string()),
+        tags: Vec::new(),
         task_id: None,
         summary_edited: false,
         template_id: None,
@@ -1508,6 +1513,51 @@ fn create_text_note_record(
         comment_hash: None,
         review: Review::Pending,
         origin: Some("text".to_string()),
+        tags: Vec::new(),
+        task_id: None,
+        summary_edited: false,
+        template_id: None,
+        audio_notice: None,
+        linked_note_ids: Vec::new(),
+    }
+}
+
+fn create_imported_note_record(
+    id: String,
+    parsed: &import::ParsedImportFile,
+    me_name: String,
+) -> Note {
+    Note {
+        id,
+        title: parsed.title.clone(),
+        title_edited: parsed.title_edited,
+        start: parsed.start_ms,
+        end: Some(parsed.start_ms),
+        app: Some(format!("Importado de {}", parsed.file_name)),
+        status: Status::Ready,
+        speakers: vec![Speaker {
+            id: builder::ME.to_string(),
+            name: me_name,
+            color: 0,
+            is_me: true,
+        }],
+        lines: vec![Line {
+            id: "l1".to_string(),
+            speaker: builder::ME.to_string(),
+            start: 0.0,
+            end: 0.0,
+            text: parsed.body.clone(),
+        }],
+        summary: None,
+        key_points: Vec::new(),
+        todos: Vec::new(),
+        error: None,
+        start_local: parsed.start_local.clone(),
+        comments: Vec::new(),
+        comment_hash: None,
+        review: Review::Pending,
+        origin: Some("import".to_string()),
+        tags: parsed.tags.clone(),
         task_id: None,
         summary_edited: false,
         template_id: None,
@@ -2088,6 +2138,8 @@ pub struct NoteSummary {
     pub review: Review,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub comment_count: usize,
 }
 
@@ -2145,6 +2197,7 @@ fn list_notes(notes: &[Note], recording: Option<String>, working: Vec<String>) -
                 todos: n.todos.clone(),
                 review: n.review,
                 origin: n.origin.clone(),
+                tags: n.tags.clone(),
                 comment_count: n.comments.len(),
             })
             .collect(),
@@ -2525,6 +2578,9 @@ fn best_match_in_note(
 
     // Nunca inclui `note.error` ou `note.audio_notice` na busca ou no snippet.
     consider(90, "title", None, &note.title);
+    for tag in &note.tags {
+        consider(80, "tag", None, tag);
+    }
     if let Some(summary) = note.summary.as_deref() {
         consider(75, "summary", None, summary);
     }
@@ -2555,13 +2611,17 @@ fn best_match_in_note(
 
 fn note_matches_all_terms(note: &Note, terms: &[&str]) -> bool {
     let mut parts: Vec<&str> = Vec::with_capacity(
-        4 + note.key_points.len()
+        4 + note.tags.len()
+            + note.key_points.len()
             + note.todos.len()
             + note.speakers.len()
             + note.lines.len()
             + note.comments.len() * 2,
     );
     parts.push(&note.title);
+    for tag in &note.tags {
+        parts.push(tag);
+    }
     if let Some(summary) = note.summary.as_deref() {
         parts.push(summary);
     }
@@ -3674,6 +3734,117 @@ pub async fn notes_export(
         .map_err(|error| error.to_string())?
 }
 
+/// Importa arquivos `.md`, `.markdown` e `.txt` pelo seletor nativo ou por arrastar e soltar.
+#[tauri::command]
+pub async fn notes_import_files(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    taker: State<'_, Arc<NoteTaker>>,
+    paths: Option<Vec<String>>,
+) -> Result<Option<import::NotesImportSummary>, String> {
+    crate::window_guard::only_hub_with_error(
+        &window,
+        "Abra o Anotador no Lumen para importar notas.",
+    )?;
+
+    let selected_paths: Vec<PathBuf> = match paths {
+        Some(raw) => raw
+            .into_iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .collect(),
+        None => {
+            let picked = rfd::AsyncFileDialog::new()
+                .set_parent(&window)
+                .set_title("Importar notas em Markdown")
+                .add_filter("Markdown e texto", &["md", "markdown", "txt"])
+                .pick_files()
+                .await;
+            let Some(handles) = picked else {
+                return Ok(None);
+            };
+            handles
+                .into_iter()
+                .map(|handle| handle.path().to_path_buf())
+                .collect()
+        }
+    };
+
+    if selected_paths.is_empty() {
+        return Ok(None);
+    }
+
+    let now = now_ms();
+    let stamp = local_stamp();
+    let (parsed_files, mut skipped) = tauri::async_runtime::spawn_blocking(move || {
+        import::read_and_parse_batch(&selected_paths, now, &stamp)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+
+    let me_name = t("Me");
+    let mut saved_notes: Vec<Note> = Vec::with_capacity(parsed_files.len());
+    let mut imported: Vec<import::ImportedNoteInfo> = Vec::with_capacity(parsed_files.len());
+    let mut ai_candidates: Vec<(String, usize)> = Vec::new();
+
+    for parsed in parsed_files {
+        let id = crate::flow::text::new_id();
+        let body_chars = parsed.body.chars().count();
+        let note = create_imported_note_record(id.clone(), &parsed, me_name.clone());
+        match taker.save(&note) {
+            Ok(()) => {
+                imported.push(import::ImportedNoteInfo {
+                    id: id.clone(),
+                    title: note.title.clone(),
+                    file_name: parsed.file_name,
+                    tags: note.tags.clone(),
+                });
+                ai_candidates.push((id, body_chars));
+                saved_notes.push(note);
+            }
+            Err(_) => {
+                skipped.push(import::SkippedImportFile {
+                    file_name: parsed.file_name,
+                    reason: "não foi possível salvar a nota".to_string(),
+                });
+            }
+        }
+    }
+
+    if !saved_notes.is_empty() {
+        let changed_payload = if saved_notes.len() == 1 {
+            saved_notes[0].id.clone()
+        } else {
+            String::new()
+        };
+        {
+            let mut notes = taker.notes.lock_or_recover();
+            for note in saved_notes.into_iter().rev() {
+                notes.insert(0, note);
+            }
+        }
+        let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &changed_payload);
+
+        if import::should_trigger_import_auto_ai(ai_candidates.len()) {
+            let bg_app = app.clone();
+            std::thread::spawn(move || {
+                let engine = crate::flow::get(&bg_app)
+                    .map(|f| f.store.lock_or_recover().prefs.summary_engine)
+                    .unwrap_or_default();
+                for (note_id, body_chars) in ai_candidates {
+                    if engine != SummaryEngine::Off && body_chars >= 40 {
+                        summarize(&bg_app, &note_id, None, None);
+                    }
+                    maybe_generate_auto_comments(&bg_app, &note_id, false);
+                }
+            });
+        }
+    }
+
+    Ok(Some(import::NotesImportSummary { imported, skipped }))
+}
+
 #[cfg(test)]
 mod auto_stop_tests {
     use super::*;
@@ -4761,6 +4932,7 @@ mod inline_edit_and_templates_tests {
             comment_hash: None,
             review: Review::None,
             origin: Some("voice".into()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,
@@ -5267,6 +5439,47 @@ mod search_tests {
             },
         );
         assert!(invalid_date.is_empty());
+    }
+
+    #[test]
+    fn imported_note_preserves_tags_origin_and_legacy_json_compatibility() {
+        let legacy_json = r#"{
+            "id": "legacy-no-tags",
+            "title": "Nota antiga",
+            "start": 1000,
+            "status": "ready",
+            "speakers": [],
+            "lines": []
+        }"#;
+        let legacy: Note = serde_json::from_str(legacy_json).unwrap();
+        assert!(legacy.tags.is_empty());
+        let serialized_legacy = serde_json::to_string(&legacy).unwrap();
+        assert!(!serialized_legacy.contains("\"tags\""));
+
+        let parsed = import::parse_markdown_content(
+            std::path::Path::new("arquitetura-q3.md"),
+            "---\ntitle: Arquitetura Q3\ntags: [arquitetura, produto]\ndate: 2026-07-15 14:32\n---\n\nCorpo limpo.",
+            2000,
+            "2026-07-15 14:32",
+        )
+        .unwrap();
+        let note = create_imported_note_record("imp-1".into(), &parsed, "Eu".into());
+        assert_eq!(note.origin.as_deref(), Some("import"));
+        assert_eq!(note.status, Status::Ready);
+        assert_eq!(note.title, "Arquitetura Q3");
+        assert_eq!(note.tags, vec!["arquitetura", "produto"]);
+        assert_eq!(note.lines.len(), 1);
+        assert_eq!(note.lines[0].text, "Corpo limpo.");
+
+        let tag_hits = search_notes(
+            &[note],
+            &NotesSearchQuery {
+                query: "arquitetura".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(tag_hits.len(), 1);
+        assert_eq!(tag_hits[0].id, "imp-1");
     }
 
     #[test]

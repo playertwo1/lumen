@@ -149,7 +149,7 @@ test("notesPage: botão de notas anteriores fica oculto sem peer_info com note e
   }
 });
 
-test("tasksPage: exibe aviso quando todo_shortcuts_status indica bloqueio", async () => {
+test("tasksPage: exibe aviso quando shortcuts_sync indica bloqueio", async () => {
   internals.invoke = async (cmd) => {
     if (cmd === "tasks_state") {
       return {
@@ -177,7 +177,7 @@ test("tasksPage: exibe aviso quando todo_shortcuts_status indica bloqueio", asyn
           conflicts: [],
           unsynced_item_ids: [],
         },
-        todo_shortcuts_status: {
+        shortcuts_sync: {
           blocked: true,
           warning:
             "Para sincronizar os atalhos do Todo, configure exatamente 3 horários distintos (00:00–23:59).",
