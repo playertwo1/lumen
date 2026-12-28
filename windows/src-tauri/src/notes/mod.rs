@@ -625,6 +625,13 @@ pub fn apply_remote_ops(app: &AppHandle, ops: &[RemoteNoteOp]) {
                 crate::log::line("notes: could not save a synced comment");
             }
         }
+        let mut trashed = taker.trashed.lock_or_recover();
+        let trash_root = trash_folder_in(&folder());
+        for i in merge_remote_ops(&mut trashed, ops) {
+            if persist_note(&trash_root.join(&trashed[i].id), &trashed[i]).is_err() {
+                crate::log::line("notes: could not save a synced comment in trash");
+            }
+        }
     }
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
 }
@@ -3530,30 +3537,58 @@ fn purge_note_from_trash(
 struct EmptyTrashOutcome {
     removed: usize,
     purged_ids: Vec<String>,
+    first_error: Option<String>,
 }
 
-fn empty_trash_dir(
+fn empty_trash_dir_with(
     notes_root: &std::path::Path,
     trashed: &mut Vec<Note>,
-) -> Result<EmptyTrashOutcome, String> {
+    mut delete_dir: impl FnMut(&std::path::Path) -> Result<(), String>,
+) -> EmptyTrashOutcome {
     let trash_root = trash_folder_in(notes_root);
     let mut removed = 0usize;
     let mut purged_ids: Vec<String> = Vec::new();
+    let mut failed_ids: HashSet<String> = HashSet::new();
+    let mut first_error: Option<String> = None;
     let ids: Vec<String> = trashed.iter().map(|n| n.id.clone()).collect();
     for id in ids {
-        delete_note_dir(&trash_root.join(&id))?;
-        trashed.retain(|n| n.id != id);
-        purged_ids.push(id);
-        removed += 1;
+        match delete_dir(&trash_root.join(&id)) {
+            Ok(()) => {
+                trashed.retain(|n| n.id != id);
+                purged_ids.push(id);
+                removed += 1;
+            }
+            Err(err) => {
+                failed_ids.insert(id);
+                if first_error.is_none() {
+                    first_error = Some(err);
+                }
+            }
+        }
     }
     if let Ok(entries) = std::fs::read_dir(&trash_root) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {
-                delete_note_dir(&path)?;
-                if let Some(name) = entry.file_name().to_str() {
-                    if is_valid_note_id(name) && !purged_ids.iter().any(|id| id == name) {
-                        purged_ids.push(name.to_string());
+                let name_opt = entry.file_name().to_str().map(|s| s.to_string());
+                if name_opt
+                    .as_deref()
+                    .is_some_and(|name| failed_ids.contains(name))
+                {
+                    continue;
+                }
+                match delete_dir(&path) {
+                    Ok(()) => {
+                        if let Some(name) = name_opt {
+                            if is_valid_note_id(&name) && !purged_ids.iter().any(|id| id == &name) {
+                                purged_ids.push(name);
+                            }
+                        }
+                    }
+                    Err(err) => {
+                        if first_error.is_none() {
+                            first_error = Some(err);
+                        }
                     }
                 }
             } else {
@@ -3561,10 +3596,15 @@ fn empty_trash_dir(
             }
         }
     }
-    Ok(EmptyTrashOutcome {
+    EmptyTrashOutcome {
         removed,
         purged_ids,
-    })
+        first_error,
+    }
+}
+
+fn empty_trash_dir(notes_root: &std::path::Path, trashed: &mut Vec<Note>) -> EmptyTrashOutcome {
+    empty_trash_dir_with(notes_root, trashed, delete_note_dir)
 }
 
 #[tauri::command]
@@ -3631,12 +3671,18 @@ pub fn notes_purge(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String) -> 
 pub fn notes_empty_trash(app: AppHandle, taker: State<Arc<NoteTaker>>) -> Result<usize, String> {
     let outcome = {
         let mut trashed = taker.trashed.lock_or_recover();
-        empty_trash_dir(&folder(), &mut trashed)?
+        empty_trash_dir(&folder(), &mut trashed)
     };
+    let any_purged = !outcome.purged_ids.is_empty();
     for id in outcome.purged_ids {
         crate::tasks::sync_hook_note_deleted(&app, &id);
     }
-    let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
+    if any_purged || outcome.removed > 0 || outcome.first_error.is_none() {
+        let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
+    }
+    if let Some(err) = outcome.first_error {
+        return Err(err);
+    }
     Ok(outcome.removed)
 }
 
@@ -6405,7 +6451,8 @@ mod trash_tests {
         assert!(!trash_root.join("n-r1").exists());
         assert_eq!(loaded.len(), 1);
 
-        let outcome = empty_trash_dir(&root, &mut loaded).unwrap();
+        let outcome = empty_trash_dir(&root, &mut loaded);
+        assert!(outcome.first_error.is_none());
         assert_eq!(outcome.removed, 1);
         assert_eq!(outcome.purged_ids, vec!["n-r2".to_string()]);
         assert!(loaded.is_empty());
@@ -6684,7 +6731,8 @@ mod trash_tests {
         }
 
         // Esvaziar lixeira remove n-sync-3 e devolve seu ID para enfileirar o tombstone.
-        let emptied = empty_trash_dir(&root, &mut remaining).unwrap();
+        let emptied = empty_trash_dir(&root, &mut remaining);
+        assert!(emptied.first_error.is_none());
         assert_eq!(emptied.purged_ids, vec!["n-sync-3".to_string()]);
         for id in emptied.purged_ids {
             assert!(ns
@@ -6697,6 +6745,140 @@ mod trash_tests {
         assert!(receiver.tombstones.contains("n-sync-1"));
         assert!(receiver.tombstones.contains("n-sync-2"));
         assert!(receiver.tombstones.contains("n-sync-3"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn empty_trash_partial_failure_returns_purged_ids_keeps_failed_and_retries() {
+        use crate::tasks::sync_notes::NoteSyncStore;
+        use crate::tasks::sync_v11::SyncV11Store;
+
+        let root = temp_notes_root("empty-trash-partial-failure");
+        let sync_dir = root.join("sync-state");
+        let now_u64 = 1_766_000_000_000u64;
+        let now_i64 = now_u64 as i64;
+
+        let mut active = vec![
+            sample_note("n-part-1", "Nota 1", Status::Ready),
+            sample_note("n-part-2", "Nota 2 em uso", Status::Ready),
+            sample_note("n-part-3", "Nota 3", Status::Ready),
+        ];
+        for n in &mut active {
+            n.start = now_u64 - 60_000;
+            persist_note(&root.join(&n.id), n).unwrap();
+        }
+        let mut trashed = Vec::new();
+
+        let mut v11 = SyncV11Store::load_at(sync_dir.clone());
+        let mut ns = NoteSyncStore::load_at(sync_dir);
+        for n in &active {
+            assert!(ns
+                .enqueue_note_upsert(n, &mut v11, "dev-pc-01", now_i64)
+                .unwrap());
+            v11.remove_outbox_entity("note", &n.id);
+        }
+
+        for id in ["n-part-1", "n-part-2", "n-part-3"] {
+            move_note_to_trash(&root, &mut active, &mut trashed, id, now_u64 + 1_000).unwrap();
+        }
+        let trash_root = trash_folder_in(&root);
+
+        // Primeira tentativa: pasta da segunda nota falha (em uso), mas 1ª e 3ª são removidas
+        // e retornadas em purged_ids para enfileirar suas marcas de exclusão.
+        let partial = empty_trash_dir_with(&root, &mut trashed, |path| {
+            if path.file_name().and_then(|n| n.to_str()) == Some("n-part-2") {
+                Err("pasta em uso".into())
+            } else {
+                delete_note_dir(path)
+            }
+        });
+        assert_eq!(partial.first_error.as_deref(), Some("pasta em uso"));
+        assert_eq!(partial.removed, 2);
+        assert_eq!(
+            partial.purged_ids,
+            vec!["n-part-1".to_string(), "n-part-3".to_string()]
+        );
+        assert!(!trash_root.join("n-part-1").exists());
+        assert!(trash_root.join("n-part-2").exists());
+        assert!(!trash_root.join("n-part-3").exists());
+        assert_eq!(
+            trashed.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
+            vec!["n-part-2"]
+        );
+
+        for id in &partial.purged_ids {
+            assert!(ns
+                .enqueue_note_delete(id, &mut v11, "dev-pc-01", now_i64 + 2_000)
+                .unwrap());
+        }
+        assert!(ns.is_deleted("n-part-1"));
+        assert!(!ns.is_deleted("n-part-2"));
+        assert!(ns.is_deleted("n-part-3"));
+
+        // Nova tentativa (pasta liberada): remove n-part-2 e devolve seu ID em purged_ids.
+        let retry = empty_trash_dir(&root, &mut trashed);
+        assert!(retry.first_error.is_none());
+        assert_eq!(retry.removed, 1);
+        assert_eq!(retry.purged_ids, vec!["n-part-2".to_string()]);
+        assert!(trashed.is_empty());
+        assert!(!trash_root.join("n-part-2").exists());
+
+        for id in &retry.purged_ids {
+            assert!(ns
+                .enqueue_note_delete(id, &mut v11, "dev-pc-01", now_i64 + 3_000)
+                .unwrap());
+        }
+        assert!(ns.is_deleted("n-part-2"));
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remote_comments_on_trashed_note_are_reflected_after_restore() {
+        let root = temp_notes_root("remote-comments-trashed");
+        let now = 2_000_000_000_000u64;
+        let mut note = sample_note("n-cmt-trash", "Nota com comentários", Status::Ready);
+        note.comments.push(personas::NoteComment {
+            id: "cmt-existing".into(),
+            character_id: "user".into(),
+            character_name: "Dono".into(),
+            author_kind: "user".into(),
+            content: "Comentário inicial".into(),
+            reply_to_id: None,
+            created_at: now - 10_000,
+        });
+        persist_note(&root.join(&note.id), &note).unwrap();
+        let mut active = vec![note];
+        let mut trashed = Vec::new();
+
+        move_note_to_trash(&root, &mut active, &mut trashed, "n-cmt-trash", now).unwrap();
+        let ops = [
+            RemoteNoteOp::AddComment {
+                note_id: "n-cmt-trash".into(),
+                comment: personas::NoteComment {
+                    id: "cmt-phone".into(),
+                    character_id: "user".into(),
+                    character_name: "Dono".into(),
+                    author_kind: "user".into(),
+                    content: "Criado no celular enquanto na lixeira".into(),
+                    reply_to_id: None,
+                    created_at: now + 1_000,
+                },
+            },
+            RemoteNoteOp::DeleteComment {
+                note_id: "n-cmt-trash".into(),
+                comment_id: "cmt-existing".into(),
+            },
+        ];
+        let touched = merge_remote_ops(&mut trashed, &ops);
+        assert_eq!(touched, HashSet::from([0]));
+        persist_note(&trash_folder_in(&root).join(&trashed[0].id), &trashed[0]).unwrap();
+
+        let restored =
+            restore_note_from_trash(&root, &mut active, &mut trashed, "n-cmt-trash").unwrap();
+        let ids: Vec<&str> = restored.comments.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["cmt-phone"]);
 
         let _ = std::fs::remove_dir_all(&root);
     }
