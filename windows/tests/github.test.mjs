@@ -19,12 +19,14 @@ import {
   lastWeeks,
   mainCISummary,
   myPRsValue,
+  nearestInColumn,
   profileUrl,
   readActivity,
   readPulse,
   readStats,
   safeGitHubUrl,
   shortRepo,
+  stepContributionGrid,
   totalLabel,
   weekColumn,
   worstCI,
@@ -109,6 +111,115 @@ test("the grid shows 23 weeks, Sunday on top, gaps where a day is missing", () =
     weekColumn([day("2026-01-14", 1, 1, 3)]).map((d) => d?.weekday ?? null),
     [null, null, null, 3, null, null, null],
   );
+});
+
+test("nearestInColumn finds exact hits, clamps to nearest populated row, and handles empty or out-of-range columns", () => {
+  const mkSlot = (col, row, date) => ({
+    col,
+    row,
+    day: day(date, 1, 1, row),
+  });
+  const col0 = [
+    null,
+    mkSlot(0, 1, "2026-01-06"),
+    null,
+    null,
+    null,
+    mkSlot(0, 5, "2026-01-10"),
+    null,
+  ];
+  const col1 = [null, null, null, null, null, null, null];
+  const columns = [col0, col1];
+
+  // Exact match
+  assert.equal(nearestInColumn(columns, 0, 1), col0[1]);
+  assert.equal(nearestInColumn(columns, 0, 5), col0[5]);
+
+  // Nearest clamping
+  assert.equal(nearestInColumn(columns, 0, 0), col0[1]);
+  assert.equal(nearestInColumn(columns, 0, 2), col0[1]);
+  assert.equal(nearestInColumn(columns, 0, 4), col0[5]);
+  assert.equal(nearestInColumn(columns, 0, 6), col0[5]);
+
+  // Equidistant tie (row 3 is distance 2 from both row 1 and row 5): prefers earlier row
+  assert.equal(nearestInColumn(columns, 0, 3), col0[1]);
+
+  // Empty column and out-of-bounds indices
+  assert.equal(nearestInColumn(columns, 1, 3), null);
+  assert.equal(nearestInColumn(columns, -1, 0), null);
+  assert.equal(nearestInColumn(columns, 2, 0), null);
+});
+
+test("stepContributionGrid handles 6-key navigation, sparse weeks, clamping, bounds, empty grids, and unknown keys", () => {
+  const buildGrid = (weeks) => {
+    const columns = [];
+    const flatDays = [];
+    for (let col = 0; col < weeks.length; col++) {
+      const days = weekColumn(weeks[col]);
+      const slots = [];
+      for (let row = 0; row < days.length; row++) {
+        const d = days[row];
+        if (!d) {
+          slots.push(null);
+          continue;
+        }
+        const slot = { col, row, day: d };
+        slots.push(slot);
+        flatDays.push(slot);
+      }
+      columns.push(slots);
+    }
+    return { columns, flatDays };
+  };
+
+  // Sparse grid: week 0 has rows 1 & 5; week 1 is completely empty; week 2 has row 4 only
+  const grid = buildGrid([
+    [day("2026-01-06", 1, 1, 1), day("2026-01-10", 2, 1, 5)],
+    [],
+    [day("2026-01-23", 5, 2, 4)],
+  ]);
+  const [d0, d1, d2] = grid.flatDays;
+
+  // ArrowRight skips empty column 1 and clamps to row 4 in column 2
+  assert.equal(stepContributionGrid(grid, d0, "ArrowRight"), d2);
+  // ArrowRight at rightmost populated column stays on current
+  assert.equal(stepContributionGrid(grid, d2, "ArrowRight"), d2);
+
+  // ArrowLeft skips empty column 1 and clamps row 4 to nearest row 5 (distance 1 vs 3)
+  assert.equal(stepContributionGrid(grid, d2, "ArrowLeft"), d1);
+  // ArrowLeft at leftmost populated column stays on current
+  assert.equal(stepContributionGrid(grid, d0, "ArrowLeft"), d0);
+
+  // ArrowDown / ArrowUp step through flatDays and clamp at bounds
+  assert.equal(stepContributionGrid(grid, d0, "ArrowDown"), d1);
+  assert.equal(stepContributionGrid(grid, d1, "ArrowDown"), d2);
+  assert.equal(stepContributionGrid(grid, d2, "ArrowDown"), d2);
+  assert.equal(stepContributionGrid(grid, d2, "ArrowUp"), d1);
+  assert.equal(stepContributionGrid(grid, d1, "ArrowUp"), d0);
+  assert.equal(stepContributionGrid(grid, d0, "ArrowUp"), d0);
+
+  // Home / End jump to first and last populated slots
+  assert.equal(stepContributionGrid(grid, d1, "Home"), d0);
+  assert.equal(stepContributionGrid(grid, d0, "End"), d2);
+
+  // Non-navigation keys return null so callers keep their own handling
+  for (const key of ["Enter", " ", "Escape", "Tab", "a"]) {
+    assert.equal(stepContributionGrid(grid, d1, key), null);
+  }
+
+  // Empty grid returns null safely without throwing
+  const emptyGrid = { columns: [], flatDays: [] };
+  for (const key of [
+    "ArrowRight",
+    "ArrowLeft",
+    "ArrowDown",
+    "ArrowUp",
+    "Home",
+    "End",
+    "Enter",
+  ]) {
+    assert.equal(stepContributionGrid(emptyGrid, d0, key), null);
+  }
 });
 
 test("contribution levels map to GitHub's greens", () => {
