@@ -3868,6 +3868,48 @@ button.hub-icon.notes-rename-btn:hover:not(:disabled) {
   flex: 1 1 180px;
 }
 
+.notes-trash-utility {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.notes-trash-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 2px 8px;
+  border-bottom: 1px solid var(--hub-line);
+}
+
+.notes-trash-count {
+  font-size: 12px;
+  color: var(--hub-secondary);
+}
+
+button.hub-btn.small.danger.notes-empty-trash-btn {
+  padding: 3px 8px;
+  font-size: 12px;
+}
+
+.notes-undo-bar {
+  margin-bottom: 14px;
+}
+
+.notes-trash-notice {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--hub-surface);
+  border: 1px solid var(--hub-line);
+  color: var(--hub-secondary);
+}
+
+.notes-doc-title-readonly {
+  cursor: default;
+}
+
 .notes-export-status {
   overflow-wrap: anywhere;
 }

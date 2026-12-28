@@ -314,6 +314,7 @@ fn make_note(id: &str, start_ms: u64, review: Review, comments: Vec<NoteComment>
         template_id: None,
         audio_notice: None,
         linked_note_ids: Vec::new(),
+        deleted_at: None,
     }
 }
 

@@ -145,18 +145,27 @@ impl NoteCommentSyncStore {
         prune_tombstone_map(&mut self.state.tombstones, now_ms, |tomb| &tomb.deleted_at)
     }
 
-    fn note_json_path(&self, note_id: &str) -> PathBuf {
-        self.notes_dir.join(note_id).join("note.json")
+    fn resolve_note_dir(&self, note_id: &str) -> Option<PathBuf> {
+        let active_dir = self.notes_dir.join(note_id);
+        if active_dir.join("note.json").is_file() {
+            return Some(active_dir);
+        }
+        let trash_dir = self.notes_dir.join(".trash").join(note_id);
+        if trash_dir.join("note.json").is_file() {
+            return Some(trash_dir);
+        }
+        None
     }
 
-    fn load_note_from_disk(&self, note_id: &str) -> Option<Note> {
-        let text = fs::read_to_string(self.note_json_path(note_id)).ok()?;
-        serde_json::from_str::<Note>(&text).ok()
+    fn load_note_from_disk(&self, note_id: &str) -> Option<(PathBuf, Note)> {
+        let dir = self.resolve_note_dir(note_id)?;
+        let text = fs::read_to_string(dir.join("note.json")).ok()?;
+        let note = serde_json::from_str::<Note>(&text).ok()?;
+        Some((dir, note))
     }
 
-    fn save_note_to_disk(&self, note: &Note) -> Result<(), String> {
-        let dir = self.notes_dir.join(&note.id);
-        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    fn save_note_to_dir(&self, dir: &Path, note: &Note) -> Result<(), String> {
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
         let bytes = serde_json::to_vec_pretty(note).map_err(|e| e.to_string())?;
         write_atomic(&dir.join("note.json"), &bytes)
     }
@@ -396,14 +405,14 @@ impl NoteCommentSyncStore {
             self.persist()?;
             return Ok(false);
         };
-        let Some(mut note) = self.load_note_from_disk(&wire.note_id) else {
+        let Some((note_dir, mut note)) = self.load_note_from_disk(&wire.note_id) else {
             return Ok(false);
         };
 
         let already_in_note = note.comments.iter().any(|c| c.id == wire.id);
         if !already_in_note {
             note.comments.push(local_user_comment(&wire, created_ms));
-            self.save_note_to_disk(&note)?;
+            self.save_note_to_dir(&note_dir, &note)?;
         }
 
         self.state.known_ids.insert(wire.id.clone());
@@ -430,11 +439,11 @@ impl NoteCommentSyncStore {
             return Ok(false);
         }
 
-        if let Some(mut note) = self.load_note_from_disk(&note_id) {
+        if let Some((note_dir, mut note)) = self.load_note_from_disk(&note_id) {
             let before = note.comments.len();
             note.comments.retain(|c| c.id != tomb.id);
             if note.comments.len() != before {
-                self.save_note_to_disk(&note)?;
+                self.save_note_to_dir(&note_dir, &note)?;
             }
         }
 
@@ -632,6 +641,7 @@ mod tests {
             template_id: None,
             audio_notice: None,
             linked_note_ids: Vec::new(),
+            deleted_at: None,
         }
     }
 
@@ -1272,6 +1282,98 @@ mod tests {
             .apply_remote_envelope(&env_for_deleted_note, &note_sync, now_ms + 110)
             .unwrap());
         assert!(!cmt_sync.has_known("cmt-late"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_comment_create_and_delete_apply_to_trashed_note_in_place() {
+        let dir = temp_dir("trashed_note_comments");
+        let notes_dir = dir.join("notes");
+        let trash_note_dir = notes_dir.join(".trash").join("note-in-trash");
+        fs::create_dir_all(&trash_note_dir).unwrap();
+        let now_ms: i64 = 1_766_232_000_000;
+
+        let mut note = make_note(
+            "note-in-trash",
+            now_ms as u64 - 60_000,
+            vec![NoteComment {
+                id: "cmt-old".to_string(),
+                character_id: "user".to_string(),
+                character_name: "Dono".to_string(),
+                author_kind: "user".to_string(),
+                content: "Comentário antes da lixeira".to_string(),
+                reply_to_id: None,
+                created_at: now_ms as u64 - 30_000,
+            }],
+        );
+        note.deleted_at = Some(now_ms as u64 - 5_000);
+        fs::write(
+            trash_note_dir.join("note.json"),
+            serde_json::to_vec_pretty(&note).unwrap(),
+        )
+        .unwrap();
+
+        let note_sync = NoteSyncStore::load_at(dir.clone());
+        let mut cmt_sync = NoteCommentSyncStore::load_at(dir.clone(), notes_dir.clone());
+
+        let create_env = SyncEnvelopeV11 {
+            contract_version: 1,
+            mutation_id: "mut-trash-create".to_string(),
+            device_id: "dev-phone-01".to_string(),
+            origin_role: OriginRole::Phone,
+            entity_type: "note_comment".to_string(),
+            entity_id: "cmt-from-phone".to_string(),
+            base_version: 0,
+            new_version: 1,
+            updated_at: "2026-12-20T12:25:00.000Z".to_string(),
+            payload: serde_json::json!({
+                "id": "cmt-from-phone",
+                "note_id": "note-in-trash",
+                "character_id": "user",
+                "character_name": "Dono",
+                "author_kind": "user",
+                "content": "Comentário feito no celular",
+                "reply_to_id": null,
+                "created_at": "2026-12-20T12:25:00.000Z",
+                "version": 1,
+                "deleted_at": null
+            }),
+            chunk: None,
+        };
+        assert!(cmt_sync
+            .apply_remote_envelope(&create_env, &note_sync, now_ms)
+            .unwrap());
+
+        let delete_env = SyncEnvelopeV11 {
+            contract_version: 1,
+            mutation_id: "mut-trash-delete".to_string(),
+            device_id: "dev-phone-01".to_string(),
+            origin_role: OriginRole::Phone,
+            entity_type: "note_comment".to_string(),
+            entity_id: "cmt-old".to_string(),
+            base_version: 1,
+            new_version: 2,
+            updated_at: "2026-12-20T12:26:00.000Z".to_string(),
+            payload: serde_json::json!({
+                "id": "cmt-old",
+                "note_id": "note-in-trash",
+                "version": 2,
+                "deleted_at": "2026-12-20T12:26:00.000Z"
+            }),
+            chunk: None,
+        };
+        assert!(cmt_sync
+            .apply_remote_envelope(&delete_env, &note_sync, now_ms + 1_000)
+            .unwrap());
+
+        // Pasta ativa não foi recriada; alteração ficou em .trash/<id>/note.json.
+        assert!(!notes_dir.join("note-in-trash").exists());
+        let saved: Note =
+            serde_json::from_str(&fs::read_to_string(trash_note_dir.join("note.json")).unwrap())
+                .unwrap();
+        let ids: Vec<&str> = saved.comments.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(ids, vec!["cmt-from-phone"]);
 
         let _ = fs::remove_dir_all(&dir);
     }

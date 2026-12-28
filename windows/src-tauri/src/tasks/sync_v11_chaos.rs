@@ -623,6 +623,7 @@ fn make_synthetic_note(id: &str, start_ms: u64, body: &str, comments: Vec<NoteCo
         audio_notice: None,
         linked_note_ids: Vec::new(),
         tags: Vec::new(),
+        deleted_at: None,
     }
 }
 
