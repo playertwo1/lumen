@@ -231,7 +231,6 @@ impl PreferenceSyncStore {
                         return Ok(false);
                     }
                 };
-                let mut task_store = TaskStore::load_at(self.todo_dir.clone());
                 task_store.set_shortcut_settings(new_settings)?;
 
                 self.set_shortcuts_blocked(false, None);
