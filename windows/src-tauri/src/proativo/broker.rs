@@ -1588,6 +1588,9 @@ pub struct VigiaPlan {
     pub skipped: Vec<(AlertType, Option<String>)>,
     /// `true` quando ao menos um item entregue neste plano permite Windows Toast.
     pub allow_toast: bool,
+    /// Plano desktop paralelo para alertas de PR (`Kind::PrStatus`) quando um lote misto
+    /// seleciona `Surface::SelfChat` para os demais itens.
+    pub desktop_pr_plan: Option<Box<VigiaPlan>>,
     /// Ids de vigia cujos `What::Alert` ficaram retidos pelo silêncio neste ciclo.
     pub retained_alert_whos: BTreeSet<String>,
 }
