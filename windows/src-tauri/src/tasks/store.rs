@@ -84,6 +84,14 @@ fn apply_rollover_tracking(prev: &TodoItem, next: &mut TodoItem, now_ms: i64) {
     }
 }
 
+fn deserialize_double_option<'de, T, D>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Deserialize::deserialize(deserializer).map(Some)
+}
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct UpdateTaskInput {
     pub id: String,
@@ -91,9 +99,9 @@ pub struct UpdateTaskInput {
     pub text: Option<String>,
     #[serde(default)]
     pub due: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub due_date: Option<Option<String>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub due_time: Option<Option<String>>,
     #[serde(default)]
     pub time_zone: Option<String>,
@@ -103,7 +111,7 @@ pub struct UpdateTaskInput {
     pub priority: Option<TodoPriority>,
     #[serde(default)]
     pub tags: Option<Vec<String>>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_double_option")]
     pub recurrence: Option<Option<TodoRecurrence>>,
     #[serde(default)]
     pub clear_snooze: bool,
@@ -1531,6 +1539,49 @@ mod tests {
         assert_eq!(legacy.original_due_date, None);
         assert_eq!(legacy.rollover_count, 0);
         assert_eq!(legacy.last_rollover_at, None);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn update_task_input_json_null_clears_due_time_while_omitted_preserves_it() {
+        let dir = temp_dir("clear-due-time");
+        let mut store = TaskStore::load_at(dir.clone());
+        let created = store
+            .create(
+                CreateTaskInput {
+                    text: "PONTE 5".into(),
+                    due: None,
+                    due_date: Some("2026-12-28".into()),
+                    due_time: Some("14:30".into()),
+                    time_zone: None,
+                    alert_minutes: Some(20),
+                    priority: None,
+                    tags: vec![],
+                    subtasks: vec![],
+                    recurrence: None,
+                    source: None,
+                },
+                1_767_000_000_000,
+            )
+            .unwrap();
+
+        // Omitting due_time keeps existing value.
+        let omit_input: UpdateTaskInput = serde_json::from_str(&format!(
+            r#"{{"id":"{}","text":"PONTE 5 edit"}}"#,
+            created.id
+        ))
+        .unwrap();
+        assert_eq!(omit_input.due_time, None);
+        let kept = store.update(omit_input).unwrap();
+        assert_eq!(kept.due_time.as_deref(), Some("14:30"));
+
+        // Explicit JSON null clears due_time.
+        let clear_input: UpdateTaskInput =
+            serde_json::from_str(&format!(r#"{{"id":"{}","due_time":null}}"#, created.id)).unwrap();
+        assert_eq!(clear_input.due_time, Some(None));
+        let cleared = store.update(clear_input).unwrap();
+        assert_eq!(cleared.due_time, None);
 
         let _ = fs::remove_dir_all(dir);
     }
