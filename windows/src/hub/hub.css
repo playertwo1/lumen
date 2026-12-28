@@ -2070,6 +2070,75 @@ input.hub-input:disabled,
   font-weight: 600;
 }
 
+.hub-prefs-toast {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  max-width: min(440px, calc(100vw - 40px));
+  padding: 10px 14px;
+  border-radius: var(--radius-lg);
+  background: var(--hub-chip-fail-bg);
+  border: 1px solid rgba(255, 90, 78, 0.48);
+  color: var(--hub-text);
+  font-size: 13px;
+  line-height: 1.4;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+}
+
+.hub-prefs-toast-msg {
+  flex: 1 1 auto;
+  min-width: 0;
+  color: var(--hub-text);
+}
+
+.hub-prefs-toast-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+}
+
+.hub-prefs-toast-retry {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 178, 173, 0.35);
+  color: var(--hub-text);
+  font-weight: 600;
+}
+
+.hub-prefs-toast-retry:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.hub-prefs-toast-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-sm);
+  color: var(--hub-danger-text);
+}
+
+.hub-prefs-toast-dismiss:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: var(--hub-text);
+}
+
+.hub-prefs-toast-dismiss svg {
+  width: 14px;
+  height: 14px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .hub-asset-btn {
   display: inline-flex;
   align-items: center;

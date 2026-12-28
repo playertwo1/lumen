@@ -40,7 +40,9 @@ export interface CommandPaletteOptions {
     anchor?: string,
     target?: HubNavigationTarget,
   ) => void;
-  setPrefs: (change: (p: FlowPrefs) => void) => Promise<void>;
+  setPrefs: (
+    change: (p: FlowPrefs) => void,
+  ) => Promise<boolean> | Promise<void>;
   getDictationEnabled: () => boolean;
   getShortcutBindings?: () => Bindings | undefined;
   mountTarget?: HTMLElement;
@@ -757,13 +759,25 @@ export function createCommandPalette(
         }
         case "toggle-dictation": {
           const nextEnabled = !opts.getDictationEnabled();
-          await opts.setPrefs((p) => {
-            p.enabled = nextEnabled;
-          });
-          announce(
-            nextEnabled ? t("Dictation enabled") : t("Dictation disabled"),
-            { politeness: "polite" },
-          );
+          try {
+            const saved = await opts.setPrefs((p) => {
+              p.enabled = nextEnabled;
+            });
+            if (saved !== false) {
+              announce(
+                nextEnabled ? t("Dictation enabled") : t("Dictation disabled"),
+                { politeness: "polite" },
+              );
+            } else {
+              announce("Não foi possível alterar o ditado. Tente novamente.", {
+                politeness: "assertive",
+              });
+            }
+          } catch {
+            announce("Não foi possível alterar o ditado. Tente novamente.", {
+              politeness: "assertive",
+            });
+          }
           break;
         }
         case "open-onboarding": {
