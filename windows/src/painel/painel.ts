@@ -759,6 +759,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   let timer: number | null = null;
   /** O timer curto da conversa ao vivo aberta: só existe com o painel à mostra nela (nunca com a ilha escondida). */
   let liveTimer: number | null = null;
+  // Leituras da conversa ao vivo podem se cruzar: só a resposta mais nova que a última aplicada entra.
+  let liveSeq = 0;
+  let liveApplied = 0;
   let highlightTimer: ReturnType<typeof setTimeout> | null = null;
   let st = createPainelState(nav);
 
@@ -2166,6 +2169,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const chat = selectedLiveChat();
     if (!shown || area !== "whatsapp" || chat === null) return;
     const mine = st;
+    const seq = ++liveSeq;
     const r = await PainelBridge.waConversation(chat);
     if (
       !shown ||
@@ -2173,9 +2177,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       area !== "whatsapp" ||
       selectedLiveChat() !== chat ||
       !r.ok ||
-      !isConversation(r.value)
+      !isConversation(r.value) ||
+      seq < liveApplied
     )
       return;
+    liveApplied = seq;
     const key = JSON.stringify(
       r.value.messages.map((m) => [m.id, m.text, m.date, m.media.kind]),
     );
@@ -2438,11 +2444,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     };
   }
 
+  // A faixa é redesenhada a cada 20 s: quem está com o foco nela (teclado) continua com ele.
+  function drawToday() {
+    preserveFocusAroundRedraw(today, paintToday);
+  }
+
   /**
    * A faixa Hoje (seção 1): o próximo compromisso com a contagem e "Entrar" quando tem link, e o clima,
    * numa linha só. Lê o que já está em IlhaInfo; não liga timer nenhum.
    */
-  function drawToday() {
+  function paintToday() {
     clear(today);
     if (!shown) return;
     const now = Date.now();
@@ -2451,6 +2462,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const line = h("div", { class: "pn-today-line" });
     if (next) {
       const link = next.link;
+      const join = link
+        ? actionButton(t("Join"), () => void IlhaBridge.join(link))
+        : null;
+      join?.setAttribute("data-focus-key", "today:join");
       line.append(
         h(
           "div",
@@ -2460,9 +2475,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             class: "pn-today-when",
             text: `${eventTime(next)} · ${countdown(next.startMs, now)}`,
           }),
-          link
-            ? actionButton(t("Join"), () => void IlhaBridge.join(link))
-            : null,
+          join,
         ),
       );
     }
@@ -2481,6 +2494,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       ICONS.bubbleRound,
     );
     ask.classList.add("pn-ask");
+    ask.setAttribute("data-focus-key", "today:ask");
     ask.setAttribute("aria-label", t("Ask Lumen"));
     ask.setAttribute("aria-haspopup", "dialog");
     ask.setAttribute("aria-expanded", chatOpen ? "true" : "false");
@@ -4003,11 +4017,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     );
   }
 
-  function pickMail(x: MailItem) {
-    st.mailSelected = x.id;
+  /** Troca o e-mail aberto e zera o corpo; sem isso o corpo do anterior fica sob o assunto novo. */
+  function escolherEmail(id: string) {
+    st.mailSelected = id;
     st.mailBody = paneLoading();
     st.mailFailed = null;
     st.mailMode = "message";
+  }
+
+  function pickMail(x: MailItem) {
+    escolherEmail(x.id);
     draw();
     void loadMailBody();
   }
@@ -5499,7 +5518,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
           st.waSelected = target.id;
           select("whatsapp");
         } else if (target.area === "email") {
-          st.mailSelected = target.id;
+          escolherEmail(target.id);
           select("email");
         } else if (target.area === "github") {
           st.githubSelected = target.key;
@@ -5824,7 +5843,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       focusedCardId: quadroTriage.focusedCardId,
       open: (card, to) => {
         if (to === "whatsapp") st.waSelected = card.id;
-        if (to === "email") st.mailSelected = card.id;
+        if (to === "email") escolherEmail(card.id);
         if (to === "agentes") {
           const match = matchSessionCard(card, currentRows());
           if (match) {

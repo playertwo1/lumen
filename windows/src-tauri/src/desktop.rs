@@ -798,6 +798,9 @@ fn spawn_poll(app: AppHandle, d: Arc<Desktop>) {
     std::thread::spawn(move || loop {
         d.gate.wait_until_active();
         let mut last = (f64::MIN, f64::MIN);
+        // Cursor and position at the last full evaluation. While both stay
+        // put, the window is not queried: that call crosses the main thread.
+        let mut evaluated: Option<((f64, f64), (f64, f64))> = None;
         while d.gate.is_active() {
             std::thread::sleep(Duration::from_millis(TICK_MS));
             let Some(win) = window(&app) else { continue };
@@ -807,6 +810,7 @@ fn spawn_poll(app: AppHandle, d: Arc<Desktop>) {
             let carry = d.inner.lock_or_recover().carry;
 
             if let Some(c) = carry {
+                evaluated = None;
                 let pos = (cx - c.grab.0, cy - c.grab.1);
                 if platform::left_button_down() {
                     if pos != d.inner.lock_or_recover().pos {
@@ -825,7 +829,17 @@ fn spawn_poll(app: AppHandle, d: Arc<Desktop>) {
                 continue;
             }
             // Between a release and the drop being settled, nothing to decide.
-            if !d.inner.lock_or_recover().landed {
+            let (landed, pos_now, ignoring) = {
+                let i = d.inner.lock_or_recover();
+                (i.landed, i.pos, i.ignoring)
+            };
+            if !landed {
+                evaluated = None;
+                continue;
+            }
+            // Parado: nada mudou desde a última avaliação, então não há o que decidir.
+            // `ignoring` vazio quer dizer que `refresh()` pediu reavaliação.
+            if ignoring.is_some() && evaluated == Some(((cx, cy), pos_now)) {
                 continue;
             }
 
@@ -845,6 +859,7 @@ fn spawn_poll(app: AppHandle, d: Arc<Desktop>) {
                     platform::set_click_through(&win, !accept);
                 }
             }
+            evaluated = Some(((cx, cy), pos_now));
             if (local.0 - last.0).abs() >= 1.0 || (local.1 - last.1).abs() >= 1.0 {
                 last = local;
                 let _ = win.emit(

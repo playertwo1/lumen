@@ -565,10 +565,21 @@ pub fn pasta() -> PathBuf {
 }
 
 pub fn carregar(dir: &Path) -> Loja {
-    std::fs::read(dir.join("rotinas.json"))
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+    let path = dir.join("rotinas.json");
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(e) => {
+            // Ausente é só primeira vez; outro erro pode ser arquivo com conteúdo: guarda.
+            if e.kind() != std::io::ErrorKind::NotFound {
+                crate::tasks::store::guardar_ilegivel(&path);
+            }
+            return Loja::default();
+        }
+    };
+    serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+        crate::tasks::store::guardar_ilegivel(&path);
+        Loja::default()
+    })
 }
 
 /// Grava por um temporário e uma troca.
@@ -1494,5 +1505,40 @@ mod tests {
         assert_eq!(a.rotinas[0].aprovada_em_ms, None);
         // Não grava o campo vazio: o arquivo continua como antes.
         assert!(!serde_json::to_string(&a).unwrap().contains("aprovadaEmMs"));
+    }
+
+    fn guardados(dir: &std::path::Path, prefixo: &str) -> Vec<String> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name().to_string_lossy().to_string())
+            .filter(|n| n.starts_with(prefixo))
+            .collect()
+    }
+
+    #[test]
+    fn json_invalido_fica_guardado_e_a_gravacao_seguinte_nao_o_apaga() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-rotinas-ilegivel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("rotinas.json"), b"{ quebrado").unwrap();
+
+        assert!(carregar(&dir).rotinas.is_empty());
+        assert!(!dir.join("rotinas.json").exists());
+        let achados = guardados(&dir, "rotinas.json.ilegivel-");
+        assert_eq!(achados.len(), 1);
+        assert_eq!(std::fs::read(dir.join(&achados[0])).unwrap(), b"{ quebrado");
+
+        // Gravar a partir de vazio não pode apagar o conteúdo original.
+        assert!(gravar(&dir, &Loja::default()));
+        assert_eq!(std::fs::read(dir.join(&achados[0])).unwrap(), b"{ quebrado");
+
+        // Arquivo ausente não cria nada.
+        let sem_pasta = dir.join("sem-pasta");
+        assert!(carregar(&sem_pasta).rotinas.is_empty());
+        assert!(!sem_pasta.exists());
+        assert_eq!(guardados(&dir, "rotinas.json.ilegivel-").len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

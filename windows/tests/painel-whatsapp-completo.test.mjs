@@ -519,6 +519,45 @@ test("com uma conversa ao vivo escolhida ela é relida a cada 5 s; escondido o p
   assert.equal(reads, first + 2, "nada é lido com o painel escondido");
 });
 
+test("duas leituras da conversa ao vivo que se cruzam: a resposta mais velha que chega por último não toma a tela", async (t) => {
+  const esperando = [];
+  setup(t, {
+    painel_wa_chats: () => [CHATS[0]],
+    painel_wa_conversation: ({ chat }) =>
+      new Promise((resolve) => esperando.push({ chat, resolve })),
+  });
+  mock.timers.enable({ apis: ["setInterval"] });
+  WhatsApp.view = waView([]);
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("whatsapp");
+  await flush();
+  // A leitura de abertura segue pendente quando o tick de 5 s dispara outra.
+  mock.timers.tick(LIVE_CHAT_MS);
+  await flush();
+  assert.ok(esperando.length >= 2, "pelo menos duas leituras em voo");
+  const antiga = esperando[0];
+  const nova = esperando.at(-1);
+  const conversa = (texto) => ({
+    id: CHATS[0].id,
+    name: "Ana Sintetica",
+    isGroup: false,
+    messages: [msg("x1", at(0, 9), { text: texto })],
+  });
+  nova.resolve(conversa("resposta nova"));
+  await flush();
+  assert.match(page.textContent, /resposta nova/);
+  antiga.resolve(conversa("resposta velha"));
+  await flush();
+  assert.match(
+    page.textContent,
+    /resposta nova/,
+    "a tela segue com a leitura mais nova",
+  );
+  assert.ok(!page.textContent.includes("resposta velha"));
+  painel.setShown(false);
+});
+
 test("Gerar resposta põe o texto no campo, mostra Gerando… e nunca envia", async (t) => {
   let release;
   const gate = new Promise((resolve) => (release = resolve));

@@ -142,6 +142,18 @@ test("a ficha mostra objetivo, resultado, etapas, progresso, modo com motivo, pe
   );
 });
 
+test("etapas e permissões mostram o nome da ferramenta, não o id interno", async () => {
+  const { host } = await montar([
+    ficha({ etapas: ["audio", "brilho"], permissoes: ["audio", "brilho"] }),
+  ]);
+  const texto = host.textContent;
+  assert.match(texto, /Volume/);
+  assert.match(texto, /Brilho/);
+  assert.match(texto, /Permissões: Volume, Brilho/);
+  assert.doesNotMatch(texto, /\baudio\b/, "o id interno não aparece");
+  assert.doesNotMatch(texto, /\bbrilho\b/, "o id interno não aparece");
+});
+
 test("revisar utilidade aparece quando o núcleo a marca", async () => {
   const { host } = await montar([ficha({ revisarUtilidade: true })]);
   assert.match(host.textContent, /Ainda é útil\? Não tem prazo/);

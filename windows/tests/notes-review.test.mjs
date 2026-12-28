@@ -479,3 +479,18 @@ test("aba Lixeira exibe aviso de 30 dias, Restaurar, Excluir permanentemente e E
   assert.deepEqual(seen[1], ["notes_empty_trash", {}]);
   assert.match(page.textContent, /Lixeira vazia/);
 });
+
+test("só notas na Lixeira: a aba Todas abre sem detalhe e não mostra a nota excluída", async (t) => {
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const { page } = await openPage(t, [
+    mk("t1", "kept", {
+      title: "Alinhamento semanal Q3",
+      origin: "meeting",
+      deletedAt: Date.now() - 10_000,
+    }),
+  ]);
+  assert.match(page.textContent, /Lixeira \(1\)/);
+  assert.doesNotMatch(page.textContent, /Alinhamento semanal Q3/);
+  assert.doesNotMatch(page.textContent, /Esta nota está na Lixeira/);
+});

@@ -47,6 +47,21 @@ fn com_horario(r: &Rotina) -> Option<&Horario> {
     }
 }
 
+/// A última execução terminou com falha dentro da janela que começa em `s` e a rotina não foi
+/// aprovada de novo depois dela. O laço pode ser recriado (rearmar), e `falhas_hoje` só vive na
+/// memória: sem isto, uma rotina que falhou roda de novo e repete os passos já feitos. "pausada" e
+/// "nao_rodou" não entram: nenhum passo pode ter rodado, ou a janela segue valendo.
+fn falhou_na_janela(r: &Rotina, s: i64) -> bool {
+    let Some(u) = r.ultima.as_ref() else {
+        return false;
+    };
+    matches!(
+        u.fim.as_str(),
+        "falhou" | "cancelada" | "prazo" | "iguais" | "teto"
+    ) && u.em_ms >= s
+        && r.aprovada_em_ms.is_none_or(|a| a <= u.em_ms)
+}
+
 /// Os ids das rotinas cujo horário chegou e que ainda não rodaram hoje.
 pub fn devidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
     let hoje = dia_de(agora_ms);
@@ -62,7 +77,9 @@ pub fn devidas(loja: &Loja, agora_ms: i64) -> Vec<String> {
             {
                 return false;
             }
-            instante(h, &hoje).is_some_and(|s| s <= agora_ms && agora_ms < s + JANELA_MS)
+            instante(h, &hoje).is_some_and(|s| {
+                s <= agora_ms && agora_ms < s + JANELA_MS && !falhou_na_janela(r, s)
+            })
         })
         .map(|r| r.id.clone())
         .collect()
@@ -150,7 +167,7 @@ fn candidato_no_dia(r: &Rotina, h: &Horario, dia: &str, agora_ms: i64) -> Option
         return None;
     }
     let s = instante(h, dia)?;
-    if agora_ms >= s + JANELA_MS {
+    if agora_ms >= s + JANELA_MS || falhou_na_janela(r, s) {
         return None;
     }
     Some(s.max(agora_ms))
@@ -213,7 +230,7 @@ mod tests {
     use std::cell::Cell;
 
     use super::super::modelo::testes::registro;
-    use super::super::modelo::{Entrada, Passo};
+    use super::super::modelo::{Entrada, Passo, UltimaExecucao};
     use super::*;
     use serde_json::json;
 
@@ -652,5 +669,54 @@ mod tests {
 
         drop(guarda);
         assert_eq!(perdidas_sem_em_execucao(&l, depois), vec![id]);
+    }
+
+    fn falha_em(em_ms: i64, fim: &str) -> UltimaExecucao {
+        UltimaExecucao {
+            em_ms,
+            fim: fim.into(),
+            passo: Some(1),
+            erro_categoria: None,
+        }
+    }
+
+    #[test]
+    fn falha_na_janela_nao_roda_de_novo_hoje_e_volta_amanha() {
+        let mut l = loja(None);
+        let falha = Relogio::em(2026, 12, 7, 8, 2).agora();
+        l.rotinas[0].ultima = Some(falha_em(falha, "falhou"));
+        // O laço foi recriado logo depois, ainda dentro da janela.
+        let depois = Relogio::em(2026, 12, 7, 8, 3).agora();
+        assert!(devidas(&l, depois).is_empty());
+        assert_eq!(
+            proximo(&l, depois),
+            Some(utc_ms_from_local(2026, 12, 8, 8, 0, ZONA))
+        );
+        assert_eq!(devidas(&l, Relogio::em(2026, 12, 8, 8, 1).agora()).len(), 1);
+    }
+
+    #[test]
+    fn pausada_e_nao_rodou_na_janela_continuam_valendo() {
+        let mut l = loja(None);
+        let em = Relogio::em(2026, 12, 7, 8, 2).agora();
+        let depois = Relogio::em(2026, 12, 7, 8, 3).agora();
+        for fim in ["pausada", "nao_rodou"] {
+            l.rotinas[0].ultima = Some(falha_em(em, fim));
+            assert_eq!(devidas(&l, depois).len(), 1, "{fim}");
+            assert_eq!(proximo(&l, depois), Some(depois), "{fim}");
+        }
+    }
+
+    #[test]
+    fn falha_na_janela_volta_a_valer_se_reaprovada_depois() {
+        let mut l = loja(None);
+        let falha = Relogio::em(2026, 12, 7, 8, 2).agora();
+        l.rotinas[0].ultima = Some(falha_em(falha, "falhou"));
+        let depois = Relogio::em(2026, 12, 7, 8, 3).agora();
+        assert!(devidas(&l, depois).is_empty());
+        // Aprovada de novo depois da falha: o dono quer rodar outra vez.
+        l.rotinas[0].aprovada_em_ms = Some(depois);
+        assert_eq!(devidas(&l, depois).len(), 1);
+        assert_eq!(proximo(&l, depois), Some(depois));
     }
 }

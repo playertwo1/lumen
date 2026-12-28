@@ -18,6 +18,7 @@ import {
   type FichaMissao,
 } from "../../core/missoes";
 import type { AskResult } from "../../core/ask";
+import { nomeFerramenta } from "../../core/rotinas-construtor";
 import {
   anchor,
   assistantCard,
@@ -68,7 +69,8 @@ export function missoesSecao(
       attrs: { "data-kind": "missao", "data-estado": f.estado },
     });
     const etapas = h("ol", { class: "av-context" });
-    for (const nome of f.etapas) etapas.append(h("li", { text: nome }));
+    for (const ferramenta of f.etapas)
+      etapas.append(h("li", { text: nomeFerramenta(ferramenta) }));
     const proxima =
       f.proximaExecucaoMs == null
         ? t("No run scheduled")
@@ -92,7 +94,7 @@ export function missoesSecao(
       }),
       h("div", {
         class: "hub-note",
-        text: `${t("Permissions")}: ${f.permissoes.length > 0 ? f.permissoes.join(", ") : t("None")}`,
+        text: `${t("Permissions")}: ${f.permissoes.length > 0 ? f.permissoes.map((id) => nomeFerramenta(id)).join(", ") : t("None")}`,
       }),
       h("div", { class: "hub-note", text: `${t("Next run")}: ${proxima}` }),
     );

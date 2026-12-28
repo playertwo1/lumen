@@ -6,7 +6,7 @@
 // Parsing and alert detection happen in Rust (src-tauri/src/github.rs); this
 // reads what Rust sends and turns it into what the card shows.
 
-import { dayMonth, t, tn } from "../i18n/runtime";
+import { dayMonth, language, t, tn } from "../i18n/runtime";
 
 export type CIState = "pending" | "success" | "failure" | "unknown";
 export type ReviewState =
@@ -453,9 +453,9 @@ export function contributionsLabel(count: number): string {
   return GH_STRINGS.contributions(count);
 }
 
-/** 1234 → "1,234", whatever the system locale. */
+/** 1234 → "1.234" em pt-BR e "1,234" em inglês: segue o idioma da interface, não o do sistema. */
 export function totalLabel(n: number): string {
-  return n.toLocaleString("en-US");
+  return n.toLocaleString(language());
 }
 
 /** Right side of the Activity header: the picked day, or the year's total. */
