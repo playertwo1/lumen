@@ -3271,6 +3271,8 @@ mod tests {
 
         let mut rig = Rig::new(FakeClock::at(2026, 12, 10, 10, 0));
         let now = rig.clock.now_ms();
+        rig.state.scan_ms = now;
+        rig.state.suggest_ms = now;
         rig.state.push_aviso(Aviso {
             key: "sug:agenda:ev-keep".into(),
             kind: Kind::Suggestion,
