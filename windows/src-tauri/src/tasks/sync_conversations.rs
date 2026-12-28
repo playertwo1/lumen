@@ -148,6 +148,7 @@ impl ConversationTurnSyncStore {
         Ok(true)
     }
 
+    #[allow(dead_code)]
     pub fn list_for_character(&self, character_id: &str) -> Vec<SyncedConversationTurn> {
         let mut out: Vec<_> = self
             .state

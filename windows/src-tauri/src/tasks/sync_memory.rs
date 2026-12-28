@@ -187,6 +187,7 @@ impl MemoryEntrySyncStore {
         Ok(true)
     }
 
+    #[allow(dead_code)]
     pub fn active_entries(&self) -> Vec<SyncedMemoryEntry> {
         self.state
             .entries
