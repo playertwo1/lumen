@@ -6,6 +6,8 @@ pub mod model;
 pub mod proposal;
 pub mod store;
 pub mod sync;
+pub mod sync_conversations;
+pub mod sync_memory;
 pub mod sync_note_comments;
 pub mod sync_notes;
 pub mod sync_personas;
@@ -43,6 +45,8 @@ use self::store::{
 use self::sync::{
     RelayMailboxTransport, SyncPauseReason, SyncStore, TaskSyncState, TaskSyncStatus,
 };
+use self::sync_conversations::{ConversationTurnSyncHandler, ConversationTurnSyncStore};
+use self::sync_memory::{MemoryEntrySyncHandler, MemoryEntrySyncStore};
 use self::sync_note_comments::{
     note_op_from_envelope, rename_persona_in_notes_on_disk, NoteCommentSyncHandler,
     NoteCommentSyncStore,
@@ -271,6 +275,11 @@ impl SyncV11Bundle {
             inner: NoteCommentSyncHandler::new(comment_store.clone(), note_store.clone()),
             dirty: dirty.clone(),
         });
+        let conversation_store =
+            Arc::new(Mutex::new(ConversationTurnSyncStore::load_at(&sync_dir)));
+        let memory_store = Arc::new(Mutex::new(MemoryEntrySyncStore::load_at(&sync_dir)));
+        registry.register(ConversationTurnSyncHandler::new(conversation_store));
+        registry.register(MemoryEntrySyncHandler::new(memory_store));
 
         Self {
             pref_store,
