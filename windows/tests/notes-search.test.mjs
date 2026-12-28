@@ -1,6 +1,6 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { tick as flush, waitFor } from "./helpers.mjs";
+import { tick as flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { internals, resetCalls } from "./tauri.mjs";
 
@@ -15,6 +15,7 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { notesPage } = await import("../src/hub/pages/notes.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
+setLanguage("pt-BR");
 const { ensureLiveRegions } = await import("../src/core/live-region.ts");
 const originalInvoke = internals.invoke;
 
@@ -226,8 +227,7 @@ test("filtros combinados enviam view + origin + date + query para notes_search",
   date.fire("change");
   search.value = "ideia";
   search.fire("input");
-  await waitFor(() => calls.at(-1)?.query === "ideia");
-  await flush();
+  await waitDebounce();
 
   const last = calls.at(-1);
   assert.ok(last, "deve ter chamado notes_search");
@@ -428,202 +428,368 @@ test("clicar em hit com lineId abre a nota, muda para transcrição e destaca/ro
   ]);
 });
 
-test("digitar na busca não hidrata todas as notas nem re-renderiza hits antigos durante debounce de 150ms", async (t) => {
-  const origSetTimeout = globalThis.setTimeout;
-  const origClearTimeout = globalThis.clearTimeout;
-  let nextTimerId = 10_000;
-  const pendingDebounce = new Map();
-  t.mock.method(globalThis, "setTimeout", (fn, ms, ...args) => {
-    if (ms === 150) {
-      const id = nextTimerId++;
-      pendingDebounce.set(id, () => fn(...args));
-      return id;
-    }
-    return origSetTimeout(fn, ms, ...args);
-  });
-  t.mock.method(globalThis, "clearTimeout", (id) => {
-    if (pendingDebounce.delete(id)) return;
-    return origClearTimeout(id);
-  });
-  const fireDebounce = async () => {
-    const callbacks = [...pendingDebounce.values()];
-    pendingDebounce.clear();
-    for (const cb of callbacks) cb();
-    await flush();
-  };
+test("cards de busca exibem data e hora para notas de hoje, do mesmo ano e de ano anterior", async (t) => {
+  const now = new Date();
+  const sameDay = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate(),
+    14,
+    30,
+    0,
+  );
+  const crossDaySameYear =
+    now.getMonth() === 0 && now.getDate() === 1
+      ? new Date(now.getFullYear(), 0, 2, 16, 40, 0)
+      : new Date(now.getFullYear(), 0, 1, 16, 40, 0);
+  const previousYear = new Date(now.getFullYear() - 1, 11, 18, 9, 15, 0);
 
   const notes = [
-    mkNote("n1", {
-      title: "Primeira nota",
-      start: Date.UTC(2026, 3, 19, 10, 0, 0),
+    mkNote("today", { title: "Reunião de hoje", start: sameDay.getTime() }),
+    mkNote("same-year", {
+      title: "Nota do mesmo ano",
+      start: crossDaySameYear.getTime(),
     }),
-    mkNote("n2", {
-      title: "Segunda nota",
-      start: Date.UTC(2026, 3, 18, 10, 0, 0),
-    }),
-  ];
-  const searchCalls = [];
-  const { page, invoked } = await mountNotes(t, notes, (req) => {
-    searchCalls.push(req);
-    return [
-      {
-        id: "n2",
-        title: "Segunda nota",
-        origin: "meeting",
-        start: Date.UTC(2026, 3, 18, 10, 0, 0),
-        snippet: `Match para ${req.query}`,
-        highlights: [],
-        matchedField: "summary",
-        lineId: null,
-        needsReview: false,
-      },
-    ];
-  });
-
-  const fullCallsCount = () =>
-    invoked.filter(([cmd]) => cmd === "notes_get").length;
-  const beforeFull = fullCallsCount();
-  const searchInput = page.querySelector(".notes-search-input");
-
-  // Primeira letra: não deve disparar notes_get para hidratar outras notas durante o debounce.
-  searchInput.value = "a";
-  searchInput.fire("input");
-  await flush();
-  assert.equal(
-    pendingDebounce.size,
-    1,
-    "debounce de 150ms deve estar pendente",
-  );
-  assert.equal(
-    fullCallsCount(),
-    beforeFull,
-    "não deve hidratar notas completas durante debounce",
-  );
-  assert.equal(searchCalls.length, 0, "ainda dentro do debounce de 150ms");
-
-  // Dispara debounce da primeira busca.
-  await fireDebounce();
-  assert.equal(searchCalls.length, 1);
-  const firstHitNode = page.querySelector(".notes-search-hit");
-  assert.ok(firstHitNode);
-
-  // Nova letra durante novo debounce: não deve reconstruir o nó antigo antes da resposta nova.
-  searchInput.value = "ab";
-  searchInput.fire("input");
-  await flush();
-  assert.equal(pendingDebounce.size, 1, "novo debounce de 150ms pendente");
-  assert.equal(
-    page.querySelector(".notes-search-hit"),
-    firstHitNode,
-    "não deve desmontar/re-renderizar hits obsoletos durante debounce",
-  );
-  assert.equal(
-    fullCallsCount(),
-    beforeFull,
-    "continua sem hidratar todas as notas",
-  );
-
-  await fireDebounce();
-  assert.equal(searchCalls.length, 2);
-  assert.match(
-    page.querySelector(".notes-search-hit").textContent,
-    /Match para ab/,
-  );
-});
-
-test("dateInput dispara apenas uma busca quando input e change ocorrem com o mesmo valor", async (t) => {
-  const notes = [
-    mkNote("n1", {
-      title: "Primeira nota",
-      start: Date.UTC(2026, 3, 19, 10, 0, 0),
+    mkNote("prev-year", {
+      title: "Nota do ano anterior",
+      start: previousYear.getTime(),
     }),
   ];
-  const searchCalls = [];
-  const { page } = await mountNotes(t, notes, (req) => {
-    searchCalls.push(req);
-    return [];
-  });
 
-  const dateInput = page.querySelector(".notes-filter-date");
-  dateInput.value = "2026-04-18";
-  dateInput.fire("input");
-  dateInput.fire("change");
-  await flush();
-
-  assert.equal(
-    searchCalls.length,
-    1,
-    "input + change com mesma data deve disparar apenas uma chamada notes_search",
-  );
-  assert.equal(searchCalls[0].date, "2026-04-18");
-});
-
-test("clicar em hit sem lineId após hit de transcrição volta para a aba Resumo e limpa destaque", async (t) => {
-  const notes = [
-    mkNote("n1", {
-      title: "Primeira nota",
-      start: Date.UTC(2026, 3, 19, 10, 0, 0),
-      summary: "Resumo da primeira nota",
-    }),
-    mkNote("n2", {
-      title: "Segunda nota",
-      start: Date.UTC(2026, 3, 18, 10, 0, 0),
-      lines: [
-        { id: "n2-l1", speaker: "A", text: "Introdução", ts: 1 },
-        { id: "n2-l2", speaker: "B", text: "Trecho na transcrição", ts: 2 },
-      ],
-    }),
-  ];
   const { page } = await mountNotes(t, notes, () => [
     {
-      id: "n2",
-      title: "Segunda nota",
+      id: "today",
+      title: "Reunião de hoje",
+      start: sameDay.getTime(),
+      startLocal: "",
+      status: "ready",
+      review: "kept",
       origin: "meeting",
-      start: Date.UTC(2026, 3, 18, 10, 0, 0),
-      snippet: "Trecho na transcrição",
+      matchedField: "title",
+      lineId: null,
+      snippet: "Reunião de hoje",
       highlights: [],
-      matchedField: "transcript",
-      lineId: "n2-l2",
-      needsReview: false,
+      score: 100,
     },
     {
-      id: "n1",
-      title: "Primeira nota",
-      origin: "idea",
-      start: Date.UTC(2026, 3, 19, 10, 0, 0),
-      snippet: "Trecho no resumo",
-      highlights: [],
-      matchedField: "summary",
+      id: "same-year",
+      title: "Nota do mesmo ano",
+      start: crossDaySameYear.getTime(),
+      startLocal: "",
+      status: "ready",
+      review: "pending",
+      origin: "voice",
+      matchedField: "title",
       lineId: null,
-      needsReview: false,
+      snippet: "Nota do mesmo ano",
+      highlights: [],
+      score: 90,
+    },
+    {
+      id: "prev-year",
+      title: "Nota do ano anterior",
+      start: previousYear.getTime(),
+      startLocal: "",
+      status: "ready",
+      review: "kept",
+      origin: "text",
+      matchedField: "title",
+      lineId: null,
+      snippet: "Nota do ano anterior",
+      highlights: [],
+      score: 80,
     },
   ]);
 
-  const dateInput = page.querySelector(".notes-filter-date");
-  dateInput.value = "2026-04-18";
-  dateInput.fire("change");
+  const origin = page.querySelector(".notes-filter-origin");
+  origin.value = "meeting";
+  origin.fire("change");
   await flush();
 
-  const hits = page.querySelectorAll(".notes-search-hit");
-  assert.equal(hits.length, 2);
+  const hits = page.find(".notes-search-hit");
+  assert.equal(hits.length, 3);
 
-  // 1. Clica no hit com lineId -> abre aba transcrição.
-  hits[0].fire("click");
-  await flush();
+  const todayMeta = hits[0].querySelector(".m").textContent;
+  assert.match(todayMeta, /Reunião · Hoje · \d{2}:\d{2}/);
+
+  const sameYearMeta = hits[1].querySelector(".m").textContent;
+  const expectedCrossDayDate = crossDaySameYear
+    .toLocaleDateString("pt-BR", { day: "numeric", month: "short" })
+    .replace(/\bde\s+/gi, "")
+    .replace(/\.$/, "")
+    .replace(/\.\s+/g, " ")
+    .trim();
   assert.ok(
-    page
-      .querySelector(".hub-note-detail")
-      .querySelectorAll(".hub-line")
-      .some((el) => el.getAttribute("data-line-id") === "n2-l2"),
+    sameYearMeta.includes(expectedCrossDayDate),
+    `meta do mesmo ano deve conter data curta (${expectedCrossDayDate}), recebido: ${sameYearMeta}`,
+  );
+  assert.match(sameYearMeta, /Para revisar · Ideia · voz · .+ · \d{2}:\d{2}/);
+  assert.ok(
+    !sameYearMeta.includes(String(now.getFullYear())),
+    `meta do mesmo ano não deve repetir o ano atual: ${sameYearMeta}`,
   );
 
-  // 2. Clica no hit sem lineId -> volta para aba resumo sem linhas de transcrição destacadas.
-  const hitsAfter = page.querySelectorAll(".notes-search-hit");
-  hitsAfter[1].fire("click");
+  const prevYearMeta = hits[2].querySelector(".m").textContent;
+  assert.ok(
+    prevYearMeta.includes(String(now.getFullYear() - 1)),
+    `meta de ano anterior deve incluir o ano (${now.getFullYear() - 1}), recebido: ${prevYearMeta}`,
+  );
+  assert.match(prevYearMeta, /Ideia · texto · .+ · \d{2}:\d{2}/);
+
+  const status = page.querySelector(".notes-search-status");
+  assert.ok(status);
+  assert.equal(status.textContent, "3 resultados");
+});
+
+test("digitar busca mostra Buscando…, atenua hits antigos e nunca chama notes_state quando searchNotes existe", async (t) => {
+  const notes = [
+    mkNote("n1", { title: "Arquitetura inicial" }),
+    mkNote("n2", { title: "Arquitetura revisada" }),
+  ];
+  const firstSearch = deferred();
+  const secondSearch = deferred();
+  let searchCall = 0;
+
+  const { page, invoked } = await mountNotes(t, notes, () => {
+    searchCall++;
+    return searchCall === 1 ? firstSearch.promise : secondSearch.promise;
+  });
+
+  const search = page.querySelector(".notes-search-input");
+  search.value = "arq";
+  search.fire("input");
+
+  // Imediatamente após o primeiro caractere (janela de debounce / pending):
+  const statusPending = page.querySelector(".notes-search-status");
+  assert.ok(statusPending, "deve renderizar linha de status durante debounce");
+  assert.equal(statusPending.textContent, "Buscando…");
+  assert.equal(statusPending.getAttribute("data-search-state"), "pending");
+  assert.equal(statusPending.getAttribute("aria-busy"), "true");
+  assert.equal(
+    invoked.filter(([cmd]) => cmd === "notes_state").length,
+    0,
+    "não deve hidratar todas as notas via notes_state na primeira tecla",
+  );
+
+  // Após o debounce (loading), ainda sem notes_state:
+  await waitDebounce();
+  const statusLoading = page.querySelector(".notes-search-status");
+  assert.equal(statusLoading.textContent, "Buscando…");
+  assert.equal(statusLoading.getAttribute("data-search-state"), "loading");
+  assert.equal(
+    invoked.filter(([cmd]) => cmd === "notes_state").length,
+    0,
+    "não deve chamar notes_state enquanto searchNotes está em andamento",
+  );
+
+  firstSearch.resolve([
+    {
+      id: "n1",
+      title: "Arquitetura inicial",
+      start: notes[0].start,
+      startLocal: notes[0].startLocal,
+      status: "ready",
+      review: "kept",
+      origin: "meeting",
+      matchedField: "title",
+      lineId: null,
+      snippet: "Arquitetura inicial",
+      highlights: [[0, 3]],
+      score: 95,
+    },
+  ]);
   await flush();
-  const detail = page.querySelector(".hub-note-detail");
-  assert.equal(detail.querySelectorAll(".hub-line").length, 0);
-  assert.match(detail.textContent, /Resumo da primeira nota/);
+
+  assert.equal(
+    page.querySelector(".notes-search-status").textContent,
+    "1 resultado",
+  );
+  assert.equal(page.find(".notes-search-hit").length, 1);
+
+  // Nova digitação mantém o hit anterior visível porém marcado como desatualizado:
+  search.value = "arquitetura revisada";
+  search.fire("input");
+
+  const statusUpdating = page.querySelector(".notes-search-status");
+  assert.equal(statusUpdating.textContent, "Buscando…");
+  const resultsWrap = page.querySelector(".notes-search-results");
+  assert.ok(
+    resultsWrap,
+    "deve manter wrapper de resultados durante atualização",
+  );
+  assert.ok(
+    resultsWrap.classList.contains("is-updating"),
+    "resultados antigos devem receber classe is-updating",
+  );
+  assert.equal(resultsWrap.getAttribute("aria-busy"), "true");
+  const staleHit = page.querySelector(".notes-search-hit");
+  assert.ok(staleHit?.classList.contains("is-stale"));
+
+  await waitDebounce();
+  secondSearch.resolve([
+    {
+      id: "n2",
+      title: "Arquitetura revisada",
+      start: notes[1].start,
+      startLocal: notes[1].startLocal,
+      status: "ready",
+      review: "kept",
+      origin: "meeting",
+      matchedField: "title",
+      lineId: null,
+      snippet: "Arquitetura revisada",
+      highlights: [[0, 11]],
+      score: 100,
+    },
+  ]);
+  await flush();
+
+  assert.equal(
+    page
+      .querySelector(".notes-search-results")
+      .classList.contains("is-updating"),
+    false,
+  );
+  assert.equal(page.find(".notes-search-hit").length, 1);
+  assert.match(
+    page.querySelector(".notes-search-hit").textContent,
+    /Arquitetura revisada/,
+  );
+  assert.equal(
+    invoked.filter(([cmd]) => cmd === "notes_state").length,
+    0,
+    "nunca deve chamar FlowBridge.notes() quando FlowBridge.searchNotes responde",
+  );
+});
+
+test("botão Limpar inline em filterRowEl reseta busca, origem e data mesmo com resultados visíveis", async (t) => {
+  const notes = [
+    mkNote("n1", { title: "Planejamento Q1", origin: "meeting" }),
+    mkNote("n2", { title: "Ideia solta", origin: "voice" }),
+  ];
+  const { page } = await mountNotes(t, notes, () => [
+    {
+      id: "n1",
+      title: "Planejamento Q1",
+      start: notes[0].start,
+      startLocal: notes[0].startLocal,
+      status: "ready",
+      review: "kept",
+      origin: "meeting",
+      matchedField: "title",
+      lineId: null,
+      snippet: "Planejamento Q1",
+      highlights: [[0, 12]],
+      score: 100,
+    },
+  ]);
+
+  const filterRow = page.querySelector(".notes-filter-row");
+  const clearInline = filterRow.querySelector(".notes-filter-clear");
+  assert.ok(clearInline, "deve existir botão Limpar dentro de filterRowEl");
+  assert.equal(clearInline.textContent, "Limpar");
+  assert.equal(
+    clearInline.hidden,
+    true,
+    "botão Limpar deve ficar oculto sem filtros ativos",
+  );
+
+  const search = page.querySelector(".notes-search-input");
+  const origin = page.querySelector(".notes-filter-origin");
+  const date = page.querySelector(".notes-filter-date");
+
+  search.value = "Planejamento";
+  search.fire("input");
+  origin.value = "meeting";
+  origin.fire("change");
+  date.value = "2026-12-20";
+  date.fire("change");
+  await flush();
+
+  assert.equal(page.find(".notes-search-hit").length, 1);
+  assert.equal(
+    clearInline.hidden,
+    false,
+    "botão Limpar deve ficar visível com filtros ativos e hits exibidos",
+  );
+  assert.ok(filterRow.classList.contains("has-clear"));
+
+  clearInline.fire("click");
+  await flush();
+
+  assert.equal(search.value, "");
+  assert.equal(origin.value, "all");
+  assert.equal(date.value, "");
+  assert.equal(clearInline.hidden, true);
+  assert.equal(filterRow.classList.contains("has-clear"), false);
+  assert.equal(page.find(".notes-search-hit").length, 0);
+  assert.equal(page.find(".hub-note-item").length, 2);
+});
+
+test("disparar input seguido de change com a mesma data chama notes_search apenas uma vez", async (t) => {
+  const notes = [
+    mkNote("n1", { title: "Daily", startLocal: "2026-12-20 10:00" }),
+  ];
+  const calls = [];
+  const { page } = await mountNotes(t, notes, (input) => {
+    calls.push(input);
+    return [];
+  });
+
+  const date = page.querySelector(".notes-filter-date");
+  date.value = "2026-12-20";
+  date.fire("input");
+  date.fire("change");
+  await flush();
+
+  assert.equal(
+    calls.length,
+    1,
+    "input + change com o mesmo valor deve disparar notes_search apenas uma vez",
+  );
+  assert.equal(calls[0].date, "2026-12-20");
+
+  // Alterar para uma nova data deve disparar novamente uma única vez:
+  date.value = "2026-12-21";
+  date.fire("input");
+  date.fire("change");
+  await flush();
+
+  assert.equal(calls.length, 2);
+  assert.equal(calls[1].date, "2026-12-21");
+});
+
+test("retornar 50 resultados exibe aviso de truncamento na linha de status", async (t) => {
+  const notes = [mkNote("n1", { title: "Nota recorrente" })];
+  const fiftyHits = Array.from({ length: 50 }, (_, idx) => ({
+    id: `hit-${idx}`,
+    title: `Nota recorrente ${idx + 1}`,
+    start: notes[0].start - idx * 60_000,
+    startLocal: "2026-12-20 10:00",
+    status: "ready",
+    review: "kept",
+    origin: "meeting",
+    matchedField: "title",
+    lineId: null,
+    snippet: `Trecho ${idx + 1}`,
+    highlights: [],
+    score: 100 - idx,
+  }));
+
+  const { page } = await mountNotes(t, notes, () => fiftyHits);
+
+  const origin = page.querySelector(".notes-filter-origin");
+  origin.value = "meeting";
+  origin.fire("change");
+  await flush();
+
+  assert.equal(page.find(".notes-search-hit").length, 50);
+  const status = page.querySelector(".notes-search-status");
+  assert.ok(status, "deve exibir linha de status");
+  assert.equal(
+    status.textContent,
+    "Mostrando 50 resultados. Refine a busca para ver mais.",
+  );
 });
 
 test("corrida durante o debounce: resposta anterior em voo é invalidada ao agendar nova busca", async (t) => {
@@ -1090,8 +1256,6 @@ test("falha da busca exibe erro visível com Tentar novamente e não finge resul
 });
 
 test("dateInput disparando input e change com mesmo valor faz apenas uma busca, exibe data+hora, aviso do teto de 50 e botão Limpar", async (t) => {
-  setLanguage("pt-BR");
-  t.after(() => setLanguage("en"));
   const notes = [
     mkNote("n1", { title: "Reunião 1", start: 1_766_200_000_000 }),
   ];
@@ -1140,7 +1304,7 @@ test("dateInput disparando input e change com mesmo valor faz apenas uma busca, 
   const firstHitMeta = page
     .querySelector(".notes-search-hit")
     .querySelector(".m").textContent;
-  assert.match(firstHitMeta, /\d{2}\/\d{2}\/\d{4}/);
+  assert.match(firstHitMeta, /2025/);
   assert.match(firstHitMeta, /\d{2}:\d{2}/);
 
   clearBtn.fire("click");

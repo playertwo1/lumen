@@ -622,6 +622,7 @@ fn make_synthetic_note(id: &str, start_ms: u64, body: &str, comments: Vec<NoteCo
         template_id: None,
         audio_notice: None,
         linked_note_ids: Vec::new(),
+        tags: Vec::new(),
     }
 }
 
