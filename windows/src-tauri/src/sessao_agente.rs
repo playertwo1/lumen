@@ -1998,14 +1998,14 @@ mod tests {
     fn redigir_texto_mascara_segredos_e_caminhos_sem_corte_de_160_chars() {
         let prefixo = "palavra ".repeat(40); // > 300 chars
         let bruto = format!(
-            "{prefixo} token = \"sk-ant-segredo123456\" Bearer abcdef1234567890 C:\\Users\\alice\\segredo.txt /home/bob/.ssh/id_rsa fim"
+            "{prefixo} token = \"sk-ant-segredo123456\" Bearer abcdef1234567890 C:\\Users\\alice\\segredo.txt /home/usuario/.ssh/id_rsa fim"
         );
         let redigido = redigir_texto(&bruto, MAX_RESULTADO_CHARS);
         assert!(redigido.chars().count() > 300);
         assert!(!redigido.contains("sk-ant-"));
         assert!(!redigido.contains("abcdef1234567890"));
         assert!(!redigido.contains("alice"));
-        assert!(!redigido.contains("/home/bob"));
+        assert!(!redigido.contains("/home/usuario"));
         assert!(redigido.contains("[redigido]"));
         assert!(redigido.contains("[caminho]"));
         assert!(redigido.ends_with("fim"));
