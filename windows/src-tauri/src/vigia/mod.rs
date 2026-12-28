@@ -923,12 +923,15 @@ fn read_group_keyword(target: &str, keywords: &[String]) -> Reading {
             .into_iter()
             .find(|c| crate::whatsapp::model::is_group(c) && kanban::card_id(c) == target)?;
         let copy = store.chat(&chat)?;
-        let keys: Vec<String> = copy
+        let mut keys: Vec<String> = copy
             .messages
             .iter()
+            .rev()
             .filter(|m| !m.from_me && estado::message_matches_keywords(&m.text, keywords))
+            .take(estado::MAX_SEEN)
             .map(|m| hash_id("m", &m.id))
             .collect();
+        keys.reverse();
         Some(Reading::Keys(keys))
     })
     .flatten()
