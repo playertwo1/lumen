@@ -122,6 +122,98 @@ export function setSwitch(el: HTMLElement, on: boolean) {
   el.setAttribute("aria-checked", String(on));
 }
 
+export type SettingsEventUnlisten = () => void | Promise<void>;
+
+export type SettingsEventSubscribe = <T>(
+  event: string,
+  handler: (payload: T) => void,
+) => Promise<SettingsEventUnlisten>;
+
+export interface SettingsEventScopeOptions {
+  cleanups?: (() => void)[];
+  isDisconnected?: () => boolean;
+  onDispose?: () => void;
+  subscribe?: SettingsEventSubscribe;
+}
+
+export interface SettingsEventScope {
+  listen<T = unknown>(event: string, handler: (payload: T) => void): void;
+  dispose(): void;
+  isDisposed(): boolean;
+  isAlive(): boolean;
+}
+
+/**
+ * Race-safe Tauri event listener scope for settings sections.
+ * Registers `dispose` in `opts.cleanups` when provided, tolerates sync/async
+ * unlisten errors, and immediately unlistens if disposed before `subscribe`
+ * resolves.
+ */
+export function createSettingsEventScope(
+  opts: SettingsEventScopeOptions = {},
+): SettingsEventScope {
+  let disposed = false;
+  const unlisteners: SettingsEventUnlisten[] = [];
+  const subscribe: SettingsEventSubscribe = opts.subscribe ?? onEvent;
+
+  const safeUnlisten = (off: SettingsEventUnlisten | null | undefined) => {
+    if (!off) return;
+    try {
+      void Promise.resolve(off()).catch(() => {});
+    } catch {
+      // Ignore unlisten failures if the event plugin was already torn down.
+    }
+  };
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      opts.onDispose?.();
+    } finally {
+      const pending = unlisteners.splice(0, unlisteners.length);
+      for (const off of pending) safeUnlisten(off);
+    }
+  };
+
+  const isAlive = (): boolean => {
+    if (disposed) return false;
+    if (opts.isDisconnected?.()) {
+      dispose();
+      return false;
+    }
+    return true;
+  };
+
+  const listen = <T = unknown>(
+    event: string,
+    handler: (payload: T) => void,
+  ) => {
+    if (disposed) return;
+    void subscribe<T>(event, (payload) => {
+      if (!isAlive()) return;
+      handler(payload);
+    })
+      .then((off) => {
+        if (disposed) {
+          safeUnlisten(off);
+        } else {
+          unlisteners.push(off);
+        }
+      })
+      .catch(() => {});
+  };
+
+  opts.cleanups?.push(dispose);
+
+  return {
+    listen,
+    dispose,
+    isDisposed: () => disposed,
+    isAlive,
+  };
+}
+
 export interface BindSettingsSectionOptions<T> {
   section: HTMLElement;
   stateBox: HTMLElement;
