@@ -129,7 +129,12 @@ test("a página mostra todos os passos; aprovar manda a impressão que o dono vi
   );
   assert.deepEqual(
     calls.map((c) => c[0]),
-    ["rotinas_view", "proativo_missoes", "proativo_propostas"],
+    [
+      "rotinas_view",
+      "proativo_missoes",
+      "proativo_propostas",
+      "proativo_confirmacoes",
+    ],
     "abrir a página só lê",
   );
   assert.equal(

@@ -1794,6 +1794,7 @@ export interface NanobotToolCallEvent {
 
 export type NanobotDelegationStatus =
   | "pending"
+  | "working"
   | "started"
   | "failed"
   | "denied"
@@ -1814,6 +1815,7 @@ export interface NanobotDelegationEvent {
   error: string | null;
   sessaoId?: string;
   acao?: NanobotDelegationAction;
+  permissoes?: string | null;
 }
 
 export interface NanobotStreamEvent {
@@ -1839,11 +1841,17 @@ export const NanobotBridge = {
   send: (text: string) => callOrThrow<NanobotSendAck>("nanobot_send", { text }),
   stop: () => callOrThrow<void>("nanobot_stop"),
   clear: () => callOrThrow<void>("nanobot_clear"),
-  setModel: (provider: string, model: string, apiBase: string | null) =>
+  setModel: (
+    provider: string,
+    model: string,
+    apiBase: string | null,
+    apiKey: string | null = null,
+  ) =>
     callOrThrow<NanobotStatus>("nanobot_set_model", {
       provider,
       model,
       apiBase,
+      apiKey,
     }),
   saveKey: (provider: string, apiKey: string) =>
     callOrThrow<NanobotStatus>("nanobot_save_key", { provider, apiKey }),
@@ -1851,4 +1859,6 @@ export const NanobotBridge = {
     callOrThrow<NanobotStatus>("nanobot_delete_key", { provider }),
   login: (provider: string, model: string | null) =>
     callOrThrow<NanobotStatus>("nanobot_login", { provider, model }),
+  approvalDecision: (requestId: string, decision: "allow" | "deny") =>
+    callOrThrow<boolean>("approval_decision", { requestId, decision }),
 };

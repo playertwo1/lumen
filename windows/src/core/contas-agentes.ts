@@ -150,6 +150,7 @@ function reservaJanelaValida(v: unknown): v is ReservaJanelaVisao {
     typeof o.efetiva === "number" &&
     Number.isFinite(o.efetiva) &&
     o.efetiva >= 0 &&
+    o.efetiva <= 100 &&
     Array.isArray(o.fatores) &&
     o.fatores.every(fatorReservaValido)
   );
@@ -235,6 +236,7 @@ export function visaoReservaValida(value: unknown): value is ReservaVisao {
     typeof r.maxima === "number" &&
     Number.isInteger(r.maxima) &&
     r.maxima > 0 &&
+    r.maxima <= 100 &&
     r.base <= r.maxima &&
     manualOk
   );
@@ -254,15 +256,15 @@ export function reservaTexto(reserva: ReservaVisao): string {
   );
 }
 
-/** Frase que indica se o ajuste manual está ativo ou se os fatores D13 automáticos valem. */
+/** Frase que indica se o ajuste manual está ativo ou se os ajustes automáticos da reserva valem. */
 export function reservaManualTexto(reserva: ReservaVisao): string {
   if (reserva.ajusteManual !== undefined && reserva.ajusteManual !== null) {
     return t(
-      "Manual override active: {pct}% (replaces automatic D13 factors).",
+      "Manual override active: {pct}% (replaces automatic reserve adjustments).",
       { pct: String(reserva.ajusteManual) },
     );
   }
-  return t("Automatic reserve (D13 dynamic factors active).");
+  return t("Automatic reserve (adjusts for heavy use and upcoming resets).");
 }
 
 /** Texto da reserva efetiva de uma janela. */
@@ -273,11 +275,11 @@ export function reservaJanelaTexto(r: ReservaJanelaVisao): string {
   });
 }
 
-/** Texto resumindo os fatores D13 que alteraram a reserva (vazio se não houver). */
+/** Texto resumindo os fatores que alteraram a reserva (vazio se não houver). */
 export function fatoresReservaTexto(fatores: FatorReservaVisao[]): string {
   if (fatores.length === 0) return "";
   const lista = fatores
-    .map((f) => `${f.motivo} (${f.delta >= 0 ? "+" : ""}${f.delta})`)
+    .map((f) => `${f.motivo} (${f.delta >= 0 ? "+" : ""}${f.delta}%)`)
     .join("; ");
   return t("Reserve factors: {factors}", { factors: lista });
 }
@@ -409,7 +411,8 @@ export function visaoSugestaoValida(
     s.reservaEfetiva === undefined ||
     (typeof s.reservaEfetiva === "number" &&
       Number.isFinite(s.reservaEfetiva) &&
-      s.reservaEfetiva >= 0);
+      s.reservaEfetiva >= 0 &&
+      s.reservaEfetiva <= 100);
   const fatoresOk =
     s.fatores === undefined ||
     (Array.isArray(s.fatores) && s.fatores.every(fatorReservaValido));

@@ -11,6 +11,7 @@ pub mod builder;
 pub mod default_personas;
 #[cfg(windows)]
 mod export;
+pub mod import;
 pub mod personas;
 pub mod proactive_cues;
 pub mod templates;
@@ -28,7 +29,7 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use crate::flow::{pill, store::SummaryEngine};
 use crate::i18n::{t, tf};
 use crate::speech::{self, audio, DictationProfile};
-use crate::text_fold::{fold_pt, fold_pt_char, fold_pt_trimmed};
+use crate::text_fold::{fold_pt_char, fold_pt_search, fold_pt_trimmed, is_combining_diacritic};
 use builder::{Line, Speaker, TimedWord, Todo};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -129,9 +130,12 @@ pub struct Note {
     /// Revisar / Manter / Arquivar. Só local: não entra no envelope de sync.
     #[serde(default)]
     pub review: Review,
-    /// De onde a nota veio: "text", "voice" ou "meeting". Ausente em notas antigas.
+    /// De onde a nota veio: "text", "voice", "meeting" ou "import". Ausente em notas antigas.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// Tags extraídas de frontmatter YAML ou atribuídas à nota. Ausente em notas antigas.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     /// Tarefa criada a partir da nota inteira (chave de idempotência).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub task_id: Option<String>,
@@ -732,6 +736,7 @@ fn start_inner(app: &AppHandle, taker: &Arc<NoteTaker>, idea: bool) -> Result<St
         comment_hash: None,
         review: Review::None,
         origin: Some(if idea { "voice" } else { "meeting" }.to_string()),
+        tags: Vec::new(),
         task_id: None,
         summary_edited: false,
         template_id: None,
@@ -1426,6 +1431,51 @@ fn create_text_note_record(
         comment_hash: None,
         review: Review::Pending,
         origin: Some("text".to_string()),
+        tags: Vec::new(),
+        task_id: None,
+        summary_edited: false,
+        template_id: None,
+        audio_notice: None,
+        linked_note_ids: Vec::new(),
+    }
+}
+
+fn create_imported_note_record(
+    id: String,
+    parsed: &import::ParsedImportFile,
+    me_name: String,
+) -> Note {
+    Note {
+        id,
+        title: parsed.title.clone(),
+        title_edited: parsed.title_edited,
+        start: parsed.start_ms,
+        end: Some(parsed.start_ms),
+        app: Some(format!("Importado de {}", parsed.file_name)),
+        status: Status::Ready,
+        speakers: vec![Speaker {
+            id: builder::ME.to_string(),
+            name: me_name,
+            color: 0,
+            is_me: true,
+        }],
+        lines: vec![Line {
+            id: "l1".to_string(),
+            speaker: builder::ME.to_string(),
+            start: 0.0,
+            end: 0.0,
+            text: parsed.body.clone(),
+        }],
+        summary: None,
+        key_points: Vec::new(),
+        todos: Vec::new(),
+        error: None,
+        start_local: parsed.start_local.clone(),
+        comments: Vec::new(),
+        comment_hash: None,
+        review: Review::Pending,
+        origin: Some("import".to_string()),
+        tags: parsed.tags.clone(),
         task_id: None,
         summary_edited: false,
         template_id: None,
@@ -2001,6 +2051,8 @@ pub struct NoteSummary {
     pub review: Review,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tags: Vec<String>,
     pub comment_count: usize,
 }
 
@@ -2058,6 +2110,7 @@ fn list_notes(notes: &[Note], recording: Option<String>, working: Vec<String>) -
                 todos: n.todos.clone(),
                 review: n.review,
                 origin: n.origin.clone(),
+                tags: n.tags.clone(),
                 comment_count: n.comments.len(),
             })
             .collect(),
@@ -2239,7 +2292,7 @@ fn system_local_offset_ms() -> i64 {
     diff_mins * 60_000
 }
 
-fn note_local_date(note: &Note) -> String {
+fn note_local_date_with_offset(note: &Note, offset_ms: i64) -> String {
     let trimmed = note.start_local.trim();
     if trimmed.len() >= 10 && trimmed.is_char_boundary(10) {
         let prefix = &trimmed[..10];
@@ -2247,7 +2300,7 @@ fn note_local_date(note: &Note) -> String {
             return prefix.to_string();
         }
     }
-    let local_days = (note.start as i64 + system_local_offset_ms()).div_euclid(86_400_000);
+    let local_days = (note.start as i64 + offset_ms).div_euclid(86_400_000);
     let (y, m, d) = crate::tasks::model::civil_from_days(local_days);
     crate::tasks::model::format_date(y, m, d)
 }
@@ -2292,15 +2345,21 @@ fn merge_highlight_ranges(mut ranges: Vec<[usize; 2]>) -> Vec<[usize; 2]> {
 }
 
 /// Encontra intervalos `[start, end)` em índices de `char` dentro do texto original `text`,
-/// comparando com acentos pt-BR dobrados (`fold_pt`).
+/// comparando com acentos pt-BR dobrados e marcas combinantes ignoradas (`fold_pt_search`).
+/// Quando o termo termina numa letra seguida por marcas combinantes (`U+0300..=U+036F`),
+/// o intervalo se estende para cobrir base + marcas.
 fn find_char_highlights(text: &str, terms: &[&str]) -> Vec<[usize; 2]> {
     if terms.is_empty() || text.is_empty() {
         return Vec::new();
     }
-    let mut folded_chars: Vec<char> = Vec::new();
-    let mut orig_indices: Vec<usize> = Vec::new();
-    for (orig_idx, ch) in text.chars().enumerate() {
+    let orig_chars: Vec<char> = text.chars().collect();
+    let mut folded_chars: Vec<char> = Vec::with_capacity(orig_chars.len());
+    let mut orig_indices: Vec<usize> = Vec::with_capacity(orig_chars.len());
+    for (orig_idx, &ch) in orig_chars.iter().enumerate() {
         for lower in ch.to_lowercase() {
+            if is_combining_diacritic(lower) {
+                continue;
+            }
             folded_chars.push(fold_pt_char(lower));
             orig_indices.push(orig_idx);
         }
@@ -2315,7 +2374,10 @@ fn find_char_highlights(text: &str, terms: &[&str]) -> Vec<[usize; 2]> {
         while i + needle.len() <= folded_chars.len() {
             if folded_chars[i..i + needle.len()] == needle[..] {
                 let start = orig_indices[i];
-                let end = orig_indices[i + needle.len() - 1] + 1;
+                let mut end = orig_indices[i + needle.len() - 1] + 1;
+                while end < orig_chars.len() && is_combining_diacritic(orig_chars[end]) {
+                    end += 1;
+                }
                 ranges.push([start, end]);
                 i += needle.len();
             } else {
@@ -2365,6 +2427,12 @@ fn build_search_snippet(raw: &str, terms: &[&str]) -> (String, Vec<[usize; 2]>) 
             }
         }
     }
+    while win_start < win_end && is_combining_diacritic(chars[win_start]) {
+        win_start += 1;
+    }
+    while win_end < chars.len() && is_combining_diacritic(chars[win_end]) {
+        win_end += 1;
+    }
     let mut snippet = String::new();
     if win_start > 0 {
         snippet.push('…');
@@ -2391,7 +2459,7 @@ fn best_match_in_note(
     let mut best: Option<(u8, usize, &'static str, Option<String>, String)> = None;
     let mut consider =
         |base_score: u8, field: &'static str, line_id: Option<String>, text: &str| {
-            let folded = fold_pt(text);
+            let folded = fold_pt_search(text);
             let matched = count_matched_terms(&folded, terms);
             if matched == 0 {
                 return;
@@ -2413,7 +2481,7 @@ fn best_match_in_note(
             }
         };
 
-    let folded_title = fold_pt(note.title.trim())
+    let folded_title = fold_pt_search(note.title.trim())
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ");
@@ -2423,6 +2491,9 @@ fn best_match_in_note(
 
     // Nunca inclui `note.error` ou `note.audio_notice` na busca ou no snippet.
     consider(90, "title", None, &note.title);
+    for tag in &note.tags {
+        consider(80, "tag", None, tag);
+    }
     if let Some(summary) = note.summary.as_deref() {
         consider(75, "summary", None, summary);
     }
@@ -2453,13 +2524,17 @@ fn best_match_in_note(
 
 fn note_matches_all_terms(note: &Note, terms: &[&str]) -> bool {
     let mut parts: Vec<&str> = Vec::with_capacity(
-        4 + note.key_points.len()
+        4 + note.tags.len()
+            + note.key_points.len()
             + note.todos.len()
             + note.speakers.len()
             + note.lines.len()
             + note.comments.len() * 2,
     );
     parts.push(&note.title);
+    for tag in &note.tags {
+        parts.push(tag);
+    }
     if let Some(summary) = note.summary.as_deref() {
         parts.push(summary);
     }
@@ -2479,7 +2554,7 @@ fn note_matches_all_terms(note: &Note, terms: &[&str]) -> bool {
         parts.push(&c.character_name);
         parts.push(&c.content);
     }
-    let folded_all = fold_pt(&parts.join("\n"));
+    let folded_all = fold_pt_search(&parts.join("\n"));
     terms.iter().all(|term| folded_all.contains(term))
 }
 
@@ -2511,8 +2586,17 @@ fn default_note_snippet(note: &Note) -> String {
     String::new()
 }
 
+#[cfg(test)]
+fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchHit> {
+    search_notes_with_offset(notes, input, None)
+}
+
 /// Busca local pura sobre as notas em memória, sem I/O nem caminhos de arquivo.
-pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchHit> {
+fn search_notes_with_offset(
+    notes: &[Note],
+    input: &NotesSearchQuery,
+    precomputed_offset_ms: Option<i64>,
+) -> Vec<NoteSearchHit> {
     let limit = input
         .limit
         .unwrap_or(SEARCH_DEFAULT_LIMIT)
@@ -2531,8 +2615,13 @@ pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchH
             return Vec::new();
         }
     }
+    let offset_ms = if date_filter.is_some() {
+        Some(precomputed_offset_ms.unwrap_or_else(system_local_offset_ms))
+    } else {
+        None
+    };
 
-    let folded_query = fold_pt(input.query.trim());
+    let folded_query = fold_pt_search(input.query.trim());
     let mut terms: Vec<&str> = Vec::new();
     for word in folded_query.split_whitespace() {
         if !terms.contains(&word) {
@@ -2552,8 +2641,8 @@ pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchH
         if !note_matches_origin(note, &input.origin) {
             continue;
         }
-        if let Some(date) = date_filter {
-            if note_local_date(note) != date {
+        if let (Some(date), Some(offset)) = (date_filter, offset_ms) {
+            if note_local_date_with_offset(note, offset) != date {
                 continue;
             }
         }
@@ -2614,9 +2703,46 @@ pub fn search_notes(notes: &[Note], input: &NotesSearchQuery) -> Vec<NoteSearchH
 }
 
 #[tauri::command]
-pub fn notes_search(taker: State<Arc<NoteTaker>>, input: NotesSearchQuery) -> Vec<NoteSearchHit> {
-    let notes = taker.notes.lock_or_recover();
-    search_notes(&notes, &input)
+pub async fn notes_search(
+    taker: State<'_, Arc<NoteTaker>>,
+    input: NotesSearchQuery,
+) -> Result<Vec<NoteSearchHit>, String> {
+    let taker = taker.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let date_filter = input
+            .date
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if let Some(date) = date_filter {
+            if !crate::tasks::model::is_valid_date(date) {
+                return Vec::new();
+            }
+        }
+        let offset_ms = date_filter.map(|_| system_local_offset_ms());
+        let snapshot: Vec<Note> = {
+            let notes = taker.notes.lock_or_recover();
+            notes
+                .iter()
+                .filter(|n| {
+                    if !note_matches_view(n, &input.view) || !note_matches_origin(n, &input.origin)
+                    {
+                        return false;
+                    }
+                    if let (Some(date), Some(offset)) = (date_filter, offset_ms) {
+                        if note_local_date_with_offset(n, offset) != date {
+                            return false;
+                        }
+                    }
+                    true
+                })
+                .cloned()
+                .collect()
+        };
+        search_notes_with_offset(&snapshot, &input, offset_ms)
+    })
+    .await
+    .map_err(|e| format!("Falha ao buscar anotações: {e}"))
 }
 
 #[tauri::command]
@@ -3394,10 +3520,12 @@ pub fn personas_set_comment_settings(
     enable_character_comment: bool,
     max_comment_characters: usize,
 ) -> Result<personas::PersonasState, String> {
-    personas::save_comment_settings(personas::CommentSettings {
+    let settings = personas::CommentSettings {
         enable_character_comment,
         max_comment_characters,
-    })?;
+    };
+    personas::save_comment_settings(settings.clone())?;
+    crate::tasks::enqueue_comment_settings_sync(&app, &settings)?;
     let _ = app.emit_to(crate::HUB_LABEL, "personas-changed", ());
     Ok(personas::load_state())
 }
@@ -3458,6 +3586,117 @@ pub async fn notes_export(
     tauri::async_runtime::spawn_blocking(move || export::write_selected(selected, &content))
         .await
         .map_err(|error| error.to_string())?
+}
+
+/// Importa arquivos `.md`, `.markdown` e `.txt` pelo seletor nativo ou por arrastar e soltar.
+#[tauri::command]
+pub async fn notes_import_files(
+    app: AppHandle,
+    window: tauri::WebviewWindow,
+    taker: State<'_, Arc<NoteTaker>>,
+    paths: Option<Vec<String>>,
+) -> Result<Option<import::NotesImportSummary>, String> {
+    crate::window_guard::only_hub_with_error(
+        &window,
+        "Abra o Anotador no Lumen para importar notas.",
+    )?;
+
+    let selected_paths: Vec<PathBuf> = match paths {
+        Some(raw) => raw
+            .into_iter()
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty())
+            .map(PathBuf::from)
+            .collect(),
+        None => {
+            let picked = rfd::AsyncFileDialog::new()
+                .set_parent(&window)
+                .set_title("Importar notas em Markdown")
+                .add_filter("Markdown e texto", &["md", "markdown", "txt"])
+                .pick_files()
+                .await;
+            let Some(handles) = picked else {
+                return Ok(None);
+            };
+            handles
+                .into_iter()
+                .map(|handle| handle.path().to_path_buf())
+                .collect()
+        }
+    };
+
+    if selected_paths.is_empty() {
+        return Ok(None);
+    }
+
+    let now = now_ms();
+    let stamp = local_stamp();
+    let (parsed_files, mut skipped) = tauri::async_runtime::spawn_blocking(move || {
+        import::read_and_parse_batch(&selected_paths, now, &stamp)
+    })
+    .await
+    .map_err(|error| error.to_string())?;
+
+    let me_name = t("Me");
+    let mut saved_notes: Vec<Note> = Vec::with_capacity(parsed_files.len());
+    let mut imported: Vec<import::ImportedNoteInfo> = Vec::with_capacity(parsed_files.len());
+    let mut ai_candidates: Vec<(String, usize)> = Vec::new();
+
+    for parsed in parsed_files {
+        let id = crate::flow::text::new_id();
+        let body_chars = parsed.body.chars().count();
+        let note = create_imported_note_record(id.clone(), &parsed, me_name.clone());
+        match taker.save(&note) {
+            Ok(()) => {
+                imported.push(import::ImportedNoteInfo {
+                    id: id.clone(),
+                    title: note.title.clone(),
+                    file_name: parsed.file_name,
+                    tags: note.tags.clone(),
+                });
+                ai_candidates.push((id, body_chars));
+                saved_notes.push(note);
+            }
+            Err(_) => {
+                skipped.push(import::SkippedImportFile {
+                    file_name: parsed.file_name,
+                    reason: "não foi possível salvar a nota".to_string(),
+                });
+            }
+        }
+    }
+
+    if !saved_notes.is_empty() {
+        let changed_payload = if saved_notes.len() == 1 {
+            saved_notes[0].id.clone()
+        } else {
+            String::new()
+        };
+        {
+            let mut notes = taker.notes.lock_or_recover();
+            for note in saved_notes.into_iter().rev() {
+                notes.insert(0, note);
+            }
+        }
+        let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &changed_payload);
+
+        if import::should_trigger_import_auto_ai(ai_candidates.len()) {
+            let bg_app = app.clone();
+            std::thread::spawn(move || {
+                let engine = crate::flow::get(&bg_app)
+                    .map(|f| f.store.lock_or_recover().prefs.summary_engine)
+                    .unwrap_or_default();
+                for (note_id, body_chars) in ai_candidates {
+                    if engine != SummaryEngine::Off && body_chars >= 40 {
+                        summarize(&bg_app, &note_id, None, None);
+                    }
+                    maybe_generate_auto_comments(&bg_app, &note_id, false);
+                }
+            });
+        }
+    }
+
+    Ok(Some(import::NotesImportSummary { imported, skipped }))
 }
 
 #[cfg(test)]
@@ -4547,6 +4786,7 @@ mod inline_edit_and_templates_tests {
             comment_hash: None,
             review: Review::None,
             origin: Some("voice".into()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,
@@ -4909,7 +5149,8 @@ mod search_tests {
         let mut n_unknown = mk("u1", "Nota legada", 5000, "data-invalida");
         n_unknown.origin = None;
         n_unknown.review = Review::None;
-        let expected_unknown_date = note_local_date(&n_unknown);
+        let expected_unknown_date =
+            note_local_date_with_offset(&n_unknown, system_local_offset_ms());
 
         let all = vec![n_idea_voice, n_idea_text, n_meeting, n_archived, n_unknown];
 
@@ -5052,5 +5293,375 @@ mod search_tests {
             },
         );
         assert!(invalid_date.is_empty());
+    }
+
+    #[test]
+    fn imported_note_preserves_tags_origin_and_legacy_json_compatibility() {
+        let legacy_json = r#"{
+            "id": "legacy-no-tags",
+            "title": "Nota antiga",
+            "start": 1000,
+            "status": "ready",
+            "speakers": [],
+            "lines": []
+        }"#;
+        let legacy: Note = serde_json::from_str(legacy_json).unwrap();
+        assert!(legacy.tags.is_empty());
+        let serialized_legacy = serde_json::to_string(&legacy).unwrap();
+        assert!(!serialized_legacy.contains("\"tags\""));
+
+        let parsed = import::parse_markdown_content(
+            std::path::Path::new("arquitetura-q3.md"),
+            "---\ntitle: Arquitetura Q3\ntags: [arquitetura, produto]\ndate: 2026-07-15 14:32\n---\n\nCorpo limpo.",
+            2000,
+            "2026-07-15 14:32",
+        )
+        .unwrap();
+        let note = create_imported_note_record("imp-1".into(), &parsed, "Eu".into());
+        assert_eq!(note.origin.as_deref(), Some("import"));
+        assert_eq!(note.status, Status::Ready);
+        assert_eq!(note.title, "Arquitetura Q3");
+        assert_eq!(note.tags, vec!["arquitetura", "produto"]);
+        assert_eq!(note.lines.len(), 1);
+        assert_eq!(note.lines[0].text, "Corpo limpo.");
+
+        let tag_hits = search_notes(
+            &[note],
+            &NotesSearchQuery {
+                query: "arquitetura".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(tag_hits.len(), 1);
+        assert_eq!(tag_hits[0].id, "imp-1");
+    }
+
+    #[test]
+    fn matches_terms_spread_across_different_fields_and_picks_highest_tier() {
+        // Termo 1 no título (parcial 83), termo 2 apenas no falante (20).
+        let mut n_title_speaker = mk("ts1", "Planejamento anual", 1000, "2026-12-20 10:00");
+        n_title_speaker.speakers = vec![Speaker {
+            id: "sp1".into(),
+            name: "Mariana".into(),
+            color: 0,
+            is_me: false,
+        }];
+        let hits = search_notes(
+            &[n_title_speaker],
+            &NotesSearchQuery {
+                query: "planejamento mariana".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].matched_field, "title");
+        assert_eq!(hits[0].score, 83);
+
+        // Termo 1 no resumo (parcial 68), mas key_point contém ambos (73 > 68):
+        // não pode sair cedo antes de key_points.
+        let mut n_summary_vs_kp = mk("sk1", "Nota sem match", 2000, "2026-12-20 10:00");
+        n_summary_vs_kp.summary = Some("Resumo sobre arquitetura.".into());
+        n_summary_vs_kp.key_points = vec![
+            "Ponto apenas com prazo.".into(),
+            "Arquitetura definida com prazo fechado.".into(),
+        ];
+        let hits = search_notes(
+            &[n_summary_vs_kp],
+            &NotesSearchQuery {
+                query: "arquitetura prazo".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        assert_eq!(hits[0].matched_field, "key_point");
+        assert_eq!(hits[0].score, 73);
+        assert_eq!(hits[0].snippet, "Arquitetura definida com prazo fechado.");
+    }
+
+    #[test]
+    fn exact_title_with_extra_whitespace_and_tier_early_exit_preserve_ranking() {
+        let mut n_exact_ws = mk(
+            "ew1",
+            "  Reunião   de   Produto  ",
+            1000,
+            "2026-12-20 10:00",
+        );
+        n_exact_ws.summary = Some("Reunião de Produto no resumo".into());
+        let exact_hits = search_notes(
+            &[n_exact_ws],
+            &NotesSearchQuery {
+                query: "reuniao   de produto".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(exact_hits.len(), 1);
+        assert_eq!(exact_hits[0].score, 100);
+        assert_eq!(exact_hits[0].matched_field, "title");
+
+        // Match parcial no título (83) + segundo termo no resumo (68) vence key_point completo (73).
+        let mut n_partial_title_wins = mk("pt1", "Entrega Q4", 2000, "2026-12-20 10:00");
+        n_partial_title_wins.summary = Some("Detalhe da migração.".into());
+        n_partial_title_wins.key_points = vec!["Entrega Q4 com migração completa.".into()];
+        let partial_hits = search_notes(
+            &[n_partial_title_wins],
+            &NotesSearchQuery {
+                query: "entrega migracao".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(partial_hits.len(), 1);
+        assert_eq!(partial_hits[0].matched_field, "title");
+        assert_eq!(partial_hits[0].score, 83);
+    }
+
+    #[test]
+    fn formats_comment_author_only_when_non_blank_and_matches_across_author_and_content() {
+        let mut n_named = mk("cn1", "Nota A", 1000, "2026-12-20 10:00");
+        n_named.comments = vec![personas::NoteComment {
+            id: "cm1".into(),
+            character_id: "p1".into(),
+            character_name: "Beatriz".into(),
+            author_kind: "persona".into(),
+            content: "Validar cronograma final.".into(),
+            reply_to_id: None,
+            created_at: 1100,
+        }];
+        let mut n_anon = mk("ca1", "Nota B", 2000, "2026-12-20 10:00");
+        n_anon.comments = vec![personas::NoteComment {
+            id: "cm2".into(),
+            character_id: "p2".into(),
+            character_name: "   ".into(),
+            author_kind: "user".into(),
+            content: "Validar cronograma sem autor.".into(),
+            reply_to_id: None,
+            created_at: 2100,
+        }];
+
+        // Multi-termo dividido entre character_name e content no mesmo comentário -> score 35.
+        let named_hits = search_notes(
+            &[n_named],
+            &NotesSearchQuery {
+                query: "beatriz cronograma".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(named_hits.len(), 1);
+        assert_eq!(named_hits[0].matched_field, "comment");
+        assert_eq!(named_hits[0].score, 35);
+        assert_eq!(named_hits[0].snippet, "Beatriz: Validar cronograma final.");
+
+        // Comentário sem character_name não adiciona prefixo ": ".
+        let anon_hits = search_notes(
+            &[n_anon],
+            &NotesSearchQuery {
+                query: "cronograma autor".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(anon_hits.len(), 1);
+        assert_eq!(anon_hits[0].matched_field, "comment");
+        assert_eq!(anon_hits[0].score, 35);
+        assert_eq!(anon_hits[0].snippet, "Validar cronograma sem autor.");
+    }
+
+    #[test]
+    fn empty_query_truncates_before_snippet_generation_and_preserves_order() {
+        let notes: Vec<Note> = (0..30)
+            .map(|i| {
+                let mut n = mk(
+                    &format!("e-{i:02}"),
+                    &format!("Nota {i}"),
+                    (i as u64) * 100,
+                    "2026-12-20 10:00",
+                );
+                n.summary = Some(format!("Resumo da nota {i} com conteúdo sintético."));
+                n
+            })
+            .collect();
+
+        let hits = search_notes(
+            &notes,
+            &NotesSearchQuery {
+                query: String::new(),
+                limit: Some(5),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 5);
+        let ids: Vec<&str> = hits.iter().map(|h| h.id.as_str()).collect();
+        assert_eq!(ids, vec!["e-29", "e-28", "e-27", "e-26", "e-25"]);
+        assert_eq!(hits[0].matched_field, "");
+        assert_eq!(hits[0].score, 0);
+        assert!(hits[0].highlights.is_empty());
+        assert_eq!(hits[0].snippet, "Resumo da nota 29 com conteúdo sintético.");
+    }
+
+    #[test]
+    fn highlights_remain_aligned_with_emojis() {
+        let mut n = mk("em1", "Notas", 1000, "2026-12-20 10:00");
+        n.lines = vec![Line {
+            id: "line-em".into(),
+            speaker: "me".into(),
+            start: 0.0,
+            end: 3.0,
+            text: "🚀 Lançamento de foguete 🎯 confirmado".into(),
+        }];
+        let hits = search_notes(
+            &[n],
+            &NotesSearchQuery {
+                query: "foguete lancamento".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        let hit = &hits[0];
+        assert_eq!(hit.line_id.as_deref(), Some("line-em"));
+        let slices: Vec<String> = hit
+            .highlights
+            .iter()
+            .map(|&[s, e]| hit.snippet.chars().skip(s).take(e - s).collect::<String>())
+            .collect();
+        assert_eq!(slices, vec!["Lançamento", "foguete"]);
+    }
+
+    #[test]
+    fn matches_nfd_and_dotted_capital_i_covering_combining_marks() {
+        let mut n = mk("nfd1", "Notas", 1000, "2026-12-20 10:00");
+        n.lines = vec![Line {
+            id: "line-nfd".into(),
+            speaker: "me".into(),
+            start: 0.0,
+            end: 4.0,
+            text: "Reunia\u{0303}o de cafe\u{0301} sobre İSTANBUL".into(),
+        }];
+        let hits = search_notes(
+            &[n],
+            &NotesSearchQuery {
+                query: "reuniao cafe istanbul".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        let hit = &hits[0];
+        let slices: Vec<String> = hit
+            .highlights
+            .iter()
+            .map(|&[s, e]| hit.snippet.chars().skip(s).take(e - s).collect::<String>())
+            .collect();
+        assert_eq!(slices, vec!["Reunia\u{0303}o", "cafe\u{0301}", "İSTANBUL"]);
+
+        let n_sharp = mk("ss1", "Straße", 2000, "2026-12-20 10:00");
+        let sharp_hits = search_notes(
+            &[n_sharp],
+            &NotesSearchQuery {
+                query: "strasse".into(),
+                ..Default::default()
+            },
+        );
+        assert!(sharp_hits.is_empty(), "ß não entra na dobra de busca");
+    }
+
+    #[test]
+    fn truncates_snippets_over_160_chars_keeping_valid_highlights() {
+        let prefix = "Contexto inicial longo para preencher o trecho ".repeat(4);
+        let suffix = " continuação final extensa para testar corte seguro".repeat(4);
+        let mut n = mk("long1", "Nota extensa", 1000, "2026-12-20 10:00");
+        n.lines = vec![Line {
+            id: "line-long".into(),
+            speaker: "me".into(),
+            start: 0.0,
+            end: 10.0,
+            text: format!("{prefix}decisa\u{0303}o 🚀 estratégica{suffix}"),
+        }];
+        let hits = search_notes(
+            &[n],
+            &NotesSearchQuery {
+                query: "decisao estrategica".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(hits.len(), 1);
+        let hit = &hits[0];
+        let char_len = hit.snippet.chars().count();
+        assert!(hit.snippet.starts_with('…'));
+        assert!(hit.snippet.ends_with('…'));
+        assert!(char_len <= SEARCH_SNIPPET_MAX_CHARS + 6);
+        let slices: Vec<String> = hit
+            .highlights
+            .iter()
+            .map(|&[s, e]| {
+                assert!(s < e && e <= char_len);
+                hit.snippet.chars().skip(s).take(e - s).collect::<String>()
+            })
+            .collect();
+        assert_eq!(slices, vec!["decisa\u{0303}o", "estratégica"]);
+    }
+
+    #[test]
+    #[ignore]
+    fn bench_search_1000_synthetic_notes_p95() {
+        let notes: Vec<Note> = (0..1000)
+            .map(|i| {
+                let mut n = mk(
+                    &format!("bench-{i:04}"),
+                    &format!("Reunião semanal #{i}"),
+                    1_766_000_000_000 + i as u64 * 60_000,
+                    if i % 5 == 0 {
+                        "invalida"
+                    } else {
+                        "2026-12-20 10:00"
+                    },
+                );
+                n.summary = Some(format!(
+                    "Resumo sintético sobre planejamento e orçamento da frente {}.",
+                    i % 17
+                ));
+                n.lines = (0..8)
+                    .map(|j| Line {
+                        id: format!("l-{i}-{j}"),
+                        speaker: "me".into(),
+                        start: (j * 5) as f64,
+                        end: (j * 5 + 4) as f64,
+                        text: format!(
+                            "Fala {j} da nota {i} com decisa\u{0303}o 🚀 sobre cronograma e entrega."
+                        ),
+                    })
+                    .collect();
+                n
+            })
+            .collect();
+        let queries = [
+            NotesSearchQuery {
+                query: "orcamento cronograma".into(),
+                ..Default::default()
+            },
+            NotesSearchQuery {
+                query: "decisao entrega".into(),
+                ..Default::default()
+            },
+            NotesSearchQuery {
+                query: "reuniao".into(),
+                date: Some("2026-12-20".into()),
+                ..Default::default()
+            },
+        ];
+        let mut samples = Vec::with_capacity(60);
+        for run in 0..60 {
+            let q = &queries[run % queries.len()];
+            let started = std::time::Instant::now();
+            let hits = search_notes(&notes, q);
+            std::hint::black_box(hits);
+            samples.push(started.elapsed());
+        }
+        samples.sort();
+        let p50 = samples[samples.len() / 2];
+        let p95 = samples[(samples.len() * 95) / 100];
+        let max = samples[samples.len() - 1];
+        println!(
+            "notes_search 1000 notas: p50={:.2}ms p95={:.2}ms max={:.2}ms",
+            p50.as_secs_f64() * 1000.0,
+            p95.as_secs_f64() * 1000.0,
+            max.as_secs_f64() * 1000.0
+        );
     }
 }

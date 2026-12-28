@@ -67,6 +67,11 @@ export function contasAgentesSecao(ativa: () => boolean): {
   const tipoPedidoSelecionado = new Map<string, TipoPedidoSugestao>();
   const sugestaoPorAgente = new Map<string, SugestaoContaVisao>();
   const sugestaoSeq = new Map<string, number>();
+  let visaoSeq = 0;
+  let reservaSeq = 0;
+  let erroReserva: string | null = null;
+  /** As contas não carregaram: esse erro vale mais que o da reserva e não é trocado por ele. */
+  let contasFalharam = false;
 
   async function consultarSugestao(
     agente: string,
@@ -78,35 +83,52 @@ export function contasAgentesSecao(ativa: () => boolean): {
     tipoPedidoSelecionado.set(agente, tipo);
     const seq = (sugestaoSeq.get(agente) ?? 0) + 1;
     sugestaoSeq.set(agente, seq);
+    const tinhaSugestao = sugestaoPorAgente.delete(agente);
     if (valor === "") {
-      sugestaoPorAgente.delete(agente);
       preserveFocusAroundRedraw(lista, desenhar);
       return;
+    }
+    if (tinhaSugestao) {
+      preserveFocusAroundRedraw(lista, desenhar);
     }
     const res = await ContasBridge.sugerida(agente, valor, tipo === "direto");
     if (!ativa() || sugestaoSeq.get(agente) !== seq) return;
     if (!res.ok) {
+      sugestaoPorAgente.delete(agente);
       aviso.show(res.error, { force: true });
+      preserveFocusAroundRedraw(lista, desenhar);
       return;
     }
     if (!visaoSugestaoValida(res.value)) {
+      sugestaoPorAgente.delete(agente);
       aviso.show(t("Could not preview the suggested account right now."), {
         force: true,
       });
+      preserveFocusAroundRedraw(lista, desenhar);
       return;
     }
-    aviso.clear();
+    if (erroReserva) {
+      aviso.show(erroReserva, { force: true });
+    } else {
+      aviso.clear();
+    }
     sugestaoPorAgente.set(agente, res.value);
     preserveFocusAroundRedraw(lista, desenhar);
   }
 
   function trocar(a: AgenteContasView, valor: string) {
     const pedido = pedidoDeFixar(a.agente, valor);
-    return ContasBridge.fixar(pedido.agente, pedido.conta).then(receber);
+    const seq = ++visaoSeq;
+    return ContasBridge.fixar(pedido.agente, pedido.conta).then((res) =>
+      receber(res, seq, [a.agente]),
+    );
   }
 
   function configurar(pedido: PedidoConfigurar) {
-    return ContasBridge.configurar(pedido).then(receber);
+    const seq = ++visaoSeq;
+    return ContasBridge.configurar(pedido).then((res) =>
+      receber(res, seq, [pedido.agente]),
+    );
   }
 
   /** O que o dono autoriza numa conta: entrada no pró-ativo, capacidades e conteúdo privado. */
@@ -277,12 +299,24 @@ export function contasAgentesSecao(ativa: () => boolean): {
       (valor) => void consultarSugestao(a.agente, valor, tipoAtual),
       t("Preview profile for {agent}", { agent: nome }),
     );
+    const semPerfil = perfilAtual === "";
     const seletorTipo = select(
       opcoesDeTipoPedido(),
       tipoAtual,
-      (valor) => void consultarSugestao(a.agente, perfilAtual, valor),
+      (valor) => {
+        if (perfilAtual !== "") {
+          void consultarSugestao(a.agente, perfilAtual, valor);
+        }
+      },
       t("Preview request type for {agent}", { agent: nome }),
     );
+    seletorTipo.disabled = semPerfil;
+    const notaTipo = semPerfil
+      ? h("div", {
+          class: "hub-note contas-preview-hint",
+          text: t("Choose a workload profile first to preview request types."),
+        })
+      : null;
     card.append(
       heading,
       fieldRow(t("Account of {agent}", { agent: nome }), seletor),
@@ -303,7 +337,10 @@ export function contasAgentesSecao(ativa: () => boolean): {
         }),
       ),
       fieldRow(t("Preview by workload profile"), seletorPerfil),
-      fieldRow(t("Request type for preview"), seletorTipo),
+      fieldRow(t("Request type for preview"), seletorTipo, {
+        describedBy: notaTipo,
+      }),
+      ...(notaTipo ? [notaTipo] : []),
     );
     if (sugestaoAtual) {
       const preview = h(
@@ -344,8 +381,9 @@ export function contasAgentesSecao(ativa: () => boolean): {
   }
 
   function salvarReserva(base: number, ajusteManual?: number | null) {
+    const seqReserva = ++reservaSeq;
     return ContasBridge.definirReserva(base, ajusteManual).then((res) => {
-      if (!ativa()) return;
+      if (!ativa() || seqReserva !== reservaSeq) return;
       if (!res.ok) {
         aviso.show(res.error, { force: true });
         return;
@@ -356,10 +394,30 @@ export function contasAgentesSecao(ativa: () => boolean): {
         });
         return;
       }
+      erroReserva = null;
       aviso.clear();
       reserva = res.value;
+      for (const [agente, perfil] of perfilSelecionado) {
+        if (perfil !== "") {
+          sugestaoSeq.set(agente, (sugestaoSeq.get(agente) ?? 0) + 1);
+          sugestaoPorAgente.delete(agente);
+        }
+      }
       preserveFocusAroundRedraw(lista, desenhar);
+      const seqVisao = ++visaoSeq;
+      return ContasBridge.visao().then((visaoRes) =>
+        receber(visaoRes, seqVisao),
+      );
     });
+  }
+
+  function lerInteiroNaFaixa(bruto: string, maxima: number): number | null {
+    if (!/^\d+$/.test(bruto)) return null;
+    const parsed = Number(bruto);
+    if (!Number.isSafeInteger(parsed) || parsed < 0 || parsed > maxima) {
+      return null;
+    }
+    return parsed;
   }
 
   function blocoReserva(r: ReservaVisao): HTMLElement {
@@ -385,9 +443,8 @@ export function contasAgentesSecao(ativa: () => boolean): {
       "aria-label": t("Manual override (optional)"),
     }) as HTMLInputElement;
     const aplicar = () => {
-      const bruto = input.value.trim();
-      const parsed = bruto === "" ? Number.NaN : Math.round(Number(bruto));
-      if (!Number.isFinite(parsed) || parsed < 0 || parsed > r.maxima) {
+      const parsed = lerInteiroNaFaixa(input.value.trim(), r.maxima);
+      if (parsed === null) {
         aviso.show(
           t("The reserve must be between 0 and {max}.", {
             max: String(r.maxima),
@@ -404,12 +461,8 @@ export function contasAgentesSecao(ativa: () => boolean): {
       const brutoManual = inputManual.value.trim();
       let parsedManual: number | null = null;
       if (brutoManual !== "") {
-        const numManual = Math.round(Number(brutoManual));
-        if (
-          !Number.isFinite(numManual) ||
-          numManual < 0 ||
-          numManual > r.maxima
-        ) {
+        const numManual = lerInteiroNaFaixa(brutoManual, r.maxima);
+        if (numManual === null) {
           aviso.show(
             t("The manual override must be between 0 and {max}.", {
               max: String(r.maxima),
@@ -516,40 +569,82 @@ export function contasAgentesSecao(ativa: () => boolean): {
     for (const a of v.agentes) lista.append(cartao(a));
   }
 
-  function receberReserva(resultado: AskResult<ReservaVisao>) {
-    if (!ativa()) return;
-    if (resultado.ok && visaoReservaValida(resultado.value)) {
-      reserva = resultado.value;
-      if (visao) preserveFocusAroundRedraw(lista, desenhar);
+  function receberReserva(resultado: AskResult<ReservaVisao>, seq: number) {
+    if (!ativa() || seq !== reservaSeq) return;
+    if (!resultado.ok) {
+      erroReserva = resultado.error;
+      if (!contasFalharam) aviso.show(erroReserva, { force: true });
+      return;
     }
+    if (!visaoReservaValida(resultado.value)) {
+      erroReserva = t("Could not load agent accounts right now. Try again.");
+      if (!contasFalharam) aviso.show(erroReserva, { force: true });
+      return;
+    }
+    erroReserva = null;
+    reserva = resultado.value;
+    if (visao) preserveFocusAroundRedraw(lista, desenhar);
   }
 
-  function receber(resultado: AskResult<VisaoContas>) {
-    if (!ativa()) return;
+  function receber(
+    resultado: AskResult<VisaoContas>,
+    seq: number,
+    agentesAfetados?: readonly string[],
+  ): Promise<void> {
+    if (!ativa() || seq !== visaoSeq) return Promise.resolve();
+    contasFalharam = !resultado.ok || !visaoContasValida(resultado.value);
     if (!resultado.ok) {
       aviso.show(resultado.error, { force: true });
       // Volta os controles para o que a última resposta boa mostrou (um interruptor já mudou de cara).
       if (visao) preserveFocusAroundRedraw(lista, desenhar);
-      return;
+      return Promise.resolve();
     }
     if (!visaoContasValida(resultado.value)) {
       aviso.show(t("Could not load agent accounts right now. Try again."), {
         force: true,
       });
-      return;
+      return Promise.resolve();
     }
-    aviso.clear();
+    if (erroReserva) {
+      aviso.show(erroReserva, { force: true });
+    } else {
+      aviso.clear();
+    }
     visao = resultado.value;
+    const agentesPresentes = new Set(visao.agentes.map((a) => a.agente));
+    for (const agente of sugestaoPorAgente.keys()) {
+      if (!agentesPresentes.has(agente)) sugestaoPorAgente.delete(agente);
+    }
+    const candidatos = agentesAfetados
+      ? agentesAfetados.filter((ag) => agentesPresentes.has(ag))
+      : visao.agentes.map((a) => a.agente);
+    const paraAtualizar: Array<[string, PerfilSugestao]> = [];
+    for (const agente of candidatos) {
+      const perfil = perfilSelecionado.get(agente) ?? "";
+      if (perfil !== "") {
+        sugestaoPorAgente.delete(agente);
+        paraAtualizar.push([agente, perfil]);
+      }
+    }
     preserveFocusAroundRedraw(lista, desenhar);
+    if (paraAtualizar.length === 0) return Promise.resolve();
+    return Promise.all(
+      paraAtualizar.map(([agente, perfil]) =>
+        consultarSugestao(agente, perfil, tipoPedidoSelecionado.get(agente)),
+      ),
+    ).then(() => {});
   }
 
   el.append(sectionHeading(t("Agent accounts"), "av-title"), aviso.el, lista);
   return {
     el,
-    reload: () =>
-      Promise.all([
-        ContasBridge.visao().then(receber),
-        ContasBridge.reserva().then(receberReserva),
-      ]).then(() => {}),
+    reload: () => {
+      const seqVisao = ++visaoSeq;
+      const seqReserva = ++reservaSeq;
+      return Promise.all([
+        ContasBridge.visao().then((res) => receber(res, seqVisao)),
+        ContasBridge.reserva().then((res) => receberReserva(res, seqReserva)),
+      ]).then(() => {});
+    },
   };
 }

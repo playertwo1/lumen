@@ -493,7 +493,13 @@ impl EntityHandler for NoteCommentSyncHandler {
         "note_comment"
     }
 
-    fn apply(&self, envelope: &SyncEnvelopeV11, _seq: u64, now_ms: i64) -> Result<bool, String> {
+    fn apply(
+        &self,
+        envelope: &SyncEnvelopeV11,
+        _seq: u64,
+        now_ms: i64,
+        _store: &mut super::store::TaskStore,
+    ) -> Result<bool, String> {
         let note_sync = self
             .note_sync
             .lock()
@@ -509,6 +515,8 @@ impl EntityHandler for NoteCommentSyncHandler {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
     use crate::notes::builder::{Line, Speaker, Todo};
     use crate::notes::{Review, Status};
     use crate::phone_link::relay_client::{
@@ -522,7 +530,6 @@ mod tests {
     use crate::tasks::store::TaskStore;
     use crate::tasks::sync::{MailboxTransport, SyncStore};
     use crate::tasks::sync_v11::{run_sync_cycle_v11, SyncHandlerRegistry, SyncV11Config};
-    use std::path::Path;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn temp_dir(name: &str) -> PathBuf {
@@ -573,6 +580,7 @@ mod tests {
             comment_hash: None,
             review: Review::Kept,
             origin: Some("meeting".to_string()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,
@@ -942,9 +950,10 @@ mod tests {
         )
         .unwrap();
 
-        // Os dois envelopes foram processados/confirmados pelo motor v11, mas o replay
-        // (mesmo `id` de comentário) foi deduplicado pelo handler e não duplicou na nota.
-        assert_eq!(outcome.v11_applied, 2);
+        // Os dois envelopes foram processados/confirmados pelo motor v11, mas apenas o primeiro
+        // foi efetivamente aplicado (`v11_applied == 1`); o replay (mesmo `id` de comentário)
+        // foi deduplicado pelo handler (`Ok(false)`) e não duplicou na nota.
+        assert_eq!(outcome.v11_applied, 1);
         assert_eq!(ai_calls.load(Ordering::SeqCst), 0);
         assert!(cmt_sync.lock().unwrap().has_known("cmt-user-01"));
         assert!(!cmt_sync

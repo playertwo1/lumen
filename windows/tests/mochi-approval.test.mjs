@@ -499,3 +499,38 @@ test("propor_delegacao binds aria-describedby to #approval-desc-full, expands is
   assert.equal(stdCode.textContent, "Atualizar nota curta.");
   assert.equal(island.targetSize().h, VIEW_LAYOUTS.approval.height);
 });
+
+test("propor_instrucao_sessao e encerrar_sessao_agente usam layout expandido e #approval-desc-full na Ilha", () => {
+  for (const [reqId, toolName, summary] of [
+    [
+      "inst-exp",
+      "propor_instrucao_sessao",
+      "Próxima instrução longa na sessão.",
+    ],
+    ["enc-exp", "encerrar_sessao_agente", "Encerrar sessão em andamento."],
+  ]) {
+    hook(
+      mochiPayload(reqId, {
+        tool_name: toolName,
+        mochi_summary: summary,
+        mochi_risk: "high",
+        mochi_allow_always: false,
+      }),
+    );
+    const parts = approvalCardParts();
+    assert.equal(
+      parts.card.getAttribute("aria-describedby"),
+      "approval-desc-full",
+      toolName,
+    );
+    assert.equal(parts.card.querySelector("#approval-desc").hidden, true);
+    assert.equal(parts.card.querySelector("#approval-desc-full").hidden, false);
+    assert.equal(
+      parts.card.querySelector("#approval-desc-full").textContent,
+      summary,
+    );
+    assert.equal(island.targetSize().h, EXTERNAL_DELEGATION_APPROVAL_H);
+    advanceClock(700);
+    parts.buttons[0].fire("click");
+  }
+});

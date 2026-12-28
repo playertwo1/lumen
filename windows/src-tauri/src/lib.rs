@@ -948,8 +948,8 @@ async fn usage_today(window: tauri::WebviewWindow) -> Result<uso_agentes::custo:
 }
 
 #[tauri::command]
-fn approval_decision(app: AppHandle, request_id: String, decision: String) {
-    resolve_approval(&app, &request_id, &decision);
+fn approval_decision(app: AppHandle, request_id: String, decision: String) -> bool {
+    resolve_approval(&app, &request_id, &decision)
 }
 
 fn accepts_approval_decision(decision: &str, mochi_allow_always: bool) -> bool {
@@ -1431,17 +1431,20 @@ pub const HUB_LABEL: &str = "settings";
 /// one that exists before the island's webview does.
 fn create_settings_window(app: &AppHandle) {
     let url = webview_window::page_url(app, "settings.html");
-    match WebviewWindowBuilder::new(app, HUB_LABEL, url)
+    let builder = WebviewWindowBuilder::new(app, HUB_LABEL, url)
         .additional_browser_args(BROWSER_ARGS)
         .title(PRODUCT_NAME)
         .inner_size(1100.0, 720.0)
         .min_inner_size(820.0, 560.0)
         .resizable(true)
         .visible(false)
-        .center()
-        .build()
-    {
+        .center();
+    #[cfg(windows)]
+    let builder = builder.disable_drag_drop_handler();
+    match builder.build() {
         Ok(win) => {
+            #[cfg(windows)]
+            webview_drop::install_on_window(app, &win, HUB_LABEL);
             let this = win.clone();
             win.on_window_event(move |event| match event {
                 // Closing it must only hide it, or it could never be reopened.
@@ -2114,6 +2117,7 @@ pub fn run() {
             proativo::broker::proativo_compromisso_entregue,
             proativo::broker::proativo_marcar_compromisso,
             proativo::broker::proativo_confirmar_entrega,
+            proativo::broker::proativo_confirmacoes,
             proativo::broker::proativo_responder,
             proativo::permissoes::proativo_permissoes,
             proativo::permissoes::proativo_permitir_canal,
@@ -2140,6 +2144,7 @@ pub fn run() {
             proativo::silencio::proativo_previa,
             proativo::missao::proativo_missoes,
             proativo::missao::proativo_missao_acao,
+            proativo::missao::proativo_missao_de_rotina,
             proativo::proposta_hub::proativo_propostas,
             proativo::proposta_hub::proativo_proposta_editar,
             proativo::proposta_hub::proativo_proposta_aprovar,
@@ -2304,6 +2309,7 @@ pub fn run() {
             notes::notes_retry,
             notes::notes_markdown,
             notes::notes_export,
+            notes::notes_import_files,
             tasks::tasks_state,
             tasks::ferramentas::chat_anexaveis,
             tasks::tasks_propose_from_text,

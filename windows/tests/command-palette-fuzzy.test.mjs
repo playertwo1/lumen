@@ -749,3 +749,250 @@ test("CommandIndex - indexes valid GitHub repositories and skips unsafe URLs", a
     globalThis.localStorage = prevStorage;
   }
 });
+
+test("CommandIndex & CommandPalette - inline calculator ranks first, excludes frecency, and copies on Enter or Alt+Enter", async () => {
+  const prevStorage = globalThis.localStorage;
+  const prevTauri = globalThis.__TAURI_INTERNALS__;
+  const { storage } = makeStorage();
+  globalThis.localStorage = storage;
+
+  const invoked = [];
+  globalThis.__TAURI_INTERNALS__ = {
+    invoke: async (cmd, args) => {
+      invoked.push({ cmd, args });
+      return true;
+    },
+  };
+
+  const mount = document.createElement("div");
+  document.body.append(mount);
+
+  setLanguage("pt-BR");
+  const index = createTestIndex();
+  await index.ensureLoaded();
+
+  const palette = createCommandPalette({
+    index,
+    navigate: () => {},
+    setPrefs: async () => {},
+    getDictationEnabled: () => false,
+    mountTarget: mount,
+  });
+
+  try {
+    // 1. Scope "all" prepends calculator group above top-hits/actions
+    const groups = index.query("15% of 240", "all");
+    assert.equal(groups[0]?.id, "calculator");
+    assert.equal(groups[0]?.items[0]?.kind, "calculator");
+    assert.equal(groups[0]?.items[0]?.title, "36");
+    assert.equal(groups[0]?.items[0]?.copyValue, "36");
+    assert.equal(groups[0]?.items[0]?.expression, "15% of 240");
+
+    // 2. Scoped queries and plain numbers do NOT trigger calculator
+    for (const scoped of [
+      "> 15% of 240",
+      "# 15% of 240",
+      "@ 15% of 240",
+      "/ 15% of 240",
+      ": 15% of 240",
+    ]) {
+      const scopedGroups = index.query(scoped, "all");
+      assert.equal(
+        scopedGroups.some((g) => g.id === "calculator"),
+        false,
+        `scoped query "${scoped}" must not trigger calculator`,
+      );
+    }
+    assert.equal(
+      index.query("2026", "all").some((g) => g.id === "calculator"),
+      false,
+      "plain single number must not trigger calculator",
+    );
+
+    // 3. Rendered UI shows calculator card with expression, tabular value, and Enter · Copy badge
+    palette.open();
+    const input = mount.querySelector(".hub-palette-input");
+    assert.ok(input);
+    input.value = "15% of 240";
+    input.fire("input");
+
+    const calcRow = mount.querySelector(".hub-palette-row-calculator");
+    assert.ok(calcRow, "calculator row must be rendered");
+    assert.equal(
+      calcRow.querySelector(".hub-palette-row-title")?.textContent,
+      "15% of 240",
+    );
+    assert.equal(
+      calcRow.querySelector(".hub-palette-calc-value")?.textContent,
+      "36",
+    );
+    assert.equal(
+      calcRow.querySelector(".hub-palette-enter")?.textContent,
+      "Enter · Copiar",
+    );
+
+    // 4. Pressing Enter copies copyValue and does NOT pollute frecency storage
+    input.fire("keydown", { key: "Enter" });
+    await Promise.resolve();
+    assert.equal(palette.isOpen(), false);
+    assert.ok(
+      invoked.some((c) => c.cmd === "flow_copy" && c.args?.text === "36"),
+      "Enter on calculator row must copy result via flow_copy",
+    );
+    assert.equal(
+      index.getRecents().some((r) => r.kind === "calculator"),
+      false,
+      "calculator results must not be stored in recents/frecency",
+    );
+
+    // 5. Alt+Enter secondary actions include Copy result and Copy equation
+    palette.open();
+    const input2 = mount.querySelector(".hub-palette-input");
+    input2.value = "24 px to rem";
+    input2.fire("input");
+    input2.fire("keydown", { key: "Enter", altKey: true });
+
+    const copyEqBtn = mount.querySelector('[data-action-id="copy-equation"]');
+    assert.ok(copyEqBtn, "calculator popover must offer Copy equation");
+    copyEqBtn.fire("click");
+    await Promise.resolve();
+    assert.ok(
+      invoked.some(
+        (c) =>
+          c.cmd === "flow_copy" && c.args?.text === "24 px → rem = 1.5 rem",
+      ),
+      "Copy equation must copy full expression and value",
+    );
+  } finally {
+    palette.destroy();
+    mount.remove();
+    setLanguage("en");
+    globalThis.localStorage = prevStorage;
+    globalThis.__TAURI_INTERNALS__ = prevTauri;
+  }
+});
+
+test("CommandPalette preserves selection and open Actions menu across async ensureLoaded, avoids nested buttons in role=option, and localizes result announcements", async () => {
+  const prevStorage = globalThis.localStorage;
+  globalThis.localStorage = makeStorage().storage;
+  const mount = document.createElement("div");
+  document.body.append(mount);
+
+  let resolveLoad;
+  const index = createTestIndex({
+    loadLocalData: () =>
+      new Promise((resolve) => {
+        resolveLoad = () =>
+          resolve({
+            tasks: [makeTask("t-async", "Async loaded task", false)],
+            notes: [],
+            snippets: [],
+            words: [],
+            replacements: [],
+            boardCards: [],
+            sessions: [],
+          });
+      }),
+  });
+
+  const palette = createCommandPalette({
+    index,
+    navigate: () => {},
+    setPrefs: async () => {},
+    getDictationEnabled: () => false,
+    mountTarget: mount,
+  });
+
+  try {
+    setLanguage("en");
+    palette.open();
+
+    // 1. role="option" rows must not contain nested <button> elements
+    const rowsBefore = mount.querySelectorAll('[role="option"]');
+    assert.ok(rowsBefore.length >= 2, "initial static rows rendered");
+    for (const row of rowsBefore) {
+      assert.equal(
+        row.find("button").length,
+        0,
+        "role=option must not contain nested <button> elements",
+      );
+    }
+
+    // 2. Move selection down to the second row and open its Actions menu before async load resolves
+    const scrim = mount.querySelector(".hub-palette-scrim");
+    const input = mount.querySelector(".hub-palette-input");
+    const getActiveTitle = () =>
+      mount
+        .querySelectorAll(".hub-palette-row")
+        .find((el) => el.classList.contains("active"))
+        ?.querySelector(".hub-palette-row-title")?.textContent;
+    scrim.fire("keydown", { key: "ArrowDown" });
+    const selectedTitleBefore = getActiveTitle();
+    assert.ok(selectedTitleBefore);
+
+    scrim.fire("keydown", { key: "Enter", altKey: true });
+    assert.ok(
+      mount.querySelector(".hub-palette-actions-popover"),
+      "Actions menu opened before async load",
+    );
+
+    // Resolve async ensureLoaded() -> selection and open Actions menu must remain intact
+    resolveLoad();
+    await new Promise((r) => setTimeout(r, 10));
+
+    const selectedTitleAfter = getActiveTitle();
+    assert.equal(
+      selectedTitleAfter,
+      selectedTitleBefore,
+      "async hydration preserves selected item",
+    );
+    assert.ok(
+      mount.querySelector(".hub-palette-actions-popover"),
+      "async hydration preserves open Actions menu",
+    );
+
+    // Close Actions menu via Escape
+    scrim.fire("keydown", { key: "Escape" });
+    assert.equal(mount.querySelector(".hub-palette-actions-popover"), null);
+
+    // 3. Localized result count announcements in English and Portuguese (singular and plural)
+    const waitForAnnouncement = async (expected) => {
+      const deadline = Date.now() + 1500;
+      let politeRegion = null;
+      while (Date.now() < deadline) {
+        politeRegion = document.body.querySelector(
+          '[data-live-region="polite"]',
+        );
+        if (politeRegion && politeRegion.textContent === expected) {
+          return politeRegion;
+        }
+        await new Promise((r) => setTimeout(r, 20));
+      }
+      assert.ok(politeRegion);
+      assert.equal(politeRegion.textContent, expected);
+      return politeRegion;
+    };
+
+    input.value = "#Async loaded task";
+    input.fire("input");
+    await waitForAnnouncement("1 result found");
+
+    input.value = "Async loaded task";
+    input.fire("input");
+    await waitForAnnouncement("2 results found");
+
+    setLanguage("pt-BR");
+    input.value = "#Async loaded task";
+    input.fire("input");
+    await waitForAnnouncement("1 resultado encontrado");
+
+    input.value = "Async loaded task";
+    input.fire("input");
+    await waitForAnnouncement("2 resultados encontrados");
+  } finally {
+    palette.destroy();
+    mount.remove();
+    setLanguage("en");
+    globalThis.localStorage = prevStorage;
+  }
+});

@@ -507,3 +507,354 @@ test("falha ao salvar volta ao estado gravado e mostra o motivo", async (t) => {
   assert.match(texto, /Pausar fila agora/);
   assert.doesNotMatch(texto, /Fila pausada/);
 });
+
+test("item sem reserva na fila mostra status, abre painel sem chamadas automaticas e permite reservar no painel antes da previa", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  const calls = [];
+  let tarefaAtual = makeTarefaMc({ reserva: null, version: 3 });
+
+  const makeFila = () => ({
+    repo: "dono/piloto",
+    habilitada: true,
+    pausada: false,
+    pausa_global: false,
+    limite_efetivo: 3,
+    em_andamento: 0,
+    itens: [
+      {
+        posicao: 1,
+        task_id: "t-mc09",
+        titulo: "Implementar fila segura",
+        project_repo: "dono/piloto",
+        pronto_para_previa: tarefaAtual.reserva !== null,
+        recomendacao: {
+          task_id: "t-mc09",
+          project_repo: "dono/piloto",
+          recomendado: {
+            agente: "codex",
+            cota: {
+              agente: "codex",
+              estado: "disponivel",
+              sessao_livre_pct: 75,
+              semana_livre_pct: 65,
+              lido_em_sec: 1000,
+              motivo: "5h 75% livre; semana 65% livre",
+            },
+            pontuacao: 570,
+            preferido_pelo_dono: false,
+            motivo: "5h 75% livre; semana 65% livre",
+          },
+          alternativas: [],
+          recusados: [],
+          bloqueio_tarefa: null,
+          resumo_motivo: "Codex: 5h 75% livre; semana 65% livre",
+        },
+      },
+    ],
+  });
+
+  internals.invoke = async (cmd, args) => {
+    calls.push({ cmd, args });
+    if (cmd === "kanban_board") {
+      return { available: true, brain: "ok", cards: [] };
+    }
+    if (cmd === "tasks_state") {
+      return {
+        items: [makeTodo()],
+        shortcuts: null,
+        windows_notifications_available: false,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+      };
+    }
+    if (cmd === "mc_quadro_ler") {
+      return {
+        schema_version: 1,
+        updated_at: 200,
+        corrompido: false,
+        delegacoes_corrompidas: false,
+        pausa_global: false,
+        projetos: [projetoFila("dono/piloto")],
+        tarefas: [tarefaAtual],
+        bloqueios: {},
+      };
+    }
+    if (cmd === "mc_delegar_listar") return [];
+    if (cmd === "mc_fila_ler") return makeFila();
+    if (cmd === "mc_quadro_reservar") {
+      tarefaAtual = makeTarefaMc({
+        version: tarefaAtual.version + 1,
+        reserva: {
+          titular_id: args.titularId,
+          origem: args.origem,
+          reservado_em: 300,
+          version_reserva: 1,
+          expira_em: null,
+          geracao: 1,
+        },
+      });
+      return tarefaAtual;
+    }
+    if (cmd === "mc_delegar_preparar") {
+      if (!tarefaAtual.reserva) {
+        throw JSON.stringify({
+          codigo: "sem_reserva",
+          motivo: "Reserve a tarefa antes de delegar.",
+          pode_planejar: false,
+        });
+      }
+      return {
+        token: "tok-1",
+        task_id: args.pedido.task_id,
+        project_repo: "dono/piloto",
+        base_path: "C:/repo/piloto",
+        base_branch: "main",
+        worktree_preview: "C:/worktrees/t-mc09",
+        agente: args.pedido.agente,
+        modo: args.pedido.modo,
+        idempotency_key: "idem-1",
+        permissoes: "somente leitura",
+        aviso_conta: null,
+        aviso_base_suja: false,
+        expira_em: 9999,
+      };
+    }
+    return originalInvoke(cmd, args);
+  };
+
+  const page = await abrirTecnico();
+  const filaRow = page
+    .find("div")
+    .find((el) => el.getAttribute("data-fila-task") === "t-mc09");
+  assert.ok(filaRow, "deve renderizar a linha da fila");
+  assert.match(
+    filaRow.textContent ?? "",
+    /Sem reserva/,
+    "linha da fila deve indicar quando a tarefa ainda nao esta reservada",
+  );
+
+  page
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "kb-mc-fila-launch-t-mc09",
+    )
+    .fire("click");
+  await flush();
+
+  assert.equal(
+    calls.filter((c) => c.cmd === "mc_quadro_reservar").length,
+    0,
+    "nao deve reservar automaticamente ao abrir o painel",
+  );
+  assert.equal(
+    calls.filter((c) => c.cmd === "mc_delegar_preparar").length,
+    0,
+    "nao deve preparar automaticamente ao abrir o painel",
+  );
+  assert.equal(
+    calls.filter((c) => c.cmd === "mc_delegar_confirmar").length,
+    0,
+    "nao deve confirmar automaticamente ao abrir o painel",
+  );
+
+  const reserveBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "kb-mc-delegar-reserve");
+  assert.ok(
+    reserveBtn,
+    "painel deve mostrar botao Reservar para tarefa sem reserva",
+  );
+
+  const promptEl = page
+    .find("textarea")
+    .find((el) => el.getAttribute("data-focus-key") === "kb-mc-delegar-prompt");
+  promptEl.value = "Executar verificacao da fila";
+  promptEl.fire("input");
+
+  // Tentar prever antes de reservar retorna sem_reserva e foca o botao Reservar.
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "kb-mc-delegar-preview")
+    .fire("click");
+  await flush();
+
+  assert.match(page.textContent ?? "", /Reserve a tarefa antes de delegar/);
+  assert.equal(
+    document.activeElement?.getAttribute?.("data-focus-key"),
+    "kb-mc-delegar-reserve",
+    "erro sem_reserva deve focar o botao Reservar no painel",
+  );
+
+  // Clicar Reservar no painel reserva com a versao atual e mantem agente e prompt.
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "kb-mc-delegar-reserve")
+    .fire("click");
+  await flush();
+
+  const reserveCall = calls.find((c) => c.cmd === "mc_quadro_reservar");
+  assert.ok(reserveCall, "deve chamar mc_quadro_reservar ao clicar Reservar");
+  assert.deepEqual(reserveCall.args, {
+    taskId: "t-mc09",
+    titularId: "hub-dono",
+    origem: "manual",
+    expectedVersion: 3,
+  });
+  assert.doesNotMatch(
+    page.textContent ?? "",
+    /Reserve a tarefa antes de delegar/,
+    "erro anterior deve ser limpo apos reservar",
+  );
+  assert.equal(
+    page
+      .find("button")
+      .find(
+        (b) => b.getAttribute("data-focus-key") === "kb-mc-delegar-reserve",
+      ),
+    undefined,
+    "botao Reservar deve sumir quando a tarefa ja estiver reservada",
+  );
+  assert.equal(
+    page
+      .find("select")
+      .find((s) => s.getAttribute("data-focus-key") === "kb-mc-delegar-agent")
+      ?.value,
+    "codex",
+    "agente sugerido deve permanecer selecionado",
+  );
+  assert.equal(
+    page
+      .find("textarea")
+      .find(
+        (el) => el.getAttribute("data-focus-key") === "kb-mc-delegar-prompt",
+      )?.value,
+    "Executar verificacao da fila",
+    "prompt digitado deve permanecer intacto",
+  );
+  assert.equal(
+    document.activeElement?.getAttribute?.("data-focus-key"),
+    "kb-mc-delegar-preview",
+    "apos reservar no painel, foco deve ir para Prever delegacao",
+  );
+
+  // Agora Prever delegacao abre a tela de confirmacao sem confirmar automaticamente.
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "kb-mc-delegar-preview")
+    .fire("click");
+  await flush();
+
+  assert.ok(
+    page
+      .find("button")
+      .find(
+        (b) => b.getAttribute("data-focus-key") === "kb-mc-delegar-confirm",
+      ),
+    "deve abrir a previa apos reservar no painel",
+  );
+  assert.equal(
+    calls.filter((c) => c.cmd === "mc_delegar_confirmar").length,
+    0,
+    "nao deve lancar sem confirmacao explicita",
+  );
+});
+
+test("falha ao reservar no painel mostra erro, recarrega quadro e preserva o prompt", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  const calls = [];
+  setupMock({
+    calls,
+    projeto: projetoFila("dono/piloto"),
+    filaVisao: {
+      repo: "dono/piloto",
+      habilitada: true,
+      pausada: false,
+      pausa_global: false,
+      limite_efetivo: 3,
+      em_andamento: 0,
+      itens: [
+        {
+          posicao: 1,
+          task_id: "t-mc09",
+          titulo: "Implementar fila segura",
+          project_repo: "dono/piloto",
+          pronto_para_previa: false,
+          recomendacao: {
+            task_id: "t-mc09",
+            project_repo: "dono/piloto",
+            recomendado: {
+              agente: "codex",
+              cota: {
+                agente: "codex",
+                estado: "disponivel",
+                sessao_livre_pct: 75,
+                semana_livre_pct: 65,
+                lido_em_sec: 1000,
+                motivo: "5h 75% livre; semana 65% livre",
+              },
+              pontuacao: 570,
+              preferido_pelo_dono: false,
+              motivo: "5h 75% livre; semana 65% livre",
+            },
+            alternativas: [],
+            recusados: [],
+            bloqueio_tarefa: null,
+            resumo_motivo: "Codex: 5h 75% livre; semana 65% livre",
+          },
+        },
+      ],
+    },
+  });
+  const base = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "mc_quadro_reservar") {
+      calls.push({ cmd, args });
+      throw "Limite WIP atingido para dono/piloto.";
+    }
+    return base(cmd, args);
+  };
+
+  const page = await abrirTecnico();
+  page
+    .find("button")
+    .find(
+      (b) => b.getAttribute("data-focus-key") === "kb-mc-fila-launch-t-mc09",
+    )
+    .fire("click");
+  await flush();
+
+  const promptEl = page
+    .find("textarea")
+    .find((el) => el.getAttribute("data-focus-key") === "kb-mc-delegar-prompt");
+  promptEl.value = "Prompt que nao pode sumir";
+  promptEl.fire("input");
+
+  const readsBefore = calls.filter((c) => c.cmd === "mc_quadro_ler").length;
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-focus-key") === "kb-mc-delegar-reserve")
+    .fire("click");
+  await flush();
+
+  assert.match(page.textContent ?? "", /Limite WIP atingido/);
+  assert.ok(
+    calls.filter((c) => c.cmd === "mc_quadro_ler").length > readsBefore,
+    "deve recarregar o quadro MC apos falha de reserva",
+  );
+  assert.equal(
+    page
+      .find("textarea")
+      .find(
+        (el) => el.getAttribute("data-focus-key") === "kb-mc-delegar-prompt",
+      )?.value,
+    "Prompt que nao pode sumir",
+    "prompt deve permanecer intacto apos erro de reserva",
+  );
+});

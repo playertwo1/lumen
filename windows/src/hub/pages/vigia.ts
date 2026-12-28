@@ -21,6 +21,7 @@ import {
 } from "../../core/interesses";
 import {
   alertBanner,
+  announce,
   bindFieldError,
   clearFieldError,
   liveBannerSlot,
@@ -1393,6 +1394,12 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
             return;
           }
           show(res);
+          announce(
+            res.value.mcResumoPausado
+              ? t("GitHub and technical board summary paused.")
+              : t("GitHub and technical board summary resumed."),
+            { politeness: "polite" },
+          );
         });
       };
       const timeInput = h("input", {
@@ -1468,7 +1475,10 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         true,
       );
       mcPauseBtn.setAttribute("data-focus-key", "vigia-mc-resumo-pause");
-      mcPauseBtn.disabled = savingMcPause;
+      if (savingMcPause) {
+        mcPauseBtn.setAttribute("aria-busy", "true");
+        mcPauseBtn.setAttribute("aria-disabled", "true");
+      }
       mcBlock.append(
         h(
           "div",
@@ -1496,8 +1506,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         );
       if (mcPausado) {
         mcBlock.append(
-          h("div", {
+          statusBanner({
             class: "hub-note vg-mc-state",
+            silent: true,
             text: t("GitHub and technical board summary paused."),
           }),
         );

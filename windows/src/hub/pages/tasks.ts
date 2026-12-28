@@ -203,6 +203,7 @@ function emptySnapshot(): TasksSnapshot {
   return {
     items: [],
     shortcuts: { ...DEFAULT_SHORTCUT_SETTINGS },
+    shortcuts_sync: { blocked: false, warning: null },
     windows_notifications_available: false,
     voice_ready: false,
     recording: false,
@@ -234,6 +235,7 @@ function completeSnapshot(
     ...empty,
     ...loaded,
     shortcuts: loaded.shortcuts ?? empty.shortcuts,
+    shortcuts_sync: loaded.shortcuts_sync ?? empty.shortcuts_sync,
   };
 }
 
@@ -1380,6 +1382,12 @@ export async function tasksPage(
         sync.poison_count === 1
           ? "1 mensagem inválida ignorada"
           : `${sync.poison_count} mensagens inválidas ignoradas`,
+      );
+    }
+    if (sync?.paired && snap.shortcuts_sync?.blocked) {
+      notices.push(
+        snap.shortcuts_sync.warning ||
+          "Para sincronizar os atalhos do Todo, configure exatamente 3 horários distintos (00:00–23:59).",
       );
     }
     if (notices.length > 0) {
