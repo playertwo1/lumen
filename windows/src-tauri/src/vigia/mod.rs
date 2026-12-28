@@ -2301,7 +2301,7 @@ fn alert_lines_with_watchers_from_parts(
     released: &[Pend],
     vigias: &[Vigia],
     ci: &HashMap<String, CiInfo>,
-    radar_changes: &mut HashMap<String, RadarChangeMeta>,
+    radar_changes: &HashMap<String, RadarChangeMeta>,
     pr_novos: &mut HashMap<String, Vec<EventoPr>>,
     tema_por_id: impl Fn(&str) -> Option<String>,
 ) -> Vec<(Option<String>, AlertLine)> {
@@ -2323,7 +2323,7 @@ fn alert_lines_with_watchers_from_parts(
         } else {
             interest_id.clone()
         };
-        let meta = radar_changes.remove(&v.id);
+        let meta = radar_changes.get(&v.id);
         let source_url = meta
             .as_ref()
             .map(|m| m.source_url.clone())
@@ -7063,7 +7063,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         released: &[Pend],
         vigias: &[Vigia],
         ci: &HashMap<String, CiInfo>,
-        radar_changes: &mut HashMap<String, RadarChangeMeta>,
+        radar_changes: &HashMap<String, RadarChangeMeta>,
         pr_novos: &mut HashMap<String, Vec<EventoPr>>,
         tema_por_id: impl Fn(&str) -> Option<String>,
     ) -> Vec<AlertLine> {
@@ -7784,7 +7784,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             &released,
             &vigias,
             &HashMap::new(),
-            &mut radar_changes,
+            &radar_changes,
             &mut pr_novos,
             |id| (id == "int-1").then(|| "Lançamento do Parser".to_string()),
         );
@@ -7798,7 +7798,6 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         assert!(texto.contains("https://b.exemplo.test/blog"));
         assert!(texto.contains("Divergência: Versão 2.0 adiada para amanhã"));
         assert!(texto.contains("Por que interessa: Lançamento do Parser"));
-        assert!(radar_changes.is_empty());
     }
 
     #[test]
@@ -8002,7 +8001,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             &out.released,
             &state.vigias,
             &HashMap::new(),
-            &mut radar_changes,
+            &radar_changes,
             &mut pr_novos,
             |id| radar.tema_por_id(id).map(str::to_string),
         );
@@ -8022,7 +8021,6 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             }
             outra => panic!("esperava RadarAgrupado, veio {outra:?}"),
         }
-        assert!(radar_changes.is_empty());
 
         // ── Parte 2: com silêncio ligado, persiste e recarrega radar.json antes de soltar ──
         let t2 = t1 + 3 * 3_600_000;
@@ -8115,7 +8113,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             &out_pos.released,
             &state.vigias,
             &HashMap::new(),
-            &mut radar_changes,
+            &radar_changes,
             &mut pr_novos,
             |id| recarregado.tema_por_id(id).map(str::to_string),
         );
@@ -8135,7 +8133,6 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             }
             outra => panic!("esperava RadarAgrupado após recarga, veio {outra:?}"),
         }
-        assert!(radar_changes.is_empty());
 
         // ── Parte 3: aviso órfão (vigia apagado ou interesse corrigido) não trava a fila ──
         let t4 = t3 + 3 * 3_600_000;
@@ -8274,6 +8271,49 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         assert!(rt.radar_changes.contains_key("vg-r-retido"));
         assert!(!rt.radar_changes.contains_key("vg-r-bloqueado"));
 
+        // Um vigia com aviso liberado e outro retido no mesmo ciclo: o trecho do retido não pode sair
+        // antes da hora. `alert_lines` só lê o metadado; quem limpa é `esquecer_radar_changes`.
+        rt.radar_changes.insert(
+            "vg-r-misto".into(),
+            RadarChangeMeta {
+                source_url: "https://c.exemplo.test/3".into(),
+                excerpt: "Trecho do aviso retido".into(),
+                lido_em_ms: now,
+            },
+        );
+        let vigias_misto = vec![Vigia {
+            id: "vg-r-misto".into(),
+            kind: Kind::Radar,
+            target: "int-misto|https://c.exemplo.test/3".into(),
+            enabled: true,
+            ..Vigia::default()
+        }];
+        let released_misto = vec![Pend {
+            key: "k-misto".into(),
+            what: What::Alert,
+            who: "vg-r-misto".into(),
+            at_ms: now,
+            start_ms: 0,
+        }];
+        let retained_misto = BTreeSet::from(["vg-r-misto".to_string()]);
+        let linhas_misto = alert_lines_from_parts(
+            &released_misto,
+            &vigias_misto,
+            &HashMap::new(),
+            &rt.radar_changes,
+            &mut rt.pr_novos,
+            |_| None,
+        );
+        assert_eq!(linhas_misto.len(), 1);
+        esquecer_radar_changes(&mut rt, &released_misto, &retained_misto);
+        assert_eq!(
+            rt.radar_changes
+                .get("vg-r-misto")
+                .map(|m| m.excerpt.as_str()),
+            Some("Trecho do aviso retido"),
+            "aviso retido no mesmo vigia mantém o trecho"
+        );
+
         // Quando o lote misto envia resumo por SelfChat e alertas de PR via `desktop_pr_plan`,
         // `allowed_alert_pends` precisa incluir `desktop_pr_plan.alert_items` para `alert_lines`
         // rodar ANTES de `esquecer_pr_novos`.
@@ -8338,7 +8378,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             &allowed,
             &vigias,
             &HashMap::new(),
-            &mut rt.radar_changes,
+            &rt.radar_changes,
             &mut rt.pr_novos,
             |_| None,
         );
