@@ -1494,7 +1494,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   let filterControlsMounted = false;
   let startErrorEl: HTMLElement | null = null;
   const listReloadErrorBanner = liveBannerSlot({
-    class: "hub-error",
+    class: "hub-note ac-error",
+    hideWhenEmpty: true,
     politeness: "assertive",
   });
   const itemsWrap = scrollableRegion(

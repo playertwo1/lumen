@@ -481,7 +481,8 @@ test("toggling Week, Month, and All updates stats without resetting sessionHisto
 
     // Calling the registered ctx.addCleanup callback cancels the active expiry timer.
     assert.equal(cleanups.length, 1);
-    const activeTimer = scheduled.at(-1);
+    const activeTimer = scheduled.filter((entry) => entry.ms > 1000).at(-1);
+    assert.ok(activeTimer);
     assert.equal(activeTimer.cleared, false);
     cleanups[0]();
     assert.equal(activeTimer.cleared, true);
@@ -495,7 +496,8 @@ test("toggling Week, Month, and All updates stats without resetting sessionHisto
     const fallbackPage = document.createElement("div");
     await insightsPage(fallbackPage, fallbackCtx);
     assert.equal(typeof fallbackCtx.onLeave, "function");
-    const fallbackTimer = scheduled.at(-1);
+    const fallbackTimer = scheduled.filter((entry) => entry.ms > 1000).at(-1);
+    assert.ok(fallbackTimer);
     assert.equal(fallbackTimer.cleared, false);
     fallbackCtx.onLeave();
     assert.equal(fallbackTimer.cleared, true);
@@ -504,4 +506,236 @@ test("toggling Week, Month, and All updates stats without resetting sessionHisto
     globalThis.setTimeout = prevSetTimeout;
     globalThis.clearTimeout = prevClearTimeout;
   }
+});
+
+test("session open failures render an assertive alert above results and re-announce on repeated failures", async () => {
+  setLanguage("en");
+  const card = sessionHistoryCard(
+    HISTORY,
+    async (id) => {
+      if (id === "garden-codex") return false;
+      if (id === "loose-codex") throw new Error("boom");
+      return true;
+    },
+    () => NOW,
+    inertTimers,
+  );
+  const children = card.children;
+  const alertEl = children.find((el) => el.getAttribute("role") === "alert");
+  const resultsEl = children.find((el) =>
+    el.classList.contains("hub-session-history-results"),
+  );
+  assert.ok(alertEl, "expected assertive alert slot");
+  assert.ok(resultsEl, "expected results container");
+  assert.equal(
+    children.indexOf(alertEl) + 1,
+    children.indexOf(resultsEl),
+    "alert slot sits directly above results",
+  );
+  assert.equal(alertEl.getAttribute("aria-live"), "off");
+  assert.equal(alertEl.hidden, true);
+  assert.equal(alertEl.textContent, "");
+
+  const openButtons = card
+    .find("BUTTON")
+    .filter((b) => b.textContent.startsWith("Open "));
+  const gardenBtn = openButtons.find(
+    (b) => b.getAttribute("data-focus-key") === "session-open-garden-codex",
+  );
+  const looseBtn = openButtons.find(
+    (b) => b.getAttribute("data-focus-key") === "session-open-loose-codex",
+  );
+  assert.ok(gardenBtn);
+  assert.ok(looseBtn);
+
+  gardenBtn.fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(alertEl.hidden, false);
+  assert.equal(alertEl.textContent, "Could not open session.");
+
+  const assertiveRegion = document.body.querySelector(
+    '[data-live-region="assertive"]',
+  );
+  assert.ok(assertiveRegion, "expected persistent assertive live region");
+  await new Promise((resolve) => setTimeout(resolve, 65));
+  assert.equal(assertiveRegion.textContent, "Could not open session.");
+
+  // A second failure on a different session re-clears and re-announces (force: true).
+  looseBtn.fire("click");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(alertEl.hidden, false);
+  assert.equal(alertEl.textContent, "Could not open session.");
+  assert.equal(
+    assertiveRegion.textContent,
+    "",
+    "assertive region cleared before re-announcing repeated failure",
+  );
+  await new Promise((resolve) => setTimeout(resolve, 65));
+  assert.equal(assertiveRegion.textContent, "Could not open session.");
+});
+
+test("stale open errors clear on filter changes, Clear filters, new open attempts, and ignore late rejections after redraw or cleanup", async () => {
+  setLanguage("en");
+  const pendingOpens = [];
+  const cleanups = [];
+  const card = sessionHistoryCard(
+    HISTORY,
+    (id) =>
+      new Promise((resolve, reject) => {
+        pendingOpens.push({ id, resolve, reject });
+      }),
+    () => NOW,
+    inertTimers,
+    (fn) => cleanups.push(fn),
+  );
+  const [search] = card.find("INPUT");
+  const alertEl = card.children.find(
+    (el) => el.getAttribute("role") === "alert",
+  );
+  const openBtn = (id) =>
+    card
+      .find("BUTTON")
+      .find((b) => b.getAttribute("data-focus-key") === `session-open-${id}`);
+
+  // Trigger an open failure.
+  openBtn("garden-codex").fire("click");
+  pendingOpens.shift().resolve(false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(alertEl.hidden, false);
+  assert.equal(alertEl.textContent, "Could not open session.");
+
+  // Typing in search clears the stale error.
+  search.value = "orbit";
+  search.fire("input");
+  assert.equal(alertEl.hidden, true);
+  assert.equal(alertEl.textContent, "");
+
+  // Trigger another failure, then Clear filters clears it.
+  openBtn("orbit-codex").fire("click");
+  pendingOpens.shift().reject(new Error("failed"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(alertEl.hidden, false);
+
+  card
+    .find("BUTTON")
+    .find((b) => b.textContent === "Clear filters")
+    .fire("click");
+  assert.equal(alertEl.hidden, true);
+  assert.equal(alertEl.textContent, "");
+
+  // Trigger another failure, then starting a new open clears immediately and success keeps it cleared.
+  openBtn("garden-codex").fire("click");
+  pendingOpens.shift().resolve(false);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(alertEl.hidden, false);
+
+  openBtn("orbit-codex").fire("click");
+  assert.equal(alertEl.hidden, true);
+  assert.equal(alertEl.textContent, "");
+  pendingOpens.shift().resolve(true);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(alertEl.hidden, true);
+  assert.equal(alertEl.textContent, "");
+
+  // A late rejection after a filter redraw must not show a stale error.
+  openBtn("orbit-codex").fire("click");
+  const staleRedrawOpen = pendingOpens.shift();
+  const [agentSelect] = card.find("SELECT");
+  agentSelect.value = "codex";
+  agentSelect.fire("change");
+  staleRedrawOpen.reject(new Error("late failure"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(alertEl.hidden, true);
+  assert.equal(alertEl.textContent, "");
+
+  // A late rejection after cleanup disposal must not show a stale error.
+  openBtn("orbit-codex").fire("click");
+  const staleDisposedOpen = pendingOpens.shift();
+  cleanups[0]();
+  staleDisposedOpen.reject(new Error("after cleanup"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(alertEl.hidden, true);
+  assert.equal(alertEl.textContent, "");
+});
+
+test("24 h expiry redraws preserve focus on surviving Open button and fall back to search when the last session expires", () => {
+  setLanguage("en");
+  let now = NOW;
+  const pending = [];
+  const timers = {
+    set: (fn, ms) => {
+      const timer = { fn, ms, cleared: false };
+      pending.push(timer);
+      return timer;
+    },
+    clear: (timer) => {
+      timer.cleared = true;
+    },
+  };
+  const history = [
+    row("fresh", "Orbit", "codex", "active", hoursAgo(3)),
+    row("older", "Garden", "codex", "done", hoursAgo(10)),
+  ];
+  const card = sessionHistoryCard(
+    history,
+    async () => true,
+    () => now,
+    timers,
+  );
+  const [search] = card.find("INPUT");
+  const openBtn = (id) =>
+    card
+      .find("BUTTON")
+      .find((b) => b.getAttribute("data-focus-key") === `session-open-${id}`);
+
+  // Focus the surviving session's Open button before the older session expires.
+  const freshBefore = openBtn("fresh");
+  assert.ok(freshBefore);
+  freshBefore.focus();
+  assert.equal(document.activeElement, freshBefore);
+
+  const firstExpiry = pending.at(-1);
+  now += firstExpiry.ms;
+  firstExpiry.fn();
+
+  const freshAfter = openBtn("fresh");
+  assert.ok(freshAfter);
+  assert.notEqual(freshAfter, freshBefore, "DOM was redrawn");
+  assert.equal(
+    document.activeElement,
+    freshAfter,
+    "focus stays on the surviving session's Open button via data-focus-key",
+  );
+
+  // When the last remaining session expires, focus falls back to the search input.
+  const secondExpiry = pending.at(-1);
+  now += secondExpiry.ms;
+  secondExpiry.fn();
+  assert.equal(
+    document.activeElement,
+    search,
+    "focus falls back to search when no session buttons remain",
+  );
+});
+
+test("Open buttons keep visible project text while providing unique per-session aria-label and data-focus-key", () => {
+  const { card } = draw();
+  const orbitButtons = card
+    .find("BUTTON")
+    .filter((b) => b.textContent === "Open Orbit");
+  assert.equal(orbitButtons.length, 2);
+
+  const keys = orbitButtons.map((b) => b.getAttribute("data-focus-key"));
+  const labels = orbitButtons.map((b) => b.getAttribute("aria-label"));
+  assert.deepEqual(keys, [
+    "session-open-orbit-codex",
+    "session-open-orbit-claude",
+  ]);
+  assert.notEqual(
+    labels[0],
+    labels[1],
+    "each Orbit session button has a distinct aria-label",
+  );
+  assert.match(labels[0], /^Open Orbit · .+ · Session completed · Codex$/);
+  assert.match(labels[1], /^Open Orbit · .+ · Ended with an error · claude$/);
 });

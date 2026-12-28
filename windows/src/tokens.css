@@ -95,6 +95,14 @@
   --hub-chip-unknown-fg: #d1d5db;
   --hub-chip-unknown-bg: #262930;
 
+  /* Opaque WCAG 2.2 AA (>= 4.5:1) muted active state tokens (completed cards, out-of-month calendar days) */
+  --muted-card-bg: #121316;
+  --muted-card-border: #222326;
+  --muted-card-fg: var(--hub-secondary); /* #AAA6A0: 8.08:1 on #0b0c0e, 7.67:1 on #121316, 7.54:1 on #141518, 7.26:1 on #18191c, 6.41:1 on #232426 */
+  --muted-card-meta: var(--hub-muted);   /* #9b968e: 6.66:1 on #0b0c0e, 6.32:1 on #121316, 6.21:1 on #141518, 5.98:1 on #18191c, 5.54:1 on #1f2024, 5.29:1 on #232426, 4.95:1 on .hub-tag */
+  --muted-card-tag-bg: var(--hub-field); /* #1f2024: 5.54:1 with --muted-card-meta, 6.72:1 with --muted-card-fg */
+  --cal-out-fg: var(--dim-5);            /* #898e98: 5.95:1 on #0b0c0e, 5.55:1 on #141518, 5.35:1 on #18191c, 4.72:1 on #232426 */
+
   /* Shared corner radius scale (DESIGN.md) */
   --radius-sm: 8px;
   --radius-md: 10px;

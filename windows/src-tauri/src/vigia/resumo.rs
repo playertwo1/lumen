@@ -408,6 +408,7 @@ pub struct PromiseCtx {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Context {
+    pub event_key: String,
     pub title: String,
     pub minutes: i64,
     pub chats: Vec<ChatCtx>,
@@ -900,6 +901,11 @@ pub fn prepared_actions_for_before_with_after(
     };
     let mut out = Vec::new();
     let title_short = short(&c.title, SNIPPET_CHARS);
+    let event_key = if c.event_key.trim().is_empty() {
+        title_short.clone()
+    } else {
+        c.event_key.trim().to_string()
+    };
     let mins = c.minutes.max(1);
 
     for (idx, chat) in c.chats.iter().take(MAX_CHATS).enumerate() {
@@ -909,7 +915,7 @@ pub fn prepared_actions_for_before_with_after(
         let name = short(&chat.name, 40);
         if chat.waiting {
             out.push(PreparedActionSpec {
-                idempotency_key: format!("before:wa-reply:{title_short}:{chat_id}"),
+                idempotency_key: format!("before:{event_key}:wa-reply:{title_short}:{chat_id}"),
                 source: ActionSource::PreMeeting,
                 kind: PreparedActionKind::WhatsAppApprovalDraft,
                 title: format!("Antes de {title_short} ({mins} min)"),
@@ -929,7 +935,7 @@ pub fn prepared_actions_for_before_with_after(
         } else {
             // L-DU10: quando o dono falou por último, prepara rascunho de cobrança ("Cobrar").
             out.push(PreparedActionSpec {
-                idempotency_key: format!("before:wa-cobrar:{title_short}:{chat_id}"),
+                idempotency_key: format!("before:{event_key}:wa-cobrar:{title_short}:{chat_id}"),
                 source: ActionSource::PreMeeting,
                 kind: PreparedActionKind::FollowUpDraft,
                 title: format!("Cobrar {name} antes de {title_short}"),
@@ -956,7 +962,7 @@ pub fn prepared_actions_for_before_with_after(
         let sender = short(&mail.sender, 40);
         let subject = short(&mail.subject, SNIPPET_CHARS);
         out.push(PreparedActionSpec {
-            idempotency_key: format!("before:mail:{title_short}:{mail_id}"),
+            idempotency_key: format!("before:{event_key}:mail:{title_short}:{mail_id}"),
             source: ActionSource::PreMeeting,
             kind: PreparedActionKind::OpenMailDraft,
             title: format!("E-mail ligado a {title_short}"),
@@ -977,7 +983,7 @@ pub fn prepared_actions_for_before_with_after(
 
     if !c.promises.is_empty() {
         out.push(PreparedActionSpec {
-            idempotency_key: format!("before:promise-task:{title_short}"),
+            idempotency_key: format!("before:{event_key}:promise-task:{title_short}"),
             source: ActionSource::PreMeeting,
             kind: PreparedActionKind::CreateTaskProposal,
             title: format!("Promessas em aberto ({}) — {title_short}", c.promises.len()),
@@ -997,7 +1003,7 @@ pub fn prepared_actions_for_before_with_after(
         });
     } else if out.is_empty() && !after_on {
         out.push(PreparedActionSpec {
-            idempotency_key: format!("before:prep-task:{title_short}"),
+            idempotency_key: format!("before:{event_key}:prep-task:{title_short}"),
             source: ActionSource::PreMeeting,
             kind: PreparedActionKind::CreateTaskProposal,
             title: format!("Em {mins} min: {title_short}"),
@@ -1871,6 +1877,7 @@ mod tests {
     #[test]
     fn the_context_lists_the_last_messages_tasks_and_promises() {
         let ctx = Context {
+            event_key: String::new(),
             title: "Reunião com Ana".into(),
             minutes: 30,
             chats: vec![ChatCtx {
@@ -2020,6 +2027,7 @@ mod tests {
         }
 
         let ctx = Context {
+            event_key: "ev-reuniao-ana".into(),
             title: "Reunião com Ana".into(),
             minutes: 15,
             chats: vec![
@@ -2537,5 +2545,190 @@ mod tests {
         let after = after_text(&after_ctx);
         assert!(after.contains("E-mail"), "after={after}");
         assert!(after.contains("2026-12-25"), "after={after}");
+    }
+
+    #[test]
+    fn pre_meeting_actions_scope_idempotency_keys_by_event_occurrence() {
+        use crate::prepared_actions::{PreparedActionError, PreparedActionStore};
+
+        let make_rich_ctx = |event_key: &str| Context {
+            event_key: event_key.to_string(),
+            title: "Alinhamento Semanal".to_string(),
+            minutes: 15,
+            chats: vec![
+                ChatCtx {
+                    name: "Ana Sintética".to_string(),
+                    last: vec![(false, "olá".to_string())],
+                    waiting: true,
+                },
+                ChatCtx {
+                    name: "Bruno Sintético".to_string(),
+                    last: vec![(true, "mandei".to_string())],
+                    waiting: false,
+                },
+            ],
+            mails: vec![MailCtx {
+                sender: "Ana Sintética".to_string(),
+                subject: "Pauta semanal".to_string(),
+            }],
+            promises: vec![PromiseCtx {
+                channel: "whatsapp".to_string(),
+                date: None,
+                status: "open".to_string(),
+            }],
+            ..Context::default()
+        };
+        let chat_ids = vec!["chat-ana".to_string(), "chat-bruno".to_string()];
+        let mail_ids = vec!["mail-1".to_string()];
+
+        let occ1 = prepared_actions_for_before_with_after(
+            &make_rich_ctx("ev-oc-1"),
+            &chat_ids,
+            &mail_ids,
+            false,
+        );
+        let occ2 = prepared_actions_for_before_with_after(
+            &make_rich_ctx("ev-oc-2"),
+            &chat_ids,
+            &mail_ids,
+            false,
+        );
+
+        assert_eq!(occ1.len(), 4);
+        assert_eq!(occ2.len(), 4);
+        assert_eq!(
+            occ1[0].idempotency_key,
+            "before:ev-oc-1:wa-reply:Alinhamento Semanal:chat-ana"
+        );
+        assert_eq!(
+            occ1[1].idempotency_key,
+            "before:ev-oc-1:wa-cobrar:Alinhamento Semanal:chat-bruno"
+        );
+        assert_eq!(
+            occ1[2].idempotency_key,
+            "before:ev-oc-1:mail:Alinhamento Semanal:mail-1"
+        );
+        assert_eq!(
+            occ1[3].idempotency_key,
+            "before:ev-oc-1:promise-task:Alinhamento Semanal"
+        );
+
+        for (a, b) in occ1.iter().zip(occ2.iter()) {
+            assert_ne!(a.idempotency_key, b.idempotency_key);
+        }
+
+        let store = PreparedActionStore::new();
+        let now = 1_765_000_000_000;
+
+        // Ocorrência 1: dispensa os 3 rascunhos e confirma/executa a tarefa de promessa.
+        for spec in occ1.iter().take(3) {
+            let view = store
+                .propose(spec.clone(), now)
+                .expect("propose occ1 draft");
+            let tok = view.decision_token.expect("decision token");
+            store
+                .dismiss(&view.id, &tok, now + 10)
+                .expect("dismiss occ1");
+        }
+        let promise_view = store
+            .propose(occ1[3].clone(), now)
+            .expect("propose occ1 promise task");
+        let promise_tok = promise_view.decision_token.expect("promise token");
+        store
+            .confirm_task_with(
+                &promise_view.id,
+                &promise_tok,
+                now + 10,
+                || Ok::<String, String>("task-occ1".to_string()),
+                |id| Some(id.clone()),
+            )
+            .expect("confirm occ1 promise task");
+
+        // Repropor a mesma ocorrência 1 continua bloqueado com AlreadyExecuted.
+        for spec in &occ1 {
+            assert_eq!(
+                store.propose(spec.clone(), now + 20),
+                Err(PreparedActionError::AlreadyExecuted)
+            );
+        }
+
+        // Ocorrência 2 da mesma reunião recorrente passa normalmente em PreparedActionStore::propose.
+        for spec in &occ2 {
+            store
+                .propose(spec.clone(), now + 30)
+                .expect("occ2 deve ser aceita mesmo após decisão na occ1");
+        }
+
+        // Fallback prep-task também é isolado por ocorrência.
+        let prep1 = prepared_actions_for_before_with_after(
+            &Context {
+                event_key: "ev-prep-1".to_string(),
+                title: "Alinhamento Semanal".to_string(),
+                minutes: 10,
+                ..Context::default()
+            },
+            &[],
+            &[],
+            false,
+        );
+        let prep2 = prepared_actions_for_before_with_after(
+            &Context {
+                event_key: "  ev-prep-2  ".to_string(),
+                title: "Alinhamento Semanal".to_string(),
+                minutes: 10,
+                ..Context::default()
+            },
+            &[],
+            &[],
+            false,
+        );
+        assert_eq!(prep1.len(), 1);
+        assert_eq!(prep2.len(), 1);
+        assert_eq!(
+            prep1[0].idempotency_key,
+            "before:ev-prep-1:prep-task:Alinhamento Semanal"
+        );
+        assert_eq!(
+            prep2[0].idempotency_key,
+            "before:ev-prep-2:prep-task:Alinhamento Semanal"
+        );
+
+        let prep_view = store.propose(prep1[0].clone(), now).expect("propose prep1");
+        let prep_tok = prep_view.decision_token.expect("prep1 token");
+        store
+            .dismiss(&prep_view.id, &prep_tok, now + 10)
+            .expect("dismiss prep1");
+        assert_eq!(
+            store.propose(prep1[0].clone(), now + 20),
+            Err(PreparedActionError::AlreadyExecuted)
+        );
+        store
+            .propose(prep2[0].clone(), now + 30)
+            .expect("prep2 deve ser aceita após dispensa de prep1");
+    }
+
+    #[test]
+    fn pre_meeting_actions_fall_back_to_title_short_when_event_key_is_blank() {
+        let ctx_empty = Context {
+            event_key: String::new(),
+            title: "Revisão Semanal".to_string(),
+            minutes: 15,
+            ..Context::default()
+        };
+        let ctx_spaces = Context {
+            event_key: "   ".to_string(),
+            title: "Revisão Semanal".to_string(),
+            minutes: 15,
+            ..Context::default()
+        };
+        let a = prepared_actions_for_before_with_after(&ctx_empty, &[], &[], false);
+        let b = prepared_actions_for_before_with_after(&ctx_spaces, &[], &[], false);
+        assert_eq!(a.len(), 1);
+        assert_eq!(b.len(), 1);
+        assert_eq!(
+            a[0].idempotency_key,
+            "before:Revisão Semanal:prep-task:Revisão Semanal"
+        );
+        assert_eq!(b[0].idempotency_key, a[0].idempotency_key);
     }
 }

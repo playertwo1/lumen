@@ -1004,15 +1004,29 @@ impl StoreDelegar {
             .persist_lock
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
-        let (res, snapshot) = {
+        let (res, anterior, snapshot) = {
             let mut registros = self
                 .registros
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            let res = mutar(&mut registros)?;
-            (res, registros.clone())
+            let anterior = registros.clone();
+            let res = match mutar(&mut registros) {
+                Ok(res) => res,
+                Err(err) => {
+                    *registros = anterior;
+                    return Err(err);
+                }
+            };
+            (res, anterior, registros.clone())
         };
-        salvar_registros(&self.dir, &snapshot).map_err(|_| erro_persistencia())?;
+        if salvar_registros(&self.dir, &snapshot).is_err() {
+            let mut registros = self
+                .registros
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            *registros = anterior;
+            return Err(erro_persistencia());
+        }
         Ok(res)
     }
 
@@ -2065,23 +2079,21 @@ impl StoreDelegar {
     ) -> Result<RegistroDelegacao, ErroDelegar> {
         self.garantir_nao_corrompido()?;
         let mut pendencias_limpas = validar_pendencias(&pendencias)?;
-        let _persist = self
-            .persist_lock
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let (out, snapshot) = {
-            let mut registros = self
+        let delegacao_id_limpa = delegacao_id.trim();
+
+        let alvo = {
+            let registros = self
                 .registros
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner);
-            let idx = registros
+            let reg = registros
                 .iter()
-                .position(|r| r.id == delegacao_id.trim() && r.task_id == tarefa.task_id)
+                .find(|r| r.id == delegacao_id_limpa && r.task_id == tarefa.task_id)
                 .ok_or_else(|| {
                     ErroDelegar::novo("nao_encontrada", "Registro de delegação não encontrado.")
                 })?;
             if !matches!(
-                registros[idx].estado,
+                reg.estado,
                 EstadoDelegacao::Encerrada | EstadoDelegacao::Reconciliada
             ) {
                 return Err(ErroDelegar::novo(
@@ -2089,56 +2101,75 @@ impl StoreDelegar {
                     "A sessão ainda não parou. Encerre ou reconcilie manualmente antes de congelar.",
                 ));
             }
+            reg.clone()
+        };
 
-            // Congelar sem informar pendências mantém as já anotadas na transferência.
-            if pendencias_limpas.is_empty() {
-                if let Some(anterior) = &registros[idx].checkpoint {
-                    pendencias_limpas = anterior.pendencias.clone();
-                }
+        // Congelar sem informar pendências mantém as já anotadas na transferência.
+        if pendencias_limpas.is_empty() {
+            if let Some(anterior) = &alvo.checkpoint {
+                pendencias_limpas = anterior.pendencias.clone();
             }
+        }
 
-            let checkpoint = if registros[idx].modo == ModoDelegacao::Escrever {
-                let wt_str = registros[idx]
-                    .worktree_path
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty());
-                if let Some(wt_s) = wt_str {
-                    let wt = PathBuf::from(wt_s);
-                    if wt.is_absolute() && esta_dentro(&wt, &self.raiz_worktrees) && wt.is_dir() {
-                        let base_branch = registros[idx]
-                            .base_branch
-                            .as_deref()
-                            .map(str::trim)
-                            .filter(|s| !s.is_empty())
-                            .unwrap_or("HEAD");
-                        Some(capturar_checkpoint(
-                            &wt,
-                            base_branch,
-                            tarefa.evidencias.testes_locais,
-                            pendencias_limpas,
-                            env,
-                            agora,
-                        )?)
-                    } else {
-                        registros[idx].checkpoint.clone()
-                    }
+        let checkpoint_capturado = if alvo.modo == ModoDelegacao::Escrever {
+            let wt_str = alvo
+                .worktree_path
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
+            if let Some(wt_s) = wt_str {
+                let wt = PathBuf::from(wt_s);
+                if wt.is_absolute() && esta_dentro(&wt, &self.raiz_worktrees) && wt.is_dir() {
+                    let base_branch = alvo
+                        .base_branch
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                        .unwrap_or("HEAD");
+                    Some(capturar_checkpoint(
+                        &wt,
+                        base_branch,
+                        tarefa.evidencias.testes_locais,
+                        pendencias_limpas,
+                        env,
+                        agora,
+                    )?)
                 } else {
-                    registros[idx].checkpoint.clone()
+                    None
                 }
             } else {
-                registros[idx].checkpoint.clone()
-            };
-
-            registros[idx].checkpoint = checkpoint;
-            registros[idx].congelada = true;
-            registros[idx].atualizado_em = agora;
-            (registros[idx].clone(), registros.clone())
+                None
+            }
+        } else {
+            None
         };
-        salvar_registros(&self.dir, &snapshot).map_err(|_| {
-            ErroDelegar::novo("persistencia_falhou", "Falha ao gravar congelamento.")
-        })?;
-        Ok(out)
+
+        self.mutar_e_persistir(
+            |registros| {
+                let reg = registros
+                    .iter_mut()
+                    .find(|r| r.id == delegacao_id_limpa && r.task_id == tarefa.task_id)
+                    .ok_or_else(|| {
+                        ErroDelegar::novo("nao_encontrada", "Registro de delegação não encontrado.")
+                    })?;
+                if !matches!(
+                    reg.estado,
+                    EstadoDelegacao::Encerrada | EstadoDelegacao::Reconciliada
+                ) {
+                    return Err(ErroDelegar::novo(
+                        "escritor_nao_parado",
+                        "A sessão ainda não parou. Encerre ou reconcilie manualmente antes de congelar.",
+                    ));
+                }
+                if let Some(checkpoint) = checkpoint_capturado {
+                    reg.checkpoint = Some(checkpoint);
+                }
+                reg.congelada = true;
+                reg.atualizado_em = agora;
+                Ok(reg.clone())
+            },
+            || ErroDelegar::novo("persistencia_falhou", "Falha ao gravar congelamento."),
+        )
     }
 
     /// MC08: ação própria sem prévia que descongela a delegação e libera escrita/transferência.
@@ -2503,68 +2534,81 @@ pub fn mc_delegar_reconciliar(
         .map_err(erro_para_json)
 }
 
-#[tauri::command(async)]
-pub fn mc_delegar_preparar_transferencia(
+#[tauri::command]
+pub async fn mc_delegar_preparar_transferencia(
     window: WebviewWindow,
     pedido: PedidoTransferencia,
 ) -> Result<PreviaTransferencia, String> {
     crate::window_guard::only_hub(&window)?;
-    let (tarefa, projeto, pausa) =
-        carregar_tarefa_e_projeto(&pedido.task_id).map_err(erro_para_json)?;
-    store_global()
-        .preparar_transferencia(
-            &tarefa,
-            projeto.as_ref(),
-            &pedido,
-            pausa,
-            &AmbienteReal,
-            agora_ms(),
-        )
-        .map_err(erro_para_json)
+    tauri::async_runtime::spawn_blocking(move || {
+        let (tarefa, projeto, pausa) =
+            carregar_tarefa_e_projeto(&pedido.task_id).map_err(erro_para_json)?;
+        store_global()
+            .preparar_transferencia(
+                &tarefa,
+                projeto.as_ref(),
+                &pedido,
+                pausa,
+                &AmbienteReal,
+                agora_ms(),
+            )
+            .map_err(erro_para_json)
+    })
+    .await
+    .map_err(|_| erro_tarefa_interna())?
 }
 
-#[tauri::command(async)]
-pub fn mc_delegar_confirmar_transferencia(
+#[tauri::command]
+pub async fn mc_delegar_confirmar_transferencia(
     window: WebviewWindow,
     task_id: String,
     token: String,
     idempotency_key: String,
 ) -> Result<RegistroDelegacao, String> {
     crate::window_guard::only_hub(&window)?;
-    let (tarefa, projeto, pausa) = carregar_tarefa_e_projeto(&task_id).map_err(erro_para_json)?;
-    store_global()
-        .confirmar_transferencia(
-            &token,
-            &idempotency_key,
-            &tarefa,
-            projeto.as_ref(),
-            pausa,
-            &AmbienteReal,
-            agora_ms(),
-        )
-        .map_err(erro_para_json)
+    tauri::async_runtime::spawn_blocking(move || {
+        let (tarefa, projeto, pausa) =
+            carregar_tarefa_e_projeto(&task_id).map_err(erro_para_json)?;
+        store_global()
+            .confirmar_transferencia(
+                &token,
+                &idempotency_key,
+                &tarefa,
+                projeto.as_ref(),
+                pausa,
+                &AmbienteReal,
+                agora_ms(),
+            )
+            .map_err(erro_para_json)
+    })
+    .await
+    .map_err(|_| erro_tarefa_interna())?
 }
 
-#[tauri::command(async)]
-pub fn mc_delegar_congelar(
+#[tauri::command]
+pub async fn mc_delegar_congelar(
     window: WebviewWindow,
     task_id: String,
     delegacao_id: String,
     pendencias: Vec<String>,
 ) -> Result<RegistroDelegacao, String> {
     crate::window_guard::only_hub(&window)?;
-    // Congelar não dispara agente; precisa funcionar mesmo sob pausa global ou bloqueios de execução.
-    let (tarefa, _projeto, _pausa) =
-        carregar_tarefa_e_projeto_com_bloqueios(&task_id, false).map_err(erro_para_json)?;
-    store_global()
-        .congelar(
-            &delegacao_id,
-            &tarefa,
-            pendencias,
-            &AmbienteReal,
-            agora_ms(),
-        )
-        .map_err(erro_para_json)
+    tauri::async_runtime::spawn_blocking(move || {
+        // Congelar não dispara agente; precisa funcionar mesmo sob pausa global ou bloqueios de execução.
+        let (tarefa, _projeto, _pausa) =
+            carregar_tarefa_e_projeto_com_bloqueios(&task_id, false).map_err(erro_para_json)?;
+        store_global()
+            .congelar(
+                &delegacao_id,
+                &tarefa,
+                pendencias,
+                &AmbienteReal,
+                agora_ms(),
+            )
+            .map_err(erro_para_json)
+    })
+    .await
+    .map_err(|_| erro_tarefa_interna())?
 }
 
 #[tauri::command]
@@ -4870,5 +4914,275 @@ mod tests {
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert_eq!(parsed["codigo"], "erro_interno");
         assert!(parsed["motivo"].as_str().is_some_and(|s| !s.is_empty()));
+    }
+
+    struct EnvCheckpointBarreira {
+        entrou: std::sync::Arc<(Mutex<usize>, std::sync::Condvar)>,
+        liberar: std::sync::Arc<(Mutex<bool>, std::sync::Condvar)>,
+    }
+
+    impl EnvCheckpointBarreira {
+        fn novo() -> Self {
+            Self {
+                entrou: std::sync::Arc::new((Mutex::new(0), std::sync::Condvar::new())),
+                liberar: std::sync::Arc::new((Mutex::new(false), std::sync::Condvar::new())),
+            }
+        }
+
+        fn esperar_entrada(&self) {
+            let (lock, cvar) = &*self.entrou;
+            let mut n = lock.lock().unwrap();
+            while *n < 1 {
+                n = cvar.wait(n).unwrap();
+            }
+        }
+
+        fn abrir_portao(&self) {
+            let (lock, cvar) = &*self.liberar;
+            *lock.lock().unwrap() = true;
+            cvar.notify_all();
+        }
+    }
+
+    impl AmbienteDelegacao for EnvCheckpointBarreira {
+        fn agente_disponivel(&self, _agente: LaunchAgent) -> bool {
+            true
+        }
+        fn git_status_sujo(&self, _base: &Path) -> Result<bool, String> {
+            Ok(false)
+        }
+        fn git_branch_atual(&self, _base: &Path) -> Option<String> {
+            Some("main".into())
+        }
+        fn git_head_sha(&self, _dir: &Path) -> Result<String, String> {
+            Ok("1111111111111111111111111111111111111111".into())
+        }
+        fn git_merge_base(&self, _dir: &Path, _base_ref: &str) -> Result<String, String> {
+            {
+                let (lock, cvar) = &*self.entrou;
+                let mut n = lock.lock().unwrap();
+                *n += 1;
+                cvar.notify_all();
+            }
+            let (lock, cvar) = &*self.liberar;
+            let mut aberto = lock.lock().unwrap();
+            while !*aberto {
+                aberto = cvar.wait(aberto).unwrap();
+            }
+            Ok("2222222222222222222222222222222222222222".into())
+        }
+        fn git_tree_fingerprint(&self, _dir: &Path) -> Result<String, String> {
+            Ok("3333333333333333333333333333333333333333".into())
+        }
+        fn git_diff_resumo(
+            &self,
+            _dir: &Path,
+            _base_sha: &str,
+            _tree_sha: &str,
+        ) -> Result<ResumoDiff, String> {
+            Ok(ResumoDiff::default())
+        }
+        fn criar_worktree(
+            &self,
+            _base: &Path,
+            _worktree: &Path,
+            _branch: &str,
+            _base_ref: &str,
+        ) -> Result<(), String> {
+            Ok(())
+        }
+        fn recarregar_tarefa(
+            &self,
+            task_id: &str,
+        ) -> Result<(TarefaTecnica, Option<ProjetoRegra>, bool), ErroDelegar> {
+            Ok((tarefa_ok(task_id), None, false))
+        }
+        fn lancar(
+            &self,
+            _folder: &Path,
+            _prompt: &str,
+            _agente: LaunchAgent,
+            _plan_only: bool,
+        ) -> LaunchResult {
+            LaunchResult {
+                ok: true,
+                error: None,
+            }
+        }
+        fn registrar_sessao(
+            &self,
+            _agente: &str,
+            _projeto: &str,
+            _pasta: &str,
+            _so_planejar: bool,
+            _task_id: Option<&str>,
+        ) -> String {
+            "sessao-checkpoint".into()
+        }
+        fn aviso_antigravity(&self) -> String {
+            String::new()
+        }
+    }
+
+    #[test]
+    fn mutar_e_persistir_faz_rollback_quando_gravacao_falha() {
+        let ctx = TempCtx::novo("mc08-mutar-rollback");
+        let wt = ctx.worktrees.join("wt-rb");
+        let orig = criar_origem_parada(&ctx, "del-rb", "t-rb", wt, EstadoDelegacao::Incerta, 100);
+        salvar_registros(&ctx.dir, std::slice::from_ref(&orig)).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+
+        // Substitui o diretório de persistência por um arquivo para forçar falha de escrita em disco.
+        std::fs::remove_dir_all(&ctx.dir).unwrap();
+        std::fs::write(&ctx.dir, b"bloqueio-escrita").unwrap();
+
+        let err = store.reconciliar("del-rb", 200).unwrap_err();
+        assert_eq!(err.codigo, "persistencia_falhou");
+
+        // Estado em memória deve ter sido restaurado integralmente.
+        let listados = store.listar();
+        assert_eq!(listados.len(), 1);
+        assert_eq!(listados[0].estado, EstadoDelegacao::Incerta);
+        assert_eq!(listados[0].atualizado_em, orig.atualizado_em);
+        assert_eq!(listados[0].motivo_codigo, orig.motivo_codigo);
+        assert!(store.tem_escritor_ou_incerto("t-rb"));
+    }
+
+    #[test]
+    fn congelar_faz_rollback_quando_gravacao_falha() {
+        let ctx = TempCtx::novo("mc08-congelar-rollback");
+        let wt = ctx.worktrees.join("wt-crb");
+        let orig = criar_origem_parada(
+            &ctx,
+            "del-crb",
+            "t-crb",
+            wt,
+            EstadoDelegacao::Encerrada,
+            100,
+        );
+        salvar_registros(&ctx.dir, std::slice::from_ref(&orig)).unwrap();
+
+        let store = StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone());
+        let env = FakeEnv::default();
+        let tarefa = tarefa_ok("t-crb");
+
+        // Força falha em salvar_registros.
+        std::fs::remove_dir_all(&ctx.dir).unwrap();
+        std::fs::write(&ctx.dir, b"bloqueio-escrita").unwrap();
+
+        let err = store
+            .congelar("del-crb", &tarefa, vec!["Pendente".into()], &env, 200)
+            .unwrap_err();
+        assert_eq!(err.codigo, "persistencia_falhou");
+
+        // Registro em memória deve permanecer descongelado e sem o checkpoint falho.
+        let listados = store.listar();
+        assert_eq!(listados.len(), 1);
+        assert!(!listados[0].congelada);
+        assert!(listados[0].checkpoint.is_none());
+        assert_eq!(listados[0].atualizado_em, orig.atualizado_em);
+        assert!(!store.tem_escritor_ou_incerto("t-crb"));
+    }
+
+    #[test]
+    fn congelar_solta_locks_durante_capturar_checkpoint() {
+        let ctx = TempCtx::novo("mc08-congelar-unlocked");
+        let wt = ctx.worktrees.join("wt-unl");
+        let orig = criar_origem_parada(
+            &ctx,
+            "del-unl",
+            "t-unl",
+            wt,
+            EstadoDelegacao::Encerrada,
+            100,
+        );
+        salvar_registros(&ctx.dir, &[orig]).unwrap();
+
+        let store =
+            std::sync::Arc::new(StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone()));
+        let env = std::sync::Arc::new(EnvCheckpointBarreira::novo());
+        let tarefa = tarefa_ok("t-unl");
+
+        let s_clone = std::sync::Arc::clone(&store);
+        let e_clone = std::sync::Arc::clone(&env);
+        let t_clone = tarefa.clone();
+        let handle = std::thread::spawn(move || {
+            s_clone.congelar(
+                "del-unl",
+                &t_clone,
+                vec!["Revisar".into()],
+                e_clone.as_ref(),
+                200,
+            )
+        });
+
+        env.esperar_entrada();
+
+        // Leitores não podem travar enquanto `capturar_checkpoint` está em andamento.
+        let listados = store.listar();
+        assert_eq!(listados.len(), 1);
+        assert!(!listados[0].congelada);
+        assert!(!store.tem_escritor_ou_incerto("t-unl"));
+
+        env.abrir_portao();
+
+        let reg = handle.join().unwrap().unwrap();
+        assert!(reg.congelada);
+        assert!(reg.checkpoint.is_some());
+        assert!(store.tem_escritor_ou_incerto("t-unl"));
+    }
+
+    #[test]
+    fn congelar_revalida_estado_apos_capturar_checkpoint_sem_lock() {
+        let ctx = TempCtx::novo("mc08-congelar-revalida");
+        let wt = ctx.worktrees.join("wt-rev");
+        let orig = criar_origem_parada(
+            &ctx,
+            "del-rev",
+            "t-rev",
+            wt,
+            EstadoDelegacao::Encerrada,
+            100,
+        );
+        salvar_registros(&ctx.dir, &[orig]).unwrap();
+
+        let store =
+            std::sync::Arc::new(StoreDelegar::abrir(ctx.dir.clone(), ctx.worktrees.clone()));
+        let env = std::sync::Arc::new(EnvCheckpointBarreira::novo());
+        let tarefa = tarefa_ok("t-rev");
+
+        let s_clone = std::sync::Arc::clone(&store);
+        let e_clone = std::sync::Arc::clone(&env);
+        let t_clone = tarefa.clone();
+        let handle = std::thread::spawn(move || {
+            s_clone.congelar(
+                "del-rev",
+                &t_clone,
+                vec!["Pendente".into()],
+                e_clone.as_ref(),
+                200,
+            )
+        });
+
+        env.esperar_entrada();
+
+        // Altera o estado da delegação enquanto `congelar` está fora dos locks em `capturar_checkpoint`.
+        store
+            .atualizar_registro("del-rev", 150, "Falha de teste.", |reg| {
+                reg.estado = EstadoDelegacao::Aberta;
+            })
+            .unwrap();
+
+        env.abrir_portao();
+
+        let err = handle.join().unwrap().unwrap_err();
+        assert_eq!(err.codigo, "escritor_nao_parado");
+
+        let listados = store.listar();
+        assert_eq!(listados.len(), 1);
+        assert_eq!(listados[0].estado, EstadoDelegacao::Aberta);
+        assert!(!listados[0].congelada);
+        assert!(listados[0].checkpoint.is_none());
     }
 }

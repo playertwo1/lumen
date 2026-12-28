@@ -5,7 +5,11 @@
 import "./hub.css";
 import { h, clear, describeControl, scrollableRegion } from "../views/dom";
 import { createModalHost, setSubtreeActive } from "../views/a11y";
-import { announce, ensureLiveRegions } from "../core/live-region";
+import {
+  announce,
+  ensureLiveRegions,
+  liveBannerSlot,
+} from "../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../core/motion";
 import {
   LUMEN_WINDOWS,
@@ -34,6 +38,7 @@ import {
 } from "./hero";
 import { focusDictationTestBox } from "./mic-sandbox";
 import {
+  button,
   errorState,
   decorativeCanvas,
   icon,
@@ -369,6 +374,24 @@ export interface HubNavigationTarget {
   focusTestBox?: boolean;
 }
 
+/** Options for `HubContext.setPrefs`. */
+export interface SetPrefsOptions {
+  /** Suppress the shared shell error toast (for callers with custom inline error surfaces). */
+  silentToast?: boolean;
+  /** Optional plain-language error message override for the shell toast. */
+  errorMessage?: string;
+  /**
+   * When true, the caller rolls back its own controls in place so the shell
+   * does not need to force a full-page resync on failure.
+   */
+  handledRollback?: boolean;
+  /**
+   * Optional callback invoked when the user retries a failed save from the
+   * shell toast and the retried write succeeds while still on the same page.
+   */
+  onRetrySuccess?: () => void;
+}
+
 /** What a page gets to draw itself and reach the rest of the window. */
 export interface HubContext {
   status: FlowStatus;
@@ -377,8 +400,11 @@ export interface HubContext {
   consumeNavigationTarget?: () => HubNavigationTarget | null;
   /** Reads the status again (prefs, models) and redraws the sidebar's line. */
   refresh(): Promise<FlowStatus>;
-  /** Saves new preferences and keeps them as the window's. */
-  setPrefs(change: (p: FlowPrefs) => void): Promise<void>;
+  /** Saves new preferences and keeps them as the window's. Resolves false on failure. */
+  setPrefs(
+    change: (p: FlowPrefs) => void,
+    options?: SetPrefsOptions,
+  ): Promise<boolean> | Promise<void>;
   /** The band of a page, its Mochis walking. */
   hero(
     page: PageId,
@@ -642,6 +668,116 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   let activeNavigation: NavigationScope | null = null;
 
+  const DEFAULT_PREFS_TOAST_MESSAGE = "Não foi possível salvar a preferência.";
+  const prefsToast = liveBannerSlot({
+    class: "hub-prefs-toast",
+    politeness: "assertive",
+    hideWhenEmpty: true,
+  });
+
+  interface FailedPrefSave {
+    change: (p: FlowPrefs) => void;
+    options?: SetPrefsOptions;
+    navigation: NavigationScope | null;
+  }
+
+  let latestFailedPref: FailedPrefSave | null = null;
+  let retryingFailedPref = false;
+
+  const clearPrefsToast = () => {
+    latestFailedPref = null;
+    prefsToast.clear();
+  };
+
+  async function resyncActivePage(): Promise<void> {
+    if (!hasMountedPage) return;
+    const savedScrollTop = scroll.scrollTop ?? 0;
+    const activeEl =
+      typeof document !== "undefined"
+        ? (document.activeElement as HTMLElement | null)
+        : null;
+    const focusKey =
+      activeEl && scroll.contains(activeEl)
+        ? activeEl.getAttribute("data-focus-key")
+        : null;
+    await show(current, undefined, { preserveToast: true });
+    scroll.scrollTop = savedScrollTop;
+    if (focusKey) {
+      const target = scroll.querySelector(
+        `[data-focus-key="${focusKey}"]`,
+      ) as HTMLElement | null;
+      if (target) focusElement(target);
+    }
+  }
+
+  async function retryFailedPref(): Promise<void> {
+    const entry = latestFailedPref;
+    if (!entry || retryingFailedPref) return;
+    retryingFailedPref = true;
+    try {
+      const ok = await sharedCtx.setPrefs(entry.change, {
+        ...entry.options,
+        silentToast: false,
+      });
+      if (ok) {
+        if (entry.navigation && entry.navigation === activeNavigation) {
+          if (entry.options?.onRetrySuccess) {
+            entry.options.onRetrySuccess();
+          } else {
+            await resyncActivePage();
+          }
+        } else if (!entry.navigation) {
+          await resyncActivePage();
+        }
+      }
+    } finally {
+      retryingFailedPref = false;
+    }
+  }
+
+  function showPrefsErrorToast(
+    message: string,
+    change: (p: FlowPrefs) => void,
+    options: SetPrefsOptions | undefined,
+    navigation: NavigationScope | null,
+  ): void {
+    latestFailedPref = { change, options, navigation };
+    const retryBtn = button(
+      "Tentar novamente",
+      () => void retryFailedPref(),
+      "",
+      true,
+    );
+    retryBtn.classList.add("hub-prefs-toast-retry");
+    retryBtn.setAttribute("data-prefs-retry", "true");
+    const dismissBtn = h(
+      "button",
+      {
+        type: "button",
+        class: "hub-prefs-toast-dismiss hit-target",
+        "aria-label": t("Close"),
+        title: t("Close"),
+        "data-prefs-dismiss": "true",
+        onclick: () => clearPrefsToast(),
+      },
+      icon("x"),
+    );
+    const actions = h(
+      "div",
+      { class: "hub-prefs-toast-actions" },
+      retryBtn,
+      dismissBtn,
+    );
+    prefsToast.show(message, {
+      force: true,
+      replaceContent: true,
+      children: [
+        h("span", { class: "hub-prefs-toast-msg", text: message }),
+        actions,
+      ],
+    });
+  }
+
   const sharedCtx: Omit<HubContext, "onLeave" | "addCleanup" | "onMount"> = {
     get status() {
       return status;
@@ -658,7 +794,9 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       drawStatus();
       return status;
     },
-    setPrefs: async (change) => {
+    setPrefs: async (change, setOpts) => {
+      const originNavigation = activeNavigation;
+      clearPrefsToast();
       const prevPrefs = status.prefs;
       const next = { ...prevPrefs };
       change(next);
@@ -666,10 +804,27 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       drawStatus();
       try {
         await FlowBridge.setPrefs(next);
-      } catch (err) {
+        clearPrefsToast();
+        return true;
+      } catch {
         status = { ...status, prefs: prevPrefs };
         drawStatus();
-        throw err;
+        const stillOnOrigin =
+          originNavigation === null || activeNavigation === originNavigation;
+        if (stillOnOrigin) {
+          if (!setOpts?.silentToast) {
+            showPrefsErrorToast(
+              setOpts?.errorMessage ?? DEFAULT_PREFS_TOAST_MESSAGE,
+              change,
+              setOpts,
+              originNavigation,
+            );
+          }
+          if (!setOpts?.handledRollback) {
+            void resyncActivePage();
+          }
+        }
+        return false;
       }
     },
     hero: (page, title, subtitle, actions = [], compact = false) =>
@@ -890,9 +1045,16 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   async function show(
     page: PageId,
     targetAnchor?: string,
-    options: { userInitiated?: boolean; target?: HubNavigationTarget } = {},
+    options: {
+      userInitiated?: boolean;
+      target?: HubNavigationTarget;
+      preserveToast?: boolean;
+    } = {},
   ) {
     const def = ALL.find((p) => p.id === page) ?? FLOW_PAGES[0];
+    if (!options.preserveToast && def.id !== current) {
+      clearPrefsToast();
+    }
     if (hasMountedPage) {
       pageScrollTop.set(current, scroll.scrollTop ?? 0);
     }
@@ -1394,7 +1556,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   );
 
   clear(root);
-  root.append(skipLink, scrim, drawerDialog, mainPanel);
+  root.append(skipLink, scrim, drawerDialog, mainPanel, prefsToast.el);
   drawStatus();
   const pendingPage = await Bridge.takePendingHubPage().catch(() => null);
   if (typeof pendingPage === "string" && pendingPage.trim() !== "") {

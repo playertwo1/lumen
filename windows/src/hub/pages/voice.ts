@@ -7,6 +7,7 @@ import { PRODUCT_NAME, t, tl } from "../../i18n/runtime";
 import { Bridge } from "../../core/bridge";
 import { userErrorText } from "../../core/user-error";
 import type { VoiceOutput } from "../../core/flow";
+import { createPrefsSaver } from "../prefs-save";
 import type { HubContext } from "../shell";
 import {
   anchor,
@@ -18,6 +19,7 @@ import {
   row,
   sectionNoticeSlot,
   segmented,
+  syncSegmented,
   textInput,
   toggle,
 } from "../ui";
@@ -152,6 +154,7 @@ function elevenKey(): HTMLElement {
 
 export async function voicePage(page: HTMLElement, ctx: HubContext) {
   await ctx.refresh();
+  const prefsSaver = createPrefsSaver(ctx);
   page.append(
     ctx.hero(
       "voice",
@@ -160,6 +163,7 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
         "Say « OK Coucou », then ask anything: add a pill, play music, the weather, an email to prepare.",
       ),
     ),
+    prefsSaver.errorEl,
   );
 
   page.append(label(t("Listening")));
@@ -177,7 +181,13 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
       const wakeToggle = toggle(
         curPrefs.voice,
         (on) =>
-          void ctx.setPrefs((p) => (p.voice = on)).then(() => drawListening()),
+          void prefsSaver.save({
+            change: (p) => {
+              p.voice = on;
+            },
+            rollback: () => drawListening(),
+            onSuccess: () => drawListening(),
+          }),
         { labelledByRow: true },
       );
       wakeToggle.setAttribute("data-focus-key", "voice-wake-toggle");
@@ -185,9 +195,13 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
       const viaChatToggle = toggle(
         curPrefs.voiceViaChat,
         (on) =>
-          void ctx
-            .setPrefs((p) => (p.voiceViaChat = on))
-            .then(() => drawListening()),
+          void prefsSaver.save({
+            change: (p) => {
+              p.voiceViaChat = on;
+            },
+            rollback: () => drawListening(),
+            onSuccess: () => drawListening(),
+          }),
         { labelledByRow: true },
       );
       viaChatToggle.setAttribute("data-focus-key", "voice-via-chat-toggle");
@@ -255,14 +269,15 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
     const curPrefs = ctx.status.prefs;
     redrawPreservingFocus(answers, () => {
       const outputControl = tagSegmented(
-        segmented(
-          outputs,
-          curPrefs.voiceOutput,
-          (v) =>
-            void ctx
-              .setPrefs((p) => (p.voiceOutput = v))
-              .then(() => drawAnswers()),
-        ),
+        segmented(outputs, curPrefs.voiceOutput, (v) => {
+          void prefsSaver.save({
+            change: (p) => {
+              p.voiceOutput = v;
+            },
+            rollback: () => drawAnswers(),
+            onSuccess: () => drawAnswers(),
+          });
+        }),
         "voice-output",
       );
       answers.append(row(t("Coucou answers out loud"), null, outputControl));
@@ -274,7 +289,14 @@ export async function voicePage(page: HTMLElement, ctx: HubContext) {
               ["male", t("Male")],
             ],
             curPrefs.voiceGender,
-            (g) => void ctx.setPrefs((p) => (p.voiceGender = g)),
+            (g) => {
+              void prefsSaver.save({
+                change: (p) => {
+                  p.voiceGender = g;
+                },
+                rollback: (p) => syncSegmented(genderControl, p.voiceGender),
+              });
+            },
           ),
           "voice-gender",
         );
