@@ -508,3 +508,120 @@ test("wireConnectionTest handles success, error banner, and beforeTest abort pre
   btn.remove();
   errorHost.remove();
 });
+
+test("bindSettingsSection disposes via pageCleanups including late subscribe resolution and guards pre-view events", async () => {
+  const { runPageCleanups } = await import("../src/settings/context.ts");
+  runPageCleanups();
+
+  const stateBox = h("div", {});
+  const enableRow = h("div", {});
+  const body = h("div", {});
+  const section = h("section", {}, stateBox, enableRow, body);
+  section.isConnected = true;
+  document.body.append(section);
+
+  const subDeferred = deferred();
+  const loadDeferred = deferred();
+  let emitEvent = null;
+  let unlistened = 0;
+  let extraDisposed = 0;
+  const views = [];
+
+  bindSettingsSection({
+    section,
+    stateBox,
+    enableRow,
+    body,
+    event: "test-dispose",
+    subscribe: async (_event, handler) => {
+      emitEvent = handler;
+      await subDeferred.promise;
+      return () => {
+        unlistened += 1;
+      };
+    },
+    load: () => loadDeferred.promise,
+    onView: (v) => views.push(v),
+    onDispose: () => {
+      extraDisposed += 1;
+    },
+    errorTitle: "Erro",
+    errorDetail: "Detalhe",
+  });
+
+  // Unmount before subscribe or initial load resolve
+  runPageCleanups();
+  assert.equal(extraDisposed, 1, "invokes onDispose immediately");
+
+  // Late subscribe resolution immediately calls unlisten
+  subDeferred.resolve();
+  await flush();
+  assert.equal(
+    unlistened,
+    1,
+    "calls unlisten even when subscribe resolves late",
+  );
+
+  // Late initial load and late events never invoke onView
+  loadDeferred.resolve({ rev: 1 });
+  emitEvent?.({ rev: 2 });
+  await flush();
+  assert.deepEqual(views, [], "detached/disposed section never calls onView");
+
+  section.remove();
+});
+
+test("avisosWindowsSection renders retryable errorState on null or rejected initial load", async () => {
+  let attempts = 0;
+  internals.invoke = async (cmd) => {
+    if (cmd === "avisos_windows_settings") {
+      attempts += 1;
+      if (attempts === 1) return null;
+      if (attempts === 2) throw new Error("bridge offline");
+      return {
+        access: "allowed",
+        enabled: true,
+        skipCovered: false,
+        apps: [],
+      };
+    }
+    if (cmd === "plugin:event|listen") return 1;
+    return null;
+  };
+
+  const section = avisosWindowsSection({
+    toggle: (on) => h("button", { role: "switch", "aria-checked": String(on) }),
+    pillActive: () => false,
+    setPill: () => {},
+  });
+  document.body.append(section);
+  await flush();
+
+  assert.equal(attempts, 1);
+  let retryBtn = section
+    .find("button")
+    .find((b) => b.textContent === "Tentar de novo");
+  assert.ok(
+    retryBtn,
+    "shows retry button when avisos_windows_settings returns null",
+  );
+
+  // Retry rejects -> stays in error state
+  retryBtn.fire("click");
+  await flush();
+  assert.equal(attempts, 2);
+  retryBtn = section
+    .find("button")
+    .find((b) => b.textContent === "Tentar de novo");
+  assert.ok(
+    retryBtn,
+    "keeps retry button when avisos_windows_settings rejects",
+  );
+
+  // Retry succeeds -> clears error state and reveals controls
+  retryBtn.fire("click");
+  await flush();
+  assert.equal(attempts, 3);
+  assert.equal(section.find(".hub-state-error").length, 0);
+  section.remove();
+});

@@ -829,3 +829,175 @@ test("whatsappSection: needsQr sem QR mostra texto pt-BR e botão Atualizar QR",
     internals.invoke = original;
   }
 });
+
+test("whatsappSection: falha em whatsapp_set_options reverte switches, exibe erro visível e não chama host.setPill", async () => {
+  const original = internals.invoke;
+  let shouldFail = true;
+  const setPillCalls = [];
+  let setOptionsCalls = 0;
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "whatsapp_settings") {
+      return waView({
+        prefs: {
+          ...waView().prefs,
+          enabled: false,
+          muteGroups: true,
+          markReadOnOpen: true,
+        },
+      });
+    }
+    if (cmd === "whatsapp_set_options") {
+      setOptionsCalls++;
+      if (shouldFail) throw new Error("bridge offline");
+      return undefined;
+    }
+    return original(cmd, args);
+  };
+
+  try {
+    const toggle = (on, onChange) => {
+      const el = document.createElement("button");
+      el.setAttribute("role", "switch");
+      el.className = on ? "switch on" : "switch";
+      el.setAttribute("aria-checked", String(on));
+      el.addEventListener("click", () => {
+        const next = el.getAttribute("aria-checked") !== "true";
+        el.classList.toggle("on", next);
+        el.setAttribute("aria-checked", String(next));
+        onChange(next);
+      });
+      return el;
+    };
+    const section = whatsappSection({
+      toggle,
+      pillActive: () => false,
+      setPill: (on) => setPillCalls.push(on),
+      maxPills: 2,
+    });
+    await new Promise(setImmediate);
+
+    const switches = section.querySelectorAll('[role="switch"]');
+    // switches: [enableSwitch, muteSwitch, readSwitch, autoStartSwitch]
+    const [enableSwitch, muteSwitch, readSwitch] = switches;
+    assert.equal(enableSwitch.getAttribute("aria-checked"), "false");
+
+    // 1) enableSwitch fails -> reverts to false, shows alert banner, does NOT call host.setPill
+    enableSwitch.fire("click");
+    await new Promise(setImmediate);
+    assert.equal(setOptionsCalls, 1);
+    assert.equal(enableSwitch.getAttribute("aria-checked"), "false");
+    assert.equal(setPillCalls.length, 0, "não chama host.setPill na falha");
+    assert.ok(
+      section.querySelector(".user-error-banner"),
+      "mostra banner de erro visível fora do bloco avançado",
+    );
+
+    // 2) Next successful enableSwitch clears banner and calls host.setPill(true)
+    shouldFail = false;
+    enableSwitch.fire("click");
+    await new Promise(setImmediate);
+    assert.equal(setOptionsCalls, 2);
+    assert.equal(enableSwitch.getAttribute("aria-checked"), "true");
+    assert.deepEqual(setPillCalls, [true]);
+    assert.equal(
+      section.querySelector(".user-error-banner"),
+      null,
+      "limpa banner de erro após sucesso",
+    );
+
+    // 3) muteSwitch fails -> reverts to true and shows error banner
+    shouldFail = true;
+    muteSwitch.fire("click");
+    await new Promise(setImmediate);
+    assert.equal(muteSwitch.getAttribute("aria-checked"), "true");
+    assert.ok(section.querySelector(".user-error-banner"));
+
+    // 4) readSwitch fails -> reverts to true and keeps error banner visible
+    readSwitch.fire("click");
+    await new Promise(setImmediate);
+    assert.equal(readSwitch.getAttribute("aria-checked"), "true");
+    assert.ok(section.querySelector(".user-error-banner"));
+  } finally {
+    internals.invoke = original;
+  }
+});
+
+test("whatsappSection: rejeição antiga em cliques rápidos não sobrescreve confirmação mais recente", async () => {
+  const original = internals.invoke;
+  let rejectFirst;
+  let callIndex = 0;
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "whatsapp_settings") {
+      return waView({
+        prefs: {
+          ...waView().prefs,
+          enabled: true,
+          muteGroups: true,
+          markReadOnOpen: true,
+        },
+      });
+    }
+    if (cmd === "whatsapp_set_options") {
+      callIndex++;
+      if (callIndex === 1) {
+        return await new Promise((_, reject) => {
+          rejectFirst = reject;
+        });
+      }
+      return undefined;
+    }
+    return original(cmd, args);
+  };
+
+  try {
+    const toggle = (on, onChange) => {
+      const el = document.createElement("button");
+      el.setAttribute("role", "switch");
+      el.className = on ? "switch on" : "switch";
+      el.setAttribute("aria-checked", String(on));
+      el.addEventListener("click", () => {
+        const next = el.getAttribute("aria-checked") !== "true";
+        el.classList.toggle("on", next);
+        el.setAttribute("aria-checked", String(next));
+        onChange(next);
+      });
+      return el;
+    };
+    const section = whatsappSection({
+      toggle,
+      pillActive: () => true,
+      setPill: () => {},
+      maxPills: 2,
+    });
+    await new Promise(setImmediate);
+
+    const [, muteSwitch, readSwitch] =
+      section.querySelectorAll('[role="switch"]');
+
+    // First click hangs, second click succeeds immediately
+    muteSwitch.fire("click");
+    readSwitch.fire("click");
+    await new Promise(setImmediate);
+    assert.equal(readSwitch.getAttribute("aria-checked"), "false");
+
+    // Stale first click rejects after second click already confirmed
+    rejectFirst(new Error("stale timeout"));
+    await new Promise(setImmediate);
+    assert.equal(
+      readSwitch.getAttribute("aria-checked"),
+      "false",
+      "rejeição obsoleta não reverte estado mais recente",
+    );
+    assert.equal(
+      section.querySelector(".user-error-banner"),
+      null,
+      "rejeição obsoleta não exibe banner de erro antigo",
+    );
+  } finally {
+    internals.invoke = original;
+  }
+});
