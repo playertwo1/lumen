@@ -336,3 +336,216 @@ test("Erase all copies exige confirmação inline, cancela sem apagar, mostra st
     internals.invoke = originalInvoke;
   }
 });
+
+test("WhatsApp pessoal: confirmação por linha, reconciliação em redesenho, erro junto à lista e preservação do Erase", async () => {
+  resetCalls();
+  let failNoRead = false;
+  let failGroup = false;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "pessoal_settings") {
+      return makePessoalView({
+        chats: [
+          chat("c1", "Ana", "individual", false, 5),
+          chat("g1", "Equipe", "groupOn", true, 3),
+        ],
+        storedChats: 2,
+        storedMessages: 8,
+      });
+    }
+    if (cmd === "chat_proprio_settings") return null;
+    if (cmd === "pessoal_set_no_read") {
+      if (failNoRead) throw new Error("falha no_read");
+      return undefined;
+    }
+    if (cmd === "pessoal_set_group") {
+      if (failGroup) throw new Error("falha group");
+      return undefined;
+    }
+    return originalInvoke(cmd, args);
+  };
+
+  try {
+    const page = root();
+    const section = whatsappPessoalSection(makeHost());
+    section.isConnected = true;
+    page.append(section);
+    await flush();
+
+    // 1) Clicking "Don't read this chat" mounts banner in that row's own slot
+    const noReadBtn1 = page
+      .find("button")
+      .find((b) => b.textContent === "Don’t read this chat");
+    assert.ok(noReadBtn1);
+    noReadBtn1.fire("click");
+    const rowWrapper1 = noReadBtn1.parentNode.parentNode;
+    const rowConfirmBanner = rowWrapper1.querySelector(".hub-confirm-banner");
+    assert.ok(
+      rowConfirmBanner,
+      "confirmação abre imediatamente abaixo da linha clicada",
+    );
+
+    // 2) Live whatsapp-pessoal event keeps row confirmation open & re-anchors focus trigger
+    emit(
+      "whatsapp-pessoal",
+      makePessoalView({
+        chats: [
+          chat("c1", "Ana", "individual", false, 6),
+          chat("g1", "Equipe", "groupOn", true, 3),
+        ],
+        storedChats: 2,
+        storedMessages: 9,
+      }),
+    );
+    await flush();
+    const refreshedNoReadBtn = page
+      .find("button")
+      .find((b) => b.textContent === "Don’t read this chat");
+    assert.notEqual(
+      refreshedNoReadBtn,
+      noReadBtn1,
+      "linha foi redesenhada com novo botão",
+    );
+    const refreshedBanner =
+      refreshedNoReadBtn.parentNode.parentNode.querySelector(
+        ".hub-confirm-banner",
+      );
+    assert.ok(refreshedBanner, "confirmação permanece aberta após redesenho");
+    refreshedBanner.fire("keydown", { key: "Escape" });
+    assert.equal(
+      document.activeElement,
+      refreshedNoReadBtn,
+      "Escape restaura foco no botão atualizado da linha",
+    );
+
+    // 3) If target chat disappears during redraw, confirmation closes and focus moves to chatList
+    refreshedNoReadBtn.fire("click");
+    assert.equal(page.find(".hub-confirm-banner").length, 1);
+    emit(
+      "whatsapp-pessoal",
+      makePessoalView({
+        chats: [chat("g1", "Equipe", "groupOn", true, 3)],
+        storedChats: 1,
+        storedMessages: 3,
+      }),
+    );
+    await flush();
+    assert.equal(page.find(".hub-confirm-banner").length, 0);
+    assert.equal(
+      document.activeElement.getAttribute("tabindex"),
+      "-1",
+      "foco vai para a lista de conversas quando o alvo some",
+    );
+
+    // 4) Live redraw with storedChats > 0 preserves open Erase all copies confirmation
+    const eraseBtn = page
+      .find("button")
+      .find((b) => b.textContent === "Erase all copies");
+    eraseBtn.fire("click");
+    assert.equal(page.find(".hub-confirm-banner").length, 1);
+    emit(
+      "whatsapp-pessoal",
+      makePessoalView({
+        chats: [chat("g1", "Equipe", "groupOn", true, 4)],
+        storedChats: 1,
+        storedMessages: 4,
+      }),
+    );
+    await flush();
+    assert.equal(
+      page.find(".hub-confirm-banner").length,
+      1,
+      "mantém confirmação de Erase aberta enquanto storedChats > 0",
+    );
+
+    // 5) Failed pessoalSetGroup / pessoalSetNoRead renders error banner adjacent to chatList (inside body)
+    failGroup = true;
+    const grpBtn = page
+      .find("button")
+      .find((b) => b.textContent === "Stop reading this group");
+    grpBtn.fire("click");
+    await flush();
+    const errBanner = page.find(".user-error-banner")[0];
+    assert.ok(errBanner, "exibe erro de ação de conversa");
+    const chatListEl = page.querySelector('[tabindex="-1"]');
+    assert.equal(
+      errBanner.parentNode.parentNode,
+      chatListEl.parentNode,
+      "erro de conversa aparece junto à lista dentro de body",
+    );
+
+    failNoRead = true;
+    const grpNoReadBtn = page
+      .find("button")
+      .find((b) => b.textContent === "Don’t read this chat");
+    grpNoReadBtn.fire("click");
+    const confirmBtn = page
+      .find(".hub-confirm-banner")[0]
+      .find("button")
+      .find((b) => b.classList.contains("danger"));
+    confirmBtn.fire("click");
+    await flush();
+    assert.equal(page.find(".user-error-banner").length, 1);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("WhatsApp pessoal: runPageCleanups remove visibilitychange e cancela qrTimer imediatamente", async () => {
+  resetCalls();
+  const { runPageCleanups } = await import("../src/settings/context.ts");
+  runPageCleanups();
+  const origAdd = document.addEventListener;
+  const origRemove = document.removeEventListener;
+  const origVis = document.visibilityState;
+  const added = [];
+  const removed = [];
+  document.addEventListener = (type, fn) => {
+    if (type === "visibilitychange") added.push(fn);
+  };
+  document.removeEventListener = (type, fn) => {
+    if (type === "visibilitychange") removed.push(fn);
+  };
+  document.visibilityState = "visible";
+
+  let qrCalls = 0;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "pessoal_settings") {
+      return makePessoalView({
+        bridgeRunning: true,
+        link: { state: "noDevice" },
+      });
+    }
+    if (cmd === "pessoal_qr") {
+      qrCalls++;
+      return {
+        svg: '<svg xmlns="http://www.w3.org/2000/svg"></svg>',
+        expiresAt: Date.now() + 60_000,
+      };
+    }
+    if (cmd === "chat_proprio_settings") return null;
+    return originalInvoke(cmd, args);
+  };
+
+  try {
+    const page = root();
+    const section = whatsappPessoalSection(makeHost());
+    section.isConnected = true;
+    page.append(section);
+    await flush();
+    assert.equal(added.length, 1);
+    assert.equal(qrCalls, 1);
+
+    runPageCleanups();
+    assert.equal(
+      removed.length,
+      1,
+      "remove listener visibilitychange no unmount",
+    );
+    assert.equal(removed[0], added[0]);
+  } finally {
+    document.addEventListener = origAdd;
+    document.removeEventListener = origRemove;
+    document.visibilityState = origVis;
+    internals.invoke = originalInvoke;
+  }
+});

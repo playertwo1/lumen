@@ -365,3 +365,179 @@ test("Quadro: todoInlineEditor expõe <label for> visível para Título, Data, H
     assert.equal(matchedLabel.classList.contains("sr-only"), false);
   }
 });
+
+test("Quadro: tarefas locais participam de roving tabindex, setas, atalhos numéricos, foco pós-movimento e Ctrl+Z", async (t) => {
+  setLanguage("pt-BR");
+  const hoje = todayIsoLocal();
+  const makeTodo = (id, text, over = {}) => ({
+    id,
+    text,
+    due: "",
+    due_date: hoje,
+    due_time: null,
+    time_zone: "America/Sao_Paulo",
+    alert_minutes: 20,
+    priority: "normal",
+    subtasks: [],
+    recurrence: null,
+    series_id: null,
+    done: false,
+    created_at: "2026-12-10T09:00:00Z",
+    done_at: null,
+    snoozed_until: null,
+    source: null,
+    version: 1,
+    deleted_at: null,
+    ...over,
+  });
+
+  // 1. Quadro somente com tarefas locais: primeira recebe tabindex="0" e as demais "-1".
+  const taskList = [
+    makeTodo("t-local-1", "Revisar contrato sintético"),
+    makeTodo("t-local-2", "Enviar relatório sintético"),
+  ];
+  let boardCards = [];
+
+  setup(t, {
+    painel_board: () => ({
+      available: true,
+      brain: "ok",
+      cards: boardCards,
+    }),
+    tasks_state: () => ({
+      items: taskList.map((item) => ({ ...item })),
+      shortcuts: DEFAULT_SHORTCUT_SETTINGS,
+      windows_notifications_available: false,
+      voice_ready: false,
+      recording: false,
+      quarantined_file: null,
+    }),
+    tasks_toggle_done: (args) => {
+      const target = taskList.find((x) => x.id === args.id);
+      if (target) target.done = Boolean(args.done);
+      return { item: target, next_occurrence: null };
+    },
+    tasks_undo_complete: (args) => {
+      const target = taskList.find((x) => x.id === args.id);
+      if (target) target.done = false;
+      return target;
+    },
+    tasks_update: (args) => {
+      const target = taskList.find((x) => x.id === args.id);
+      if (target && args.patch) {
+        if ("due_date" in args.patch) target.due_date = args.patch.due_date;
+        if ("due_time" in args.patch) target.due_time = args.patch.due_time;
+      }
+      return target;
+    },
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+
+  const t1 = cardById(page, "todo:t-local-1");
+  const t2 = cardById(page, "todo:t-local-2");
+  assert.ok(t1, "primeira tarefa tem data-card-id todo:t-local-1");
+  assert.ok(t2, "segunda tarefa tem data-card-id todo:t-local-2");
+  assert.equal(t1.getAttribute("tabindex"), "0", "primeira tarefa tabulável");
+  assert.equal(t2.getAttribute("tabindex"), "-1", "segunda tarefa fora do Tab");
+
+  // 2. Adiciona cartão de conversa na mesma coluna e navega por setas entre tarefas e cartão.
+  boardCards = [
+    {
+      id: "conv-1",
+      kind: "whatsapp",
+      column: "afazer",
+      title: "Conversa sintética",
+      group: false,
+      summary: null,
+      summaryParts: [],
+      sources: [],
+      draft: null,
+      draftExpiresAt: null,
+      receipt: null,
+      lastTs: 0,
+      status: "ready",
+      moveToken: "tok-conv-1",
+      mail: null,
+    },
+  ];
+  painel.setShown(false);
+  painel.setShown(true);
+  await flush();
+  painel.select("quadro");
+  await flush();
+
+  const firstTodo = cardById(page, "todo:t-local-1");
+  firstTodo.focus();
+  firstTodo.fire("focus");
+  await flush();
+  assert.equal(
+    document.activeElement?.getAttribute("data-card-id"),
+    "todo:t-local-1",
+  );
+
+  const sendKey = (key, extra = {}) => {
+    const target = document.activeElement ?? page.find(".pn")[0];
+    const ev = target.fire("keydown", {
+      key,
+      ctrlKey: false,
+      metaKey: false,
+      altKey: false,
+      shiftKey: false,
+      ...extra,
+    });
+    return ev.defaultPrevented;
+  };
+
+  assert.equal(sendKey("ArrowDown"), true);
+  assert.equal(
+    document.activeElement?.getAttribute("data-card-id"),
+    "todo:t-local-2",
+  );
+  assert.equal(sendKey("ArrowDown"), true);
+  assert.equal(document.activeElement?.getAttribute("data-card-id"), "conv-1");
+  assert.equal(sendKey("ArrowUp"), true);
+  assert.equal(
+    document.activeElement?.getAttribute("data-card-id"),
+    "todo:t-local-2",
+  );
+  assert.equal(sendKey("ArrowUp"), true);
+  assert.equal(
+    document.activeElement?.getAttribute("data-card-id"),
+    "todo:t-local-1",
+  );
+
+  // 3. Atalho numérico '4' conclui a tarefa local e restaura foco para a próxima da coluna (todo:t-local-2).
+  assert.equal(sendKey("4"), true);
+  await flush();
+  await flush();
+  assert.equal(
+    taskList.find((x) => x.id === "t-local-1")?.done,
+    true,
+    "atalho 4 concluiu a tarefa local",
+  );
+  assert.equal(
+    document.activeElement?.getAttribute("data-card-id"),
+    "todo:t-local-2",
+    "foco pós-movimento foi para a próxima tarefa local da coluna",
+  );
+
+  // 4. Ctrl+Z desfaz o movimento da tarefa local e devolve o foco para todo:t-local-1.
+  assert.equal(sendKey("z", { ctrlKey: true }), true);
+  await flush();
+  await flush();
+  assert.equal(
+    taskList.find((x) => x.id === "t-local-1")?.done,
+    false,
+    "Ctrl+Z reabriu a tarefa local",
+  );
+  assert.equal(
+    document.activeElement?.getAttribute("data-card-id"),
+    "todo:t-local-1",
+    "Ctrl+Z devolveu o foco para a tarefa desfeita",
+  );
+});

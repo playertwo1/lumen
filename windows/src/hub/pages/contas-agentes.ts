@@ -299,12 +299,24 @@ export function contasAgentesSecao(ativa: () => boolean): {
       (valor) => void consultarSugestao(a.agente, valor, tipoAtual),
       t("Preview profile for {agent}", { agent: nome }),
     );
+    const semPerfil = perfilAtual === "";
     const seletorTipo = select(
       opcoesDeTipoPedido(),
       tipoAtual,
-      (valor) => void consultarSugestao(a.agente, perfilAtual, valor),
+      (valor) => {
+        if (perfilAtual !== "") {
+          void consultarSugestao(a.agente, perfilAtual, valor);
+        }
+      },
       t("Preview request type for {agent}", { agent: nome }),
     );
+    seletorTipo.disabled = semPerfil;
+    const notaTipo = semPerfil
+      ? h("div", {
+          class: "hub-note contas-preview-hint",
+          text: t("Choose a workload profile first to preview request types."),
+        })
+      : null;
     card.append(
       heading,
       fieldRow(t("Account of {agent}", { agent: nome }), seletor),
@@ -325,7 +337,10 @@ export function contasAgentesSecao(ativa: () => boolean): {
         }),
       ),
       fieldRow(t("Preview by workload profile"), seletorPerfil),
-      fieldRow(t("Request type for preview"), seletorTipo),
+      fieldRow(t("Request type for preview"), seletorTipo, {
+        describedBy: notaTipo,
+      }),
+      ...(notaTipo ? [notaTipo] : []),
     );
     if (sugestaoAtual) {
       const preview = h(

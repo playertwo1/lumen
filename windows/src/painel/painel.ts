@@ -143,13 +143,13 @@ import {
   expiresLabel,
   type KanbanBoard,
   type KanbanCard,
+  groupTodosByColumn,
   type KanbanColumn,
   lastLabel,
   planTodoColumnTransition,
   receiptLine,
   shownDraft,
   statusNote,
-  type TodoColumnTransition,
   undoTodoColumnTransition,
 } from "../core/kanban";
 import {
@@ -157,10 +157,14 @@ import {
   createKanbanTriageController,
   isEditableTarget,
   movedBannerText,
+  parseTodoTriageId,
+  type PendingTodoMoveUndo,
   recordMoveUndo,
+  recordTodoMoveUndo,
   resolveAfterMoveFocus,
   resolveTriageShortcut,
   resolveUndoMove,
+  todoTriageId,
   type TriageColumnList,
   undoneBannerText,
 } from "../core/kanban-triage";
@@ -344,6 +348,8 @@ export const CLICK_GUARD_MS = 600;
 const INBOX_LIMIT = 50;
 /** Quantas fotos e áudios da conversa ao vivo são baixados de saída (os mais recentes). */
 const MAX_LIVE_MEDIA = 12;
+/** No máximo 4 fotos de perfil pedidas ao mesmo tempo pelo painel. */
+const MAX_AVATAR_DOWNLOADS = 4;
 const LOAD_LABELS: Record<string, string> = {
   image: "Carregar foto",
   sticker: "Carregar figurinha",
@@ -571,6 +577,8 @@ interface PainelPayloadState {
   media: Map<string, MediaEntry>;
   mediaQueue: Array<() => void>;
   mediaActive: number;
+  avatarQueue: Array<() => void>;
+  avatarActive: number;
   /** A foto aberta em tamanho maior, ou null. */
   zoomKey: string | null;
   /** A próxima desenhada leva a conversa ao fim (ao abrir a conversa ou quando chega mensagem). */
@@ -693,6 +701,8 @@ function initialPayloadState(): PainelPayloadState {
     media: new Map<string, MediaEntry>(),
     mediaQueue: [],
     mediaActive: 0,
+    avatarQueue: [],
+    avatarActive: 0,
     zoomKey: null,
     scrollEnd: true,
     chats: null,
@@ -800,6 +810,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   const mediaSlots = new WeakMap<Element, () => void>();
   const visibleRuns = new WeakMap<Element, () => void>();
   let mediaObserver: IntersectionObserver | null = null;
+  /** Nós `.pn-avatar` atualmente desenhados por conversa (atualização O(1) sem varrer o DOM). */
+  const avatarNodes = new Map<string, Set<HTMLElement>>();
   /** A leitura de fundo mais recente: respostas de leituras antigas são descartadas. */
   let refreshSeq = 0;
   /** A leitura mais recente de `painel_board`: descarta respostas fora de ordem. */
@@ -1204,9 +1216,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       onPickerApiBaseChange: (pickerApiBase) => {
         st.nanobot = { ...st.nanobot, pickerApiBase };
       },
-      onSaveModel: (provider, model, apiBase) =>
-        void saveNanobotModel(provider, model, apiBase),
-      onSaveKey: (provider, apiKey) => void saveNanobotKey(provider, apiKey),
+      onSaveModel: (provider, model, apiBase, apiKey) =>
+        saveNanobotModel(provider, model, apiBase, apiKey),
       onDeleteKey: (provider) => void deleteNanobotKey(provider),
       onLogin: (provider, model) => void loginNanobot(provider, model),
     };
@@ -1406,7 +1417,8 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     provider: string,
     model: string,
     apiBase: string,
-  ) {
+    apiKey = "",
+  ): Promise<boolean> {
     const mine = st;
     const cleanModel = model.trim();
     if (!cleanModel) {
@@ -1417,9 +1429,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerMessage: null,
       };
       syncNanobotPane(false);
-      return;
+      return false;
     }
     const cleanBase = apiBase.trim();
+    const hasNewKey = apiKey.trim().length > 0;
     st.nanobot = {
       ...st.nanobot,
       pickerBusy: true,
@@ -1432,20 +1445,24 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         provider,
         cleanModel,
         cleanBase ? cleanBase : null,
+        hasNewKey ? apiKey : null,
       );
-      if (!shown || st !== mine) return;
+      if (!shown || st !== mine) return false;
       st.nanobot = {
         ...st.nanobot,
         status,
         pickerBusy: false,
         pickerModel: status.model,
         pickerApiBase: status.apiBase || cleanBase,
-        pickerMessage: t("Model saved. The next message uses the new model."),
+        pickerMessage: hasNewKey
+          ? t("Model and key saved. The next message uses the new model.")
+          : t("Model saved. The next message uses the new model."),
         pickerError: null,
       };
       syncNanobotPane(false);
+      return true;
     } catch (err) {
-      if (!shown || st !== mine) return;
+      if (!shown || st !== mine) return false;
       st.nanobot = {
         ...st.nanobot,
         pickerBusy: false,
@@ -1453,48 +1470,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pickerMessage: null,
       };
       syncNanobotPane(false);
-    }
-  }
-
-  async function saveNanobotKey(provider: string, apiKey: string) {
-    const mine = st;
-    if (!apiKey.trim()) {
-      resetBannerDedupe("nanobot-picker-err", "assertive");
-      st.nanobot = {
-        ...st.nanobot,
-        pickerError: t("Enter the API key first."),
-        pickerMessage: null,
-      };
-      syncNanobotPane(false);
-      return;
-    }
-    st.nanobot = {
-      ...st.nanobot,
-      pickerBusy: true,
-      pickerError: null,
-      pickerMessage: null,
-    };
-    syncNanobotPane(false);
-    try {
-      const status = await NanobotBridge.saveKey(provider, apiKey);
-      if (!shown || st !== mine) return;
-      st.nanobot = {
-        ...st.nanobot,
-        status,
-        pickerBusy: false,
-        pickerMessage: t("Key saved in Credential Manager."),
-        pickerError: null,
-      };
-      syncNanobotPane(false);
-    } catch (err) {
-      if (!shown || st !== mine) return;
-      st.nanobot = {
-        ...st.nanobot,
-        pickerBusy: false,
-        pickerError: failureText(err),
-        pickerMessage: null,
-      };
-      syncNanobotPane(false);
+      return false;
     }
   }
 
@@ -3342,32 +3318,96 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return sectionHeading(title, count);
   }
 
-  /** A foto de perfil por cima das iniciais; pedida uma vez, e sem foto elas ficam. */
-  function paintAvatar(el: HTMLElement, chat: string) {
-    const key = `avatar:${chat}`;
-    const entry = st.media.get(key);
-    if (entry?.state === "ok") {
-      clear(el);
-      el.append(h("img", { src: entry.url, alt: "" }));
+  function registerAvatarNode(chat: string, el: HTMLElement) {
+    let nodes = avatarNodes.get(chat);
+    if (!nodes) {
+      nodes = new Set();
+      avatarNodes.set(chat, nodes);
     }
-    if (entry) return;
+    nodes.add(el);
+  }
+
+  function applyAvatarImage(el: HTMLElement, url: string) {
+    clear(el);
+    el.append(h("img", { src: url, alt: "" }));
+  }
+
+  function queueAvatar(chat: string) {
+    const key = `avatar:${chat}`;
+    if (st.media.has(key)) return;
     st.media.set(key, { state: "loading", url: "", el: null });
+    st.avatarQueue.push(() => void fetchAvatar(chat, key));
+    pumpAvatars();
+  }
+
+  function pumpAvatars() {
+    while (
+      st.avatarActive < MAX_AVATAR_DOWNLOADS &&
+      st.avatarQueue.length > 0
+    ) {
+      const next = st.avatarQueue.shift();
+      if (!next) break;
+      st.avatarActive++;
+      next();
+    }
+  }
+
+  async function fetchAvatar(chat: string, key: string) {
     const mine = st;
-    void PainelBridge.waAvatar(chat).then((r) => {
-      if (!shown || st !== mine) return;
+    try {
+      const r = await PainelBridge.waAvatar(chat);
+      if (!shown || st !== mine || mine.media.get(key)?.state !== "loading") {
+        return;
+      }
       if (!r.ok || !r.value?.base64) {
         mine.media.set(key, { state: "fail", url: "", el: null });
         return;
       }
+      let url: string;
       try {
-        mine.media.set(key, { state: "ok", url: mediaUrl(r.value), el: null });
+        url = mediaUrl(r.value);
       } catch {
         mine.media.set(key, { state: "fail", url: "", el: null });
         return;
       }
-      for (const node of body.querySelectorAll<HTMLElement>(".pn-avatar"))
-        if (node.getAttribute("data-avatar") === chat) paintAvatar(node, chat);
-    });
+      mine.media.set(key, { state: "ok", url, el: null });
+      const nodes = avatarNodes.get(chat);
+      if (nodes) {
+        for (const node of nodes) {
+          if (node.isConnected === false || !node.parentNode) {
+            nodes.delete(node);
+            continue;
+          }
+          applyAvatarImage(node, url);
+        }
+        if (nodes.size === 0) avatarNodes.delete(chat);
+      }
+    } catch {
+      if (shown && st === mine && mine.media.get(key)?.state === "loading") {
+        mine.media.set(key, { state: "fail", url: "", el: null });
+      }
+    } finally {
+      if (st === mine) {
+        mine.avatarActive = Math.max(0, mine.avatarActive - 1);
+        if (shown) pumpAvatars();
+      }
+    }
+  }
+
+  /** A foto de perfil por cima das iniciais; pedida uma vez quando aparece, e sem foto elas ficam. */
+  function paintAvatar(el: HTMLElement, chat: string) {
+    registerAvatarNode(chat, el);
+    const key = `avatar:${chat}`;
+    const entry = st.media.get(key);
+    if (entry?.state === "ok") {
+      applyAvatarImage(el, entry.url);
+    }
+    if (entry) return;
+    if (globalThis.IntersectionObserver) {
+      whenVisible(el, () => queueAvatar(chat));
+    } else {
+      queueAvatar(chat);
+    }
   }
 
   /** O avatar de uma pessoa: as iniciais na cor de quem é (a mesma cor em toda a ilha). */
@@ -5597,10 +5637,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function quadroColumnsList(): TriageColumnList {
     const cards = currentBoard()?.cards ?? [];
+    const tasks = paneData(st.tasks) ?? [];
+    const todoGroups = groupTodosByColumn(tasks, todayIsoLocal());
     const cols = colunasDoQuadro(st.quadroDone);
     return cols.map((column) => ({
       column,
-      cardIds: cards.filter((c) => c.column === column).map((c) => c.id),
+      cardIds: [
+        ...todoGroups[column].map((item) => todoTriageId(item.id)),
+        ...cards.filter((c) => c.column === column).map((c) => c.id),
+      ],
     }));
   }
 
@@ -6022,6 +6067,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   async function undoBoardMove() {
     if (busy || !shown) return;
+    if (quadroTriage.pendingUndo?.kind === "todo") {
+      await undoTaskMove(quadroTriage.pendingUndo);
+      return;
+    }
     const resolved = resolveUndoMove(quadroTriage.pendingUndo, currentBoard());
     if (!resolved) {
       quadroTriage.clearUndo();
@@ -6048,9 +6097,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     handledQuadroKeys.add(event);
     const e = event as KeyboardEvent;
     const cards = currentBoard()?.cards ?? [];
+    const tasks = paneData(st.tasks) ?? [];
     const focusedCard = quadroTriage.focusedCardId
       ? (cards.find((c) => c.id === quadroTriage.focusedCardId) ?? null)
       : null;
+    const focusedTodoTaskId =
+      !focusedCard && quadroTriage.focusedCardId
+        ? parseTodoTriageId(quadroTriage.focusedCardId)
+        : null;
+    const focusedTodoItem = focusedTodoTaskId
+      ? (tasks.find((item) => item.id === focusedTodoTaskId) ?? null)
+      : null;
+    const focusedTodo =
+      focusedTodoItem && quadroTriage.focusedCardId
+        ? {
+            id: quadroTriage.focusedCardId,
+            item: focusedTodoItem,
+            todayIso: todayIsoLocal(new Date()),
+          }
+        : null;
     const colsEl = body.querySelector?.(".pn-q-cols") as HTMLElement | null;
     const inBoardFocus = Boolean(
       colsEl && e.target && colsEl.contains(e.target as Node),
@@ -6065,6 +6130,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       inBoardFocus,
       columns: quadroColumnsList(),
       focusedCard,
+      focusedTodo,
       hasUndo: quadroTriage.pendingUndo !== null,
     });
     if (!action) return;
@@ -6072,8 +6138,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (action.kind === "focus") {
       focusQuadroCard(action.cardId, true);
     } else if (action.kind === "move") {
-      const target = cards.find((c) => c.id === action.cardId);
-      if (target) void moveCard(target, action.to, { restoreFocus: true });
+      const targetTodoId = parseTodoTriageId(action.cardId);
+      if (targetTodoId) {
+        const targetTodo = tasks.find((item) => item.id === targetTodoId);
+        if (targetTodo) {
+          void moveTask(targetTodo, action.to, { restoreFocus: true });
+        }
+      } else {
+        const target = cards.find((c) => c.id === action.cardId);
+        if (target) void moveCard(target, action.to, { restoreFocus: true });
+      }
     } else if (action.kind === "undo") {
       void undoBoardMove();
     }
@@ -6514,6 +6588,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     drawPills();
     drawFlash();
     mediaObserver?.disconnect();
+    avatarNodes.clear();
     if (area !== "agentes") destroyNanobotController();
     preserveFocusAroundRedraw(
       body,
@@ -7115,10 +7190,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return userErrorText(err, fallback, { context: "painel.action" });
   }
 
-  async function moveTask(item: TodoItem, to: KanbanColumn) {
+  async function moveTask(
+    item: TodoItem,
+    to: KanbanColumn,
+    opts?: { restoreFocus?: boolean },
+  ) {
     if (busy) return;
     const transition = planTodoColumnTransition(item, to, new Date());
     if (!transition) return;
+    const previousColumns = quadroColumnsList();
+    const triageKey = todoTriageId(item.id);
     if (st.editingTaskId === item.id) {
       st.editingTaskId = null;
       st.editingTaskError = "";
@@ -7138,25 +7219,33 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     busy = false;
     if (!shown) return;
+    quadroTriage.setUndo(
+      recordTodoMoveUndo(item, transition, spawnedOccurrenceId),
+    );
     setFlash(
       movedBannerText(item.text, to),
-      () => void undoTaskMove(item.text, transition, spawnedOccurrenceId),
+      () => void undoBoardMove(),
       t("Undo"),
     );
     await loadTasks();
+    if (!shown) return;
+    if (opts?.restoreFocus && area === "quadro") {
+      const nextFocus = resolveAfterMoveFocus(
+        previousColumns,
+        quadroColumnsList(),
+        triageKey,
+      );
+      if (nextFocus) focusQuadroCard(nextFocus, true);
+    }
   }
 
-  async function undoTaskMove(
-    title: string,
-    transition: TodoColumnTransition,
-    spawnedOccurrenceId: string | null,
-  ) {
+  async function undoTaskMove(entry: PendingTodoMoveUndo) {
     if (busy || !shown) return;
     busy = true;
     st.quadroActionError = "";
     draw();
     try {
-      await undoTodoColumnTransition({ ...transition, spawnedOccurrenceId });
+      await undoTodoColumnTransition(entry);
     } catch (err) {
       busy = false;
       if (!shown) return;
@@ -7166,8 +7255,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     busy = false;
     if (!shown) return;
-    setFlash(undoneBannerText(title, transition.from));
+    quadroTriage.clearUndo();
+    setFlash(undoneBannerText(entry.title, entry.from));
     await loadTasks();
+    if (!shown) return;
+    if (area === "quadro") {
+      focusQuadroCard(todoTriageId(entry.taskId), true);
+    }
   }
 
   /** "Concluir": o aviso traz "Desfazer", que reabre a tarefa (e remove ocorrência futura se recorrente). */
@@ -7574,6 +7668,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     markOpen(null);
     mediaObserver?.disconnect();
     mediaObserver = null;
+    avatarNodes.clear();
     threadPin?.destroy();
     threadPin = null;
     waDraftStore.flush();
@@ -7708,6 +7803,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       return;
     }
     if (area === "agentes" && st.nanobot.pickerOpen) {
+      if (nanobotController?.disarmPicker()) return;
       toggleNanobotPicker();
       return;
     }

@@ -523,6 +523,8 @@ export interface InlineConfirmScope {
   open(opts: InlineConfirmOptions): HTMLElement;
   /** Closes the currently open banner, optionally restoring focus to its trigger button. */
   close(restoreFocus?: boolean): void;
+  /** Moves the currently open banner into a new host slot and updates its focus-restore trigger. */
+  reanchor(opts: { host: HTMLElement; trigger: HTMLElement }): void;
   /** Currently open banner element, or null if none is open. */
   readonly active: HTMLElement | null;
 }
@@ -594,9 +596,16 @@ export function createInlineConfirmScope(): InlineConfirmScope {
     return banner;
   };
 
+  const reanchor = (opts: { host: HTMLElement; trigger: HTMLElement }) => {
+    if (!activeBanner) return;
+    activeTrigger = opts.trigger;
+    opts.host.append(activeBanner);
+  };
+
   return {
     open,
     close,
+    reanchor,
     get active() {
       return activeBanner;
     },
@@ -882,6 +891,12 @@ export function toggle(
     onChange(next);
   });
   return el;
+}
+
+/** Restores visual and ARIA checked state on a `toggle()` switch element. */
+export function syncToggle(el: HTMLElement, on: boolean): void {
+  el.classList.toggle("on", on);
+  el.setAttribute("aria-checked", String(on));
 }
 
 export interface ConfirmSwitchCardOptions {
@@ -1226,6 +1241,18 @@ export function segmented<T extends string>(
   return el;
 }
 
+/** Restores active visual and ARIA pressed state on a `segmented()` control. */
+export function syncSegmented<T extends string>(
+  el: HTMLElement,
+  value: T,
+): void {
+  for (const btn of el.querySelectorAll("button")) {
+    const isTarget = btn.getAttribute("data-value") === value;
+    btn.classList.toggle("on", isTarget);
+    btn.setAttribute("aria-pressed", String(isTarget));
+  }
+}
+
 export type SelectLabel =
   | string
   | Msg
@@ -1266,6 +1293,14 @@ export function select<T extends string>(
   el.value = value;
   el.addEventListener("change", () => onChange(el.value as T));
   return el;
+}
+
+/** Restores the selected value on a `select()` element. */
+export function syncSelect<T extends string>(
+  el: HTMLSelectElement,
+  value: T,
+): void {
+  el.value = value;
 }
 
 export interface FieldRowOptions {

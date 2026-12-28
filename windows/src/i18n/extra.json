@@ -13167,6 +13167,24 @@
     "Enter · Copy": {
       "pt-BR": "Enter · Copiar"
     },
+    "Calculator": {
+      "pt-BR": "Calculadora"
+    },
+    "Calculation": {
+      "pt-BR": "Cálculo"
+    },
+    "Percentage calculation": {
+      "pt-BR": "Cálculo de porcentagem"
+    },
+    "Unit conversion": {
+      "pt-BR": "Conversão de unidade"
+    },
+    "Copy result": {
+      "pt-BR": "Copiar resultado"
+    },
+    "Copy equation": {
+      "pt-BR": "Copiar equação"
+    },
     "Filter results by category": {
       "pt-BR": "Filtrar resultados por categoria"
     },
@@ -15023,11 +15041,26 @@
     "Clear manual override": {
       "pt-BR": "Voltar ao automático"
     },
-    "Manual override active: {pct}% (replaces automatic D13 factors).": {
-      "pt-BR": "Ajuste manual ativo: {pct}% (substitui os fatores automáticos D13)."
+    "Manual override active: {pct}% (replaces automatic reserve adjustments).": {
+      "pt-BR": "Ajuste manual ativo: {pct}% (substitui os ajustes automáticos da reserva)."
     },
-    "Automatic reserve (D13 dynamic factors active).": {
-      "pt-BR": "Reserva automática (fatores dinâmicos D13 ativos)."
+    "Automatic reserve (adjusts for heavy use and upcoming resets).": {
+      "pt-BR": "Reserva automática (ajusta conforme uso intenso e renovação próxima)."
+    },
+    "Heavy use: raises reserve": {
+      "pt-BR": "uso intenso: sobe a reserva"
+    },
+    "Upcoming reset: lowers reserve, quota refreshes soon": {
+      "pt-BR": "renovação próxima: libera a parcela, o saldo volta logo"
+    },
+    "Heavy use and upcoming reset: upcoming reset takes priority": {
+      "pt-BR": "uso intenso e renovação próxima: prevalece a renovação"
+    },
+    "Manual override replaces automatic factors": {
+      "pt-BR": "ajuste manual prevalece sobre os fatores automáticos"
+    },
+    "Choose a workload profile first to preview request types.": {
+      "pt-BR": "Escolha um perfil de uso primeiro para simular o tipo de pedido."
     },
     "Effective reserve: {pct}%": {
       "pt-BR": "Reserva efetiva: {pct}%"
@@ -16253,6 +16286,66 @@
       "ko": "키 삭제",
       "ja": "キーを削除"
     },
+    "Confirm: delete key": {
+      "pt-BR": "Confirmar: apagar chave",
+      "zh-Hans": "确认：删除密钥",
+      "hi": "पुष्टि करें: कुंजी हटाएँ",
+      "es": "Confirmar: eliminar clave",
+      "ar": "تأكيد: حذف المفتاح",
+      "fr": "Confirmer : supprimer la clé",
+      "bn": "নিশ্চিত করুন: কী মুছুন",
+      "ru": "Подтвердить: удалить ключ",
+      "id": "Konfirmasi: hapus kunci",
+      "de": "Bestätigen: Schlüssel löschen",
+      "tr": "Onayla: anahtarı sil",
+      "ko": "확인: 키 삭제",
+      "ja": "確認：キーを削除"
+    },
+    "Leave blank to keep the current key": {
+      "pt-BR": "Deixe em branco para manter a chave atual",
+      "zh-Hans": "留空以保留当前密钥",
+      "hi": "मौजूदा कुंजी बनाए रखने के लिए खाली छोड़ें",
+      "es": "Déjalo en blanco para conservar la clave actual",
+      "ar": "اتركه فارغاً للاحتفاظ بالمفتاح الحالي",
+      "fr": "Laissez vide pour conserver la clé actuelle",
+      "bn": "বর্তমান কী রাখতে খালি রাখুন",
+      "ru": "Оставьте пустым, чтобы сохранить текущий ключ",
+      "id": "Biarkan kosong untuk mempertahankan kunci saat ini",
+      "de": "Leer lassen, um den aktuellen Schlüssel zu behalten",
+      "tr": "Mevcut anahtarı korumak için boş bırakın",
+      "ko": "현재 키를 유지하려면 비워 두세요",
+      "ja": "現在のキーを維持するには空のままにしてください"
+    },
+    "Saved in Credential Manager. Leave blank to keep the current key, or paste a new key to replace it.": {
+      "pt-BR": "Salva no Credential Manager. Deixe em branco para manter a chave atual ou cole uma nova chave para substituí-la.",
+      "zh-Hans": "已保存在凭据管理器中。留空以保留当前密钥，或粘贴新密钥以替换。",
+      "hi": "Credential Manager में सहेजी गई है। मौजूदा कुंजी बनाए रखने के लिए खाली छोड़ें, या बदलने के लिए नई कुंजी पेस्ट करें।",
+      "es": "Guardada en el Administrador de credenciales. Déjalo en blanco para conservar la clave actual o pega una clave nueva para reemplazarla.",
+      "ar": "محفوظ في مدير بيانات الاعتماد. اتركه فارغاً للاحتفاظ بالمفتاح الحالي، أو الصق مفتاحاً جديداً لاستبداله.",
+      "fr": "Enregistrée dans le Gestionnaire d'identifiants. Laissez vide pour conserver la clé actuelle ou collez une nouvelle clé pour la remplacer.",
+      "bn": "Credential Manager-এ সংরক্ষিত আছে। বর্তমান কী রাখতে খালি রাখুন, বা প্রতিস্থাপন করতে নতুন কী পেস্ট করুন।",
+      "ru": "Сохранено в Диспетчере учётных данных. Оставьте пустым, чтобы сохранить текущий ключ, или вставьте новый для замены.",
+      "id": "Tersimpan di Credential Manager. Biarkan kosong untuk mempertahankan kunci saat ini, atau tempel kunci baru untuk menggantinya.",
+      "de": "In der Anmeldeinformationsverwaltung gespeichert. Leer lassen, um den aktuellen Schlüssel zu behalten, oder neuen Schlüssel zum Ersetzen einfügen.",
+      "tr": "Credential Manager'da kayıtlı. Mevcut anahtarı korumak için boş bırakın veya değiştirmek için yeni bir anahtar yapıştırın.",
+      "ko": "자격 증명 관리자에 저장됨. 현재 키를 유지하려면 비워 두거나, 새 키를 붙여넣어 교체하세요.",
+      "ja": "資格情報マネージャーに保存されています。現在のキーを維持するには空のままにし、置き換えるには新しいキーを貼り付けてください。"
+    },
+    "Model and key saved. The next message uses the new model.": {
+      "pt-BR": "Modelo e chave salvos. A próxima mensagem usa o novo modelo.",
+      "zh-Hans": "模型和密钥已保存。下一条消息将使用新模型。",
+      "hi": "मॉडल और कुंजी सहेजे गए। अगला संदेश नए मॉडल का उपयोग करेगा।",
+      "es": "Modelo y clave guardados. El próximo mensaje usará el nuevo modelo.",
+      "ar": "تم حفظ النموذج والمفتاح. ستستخدم الرسالة التالية النموذج الجديد.",
+      "fr": "Modèle et clé enregistrés. Le prochain message utilisera le nouveau modèle.",
+      "bn": "মডেল এবং কী সংরক্ষিত হয়েছে। পরবর্তী বার্তা নতুন মডেল ব্যবহার করবে।",
+      "ru": "Модель и ключ сохранены. Следующее сообщение будет использовать новую модель.",
+      "id": "Model dan kunci disimpan. Pesan berikutnya menggunakan model baru.",
+      "de": "Modell und Schlüssel gespeichert. Die nächste Nachricht nutzt das neue Modell.",
+      "tr": "Model ve anahtar kaydedildi. Sonraki mesaj yeni modeli kullanacak.",
+      "ko": "모델과 키가 저장되었습니다. 다음 메시지는 새 모델을 사용합니다.",
+      "ja": "モデルとキーを保存しました。次のメッセージから新しいモデルが使われます。"
+    },
     "API address": {
       "pt-BR": "Endereço da API",
       "zh-Hans": "API 地址",
@@ -16268,21 +16361,6 @@
       "ko": "API 주소",
       "ja": "API アドレス"
     },
-    "API key stored in Credential Manager": {
-      "pt-BR": "Chave salva no Credential Manager",
-      "zh-Hans": "密钥已保存在凭据管理器中",
-      "hi": "API कुंजी Credential Manager में सहेजी गई है",
-      "es": "Clave guardada en el Administrador de credenciales",
-      "ar": "مفتاح API محفوظ في مدير بيانات الاعتماد",
-      "fr": "Clé enregistrée dans le Gestionnaire d'identifiants",
-      "bn": "API কী Credential Manager-এ সংরক্ষিত আছে",
-      "ru": "Ключ сохранён в Диспетчере учётных данных",
-      "id": "Kunci API tersimpan di Credential Manager",
-      "de": "Schlüssel im Anmeldeinformationsverwaltung gespeichert",
-      "tr": "API anahtarı Credential Manager'da kayıtlı",
-      "ko": "API 키가 자격 증명 관리자에 저장됨",
-      "ja": "API キーは資格情報マネージャーに保存されています"
-    },
     "Model saved. The next message uses the new model.": {
       "pt-BR": "Modelo salvo. A próxima mensagem usa o novo modelo.",
       "zh-Hans": "模型已保存。下一条消息将使用新模型。",
@@ -16297,21 +16375,6 @@
       "tr": "Model kaydedildi. Sonraki mesaj yeni modeli kullanacak.",
       "ko": "모델이 저장되었습니다. 다음 메시지는 새 모델을 사용합니다.",
       "ja": "モデルを保存しました。次のメッセージから新しいモデルが使われます。"
-    },
-    "Key saved in Credential Manager.": {
-      "pt-BR": "Chave salva no Credential Manager.",
-      "zh-Hans": "密钥已保存到凭据管理器。",
-      "hi": "कुंजी Credential Manager में सहेजी गई।",
-      "es": "Clave guardada en el Administrador de credenciales.",
-      "ar": "تم حفظ المفتاح في مدير بيانات الاعتماد.",
-      "fr": "Clé enregistrée dans le Gestionnaire d'identifiants.",
-      "bn": "কী Credential Manager-এ সংরক্ষিত হয়েছে।",
-      "ru": "Ключ сохранён в Диспетчере учётных данных.",
-      "id": "Kunci disimpan di Credential Manager.",
-      "de": "Schlüssel in der Anmeldeinformationsverwaltung gespeichert.",
-      "tr": "Anahtar Credential Manager'a kaydedildi.",
-      "ko": "키가 자격 증명 관리자에 저장되었습니다.",
-      "ja": "キーを資格情報マネージャーに保存しました。"
     },
     "Key deleted.": {
       "pt-BR": "Chave apagada.",
@@ -16342,21 +16405,6 @@
       "tr": "Giriş bir konsol penceresinde açıldı. Giriş yaptıktan sonra Tekrar kontrol et'e tıklayın.",
       "ko": "콘솔 창에서 로그인을 열었습니다. 로그인한 뒤 다시 확인을 클릭하세요.",
       "ja": "コンソール ウィンドウでログインを開きました。サインイン後、「再確認」をクリックしてください。"
-    },
-    "Enter the API key first.": {
-      "pt-BR": "Informe a chave de API primeiro.",
-      "zh-Hans": "请先输入 API 密钥。",
-      "hi": "पहले API कुंजी दर्ज करें।",
-      "es": "Introduce primero la clave de API.",
-      "ar": "أدخل مفتاح API أولاً.",
-      "fr": "Saisissez d'abord la clé API.",
-      "bn": "আগে API কী লিখুন।",
-      "ru": "Сначала введите ключ API.",
-      "id": "Masukkan kunci API terlebih dahulu.",
-      "de": "Geben Sie zuerst den API-Schlüssel ein.",
-      "tr": "Önce API anahtarını girin.",
-      "ko": "먼저 API 키를 입력하세요.",
-      "ja": "先に API キーを入力してください。"
     },
     "Enter the model name.": {
       "pt-BR": "Informe o nome do modelo.",
@@ -17962,6 +18010,66 @@
       "tr": "Şu anda sırada uygun görev yok.",
       "ko": "지금 대기열에 적합한 작업이 없습니다.",
       "ja": "現在キューに適切なタスクはありません。"
+    },
+    "Queue error": {
+      "pt-BR": "Erro na fila",
+      "zh-Hans": "队列错误",
+      "hi": "कतार त्रुटि",
+      "es": "Error en la cola",
+      "ar": "خطأ في القائمة",
+      "fr": "Erreur de file",
+      "bn": "সারিতে ত্রুটি",
+      "ru": "Ошибка очереди",
+      "id": "Kesalahan antrean",
+      "de": "Warteschlangenfehler",
+      "tr": "Sıra hatası",
+      "ko": "대기열 오류",
+      "ja": "キューエラー"
+    },
+    "{count} in queue": {
+      "pt-BR": "{count} na fila",
+      "zh-Hans": "队列中有 {count} 项",
+      "hi": "कतार में {count}",
+      "es": "{count} en la cola",
+      "ar": "{count} في القائمة",
+      "fr": "{count} dans la file",
+      "bn": "সারিতে {count}টি",
+      "ru": "{count} в очереди",
+      "id": "{count} di antrean",
+      "de": "{count} in Warteschlange",
+      "tr": "Sırada {count}",
+      "ko": "대기열 {count}개",
+      "ja": "キューに {count} 件"
+    },
+    "{count} in queue · Suggested: {agent}": {
+      "pt-BR": "{count} na fila · Sugerido: {agent}",
+      "zh-Hans": "队列中有 {count} 项 · 建议：{agent}",
+      "hi": "कतार में {count} · सुझाया गया: {agent}",
+      "es": "{count} en la cola · Sugerido: {agent}",
+      "ar": "{count} في القائمة · المقترح: {agent}",
+      "fr": "{count} dans la file · Suggéré : {agent}",
+      "bn": "সারিতে {count}টি · প্রস্তাবিত: {agent}",
+      "ru": "{count} в очереди · Рекомендуется: {agent}",
+      "id": "{count} di antrean · Disarankan: {agent}",
+      "de": "{count} in Warteschlange · Vorgeschlagen: {agent}",
+      "tr": "Sırada {count} · Önerilen: {agent}",
+      "ko": "대기열 {count}개 · 추천: {agent}",
+      "ja": "キューに {count} 件 · おすすめ: {agent}"
+    },
+    "No eligible tasks": {
+      "pt-BR": "Sem tarefas elegíveis",
+      "zh-Hans": "无符合条件的任务",
+      "hi": "कोई पात्र कार्य नहीं",
+      "es": "Sin tareas elegibles",
+      "ar": "لا توجد مهام مؤهلة",
+      "fr": "Aucune tâche éligible",
+      "bn": "কোনো যোগ্য কাজ নেই",
+      "ru": "Нет подходящих задач",
+      "id": "Tidak ada tugas yang memenuhi syarat",
+      "de": "Keine geeigneten Aufgaben",
+      "tr": "Uygun görev yok",
+      "ko": "적합한 작업 없음",
+      "ja": "適切なタスクなし"
     },
     "Suggested agent": {
       "pt-BR": "Agente sugerido",

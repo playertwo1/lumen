@@ -65,7 +65,7 @@ import type { ViewHost } from "./views";
 import { N_, t, tl } from "../i18n/i18n";
 import { HOST_OS } from "../core/pills";
 import { MailChat, splitPlan } from "../core/mail";
-import { mailPlanCard } from "./mailplan";
+import { mailPlanCard, pruneMailPlans } from "./mailplan";
 import { splitReceipt, splitTodoProposal } from "../core/tasks";
 import { chatTodoListCard, chatTodoProposalCard } from "./tasks";
 import { attachPicker } from "./attach";
@@ -308,14 +308,7 @@ function bubble(
     proposals,
   } = splitTodoProposal(withoutReceipt);
   renderMarkdown(reply, cleanProse);
-  if (plan)
-    reply.append(
-      mailPlanCard(
-        `chat-${message.id}-${message.content.length}`,
-        "",
-        cleanRaw,
-      ),
-    );
+  if (plan) reply.append(mailPlanCard(`chat-${message.id}`, "", cleanRaw));
   if (proposal) reply.append(chatTodoProposalCard(proposal));
   if (proposals.length > 0) reply.append(chatTodoListCard(proposals));
   // J10.5: o resultado real (lido pelo verify), nunca o que o modelo disse.
@@ -1695,6 +1688,7 @@ export function buildPrompt(
         renderedKey = nextKey;
         cancelActiveEdit = null;
         clear(log);
+        pruneMailPlans(new Set(State.chatHistory.map((m) => `chat-${m.id}`)));
         const handlers: BubbleHandlers = {
           busy: isTurnActive(),
           onRegenerate: (index) => regenerateAt(index),

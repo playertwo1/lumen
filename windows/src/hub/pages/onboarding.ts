@@ -31,8 +31,17 @@ import {
   setOnboardingCurrentStep,
   skipOnboarding,
 } from "../onboarding-state";
+import { createPrefsSaver } from "../prefs-save";
 import type { HubContext, PageId } from "../shell";
-import { button, icon, keyLabel, select, toggle } from "../ui";
+import {
+  button,
+  icon,
+  keyLabel,
+  select,
+  syncSelect,
+  syncToggle,
+  toggle,
+} from "../ui";
 import { modelsControl } from "./flowsettings";
 
 interface StepMeta {
@@ -356,30 +365,26 @@ export async function onboardingPage(
       politeness: "assertive",
       hideWhenEmpty: true,
     });
+    const prefsSaver = createPrefsSaver(ctx, {
+      errorSlot: prefsError,
+      isDisposed: () => left,
+    });
 
     const enableSwitch = toggle(
       status.prefs.enabled,
       (on) => {
-        prefsError.clear();
-        void ctx
-          .setPrefs((p) => {
+        void prefsSaver.save({
+          change: (p) => {
             p.enabled = on;
-          })
-          .then(() => {
-            if (left) return;
+          },
+          rollback: (p) => syncToggle(enableSwitch, p.enabled),
+          onSuccess: () => {
             syncLiveCompletion();
             renderStepper();
-          })
-          .catch(() => {
-            if (left) return;
-            const currentEnabled = ctx.status.prefs.enabled;
-            enableSwitch.classList.toggle("on", currentEnabled);
-            enableSwitch.setAttribute("aria-checked", String(currentEnabled));
-            prefsError.show(
-              "Não foi possível salvar a preferência de ditado. Tente novamente.",
-              { force: true },
-            );
-          });
+          },
+          errorMessage:
+            "Não foi possível salvar a preferência de ditado. Tente novamente.",
+        });
       },
       "Ativar ditado",
     );
@@ -388,26 +393,19 @@ export async function onboardingPage(
       mics,
       status.prefs.mic,
       (mic) => {
-        prefsError.clear();
         selectedMic = mic;
-        void ctx
-          .setPrefs((p) => {
+        void prefsSaver.save({
+          change: (p) => {
             p.mic = mic;
-          })
-          .then(() => {
-            if (left) return;
-            return micTest.restartIfTesting(mic);
-          })
-          .catch(() => {
-            if (left) return;
-            const currentMic = ctx.status.prefs.mic;
-            selectedMic = currentMic;
-            micSelect.value = currentMic;
-            prefsError.show(
-              "Não foi possível salvar o microfone selecionado. Tente novamente.",
-              { force: true },
-            );
-          });
+          },
+          rollback: (p) => {
+            selectedMic = p.mic;
+            syncSelect(micSelect, p.mic);
+          },
+          onSuccess: (p) => micTest.restartIfTesting(p.mic),
+          errorMessage:
+            "Não foi possível salvar o microfone selecionado. Tente novamente.",
+        });
       },
       t("Microphone"),
     );

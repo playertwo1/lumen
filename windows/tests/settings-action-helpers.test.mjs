@@ -20,6 +20,7 @@ globalThis.window.__TAURI_INTERNALS__ = internals;
 
 const {
   bindSettingsSection,
+  createSettingsEventScope,
   guardAsyncButton,
   wireConnectionTest,
   wireDestructiveAction,
@@ -507,4 +508,265 @@ test("wireConnectionTest handles success, error banner, and beforeTest abort pre
 
   btn.remove();
   errorHost.remove();
+});
+
+test("bindSettingsSection disposes via pageCleanups including late subscribe resolution and guards pre-view events", async () => {
+  const { runPageCleanups } = await import("../src/settings/context.ts");
+  runPageCleanups();
+
+  const stateBox = h("div", {});
+  const enableRow = h("div", {});
+  const body = h("div", {});
+  const section = h("section", {}, stateBox, enableRow, body);
+  section.isConnected = true;
+  document.body.append(section);
+
+  const subDeferred = deferred();
+  const loadDeferred = deferred();
+  let emitEvent = null;
+  let unlistened = 0;
+  let extraDisposed = 0;
+  const views = [];
+
+  bindSettingsSection({
+    section,
+    stateBox,
+    enableRow,
+    body,
+    event: "test-dispose",
+    subscribe: async (_event, handler) => {
+      emitEvent = handler;
+      await subDeferred.promise;
+      return () => {
+        unlistened += 1;
+      };
+    },
+    load: () => loadDeferred.promise,
+    onView: (v) => views.push(v),
+    onDispose: () => {
+      extraDisposed += 1;
+    },
+    errorTitle: "Erro",
+    errorDetail: "Detalhe",
+  });
+
+  // Unmount before subscribe or initial load resolve
+  runPageCleanups();
+  assert.equal(extraDisposed, 1, "invokes onDispose immediately");
+
+  // Late subscribe resolution immediately calls unlisten
+  subDeferred.resolve();
+  await flush();
+  assert.equal(
+    unlistened,
+    1,
+    "calls unlisten even when subscribe resolves late",
+  );
+
+  // Late initial load and late events never invoke onView
+  loadDeferred.resolve({ rev: 1 });
+  emitEvent?.({ rev: 2 });
+  await flush();
+  assert.deepEqual(views, [], "detached/disposed section never calls onView");
+
+  section.remove();
+});
+
+test("avisosWindowsSection renders retryable errorState on null or rejected initial load", async () => {
+  let attempts = 0;
+  internals.invoke = async (cmd) => {
+    if (cmd === "avisos_windows_settings") {
+      attempts += 1;
+      if (attempts === 1) return null;
+      if (attempts === 2) throw new Error("bridge offline");
+      return {
+        access: "allowed",
+        enabled: true,
+        skipCovered: false,
+        apps: [],
+      };
+    }
+    if (cmd === "plugin:event|listen") return 1;
+    return null;
+  };
+
+  const section = avisosWindowsSection({
+    toggle: (on) => h("button", { role: "switch", "aria-checked": String(on) }),
+    pillActive: () => false,
+    setPill: () => {},
+  });
+  document.body.append(section);
+  await flush();
+
+  assert.equal(attempts, 1);
+  let retryBtn = section
+    .find("button")
+    .find((b) => b.textContent === "Tentar de novo");
+  assert.ok(
+    retryBtn,
+    "shows retry button when avisos_windows_settings returns null",
+  );
+
+  // Retry rejects -> stays in error state
+  retryBtn.fire("click");
+  await flush();
+  assert.equal(attempts, 2);
+  retryBtn = section
+    .find("button")
+    .find((b) => b.textContent === "Tentar de novo");
+  assert.ok(
+    retryBtn,
+    "keeps retry button when avisos_windows_settings rejects",
+  );
+
+  // Retry succeeds -> clears error state and reveals controls
+  retryBtn.fire("click");
+  await flush();
+  assert.equal(attempts, 3);
+  assert.equal(section.find(".hub-state-error").length, 0);
+  section.remove();
+});
+
+test("createSettingsEventScope unlistens immediately when disposed before subscribe resolves", async () => {
+  const pending = deferred();
+  const cleanups = [];
+  let subscribed = 0;
+  let unlistened = 0;
+  let emitEvent = null;
+  const received = [];
+
+  const scope = createSettingsEventScope({
+    cleanups,
+    subscribe: async (_event, handler) => {
+      subscribed += 1;
+      emitEvent = handler;
+      return pending.promise;
+    },
+  });
+
+  assert.equal(cleanups.length, 1, "registers dispose in cleanups");
+  assert.equal(scope.isDisposed(), false);
+  assert.equal(scope.isAlive(), true);
+
+  scope.listen("pipe-error", (payload) => received.push(payload));
+  assert.equal(subscribed, 1);
+
+  // Dispose before subscribe resolves
+  cleanups[0]();
+  assert.equal(scope.isDisposed(), true);
+  assert.equal(scope.isAlive(), false);
+
+  // New listen calls after dispose must not subscribe
+  scope.listen("late-event", (payload) => received.push(payload));
+  assert.equal(subscribed, 1);
+
+  // Resolving subscribe after dispose immediately invokes unlisten
+  pending.resolve(() => {
+    unlistened += 1;
+  });
+  await flush();
+  assert.equal(unlistened, 1, "unlistens immediately upon late resolve");
+
+  // Events fired after dispose are ignored
+  emitEvent("ignored");
+  assert.deepEqual(received, []);
+});
+
+test("createSettingsEventScope makes dispose idempotent and runs onDispose once", async () => {
+  let onDisposeCalls = 0;
+  let unlistenCalls = 0;
+
+  const scope = createSettingsEventScope({
+    onDispose: () => {
+      onDisposeCalls += 1;
+    },
+    subscribe: async () => () => {
+      unlistenCalls += 1;
+    },
+  });
+
+  scope.listen("a", () => {});
+  scope.listen("b", () => {});
+  await flush();
+
+  scope.dispose();
+  scope.dispose();
+  assert.equal(onDisposeCalls, 1, "onDispose runs at most once");
+  assert.equal(unlistenCalls, 2, "each listener unlistens once");
+});
+
+test("createSettingsEventScope auto-disposes when isDisconnected returns true", async () => {
+  let disconnected = false;
+  let onDisposeCalls = 0;
+  let unlistenCalls = 0;
+  let emitEvent = null;
+  const received = [];
+
+  const scope = createSettingsEventScope({
+    isDisconnected: () => disconnected,
+    onDispose: () => {
+      onDisposeCalls += 1;
+    },
+    subscribe: async (_event, handler) => {
+      emitEvent = handler;
+      return () => {
+        unlistenCalls += 1;
+      };
+    },
+  });
+
+  scope.listen("proativo-changed", (payload) => received.push(payload));
+  await flush();
+
+  emitEvent("first");
+  assert.deepEqual(received, ["first"]);
+  assert.equal(scope.isAlive(), true);
+  assert.equal(unlistenCalls, 0);
+
+  disconnected = true;
+  emitEvent("second");
+  assert.deepEqual(received, ["first"], "skips handler once disconnected");
+  assert.equal(scope.isDisposed(), true);
+  assert.equal(scope.isAlive(), false);
+  assert.equal(onDisposeCalls, 1);
+  assert.equal(unlistenCalls, 1);
+});
+
+test("createSettingsEventScope swallows sync throws and rejected promises from unlisten", async () => {
+  let unlistenCount = 0;
+  let callIndex = 0;
+
+  const scope = createSettingsEventScope({
+    subscribe: async () => {
+      const idx = callIndex++;
+      if (idx === 0) {
+        return () => {
+          unlistenCount += 1;
+          throw new Error("sync unlisten boom");
+        };
+      }
+      if (idx === 1) {
+        return async () => {
+          unlistenCount += 1;
+          throw new Error("async unlisten boom");
+        };
+      }
+      return () => {
+        unlistenCount += 1;
+      };
+    },
+  });
+
+  scope.listen("ev-sync", () => {});
+  scope.listen("ev-async", () => {});
+  scope.listen("ev-ok", () => {});
+  await flush();
+
+  assert.doesNotThrow(() => scope.dispose());
+  await flush();
+  assert.equal(
+    unlistenCount,
+    3,
+    "runs all unlisten callbacks despite earlier sync/async failures",
+  );
 });

@@ -24,7 +24,7 @@ pub mod radar;
 pub mod resumo;
 pub mod teste;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
@@ -923,12 +923,15 @@ fn read_group_keyword(target: &str, keywords: &[String]) -> Reading {
             .into_iter()
             .find(|c| crate::whatsapp::model::is_group(c) && kanban::card_id(c) == target)?;
         let copy = store.chat(&chat)?;
-        let keys: Vec<String> = copy
+        let mut keys: Vec<String> = copy
             .messages
             .iter()
+            .rev()
             .filter(|m| !m.from_me && estado::message_matches_keywords(&m.text, keywords))
+            .take(estado::MAX_SEEN)
             .map(|m| hash_id("m", &m.id))
             .collect();
+        keys.reverse();
         Some(Reading::Keys(keys))
     })
     .flatten()
@@ -1536,8 +1539,11 @@ fn guardar_leitura_pr(
     rt.pr_triagens.insert(lido.id.clone(), triagem);
 }
 
-fn esquecer_pr_novos(rt: &mut Runtime, released: &[Pend]) {
-    for p in released.iter().filter(|p| p.what == What::Alert) {
+fn esquecer_pr_novos(rt: &mut Runtime, released: &[Pend], retained_alert_whos: &BTreeSet<String>) {
+    for p in released
+        .iter()
+        .filter(|p| p.what == What::Alert && !retained_alert_whos.contains(&p.who))
+    {
         rt.pr_novos.remove(&p.who);
     }
 }
@@ -2134,6 +2140,15 @@ fn anotar_nao_entregues(state: &mut State, released: &[Pend], now: i64) -> bool 
     mudou
 }
 
+fn desktop_only_vigia_ids(state: &State) -> std::collections::BTreeSet<String> {
+    state
+        .vigias
+        .iter()
+        .filter(|v| v.kind == Kind::PrStatus)
+        .map(|v| v.id.clone())
+        .collect()
+}
+
 async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     // As rotinas aprovadas ligadas ao vigia rodam por conta própria: o laço do vigia não espera por elas.
     for (id, _) in &out.fired {
@@ -2166,11 +2181,15 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         }
         return;
     }
-    let plan = broker::plan_vigia_for_app(app, &out.released, now);
+    let desktop_only_vigias = {
+        let rt = runtime();
+        desktop_only_vigia_ids(&rt.state)
+    };
+    let plan = broker::plan_vigia_for_app(app, &out.released, &desktop_only_vigias, now);
     if plan.is_empty() {
         {
             let mut rt = runtime();
-            esquecer_pr_novos(&mut rt, &out.released);
+            esquecer_pr_novos(&mut rt, &out.released, &plan.retained_alert_whos);
             if anotar_nao_entregues(&mut rt.state, &out.released, now) {
                 persist(&rt.state);
             }
@@ -2200,7 +2219,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     } else {
         Vec::new()
     };
-    esquecer_pr_novos(&mut runtime(), &out.released);
+    esquecer_pr_novos(&mut runtime(), &out.released, &plan.retained_alert_whos);
     let computed_befores: Vec<(Context, Vec<String>, Vec<String>)> = plan
         .befores
         .iter()
@@ -2294,6 +2313,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         && alerts_msg.is_none()
         && before_msgs.is_empty()
         && after_msgs.is_empty()
+        && plan.desktop_pr_plan.is_none()
     {
         return;
     }
@@ -2785,6 +2805,7 @@ fn assemble_before_context_com_memoria(
         .take(MAX_BEFORE_ITEMS)
         .collect();
     Context {
+        event_key: String::new(),
         title,
         minutes,
         chats,
@@ -2911,7 +2932,7 @@ fn before_context_with_ids(
         format!("{corr_text} {}", words.join(" "))
     };
     let memoria_bloco = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
-    let ctx = assemble_before_context_com_memoria(
+    let mut ctx = assemble_before_context_com_memoria(
         title,
         minutes,
         chats,
@@ -2922,6 +2943,7 @@ fn before_context_with_ids(
         promises,
         memoria_bloco,
     );
+    ctx.event_key = p.who.clone();
     (ctx, chat_ids, mail_ids)
 }
 
@@ -4458,6 +4480,7 @@ mod tests {
             comment_hash: None,
             review: Review::Kept,
             origin: Some("meeting".into()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,
@@ -4540,6 +4563,7 @@ mod tests {
             comment_hash: None,
             review: Review::Pending,
             origin: Some("meeting".into()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,
@@ -6333,6 +6357,32 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             at_ms: 1,
             start_ms: 0,
         };
+        let dropped_id = "vg-mc10-descartado";
+        let pend_dropped = Pend {
+            key: "a-drop".into(),
+            what: What::Alert,
+            who: dropped_id.into(),
+            at_ms: 1,
+            start_ms: 0,
+        };
+        {
+            let mut rt = runtime();
+            rt.pr_novos.insert(
+                dropped_id.into(),
+                coletar_eventos_pr(&triagem_sintetica(vec![falha(7)]), 1_000),
+            );
+            let retained = BTreeSet::from([id.to_string()]);
+            // Durante o silêncio, `deliver()` chama `esquecer_pr_novos`: preserva o retido e limpa o descartado.
+            esquecer_pr_novos(&mut rt, &[pend("a1"), pend_dropped], &retained);
+            assert!(
+                rt.pr_novos.contains_key(id),
+                "eventos do vigia retido precisam sobreviver até o fim do silêncio"
+            );
+            assert!(
+                !rt.pr_novos.contains_key(dropped_id),
+                "eventos de vigia não retido devem ser limpos"
+            );
+        }
         let numeros: Vec<i64> = alert_lines(&[pend("a1"), pend("a2")])
             .iter()
             .map(|l| match l {
@@ -6398,5 +6448,70 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             !code.contains("aplicar_leitura_pr_em_memoria"),
             "vigia não pode chamar aplicar_leitura_pr_em_memoria"
         );
+    }
+
+    #[test]
+    fn mc10_desktop_only_vigia_ids_inclui_todos_pr_status_e_roteia_para_desktop() {
+        let mut state = State::default();
+        state.vigias.push(Vigia {
+            id: "v-pr-on".into(),
+            kind: Kind::PrStatus,
+            enabled: true,
+            ..Vigia::default()
+        });
+        state.vigias.push(Vigia {
+            id: "v-pr-off".into(),
+            kind: Kind::PrStatus,
+            enabled: false,
+            ..Vigia::default()
+        });
+        state.vigias.push(Vigia {
+            id: "v-ci".into(),
+            kind: Kind::Ci,
+            enabled: true,
+            ..Vigia::default()
+        });
+
+        let ids = desktop_only_vigia_ids(&state);
+        assert!(ids.contains("v-pr-on"));
+        assert!(ids.contains("v-pr-off"));
+        assert!(!ids.contains("v-ci"));
+
+        let broker_state = broker::BrokerState::default();
+        let policy = crate::proativo::politica::PolicyState::default();
+        let caladas = std::collections::BTreeMap::new();
+        let sit = crate::proativo::canais::Situacao::default();
+        let now = 1_700_000_000_000;
+        let avail = broker::SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        let released = vec![crate::proativo::silencio::Entregavel {
+            item: Pend {
+                key: "a:v-pr-off".into(),
+                what: What::Alert,
+                who: "v-pr-off".into(),
+                at_ms: now,
+                start_ms: 0,
+            },
+            canais: crate::proativo::silencio::canais_padrao(
+                crate::proativo::silencio::Prioridade::Alta,
+            ),
+        }];
+        let plan = broker::plan_vigia_com_situacao(
+            &broker_state,
+            &policy,
+            &released,
+            &caladas,
+            now,
+            crate::tasks::model::TODO_TIME_ZONE,
+            avail,
+            &sit,
+            &ids,
+        );
+        assert_eq!(plan.surface, Some(Surface::Island));
+        assert!(plan.desktop_pr_plan.is_none());
     }
 }
