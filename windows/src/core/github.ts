@@ -349,6 +349,88 @@ export function weekColumn(
   );
 }
 
+/** A populated cell in a contribution grid (DOM-free base for view slots). */
+export interface ContributionGridSlot {
+  col: number;
+  row: number;
+  day: ContributionDay;
+}
+
+/** Column matrix + flat chronological index of populated contribution cells. */
+export interface ContributionGrid<
+  T extends ContributionGridSlot = ContributionGridSlot,
+> {
+  columns: readonly (readonly (T | null)[])[];
+  flatDays: readonly T[];
+}
+
+/** Closest populated slot to `targetRow` in `columns[col]`, or null if empty/out of range. */
+export function nearestInColumn<T extends ContributionGridSlot>(
+  columns: readonly (readonly (T | null)[])[],
+  col: number,
+  targetRow: number,
+): T | null {
+  const slots = columns[col];
+  if (!slots) return null;
+  if (slots[targetRow]) return slots[targetRow];
+  let best: T | null = null;
+  let bestDist = Infinity;
+  for (const s of slots) {
+    if (!s) continue;
+    const d = Math.abs(s.row - targetRow);
+    if (d < bestDist) {
+      best = s;
+      bestDist = d;
+    }
+  }
+  return best;
+}
+
+/**
+ * 6-key directional navigation across a contribution grid.
+ * Returns null for non-navigation keys (or an empty grid) so callers keep their
+ * own Enter, Space, and Escape handling.
+ */
+export function stepContributionGrid<T extends ContributionGridSlot>(
+  grid: ContributionGrid<T>,
+  current: T,
+  key: string,
+): T | null {
+  const { columns, flatDays } = grid;
+  if (flatDays.length === 0) return null;
+
+  switch (key) {
+    case "ArrowRight": {
+      for (let c = current.col + 1; c < columns.length; c++) {
+        const candidate = nearestInColumn(columns, c, current.row);
+        if (candidate) return candidate;
+      }
+      return current;
+    }
+    case "ArrowLeft": {
+      for (let c = current.col - 1; c >= 0; c--) {
+        const candidate = nearestInColumn(columns, c, current.row);
+        if (candidate) return candidate;
+      }
+      return current;
+    }
+    case "ArrowDown": {
+      const idx = flatDays.indexOf(current);
+      return flatDays[Math.min(flatDays.length - 1, idx + 1)];
+    }
+    case "ArrowUp": {
+      const idx = flatDays.indexOf(current);
+      return flatDays[Math.max(0, idx - 1)];
+    }
+    case "Home":
+      return flatDays[0];
+    case "End":
+      return flatDays[flatDays.length - 1];
+    default:
+      return null;
+  }
+}
+
 /** "2026-01-05" → "Jan 5"; anything else is returned as is. */
 export function dayLabel(date: string): string {
   const parts = date.split("-");
