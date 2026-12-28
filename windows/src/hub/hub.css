@@ -10943,6 +10943,10 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   flex: 1 1 200px;
   min-width: 180px;
 }
+/* Dentro de .hub-field (coluna) a base de 200px viraria altura. */
+.vg-edit-row .hub-field .hub-input {
+  flex: none;
+}
 .vg-urgent-row {
   display: inline-flex;
   align-items: center;

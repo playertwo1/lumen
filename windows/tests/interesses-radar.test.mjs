@@ -356,7 +356,7 @@ test("regras puras do vínculo de fonte e estado de monitoramento em pt-BR", () 
   };
   assert.equal(
     interesses.statusMonitoramentoRadar(ativo(), null),
-    "Sem fonte permitida vinculada",
+    "Sem fonte vinculada",
   );
   assert.equal(
     interesses.statusMonitoramentoRadar(ativo(), w),
@@ -420,7 +420,7 @@ test("tema ativo permite vincular fonte permitida e mostra estado de monitoramen
   await secao.reload();
   await flush();
 
-  assert.match(host.textContent, /Sem fonte permitida vinculada/);
+  assert.match(host.textContent, /Sem fonte vinculada/);
   assert.match(host.textContent, /Nenhuma sugestão pendente no momento\./);
   assert.doesNotMatch(
     host.textContent,
@@ -441,10 +441,7 @@ test("tema ativo permite vincular fonte permitida e mostra estado de monitoramen
   botao(host, "Salvar fonte").fire("click");
   await flush();
   assert.equal(calls.filter((c) => c[0] === "vigia_add").length, 0);
-  assert.match(
-    host.textContent,
-    /Digite o endereço completo de um site permitido/,
-  );
+  assert.match(host.textContent, /Digite o endereço completo do site/);
 
   // URL válida chama vigia_add com kind=radar e atualiza o estado para Monitorando.
   urlInput.value = "https://exemplo.test/notas";
@@ -535,10 +532,7 @@ test("tema ativo já vinculado oferece Editar fonte inline, pré-preenche a URL 
   botao(host, "Salvar fonte").fire("click");
   await flush();
   assert.equal(calls.filter((c) => c[0] === "vigia_update").length, 0);
-  assert.match(
-    host.textContent,
-    /Digite o endereço completo de um site permitido/,
-  );
+  assert.match(host.textContent, /Digite o endereço completo do site/);
 
   // URL válida atualiza o vigia existente via vigia_update.
   urlInput.value = "https://outro.test/changelog";
