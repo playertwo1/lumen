@@ -1463,15 +1463,29 @@ async fn read_radar(v: &Vigia, now: i64) -> (Reading, String) {
     (Reading::Radar(radar_reading), status)
 }
 
+fn pr_status_falha(rate_limited: bool) -> Reading {
+    Reading::PrStatus(motor::PrStatusReading {
+        failed: true,
+        rate_limited,
+        ..Default::default()
+    })
+}
+
 /// Lê as PRs de um repositório (somente leitura) e separa os eventos.
+/// Quando `token` é `Some`, reutiliza o token já resolvido para o ciclo.
 async fn ler_prs(
     repo: &str,
+    token: Option<&str>,
     now: i64,
 ) -> (
     Reading,
     Option<(crate::github_triagem::Triagem, Vec<EventoPr>)>,
 ) {
-    match crate::github_triagem::ler_repo_atual(repo.to_string()).await {
+    let resultado = match token {
+        Some(t) => crate::github_triagem::ler_repo_com_token(t, repo).await,
+        None => crate::github_triagem::ler_repo_atual(repo.to_string()).await,
+    };
+    match resultado {
         Ok(triagem) => {
             let eventos = coletar_eventos_pr(&triagem, now);
             (
@@ -1479,14 +1493,7 @@ async fn ler_prs(
                 Some((triagem, eventos)),
             )
         }
-        Err(err) => (
-            Reading::PrStatus(motor::PrStatusReading {
-                failed: true,
-                rate_limited: err == crate::github_conta::E_LIMITE,
-                ..Default::default()
-            }),
-            None,
-        ),
+        Err(err) => (pr_status_falha(err == crate::github_conta::E_LIMITE), None),
     }
 }
 
@@ -1605,7 +1612,7 @@ async fn read_one(
             (reading, None, Some(status))
         }
         Kind::PrStatus => {
-            let (reading, lida) = ler_prs(&v.target, now).await;
+            let (reading, lida) = ler_prs(&v.target, None, now).await;
             if let Some((triagem, eventos)) = lida {
                 guardar_leitura_pr(&mut runtime(), v, triagem, eventos);
             }
@@ -1779,15 +1786,118 @@ where
     g
 }
 
-async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
+type PrReadOutput = (
+    Reading,
+    Option<(crate::github_triagem::Triagem, Vec<EventoPr>)>,
+);
+
+#[allow(clippy::too_many_arguments)]
+async fn gather_with_pr<
+    Fsync,
+    Fci,
+    CiFut,
+    Fradar,
+    RadarFut,
+    Fquota,
+    QuotaFut,
+    Fevents,
+    EventsFut,
+    Ftoken,
+    TokenFut,
+    Fpr,
+    PrFut,
+>(
+    plan: &motor::Plan,
+    ci_concurrency: usize,
+    read_sync: Fsync,
+    read_ci: Fci,
+    read_radar_fn: Fradar,
+    read_quota_pcts: Fquota,
+    read_events: Fevents,
+    resolve_pr_token: Ftoken,
+    read_pr: Fpr,
+) -> Gathered
+where
+    Fsync: Fn(&Vigia) -> Reading,
+    Fci: Fn(String) -> CiFut,
+    CiFut: std::future::Future<Output = CiInfo>,
+    Fradar: Fn(Vigia) -> RadarFut,
+    RadarFut: std::future::Future<Output = (Reading, String)>,
+    Fquota: FnOnce() -> QuotaFut,
+    QuotaFut: std::future::Future<Output = Option<(Option<f64>, Option<f64>)>>,
+    Fevents: FnOnce() -> EventsFut,
+    EventsFut: std::future::Future<Output = Vec<Evento>>,
+    Ftoken: FnOnce() -> TokenFut,
+    TokenFut: std::future::Future<Output = Result<Option<String>, String>>,
+    Fpr: Fn(String, String) -> PrFut,
+    PrFut: std::future::Future<Output = PrReadOutput>,
+{
     let pr_vigias: Vec<Vigia> = plan
         .read
         .iter()
         .filter(|v| v.kind == Kind::PrStatus)
         .cloned()
         .collect();
-    let pr_sem = tokio::sync::Semaphore::new(CI_CONCURRENCY.max(1));
-    let mut gathered = gather_with_radar(
+    let pr_sem = tokio::sync::Semaphore::new(ci_concurrency.max(1));
+
+    let radar_fut = gather_with_radar(
+        plan,
+        ci_concurrency,
+        read_sync,
+        read_ci,
+        read_radar_fn,
+        read_quota_pcts,
+        read_events,
+    );
+
+    let pr_fut = async {
+        if pr_vigias.is_empty() {
+            return Vec::new();
+        }
+        let token = match resolve_pr_token().await {
+            Ok(Some(token)) => token,
+            Ok(None) => {
+                return pr_vigias
+                    .into_iter()
+                    .map(|v| (v, pr_status_falha(false), None))
+                    .collect();
+            }
+            Err(err) => {
+                let rate_limited = err == crate::github_conta::E_LIMITE;
+                return pr_vigias
+                    .into_iter()
+                    .map(|v| (v, pr_status_falha(rate_limited), None))
+                    .collect();
+            }
+        };
+        let futs: Vec<_> = pr_vigias
+            .into_iter()
+            .map(|v| {
+                let sem = &pr_sem;
+                let read_pr = &read_pr;
+                let token = token.clone();
+                async move {
+                    let _permit = sem.acquire().await.ok();
+                    let (reading, lida) = read_pr(token, v.target.clone()).await;
+                    (v, reading, lida)
+                }
+            })
+            .collect();
+        join_all_local(futs).await
+    };
+
+    let (mut gathered, pr_results) = tokio::join!(radar_fut, pr_fut);
+    for (v, reading, lida) in pr_results {
+        gathered.readings.insert(v.id.clone(), reading);
+        if let Some((triagem, eventos)) = lida {
+            gathered.pr_lidas.push((v, triagem, eventos));
+        }
+    }
+    gathered
+}
+
+async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
+    let mut gathered = gather_with_pr(
         plan,
         CI_CONCURRENCY,
         |v| match v.kind {
@@ -1801,27 +1911,10 @@ async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
         |v| async move { read_radar(&v, now).await },
         || quota_pcts(app),
         || refresh_events(app, now),
+        crate::github_conta::token_leitura_resultado_async,
+        |token, repo| async move { ler_prs(&repo, Some(&token), now).await },
     )
     .await;
-    if !pr_vigias.is_empty() {
-        let futs: Vec<_> = pr_vigias
-            .into_iter()
-            .map(|v| {
-                let sem = &pr_sem;
-                async move {
-                    let _permit = sem.acquire().await.ok();
-                    let (reading, lida) = ler_prs(&v.target, now).await;
-                    (v, reading, lida)
-                }
-            })
-            .collect();
-        for (v, reading, lida) in join_all_local(futs).await {
-            gathered.readings.insert(v.id.clone(), reading);
-            if let Some((triagem, eventos)) = lida {
-                gathered.pr_lidas.push((v, triagem, eventos));
-            }
-        }
-    }
     if plan.events {
         for e in &gathered.events {
             if e.end_ms <= e.start_ms {
@@ -6398,5 +6491,297 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             !code.contains("aplicar_leitura_pr_em_memoria"),
             "vigia não pode chamar aplicar_leitura_pr_em_memoria"
         );
+    }
+
+    #[test]
+    fn gather_with_pr_runs_radar_and_pr_status_concurrently_and_resolves_token_once() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, Instant};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let mut plan = motor::Plan {
+                read: vec![Vigia {
+                    id: "vg-radar-1".into(),
+                    kind: Kind::Radar,
+                    target: "https://example.invalid/feed".into(),
+                    enabled: true,
+                    ..Vigia::default()
+                }],
+                events: false,
+            };
+            for i in 1..=4 {
+                plan.read.push(Vigia {
+                    id: format!("vg-pr-{i}"),
+                    kind: Kind::PrStatus,
+                    target: format!("sint/repo-{i}"),
+                    enabled: true,
+                    ..Vigia::default()
+                });
+            }
+
+            let delay = Duration::from_millis(150);
+            let token_calls = AtomicUsize::new(0);
+            let pr_calls = AtomicUsize::new(0);
+            let start = Instant::now();
+
+            let gathered = gather_with_pr(
+                &plan,
+                CI_CONCURRENCY,
+                |_| Reading::Failed,
+                |_| async { CiInfo::unknown() },
+                |_| async move {
+                    tokio::time::sleep(delay).await;
+                    (Reading::Radar(RadarReading::Preservada), "ok".into())
+                },
+                || async { None },
+                || async { Vec::new() },
+                || {
+                    token_calls.fetch_add(1, Ordering::SeqCst);
+                    async { Ok(Some("tok-sintetico".to_string())) }
+                },
+                |token, repo| {
+                    let pr_calls = &pr_calls;
+                    async move {
+                        assert_eq!(token, "tok-sintetico");
+                        pr_calls.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(delay).await;
+                        (
+                            Reading::PrStatus(motor::PrStatusReading {
+                                open_keys: vec![format!("mc:{repo}:pr:1:aberta")],
+                                ..Default::default()
+                            }),
+                            None,
+                        )
+                    }
+                },
+            )
+            .await;
+
+            let elapsed = start.elapsed();
+            assert!(
+                elapsed < Duration::from_millis(270),
+                "radar (150 ms) e 4 PRs (150 ms, concorrência 4) devem sobrepor (~150 ms), levou {elapsed:?}"
+            );
+            assert_eq!(token_calls.load(Ordering::SeqCst), 1);
+            assert_eq!(pr_calls.load(Ordering::SeqCst), 4);
+            assert_eq!(
+                gathered.readings.get("vg-radar-1"),
+                Some(&Reading::Radar(RadarReading::Preservada))
+            );
+            for i in 1..=4 {
+                let id = format!("vg-pr-{i}");
+                assert!(
+                    matches!(
+                        gathered.readings.get(&id),
+                        Some(Reading::PrStatus(r)) if !r.failed && r.open_keys.len() == 1
+                    ),
+                    "leitura de PR ausente ou inválida para {id}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn gather_with_pr_bounds_eight_pr_repos_with_semaphore_overlapped_with_radar() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, Instant};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let mut plan = motor::Plan {
+                read: vec![Vigia {
+                    id: "vg-radar-1".into(),
+                    kind: Kind::Radar,
+                    target: "https://example.invalid/feed".into(),
+                    enabled: true,
+                    ..Vigia::default()
+                }],
+                events: false,
+            };
+            for i in 1..=8 {
+                plan.read.push(Vigia {
+                    id: format!("vg-pr-{i}"),
+                    kind: Kind::PrStatus,
+                    target: format!("sint/repo-{i}"),
+                    enabled: true,
+                    ..Vigia::default()
+                });
+            }
+
+            let delay = Duration::from_millis(150);
+            let active = AtomicUsize::new(0);
+            let peak = AtomicUsize::new(0);
+            let token_calls = AtomicUsize::new(0);
+            let start = Instant::now();
+
+            let gathered = gather_with_pr(
+                &plan,
+                CI_CONCURRENCY,
+                |_| Reading::Failed,
+                |_| async { CiInfo::unknown() },
+                |_| async move {
+                    tokio::time::sleep(delay).await;
+                    (Reading::Radar(RadarReading::Preservada), "ok".into())
+                },
+                || async { None },
+                || async { Vec::new() },
+                || {
+                    token_calls.fetch_add(1, Ordering::SeqCst);
+                    async { Ok(Some("tok-sintetico".to_string())) }
+                },
+                |_token, _repo| {
+                    let active = &active;
+                    let peak = &peak;
+                    async move {
+                        let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(cur, Ordering::SeqCst);
+                        tokio::time::sleep(delay).await;
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        (Reading::PrStatus(motor::PrStatusReading::default()), None)
+                    }
+                },
+            )
+            .await;
+
+            let elapsed = start.elapsed();
+            assert_eq!(peak.load(Ordering::SeqCst), CI_CONCURRENCY);
+            assert_eq!(token_calls.load(Ordering::SeqCst), 1);
+            // Radar (150 ms) sobrepõe a 1ª rodada de 4 PRs; 8 PRs em 2 rodadas levam ~300 ms (sequencial seria ~450 ms).
+            assert!(
+                elapsed < Duration::from_millis(420),
+                "esperava sobreposição de radar + 2 rodadas de PR (~300 ms), levou {elapsed:?}"
+            );
+            assert_eq!(gathered.readings.len(), 9);
+        });
+    }
+
+    #[test]
+    fn gather_with_pr_skips_token_when_no_pr_vigias_and_handles_token_failures() {
+        use std::sync::atomic::AtomicUsize;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            // 1) Sem vigias de PR: não toca no resolvedor de token.
+            let empty_plan = motor::Plan {
+                read: vec![Vigia {
+                    id: "vg-msg".into(),
+                    kind: Kind::Message,
+                    target: "chat-1".into(),
+                    enabled: true,
+                    ..Vigia::default()
+                }],
+                events: false,
+            };
+            let token_calls = AtomicUsize::new(0);
+            let gathered = gather_with_pr(
+                &empty_plan,
+                CI_CONCURRENCY,
+                |_| Reading::Keys(vec!["m-1".into()]),
+                |_| async { CiInfo::unknown() },
+                |_| async { (Reading::Radar(RadarReading::Falha), String::new()) },
+                || async { None },
+                || async { Vec::new() },
+                || {
+                    token_calls.fetch_add(1, Ordering::SeqCst);
+                    async { Ok(Some("tok".to_string())) }
+                },
+                |_, _| async { unreachable!("sem vigias de PR") },
+            )
+            .await;
+            assert_eq!(token_calls.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                gathered.readings.get("vg-msg"),
+                Some(&Reading::Keys(vec!["m-1".into()]))
+            );
+
+            // 2) Ok(None): pula chamadas HTTP e marca todas as vigias de PR como failed (rate_limited = false).
+            let pr_plan = motor::Plan {
+                read: vec![
+                    Vigia {
+                        id: "vg-pr-1".into(),
+                        kind: Kind::PrStatus,
+                        target: "sint/a".into(),
+                        enabled: true,
+                        ..Vigia::default()
+                    },
+                    Vigia {
+                        id: "vg-pr-2".into(),
+                        kind: Kind::PrStatus,
+                        target: "sint/b".into(),
+                        enabled: true,
+                        ..Vigia::default()
+                    },
+                ],
+                events: false,
+            };
+            let repo_calls = AtomicUsize::new(0);
+            let gathered_none = gather_with_pr(
+                &pr_plan,
+                CI_CONCURRENCY,
+                |_| Reading::Failed,
+                |_| async { CiInfo::unknown() },
+                |_| async { (Reading::Radar(RadarReading::Falha), String::new()) },
+                || async { None },
+                || async { Vec::new() },
+                || async { Ok(None) },
+                |_, _| {
+                    repo_calls.fetch_add(1, Ordering::SeqCst);
+                    async { (Reading::Failed, None) }
+                },
+            )
+            .await;
+            assert_eq!(repo_calls.load(Ordering::SeqCst), 0);
+            for id in ["vg-pr-1", "vg-pr-2"] {
+                assert_eq!(
+                    gathered_none.readings.get(id),
+                    Some(&Reading::PrStatus(motor::PrStatusReading {
+                        failed: true,
+                        rate_limited: false,
+                        ..Default::default()
+                    }))
+                );
+            }
+
+            // 3) Err(E_LIMITE): pula chamadas HTTP e marca rate_limited = true.
+            let gathered_limit = gather_with_pr(
+                &pr_plan,
+                CI_CONCURRENCY,
+                |_| Reading::Failed,
+                |_| async { CiInfo::unknown() },
+                |_| async { (Reading::Radar(RadarReading::Falha), String::new()) },
+                || async { None },
+                || async { Vec::new() },
+                || async { Err(crate::github_conta::E_LIMITE.to_string()) },
+                |_, _| {
+                    repo_calls.fetch_add(1, Ordering::SeqCst);
+                    async { (Reading::Failed, None) }
+                },
+            )
+            .await;
+            assert_eq!(repo_calls.load(Ordering::SeqCst), 0);
+            for id in ["vg-pr-1", "vg-pr-2"] {
+                assert_eq!(
+                    gathered_limit.readings.get(id),
+                    Some(&Reading::PrStatus(motor::PrStatusReading {
+                        failed: true,
+                        rate_limited: true,
+                        ..Default::default()
+                    }))
+                );
+            }
+        });
     }
 }
