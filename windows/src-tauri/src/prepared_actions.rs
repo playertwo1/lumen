@@ -399,6 +399,33 @@ pub fn policy_alert_type(source: ActionSource, kind: PreparedActionKind) -> Aler
     }
 }
 
+/// Clique do dono num aviso: abre qualquer site público no navegador dele, dentro ou fora da lista.
+/// A chave geral, a rede local e os bloqueios continuam valendo.
+fn url_externa_para_abrir(
+    target: &str,
+    cfg: &crate::web::autorizacao::Config,
+) -> Result<String, String> {
+    use crate::web::radar::{decidir_acesso, ClasseFonte, Decisao};
+    if !cfg.ligado {
+        return Err("Navegação web desligada nos Ajustes. Nada foi aberto.".to_string());
+    }
+    let alvo = crate::web::autorizacao::analisar_url(target)
+        .map_err(|r| format!("{}. Nada foi aberto.", r.explicacao()))?;
+    match decidir_acesso(
+        &alvo.url,
+        ClasseFonte::Publica,
+        false,
+        &cfg.bloqueios,
+        false,
+        &[],
+    ) {
+        Decisao::Ler { .. } => Ok(alvo.url),
+        Decisao::Adiar { motivo } | Decisao::Bloquear { motivo } => {
+            Err(format!("{motivo}. Nada foi aberto."))
+        }
+    }
+}
+
 /// Deriva um `target_hash` SHA-256 opaco para a política adaptativa (nunca texto livre).
 pub fn policy_target_hash(idempotency_key: &str, payload: &PreparedPayload) -> String {
     match payload {
@@ -2734,39 +2761,17 @@ pub async fn prepared_actions_execute(
         PreparedPayload::InspectTarget { target, route } => {
             if route == "external_url" {
                 let cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
-                let (classe, na_lista) = crate::web::radar::classificar_para_config(&target, &cfg);
-                let decisao = crate::web::radar::decidir_acesso(
-                    &target,
-                    classe,
-                    na_lista,
-                    &cfg.bloqueios,
-                    false,
-                    &[],
-                );
-                match (
-                    crate::web::autorizacao::analisar_url(&target),
-                    classe,
-                    decisao,
-                ) {
-                    (
-                        Ok(alvo),
-                        crate::web::radar::ClasseFonte::Autorizada,
-                        crate::web::radar::Decisao::Ler { .. },
-                    ) => {
-                        crate::platform::open_url(&alvo.url);
+                match url_externa_para_abrir(&target, &cfg) {
+                    Ok(url) => {
+                        crate::platform::open_url(&url);
                         (
                             CardState::Confirmed,
-                            "Fonte permitida aberta no navegador.".to_string(),
-                            Some(alvo.url),
+                            "Fonte aberta no navegador.".to_string(),
+                            Some(url),
                             None,
                         )
                     }
-                    _ => (
-                        CardState::Failed,
-                        "Fonte fora da lista permitida nos Ajustes. Nada foi aberto.".to_string(),
-                        None,
-                        None,
-                    ),
+                    Err(motivo) => (CardState::Failed, motivo, None, None),
                 }
             } else {
                 (
@@ -2932,7 +2937,7 @@ pub async fn prepared_actions_execute(
     };
 
     let transient_failure = outcome == CardState::Failed
-        && !message.contains("fora da lista permitida")
+        && !message.contains("Nada foi aberto")
         && !message.contains("já foi executada")
         && !message.contains("Destino do rascunho não encontrado");
     let card = global_store()
@@ -3135,6 +3140,48 @@ pub fn prepared_actions_confirm_task(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn url_externa_abre_site_publico_e_recusa_rede_local_bloqueio_e_endereco_invalido() {
+        let cfg = crate::web::autorizacao::Config {
+            ligado: true,
+            dominios: vec!["lista.test".to_string()],
+            bloqueios: vec!["bloqueado.test".to_string()],
+            ..Default::default()
+        };
+        // Fora da lista e na lista abrem: o clique do dono vale para qualquer site público.
+        assert!(url_externa_para_abrir("https://fora.test/pagina", &cfg).is_ok());
+        assert!(url_externa_para_abrir("https://lista.test/", &cfg).is_ok());
+
+        // Chave geral desligada recusa até um site da lista.
+        let desligado = crate::web::autorizacao::Config {
+            ligado: false,
+            dominios: vec!["lista.test".to_string()],
+            ..Default::default()
+        };
+        let motivo = url_externa_para_abrir("https://lista.test/", &desligado)
+            .expect_err("com a chave geral desligada nada abre");
+        assert!(motivo.contains("Nada foi aberto"));
+
+        let recusados = [
+            "https://127.0.0.1/",
+            "http://192.168.0.10/",
+            "https://localhost/",
+            "https://bloqueado.test/",
+            "https://sub.bloqueado.test/",
+            "file:///C:/x",
+            "javascript:alert(1)",
+            "https://u:s@exemplo.test/",
+        ];
+        for alvo in recusados {
+            let motivo =
+                url_externa_para_abrir(alvo, &cfg).expect_err("endereço recusado não deve abrir");
+            assert!(
+                motivo.contains("Nada foi aberto"),
+                "recusa sem 'Nada foi aberto' para {alvo}: {motivo}"
+            );
+        }
+    }
 
     #[test]
     fn draft_full_keeps_line_breaks_and_only_exists_when_it_fits_the_edit_limit() {
