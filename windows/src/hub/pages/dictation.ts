@@ -27,6 +27,7 @@ import {
   createMicTestControl,
   focusDictationTestBox,
 } from "../mic-sandbox";
+import { createPrefsSaver } from "../prefs-save";
 import { pageSave, undoBanner } from "../save";
 import type { HubContext } from "../shell";
 import {
@@ -50,6 +51,8 @@ import {
   select,
   setContextualLabel,
   shortCount,
+  syncSelect,
+  syncToggle,
   toggle,
 } from "../ui";
 import { modelsControl } from "./flowsettings";
@@ -1241,15 +1244,25 @@ function setup(
     mics.push([status.prefs.mic, status.prefs.mic]);
   }
   let selectedMic = status.prefs.mic;
+  const prefsSaver = createPrefsSaver(ctx);
   const micTest = createMicTestControl(ctx, () => selectedMic);
   const micSelect = select(
     mics,
     status.prefs.mic,
     (mic) => {
       selectedMic = mic;
-      void ctx
-        .setPrefs((p) => (p.mic = mic))
-        .then(() => micTest.restartIfTesting(mic));
+      void prefsSaver.save({
+        change: (p) => {
+          p.mic = mic;
+        },
+        rollback: (p) => {
+          selectedMic = p.mic;
+          syncSelect(micSelect, p.mic);
+        },
+        onSuccess: (p) => micTest.restartIfTesting(p.mic),
+        errorMessage:
+          "Não foi possível salvar o microfone selecionado. Tente novamente.",
+      });
     },
     t("Microphone"),
   );
@@ -1260,28 +1273,33 @@ function setup(
     modelsControl(ctx, () => ctx.navigate("dictation"), "whisper"),
   );
 
+  const enableToggle = toggle(
+    status.prefs.enabled,
+    (on) => {
+      void prefsSaver.save({
+        change: (p) => {
+          p.enabled = on;
+        },
+        rollback: (p) => syncToggle(enableToggle, p.enabled),
+        onSuccess: () => ctx.navigate("dictation"),
+        errorMessage:
+          "Não foi possível salvar a preferência de ditado. Tente novamente.",
+      });
+    },
+    "Ativar ditado",
+  );
+
   const leftCol = h(
     "div",
     { class: "hub-setup-col" },
     h(
       "div",
       { class: "hub-setup-row" },
-      row(
-        "Ativar ditado",
-        null,
-        toggle(
-          status.prefs.enabled,
-          (on) => {
-            void ctx
-              .setPrefs((p) => (p.enabled = on))
-              .then(() => ctx.navigate("dictation"));
-          },
-          "Ativar ditado",
-        ),
-      ),
+      row("Ativar ditado", null, enableToggle),
     ),
     h("div", { class: "hub-setup-row" }, row(t("Microphone"), null, micSelect)),
     h("div", { class: "hub-setup-row" }, modelRow),
+    prefsSaver.errorEl,
   );
 
   const testBox = createDictationTestBox(key);
