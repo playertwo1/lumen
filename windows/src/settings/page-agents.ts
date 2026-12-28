@@ -5,7 +5,6 @@ import {
   type HookPreview,
   type HookStatus,
   MochiBridge,
-  onEvent,
 } from "../core/bridge";
 import { statusBanner } from "../core/live-region";
 import { userErrorText } from "../core/user-error";
@@ -15,6 +14,7 @@ import { t } from "../i18n/i18n";
 import { clear, h } from "../views/dom";
 import { save, settingsState, toggle, whenOrcaAnswers } from "./context";
 import {
+  createSettingsEventScope,
   labeledRow,
   redrawSection,
   reviewDiffChange,
@@ -258,38 +258,13 @@ export function claudeSection(status: HookStatus): HTMLElement {
   }
 
   draw();
-  let disposed = false;
-  let unlisten: (() => void) | null = null;
-  const safeUnlisten = (off: (() => void) | null) => {
-    if (!off) return;
-    try {
-      void Promise.resolve(off()).catch(() => {});
-    } catch {
-      // Ignore unlisten failures if the event plugin was already torn down.
-    }
-  };
-  const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    const off = unlisten;
-    unlisten = null;
-    safeUnlisten(off);
-  };
-  settingsState.pageCleanups.push(dispose);
-  void onEvent<string | null>("pipe-error", (err) => {
-    if (disposed) return;
-    if (section.isConnected === false) {
-      dispose();
-      return;
-    }
+  const events = createSettingsEventScope({
+    cleanups: settingsState.pageCleanups,
+    isDisconnected: () => section.isConnected === false,
+  });
+  events.listen<string | null>("pipe-error", (err) => {
     status.relayError = err ?? null;
     redraw();
-  }).then((off) => {
-    if (disposed) {
-      safeUnlisten(off);
-    } else {
-      unlisten = off;
-    }
   });
   return section;
 }

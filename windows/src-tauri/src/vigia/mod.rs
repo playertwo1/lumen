@@ -24,7 +24,7 @@ pub mod radar;
 pub mod resumo;
 pub mod teste;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
@@ -923,12 +923,15 @@ fn read_group_keyword(target: &str, keywords: &[String]) -> Reading {
             .into_iter()
             .find(|c| crate::whatsapp::model::is_group(c) && kanban::card_id(c) == target)?;
         let copy = store.chat(&chat)?;
-        let keys: Vec<String> = copy
+        let mut keys: Vec<String> = copy
             .messages
             .iter()
+            .rev()
             .filter(|m| !m.from_me && estado::message_matches_keywords(&m.text, keywords))
+            .take(estado::MAX_SEEN)
             .map(|m| hash_id("m", &m.id))
             .collect();
+        keys.reverse();
         Some(Reading::Keys(keys))
     })
     .flatten()
@@ -1543,8 +1546,11 @@ fn guardar_leitura_pr(
     rt.pr_triagens.insert(lido.id.clone(), triagem);
 }
 
-fn esquecer_pr_novos(rt: &mut Runtime, released: &[Pend]) {
-    for p in released.iter().filter(|p| p.what == What::Alert) {
+fn esquecer_pr_novos(rt: &mut Runtime, released: &[Pend], retained_alert_whos: &BTreeSet<String>) {
+    for p in released
+        .iter()
+        .filter(|p| p.what == What::Alert && !retained_alert_whos.contains(&p.who))
+    {
         rt.pr_novos.remove(&p.who);
     }
 }
@@ -2263,7 +2269,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     if plan.is_empty() {
         {
             let mut rt = runtime();
-            esquecer_pr_novos(&mut rt, &out.released);
+            esquecer_pr_novos(&mut rt, &out.released, &plan.retained_alert_whos);
             if anotar_nao_entregues(&mut rt.state, &out.released, now) {
                 persist(&rt.state);
             }
@@ -2293,7 +2299,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     } else {
         Vec::new()
     };
-    esquecer_pr_novos(&mut runtime(), &out.released);
+    esquecer_pr_novos(&mut runtime(), &out.released, &plan.retained_alert_whos);
     let computed_befores: Vec<(Context, Vec<String>, Vec<String>)> = plan
         .befores
         .iter()
@@ -4551,6 +4557,7 @@ mod tests {
             comment_hash: None,
             review: Review::Kept,
             origin: Some("meeting".into()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,
@@ -4633,6 +4640,7 @@ mod tests {
             comment_hash: None,
             review: Review::Pending,
             origin: Some("meeting".into()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,
@@ -6426,6 +6434,32 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             at_ms: 1,
             start_ms: 0,
         };
+        let dropped_id = "vg-mc10-descartado";
+        let pend_dropped = Pend {
+            key: "a-drop".into(),
+            what: What::Alert,
+            who: dropped_id.into(),
+            at_ms: 1,
+            start_ms: 0,
+        };
+        {
+            let mut rt = runtime();
+            rt.pr_novos.insert(
+                dropped_id.into(),
+                coletar_eventos_pr(&triagem_sintetica(vec![falha(7)]), 1_000),
+            );
+            let retained = BTreeSet::from([id.to_string()]);
+            // Durante o silêncio, `deliver()` chama `esquecer_pr_novos`: preserva o retido e limpa o descartado.
+            esquecer_pr_novos(&mut rt, &[pend("a1"), pend_dropped], &retained);
+            assert!(
+                rt.pr_novos.contains_key(id),
+                "eventos do vigia retido precisam sobreviver até o fim do silêncio"
+            );
+            assert!(
+                !rt.pr_novos.contains_key(dropped_id),
+                "eventos de vigia não retido devem ser limpos"
+            );
+        }
         let numeros: Vec<i64> = alert_lines(&[pend("a1"), pend("a2")])
             .iter()
             .map(|l| match l {
