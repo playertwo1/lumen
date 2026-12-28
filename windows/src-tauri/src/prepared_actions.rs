@@ -441,8 +441,12 @@ fn source_notice_id_from_key(idempotency_key: &str) -> Option<String> {
     if let Some(proposal_id) = idempotency_key.strip_prefix("proativo:agenda:") {
         return (!proposal_id.is_empty()).then(|| format!("sug:agenda:{proposal_id}"));
     }
-    if let Some(mail_id) = idempotency_key.strip_prefix("proativo:email-followup:") {
-        return (!mail_id.is_empty()).then(|| format!("cobrar:{mail_id}:"));
+    if let Some(rest) = idempotency_key.strip_prefix("proativo:email-followup:") {
+        if let Some((mail_id, msg_ref)) = rest.split_once(':') {
+            return (!mail_id.is_empty() && !msg_ref.is_empty() && !msg_ref.contains(':'))
+                .then(|| format!("cobrar:{mail_id}:{msg_ref}"));
+        }
+        return (!rest.is_empty()).then(|| format!("cobrar:{rest}:"));
     }
     None
 }
@@ -459,8 +463,8 @@ fn origin_notice_key_for_execute(
     }
     match payload {
         PreparedPayload::OpenMailDraft { mail_card_id, .. } if mail_card_id.starts_with("em-") => {
-            let expected = format!("cobrar:{mail_card_id}:");
-            (key == expected).then_some(expected)
+            let expected_prefix = format!("cobrar:{mail_card_id}:");
+            key.starts_with(&expected_prefix).then(|| key.to_string())
         }
         PreparedPayload::WhatsAppApprovalDraft { chat_id, .. } => {
             let expected_prefix = format!("espera:{chat_id}:");
@@ -5159,11 +5163,42 @@ mod tests {
             draft: Some("Olá".to_string()),
         };
         assert_eq!(
+            origin_notice_key_for_execute(Some("cobrar:em-abc123:em-msg001"), &mail_payload)
+                .as_deref(),
+            Some("cobrar:em-abc123:em-msg001")
+        );
+        assert_eq!(
             origin_notice_key_for_execute(Some("cobrar:em-abc123:"), &mail_payload).as_deref(),
             Some("cobrar:em-abc123:")
         );
         assert_eq!(
+            origin_notice_key_for_execute(Some("cobrar:em-abc1230:em-msg001"), &mail_payload),
+            None
+        );
+        assert_eq!(
             origin_notice_key_for_execute(Some("cobrar:em-outro:"), &mail_payload),
+            None
+        );
+
+        assert_eq!(
+            source_notice_id_from_key("proativo:email-followup:em-abc123:em-msg001").as_deref(),
+            Some("cobrar:em-abc123:em-msg001")
+        );
+        assert_eq!(
+            source_notice_id_from_key("proativo:email-followup:em-abc123").as_deref(),
+            Some("cobrar:em-abc123:")
+        );
+        assert_eq!(source_notice_id_from_key("proativo:email-followup:"), None);
+        assert_eq!(
+            source_notice_id_from_key("proativo:email-followup::em-msg001"),
+            None
+        );
+        assert_eq!(
+            source_notice_id_from_key("proativo:email-followup:em-abc123:"),
+            None
+        );
+        assert_eq!(
+            source_notice_id_from_key("proativo:email-followup:em-abc123::"),
             None
         );
 
@@ -5420,7 +5455,8 @@ mod tests {
         let store = PreparedActionStore::new();
         let t0 = 1_700_000_000_000;
         let spec = PreparedActionSpec {
-            idempotency_key: "proativo:email-followup:em-1111222233334444".to_string(),
+            idempotency_key: "proativo:email-followup:em-1111222233334444:em-aaaa1111bbbb2222"
+                .to_string(),
             source: ActionSource::Email,
             kind: PreparedActionKind::OpenMailDraft,
             title: "Cobrar resposta de Ana Sintética".to_string(),
@@ -5439,6 +5475,10 @@ mod tests {
             },
         };
         let view = store.propose(spec, t0).expect("propose followup");
+        assert_eq!(
+            view.source_notice_id.as_deref(),
+            Some("cobrar:em-1111222233334444:em-aaaa1111bbbb2222")
+        );
         let old_token = view.decision_token.clone().expect("old token");
 
         let t_exp = t0 + DRAFT_TTL_MS;
@@ -5468,6 +5508,10 @@ mod tests {
         assert_eq!(refreshed.expires_at_ms, Some(t_exp + DRAFT_TTL_MS));
         assert_eq!(refreshed.action_label, "Abrir rascunho");
         assert_eq!(refreshed.draft_full.as_deref(), Some(refreshed_draft));
+        assert_eq!(
+            refreshed.source_notice_id.as_deref(),
+            Some("cobrar:em-1111222233334444:em-aaaa1111bbbb2222")
+        );
         assert!(refreshed.receipt.is_none());
         let new_token = refreshed.decision_token.clone().expect("new token");
         assert_ne!(new_token, old_token);
@@ -5476,6 +5520,127 @@ mod tests {
         assert!(store
             .claim_for_execution(&view.id, &new_token, t_exp + 1_000)
             .is_ok());
+
+        // Compatibilidade com cartões legados sem hash de mensagem na chave.
+        let legacy_spec = PreparedActionSpec {
+            idempotency_key: "proativo:email-followup:em-5555666677778888".to_string(),
+            source: ActionSource::Email,
+            kind: PreparedActionKind::OpenMailDraft,
+            title: "Cobrar resposta de Ana Sintética".to_string(),
+            context: "Proposta legada — enviado há 3 dias sem resposta".to_string(),
+            action_label: "Abrir rascunho".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: Some(DRAFT_TTL_MS),
+            payload: PreparedPayload::OpenMailDraft {
+                mail_card_id: "em-5555666677778888".to_string(),
+                sender: "Ana Sintética".to_string(),
+                subject: "Re: Proposta legada".to_string(),
+                draft: Some("Olá! Retomando o e-mail enviado há 3 dias.".to_string()),
+            },
+        };
+        let legacy_view = store
+            .propose(legacy_spec, t0)
+            .expect("propose legacy followup");
+        assert_eq!(
+            legacy_view.source_notice_id.as_deref(),
+            Some("cobrar:em-5555666677778888:")
+        );
+        let legacy_target = store
+            .mail_reprepare_target(&legacy_view.id, t_exp)
+            .expect("mail_reprepare_target on legacy expired em- card");
+        assert_eq!(legacy_target.mail_card_id, "em-5555666677778888");
+    }
+
+    #[test]
+    fn email_followup_new_message_on_same_thread_proposes_after_confirm_or_dismiss() {
+        use crate::mail::nativo::followup::EmailFollowUp;
+        use crate::mail::nativo::Provedor;
+        use crate::proativo::motor::{email_followup_notice_key, email_followup_prepared_action};
+
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let thread_id = "em-thread00000042";
+
+        let msg1 = EmailFollowUp {
+            id_opaco: thread_id.into(),
+            entry_id: "gm:acct1:msg-1".into(),
+            conta_id: "acct1".into(),
+            provedor: Provedor::Gmail,
+            recipient_name: "Carla Sintética".into(),
+            recipient_address: "carla@sintetico.test".into(),
+            subject: "Aprovação do orçamento".into(),
+            sent_ms: t0 - 4 * 86_400_000,
+            elapsed_days: 4,
+        };
+        let card1 = store
+            .propose(email_followup_prepared_action(&msg1), t0)
+            .expect("propose first followup");
+        assert_eq!(
+            card1.source_notice_id.as_deref(),
+            Some(email_followup_notice_key(&msg1).as_str())
+        );
+
+        // Confirmar (executar) a cobrança da mensagem 1 registra apenas a chave da mensagem 1.
+        let tok1 = card1.decision_token.clone().expect("token 1");
+        store
+            .claim_for_execution(&card1.id, &tok1, t0 + 1_000)
+            .expect("claim first followup");
+        store
+            .finish_execution(
+                &card1.id,
+                CardState::Confirmed,
+                "Rascunho aberto.".to_string(),
+                None,
+                t0 + 2_000,
+            )
+            .expect("finish first followup");
+        assert_eq!(
+            store.propose(email_followup_prepared_action(&msg1), t0 + 3_000),
+            Err(PreparedActionError::AlreadyExecuted)
+        );
+
+        // Segunda mensagem sem resposta na mesma thread deve gerar novo cartão com source_notice_id exato.
+        let msg2 = EmailFollowUp {
+            entry_id: "gm:acct1:msg-2".into(),
+            sent_ms: t0 - 3 * 86_400_000,
+            elapsed_days: 3,
+            ..msg1.clone()
+        };
+        let card2 = store
+            .propose(email_followup_prepared_action(&msg2), t0 + 4_000)
+            .expect("propose second followup on same thread after confirm");
+        assert_eq!(card2.state, CardState::Awaiting);
+        assert_eq!(
+            card2.source_notice_id.as_deref(),
+            Some(email_followup_notice_key(&msg2).as_str())
+        );
+        assert_ne!(card2.source_notice_id, card1.source_notice_id);
+
+        // Dispensar a cobrança da mensagem 2 também não deve bloquear uma terceira mensagem na mesma thread.
+        let tok2 = card2.decision_token.clone().expect("token 2");
+        store
+            .dismiss_with_effects(&card2.id, &tok2, t0 + 5_000)
+            .expect("dismiss second followup");
+        assert_eq!(
+            store.propose(email_followup_prepared_action(&msg2), t0 + 6_000),
+            Err(PreparedActionError::AlreadyExecuted)
+        );
+
+        let msg3 = EmailFollowUp {
+            entry_id: "gm:acct1:msg-3".into(),
+            sent_ms: t0 - 2 * 86_400_000,
+            elapsed_days: 2,
+            ..msg1
+        };
+        let card3 = store
+            .propose(email_followup_prepared_action(&msg3), t0 + 7_000)
+            .expect("propose third followup on same thread after dismiss");
+        assert_eq!(card3.state, CardState::Awaiting);
+        assert_eq!(
+            card3.source_notice_id.as_deref(),
+            Some(email_followup_notice_key(&msg3).as_str())
+        );
+        assert_ne!(card3.source_notice_id, card2.source_notice_id);
     }
 
     #[test]
