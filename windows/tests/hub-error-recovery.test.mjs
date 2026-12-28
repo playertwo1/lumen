@@ -193,6 +193,123 @@ test("Notes: falha em notes_get substitui spinner por errorState com retry no de
   assert.match(page.textContent, /Texto ok/);
 });
 
+test("Notes: banner de erro ao recarregar usa hub-note ac-error, fica oculto quando vazio e oculta ao recuperar", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  let listError = null;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "notes_list") {
+      if (listError) throw listError;
+      return {
+        notes: [
+          {
+            id: "n-reload",
+            title: "Anotação carregada",
+            mode: "idea",
+            createdAt: 1_700_000_000_000,
+            durationSec: 0,
+            lineCount: 1,
+            todoCount: 0,
+            openTodoCount: 0,
+            hasSummary: false,
+            preview: "Conteúdo",
+            reviewCount: 0,
+            keyPoints: [],
+          },
+        ],
+        recording: null,
+        working: [],
+      };
+    }
+    if (cmd === "notes_get") {
+      return {
+        note: {
+          id: "n-reload",
+          title: "Anotação carregada",
+          mode: "idea",
+          createdAt: 1_700_000_000_000,
+          durationSec: 0,
+          lines: [
+            { id: "l-1", speaker: "me", start: 0, end: 1, text: "Conteúdo" },
+          ],
+          speakers: [{ id: "me", name: "Você", color: 0, isMe: true }],
+          todos: [],
+          comments: [],
+          keyPoints: [],
+          summary: null,
+        },
+        recording: null,
+        working: [],
+        linkedNotes: [],
+        backlinks: [],
+      };
+    }
+    if (cmd === "personas_state") {
+      return { personas: [], settings: { enabled: false } };
+    }
+    return originalInvoke(cmd, args);
+  };
+
+  const page = root();
+  const ctx = makeCtx();
+  t.after(() => ctx.onLeave?.());
+  await notesPage(page, ctx);
+  await flush();
+
+  const listEl = page.querySelector(".hub-notes-list");
+  assert.ok(listEl, "renderiza .hub-notes-list");
+  assert.equal(
+    listEl.querySelector(".hub-error"),
+    null,
+    "não usa classe indefinida .hub-error",
+  );
+
+  const banners = listEl.querySelectorAll(".hub-note.ac-error");
+  assert.equal(banners.length, 1, "monta um único slot .hub-note.ac-error");
+  const banner = banners[0];
+  assert.equal(banner.tagName, "DIV");
+  assert.equal(banner.getAttribute("role"), "alert");
+  assert.equal(banner.hidden, true, "fica oculto após o carregamento inicial");
+  assert.equal(banner.style.display, "none");
+  assert.equal(banner.textContent, "");
+
+  listError = new Error("Falha temporária na lista");
+  emit("notes-changed", "");
+  await flush();
+  await flush();
+
+  assert.equal(page.querySelector(".hub-state-error"), null);
+  assert.equal(banner.hidden, false, "exibe banner quando reload falha");
+  assert.equal(banner.style.display, "");
+  assert.equal(banner.getAttribute("role"), "alert");
+  assert.match(banner.textContent, /Não foi possível atualizar as anotações/);
+
+  listError = new Error("disk full");
+  emit("notes-changed", "");
+  await flush();
+  await flush();
+
+  assert.equal(
+    listEl.querySelectorAll(".hub-note.ac-error").length,
+    1,
+    "não duplica nós em falhas repetidas",
+  );
+  assert.equal(banner.hidden, false);
+  assert.equal(banner.style.display, "");
+  assert.equal(banner.getAttribute("role"), "alert");
+  assert.match(banner.textContent, /espaço suficiente em disco/i);
+
+  listError = null;
+  emit("notes-changed", "");
+  await flush();
+  await flush();
+
+  assert.equal(banner.hidden, true, "volta a ocultar após recuperação");
+  assert.equal(banner.style.display, "none");
+  assert.equal(banner.textContent, "");
+});
+
 test("Kanban: falha inicial em kanban_board exibe errorState com retry em vez de estado vazio", async (t) => {
   t.after(() => {
     internals.invoke = originalInvoke;

@@ -2278,16 +2278,16 @@ pub fn prepared_promise_specs(_now: i64) -> Vec<crate::prepared_actions::Prepare
 pub fn prepared_email_followup_specs(
     _now: i64,
 ) -> Vec<crate::prepared_actions::PreparedActionSpec> {
-    let open_email_ids: Vec<String> = runtime()
+    let open_notice_keys: std::collections::HashSet<String> = runtime()
         .state
         .avisos
         .iter()
         .filter(|a| {
             a.kind == Kind::FollowUp && a.state == AState::New && a.chat_id.starts_with("em-")
         })
-        .map(|a| a.chat_id.clone())
+        .map(|a| a.key.clone())
         .collect();
-    if open_email_ids.is_empty() {
+    if open_notice_keys.is_empty() {
         return Vec::new();
     }
     let Some(mail) = crate::mail::nativo::followup::cached_snapshot() else {
@@ -2295,7 +2295,7 @@ pub fn prepared_email_followup_specs(
     };
     mail.followups
         .iter()
-        .filter(|f| open_email_ids.iter().any(|id| id == &f.id_opaco))
+        .filter(|f| open_notice_keys.contains(&motor::email_followup_notice_key(f)))
         .map(motor::email_followup_prepared_action)
         .collect()
 }

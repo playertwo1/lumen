@@ -2791,6 +2791,7 @@ fn assemble_before_context_com_memoria(
         .take(MAX_BEFORE_ITEMS)
         .collect();
     Context {
+        event_key: String::new(),
         title,
         minutes,
         chats,
@@ -2917,7 +2918,7 @@ fn before_context_with_ids(
         format!("{corr_text} {}", words.join(" "))
     };
     let memoria_bloco = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
-    let ctx = assemble_before_context_com_memoria(
+    let mut ctx = assemble_before_context_com_memoria(
         title,
         minutes,
         chats,
@@ -2928,6 +2929,7 @@ fn before_context_with_ids(
         promises,
         memoria_bloco,
     );
+    ctx.event_key = p.who.clone();
     (ctx, chat_ids, mail_ids)
 }
 
