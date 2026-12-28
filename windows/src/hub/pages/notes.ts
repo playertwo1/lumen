@@ -1686,9 +1686,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     // Os resultados anteriores ficam na tela até a nova busca responder.
     if (isSearchActive() && searchBusy) {
       itemsWrap.setAttribute("aria-busy", "true");
-    } else {
-      itemsWrap.removeAttribute("aria-busy");
+      return;
     }
+    itemsWrap.removeAttribute("aria-busy");
 
     if (isSearchActive() && searchHits !== null) {
       const hits = searchHits;
