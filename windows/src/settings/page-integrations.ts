@@ -1,12 +1,7 @@
 // Notch Settings -> Integrations page (lazy-loaded).
 
 import { AVISOS_WINDOWS_ID } from "../core/avisos-windows-id";
-import {
-  Bridge,
-  GoogleBridge,
-  onEvent,
-  type GoogleStatus,
-} from "../core/bridge";
+import { Bridge, GoogleBridge, type GoogleStatus } from "../core/bridge";
 import {
   alertBanner,
   announce,
@@ -31,6 +26,7 @@ import {
   toggle,
 } from "./context";
 import {
+  createSettingsEventScope,
   labeledRow,
   redrawSection,
   setStatusDot,
@@ -629,96 +625,51 @@ export function googleSection(
   };
 
   draw();
-  let disposed = false;
   let eventSeq = 0;
-  const unlisteners: (() => void)[] = [];
-  const safeUnlisten = (off: (() => void) | null) => {
-    if (!off) return;
-    try {
-      void Promise.resolve(off()).catch(() => {});
-    } catch {
-      // Ignore unlisten failures if the event plugin was already torn down.
-    }
-  };
-  const dispose = () => {
-    if (disposed) return;
-    disposed = true;
-    restoreConfirm.close(false);
-    const pending = unlisteners.splice(0, unlisteners.length);
-    for (const off of pending) safeUnlisten(off);
-  };
-  settingsState.pageCleanups.push(dispose);
+  const scope = createSettingsEventScope({
+    cleanups: settingsState.pageCleanups,
+    isDisconnected: () => section.isConnected === false,
+    onDispose: () => restoreConfirm.close(false),
+  });
 
-  const registerListener = (pending: Promise<() => void>) => {
-    void pending.then((off) => {
-      if (disposed) {
-        safeUnlisten(off);
-      } else {
-        unlisteners.push(off);
-      }
-    });
-  };
-
-  registerListener(
-    onEvent<string>("google-backup-failed", (rawErr) => {
-      if (disposed) return;
-      if (section.isConnected === false) {
-        dispose();
-        return;
-      }
-      const seq = ++eventSeq;
-      const formatted = userErrorText(
-        rawErr,
-        "Não foi possível concluir o backup automático do Google Drive.",
-        { context: "settings.integrations.googleBackupFailed" },
-      );
-      notice = "";
-      if (status) {
-        status = { ...status, lastBackupError: rawErr || formatted };
-        error = null;
-      } else {
-        error = formatted;
-      }
-      draw();
-      void GoogleBridge.status()
-        .then((fresh) => {
-          if (disposed || seq !== eventSeq) return;
-          if (section.isConnected === false) {
-            dispose();
-            return;
-          }
-          status = fresh.lastBackupError
-            ? fresh
-            : { ...fresh, lastBackupError: rawErr || formatted };
-          error = null;
-          draw();
-        })
-        .catch(() => {});
-    }),
-  );
-
-  registerListener(
-    onEvent("google-backup-completed", () => {
-      if (disposed) return;
-      if (section.isConnected === false) {
-        dispose();
-        return;
-      }
-      const seq = ++eventSeq;
+  scope.listen<string>("google-backup-failed", (rawErr) => {
+    const seq = ++eventSeq;
+    const formatted = userErrorText(
+      rawErr,
+      "Não foi possível concluir o backup automático do Google Drive.",
+      { context: "settings.integrations.googleBackupFailed" },
+    );
+    notice = "";
+    if (status) {
+      status = { ...status, lastBackupError: rawErr || formatted };
       error = null;
-      void GoogleBridge.status()
-        .then((fresh) => {
-          if (disposed || seq !== eventSeq) return;
-          if (section.isConnected === false) {
-            dispose();
-            return;
-          }
-          status = fresh;
-          draw();
-        })
-        .catch(() => {});
-    }),
-  );
+    } else {
+      error = formatted;
+    }
+    draw();
+    void GoogleBridge.status()
+      .then((fresh) => {
+        if (seq !== eventSeq || !scope.isAlive()) return;
+        status = fresh.lastBackupError
+          ? fresh
+          : { ...fresh, lastBackupError: rawErr || formatted };
+        error = null;
+        draw();
+      })
+      .catch(() => {});
+  });
+
+  scope.listen("google-backup-completed", () => {
+    const seq = ++eventSeq;
+    error = null;
+    void GoogleBridge.status()
+      .then((fresh) => {
+        if (seq !== eventSeq || !scope.isAlive()) return;
+        status = fresh;
+        draw();
+      })
+      .catch(() => {});
+  });
 
   return section;
 }
