@@ -524,6 +524,8 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
     "hub-side",
     "hub-palette-tabs",
     "hub-palette-results",
+    "hub-palette-scrim",
+    "hub-palette-actions-popover",
   ]);
 
   const entryStylesheets = [

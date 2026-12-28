@@ -23,8 +23,8 @@ use crate::launch::{self, LaunchAgent};
 use crate::mc_delegar::{EstadoDelegacao, ModoDelegacao, RegistroDelegacao};
 use crate::mc_quadro::{
     self, ativas_no_projeto, avaliar_precedencia, clamp_wip, motivo_bloqueio_efetivo,
-    wip_limit_do_projeto, AgentePermitido, EnvelopeMc, EstadoTarefa, ProjetoRegra, RegrasDono,
-    TarefaTecnica,
+    reserva_expirada, wip_limit_do_projeto, AgentePermitido, EnvelopeMc, EstadoTarefa,
+    ProjetoRegra, RegrasDono, TarefaTecnica,
 };
 use crate::uso_agentes::cota::{ClaudeQuotaCache, CodexQuotaReading};
 
@@ -414,6 +414,7 @@ fn bloqueio_rigido_tarefa(
     modo: ModoDelegacao,
     limite_efetivo: u32,
     em_andamento: u32,
+    agora: i64,
 ) -> Option<(&'static str, String)> {
     // 1. Pausa global, fila desligada ou fila pausada.
     if dono.pausa_global {
@@ -496,7 +497,7 @@ fn bloqueio_rigido_tarefa(
     if tarefa
         .reserva
         .as_ref()
-        .is_some_and(|r| r.origem.eq_ignore_ascii_case("mcp"))
+        .is_some_and(|r| r.origem.eq_ignore_ascii_case("mcp") && !reserva_expirada(r, agora))
     {
         return Some((
             "reserva_externa",
@@ -529,6 +530,7 @@ fn avaliar_candidatos_com_consulta<F>(
     disponiveis: &[AgentePermitido],
     limite_efetivo: u32,
     em_andamento: u32,
+    agora: i64,
     consultar_cotas: F,
 ) -> RecomendacaoTarefa
 where
@@ -544,6 +546,7 @@ where
         modo,
         limite_efetivo,
         em_andamento,
+        agora,
     ) {
         return RecomendacaoTarefa {
             task_id: tarefa.task_id.clone(),
@@ -722,6 +725,7 @@ pub fn avaliar_candidatos(
     cotas: &[CotaAgente],
     limite_efetivo: u32,
     em_andamento: u32,
+    agora: i64,
 ) -> RecomendacaoTarefa {
     avaliar_candidatos_com_consulta(
         dono,
@@ -736,6 +740,7 @@ pub fn avaliar_candidatos(
         disponiveis,
         limite_efetivo,
         em_andamento,
+        agora,
         |_| cotas.to_vec(),
     )
 }
@@ -752,6 +757,7 @@ pub fn montar_fila_projeto_com_consulta<F>(
     delegacoes_corrompidas: bool,
     disponiveis: &[AgentePermitido],
     preferencia_dono: Option<AgentePermitido>,
+    agora: i64,
     mut consultar_cotas: F,
 ) -> VisaoFilaProjeto
 where
@@ -765,7 +771,7 @@ where
     let habilitada = projeto.is_some_and(|p| p.fila_habilitada);
     let pausada = projeto.is_some_and(|p| p.fila_pausada);
     let limite_efetivo = limite_efetivo_projeto(env, projeto, repo_limpo);
-    let em_andamento = ativas_no_projeto(env, repo_limpo, "");
+    let em_andamento = ativas_no_projeto(env, repo_limpo, "", agora);
 
     if !habilitada || pausada || dono.pausa_global {
         return VisaoFilaProjeto {
@@ -806,7 +812,8 @@ where
                 ModoDelegacao::Escrever,
                 limite_efetivo,
                 // A própria reserva não ocupa a vaga da tarefa.
-                ativas_no_projeto(env, repo_limpo, &t.task_id),
+                ativas_no_projeto(env, repo_limpo, &t.task_id, agora),
+                agora,
             )
             .is_none()
         })
@@ -869,7 +876,8 @@ where
             disponiveis,
             &cotas_cache,
             limite_efetivo,
-            ativas_no_projeto(env, repo_limpo, &tarefa.task_id),
+            ativas_no_projeto(env, repo_limpo, &tarefa.task_id, agora),
+            agora,
         );
         let titulo = if tarefa.objective.trim().is_empty() {
             tarefa.task_id.clone()
@@ -909,6 +917,7 @@ pub fn montar_fila_projeto(
     disponiveis: &[AgentePermitido],
     cotas: &[CotaAgente],
     preferencia_dono: Option<AgentePermitido>,
+    agora: i64,
 ) -> VisaoFilaProjeto {
     montar_fila_projeto_com_consulta(
         env,
@@ -919,6 +928,7 @@ pub fn montar_fila_projeto(
         false,
         disponiveis,
         preferencia_dono,
+        agora,
         |_| cotas.to_vec(),
     )
 }
@@ -992,6 +1002,7 @@ pub async fn mc_fila_ler(
         ..RegrasDono::default()
     };
 
+    let agora = agora_ms();
     let projeto = env
         .projetos
         .iter()
@@ -1006,6 +1017,7 @@ pub async fn mc_fila_ler(
             delegacoes_corrompidas,
             &[],
             None,
+            agora,
             |_| Vec::new(),
         ));
     }
@@ -1022,6 +1034,7 @@ pub async fn mc_fila_ler(
             delegacoes_corrompidas,
             &disponiveis,
             None,
+            agora,
             |agentes| consultar_cotas_reais(&app, agentes, now_sec),
         )
     })
@@ -1065,6 +1078,7 @@ mod tests {
 
     const REPO: &str = "dono/piloto";
     const NOW: u64 = 1_795_000_000;
+    const NOW_MS: i64 = (NOW as i64) * 1_000;
 
     fn proj(habilitada: bool, pausada: bool, wip: u32, fila_lim: Option<u32>) -> ProjetoRegra {
         ProjetoRegra {
@@ -1135,6 +1149,7 @@ mod tests {
             &[AgentePermitido::Claude],
             &[cota_ok(AgentePermitido::Claude, 80.0, 80.0)],
             None,
+            NOW_MS,
         );
         assert!(!visao.habilitada);
         assert!(visao.itens.is_empty());
@@ -1172,6 +1187,7 @@ mod tests {
             // Codex (o único permitido) está ausente localmente -> não pode consultar cota.
             &[AgentePermitido::Claude],
             None,
+            NOW_MS,
             |_| {
                 consultou.set(true);
                 vec![]
@@ -1210,6 +1226,7 @@ mod tests {
             &[AgentePermitido::Claude],
             &[cota_ok(AgentePermitido::Claude, 70.0, 60.0)],
             None,
+            NOW_MS,
         );
         assert_eq!(visao.itens.len(), 1);
         assert_eq!(visao.itens[0].task_id, "t-pronto");
@@ -1233,6 +1250,7 @@ mod tests {
             &[cota_ok(AgentePermitido::Claude, 90.0, 90.0)],
             3,
             0,
+            NOW_MS,
         );
         assert!(rec_pausa.recomendado.is_none());
         assert_eq!(rec_pausa.bloqueio_tarefa.as_deref(), Some("fila_pausada"));
@@ -1255,6 +1273,7 @@ mod tests {
             &[cota_ok(AgentePermitido::Claude, 90.0, 90.0)],
             3,
             0,
+            NOW_MS,
         );
         assert!(rec_global.recomendado.is_none());
         assert_eq!(rec_global.bloqueio_tarefa.as_deref(), Some("pausa_global"));
@@ -1289,6 +1308,7 @@ mod tests {
             &[AgentePermitido::Claude],
             &[cota_ok(AgentePermitido::Claude, 80.0, 80.0)],
             None,
+            NOW_MS,
         );
         assert_eq!(visao.limite_efetivo, 2);
         assert_eq!(visao.em_andamento, 2);
@@ -1413,6 +1433,7 @@ mod tests {
                 &[AgentePermitido::Codex],
                 &[cota_ok(AgentePermitido::Codex, 80.0, 70.0)],
                 None,
+                NOW_MS,
             )
             .itens
         };
@@ -1447,6 +1468,7 @@ mod tests {
             ],
             3,
             0,
+            NOW_MS,
         );
         assert_eq!(
             rec.recomendado.as_ref().map(|r| r.agente),
@@ -1484,6 +1506,7 @@ mod tests {
             &[cota_ok(AgentePermitido::Claude, 80.0, 80.0)],
             3,
             0,
+            NOW_MS,
         );
         assert!(rec.recomendado.is_none());
         assert_eq!(rec.bloqueio_tarefa.as_deref(), Some("disparo_incerto"));
@@ -1521,6 +1544,7 @@ mod tests {
             &[cota_ok(AgentePermitido::Claude, 95.0, 95.0), agy],
             3,
             0,
+            NOW_MS,
         );
         assert_eq!(
             rec.recomendado.as_ref().map(|r| r.agente),
@@ -1575,6 +1599,7 @@ mod tests {
             ],
             3,
             0,
+            NOW_MS,
         );
         let venc = rec.recomendado.unwrap();
         assert!(!venc.motivo.trim().is_empty());
@@ -1709,5 +1734,121 @@ mod tests {
             .unwrap_err();
         assert_eq!(err.codigo, "tarefa_cancelada");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fila_lease_mcp_expirado_volta_para_fila_e_libera_wip() {
+        let mut mcp_expirada = tarefa("t-mcp", EstadoTarefa::Pronto);
+        mcp_expirada.created_at = 1;
+        mcp_expirada.reserva = Some(Reserva {
+            titular_id: "mcp-a".into(),
+            origem: "mcp".into(),
+            reservado_em: 1_000,
+            version_reserva: 1,
+            expira_em: Some(61_000),
+            geracao: 1,
+        });
+        let mut irma = tarefa("t-irma", EstadoTarefa::Pronto);
+        irma.created_at = 2;
+
+        let env = EnvelopeMc {
+            projetos: vec![proj(true, false, 1, Some(1))],
+            tarefas: vec![mcp_expirada.clone(), irma],
+            ..EnvelopeMc::default()
+        };
+
+        // Enquanto o lease MCP está ativo, t-mcp fica bloqueada e t-irma sofre wip_excedido.
+        let visao_ativa = montar_fila_projeto(
+            &env,
+            REPO,
+            &RegrasDono::default(),
+            None,
+            &[],
+            &[AgentePermitido::Claude],
+            &[cota_ok(AgentePermitido::Claude, 80.0, 80.0)],
+            None,
+            60_999,
+        );
+        assert_eq!(visao_ativa.em_andamento, 1);
+        assert!(visao_ativa.itens.is_empty());
+
+        let rec_ativa = avaliar_candidatos(
+            &RegrasDono::default(),
+            Some(&env.projetos[0]),
+            None,
+            &mcp_expirada,
+            &env.tarefas,
+            &[],
+            ModoDelegacao::Escrever,
+            None,
+            &[AgentePermitido::Claude],
+            &[cota_ok(AgentePermitido::Claude, 80.0, 80.0)],
+            1,
+            0,
+            60_999,
+        );
+        assert_eq!(
+            rec_ativa.bloqueio_tarefa.as_deref(),
+            Some("reserva_externa")
+        );
+
+        // Após o vencimento do lease MCP, ambas entram na fila e em_andamento zera.
+        let visao_expirada = montar_fila_projeto(
+            &env,
+            REPO,
+            &RegrasDono::default(),
+            None,
+            &[],
+            &[AgentePermitido::Claude],
+            &[cota_ok(AgentePermitido::Claude, 80.0, 80.0)],
+            None,
+            61_000,
+        );
+        assert_eq!(visao_expirada.em_andamento, 0);
+        let ids: Vec<&str> = visao_expirada
+            .itens
+            .iter()
+            .map(|i| i.task_id.as_str())
+            .collect();
+        assert_eq!(ids, vec!["t-mcp", "t-irma"]);
+
+        // Tarefa em Executando com lease expirado continua contando WIP e bloqueada como escritor_ativo.
+        let mut exec_exp = mcp_expirada;
+        exec_exp.estado = EstadoTarefa::Executando;
+        let env_exec = EnvelopeMc {
+            projetos: vec![proj(true, false, 1, Some(1))],
+            tarefas: vec![exec_exp.clone(), tarefa("t-outra", EstadoTarefa::Pronto)],
+            ..EnvelopeMc::default()
+        };
+        let visao_exec = montar_fila_projeto(
+            &env_exec,
+            REPO,
+            &RegrasDono::default(),
+            None,
+            &[],
+            &[AgentePermitido::Claude],
+            &[cota_ok(AgentePermitido::Claude, 80.0, 80.0)],
+            None,
+            61_000,
+        );
+        assert_eq!(visao_exec.em_andamento, 1);
+        assert!(visao_exec.itens.is_empty());
+
+        let rec_exec = avaliar_candidatos(
+            &RegrasDono::default(),
+            Some(&env_exec.projetos[0]),
+            None,
+            &exec_exp,
+            &env_exec.tarefas,
+            &[],
+            ModoDelegacao::Escrever,
+            None,
+            &[AgentePermitido::Claude],
+            &[cota_ok(AgentePermitido::Claude, 80.0, 80.0)],
+            1,
+            0,
+            61_000,
+        );
+        assert_eq!(rec_exec.bloqueio_tarefa.as_deref(), Some("escritor_ativo"));
     }
 }

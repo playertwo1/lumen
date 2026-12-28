@@ -669,7 +669,7 @@ test("Hub mounts live regions at boot, renders native button .hub-status, announ
   searchInput.value = "Claude";
   searchInput.fire("input");
   await wait(350);
-  assert.match(polite.textContent, /resultado/);
+  assert.match(polite.textContent, /\d+ results? found/);
   searchInput.fire("keydown", { key: "Escape" });
 });
 

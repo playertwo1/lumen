@@ -5,9 +5,9 @@
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { flush } from "./helpers.mjs";
+import { flush, makeCtxFor } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
-import { internals, resetCalls } from "./tauri.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 beforeEach(resetCalls);
 
@@ -22,8 +22,10 @@ globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const missoes = await import("../src/core/missoes.ts");
 const { missoesSecao } = await import("../src/hub/pages/missoes.ts");
+const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const originalInvoke = internals.invoke;
+const makeCtx = makeCtxFor(root);
 setLanguage("pt-BR");
 
 const OBJETIVO = "Ler a pauta sintética da reunião";
@@ -276,4 +278,341 @@ test("a seção não tem timer (D10: 0 % de CPU)", () => {
   }
 });
 
+// ── P3: integração no Hub (Rotinas, Propostas e Missões) ──────────────────────
+
+const ROTINAS_VIEW_BASE = () => ({
+  rotinas: [],
+  propostas: [],
+  ferramentas: [],
+  maxPassos: 20,
+  maxNome: 40,
+  vigias: [],
+});
+
+const EVENTO_CONFIRMACAO_HUB = (extra = {}) => ({
+  ocorrenciaId: "cnl-hub-1",
+  missaoId: "ms-1",
+  versaoPedido: 1,
+  passoId: "p-1",
+  ferramenta: "editor_inserir",
+  impressao: "imp-1",
+  motivo: "Inserir rascunho sintético",
+  riscoAlto: true,
+  tipo: "passo",
+  discreto: false,
+  ...extra,
+});
+
+async function montarRotinas(handler) {
+  const calls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return originalInvoke(cmd, args);
+    calls.push([cmd, args]);
+    return handler(cmd, args);
+  };
+  const page = root();
+  const ctx = makeCtx();
+  await rotinasPage(page, ctx);
+  await flush();
+  return { page, ctx, calls };
+}
+
+test("Hub: evento tipo missao é aceito sem duplicar a ficha que já aparece na lista de missões", async () => {
+  let listaMissoes = [ficha()];
+  const { page, ctx } = await montarRotinas(async (cmd) => {
+    if (cmd === "rotinas_view") return ROTINAS_VIEW_BASE();
+    if (cmd === "proativo_propostas") return [];
+    if (cmd === "proativo_missoes") return listaMissoes;
+    return null;
+  });
+  try {
+    assert.equal(page.querySelectorAll('[data-kind="missao"]').length, 1);
+
+    emit(
+      "proativo-missao-confirmacao",
+      EVENTO_CONFIRMACAO_HUB({
+        ocorrenciaId: "cnl-ms-1",
+        missaoId: "ms-1",
+        passoId: "",
+        ferramenta: "",
+        motivo: OBJETIVO,
+        riscoAlto: false,
+        tipo: "missao",
+        discreto: false,
+      }),
+    );
+    await flush();
+
+    assert.equal(
+      page.querySelectorAll('[data-kind="missao-confirmacao"]').length,
+      0,
+      "não duplica a ficha que já aparece na lista de missões",
+    );
+    assert.equal(page.querySelectorAll('[data-kind="missao"]').length, 1);
+
+    // Se chegar evento tipo "missao" antes da lista ter a ficha, exibe usando o motivo e some ao carregar.
+    emit(
+      "proativo-missao-confirmacao",
+      EVENTO_CONFIRMACAO_HUB({
+        ocorrenciaId: "cnl-ms-2",
+        missaoId: "ms-2",
+        passoId: "",
+        ferramenta: "",
+        motivo: "Nova missão aguardando",
+        riscoAlto: false,
+        tipo: "missao",
+        discreto: false,
+      }),
+    );
+    await flush();
+
+    const pendente = page.querySelectorAll('[data-kind="missao-confirmacao"]');
+    assert.equal(pendente.length, 1);
+    assert.match(pendente[0].textContent, /Nova missão aguardando/);
+
+    listaMissoes = [
+      ficha(),
+      ficha({ id: "ms-2", objetivo: "Nova missão aguardando" }),
+    ];
+    emit("proativo-missoes-changed", null);
+    await flush();
+
+    assert.equal(
+      page.querySelectorAll('[data-kind="missao-confirmacao"]').length,
+      0,
+      "ao entrar na lista de missões, o cartão de confirmação não fica duplicado",
+    );
+    assert.equal(page.querySelectorAll('[data-kind="missao"]').length, 2);
+  } finally {
+    ctx.onLeave?.();
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("Hub: evento discreto omite botão Aprovar e tipo/discreto inválidos são ignorados", async () => {
+  const { page, ctx } = await montarRotinas(async (cmd) => {
+    if (cmd === "rotinas_view") return ROTINAS_VIEW_BASE();
+    if (cmd === "proativo_propostas") return [];
+    if (cmd === "proativo_missoes") return [];
+    return null;
+  });
+  try {
+    emit(
+      "proativo-missao-confirmacao",
+      EVENTO_CONFIRMACAO_HUB({
+        ocorrenciaId: "cnl-invalido",
+        tipo: "outro",
+      }),
+    );
+    await flush();
+    assert.equal(
+      page.querySelectorAll('[data-kind="missao-confirmacao"]').length,
+      0,
+    );
+
+    emit(
+      "proativo-missao-confirmacao",
+      EVENTO_CONFIRMACAO_HUB({
+        ocorrenciaId: "cnl-discreto",
+        missaoId: "ms-9",
+        passoId: "",
+        ferramenta: "",
+        motivo: "",
+        tipo: "missao",
+        discreto: true,
+      }),
+    );
+    await flush();
+
+    const cards = page.querySelectorAll('[data-kind="missao-confirmacao"]');
+    assert.equal(cards.length, 1);
+    assert.match(cards[0].textContent, /Aguardando confirmação/);
+    assert.equal(
+      cards[0].find("button").find((b) => b.textContent === "Aprovar"),
+      undefined,
+      "modo discreto não mostra botão Aprovar",
+    );
+    assert.ok(
+      cards[0].find("button").find((b) => b.textContent === "Recusar"),
+      "modo discreto mantém Recusar",
+    );
+  } finally {
+    ctx.onLeave?.();
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("Hub: confirmação não some em erro, encaminhada ou recusada e permite tentar de novo; remove só em efeito ou ignorada", async () => {
+  let proximaResposta = async () => {
+    throw "Falha momentânea de canal.";
+  };
+  const { page, ctx, calls } = await montarRotinas(async (cmd) => {
+    if (cmd === "rotinas_view") return ROTINAS_VIEW_BASE();
+    if (cmd === "proativo_propostas") return [];
+    if (cmd === "proativo_missoes") return [ficha({ estado: "ativa" })];
+    if (cmd === "proativo_responder") return proximaResposta();
+    return null;
+  });
+  try {
+    emit("proativo-missao-confirmacao", EVENTO_CONFIRMACAO_HUB());
+    await flush();
+    assert.equal(
+      page.querySelectorAll('[data-kind="missao-confirmacao"]').length,
+      1,
+    );
+
+    // 1) Erro do Rust: cartão permanece visível com a mensagem e permite tentar de novo.
+    botao(page, "Aprovar").fire("click");
+    await flush();
+    assert.equal(
+      page.querySelectorAll('[data-kind="missao-confirmacao"]').length,
+      1,
+    );
+    assert.match(page.textContent, /Falha momentânea de canal\./);
+    assert.equal(botao(page, "Aprovar").disabled, false);
+
+    // 2) Resultado "encaminhada": cartão permanece visível com a mensagem e permite tentar de novo.
+    proximaResposta = async () => ({
+      resultado: "encaminhada",
+      mensagem: "Responda no PC.",
+    });
+    botao(page, "Aprovar").fire("click");
+    await flush();
+    assert.equal(
+      page.querySelectorAll('[data-kind="missao-confirmacao"]').length,
+      1,
+    );
+    assert.match(page.textContent, /Responda no PC\./);
+    assert.equal(botao(page, "Aprovar").disabled, false);
+
+    // 3) Resultado "recusada": cartão permanece visível com a mensagem e permite tentar de novo.
+    proximaResposta = async () => ({
+      resultado: "recusada",
+      mensagem: "A impressão mudou. Revise antes de aprovar.",
+    });
+    botao(page, "Aprovar").fire("click");
+    await flush();
+    assert.equal(
+      page.querySelectorAll('[data-kind="missao-confirmacao"]').length,
+      1,
+    );
+    assert.match(
+      page.textContent,
+      /A impressão mudou\. Revise antes de aprovar\./,
+    );
+    assert.equal(botao(page, "Aprovar").disabled, false);
+
+    // 4) Nova tentativa com resultado "efeito": remove o cartão e recarrega missões.
+    const missoesAntes = calls.filter(([c]) => c === "proativo_missoes").length;
+    proximaResposta = async () => ({ resultado: "efeito", mensagem: "" });
+    botao(page, "Aprovar").fire("click");
+    await flush();
+    assert.equal(
+      page.querySelectorAll('[data-kind="missao-confirmacao"]').length,
+      0,
+    );
+    assert.ok(
+      calls.filter(([c]) => c === "proativo_missoes").length > missoesAntes,
+      "recarrega missões após efeito",
+    );
+
+    // 5) Resultado "ignorada": remove o cartão e exibe a mensagem devolvida.
+    emit(
+      "proativo-missao-confirmacao",
+      EVENTO_CONFIRMACAO_HUB({ ocorrenciaId: "cnl-hub-2" }),
+    );
+    await flush();
+    assert.equal(
+      page.querySelectorAll('[data-kind="missao-confirmacao"]').length,
+      1,
+    );
+    proximaResposta = async () => ({
+      resultado: "ignorada",
+      mensagem: "Este pedido já foi respondido em outro canal.",
+    });
+    botao(page, "Recusar").fire("click");
+    await flush();
+    assert.equal(
+      page.querySelectorAll('[data-kind="missao-confirmacao"]').length,
+      0,
+    );
+    assert.match(
+      page.textContent,
+      /Este pedido já foi respondido em outro canal\./,
+    );
+  } finally {
+    ctx.onLeave?.();
+    internals.invoke = originalInvoke;
+  }
+});
+
 internals.invoke = originalInvoke;
+
+test("Hub: aberto depois do aviso, mostra o passo que já esperava e tira quando outro lugar responde", async () => {
+  let abertas = [EVENTO_CONFIRMACAO_HUB({ tipo: "passo", discreto: false })];
+  const { page, ctx } = await montarRotinas(async (cmd) => {
+    if (cmd === "rotinas_view") return ROTINAS_VIEW_BASE();
+    if (cmd === "proativo_propostas") return [];
+    if (cmd === "proativo_missoes") return [ficha({ estado: "ativa" })];
+    if (cmd === "proativo_confirmacoes") return abertas;
+    return null;
+  });
+  const cartoes = () =>
+    page.querySelectorAll('[data-kind="missao-confirmacao"]').length;
+  try {
+    assert.equal(cartoes(), 1);
+    emit("proativo-missoes-changed", null);
+    await flush();
+    assert.equal(cartoes(), 1, "o passo ainda aberto não some nem duplica");
+    abertas = [];
+    emit("proativo-missoes-changed", null);
+    await flush();
+    assert.equal(cartoes(), 0);
+  } finally {
+    ctx.onLeave?.();
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("Hub: Acompanhar como missão só aparece em rotina aprovada e manda a impressão vista", async () => {
+  const rotina = (id, aprovada) => ({
+    id,
+    nome: `rotina-${id}`,
+    passos: [
+      { ferramenta: "ping", argumentos: {}, risco: "low", descricao: "" },
+    ],
+    horario: null,
+    vigia: null,
+    aprovada,
+    erro: null,
+    impressao: `imp-${id}`,
+    ultima: null,
+  });
+  const { page, ctx, calls } = await montarRotinas(async (cmd) => {
+    if (cmd === "rotinas_view")
+      return {
+        ...ROTINAS_VIEW_BASE(),
+        rotinas: [rotina("r1", true), rotina("r2", false)],
+      };
+    if (cmd === "proativo_propostas") return [];
+    if (cmd === "proativo_missoes") return [];
+    if (cmd === "proativo_missao_de_rotina") return [];
+    return null;
+  });
+  try {
+    const botoes = page
+      .find("button")
+      .filter((b) => b.textContent === "Acompanhar como missão");
+    assert.equal(botoes.length, 1);
+    botoes[0].fire("click");
+    await flush();
+    assert.deepEqual(
+      calls.find(([cmd]) => cmd === "proativo_missao_de_rotina"),
+      ["proativo_missao_de_rotina", { id: "r1", impressao: "imp-r1" }],
+    );
+    assert.match(page.textContent, /Missão criada/);
+  } finally {
+    ctx.onLeave?.();
+    internals.invoke = originalInvoke;
+  }
+});

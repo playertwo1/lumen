@@ -6,6 +6,7 @@
 // Code's (hook/src/normalize.rs), so one handler serves them all.
 
 import { Bridge, onEvent } from "../core/bridge";
+import { isExternalDelegationTool } from "../core/nanobot";
 import { buildFileDiff, fileName, makeDiffStep, toOneLine } from "../core/diff";
 import { Sound } from "../core/sound";
 import { State, type ApprovalInfo, type AskedQuestion } from "../core/state";
@@ -107,6 +108,11 @@ export function dropPendingCard(island: Island): void {
   if (!State.pendingApproval) return;
   State.endApproval();
   if (State.pendingApproval) {
+    if (decididoNoPainel(State.pendingApproval)) {
+      cartaoNoPainel = State.pendingApproval.requestId;
+      State.notify();
+      return;
+    }
     // The next request in line takes the card, the way a new one comes up.
     const view = State.pendingApproval.questions ? "question" : "approval";
     Sound.play(view);
@@ -515,6 +521,7 @@ function recordDiff(agentId: string, payload: HookPayload) {
 }
 
 export function registerHookHandlers(island: Island) {
+  State.aoMudarNanobotVisivel = () => mostrarPedidoQueSaiuDoPainel(island);
   // The last plan numbers seen survive a restart, as on the Mac.
   State.planUsage ??= restorePlanUsage(storedClaudePlanUsage());
   // The delegation tool (J11) only opens projects from this list: Rust keeps a copy.
@@ -584,6 +591,30 @@ function isWindowActiveForInlineApproval(): boolean {
   return visible && focused;
 }
 
+/** Pedido que só aparece no cartão da aba Agentes; a ilha não o mostra enquanto a aba estiver visível. */
+let cartaoNoPainel: string | null = null;
+
+function decididoNoPainel(info: ApprovalInfo): boolean {
+  return (
+    isExternalDelegationTool(info.tool) &&
+    State.painelNanobotVisible &&
+    isWindowActiveForInlineApproval()
+  );
+}
+
+/** A aba Agentes sumiu com um pedido em aberto: a ilha o mostra, para ele não ficar invisível. */
+function mostrarPedidoQueSaiuDoPainel(island: Island) {
+  const pendente = State.pendingApproval;
+  if (!pendente || pendente.requestId !== cartaoNoPainel) {
+    cartaoNoPainel = null;
+    return;
+  }
+  if (State.painelNanobotVisible) return;
+  cartaoNoPainel = null;
+  island.alert("approval");
+  State.notify();
+}
+
 function handleMochiPermissionRequest(island: Island, payload: HookPayload) {
   const requestId = payload.request_id ?? "";
   if (
@@ -641,10 +672,7 @@ function handleMochiPermissionRequest(island: Island, payload: HookPayload) {
     }
   };
 
-  const inlineInNanobot =
-    tool === "propor_delegacao" &&
-    State.painelNanobotVisible &&
-    isWindowActiveForInlineApproval();
+  const inlineInNanobot = decididoNoPainel(info);
 
   armRequestTimeout(island, requestId);
   Sound.play("approval");
@@ -658,7 +686,9 @@ function handleMochiPermissionRequest(island: Island, payload: HookPayload) {
 
   State.beginApproval(info);
   if (requestId) void Bridge.approvalAck(requestId);
-  if (!inlineInNanobot) {
+  if (inlineInNanobot) {
+    cartaoNoPainel = requestId;
+  } else {
     offerToast();
     island.alert("approval");
   }

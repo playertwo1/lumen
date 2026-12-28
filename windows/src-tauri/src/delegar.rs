@@ -25,11 +25,11 @@ use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
 use crate::mochi::registry::{ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture};
 use crate::proativo::dose::{Clock, SystemClock};
 use crate::proativo::escolha::{
-    self, Conta as ContaPolitica, Cota as CotaPolitica, EscolhaConta, FonteCota, Janela, Perfil,
-    Provedor, RESERVA_BASE_PADRAO,
+    self, Conta as ContaPolitica, Cota as CotaPolitica, EscolhaConta, FonteCota, Janela,
+    ParametrosReserva, Perfil, Provedor, LIMITE_RENOVACAO_PROXIMA_MS,
 };
 use crate::proativo::fixadas::{self, Fixadas};
-use crate::proativo::reserva;
+use crate::proativo::reserva::{self, ConfigReserva};
 
 pub const ID: &str = "delegar_codigo";
 /// Só o chat do Lumen dá esta capacidade (não o MCP dos agentes, nem as rotinas): um CLI aberto
@@ -271,20 +271,20 @@ const CINCO_HORAS_MS: i64 = 5 * 60 * 60 * 1000;
 const SEMANA_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Política compartilhada com o Hub (`escolha_hub.rs`): contas fixadas (`escolha.json`),
-/// piso de reserva (`reserva.json`, padrão 10% em `RESERVA_BASE_PADRAO`) e relógio.
+/// configuração completa de reserva (`reserva.json`, base + ajuste manual) e relógio.
 #[derive(Debug, Clone)]
 pub struct PoliticaDelegacao {
     pub fixadas: Fixadas,
-    pub reserva_base: u32,
+    pub reserva: ConfigReserva,
     pub agora_ms: i64,
 }
 
 impl PoliticaDelegacao {
-    /// Padrão puro para testes e chamadas sem estado do app: nada fixado, reserva de 10%.
+    /// Padrão puro para testes e chamadas sem estado do app: nada fixado, reserva padrão de 10%.
     pub fn padrao() -> Self {
         Self {
             fixadas: Fixadas::default(),
-            reserva_base: RESERVA_BASE_PADRAO,
+            reserva: ConfigReserva::default(),
             agora_ms: SystemClock.now_ms(),
         }
     }
@@ -293,7 +293,7 @@ impl PoliticaDelegacao {
     pub fn no_app() -> Self {
         Self {
             fixadas: fixadas::fixadas_no_app(),
-            reserva_base: reserva::base_no_app(),
+            reserva: reserva::config_no_app(),
             agora_ms: SystemClock.now_ms(),
         }
     }
@@ -317,6 +317,7 @@ fn cota_para_politica(cota: Cota, agora_ms: i64) -> CotaPolitica {
             restante,
             total: 100,
             renova_ms: agora_ms.saturating_add(prazo_ms),
+            renova_estimada: true,
             fonte: FonteCota::Confirmada,
         })
     };
@@ -348,13 +349,19 @@ fn avaliar_provedor(provedor: Provedor, cota: Cota, politica: &PoliticaDelegacao
         custo: None,
     };
     let cota_pol = cota_para_politica(cota, politica.agora_ms);
-    escolha::escolher_conta(
+    let params = ParametrosReserva {
+        base: politica.reserva.base,
+        ajuste_manual: politica.reserva.ajuste_manual,
+        direto: false,
+        agora_ms: politica.agora_ms,
+        limite_renovacao_ms: LIMITE_RENOVACAO_PROXIMA_MS,
+    };
+    escolha::escolher_conta_com_reserva(
         provedor,
         Perfil::Curto,
         &[conta],
         &[(conta_id, cota_pol)],
-        politica.reserva_base,
-        politica.agora_ms,
+        params,
     )
 }
 
@@ -1193,13 +1200,16 @@ mod tests {
     fn automatico_honra_conta_fixada_e_reserva_configurada_sem_trocar_em_silencio() {
         let mut pol = PoliticaDelegacao::padrao();
         pol.fixadas = Fixadas::default().com("codex", Some("codex-principal"));
-        pol.reserva_base = 25;
-        // Mesmo com Claude muito mais folgado, Codex fixado acima da reserva de 25 % vence.
+        pol.reserva = ConfigReserva {
+            base: 25,
+            ajuste_manual: None,
+        };
+        // Mesmo com Claude muito mais folgado, Codex fixado acima da reserva de 25 % (40 % livre) vence.
         let ok = escolher_com_politica(
             Preferencia::Auto,
             &ambos(),
             cota(5.0, 5.0),
-            cota(70.0, 60.0),
+            cota(60.0, 60.0),
             &pol,
         )
         .unwrap();
@@ -1214,6 +1224,114 @@ mod tests {
                 cota(5.0, 5.0),
                 cota(75.0, 20.0),
                 &pol,
+            ),
+            Err(ToolError::PrerequisiteMissing(_))
+        ));
+    }
+
+    #[test]
+    fn automatico_aplica_uso_intenso_e_ajuste_manual_da_reserva() {
+        // 88 % usado na janela de 5 h = 12 % restante (<= 30 %, uso intenso).
+        // Com reserva fixa de 10 % passaria (12 > 10), mas com reserva dinâmica D13 (direto=false)
+        // o uso intenso sobe a reserva efetiva para 15 % e recusa.
+        let apertada = cota(88.0, 20.0);
+        let base_10 = PoliticaDelegacao {
+            fixadas: Fixadas::default(),
+            reserva: ConfigReserva {
+                base: 10,
+                ajuste_manual: None,
+            },
+            agora_ms: SystemClock.now_ms(),
+        };
+        let conta_pol = ContaPolitica {
+            id: "claude".to_string(),
+            provedor: Provedor::Claude,
+            modelo: String::new(),
+            capacidades: Vec::new(),
+            privacidade_ok: false,
+            disponivel: true,
+            fixada: false,
+            custo_extra: false,
+            custo: None,
+        };
+        let cota_pol = cota_para_politica(apertada, base_10.agora_ms);
+        assert!(
+            escolha::escolher_conta_com_reserva(
+                Provedor::Claude,
+                Perfil::Curto,
+                &[conta_pol],
+                &[("claude".to_string(), cota_pol)],
+                escolha::ParametrosReserva {
+                    base: 10,
+                    ajuste_manual: Some(10),
+                    direto: false,
+                    agora_ms: base_10.agora_ms,
+                    limite_renovacao_ms: escolha::LIMITE_RENOVACAO_PROXIMA_MS,
+                },
+            )
+            .conta
+            .is_some(),
+            "com reserva base fixa 10 %, 12 % restante passava"
+        );
+        assert!(
+            matches!(
+                escolher_com_politica(
+                    Preferencia::Auto,
+                    &[LaunchAgent::Claude],
+                    apertada,
+                    Cota::default(),
+                    &base_10,
+                ),
+                Err(ToolError::PrerequisiteMissing(_))
+            ),
+            "com uso intenso (reserva efetiva 15 %) e direto=false, 12 % deve ser recusado"
+        );
+
+        // Ajuste manual = 10 substitui o uso intenso e a mesma cota volta a passar.
+        let manual_10 = PoliticaDelegacao {
+            reserva: ConfigReserva {
+                base: 10,
+                ajuste_manual: Some(10),
+            },
+            ..base_10.clone()
+        };
+        assert_eq!(
+            escolher_com_politica(
+                Preferencia::Auto,
+                &[LaunchAgent::Claude],
+                apertada,
+                Cota::default(),
+                &manual_10,
+            )
+            .unwrap()
+            .agente,
+            LaunchAgent::Claude
+        );
+
+        // Ajuste manual = 60 recusa uma cota com 50 % livre que passaria com base 10.
+        let folgada = cota(50.0, 50.0);
+        assert!(escolher_com_politica(
+            Preferencia::Auto,
+            &[LaunchAgent::Claude],
+            folgada,
+            Cota::default(),
+            &base_10,
+        )
+        .is_ok());
+        let manual_60 = PoliticaDelegacao {
+            reserva: ConfigReserva {
+                base: 10,
+                ajuste_manual: Some(60),
+            },
+            ..base_10
+        };
+        assert!(matches!(
+            escolher_com_politica(
+                Preferencia::Auto,
+                &[LaunchAgent::Claude],
+                folgada,
+                Cota::default(),
+                &manual_60,
             ),
             Err(ToolError::PrerequisiteMissing(_))
         ));

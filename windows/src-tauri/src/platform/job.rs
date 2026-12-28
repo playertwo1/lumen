@@ -7,6 +7,8 @@
 // para o usuário. Por isso nada entra sozinho: cada ponto de início dos auxiliares chama `adopt_*`.
 // Fora do Windows isto não faz nada.
 
+pub use imp::Job;
+
 /// Cria o job do Lumen. Chamar uma vez, cedo, na partida. Sem job (falha do sistema) os auxiliares
 /// continuam como antes: nada quebra.
 pub fn init() {
@@ -59,6 +61,10 @@ mod imp {
                 }
                 Some(Job(handle.0 as isize))
             }
+        }
+
+        pub fn adopt_std(&self, child: &std::process::Child) -> bool {
+            self.adopt(child.id())
         }
 
         pub fn adopt(&self, pid: u32) -> bool {

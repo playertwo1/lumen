@@ -31,6 +31,7 @@ import {
 import { Ticker } from "./ticker";
 import { collectAttentionFromState } from "../core/attention";
 import { State, type AgentTask } from "../core/state";
+import { isExternalDelegationTool } from "../core/nanobot";
 import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
 import { pruneMiniBots } from "../mochi/minibots";
 import { buildPill } from "./pills";
@@ -1499,7 +1500,17 @@ function buildApproval(
   headerEl?: HTMLElement | null,
 ): ViewHost {
   const who = h("div", { id: "approval-title" });
+  const missionTitle = h("div", {
+    id: "approval-mission-title",
+    class: "title one-line",
+  });
+  missionTitle.hidden = true;
   const code = h("div", { id: "approval-desc", class: "code" });
+  const missionDesc = h("div", {
+    id: "approval-mission-desc",
+    class: "sub",
+  });
+  missionDesc.hidden = true;
   // Pedido de um programa externo: o dono precisa ler o texto inteiro antes do clique.
   const fullText = scrollableRegion(
     h("div", { id: "approval-desc-full", class: "code full" }),
@@ -1509,7 +1520,7 @@ function buildApproval(
   const row = h("div", { class: "actions" });
   const approvalCard = card(
     "amber",
-    stack(116, 16, who, code, fullText, row),
+    stack(116, 16, who, missionTitle, code, missionDesc, fullText, row),
     foldButton(actions),
   );
   const dialog = wireBlockingDialog({
@@ -1540,6 +1551,12 @@ function buildApproval(
     }
     if (performance.now() - shownAt < CLICK_GUARD_MS) return;
     if (
+      pending?.coucouKind === "proativo_passo" &&
+      pending.proativo?.discreto
+    ) {
+      return;
+    }
+    if (
       d === "always" &&
       !(
         pending?.coucouKind === "mochi_tool" &&
@@ -1560,6 +1577,15 @@ function buildApproval(
     }
     if (performance.now() - shownAt < CLICK_GUARD_MS) return;
     actions.answerInTerminal();
+  };
+  const openDetails = () => {
+    actions.openSettingsWindow("rotinas");
+    if (State.pendingApproval) actions.foldApproval();
+    else actions.collapse();
+  };
+  const closeDiscreto = () => {
+    if (State.pendingApproval) actions.foldApproval();
+    else actions.collapse();
   };
   function focusCard() {
     // Move initial focus to the alertdialog container (tabindex=-1), never Allow,
@@ -1586,40 +1612,108 @@ function buildApproval(
         shownAt = performance.now();
       }
       const isMochi = pending?.coucouKind === "mochi_tool";
-      const externo = isMochi && pending?.tool === "propor_delegacao";
-      code.hidden = externo;
+      const externo = isMochi && isExternalDelegationTool(pending?.tool);
+      const isProativo =
+        pending?.coucouKind === "proativo_passo" && pending.proativo != null;
+      const proativoTipo = pending?.proativo?.tipo ?? "passo";
+      const proativoDiscreto = pending?.proativo?.discreto === true;
+      const isProativoMissionLayout =
+        isProativo && (proativoDiscreto || proativoTipo === "missao");
+
+      code.hidden = externo || isProativoMissionLayout;
       fullText.hidden = !externo;
+      missionTitle.hidden = !isProativoMissionLayout;
+      missionDesc.hidden = !isProativoMissionLayout;
+      if (!isProativoMissionLayout) {
+        missionTitle.textContent = "";
+        missionDesc.textContent = "";
+        missionDesc.removeAttribute("title");
+      }
+      if (code.hidden) code.textContent = "";
+      if (!externo) fullText.textContent = "";
+      approvalCard.setAttribute(
+        "aria-labelledby",
+        isProativoMissionLayout ? "approval-mission-title" : "approval-title",
+      );
       approvalCard.setAttribute(
         "aria-describedby",
-        externo ? "approval-desc-full" : "approval-desc",
+        isProativoMissionLayout
+          ? "approval-mission-desc"
+          : externo
+            ? "approval-desc-full"
+            : "approval-desc",
       );
       if (externo) {
         fullText.textContent =
           pending.mochiSummary || pending.command || pending.tool || "…";
       }
-      const isProativo =
-        pending?.coucouKind === "proativo_passo" && pending.proativo != null;
       clear(who);
       if (isProativo && pending?.proativo) {
         const p = pending.proativo;
-        const riskKey = p.riscoAlto
-          ? MOCHI_RISK_LABELS.high
-          : MOCHI_RISK_LABELS.medium;
-        who.append(
-          h(
-            "div",
-            { class: "who-row" },
-            dot(p.riscoAlto ? "#EF4444" : "#F5A524", 8),
-            h("span", { class: "n", text: "Lumen" }),
-            h("span", { text: `${p.ferramenta} · ${t(riskKey)}` }),
-          ),
-        );
-        code.textContent = p.motivo || p.ferramenta || "…";
-        const msg = `Lumen ${p.ferramenta} · ${t(riskKey)}: ${code.textContent}`;
-        const announceKey = `${req ?? ""}|${msg}`;
-        if (announceKey !== lastAnnounced) {
-          lastAnnounced = announceKey;
-          announce(msg, { politeness: "assertive" });
+        if (proativoDiscreto) {
+          who.append(
+            h(
+              "div",
+              { class: "who-row" },
+              dot("#E99A3D", 8),
+              h("span", { class: "n", text: "Lumen" }),
+            ),
+          );
+          const titulo = t("Lumen needs your decision");
+          const descricao = t("Open Routines in the Hub to review.");
+          missionTitle.textContent = titulo;
+          missionDesc.textContent = descricao;
+          const msg = `${titulo}. ${descricao}`;
+          const announceKey = `${req ?? ""}|${msg}`;
+          if (announceKey !== lastAnnounced) {
+            lastAnnounced = announceKey;
+            announce(msg, { politeness: "assertive" });
+          }
+        } else if (proativoTipo === "missao") {
+          who.append(
+            h(
+              "div",
+              { class: "who-row" },
+              dot(p.riscoAlto ? "#EF4444" : "#F5A524", 8),
+              h("span", { class: "n", text: "Lumen" }),
+              h("span", {
+                text: p.riscoAlto
+                  ? t(MOCHI_RISK_LABELS.high)
+                  : t("Waiting for your approval"),
+              }),
+            ),
+          );
+          const titulo = t("Mission awaiting approval");
+          const objetivo = p.motivo || t("Waiting for your approval");
+          missionTitle.textContent = titulo;
+          missionDesc.textContent = objetivo;
+          missionDesc.title = objetivo;
+          const msg = `${titulo}: ${objetivo}`;
+          const announceKey = `${req ?? ""}|${msg}`;
+          if (announceKey !== lastAnnounced) {
+            lastAnnounced = announceKey;
+            announce(msg, { politeness: "assertive" });
+          }
+        } else {
+          const riskKey = p.riscoAlto
+            ? MOCHI_RISK_LABELS.high
+            : MOCHI_RISK_LABELS.medium;
+          who.append(
+            h(
+              "div",
+              { class: "who-row" },
+              dot(p.riscoAlto ? "#EF4444" : "#F5A524", 8),
+              h("span", { class: "n", text: "Lumen" }),
+              h("span", { text: `${p.ferramenta} · ${t(riskKey)}` }),
+            ),
+          );
+          code.textContent = p.motivo || p.ferramenta || "…";
+          const msg = `Lumen ${p.ferramenta} · ${t(riskKey)}: ${code.textContent}`;
+          const announceKey = `${req ?? ""}|${msg}`;
+          if (announceKey !== lastAnnounced) {
+            lastAnnounced = announceKey;
+            announce(msg, { politeness: "assertive" });
+          }
         }
       } else if (isMochi && pending) {
         const riskKey = MOCHI_RISK_LABELS[pending.mochiRisk ?? "high"];
@@ -1665,7 +1759,11 @@ function buildApproval(
         pending?.allowAlways === true &&
         pending?.mochiRisk !== "high";
       const key = isProativo
-        ? "proativo-passo"
+        ? proativoDiscreto
+          ? "proativo-discreto"
+          : proativoTipo === "missao"
+            ? "proativo-missao"
+            : "proativo-passo"
         : isMochi
           ? allowAlways
             ? "mochi-medium"
@@ -1676,14 +1774,27 @@ function buildApproval(
       if (rowKey !== key) {
         rowKey = key;
         clear(row);
-        row.append(
-          btn(tl("Deny"), "secondary", guarded("deny"), "Ctrl+N"),
-          btn(tl("Allow"), "primary", guarded("allow"), "Ctrl+Y"),
-        );
-        if (allowAlways)
-          row.append(btn(tl("Always allow"), "secondary", guarded("always")));
-        if (agy)
-          row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
+        if (key === "proativo-discreto") {
+          row.append(
+            btn(tl("See details"), "secondary", openDetails),
+            btn(tl("Close"), "secondary", closeDiscreto),
+          );
+        } else if (key === "proativo-missao") {
+          row.append(
+            btn(tl("Reject"), "secondary", guarded("deny"), "Ctrl+N"),
+            btn(tl("Approve"), "primary", guarded("allow"), "Ctrl+Y"),
+            btn(tl("See details"), "secondary", openDetails),
+          );
+        } else {
+          row.append(
+            btn(tl("Deny"), "secondary", guarded("deny"), "Ctrl+N"),
+            btn(tl("Allow"), "primary", guarded("allow"), "Ctrl+Y"),
+          );
+          if (allowAlways)
+            row.append(btn(tl("Always allow"), "secondary", guarded("always")));
+          if (agy)
+            row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
+        }
       }
       if (changed && req !== null && !isAncestorInert(el)) dialog.activate();
     },
