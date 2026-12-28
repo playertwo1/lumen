@@ -514,7 +514,36 @@ async fn run_actions(actions: Vec<Action>) {
                 spawn_turn(next, false);
             }
             Action::DropQuestion => crate::mochi::chat_bridge::drop_suspended(),
+            Action::RefuseMission => {
+                let pendencias = crate::proativo::broker::pendencias_do_chat_proprio();
+                let text = refuse_mission_message(
+                    &pendencias,
+                    crate::proativo::broker::recusar_pelo_chat_proprio,
+                );
+                send(&text).await;
+            }
         }
+    }
+}
+
+fn refuse_mission_message(
+    pendencias: &[crate::proativo::broker::PendenciaCanal],
+    recusar: impl FnOnce(&str, u64) -> crate::proativo::broker::RespostaPublica,
+) -> String {
+    match pendencias {
+        [] => "Não há decisão esperando.".into(),
+        [p] => {
+            let resp = recusar(&p.ocorrencia_id, p.versao_pedido);
+            if resp.resultado == "efeito" {
+                crate::log::line("chat-proprio: missão recusada");
+                "Recusado. Nada foi executado.".into()
+            } else if !resp.mensagem.is_empty() {
+                resp.mensagem
+            } else {
+                "Não há decisão esperando.".into()
+            }
+        }
+        _ => "Há mais de uma decisão esperando. Responda no PC.".into(),
     }
 }
 
@@ -955,5 +984,68 @@ mod tests {
         assert!(!reply.contains(r"C:\Users\alice"));
         assert!(reply.contains("[redigido]"));
         assert!(reply.contains("[caminho]"));
+    }
+
+    #[test]
+    fn refuse_mission_message_handles_zero_one_and_many_pending() {
+        use crate::proativo::broker::{PendenciaCanal, RespostaPublica};
+        use std::cell::Cell;
+
+        let called = Cell::new(false);
+        assert_eq!(
+            refuse_mission_message(&[], |_, _| {
+                called.set(true);
+                RespostaPublica {
+                    resultado: "efeito",
+                    mensagem: String::new(),
+                }
+            }),
+            "Não há decisão esperando."
+        );
+        assert!(!called.get());
+
+        let one = [PendenciaCanal {
+            ocorrencia_id: "cnl-000000000001".into(),
+            versao_pedido: 3,
+        }];
+        let mut seen = None;
+        let ok = refuse_mission_message(&one, |id, ver| {
+            seen = Some((id.to_string(), ver));
+            RespostaPublica {
+                resultado: "efeito",
+                mensagem: String::new(),
+            }
+        });
+        assert_eq!(ok, "Recusado. Nada foi executado.");
+        assert_eq!(seen, Some(("cnl-000000000001".into(), 3)));
+
+        let rejected = refuse_mission_message(&one, |_, _| RespostaPublica {
+            resultado: "ignorada",
+            mensagem: "Resposta já registrada.".into(),
+        });
+        assert_eq!(rejected, "Resposta já registrada.");
+
+        let many = [
+            PendenciaCanal {
+                ocorrencia_id: "cnl-000000000001".into(),
+                versao_pedido: 1,
+            },
+            PendenciaCanal {
+                ocorrencia_id: "cnl-000000000002".into(),
+                versao_pedido: 2,
+            },
+        ];
+        let called_many = Cell::new(false);
+        assert_eq!(
+            refuse_mission_message(&many, |_, _| {
+                called_many.set(true);
+                RespostaPublica {
+                    resultado: "efeito",
+                    mensagem: String::new(),
+                }
+            }),
+            "Há mais de uma decisão esperando. Responda no PC."
+        );
+        assert!(!called_many.get());
     }
 }
