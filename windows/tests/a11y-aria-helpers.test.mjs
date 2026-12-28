@@ -598,3 +598,207 @@ test("hub/pages/avisos.ts wires aria-expanded and aria-controls on 'Não foi út
     internals.invoke = prevInvoke;
   }
 });
+
+test("agenda-ilha.ts preserves focus across redraws and renders native away-month reset button", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.UTC(2026, 5, 15, 15, 0) });
+  const now = Date.now();
+  const prevRefresh = IlhaInfo.refresh;
+  const prevRefreshWeather = IlhaInfo.refreshWeather;
+  const prevMonth = IlhaInfo.month;
+  const prevLoaded = IlhaInfo.loaded;
+  const prevSources = IlhaInfo.sources;
+  const prevEvents = IlhaInfo.events;
+  const prevMonths = new Map(IlhaInfo.months);
+
+  let pendingMonthResolve = null;
+  IlhaInfo.refresh = async () => {};
+  IlhaInfo.refreshWeather = async () => {};
+  IlhaInfo.month = () =>
+    new Promise((resolve) => {
+      pendingMonthResolve = resolve;
+    });
+
+  const sharedEvent = {
+    id: "evt-1",
+    source: "google",
+    title: "Reunião de alinhamento",
+    startMs: now + 20 * 60_000,
+    endMs: now + 50 * 60_000,
+    allDay: false,
+    tz: null,
+    link: "https://meet.example.com/abc",
+  };
+  IlhaInfo.loaded = true;
+  IlhaInfo.sources = [{ id: "google", label: "Google", state: "ok" }];
+  IlhaInfo.events = [sharedEvent];
+  IlhaInfo.months.clear();
+
+  const agView = buildAgendaView({
+    openSettingsWindow: () => {},
+  });
+  const card = agView.el.querySelector(".ag-card");
+  assert.ok(card);
+  const unsub = State.subscribe(() => agView.sync());
+
+  try {
+    State.view = "agenda";
+    agView.sync();
+
+    // Current month renders <b> (not a button)
+    const currentTitle = card.querySelector(".ag-month-title");
+    assert.equal(currentTitle.tagName, "B");
+    assert.equal(currentTitle.getAttribute("role"), null);
+
+    // 1. Shift month via next button: focus stays on new ag-nav-next inside card
+    const nextBtn = card.querySelector('[data-focus-key="ag-nav-next"]');
+    assert.ok(nextBtn);
+    assert.equal(nextBtn.getAttribute("type"), "button");
+    nextBtn.focus();
+    nextBtn.fire("click");
+    const activeAfterShift = document.activeElement;
+    assert.notEqual(activeAfterShift, nextBtn);
+    assert.ok(card.contains(activeAfterShift));
+    assert.equal(
+      activeAfterShift.getAttribute("data-focus-key"),
+      "ag-nav-next",
+    );
+
+    // 2. Away month title is a native <button type="button"> with accessible name
+    const resetBtn = card.querySelector(".ag-month-title.away");
+    assert.ok(resetBtn);
+    assert.equal(resetBtn.tagName, "BUTTON");
+    assert.equal(resetBtn.getAttribute("type"), "button");
+    assert.equal(resetBtn.getAttribute("data-focus-key"), "ag-month-reset");
+    assert.equal(resetBtn.getAttribute("role"), null);
+    assert.equal(resetBtn.getAttribute("tabindex"), null);
+    assert.equal(resetBtn.getAttribute("title"), "Voltar para hoje");
+    assert.ok(
+      resetBtn.getAttribute("aria-label")?.includes("Voltar para hoje"),
+    );
+
+    // 3. Async loadMonth() resolution preserves focus inside card
+    const prevBtn = card.querySelector('[data-focus-key="ag-nav-prev"]');
+    assert.ok(prevBtn);
+    prevBtn.focus();
+    assert.ok(pendingMonthResolve);
+    const resolveAwayMonth = pendingMonthResolve;
+    pendingMonthResolve = null;
+    resolveAwayMonth({ events: [] });
+    await flush();
+    assert.ok(card.contains(document.activeElement));
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "ag-nav-prev",
+    );
+
+    // 4. Activating away-month reset unmounts it and keeps focus inside card
+    const resetBtnLive = card.querySelector(
+      '[data-focus-key="ag-month-reset"]',
+    );
+    assert.ok(resetBtnLive);
+    resetBtnLive.focus();
+    resetBtnLive.fire("click");
+    assert.equal(card.querySelector(".ag-month-title").tagName, "B");
+    assert.ok(card.contains(document.activeElement));
+    assert.notEqual(document.activeElement, document.body);
+
+    // 5. Day toggle preserves focus on the toggled day button
+    const dayBtn = card.find(".ag-day-btn")[0];
+    const dayFocusKey = dayBtn.getAttribute("data-focus-key");
+    assert.ok(dayFocusKey?.startsWith("ag-day-"));
+    dayBtn.focus();
+    dayBtn.fire("click");
+    assert.ok(card.contains(document.activeElement));
+    assert.notEqual(document.activeElement, dayBtn);
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      dayFocusKey,
+    );
+    assert.equal(document.activeElement.getAttribute("aria-pressed"), "true");
+
+    // 6. Activating "Próximos dias" unmounts ag-clear and keeps focus inside card
+    const clearBtn = card.querySelector('[data-focus-key="ag-clear"]');
+    assert.ok(clearBtn);
+    assert.equal(clearBtn.getAttribute("type"), "button");
+    clearBtn.focus();
+    clearBtn.fire("click");
+    assert.equal(card.querySelector('[data-focus-key="ag-clear"]'), null);
+    assert.ok(card.contains(document.activeElement));
+    assert.notEqual(document.activeElement, document.body);
+
+    // 7. 60-second tick preserves exact focus on top vs row "Entrar" buttons
+    const topJoin = card.querySelector('[data-focus-key="ag-join-top-evt-1"]');
+    const rowJoin = card.querySelector('[data-focus-key="ag-join-row-evt-1"]');
+    assert.ok(topJoin);
+    assert.ok(rowJoin);
+    assert.equal(topJoin.getAttribute("type"), "button");
+    assert.equal(rowJoin.getAttribute("type"), "button");
+
+    topJoin.focus();
+    t.mock.timers.tick(60_000);
+    agView.sync();
+    assert.notEqual(document.activeElement, topJoin);
+    assert.ok(card.contains(document.activeElement));
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "ag-join-top-evt-1",
+    );
+
+    const rowJoinAfter = card.querySelector(
+      '[data-focus-key="ag-join-row-evt-1"]',
+    );
+    rowJoinAfter.focus();
+    t.mock.timers.tick(60_000);
+    agView.sync();
+    assert.notEqual(document.activeElement, rowJoinAfter);
+    assert.ok(card.contains(document.activeElement));
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "ag-join-row-evt-1",
+    );
+
+    // 8. External focus is never stolen by 60-second tick or async loadMonth()
+    const outsideBtn = h("button", { type: "button", text: "Fora" });
+    outsideBtn.focus();
+    t.mock.timers.tick(60_000);
+    agView.sync();
+    assert.equal(document.activeElement, outsideBtn);
+
+    if (pendingMonthResolve) {
+      const resolveBg = pendingMonthResolve;
+      pendingMonthResolve = null;
+      resolveBg({ events: [sharedEvent] });
+      await flush();
+    }
+    assert.equal(document.activeElement, outsideBtn);
+
+    // 9. Empty state "Conectar agenda" has type="button" and preserves focus on tick
+    IlhaInfo.sources = [
+      { id: "google", label: "Google", state: "not_connected" },
+    ];
+    t.mock.timers.tick(60_000);
+    agView.sync();
+    const connectBtn = card.querySelector('[data-focus-key="ag-connect"]');
+    assert.ok(connectBtn);
+    assert.equal(connectBtn.getAttribute("type"), "button");
+    connectBtn.focus();
+    t.mock.timers.tick(60_000);
+    agView.sync();
+    assert.notEqual(document.activeElement, connectBtn);
+    assert.ok(card.contains(document.activeElement));
+    assert.equal(
+      document.activeElement.getAttribute("data-focus-key"),
+      "ag-connect",
+    );
+  } finally {
+    unsub();
+    IlhaInfo.refresh = prevRefresh;
+    IlhaInfo.refreshWeather = prevRefreshWeather;
+    IlhaInfo.month = prevMonth;
+    IlhaInfo.loaded = prevLoaded;
+    IlhaInfo.sources = prevSources;
+    IlhaInfo.events = prevEvents;
+    IlhaInfo.months.clear();
+    for (const [k, v] of prevMonths.entries()) IlhaInfo.months.set(k, v);
+  }
+});
