@@ -34,6 +34,7 @@ import {
   stopActiveShortcutRecorder,
 } from "../shortcut-recorder";
 import { createDictationTestBox, createMicTestControl } from "../mic-sandbox";
+import { createPrefsSaver } from "../prefs-save";
 import type { HubContext } from "../shell";
 import { createPageSave } from "../save";
 import {
@@ -58,6 +59,9 @@ import {
   sectionNoticeSlot,
   segmented,
   select,
+  syncSegmented,
+  syncSelect,
+  syncToggle,
   toggle,
 } from "../ui";
 
@@ -327,7 +331,11 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     prevOnLeave?.();
   };
   const prefs = status.prefs;
-  page.append(ctx.hero("flowsettings", t("Dictation settings"), null));
+  const prefsSaver = createPrefsSaver(ctx);
+  page.append(
+    ctx.hero("flowsettings", t("Dictation settings"), null),
+    prefsSaver.errorEl,
+  );
 
   const tagSegmented = (seg: HTMLElement, prefix: string): HTMLElement => {
     for (const b of seg.querySelectorAll("button")) {
@@ -382,11 +390,18 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
             return;
           }
           message.clear();
-          void ctx
-            .setPrefs((p) => (p.cancelKey = code))
-            .then(() => {
-              current = code;
-            });
+          void prefsSaver.save({
+            change: (p) => {
+              p.cancelKey = code;
+            },
+            rollback: (p) => {
+              current = p.cancelKey ?? "Escape";
+              syncSelect(pick, current);
+            },
+            onSuccess: (p) => {
+              current = p.cancelKey ?? "Escape";
+            },
+          });
         });
       },
       "Tecla para cancelar o ditado",
@@ -413,7 +428,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     redrawPreservingFocus(keysCard, () => {
       const enabledToggle = toggle(
         curPrefs.enabled,
-        (on) => void ctx.setPrefs((p) => (p.enabled = on)),
+        (on) =>
+          void prefsSaver.save({
+            change: (p) => {
+              p.enabled = on;
+            },
+            rollback: (p) => syncToggle(enabledToggle, p.enabled),
+          }),
         { labelledByRow: true },
       );
       enabledToggle.setAttribute("data-focus-key", "flow-keys-enabled");
@@ -422,7 +443,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         keys,
         curPrefs.key,
         (key) =>
-          void ctx.setPrefs((p) => (p.key = key)).then(() => drawKeysCard()),
+          void prefsSaver.save({
+            change: (p) => {
+              p.key = key;
+            },
+            rollback: () => drawKeysCard(),
+            onSuccess: () => drawKeysCard(),
+          }),
         { labelledByRow: true },
       );
       keySelect.setAttribute("data-focus-key", "flow-keys-dictation-key");
@@ -444,12 +471,14 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
                 curPrefs.keyCombo,
                 status.platform,
                 (combo) =>
-                  void ctx
-                    .setPrefs((p) => {
+                  void prefsSaver.save({
+                    change: (p) => {
                       p.key = "custom";
                       p.keyCombo = combo;
-                    })
-                    .then(() => drawKeysCard()),
+                    },
+                    rollback: () => drawKeysCard(),
+                    onSuccess: () => drawKeysCard(),
+                  }),
                 undefined,
                 { signal: recorderCleanup.signal },
               );
@@ -472,9 +501,15 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       const edgeControl = tagSegmented(
         segmented(edges, curPrefs.edge, (edge) => {
           syncPillAppearanceNotice(edge);
-          void ctx.setPrefs((p) => {
-            p.edge = edge;
-            p.pillOffset = 0.5;
+          void prefsSaver.save({
+            change: (p) => {
+              p.edge = edge;
+              p.pillOffset = 0.5;
+            },
+            rollback: (p) => {
+              syncSegmented(edgeControl, p.edge);
+              syncPillAppearanceNotice(p.edge);
+            },
           });
         }),
         "flow-keys-edge",
@@ -483,7 +518,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
 
       const hidePillToggle = toggle(
         curPrefs.hidePill,
-        (on) => void ctx.setPrefs((p) => (p.hidePill = on)),
+        (on) =>
+          void prefsSaver.save({
+            change: (p) => {
+              p.hidePill = on;
+            },
+            rollback: (p) => syncToggle(hidePillToggle, p.hidePill),
+          }),
         { labelledByRow: true },
       );
       hidePillToggle.setAttribute("data-focus-key", "flow-keys-hide-pill");
@@ -491,9 +532,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       const oneTapToggle = toggle(
         curPrefs.oneTapHandsFree,
         (on) =>
-          void ctx
-            .setPrefs((p) => (p.oneTapHandsFree = on))
-            .then(() => drawKeysCard()),
+          void prefsSaver.save({
+            change: (p) => {
+              p.oneTapHandsFree = on;
+            },
+            rollback: () => drawKeysCard(),
+            onSuccess: () => drawKeysCard(),
+          }),
         { labelledByRow: true },
       );
       oneTapToggle.setAttribute("data-focus-key", "flow-keys-one-tap");
@@ -509,9 +554,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       const keepCopiedToggle = toggle(
         curPrefs.keepDictatedCopied ?? false,
         (on) =>
-          void ctx
-            .setPrefs((p) => (p.keepDictatedCopied = on))
-            .then(() => drawKeysCard()),
+          void prefsSaver.save({
+            change: (p) => {
+              p.keepDictatedCopied = on;
+            },
+            rollback: () => drawKeysCard(),
+            onSuccess: () => drawKeysCard(),
+          }),
         { labelledByRow: true },
       );
       keepCopiedToggle.setAttribute("data-focus-key", "flow-keys-keep-copied");
@@ -519,9 +568,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       const commandModeToggle = toggle(
         curPrefs.commandMode ?? true,
         (on) =>
-          void ctx
-            .setPrefs((p) => (p.commandMode = on))
-            .then(() => drawKeysCard()),
+          void prefsSaver.save({
+            change: (p) => {
+              p.commandMode = on;
+            },
+            rollback: () => drawKeysCard(),
+            onSuccess: () => drawKeysCard(),
+          }),
         { labelledByRow: true },
       );
       commandModeToggle.setAttribute(
@@ -644,11 +697,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       const hidden = visiveis.filter((id) => !shown.includes(id));
       // Um botão de voz de lado desligado não aparece na lista, mas gravarBotoes mantém o seu lugar na ordem.
       const save = (next: string[] | null, nextFocusKey?: string) =>
-        void ctx
-          .setPrefs((p) => {
+        void prefsSaver.save({
+          change: (p) => {
             p.commandButtons = gravarBotoes(p.commandButtons, catalog, next);
-          })
-          .then(() => drawCommandButtons(nextFocusKey));
+          },
+          rollback: () => drawCommandButtons(),
+          onSuccess: () => drawCommandButtons(nextFocusKey),
+        });
       const move = (i: number, by: number) => {
         const next = [...shown];
         const movedId = next[i];
@@ -749,26 +804,47 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   const micTest = createMicTestControl(ctx, () => selectedMic);
   const micKey = keyLabel(flowKeyId(prefs), status.platform);
   const dictationTest = createDictationTestBox(micKey);
+  const micSelect = select(
+    mics,
+    prefs.mic,
+    (mic) => {
+      selectedMic = mic;
+      void prefsSaver.save({
+        change: (p) => {
+          p.mic = mic;
+        },
+        rollback: (p) => {
+          selectedMic = p.mic;
+          syncSelect(micSelect, p.mic);
+        },
+        onSuccess: (p) => micTest.restartIfTesting(p.mic),
+        errorMessage:
+          "Não foi possível salvar o microfone selecionado. Tente novamente.",
+      });
+    },
+    { labelledByRow: true },
+  );
   const micCard = card(
     row(
       t("Microphone"),
       t("The one Coucou listens to for dictation and calls."),
-      select(
-        mics,
-        prefs.mic,
-        (mic) => {
-          selectedMic = mic;
-          void ctx
-            .setPrefs((p) => (p.mic = mic))
-            .then(() => micTest.restartIfTesting(mic));
-        },
-        { labelledByRow: true },
-      ),
+      micSelect,
     ),
     divider(),
     h("div", { class: "hub-mic-sandbox-inline" }, micTest.el, dictationTest.el),
   );
   // Silence while you speak (flow/hush.rs): Windows mutes each app on its own.
+  const muteOthersToggle = toggle(
+    prefs.muteOthers,
+    (on) =>
+      void prefsSaver.save({
+        change: (p) => {
+          p.muteOthers = on;
+        },
+        rollback: (p) => syncToggle(muteOthersToggle, p.muteOthers),
+      }),
+    { labelledByRow: true },
+  );
   micCard.append(
     divider(),
     row(
@@ -776,23 +852,26 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       t(
         "Videos, music and calls go quiet while Coucou listens to you, then come back. Coucou's own sounds keep playing.",
       ),
-      toggle(
-        prefs.muteOthers,
-        (on) => void ctx.setPrefs((p) => (p.muteOthers = on)),
-        { labelledByRow: true },
-      ),
+      muteOthersToggle,
     ),
+  );
+  const boostQuietToggle = toggle(
+    prefs.boostQuiet ?? false,
+    (on) =>
+      void prefsSaver.save({
+        change: (p) => {
+          p.boostQuiet = on;
+        },
+        rollback: (p) => syncToggle(boostQuietToggle, p.boostQuiet ?? false),
+      }),
+    { labelledByRow: true },
   );
   micCard.append(
     divider(),
     row(
       "Melhorar gravações baixas",
       "Eleva só a voz baixa do ditado, até 20 dB e sem estourar o som. Nada é salvo e gravações, reuniões e o medidor ficam como estão.",
-      toggle(
-        prefs.boostQuiet ?? false,
-        (on) => void ctx.setPrefs((p) => (p.boostQuiet = on)),
-        { labelledByRow: true },
-      ),
+      boostQuietToggle,
     ),
   );
   page.append(anchor("flow.permission", micCard));
@@ -807,6 +886,25 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
   const selectedModel = speechModels.some(([id]) => id === prefs.speechModel)
     ? prefs.speechModel
     : "whisper";
+  const speechModelSelect = select(
+    speechModels,
+    selectedModel,
+    (model) =>
+      void prefsSaver.save({
+        change: (p) => {
+          p.speechModel = model;
+        },
+        rollback: (p) => {
+          const restored: SpeechModel = speechModels.some(
+            ([id]) => id === p.speechModel,
+          )
+            ? p.speechModel
+            : "whisper";
+          syncSelect(speechModelSelect, restored);
+        },
+      }),
+    { labelledByRow: true },
+  );
   page.append(
     anchor(
       "flow.recognition",
@@ -822,12 +920,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           supportsArara
             ? "Arara fixa o reconhecimento em português, aplica o dicionário local e não reescreve a frase com IA. Usa o mesmo download do Whisper acima."
             : "Usa o modelo Whisper baixado acima.",
-          select(
-            speechModels,
-            selectedModel,
-            (model) => void ctx.setPrefs((p) => (p.speechModel = model)),
-            { labelledByRow: true },
-          ),
+          speechModelSelect,
         ),
         h("div", {
           class: "hub-note",
@@ -863,12 +956,32 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     knownPillMascot(prefs.pillMascot),
     (id) => {
       showMascot(id);
-      void ctx.setPrefs((p) => (p.pillMascot = id));
+      void prefsSaver.save({
+        change: (p) => {
+          p.pillMascot = id;
+        },
+        rollback: (p) => {
+          const restored = knownPillMascot(p.pillMascot);
+          syncSelect(mascotSelect, restored);
+          showMascot(restored);
+        },
+      });
     },
     "Mascote da pílula",
   );
   showMascot(prefs.pillMascot);
   syncPillAppearanceNotice(prefs.edge);
+  const livePreviewToggle = toggle(
+    prefs.livePreview ?? false,
+    (on) =>
+      void prefsSaver.save({
+        change: (p) => {
+          p.livePreview = on;
+        },
+        rollback: (p) => syncToggle(livePreviewToggle, p.livePreview ?? false),
+      }),
+    { labelledByRow: true },
+  );
   page.append(
     anchor(
       "flow.pillAppearance",
@@ -876,11 +989,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         row(
           "Texto ao vivo na pílula",
           "Mostra uma prévia local enquanto você dita. Cinza é provisório; branco é o trecho estabilizado na prévia (grafite e cinza escuro no tema claro).",
-          toggle(
-            prefs.livePreview ?? false,
-            (on) => void ctx.setPrefs((p) => (p.livePreview = on)),
-            { labelledByRow: true },
-          ),
+          livePreviewToggle,
         ),
         divider(),
         row(
@@ -924,23 +1033,33 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
     summaryStatus.hidden = !info.text;
   };
   renderSummaryDetails(currentSummaryEngine, status.summaryBackends);
+  const summaryEngineSelect = select(
+    summaryOptions,
+    currentSummaryEngine,
+    (engine) => {
+      renderSummaryDetails(engine, ctx.status.summaryBackends);
+      void prefsSaver.save({
+        change: (p) => {
+          p.summaryEngine = engine;
+        },
+        rollback: (p) => {
+          const restored: SummaryEngine = summaryOptions.some(
+            ([id]) => id === p.summaryEngine,
+          )
+            ? p.summaryEngine
+            : "claude";
+          syncSelect(summaryEngineSelect, restored);
+          renderSummaryDetails(restored, ctx.status.summaryBackends);
+        },
+      });
+    },
+    { labelledByRow: true },
+  );
   page.append(
     anchor(
       "flow.summary",
       card(
-        row(
-          t("Summaries"),
-          null,
-          select(
-            summaryOptions,
-            currentSummaryEngine,
-            (engine) => {
-              renderSummaryDetails(engine, ctx.status.summaryBackends);
-              void ctx.setPrefs((p) => (p.summaryEngine = engine));
-            },
-            { labelledByRow: true },
-          ),
-        ),
+        row(t("Summaries"), null, summaryEngineSelect),
         summaryNote,
         summaryStatus,
         divider(),
@@ -956,6 +1075,17 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
 
   // ── App ──
   page.append(label(t("App")));
+  const openAtLaunchToggle = toggle(
+    prefs.openAtLaunch,
+    (on) =>
+      void prefsSaver.save({
+        change: (p) => {
+          p.openAtLaunch = on;
+        },
+        rollback: (p) => syncToggle(openAtLaunchToggle, p.openAtLaunch),
+      }),
+    { labelledByRow: true },
+  );
   page.append(
     anchor(
       "flow.app",
@@ -963,11 +1093,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         row(
           t("Open this window when you open Coucou"),
           t("Not when Coucou starts with the computer."),
-          toggle(
-            prefs.openAtLaunch,
-            (on) => void ctx.setPrefs((p) => (p.openAtLaunch = on)),
-            { labelledByRow: true },
-          ),
+          openAtLaunchToggle,
         ),
       ),
     ),
@@ -1085,9 +1211,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         keep,
         String(curPrefs.keepDays),
         (v) =>
-          void ctx
-            .setPrefs((p) => (p.keepDays = Number(v)))
-            .then(() => drawPrivacyCard()),
+          void prefsSaver.save({
+            change: (p) => {
+              p.keepDays = Number(v);
+            },
+            rollback: () => drawPrivacyCard(),
+            onSuccess: () => drawPrivacyCard(),
+          }),
         { labelledByRow: true },
       );
       keepDaysSelect.setAttribute("data-focus-key", "flow-privacy-keep-days");
@@ -1095,9 +1225,13 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
       const keepAudioToggle = toggle(
         keepAudioEnabled,
         (on) =>
-          void ctx
-            .setPrefs((p) => (p.keepAudio = on))
-            .then(() => drawPrivacyCard()),
+          void prefsSaver.save({
+            change: (p) => {
+              p.keepAudio = on;
+            },
+            rollback: () => drawPrivacyCard(),
+            onSuccess: () => drawPrivacyCard(),
+          }),
         { labelledByRow: true },
       );
       keepAudioToggle.setAttribute("data-focus-key", "flow-privacy-keep-audio");

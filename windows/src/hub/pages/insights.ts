@@ -2,9 +2,11 @@
 // the apps you dictate in. Port of FlowHubInsights.swift.
 
 import { h, clear } from "../../views/dom";
+import { redrawPreservingFocus } from "../../views/a11y";
 import { t } from "../../i18n/i18n";
 import { FlowBridge, type FlowStats, type Totals } from "../../core/flow";
 import { Bridge } from "../../core/bridge";
+import { liveBannerSlot } from "../../core/live-region";
 import {
   AGENTS_WITHOUT_HISTORY,
   DEFAULT_HISTORY_FILTER,
@@ -406,15 +408,19 @@ export function sessionHistoryCard(
   }) as HTMLInputElement;
   const controls = h("div", { class: "hub-session-history-controls" });
   const results = h("div", { class: "hub-session-history-results" });
-  const status = h("div", { class: "hub-note", hidden: true });
+  const status = liveBannerSlot({
+    class: "hub-note",
+    politeness: "assertive",
+    hideWhenEmpty: true,
+  });
   const card = h(
     "div",
     { class: "hub-card" },
     cardHeading(t("History")),
     search,
     controls,
+    status.el,
     results,
-    status,
   );
 
   function drawControls() {
@@ -485,6 +491,7 @@ export function sessionHistoryCard(
 
   let expiry: unknown = null;
   let disposed = false;
+  let statusEpoch = 0;
 
   /** The 24 h window keeps moving while the card stays open: redraw when the next visible session expires. */
   function scheduleExpiry(visible: HistorySession[]) {
@@ -509,84 +516,100 @@ export function sessionHistoryCard(
     if (expiry !== null) timers.clear(expiry);
     expiry = null;
     if (disposed) return;
+    statusEpoch += 1;
+    status.clear();
     filter.query = search.value;
-    clear(results);
     const { sessions: matches, hidden } = filterAgentHistory(
       sessions,
       filter,
       now(),
     );
-    if (matches.length === 0) {
-      const noHistory = AGENTS_WITHOUT_HISTORY.find(
-        (name) => name.toLocaleLowerCase() === filter.agent,
-      );
-      results.append(
-        h("div", {
-          class: "hub-note",
-          text: noHistory
-            ? t("{agent} has no local history on this computer.", {
-                agent: noHistory,
-              })
-            : t("No sessions found."),
-        }),
-      );
-    }
-    for (const group of groupAgentHistoryByProject(matches)) {
-      const project = group.project ?? t("Project not identified");
-      const list = h(
-        "div",
-        {
-          class: "hub-session-history-group",
-          role: "group",
-          "aria-label": project,
-        },
-        h("h4", {
-          class: "hub-sub-heading",
-          text: `${project} · ${group.sessions.length}`,
-        }),
-      );
-      for (const session of group.sessions) {
-        const open = button(
-          t("Open {name}", { name: project }),
-          () => {
-            open.disabled = true;
-            void onOpen(session.sessionId)
-              .then((ok) => {
-                status.textContent = ok ? "" : t("Could not open session.");
-                status.hidden = ok;
-              })
-              .catch(() => {
-                status.textContent = t("Could not open session.");
-                status.hidden = false;
-              })
-              .finally(() => {
-                open.disabled = false;
-              });
-          },
-          "",
-          true,
-        );
-        list.append(
-          row(
-            `${sessionTime(session)} · ${STATE_LABELS[session.state]?.() ?? t("Unknown state")} · ${AGENT_NAMES[session.agent] ?? session.agent}`,
-            null,
-            open,
-          ),
-        );
-      }
-      results.append(list);
-    }
-    if (hidden > 0) {
-      results.append(
-        h("div", {
-          class: "hub-note",
-          text: t(
-            "Hidden sessions (older than 24 h or without a time): {count}. Choose All time to see them.",
-            { count: hidden },
-          ),
-        }),
-      );
-    }
+    redrawPreservingFocus(
+      results,
+      () => {
+        if (matches.length === 0) {
+          const noHistory = AGENTS_WITHOUT_HISTORY.find(
+            (name) => name.toLocaleLowerCase() === filter.agent,
+          );
+          results.append(
+            h("div", {
+              class: "hub-note",
+              text: noHistory
+                ? t("{agent} has no local history on this computer.", {
+                    agent: noHistory,
+                  })
+                : t("No sessions found."),
+            }),
+          );
+        }
+        for (const group of groupAgentHistoryByProject(matches)) {
+          const project = group.project ?? t("Project not identified");
+          const list = h(
+            "div",
+            {
+              class: "hub-session-history-group",
+              role: "group",
+              "aria-label": project,
+            },
+            h("h4", {
+              class: "hub-sub-heading",
+              text: `${project} · ${group.sessions.length}`,
+            }),
+          );
+          for (const session of group.sessions) {
+            const openLabel = t("Open {name}", { name: project });
+            const summary = `${sessionTime(session)} · ${STATE_LABELS[session.state]?.() ?? t("Unknown state")} · ${AGENT_NAMES[session.agent] ?? session.agent}`;
+            const open = button(
+              openLabel,
+              () => {
+                const epoch = ++statusEpoch;
+                status.clear();
+                open.disabled = true;
+                void onOpen(session.sessionId)
+                  .then((ok) => {
+                    if (disposed || epoch !== statusEpoch) return;
+                    if (ok) {
+                      status.clear();
+                    } else {
+                      status.show(t("Could not open session."), {
+                        force: true,
+                      });
+                    }
+                  })
+                  .catch(() => {
+                    if (disposed || epoch !== statusEpoch) return;
+                    status.show(t("Could not open session."), { force: true });
+                  })
+                  .finally(() => {
+                    open.disabled = false;
+                  });
+              },
+              "",
+              true,
+            );
+            open.setAttribute(
+              "data-focus-key",
+              `session-open-${session.sessionId}`,
+            );
+            open.setAttribute("aria-label", `${openLabel} · ${summary}`);
+            list.append(row(summary, null, open));
+          }
+          results.append(list);
+        }
+        if (hidden > 0) {
+          results.append(
+            h("div", {
+              class: "hub-note",
+              text: t(
+                "Hidden sessions (older than 24 h or without a time): {count}. Choose All time to see them.",
+                { count: hidden },
+              ),
+            }),
+          );
+        }
+      },
+      { fallback: search },
+    );
     scheduleExpiry(matches);
   }
   search.addEventListener("input", draw);
@@ -594,6 +617,7 @@ export function sessionHistoryCard(
   draw();
   registerCleanup?.(() => {
     disposed = true;
+    statusEpoch += 1;
     if (expiry !== null) {
       timers.clear(expiry);
       expiry = null;

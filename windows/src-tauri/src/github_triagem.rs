@@ -14,8 +14,8 @@ use tauri::WebviewWindow;
 
 use crate::github::{nodes, str_at, CiState, ReviewState};
 use crate::github_conta::{
-    erro_da_api, nome_valido, rodar_gh_com, token_leitura_resultado_com, usa_gh_em, ErroExec,
-    Executor, Real, Saida, E_AUSENTE, E_DESLOGADO, E_FALHA, E_LIMITE, E_PRAZO,
+    cliente_graphql, erro_da_api, erro_de_exec, nome_valido, post_graphql, rodar_gh_com,
+    token_leitura_resultado_com, usa_gh_em, Executor, Real, Saida, E_DESLOGADO, E_FALHA,
 };
 
 /// Uma consulta só; um repositório grande com muitas checks pode levar mais que uma leitura curta.
@@ -294,14 +294,6 @@ fn separar(repo: &str) -> Result<(&str, &str), String> {
         .ok_or_else(|| E_REPO_INVALIDO.to_string())
 }
 
-fn erro_de_exec(e: &ErroExec) -> &'static str {
-    match e {
-        ErroExec::NaoEncontrado => E_AUSENTE,
-        ErroExec::Prazo => E_PRAZO,
-        ErroExec::Falha => E_FALHA,
-    }
-}
-
 /// Por que a consulta falhou. Nunca mostra o texto do `gh`: ele pode trazer detalhes da conta.
 fn erro_da_consulta(texto: &str) -> String {
     if texto
@@ -359,46 +351,12 @@ pub fn ler(
 
 async fn ler_com_token(token: &str, agora: u64, repo: &str) -> Result<Triagem, String> {
     let (dono, nome) = separar(repo)?;
-    let client = reqwest::Client::builder()
-        .timeout(PRAZO_TRIAGEM)
-        .build()
-        .map_err(|_| E_FALHA.to_string())?;
-    let resp = client
-        .post("https://api.github.com/graphql")
-        .header("Authorization", format!("Bearer {token}"))
-        .header("Content-Type", "application/json")
-        .header("User-Agent", "Coucou")
-        .json(&serde_json::json!({
-            "query": CONSULTA,
-            "variables": { "dono": dono, "nome": nome }
-        }))
-        .send()
-        .await
-        .map_err(|e| {
-            if e.is_timeout() {
-                E_PRAZO.to_string()
-            } else {
-                E_FALHA.to_string()
-            }
-        })?;
-    let status = resp.status();
-    if status.as_u16() == 401 {
-        return Err(E_DESLOGADO.into());
-    }
-    if status.as_u16() == 403 || status.as_u16() == 429 {
-        let rate_zero = resp
-            .headers()
-            .get("x-ratelimit-remaining")
-            .and_then(|v| v.to_str().ok())
-            .is_some_and(|v| v == "0");
-        if rate_zero || status.as_u16() == 429 {
-            return Err(E_LIMITE.into());
-        }
-    }
-    if !status.is_success() {
-        return Err(E_FALHA.into());
-    }
-    let root: Value = resp.json().await.map_err(|_| E_FALHA.to_string())?;
+    let client = cliente_graphql(PRAZO_TRIAGEM)?;
+    let body = serde_json::json!({
+        "query": CONSULTA,
+        "variables": { "dono": dono, "nome": nome }
+    });
+    let root = post_graphql(&client, token, &body).await?;
     triagem_de_resposta_graphql(&root, repo, agora)
 }
 
@@ -438,6 +396,7 @@ pub async fn github_triagem_ler(window: WebviewWindow, repo: String) -> Result<T
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::github_conta::ErroExec;
     use serde_json::json;
     use std::sync::Mutex;
 

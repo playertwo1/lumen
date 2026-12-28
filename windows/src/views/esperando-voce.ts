@@ -9,6 +9,7 @@ import {
   buildQueueSummary,
   canDismissAction,
   canEditDraft,
+  canReprepareAction,
   filterActions,
   formatPreparedActionPrompt,
   isActionExpired,
@@ -558,7 +559,7 @@ function buildActionCard(
       class: compact ? "pn-dia-acts" : "av-actions",
     });
 
-    if (item.kind === "open_mail_draft" && opts.onReprepare) {
+    if (canReprepareAction(item) && opts.onReprepare) {
       const reprepareBtn = h("button", {
         type: "button",
         class: compact ? "pn-btn primary" : "hub-btn primary",

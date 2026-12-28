@@ -124,6 +124,7 @@ export interface PreparedActionView {
   newsletterCleanup?: NewsletterCleanupView | null;
   agendaProposal?: AgendaProposalView | null;
   sourceNoticeId?: string | null;
+  canReprepareMailDraft?: boolean;
   receipt: PreparedReceipt | null;
 }
 
@@ -369,6 +370,11 @@ export function isActionPending(
     !isActionExpired(item, nowMs) &&
     Boolean(item.decisionToken)
   );
+}
+
+/** Indica se o cartão suporta repreparo de rascunho de e-mail ao expirar. */
+export function canReprepareAction(item: PreparedActionView): boolean {
+  return item.canReprepareMailDraft ?? item.kind === "open_mail_draft";
 }
 
 /** Indica se a ação preparada suporta edição inline de rascunho (pendente e com rascunho válido). */

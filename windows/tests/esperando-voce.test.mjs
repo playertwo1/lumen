@@ -22,6 +22,7 @@ const {
   buildPreparedActionChatContext,
   buildQueueSummary,
   canEditDraft,
+  canReprepareAction,
   filterActions,
   formatExpiry,
   formatPreparedActionPrompt,
@@ -381,6 +382,98 @@ test("cartão expirado mostra Preparar novo rascunho para e-mail e Dispensar par
   }
   assert.deepEqual(reprepared, ["exp-mail"]);
   assert.deepEqual(dismissed, ["exp-mail", "exp-wa"]);
+});
+
+test("follow_up_draft expirado só exibe Preparar novo rascunho quando canReprepareMailDraft é true", () => {
+  const expiredEmailFollowup = makeItem({
+    id: "exp-followup-mail",
+    source: "daily_briefing",
+    kind: "follow_up_draft",
+    state: "expired",
+    quotaState: "deterministic",
+    decisionToken: null,
+    expiresAtMs: NOW - 1_000,
+    canReprepareMailDraft: true,
+    draftPreview: "Olá, Alice, retomando o assunto.",
+  });
+  const expiredWaFollowup = makeItem({
+    id: "exp-followup-wa",
+    source: "daily_briefing",
+    kind: "follow_up_draft",
+    state: "expired",
+    quotaState: "deterministic",
+    decisionToken: null,
+    expiresAtMs: NOW - 1_000,
+    canReprepareMailDraft: false,
+    draftPreview: "Oi, conseguiu ver?",
+  });
+  const expiredLegacyFollowup = makeItem({
+    id: "exp-followup-legacy",
+    source: "daily_briefing",
+    kind: "follow_up_draft",
+    state: "expired",
+    quotaState: "deterministic",
+    decisionToken: null,
+    expiresAtMs: NOW - 1_000,
+    draftPreview: "Oi!",
+  });
+
+  assert.equal(canReprepareAction(expiredEmailFollowup), true);
+  assert.equal(canReprepareAction(expiredWaFollowup), false);
+  assert.equal(canReprepareAction(expiredLegacyFollowup), false);
+  assert.equal(
+    canReprepareAction(
+      makeItem({ id: "legacy-mail", kind: "open_mail_draft" }),
+    ),
+    true,
+    "open_mail_draft sem flag mantém compatibilidade via fallback",
+  );
+  assert.equal(
+    canReprepareAction(
+      makeItem({
+        id: "blank-mail",
+        kind: "open_mail_draft",
+        canReprepareMailDraft: false,
+      }),
+    ),
+    false,
+  );
+
+  const reprepared = [];
+  const dismissed = [];
+  const el = buildEsperandoVoceQueue({
+    items: [expiredEmailFollowup, expiredWaFollowup, expiredLegacyFollowup],
+    nowMs: NOW,
+    filter: "all",
+    onFilter: () => {},
+    onExecute: () => {},
+    onDismiss: (item) => dismissed.push(item.id),
+    onReprepare: (item) => reprepared.push(item.id),
+    onConfirmTask: async () => {},
+  });
+
+  const buttons = el.find("button");
+  const reprepareButtons = buttons.filter(
+    (b) => b.textContent === "Preparar novo rascunho",
+  );
+  assert.equal(
+    reprepareButtons.length,
+    1,
+    "apenas follow_up_draft com canReprepareMailDraft=true exibe Preparar novo rascunho",
+  );
+  reprepareButtons[0].fire("click");
+  assert.deepEqual(reprepared, ["exp-followup-mail"]);
+
+  const dismissButtons = buttons.filter((b) => b.textContent === "Dispensar");
+  assert.equal(dismissButtons.length, 3);
+  for (const b of dismissButtons) {
+    b.fire("click");
+  }
+  assert.deepEqual(dismissed, [
+    "exp-followup-mail",
+    "exp-followup-wa",
+    "exp-followup-legacy",
+  ]);
 });
 
 test("erro de carregamento mostra banner role=alert com Tentar de novo e loading mostra Carregando…", () => {
