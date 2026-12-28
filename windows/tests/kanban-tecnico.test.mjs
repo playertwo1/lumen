@@ -291,6 +291,62 @@ test("resolveTechShortcut navega, move (1–5, d) e reabre (r), ignorando campos
     }),
     { kind: "focus", cardId: "s-ready" },
   );
+  // Navegação direcional completa (j/k, J/K e setas) pula colunas vazias.
+  assert.deepEqual(
+    kanban.resolveTechShortcut({
+      key: "ArrowRight",
+      inBoardFocus: true,
+      columns: cols,
+      focusedItem: deferredItem,
+    }),
+    { kind: "focus", cardId: "s-done" },
+  );
+  for (const key of ["j", "J", "ArrowDown"]) {
+    assert.deepEqual(
+      kanban.resolveTechShortcut({
+        key,
+        inBoardFocus: true,
+        columns: cols,
+        focusedItem: deferredItem,
+      }),
+      { kind: "focus", cardId: "s-done" },
+      `key ${key} should advance focus across empty columns`,
+    );
+  }
+  for (const key of ["k", "K", "ArrowUp"]) {
+    assert.deepEqual(
+      kanban.resolveTechShortcut({
+        key,
+        inBoardFocus: true,
+        columns: cols,
+        focusedItem: doneItem,
+      }),
+      { kind: "focus", cardId: "s-ready" },
+      `key ${key} should move focus backward across empty columns`,
+    );
+  }
+  // Setas exigem caixa exata e quadros vazios retornam null.
+  assert.equal(
+    kanban.resolveTechShortcut({
+      key: "arrowright",
+      inBoardFocus: true,
+      columns: cols,
+      focusedItem: deferredItem,
+    }),
+    null,
+  );
+  assert.equal(
+    kanban.resolveTechShortcut({
+      key: "j",
+      inBoardFocus: true,
+      columns: [
+        { column: "backlog", cardIds: [] },
+        { column: "concluido", cardIds: [] },
+      ],
+      focusedItem: null,
+    }),
+    null,
+  );
   // Tecla r reabre item concluído.
   assert.deepEqual(
     kanban.resolveTechShortcut({
