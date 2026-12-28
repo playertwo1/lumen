@@ -210,3 +210,130 @@ test("quadro técnico mostra titular da reserva, motivo do bloqueio e aviso de a
     /arquivo técnico do contrato está corrompido; nada foi apagado nem sobrescrito/,
   );
 });
+
+test("submitRecordForm persiste pasta_local e base_branch limpos como null e evita salvarProjeto sem mudanças", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+    setLanguage("en");
+  });
+  setLanguage("pt-BR");
+
+  let projetoSalvo = {
+    repo: "dono/piloto",
+    pasta_local: "C:\\sintetico\\piloto",
+    base_branch: "main",
+    agentes_permitidos: ["claude", "codex"],
+    wip_limit: 3,
+    restricoes: ["sem push"],
+    mcp_habilitado: true,
+  };
+  const salvarProjetoCalls = [];
+  const salvarTarefaCalls = [];
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "kanban_board") {
+      return { available: true, brain: "ok", cards: [] };
+    }
+    if (cmd === "tasks_state") {
+      return {
+        items: [makeTodo({ id: "t-1", text: "Tarefa editável" })],
+        shortcuts: null,
+        windows_notifications_available: false,
+        voice_ready: false,
+        recording: false,
+        quarantined_file: null,
+      };
+    }
+    if (cmd === "mc_quadro_ler") {
+      return {
+        schema_version: 1,
+        updated_at: 300,
+        corrompido: false,
+        pausa_global: false,
+        projetos: projetoSalvo ? [projetoSalvo] : [],
+        tarefas: [makeTarefaMc({ task_id: "t-1", version: 1 })],
+        bloqueios: {},
+      };
+    }
+    if (cmd === "mc_quadro_salvar_projeto") {
+      salvarProjetoCalls.push(args.regra);
+      projetoSalvo = { ...projetoSalvo, ...args.regra };
+      return projetoSalvo;
+    }
+    if (cmd === "mc_quadro_salvar_tarefa") {
+      salvarTarefaCalls.push(args.tarefa);
+      return makeTarefaMc({ ...args.tarefa, version: 2 });
+    }
+    return undefined;
+  };
+
+  const page = root();
+  await kanbanPage(page, makeCtx());
+  await flush();
+  page
+    .find("button")
+    .find((b) => b.getAttribute("data-view-mode") === "tecnico")
+    .fire("click");
+  await flush();
+
+  const openAndSave = async ({ pasta, branch } = {}) => {
+    const editBtn = page
+      .find("button")
+      .find((b) => b.getAttribute("data-focus-key") === "kb-mc-edit-t-1");
+    assert.ok(editBtn);
+    editBtn.fire("click");
+    await flush();
+    const pastaInput = page
+      .find("input")
+      .find((i) => i.getAttribute("data-focus-key") === "kb-mc-pasta");
+    const branchInput = page
+      .find("input")
+      .find((i) => i.getAttribute("data-focus-key") === "kb-mc-branch");
+    if (pasta !== undefined) {
+      pastaInput.value = pasta;
+      pastaInput.fire("input");
+    }
+    if (branch !== undefined) {
+      branchInput.value = branch;
+      branchInput.fire("input");
+    }
+    const saveBtn = page
+      .find("button")
+      .find((b) => b.getAttribute("data-focus-key") === "kb-mc-save");
+    assert.ok(saveBtn);
+    saveBtn.fire("click");
+    await flush();
+  };
+
+  // 1. Salvar sem mudanças não chama mc_quadro_salvar_projeto.
+  await openAndSave();
+  assert.equal(salvarProjetoCalls.length, 0);
+  assert.equal(salvarTarefaCalls.length, 1);
+
+  // 2. Limpar apenas pasta_local (espaços em branco viram null) preserva base_branch.
+  await openAndSave({ pasta: "   " });
+  assert.equal(salvarProjetoCalls.length, 1);
+  assert.equal(salvarProjetoCalls[0].pasta_local, null);
+  assert.equal(salvarProjetoCalls[0].base_branch, "main");
+  assert.deepEqual(salvarProjetoCalls[0].agentes_permitidos, [
+    "claude",
+    "codex",
+  ]);
+  assert.equal(salvarProjetoCalls[0].wip_limit, 3);
+  assert.deepEqual(salvarProjetoCalls[0].restricoes, ["sem push"]);
+
+  // 3. Limpar apenas base_branch envia base_branch: null e pasta_local: null.
+  await openAndSave({ branch: "" });
+  assert.equal(salvarProjetoCalls.length, 2);
+  assert.equal(salvarProjetoCalls[1].pasta_local, null);
+  assert.equal(salvarProjetoCalls[1].base_branch, null);
+
+  // 4. Preenche ambos e depois limpa ambos com mcpHabilitado inalterado -> envia ambos como null.
+  await openAndSave({ pasta: "C:\\sintetico\\piloto", branch: "develop" });
+  assert.equal(salvarProjetoCalls.length, 3);
+  await openAndSave({ pasta: "", branch: "  " });
+  assert.equal(salvarProjetoCalls.length, 4);
+  assert.equal(salvarProjetoCalls[3].pasta_local, null);
+  assert.equal(salvarProjetoCalls[3].base_branch, null);
+  assert.equal(salvarProjetoCalls[3].mcp_habilitado, true);
+});

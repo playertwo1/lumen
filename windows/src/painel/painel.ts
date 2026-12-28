@@ -143,13 +143,13 @@ import {
   expiresLabel,
   type KanbanBoard,
   type KanbanCard,
+  groupTodosByColumn,
   type KanbanColumn,
   lastLabel,
   planTodoColumnTransition,
   receiptLine,
   shownDraft,
   statusNote,
-  type TodoColumnTransition,
   undoTodoColumnTransition,
 } from "../core/kanban";
 import {
@@ -157,10 +157,14 @@ import {
   createKanbanTriageController,
   isEditableTarget,
   movedBannerText,
+  parseTodoTriageId,
+  type PendingTodoMoveUndo,
   recordMoveUndo,
+  recordTodoMoveUndo,
   resolveAfterMoveFocus,
   resolveTriageShortcut,
   resolveUndoMove,
+  todoTriageId,
   type TriageColumnList,
   undoneBannerText,
 } from "../core/kanban-triage";
@@ -5633,10 +5637,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   function quadroColumnsList(): TriageColumnList {
     const cards = currentBoard()?.cards ?? [];
+    const tasks = paneData(st.tasks) ?? [];
+    const todoGroups = groupTodosByColumn(tasks, todayIsoLocal());
     const cols = colunasDoQuadro(st.quadroDone);
     return cols.map((column) => ({
       column,
-      cardIds: cards.filter((c) => c.column === column).map((c) => c.id),
+      cardIds: [
+        ...todoGroups[column].map((item) => todoTriageId(item.id)),
+        ...cards.filter((c) => c.column === column).map((c) => c.id),
+      ],
     }));
   }
 
@@ -6058,6 +6067,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   async function undoBoardMove() {
     if (busy || !shown) return;
+    if (quadroTriage.pendingUndo?.kind === "todo") {
+      await undoTaskMove(quadroTriage.pendingUndo);
+      return;
+    }
     const resolved = resolveUndoMove(quadroTriage.pendingUndo, currentBoard());
     if (!resolved) {
       quadroTriage.clearUndo();
@@ -6084,9 +6097,25 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     handledQuadroKeys.add(event);
     const e = event as KeyboardEvent;
     const cards = currentBoard()?.cards ?? [];
+    const tasks = paneData(st.tasks) ?? [];
     const focusedCard = quadroTriage.focusedCardId
       ? (cards.find((c) => c.id === quadroTriage.focusedCardId) ?? null)
       : null;
+    const focusedTodoTaskId =
+      !focusedCard && quadroTriage.focusedCardId
+        ? parseTodoTriageId(quadroTriage.focusedCardId)
+        : null;
+    const focusedTodoItem = focusedTodoTaskId
+      ? (tasks.find((item) => item.id === focusedTodoTaskId) ?? null)
+      : null;
+    const focusedTodo =
+      focusedTodoItem && quadroTriage.focusedCardId
+        ? {
+            id: quadroTriage.focusedCardId,
+            item: focusedTodoItem,
+            todayIso: todayIsoLocal(new Date()),
+          }
+        : null;
     const colsEl = body.querySelector?.(".pn-q-cols") as HTMLElement | null;
     const inBoardFocus = Boolean(
       colsEl && e.target && colsEl.contains(e.target as Node),
@@ -6101,6 +6130,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       inBoardFocus,
       columns: quadroColumnsList(),
       focusedCard,
+      focusedTodo,
       hasUndo: quadroTriage.pendingUndo !== null,
     });
     if (!action) return;
@@ -6108,8 +6138,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (action.kind === "focus") {
       focusQuadroCard(action.cardId, true);
     } else if (action.kind === "move") {
-      const target = cards.find((c) => c.id === action.cardId);
-      if (target) void moveCard(target, action.to, { restoreFocus: true });
+      const targetTodoId = parseTodoTriageId(action.cardId);
+      if (targetTodoId) {
+        const targetTodo = tasks.find((item) => item.id === targetTodoId);
+        if (targetTodo) {
+          void moveTask(targetTodo, action.to, { restoreFocus: true });
+        }
+      } else {
+        const target = cards.find((c) => c.id === action.cardId);
+        if (target) void moveCard(target, action.to, { restoreFocus: true });
+      }
     } else if (action.kind === "undo") {
       void undoBoardMove();
     }
@@ -7152,10 +7190,16 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     return userErrorText(err, fallback, { context: "painel.action" });
   }
 
-  async function moveTask(item: TodoItem, to: KanbanColumn) {
+  async function moveTask(
+    item: TodoItem,
+    to: KanbanColumn,
+    opts?: { restoreFocus?: boolean },
+  ) {
     if (busy) return;
     const transition = planTodoColumnTransition(item, to, new Date());
     if (!transition) return;
+    const previousColumns = quadroColumnsList();
+    const triageKey = todoTriageId(item.id);
     if (st.editingTaskId === item.id) {
       st.editingTaskId = null;
       st.editingTaskError = "";
@@ -7175,25 +7219,33 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     busy = false;
     if (!shown) return;
+    quadroTriage.setUndo(
+      recordTodoMoveUndo(item, transition, spawnedOccurrenceId),
+    );
     setFlash(
       movedBannerText(item.text, to),
-      () => void undoTaskMove(item.text, transition, spawnedOccurrenceId),
+      () => void undoBoardMove(),
       t("Undo"),
     );
     await loadTasks();
+    if (!shown) return;
+    if (opts?.restoreFocus && area === "quadro") {
+      const nextFocus = resolveAfterMoveFocus(
+        previousColumns,
+        quadroColumnsList(),
+        triageKey,
+      );
+      if (nextFocus) focusQuadroCard(nextFocus, true);
+    }
   }
 
-  async function undoTaskMove(
-    title: string,
-    transition: TodoColumnTransition,
-    spawnedOccurrenceId: string | null,
-  ) {
+  async function undoTaskMove(entry: PendingTodoMoveUndo) {
     if (busy || !shown) return;
     busy = true;
     st.quadroActionError = "";
     draw();
     try {
-      await undoTodoColumnTransition({ ...transition, spawnedOccurrenceId });
+      await undoTodoColumnTransition(entry);
     } catch (err) {
       busy = false;
       if (!shown) return;
@@ -7203,8 +7255,13 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
     busy = false;
     if (!shown) return;
-    setFlash(undoneBannerText(title, transition.from));
+    quadroTriage.clearUndo();
+    setFlash(undoneBannerText(entry.title, entry.from));
     await loadTasks();
+    if (!shown) return;
+    if (area === "quadro") {
+      focusQuadroCard(todoTriageId(entry.taskId), true);
+    }
   }
 
   /** "Concluir": o aviso traz "Desfazer", que reabre a tarefa (e remove ocorrência futura se recorrente). */
