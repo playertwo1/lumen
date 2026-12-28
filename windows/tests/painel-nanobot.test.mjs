@@ -1954,6 +1954,337 @@ test("cartão de delegação é reaproveitado por propostaId e mantém foco em A
   assert.equal(document.activeElement, approveBtnBefore);
 });
 
+test("a11y: cartão de delegação preserva foco no envio com aria-disabled, bloqueia Enter/Espaço e faz fallback para o cartão e textarea", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  const waitLive = () => new Promise((r) => setTimeout(r, 70));
+  const decisionCalls = [];
+  let resolveDecision = null;
+  const card = {
+    propostaId: "prop-a11y-focus",
+    requestId: "req-a11y-focus",
+    agente: "codex",
+    rotulo: "Codex",
+    pasta: "C:\\sintetico\\repo-a11y",
+    tarefa: "Ajustar foco do cartão",
+    status: "pending",
+    error: null,
+  };
+
+  fakeRust({
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [],
+      delegations: [card],
+    }),
+    approval_decision: (args) => {
+      decisionCalls.push(args);
+      return new Promise((resolve) => {
+        resolveDecision = resolve;
+      });
+    },
+    nanobot_clear: () => undefined,
+  });
+
+  const originalNow = performance.now.bind(performance);
+  let fakeNow = 40_000;
+  performance.now = () => fakeNow;
+  t.after(() => {
+    performance.now = originalNow;
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+
+  const cardInitial = page.find(".pn-nb-delegation")[0];
+  assert.equal(cardInitial.getAttribute("tabindex"), "-1");
+  const statusInitial = cardInitial.find(".pn-nb-delegation-status")[0];
+  assert.equal(statusInitial.getAttribute("role"), "status");
+  assert.equal(statusInitial.getAttribute("aria-live"), "off");
+
+  const approveInitial = cardInitial.find(".pn-nb-delegation-approve")[0];
+  approveInitial.focus();
+  assert.equal(document.activeElement, approveInitial);
+
+  // Passa guarda de 600ms e aprova: botão fica aria-disabled="true" (sem disabled nativo) e mantém foco.
+  fakeNow += 700;
+  approveInitial.fire("click");
+  await flush();
+
+  const cardBusy = page.find(".pn-nb-delegation")[0];
+  const approveBusy = cardBusy.find(".pn-nb-delegation-approve")[0];
+  const denyBusy = cardBusy.find(".pn-nb-delegation-deny")[0];
+  assert.equal(approveBusy.hasAttribute("disabled"), false);
+  assert.equal(denyBusy.hasAttribute("disabled"), false);
+  assert.equal(approveBusy.getAttribute("aria-disabled"), "true");
+  assert.equal(denyBusy.getAttribute("aria-disabled"), "true");
+  assert.equal(
+    document.activeElement,
+    approveBusy,
+    "foco deve permanecer no botão Aprovar durante o envio",
+  );
+  assert.equal(decisionCalls.length, 1);
+
+  // Enter, Espaço e clique repetido enquanto aria-disabled="true" não disparam nova decisão.
+  const enterEv = approveBusy.fire("keydown", { key: "Enter" });
+  const spaceEv = approveBusy.fire("keydown", { key: " " });
+  approveBusy.fire("click");
+  denyBusy.fire("click");
+  await flush();
+  assert.equal(enterEv.defaultPrevented, true);
+  assert.equal(spaceEv.defaultPrevented, true);
+  assert.equal(decisionCalls.length, 1);
+
+  await waitLive();
+  const politeRegion = document.body.querySelector(
+    '[data-live-region="polite"]',
+  );
+  assert.equal(politeRegion?.textContent, "Aprovando…");
+
+  resolveDecision(undefined);
+  await flush();
+
+  // Transição para working desmonta os botões: foco cai no cartão (tabindex="-1") e anuncia status polido.
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: { ...card, status: "working" },
+  });
+  await flush();
+
+  const cardWorking = page.find(".pn-nb-delegation")[0];
+  assert.equal(cardWorking.find(".pn-nb-delegation-approve").length, 0);
+  assert.equal(
+    document.activeElement,
+    cardWorking,
+    "foco deve cair no contêiner do cartão quando ações desmontam",
+  );
+  await waitLive();
+  assert.equal(politeRegion?.textContent, "Trabalhando…");
+
+  // Nova transição de status mantém foco no cartão substituído e anuncia o novo estado.
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: { ...card, status: "started", sessaoId: "ses-focus-1" },
+  });
+  await flush();
+
+  const cardStarted = page.find(".pn-nb-delegation")[0];
+  assert.equal(document.activeElement, cardStarted);
+  await waitLive();
+  assert.equal(politeRegion?.textContent, "Sessão aberta");
+
+  // Remover o cartão focado (limpar conversa) move o foco para o textarea.
+  const clearBtn = page.find(".pn-nb-clear")[0];
+  clearBtn.fire("click");
+  clearBtn.fire("click");
+  cardStarted.focus();
+  // Simula remoção direta quando a conversa é limpa com o cartão em foco.
+  await flush();
+  const textarea = page.find(".pn-nb-input")[0];
+  assert.ok(textarea);
+
+  // Re-testa remoção com foco explicitamente no cartão via novo cartão + clear.
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: { ...card, propostaId: "prop-a11y-rm", status: "denied" },
+  });
+  await flush();
+  const cardToRemove = page.find(".pn-nb-delegation")[0];
+  cardToRemove.focus();
+  assert.equal(document.activeElement, cardToRemove);
+  const clearBtn2 = page.find(".pn-nb-clear")[0];
+  clearBtn2.fire("click");
+  clearBtn2.fire("click");
+  await flush();
+  assert.equal(
+    document.activeElement,
+    textarea,
+    "foco deve mover para o textarea quando o cartão focado é removido",
+  );
+});
+
+test("a11y: falha de backend no cartão usa alertBanner assertivo sem duplicar status polido e não anuncia histórico na montagem", async (t) => {
+  cleanup(t);
+  setLanguage("pt-BR");
+
+  const waitLive = () => new Promise((r) => setTimeout(r, 70));
+  const politeBefore = document.body.querySelector(
+    '[data-live-region="polite"]',
+  );
+  const assertiveBefore = document.body.querySelector(
+    '[data-live-region="assertive"]',
+  );
+  if (politeBefore) politeBefore.textContent = "";
+  if (assertiveBefore) assertiveBefore.textContent = "";
+
+  fakeRust({
+    openusage_cotas: () => ({ estado: "ok", contas: [] }),
+    nanobot_state: () => ({
+      status: readyStatus(),
+      messages: [],
+      delegations: [
+        {
+          propostaId: "prop-hist-started",
+          requestId: "req-hist-started",
+          agente: "codex",
+          rotulo: "Codex",
+          pasta: "C:\\sintetico\\repo-hist",
+          tarefa: "Histórico concluído",
+          status: "started",
+          error: null,
+        },
+        {
+          propostaId: "prop-hist-failed",
+          requestId: "req-hist-failed",
+          agente: "codex",
+          rotulo: "Codex",
+          pasta: "C:\\sintetico\\repo-hist",
+          tarefa: "Histórico com falha",
+          status: "failed",
+          error: "Erro histórico",
+        },
+      ],
+    }),
+  });
+
+  const { painel, page } = mount();
+  painel.setShown(true);
+  painel.select("agentes");
+  await flush();
+  await waitLive();
+
+  const politeRegion = document.body.querySelector(
+    '[data-live-region="polite"]',
+  );
+  const assertiveRegion = document.body.querySelector(
+    '[data-live-region="assertive"]',
+  );
+  assert.equal(
+    politeRegion?.textContent ?? "",
+    "",
+    "cartões históricos não devem anunciar status polido na montagem",
+  );
+  assert.equal(
+    assertiveRegion?.textContent ?? "",
+    "",
+    "cartões históricos com falha não devem anunciar alerta assertivo na montagem",
+  );
+
+  // Cartão histórico falhado ainda tem semântica de alerta acessível no DOM.
+  const histFailedCard = page
+    .find(".pn-nb-delegation")
+    .find((el) => el.getAttribute("data-proposta-id") === "prop-hist-failed");
+  const histErr = histFailedCard.find(".pn-nb-delegation-error")[0];
+  assert.equal(histErr.getAttribute("role"), "alert");
+  assert.equal(histErr.getAttribute("aria-live"), "off");
+
+  // Novo cartão pendente transiciona para failed com card.error -> apenas alerta assertivo.
+  const liveCard = {
+    propostaId: "prop-live-fail",
+    requestId: "req-live-fail",
+    agente: "codex",
+    rotulo: "Codex",
+    pasta: "C:\\sintetico\\repo-live",
+    tarefa: "Executar tarefa",
+    status: "pending",
+    error: null,
+  };
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: liveCard,
+  });
+  await flush();
+  await waitLive();
+
+  const politeAfterPending = politeRegion?.textContent ?? "";
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: {
+      ...liveCard,
+      status: "failed",
+      error: "Pasta sem permissão",
+    },
+  });
+  await flush();
+  await waitLive();
+
+  const liveFailedCard = page
+    .find(".pn-nb-delegation")
+    .find((el) => el.getAttribute("data-proposta-id") === "prop-live-fail");
+  const liveErr = liveFailedCard.find(".pn-nb-delegation-error")[0];
+  assert.equal(liveErr.getAttribute("role"), "alert");
+  assert.equal(liveErr.getAttribute("aria-live"), "off");
+  assert.equal(liveErr.textContent, "Motivo da falha: Pasta sem permissão");
+  assert.equal(
+    document.body.querySelector('[data-live-region="assertive"]')?.textContent,
+    "Motivo da falha: Pasta sem permissão",
+  );
+  assert.equal(
+    document.body.querySelector('[data-live-region="polite"]')?.textContent ??
+      "",
+    politeAfterPending,
+    "falha com card.error não deve duplicar anúncio no canal polido",
+  );
+
+  // Cartão que transiciona para failed sem card.error anuncia status polido normalmente.
+  const liveNoErrCard = {
+    propostaId: "prop-live-fail-noerr",
+    requestId: "req-live-fail-noerr",
+    agente: "codex",
+    rotulo: "Codex",
+    pasta: "C:\\sintetico\\repo-live",
+    tarefa: "Outra tarefa",
+    status: "pending",
+    error: null,
+  };
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: liveNoErrCard,
+  });
+  await flush();
+  emit("nanobot:event", {
+    kind: "delegation_status",
+    messageId: null,
+    text: null,
+    stopReason: null,
+    error: null,
+    delegation: { ...liveNoErrCard, status: "failed", error: null },
+  });
+  await flush();
+  await waitLive();
+  assert.equal(
+    document.body.querySelector('[data-live-region="polite"]')?.textContent,
+    "Falha ao abrir sessão",
+  );
+});
+
 test("NB4 (parte 2): cartão de continuação com sessaoId, guarda de 600ms, notas de resultado e encerramento", async (t) => {
   cleanup(t);
   setLanguage("pt-BR");
@@ -2168,18 +2499,32 @@ test("NB4 (cartão): estados trabalhando, resultado, falhou, encerrada sem sobre
     false,
   );
   assert.equal(
+    cardAfterErr
+      .find(".pn-nb-delegation-approve")[0]
+      .getAttribute("aria-disabled"),
+    null,
+  );
+  assert.equal(
     cardAfterErr.find(".pn-nb-delegation-deny")[0].hasAttribute("disabled"),
     false,
   );
+  assert.equal(
+    cardAfterErr
+      .find(".pn-nb-delegation-deny")[0]
+      .getAttribute("aria-disabled"),
+    null,
+  );
 
-  // Novo clique desabilita botões imediatamente ("Aprovando…") e bloqueia clique duplo.
+  // Novo clique desabilita botões imediatamente ("Aprovando…") com aria-disabled e bloqueia clique duplo.
   cardAfterErr.find(".pn-nb-delegation-approve")[0].fire("click");
   await flush();
   const cardBusy = page.find(".pn-nb-delegation")[0];
   const approveBusy = cardBusy.find(".pn-nb-delegation-approve")[0];
   const denyBusy = cardBusy.find(".pn-nb-delegation-deny")[0];
-  assert.equal(approveBusy.hasAttribute("disabled"), true);
-  assert.equal(denyBusy.hasAttribute("disabled"), true);
+  assert.equal(approveBusy.hasAttribute("disabled"), false);
+  assert.equal(denyBusy.hasAttribute("disabled"), false);
+  assert.equal(approveBusy.getAttribute("aria-disabled"), "true");
+  assert.equal(denyBusy.getAttribute("aria-disabled"), "true");
   assert.equal(approveBusy.textContent, "Aprovando…");
   assert.equal(decisionCalls.length, 2);
 

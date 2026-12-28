@@ -172,6 +172,7 @@ function delegationCard(
     card: NanobotDelegationCard,
     decision: NanobotDelegationDecision,
   ) => void,
+  options?: { silentFailure?: boolean },
 ): HTMLElement {
   const statusLabel = delegationStatusLabel(card);
   const submitting =
@@ -199,6 +200,12 @@ function delegationCard(
     if (performance.now() - card.shownAt < DELEGATION_CLICK_GUARD_MS) return;
     onDecide(card, decision);
   };
+  const guardDisabledKey = (ev: Event) => {
+    const key = (ev as KeyboardEvent).key;
+    if (submitting !== null && (key === "Enter" || key === " ")) {
+      ev.preventDefault();
+    }
+  };
 
   const actions =
     card.status === "pending"
@@ -209,24 +216,28 @@ function delegationCard(
             type: "button",
             class: "pn-btn pn-nb-delegation-deny",
             text: submitting === "deny" ? "Negando…" : "Negar",
-            disabled: submitting !== null,
+            "aria-disabled": submitting !== null ? "true" : undefined,
             onclick: guarded("deny"),
+            onkeydown: guardDisabledKey,
           }),
           h("button", {
             type: "button",
             class: "pn-btn primary pn-nb-delegation-approve",
             text: submitting === "allow" ? "Aprovando…" : "Aprovar",
-            disabled: submitting !== null,
+            "aria-disabled": submitting !== null ? "true" : undefined,
             onclick: guarded("allow"),
+            onkeydown: guardDisabledKey,
           }),
         )
       : null;
 
   const errorEl =
     card.status === "failed" && card.error
-      ? h("div", {
+      ? alertBanner({
           class: "pn-nb-delegation-error",
           text: `Motivo da falha: ${card.error}`,
+          dedupeKey: `nanobot-delegation-fail:${card.propostaId}`,
+          silent: options?.silentFailure,
         })
       : submitError
         ? alertBanner({
@@ -279,6 +290,7 @@ function delegationCard(
 
   const cardAttrs: Record<string, string> = {
     class: `pn-nb-delegation pn-nb-delegation-${card.status}`,
+    tabindex: "-1",
     "data-proposta-id": card.propostaId,
     "data-request-id": card.requestId,
     "data-status": card.status,
@@ -307,9 +319,11 @@ function delegationCard(
               text: "Risco alto",
             }),
       ),
-      h("span", {
+      statusBanner({
+        tag: "span",
         class: "pn-nb-delegation-status",
         text: statusLabel,
+        silent: true,
       }),
     ),
     h(
@@ -869,7 +883,10 @@ export function createNanobotPaneController(
   let emptyEl: HTMLElement | null = null;
   const messageNodes = new Map<string, HTMLElement>();
   let toolCallEls: HTMLElement[] = [];
-  const delegationNodes = new Map<string, { el: HTMLElement; sig: string }>();
+  const delegationNodes = new Map<
+    string,
+    { el: HTMLElement; sig: string; status: NanobotDelegationStatus }
+  >();
   const delegationDecisions = new Map<string, DelegationDecisionUi>();
   let streamingEl: HTMLElement | null = null;
   let streamingTextEl: HTMLElement | null = null;
@@ -886,6 +903,9 @@ export function createNanobotPaneController(
       error: null,
     });
     resetBannerDedupe(`nanobot-delegation-err:${card.propostaId}`, "assertive");
+    announce(decision === "allow" ? "Aprovando…" : "Negando…", {
+      politeness: "polite",
+    });
     syncMessages(currentState);
     try {
       const aceita = await NanobotBridge.approvalDecision(
@@ -1189,15 +1209,28 @@ export function createNanobotPaneController(
       state.delegations.length > 0 ||
       state.toolCalls.length > 0;
     if (!hasItems) {
+      const active = document.activeElement as HTMLElement | null;
+      const focusedRemovedDelegation =
+        active !== null &&
+        [...delegationNodes.values()].some((entry) =>
+          entry.el.contains(active),
+        );
       for (const el of messageNodes.values()) el.remove();
       messageNodes.clear();
       for (const el of toolCallEls) el.remove();
       toolCallEls = [];
-      for (const entry of delegationNodes.values()) entry.el.remove();
+      for (const [id, entry] of delegationNodes) {
+        resetBannerDedupe(`nanobot-delegation-err:${id}`, "assertive");
+        resetBannerDedupe(`nanobot-delegation-fail:${id}`, "assertive");
+        entry.el.remove();
+      }
       delegationNodes.clear();
       delegationDecisions.clear();
       removeStreamingBubble();
       ensureEmptyNotice();
+      if (focusedRemovedDelegation) {
+        textarea.focus();
+      }
       return;
     }
     removeEmptyNotice();
@@ -1226,11 +1259,21 @@ export function createNanobotPaneController(
         delegationDecisions.delete(reqId);
       }
     }
+    const activeBeforeRemove = document.activeElement as HTMLElement | null;
+    let removedFocusedDelegation = false;
     for (const [id, entry] of delegationNodes) {
       if (!nextDelegationIds.has(id)) {
+        if (activeBeforeRemove && entry.el.contains(activeBeforeRemove)) {
+          removedFocusedDelegation = true;
+        }
+        resetBannerDedupe(`nanobot-delegation-err:${id}`, "assertive");
+        resetBannerDedupe(`nanobot-delegation-fail:${id}`, "assertive");
         entry.el.remove();
         delegationNodes.delete(id);
       }
+    }
+    if (removedFocusedDelegation) {
+      textarea.focus();
     }
     const anchoredDelegations = new Map<string, HTMLElement[]>();
     const trailingDelegationEls: HTMLElement[] = [];
@@ -1240,30 +1283,47 @@ export function createNanobotPaneController(
       let entry = delegationNodes.get(card.propostaId);
       if (!entry) {
         entry = {
-          el: delegationCard(card, decisionUi, (c, d) => {
-            void decideDelegation(c, d);
-          }),
+          el: delegationCard(
+            card,
+            decisionUi,
+            (c, d) => {
+              void decideDelegation(c, d);
+            },
+            { silentFailure: true },
+          ),
           sig,
+          status: card.status,
         };
         delegationNodes.set(card.propostaId, entry);
       } else if (entry.sig !== sig) {
         const active = document.activeElement as HTMLElement | null;
-        const focusCls =
-          active && entry.el.contains(active)
-            ? active.classList.contains("pn-nb-delegation-approve")
-              ? ".pn-nb-delegation-approve"
-              : active.classList.contains("pn-nb-delegation-deny")
-                ? ".pn-nb-delegation-deny"
-                : null
-            : null;
+        const hadFocus = Boolean(active && entry.el.contains(active));
+        const focusCls = hadFocus
+          ? active?.classList.contains("pn-nb-delegation-approve")
+            ? ".pn-nb-delegation-approve"
+            : active?.classList.contains("pn-nb-delegation-deny")
+              ? ".pn-nb-delegation-deny"
+              : null
+          : null;
+        const prevStatus = entry.status;
         const nextEl = delegationCard(card, decisionUi, (c, d) => {
           void decideDelegation(c, d);
         });
         entry.el.replaceWith(nextEl);
-        if (focusCls) {
-          (nextEl.querySelector(focusCls) as HTMLElement | null)?.focus();
+        if (hadFocus) {
+          const target =
+            (focusCls
+              ? (nextEl.querySelector(focusCls) as HTMLElement | null)
+              : null) ?? nextEl;
+          target.focus();
         }
-        entry = { el: nextEl, sig };
+        if (
+          prevStatus !== card.status &&
+          !(card.status === "failed" && card.error)
+        ) {
+          announce(delegationStatusLabel(card), { politeness: "polite" });
+        }
+        entry = { el: nextEl, sig, status: card.status };
         delegationNodes.set(card.propostaId, entry);
       }
       if (card.afterMessageId && nextIds.has(card.afterMessageId)) {
