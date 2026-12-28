@@ -1,5 +1,15 @@
 # Changelog
 
+## Windows 0.9.8 — 28 de dezembro de 2026 *(Lumen; validação real pendente)*
+
+Lista em [windows-v0.9.8-notes.md](docs/arquivadas/releases/windows-v0.9.8-notes.md).
+
+- **Agentes:** Mission Control (MC03 a MC10) e nanobot na aba Agentes.
+- **Anotador e celular:** busca local, importação de Markdown e sync v1.1 de preferências, personas, notas e comentários.
+- **Painel:** WhatsApp com foto, mídia e transcrição; correção de "Sua atividade" no GitHub.
+- **Pró-ativo:** rotina por texto, vigia de palavra-chave em grupos e avisos reconciliados com os cartões.
+- **Interno:** desempenho, acessibilidade e consolidação das PRs #778 a #895.
+
 ## Windows 0.9.7 — 24 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Lista em [windows-v0.9.7-notes.md](docs/arquivadas/releases/windows-v0.9.7-notes.md).

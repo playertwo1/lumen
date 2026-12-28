@@ -1,6 +1,47 @@
 {
   "releases": [
     {
+      "version": "0.9.8",
+      "items": [
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Mission Control"
+          },
+          "detail": {
+            "pt-BR": "Reserve tarefas e delegue a agentes com a sua aprovação."
+          }
+        },
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Busca no Anotador"
+          },
+          "detail": {
+            "pt-BR": "Filtros, trechos destacados e importação de Markdown."
+          }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "Avisos em dia"
+          },
+          "detail": {
+            "pt-BR": "Descartar um cartão também encerra o aviso dele."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Mais leve e acessível"
+          },
+          "detail": {
+            "pt-BR": "Menos consumo nas animações e foco preservado."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.7",
       "items": [
         {
