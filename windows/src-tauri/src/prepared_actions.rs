@@ -2761,6 +2761,11 @@ pub async fn prepared_actions_execute(
                         (CardState::Failed, err, Some(proposal_id), None)
                     }
                 } else {
+                    if crate::proativo::dismiss_notice_silently(&format!(
+                        "sug:agenda:{proposal_id}"
+                    )) {
+                        let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
+                    }
                     (
                         CardState::Confirmed,
                         "Abrindo proposta na Agenda para você completar.".to_string(),
@@ -2769,6 +2774,9 @@ pub async fn prepared_actions_execute(
                     )
                 }
             } else {
+                if crate::proativo::dismiss_notice_silently(&format!("sug:agenda:{proposal_id}")) {
+                    let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
+                }
                 (
                     CardState::Confirmed,
                     "Abrindo proposta na Agenda para você completar.".to_string(),
