@@ -784,8 +784,8 @@ mod tests {
 
     #[test]
     fn isolado_nao_envia_cookie_ou_authorization_e_nao_repassa_set_cookie_entre_saltos() {
-        let enviadas: Rc<RefCell<Vec<(String, Vec<(String, String)>)>>> =
-            Rc::new(RefCell::new(Vec::new()));
+        type Enviada = (String, Vec<(String, String)>);
+        let enviadas: Rc<RefCell<Vec<Enviada>>> = Rc::new(RefCell::new(Vec::new()));
         let enviadas_ref = enviadas.clone();
 
         let (dec, leit) = tauri::async_runtime::block_on(ler_async_com(

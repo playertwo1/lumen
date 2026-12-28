@@ -1137,7 +1137,8 @@ mod tests {
             &mut doser,
             &modos,
             Contexto::Normal,
-            AGORA,
+            // 10h em São Paulo; `AGORA` cai às 5h, dentro do silêncio da noite.
+            AGORA + 5 * 3_600_000,
             10 * 60,
             crate::proativo::dose::tests::ZONE,
             crate::agenda::plano::QUIET,
