@@ -358,6 +358,34 @@ fn is_hidden_entry(entry: &std::fs::DirEntry) -> bool {
         .is_some_and(|name| name.starts_with('.'))
 }
 
+fn load_active_notes_from_dir(notes_root: &std::path::Path) -> Vec<Note> {
+    let mut loaded: Vec<Note> = Vec::new();
+    let Ok(entries) = std::fs::read_dir(notes_root) else {
+        return loaded;
+    };
+    for entry in entries.flatten() {
+        if is_hidden_entry(&entry) {
+            continue;
+        }
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(path.join("note.json")) else {
+            continue;
+        };
+        let Ok(mut note) = serde_json::from_str::<Note>(&text) else {
+            continue;
+        };
+        if note.deleted_at.is_some() {
+            note.deleted_at = None;
+            let _ = persist_note(&path, &note);
+        }
+        loaded.push(note);
+    }
+    loaded
+}
+
 fn load_trash_from_dir(trash_root: &std::path::Path, now: u64) -> Vec<Note> {
     let mut loaded: Vec<Note> = Vec::new();
     let Ok(entries) = std::fs::read_dir(trash_root) else {
@@ -374,7 +402,14 @@ fn load_trash_from_dir(trash_root: &std::path::Path, now: u64) -> Vec<Note> {
         let Ok(mut note) = serde_json::from_str::<Note>(&text) else {
             continue;
         };
-        let deleted_at = note.deleted_at.unwrap_or(note.start);
+        let deleted_at = match note.deleted_at {
+            Some(ts) => ts,
+            None => {
+                note.deleted_at = Some(now);
+                let _ = persist_note(&path, &note);
+                now
+            }
+        };
         if now.saturating_sub(deleted_at) >= TRASH_RETENTION_MS {
             let _ = std::fs::remove_dir_all(&path);
             continue;
@@ -483,19 +518,7 @@ pub fn reload_from_disk(app: &AppHandle) -> Result<(), String> {
     let Some(taker) = get(app) else {
         return Ok(());
     };
-    let mut loaded: Vec<Note> = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(folder()) {
-        for entry in entries.flatten() {
-            if is_hidden_entry(&entry) {
-                continue;
-            }
-            if let Ok(text) = std::fs::read_to_string(entry.path().join("note.json")) {
-                if let Ok(note) = serde_json::from_str::<Note>(&text) {
-                    loaded.push(note);
-                }
-            }
-        }
-    }
+    let mut loaded = load_active_notes_from_dir(&folder());
     loaded.sort_by_key(|a| std::cmp::Reverse(a.start));
     let trashed = load_trash_from_dir(&trash_folder(), now_ms());
     *taker.notes.lock_or_recover() = loaded;
@@ -756,19 +779,7 @@ pub fn setup(app: &AppHandle) {
 
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        let mut loaded: Vec<Note> = Vec::new();
-        if let Ok(entries) = std::fs::read_dir(folder()) {
-            for entry in entries.flatten() {
-                if is_hidden_entry(&entry) {
-                    continue;
-                }
-                if let Ok(text) = std::fs::read_to_string(entry.path().join("note.json")) {
-                    if let Ok(note) = serde_json::from_str::<Note>(&text) {
-                        loaded.push(note);
-                    }
-                }
-            }
-        }
+        let mut loaded = load_active_notes_from_dir(&folder());
         let loaded_trash = load_trash_from_dir(&trash_folder(), now_ms());
         // A call left recording or being written when Coucou last quit: written now.
         let unfinished: Vec<String> = loaded
@@ -3404,18 +3415,18 @@ fn move_note_to_trash(
 
     let src = notes_root.join(id);
     let dst = trash_folder_in(notes_root).join(id);
-    let had_src = src.exists();
-    if had_src {
-        move_dir(&src, &dst)
-            .map_err(|e| format!("Não foi possível mover a anotação para a Lixeira ({e})."))?;
-    }
-    if let Err(err) = persist_note(&dst, &draft) {
-        if had_src {
-            let _ = move_dir(&dst, &src);
+    if src.exists() {
+        persist_note(&src, &draft)
+            .map_err(|err| format!("Não foi possível salvar a anotação na Lixeira ({err})."))?;
+        if let Err(err) = move_dir(&src, &dst) {
+            let _ = persist_note(&src, &active[pos]);
+            return Err(format!(
+                "Não foi possível mover a anotação para a Lixeira ({err})."
+            ));
         }
-        return Err(format!(
-            "Não foi possível salvar a anotação na Lixeira ({err})."
-        ));
+    } else {
+        persist_note(&dst, &draft)
+            .map_err(|err| format!("Não foi possível salvar a anotação na Lixeira ({err})."))?;
     }
 
     active.remove(pos);
@@ -3547,7 +3558,7 @@ pub fn notes_restore(
         let mut trashed = taker.trashed.lock_or_recover();
         restore_note_from_trash(&folder(), &mut active, &mut trashed, &id)?
     };
-    crate::tasks::sync_hook_note_upsert(&app, &restored);
+    crate::tasks::sync_hook_note_restored(&app, &restored);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &restored.id);
     Ok(restored)
 }
@@ -6336,6 +6347,86 @@ mod trash_tests {
         assert_eq!(removed, 1);
         assert!(loaded.is_empty());
         assert!(!trash_root.join("n-r2").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_trash_without_deleted_at_does_not_purge_old_note() {
+        let root = temp_notes_root("missing-deleted-at");
+        let trash_root = trash_folder_in(&root);
+        let now = 2_000_000_000_000u64;
+
+        let mut old_note = sample_note("n-old-no-ts", "Antiga sem deleted_at", Status::Ready);
+        old_note.start = now - (TRASH_RETENTION_MS * 2);
+        old_note.deleted_at = None;
+        persist_note(&trash_root.join(&old_note.id), &old_note).unwrap();
+
+        let loaded = load_trash_from_dir(&trash_root, now);
+        assert_eq!(
+            loaded.len(),
+            1,
+            "note without deleted_at must not be purged"
+        );
+        assert_eq!(loaded[0].id, "n-old-no-ts");
+        assert_eq!(loaded[0].deleted_at, Some(now));
+        assert!(trash_root.join("n-old-no-ts").join("note.json").exists());
+
+        let disk_text =
+            std::fs::read_to_string(trash_root.join("n-old-no-ts").join("note.json")).unwrap();
+        let disk_note: Note = serde_json::from_str(&disk_text).unwrap();
+        assert_eq!(disk_note.deleted_at, Some(now));
+
+        // Expires normally 30 days after discovery.
+        let after_30d = load_trash_from_dir(&trash_root, now + TRASH_RETENTION_MS + 1);
+        assert!(after_30d.is_empty());
+        assert!(!trash_root.join("n-old-no-ts").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn load_active_clears_stale_deleted_at_after_crash() {
+        let root = temp_notes_root("stale-deleted-at");
+        let mut crashed = sample_note("n-crash", "Crash antes de mover", Status::Ready);
+        crashed.deleted_at = Some(1_750_000_000_000);
+        persist_note(&root.join(&crashed.id), &crashed).unwrap();
+
+        let loaded = load_active_notes_from_dir(&root);
+        assert_eq!(loaded.len(), 1);
+        assert_eq!(loaded[0].deleted_at, None);
+
+        let disk_text = std::fs::read_to_string(root.join("n-crash").join("note.json")).unwrap();
+        let disk_note: Note = serde_json::from_str(&disk_text).unwrap();
+        assert_eq!(disk_note.deleted_at, None);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn move_to_trash_rolls_back_deleted_at_when_move_fails() {
+        let root = temp_notes_root("rollback-move-fail");
+        let n1 = sample_note("n-fail", "Nota com erro ao mover", Status::Ready);
+        persist_note(&root.join(&n1.id), &n1).unwrap();
+        // Bloqueia a criação de `.trash` com um arquivo regular para forçar falha em `move_dir`.
+        std::fs::write(trash_folder_in(&root), b"not-a-dir").unwrap();
+
+        let mut active = vec![n1];
+        let mut trashed = Vec::new();
+        assert!(move_note_to_trash(
+            &root,
+            &mut active,
+            &mut trashed,
+            "n-fail",
+            1_750_000_000_000
+        )
+        .is_err());
+        assert_eq!(active.len(), 1);
+        assert!(trashed.is_empty());
+
+        let disk_text = std::fs::read_to_string(root.join("n-fail").join("note.json")).unwrap();
+        let disk_note: Note = serde_json::from_str(&disk_text).unwrap();
+        assert_eq!(disk_note.deleted_at, None);
 
         let _ = std::fs::remove_dir_all(&root);
     }

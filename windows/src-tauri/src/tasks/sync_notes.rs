@@ -412,6 +412,39 @@ impl NoteSyncStore {
         self.persist()?;
         Ok(was_synced)
     }
+
+    /// Remove a marca de exclusão (tombstone) de uma nota restaurada da Lixeira,
+    /// cancelando também eventual tombstone pendente na outbox.
+    pub fn clear_tombstone(
+        &mut self,
+        note_id: &str,
+        v11: &mut SyncV11Store,
+    ) -> Result<bool, String> {
+        let had_tombstone = self.state.tombstones.remove(note_id).is_some();
+        let removed_outbox = v11.remove_outbox_entity("note", note_id);
+        if removed_outbox {
+            v11.persist()?;
+        }
+        if had_tombstone {
+            self.persist()?;
+        }
+        Ok(had_tombstone || removed_outbox)
+    }
+
+    /// Restauração de nota da Lixeira:
+    /// - Remove o tombstone local (e eventual tombstone pendente na outbox).
+    /// - Reenfileira a nota com `version` maior que a do tombstone se ela estiver `Ready`
+    ///   e elegível para sync (já sincronizada anteriormente ou dentro da janela de 30 dias).
+    pub fn enqueue_note_restore(
+        &mut self,
+        note: &Note,
+        v11: &mut SyncV11Store,
+        device_id: &str,
+        now_ms: i64,
+    ) -> Result<bool, String> {
+        self.clear_tombstone(&note.id, v11)?;
+        self.enqueue_note_upsert(note, v11, device_id, now_ms)
+    }
 }
 
 #[cfg(test)]
@@ -898,6 +931,130 @@ mod tests {
         let mut task_store = crate::tasks::store::TaskStore::load_at(dir.clone());
         assert_eq!(handler.entity_type(), "note");
         assert!(!handler.apply(&env, 1, now_ms, &mut task_store).unwrap());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_clears_tombstone_and_reenqueues_note_with_higher_version() {
+        let dir = temp_dir("restore-sync");
+        let now_ms = 1_766_000_000_000i64;
+        let start_ms = (now_ms - 86_400 * 1000) as u64;
+        let note = make_note(
+            "note-restore",
+            "Nota restaurada",
+            start_ms,
+            Status::Ready,
+            Review::Kept,
+            "conteúdo preservado",
+        );
+
+        let mut v11 = SyncV11Store::load_at(dir.clone());
+        let mut ns = NoteSyncStore::load_at(dir.clone());
+
+        // 1) Envio inicial: version 1.
+        assert!(ns
+            .enqueue_note_upsert(&note, &mut v11, "dev-pc-01", now_ms)
+            .unwrap());
+        assert_eq!(v11.outbox().len(), 1);
+        assert_eq!(v11.outbox()[0].envelope.new_version, 1);
+
+        // 2) Excluir para a Lixeira grava tombstone version 2.
+        assert!(ns
+            .enqueue_note_delete("note-restore", &mut v11, "dev-pc-01", now_ms + 1_000)
+            .unwrap());
+        assert!(ns.is_deleted("note-restore"));
+        assert_eq!(v11.outbox().len(), 1);
+        assert_eq!(v11.outbox()[0].envelope.new_version, 2);
+        assert!(v11.outbox()[0]
+            .envelope
+            .payload
+            .get("deleted_at")
+            .and_then(|v| v.as_str())
+            .is_some());
+
+        // 3) Restaurar remove o tombstone e reenfileira a nota com version 3 (deleted_at: null).
+        assert!(ns
+            .enqueue_note_restore(&note, &mut v11, "dev-pc-01", now_ms + 2_000)
+            .unwrap());
+        assert!(!ns.is_deleted("note-restore"));
+        assert_eq!(v11.outbox().len(), 1);
+        let restored_env = &v11.outbox()[0].envelope;
+        assert_eq!(restored_env.entity_type, "note");
+        assert_eq!(restored_env.entity_id, "note-restore");
+        assert_eq!(restored_env.base_version, 2);
+        assert_eq!(restored_env.new_version, 3);
+        assert!(restored_env.payload["deleted_at"].is_null());
+        assert_eq!(restored_env.payload["title"], "Nota restaurada");
+
+        // 4) Edição posterior volta a sincronizar normalmente (version 4).
+        let mut edited = note.clone();
+        edited.title = "Nota restaurada e editada".into();
+        assert!(ns
+            .enqueue_note_upsert(&edited, &mut v11, "dev-pc-01", now_ms + 3_000)
+            .unwrap());
+        assert_eq!(v11.outbox().len(), 1);
+        assert_eq!(v11.outbox()[0].envelope.new_version, 4);
+        assert_eq!(
+            v11.outbox()[0].envelope.payload["title"],
+            "Nota restaurada e editada"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_after_sent_tombstone_and_clear_tombstone_when_unpaired() {
+        let dir = temp_dir("restore-sent-and-unpaired");
+        let now_ms = 1_766_000_000_000i64;
+        let old_start_ms = (now_ms - (INITIAL_WINDOW_MS + 5 * 86_400 * 1000)) as u64;
+        let old_note = make_note(
+            "note-old-synced",
+            "Antiga sincronizada",
+            old_start_ms,
+            Status::Ready,
+            Review::Kept,
+            "corpo",
+        );
+
+        let mut v11 = SyncV11Store::load_at(dir.clone());
+        let mut ns = NoteSyncStore::load_at(dir.clone());
+
+        // Nota antiga enviada via enqueue_older_notes (version 1) e depois apagada (version 2).
+        assert_eq!(
+            ns.enqueue_older_notes(
+                std::slice::from_ref(&old_note),
+                &mut v11,
+                "dev-pc-01",
+                now_ms
+            )
+            .unwrap(),
+            1
+        );
+        assert!(ns
+            .enqueue_note_delete("note-old-synced", &mut v11, "dev-pc-01", now_ms + 1_000)
+            .unwrap());
+        // Simula que o tombstone já foi enviado e removido da outbox.
+        assert!(v11.remove_outbox_entity("note", "note-old-synced"));
+        assert!(v11.outbox().is_empty());
+
+        // Restaurar deve reenfileirar mesmo sendo > 30 dias (pois já estava em synced_note_ids).
+        assert!(ns
+            .enqueue_note_restore(&old_note, &mut v11, "dev-pc-01", now_ms + 2_000)
+            .unwrap());
+        assert!(!ns.is_deleted("note-old-synced"));
+        assert_eq!(v11.outbox().len(), 1);
+        assert_eq!(v11.outbox()[0].envelope.base_version, 2);
+        assert_eq!(v11.outbox()[0].envelope.new_version, 3);
+        assert!(v11.outbox()[0].envelope.payload["deleted_at"].is_null());
+
+        // Nota apagada sem estar sincronizada (ex.: antes do pareamento): clear_tombstone limpa a marca.
+        assert!(!ns
+            .enqueue_note_delete("note-unpaired", &mut v11, "dev-pc-01", now_ms + 3_000)
+            .unwrap());
+        assert!(ns.is_deleted("note-unpaired"));
+        assert!(ns.clear_tombstone("note-unpaired", &mut v11).unwrap());
+        assert!(!ns.is_deleted("note-unpaired"));
 
         let _ = fs::remove_dir_all(&dir);
     }
