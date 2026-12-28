@@ -13,6 +13,7 @@ import {
 } from "../../core/flow";
 import { announce, liveBannerSlot } from "../../core/live-region";
 import { userErrorText } from "../../core/user-error";
+import { createPrefsSaver } from "../prefs-save";
 import type { HubContext } from "../shell";
 import { mountFlowAssetChrome } from "../flow-transfer";
 import {
@@ -26,6 +27,8 @@ import {
   row,
   sectionNoticeSlot,
   select,
+  syncSelect,
+  syncToggle,
   textArea,
   textInput,
   toggle,
@@ -153,6 +156,7 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
     return result === "saved";
   };
 
+  const prefsSaver = createPrefsSaver(ctx);
   const perApp = h("div", {});
   const defaultSelectWrap = h("div", { class: "styles-default-select-wrap" });
   const defaultResetNote = liveBannerSlot({
@@ -163,17 +167,21 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
 
   const drawDefaultStyle = () => {
     clear(defaultSelectWrap);
-    defaultSelectWrap.append(
-      select(
-        styleOptions(modes),
-        ctx.status.prefs.defaultStyle,
-        (style) => {
-          defaultResetNote.clear();
-          void ctx.setPrefs((p) => (p.defaultStyle = style));
-        },
-        { labelledByRow: true },
-      ),
+    const defaultStyleSelect = select(
+      styleOptions(modes),
+      ctx.status.prefs.defaultStyle,
+      (style) => {
+        defaultResetNote.clear();
+        void prefsSaver.save({
+          change: (p) => {
+            p.defaultStyle = style;
+          },
+          rollback: (p) => syncSelect(defaultStyleSelect, p.defaultStyle),
+        });
+      },
+      { labelledByRow: true },
     );
+    defaultSelectWrap.append(defaultStyleSelect);
   };
 
   const drawApps = () => {
@@ -262,39 +270,60 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
   drawDefaultStyle();
   const defaultRow = row(t("Other apps"), null, defaultSelectWrap);
   defaultRow.children[0]?.append(defaultResetNote.el);
+  const cleanupToggle = toggle(
+    status.prefs.cleanup,
+    (on) => {
+      perApp.classList.toggle("dimmed", !on);
+      keyNote.classList.toggle("is-passive", !on);
+      void prefsSaver.save({
+        change: (p) => {
+          p.cleanup = on;
+        },
+        rollback: (p) => {
+          syncToggle(cleanupToggle, p.cleanup);
+          perApp.classList.toggle("dimmed", !p.cleanup);
+          keyNote.classList.toggle("is-passive", !p.cleanup);
+        },
+      });
+    },
+    { labelledByRow: true },
+  );
+  const cleanupEngineSelect = select(
+    cleanupOptions,
+    engine,
+    (next) => {
+      drawEngine(next);
+      void prefsSaver.save({
+        change: (p) => {
+          p.cleanupEngine = next;
+        },
+        rollback: (p) => {
+          const restored: SummaryEngine = cleanupOptions.some(
+            ([id]) => id === p.cleanupEngine,
+          )
+            ? p.cleanupEngine
+            : "claude";
+          syncSelect(cleanupEngineSelect, restored);
+          drawEngine(restored);
+        },
+      });
+    },
+    { labelledByRow: true },
+  );
   const stylesCard = card(
     row(
       "Limpar o texto ditado",
       t(
         "Removes the “um”, the repeats and the corrections you made while speaking, and fixes the punctuation.",
       ),
-      toggle(
-        status.prefs.cleanup,
-        (on) => {
-          void ctx.setPrefs((p) => (p.cleanup = on));
-          perApp.classList.toggle("dimmed", !on);
-          keyNote.classList.toggle("is-passive", !on);
-        },
-        { labelledByRow: true },
-      ),
+      cleanupToggle,
     ),
-    row(
-      "Quem faz a limpeza",
-      null,
-      select(
-        cleanupOptions,
-        engine,
-        (next) => {
-          drawEngine(next);
-          void ctx.setPrefs((p) => (p.cleanupEngine = next));
-        },
-        { labelledByRow: true },
-      ),
-    ),
+    row("Quem faz a limpeza", null, cleanupEngineSelect),
     keyNote,
     divider(),
     defaultRow,
     cleanupNote,
+    prefsSaver.errorEl,
   );
   stylesCard.dataset.anchor = "flow.styles";
   page.append(stylesCard);

@@ -3,7 +3,7 @@
 // aparece na ilha. Tudo por cliques: nada de digitar caminho, chave ou texto. O texto dos avisos fica só
 // na memória; aqui só se vê o nome dos apps e as chaves.
 
-import { Bridge, onEvent } from "../core/bridge";
+import { Bridge } from "../core/bridge";
 import { liveBannerSlot } from "../core/live-region";
 import {
   AVISOS_WINDOWS_COLOR,
@@ -14,7 +14,12 @@ import {
 } from "../core/avisos-windows";
 import { userErrorBanner } from "../core/user-error";
 import { clear, h } from "../views/dom";
-import { guardAsyncButton, labeledRow, setSwitch } from "./parts";
+import {
+  bindSettingsSection,
+  guardAsyncButton,
+  labeledRow,
+  setSwitch,
+} from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;
 
@@ -172,6 +177,13 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
     }),
   );
 
+  const stateBox = h("div", { class: "hub-state-slot" });
+  const accessBox = h(
+    "div",
+    { class: "stack-10" },
+    status.el,
+    h("div", { class: "row" }, allowBtn, privacyBtn),
+  );
   const section = h(
     "section",
     {},
@@ -185,28 +197,26 @@ export function avisosWindowsSection(host: AvisosSettingsHost): HTMLElement {
       class: "hint",
       text: "Veja na ilha as notificações do Telegram, Teams, Discord, do banco e de qualquer app, e copie um código de verificação com um clique.",
     }),
-    status.el,
-    h("div", { class: "row" }, allowBtn, privacyBtn),
+    stateBox,
+    accessBox,
     body,
   );
   body.style.display = "none";
 
-  const apply = (v: AvisosSettingsView | null) => {
-    if (!v) return;
-    view = v;
-    draw();
-  };
-  void Bridge.avisosWindowsSettings().then(apply);
-  let off: (() => void) | null = null;
-  void onEvent<AvisosSettingsView>("avisos-windows-settings", (v) => {
-    // Uma seção redesenhada (outra página, troca de idioma) deixa esta para trás.
-    if (!section.isConnected && view) {
-      off?.();
-      return;
-    }
-    apply(v);
-  }).then((unlisten) => {
-    off = unlisten;
+  bindSettingsSection<AvisosSettingsView>({
+    section,
+    stateBox,
+    enableRow: accessBox,
+    body,
+    event: "avisos-windows-settings",
+    load: () => Bridge.avisosWindowsSettings(),
+    onView: (v) => {
+      view = v;
+      draw();
+    },
+    errorTitle: "Não foi possível carregar os avisos do Windows",
+    errorDetail:
+      "Não foi possível ler as configurações dos avisos do Windows agora. Tente novamente.",
   });
   return section;
 }

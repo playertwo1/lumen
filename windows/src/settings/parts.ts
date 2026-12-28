@@ -16,6 +16,7 @@ import {
 } from "../views/a11y";
 import { clear, h, scrollableRegion, type Attrs } from "../views/dom";
 import { type Msg, t } from "../i18n/i18n";
+import { settingsState } from "./context";
 
 let nextFieldId = 0;
 
@@ -122,6 +123,98 @@ export function setSwitch(el: HTMLElement, on: boolean) {
   el.setAttribute("aria-checked", String(on));
 }
 
+export type SettingsEventUnlisten = () => void | Promise<void>;
+
+export type SettingsEventSubscribe = <T>(
+  event: string,
+  handler: (payload: T) => void,
+) => Promise<SettingsEventUnlisten>;
+
+export interface SettingsEventScopeOptions {
+  cleanups?: (() => void)[];
+  isDisconnected?: () => boolean;
+  onDispose?: () => void;
+  subscribe?: SettingsEventSubscribe;
+}
+
+export interface SettingsEventScope {
+  listen<T = unknown>(event: string, handler: (payload: T) => void): void;
+  dispose(): void;
+  isDisposed(): boolean;
+  isAlive(): boolean;
+}
+
+/**
+ * Race-safe Tauri event listener scope for settings sections.
+ * Registers `dispose` in `opts.cleanups` when provided, tolerates sync/async
+ * unlisten errors, and immediately unlistens if disposed before `subscribe`
+ * resolves.
+ */
+export function createSettingsEventScope(
+  opts: SettingsEventScopeOptions = {},
+): SettingsEventScope {
+  let disposed = false;
+  const unlisteners: SettingsEventUnlisten[] = [];
+  const subscribe: SettingsEventSubscribe = opts.subscribe ?? onEvent;
+
+  const safeUnlisten = (off: SettingsEventUnlisten | null | undefined) => {
+    if (!off) return;
+    try {
+      void Promise.resolve(off()).catch(() => {});
+    } catch {
+      // Ignore unlisten failures if the event plugin was already torn down.
+    }
+  };
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      opts.onDispose?.();
+    } finally {
+      const pending = unlisteners.splice(0, unlisteners.length);
+      for (const off of pending) safeUnlisten(off);
+    }
+  };
+
+  const isAlive = (): boolean => {
+    if (disposed) return false;
+    if (opts.isDisconnected?.()) {
+      dispose();
+      return false;
+    }
+    return true;
+  };
+
+  const listen = <T = unknown>(
+    event: string,
+    handler: (payload: T) => void,
+  ) => {
+    if (disposed) return;
+    void subscribe<T>(event, (payload) => {
+      if (!isAlive()) return;
+      handler(payload);
+    })
+      .then((off) => {
+        if (disposed) {
+          safeUnlisten(off);
+        } else {
+          unlisteners.push(off);
+        }
+      })
+      .catch(() => {});
+  };
+
+  opts.cleanups?.push(dispose);
+
+  return {
+    listen,
+    dispose,
+    isDisposed: () => disposed,
+    isAlive,
+  };
+}
+
 export interface BindSettingsSectionOptions<T> {
   section: HTMLElement;
   stateBox: HTMLElement;
@@ -133,6 +226,7 @@ export interface BindSettingsSectionOptions<T> {
   errorTitle: string;
   errorDetail: string;
   retryLabel?: string;
+  onDispose?: () => void;
   subscribe?: (
     event: string,
     handler: (payload: T) => void,
@@ -141,17 +235,38 @@ export interface BindSettingsSectionOptions<T> {
 
 /**
  * Manages a settings section's initial load, guarded retry/reload, errorState
- * fallback before the first valid view, and onEvent teardown once the section
- * is disconnected from the DOM.
+ * fallback before the first valid view, and deterministic pageCleanups teardown.
  */
 export function bindSettingsSection<T>(
   opts: BindSettingsSectionOptions<T>,
 ): () => Promise<void> {
   let hasView = false;
   let loading = false;
+  let disposed = false;
+  let unlisten: (() => void) | null = null;
+
+  const safeUnlisten = (off: (() => void) | null) => {
+    if (!off) return;
+    try {
+      void Promise.resolve(off()).catch(() => {});
+    } catch {
+      // Ignore unlisten failures if the event plugin was already torn down.
+    }
+  };
+
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    const off = unlisten;
+    unlisten = null;
+    safeUnlisten(off);
+    opts.onDispose?.();
+  };
+
+  settingsState.pageCleanups.push(dispose);
 
   const showLoadError = () => {
-    if (hasView) return;
+    if (disposed || hasView) return;
     opts.enableRow.style.display = "none";
     opts.body.style.display = "none";
     clear(opts.stateBox);
@@ -166,6 +281,7 @@ export function bindSettingsSection<T>(
   };
 
   const apply = (v: T | null) => {
+    if (disposed) return;
     if (!v) {
       showLoadError();
       return;
@@ -177,7 +293,7 @@ export function bindSettingsSection<T>(
   };
 
   const reload = async () => {
-    if (loading) return;
+    if (loading || disposed) return;
     loading = true;
     try {
       const v = await opts.load();
@@ -190,16 +306,20 @@ export function bindSettingsSection<T>(
   };
 
   void reload();
-  let off: (() => void) | null = null;
   const subscribe = opts.subscribe ?? onEvent;
   void subscribe(opts.event, (v) => {
+    if (disposed) return;
     if (!opts.section.isConnected && hasView) {
-      off?.();
+      dispose();
       return;
     }
     apply(v);
-  }).then((unlisten) => {
-    off = unlisten;
+  }).then((off) => {
+    if (disposed) {
+      safeUnlisten(off);
+    } else {
+      unlisten = off;
+    }
   });
 
   return reload;

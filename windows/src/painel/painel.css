@@ -3613,12 +3613,28 @@ button.pn-q-open:focus-visible {
 }
 
 .pn-q-task-card.is-done {
-  opacity: 0.72;
+  background: var(--muted-card-bg);
+  border-color: var(--muted-card-border);
 }
 
 .pn-q-task-card.is-done .pn-q-task-title {
   text-decoration: line-through;
-  color: var(--hub-secondary);
+  color: var(--muted-card-fg);
+}
+
+.pn-q-task-card.is-done .pn-q-task-title:hover,
+.pn-q-task-card.is-done .pn-q-task-title:focus-visible {
+  color: var(--hub-accent);
+}
+
+.pn-q-task-card.is-done .pn-q-due,
+.pn-q-task-card.is-done .pn-q-task-act {
+  color: var(--muted-card-meta);
+}
+
+.pn-q-task-card.is-done .pn-q-prio {
+  background: var(--muted-card-tag-bg);
+  color: var(--muted-card-meta);
 }
 
 .pn-q-task-card.is-editing {
@@ -4395,6 +4411,12 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   font: 400 13px/1.45 var(--hub-font);
 }
 
+.pn-nb-delegation:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
+  box-shadow: 0 0 0 var(--focus-ring-offset) var(--focus-ring-separator);
+}
+
 .pn-nb-delegation-pending {
   border-color: rgba(233, 154, 61, 0.42);
 }
@@ -4691,6 +4713,10 @@ fieldset.pn-dia-q-field > legend.pn-dia-q-label {
   flex-wrap: wrap;
   gap: 6px;
   align-items: center;
+}
+
+.pn-nb-delete-key-btn {
+  margin-left: auto;
 }
 
 .pn-nb-picker-msg {

@@ -72,7 +72,7 @@ const MOTION_LABEL: Record<MascotMotionMode, string> = {
 };
 
 export function personagensPage(container: HTMLElement, ctx: HubContext): void {
-  const page = el("div", "hub-page mv3-page");
+  const page = el("div", "mv3-page");
   page.append(
     ctx.hero(
       "personagens",
