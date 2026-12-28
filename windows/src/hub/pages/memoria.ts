@@ -665,8 +665,8 @@ export function memoriaSecao(ativa: () => boolean): {
       editor.close(false);
       fontesAviso.clear();
       criterioAviso.clear();
-      clear(fontesWrap);
-      clear(criterioWrap);
+      redrawPreservingFocus(fontesWrap, () => {});
+      redrawPreservingFocus(criterioWrap, () => {});
       bloqueio.show(
         t(
           "Memory blocked: the Windows key does not open the file. Nothing was deleted.",

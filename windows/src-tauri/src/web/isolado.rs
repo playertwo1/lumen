@@ -20,7 +20,6 @@ pub const MAX_REDIRECIONAMENTOS: usize = 5;
 const PRAZO_CONEXAO: Duration = Duration::from_secs(10);
 const PRAZO_TOTAL: Duration = Duration::from_secs(20);
 const MAX_CORPO: usize = 2 * 1024 * 1024;
-const MAX_LINHA: usize = 600;
 const USER_AGENT_GENERICO: &str = "Mozilla/5.0 (compatible; LeitorWeb/1.0)";
 const ACCEPT_GENERICO: &str =
     "text/html,application/xhtml+xml,text/plain,application/json,application/xml,text/xml;q=0.9,*/*;q=0.1";
@@ -234,7 +233,9 @@ fn limpar_texto_isolado(bruto: &str, tipo: TipoConteudo) -> (String, bool) {
     };
     let mut out = String::new();
     for linha in extraido.lines() {
-        let limpa = sanitize_external_text(linha, MAX_LINHA);
+        // Uma linha enorme (JSON numa linha só) estoura o total e a leitura sai parcial: cortar em
+        // silêncio esconderia mudanças depois do corte.
+        let limpa = sanitize_external_text(linha, super::leitura::MAX_TEXTO + 1);
         if limpa.is_empty() {
             continue;
         }
@@ -559,6 +560,15 @@ mod tests {
         assert!(!texto.contains("nao_deve_aparecer"));
         assert!(!texto.contains("comentario ignorado"));
         assert!(!texto.contains("Ative JS"));
+    }
+
+    #[test]
+    fn linha_longa_nao_e_cortada_em_silencio() {
+        let longa = format!("{} preco 10", "a ".repeat(2_000));
+        let (texto, cortado) = limpar_texto_isolado(&longa, TipoConteudo::TextoOuEstruturado);
+        assert!(texto.ends_with("preco 10") && !cortado);
+        let enorme = "a".repeat(super::super::leitura::MAX_TEXTO + 50);
+        assert!(limpar_texto_isolado(&enorme, TipoConteudo::TextoOuEstruturado).1);
     }
 
     #[test]

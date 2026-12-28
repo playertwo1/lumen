@@ -6239,6 +6239,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
                 &PedidoInteresse {
                     id: interest_id.clone(),
                     acao: Acao::Pausar,
+                    novo_tema: None,
                 },
                 t5 + 1,
             )

@@ -465,9 +465,12 @@ impl Vivo {
                 memoria::definir_aprendizado_fonte(estado, id, aprendizado);
                 Ok(())
             })?;
+        }
+        let fontes = listar_fontes(Some(aberto(cofre)?));
+        if atual != aprendizado {
             self.geracao += 1;
         }
-        Ok(listar_fontes(Some(aberto(cofre)?)))
+        Ok(fontes)
     }
 
     /// Lê o consentimento efetivo de uma fonte no estado cifrado sem criar arquivo novo se não existe.
