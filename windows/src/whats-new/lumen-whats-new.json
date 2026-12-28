@@ -1,6 +1,29 @@
 {
   "releases": [
     {
+      "version": "0.9.9",
+      "items": [
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Radar de sites públicos"
+          },
+          "detail": {
+            "pt-BR": "Acompanhe um trecho ou compare fontes, sem conta nem perfil do navegador."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Memória sob seu controle"
+          },
+          "detail": {
+            "pt-BR": "Escolha de quais fontes o Lumen aprende e esqueça por pessoa, assunto ou período."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.8",
       "items": [
         {

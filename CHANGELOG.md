@@ -1,5 +1,12 @@
 # Changelog
 
+## Windows 0.9.9 — em preparação *(Lumen; validação real pendente)*
+
+Lista em [windows-v0.9.9-notes.md](docs/arquivadas/releases/windows-v0.9.9-notes.md).
+
+- **Radar:** leitura isolada de sites públicos, acompanhamento de trecho e comparação entre fontes.
+- **Memória:** o dono escolhe de quais fontes o Lumen aprende e esquece por pessoa, assunto ou período.
+
 ## Windows 0.9.8 — 28 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Lista em [windows-v0.9.8-notes.md](docs/arquivadas/releases/windows-v0.9.8-notes.md).
