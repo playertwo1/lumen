@@ -528,7 +528,16 @@ pub(crate) fn is_notice_snoozed_in(
             format!("proativo:waiting:{notice_key}")
         }
         crate::proativo::dose::Kind::FollowUp if chat_id.starts_with("em-") => {
-            format!("proativo:email-followup:{chat_id}")
+            // A chave do cartão é por mensagem; a antiga, por conversa, ainda pode estar adiada.
+            if snoozed_hashes.contains(&decision_key_hash(&format!(
+                "proativo:email-followup:{chat_id}"
+            ))) {
+                return true;
+            }
+            let Some(rest) = notice_key.strip_prefix("cobrar:") else {
+                return false;
+            };
+            format!("proativo:email-followup:{rest}")
         }
         crate::proativo::dose::Kind::FollowUp if !notice_key.is_empty() => {
             format!("proativo:wa-followup:{notice_key}")
@@ -5822,7 +5831,7 @@ mod tests {
                 "c2",
             ),
             (
-                "proativo:email-followup:em-abc123",
+                "proativo:email-followup:em-abc123:em-msg1",
                 "cobrar:em-abc123:em-msg1",
                 crate::proativo::dose::Kind::FollowUp,
                 "em-abc123",
@@ -5855,6 +5864,13 @@ mod tests {
                 "aviso {notice_key} deveria constar como adiado"
             );
         }
+        // Outra mensagem da mesma conversa de e-mail é outra cobrança: não herda o adiamento.
+        assert!(!is_notice_snoozed_in(
+            "cobrar:em-abc123:em-msg2",
+            crate::proativo::dose::Kind::FollowUp,
+            "em-abc123",
+            &active
+        ));
         // Aviso não relacionado ou tipo sem cartão preparado não casa.
         assert!(!is_notice_snoozed_in(
             "espera:c9:m9",
