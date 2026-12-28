@@ -9,7 +9,7 @@
 import { isBusy, type UpdateStatus } from "../core/update";
 import type { BotStateName } from "../core/layout";
 import { mergedSeconds, type RecapHistory } from "../recap/summary";
-import { LUMEN_WINDOWS } from "../i18n/i18n";
+import { LUMEN_WINDOWS } from "../i18n/runtime";
 
 /** The icons an entry may use (the same names as the Mac's). */
 export const ICON_NAMES = [

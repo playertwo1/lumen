@@ -4,7 +4,7 @@
 // "Monday 8 am" are local time, and the webview knows the user's time zone.
 // No DOM, no Tauri: tests/recap.test.mjs runs it as it is.
 
-import { LUMEN_WINDOWS, N_, dayMonth, t } from "../i18n/i18n";
+import { LUMEN_WINDOWS, N_, dayMonth, t } from "../i18n/runtime";
 
 /** One finished turn, as recap.rs stores it. Times are Unix seconds. */
 export interface RecapTurn {

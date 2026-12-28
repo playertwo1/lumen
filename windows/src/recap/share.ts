@@ -9,7 +9,7 @@ import {
   weekRangeLabel,
   type WeeklySummary,
 } from "./summary";
-import { LUMEN_WINDOWS, PRODUCT_NAME, t } from "../i18n/i18n";
+import { LUMEN_WINDOWS, PRODUCT_NAME, t } from "../i18n/runtime";
 import { SCRIPT_FONTS } from "../core/fonts";
 
 export const SHARE_W = 1080;

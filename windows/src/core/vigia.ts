@@ -5,7 +5,7 @@
 
 import { ask, type AskResult } from "./ask";
 import type { PautaDia } from "./aba-dia";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 export type VigiaKind =
   | "message"

@@ -7,7 +7,7 @@ import { h, svg, clear, dot } from "./dom";
 import { ICONS } from "./icons";
 import { State } from "../core/state";
 import { formatTime } from "../core/spotify";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 // ── Optimistic playback actions ───────────────────────────────────────────────
 

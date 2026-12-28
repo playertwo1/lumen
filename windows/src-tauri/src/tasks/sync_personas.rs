@@ -13,8 +13,10 @@ use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
-use super::store::write_atomic;
-use super::sync::{new_uuid_v4, room_tag};
+use super::sync::new_uuid_v4;
+use super::sync_store_common::{
+    begin_room_change, load_json_state, persist_json_state, prune_tombstone_map,
+};
 use super::sync_v11::{EntityHandler, SyncV11Store};
 use crate::notes::default_personas::default_color_for_id;
 use crate::notes::personas::{
@@ -26,8 +28,6 @@ use crate::whatsapp::gateway::{iso_utc, rfc3339_ms};
 
 pub const PERSONAS_SYNC_SCHEMA_VERSION: u32 = 1;
 pub const PERSONAS_SYNC_FILENAME: &str = "sync_personas_v11.json";
-/// §9.3: marcas de exclusão ficam no mínimo 90 dias.
-pub const TOMBSTONE_RETENTION_MS: i64 = 90 * 86_400 * 1000;
 
 /// Callback opcional chamado quando uma persona local colide com um ID vindo do celular
 /// e é renomeada para `pc-<uuid>` (recebe `(old_id, new_id)`).
@@ -118,15 +118,12 @@ pub struct PersonaSyncStore {
 
 impl PersonaSyncStore {
     pub fn load_at(sync_dir: PathBuf, personas_dir: PathBuf) -> Self {
-        let _ = fs::create_dir_all(&sync_dir);
-        let path = sync_dir.join(PERSONAS_SYNC_FILENAME);
-        let mut state = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<PersonasSyncFileState>(&bytes).ok())
-            .unwrap_or_default();
-        if state.schema_version == 0 {
-            state.schema_version = PERSONAS_SYNC_SCHEMA_VERSION;
-        }
+        let state = load_json_state(
+            &sync_dir,
+            PERSONAS_SYNC_FILENAME,
+            PERSONAS_SYNC_SCHEMA_VERSION,
+            |s: &mut PersonasSyncFileState| &mut s.schema_version,
+        );
         Self {
             sync_dir,
             personas_dir,
@@ -135,8 +132,7 @@ impl PersonaSyncStore {
     }
 
     pub fn persist(&self) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
-        write_atomic(&self.sync_dir.join(PERSONAS_SYNC_FILENAME), &bytes)?;
+        persist_json_state(&self.sync_dir, PERSONAS_SYNC_FILENAME, &self.state)?;
         let guards = PersonaSyncGuards {
             synced_ids: self.state.synced_ids.iter().cloned().collect(),
             deleted_ids: self.state.tombstones.keys().cloned().collect(),
@@ -147,14 +143,15 @@ impl PersonaSyncStore {
     /// Detecta novo pareamento (§9.3): esquece versões e metadados anteriores,
     /// mas mantém dados locais e marcas de exclusão (tombstones >= 90d).
     pub fn ensure_room(&mut self, room: &str) -> Result<bool, String> {
-        let tag = room_tag(room);
-        if self.state.paired_room.as_deref() == Some(tag.as_str()) {
+        if !begin_room_change(
+            &mut self.state.paired_room,
+            &mut self.state.last_error,
+            room,
+        ) {
             return Ok(false);
         }
-        self.state.paired_room = Some(tag);
         self.state.entries.clear();
         self.state.pre_sync_backup_done = false;
-        self.state.last_error = None;
         self.persist()?;
         Ok(true)
     }
@@ -181,13 +178,7 @@ impl PersonaSyncStore {
 
     /// Remove tombstones com mais de 90 dias (§9.3).
     pub fn prune_old_tombstones(&mut self, now_ms: i64) -> usize {
-        let before = self.state.tombstones.len();
-        self.state.tombstones.retain(|_, tomb| {
-            rfc3339_ms(Some(&tomb.deleted_at))
-                .map(|ms| now_ms.saturating_sub(ms) <= TOMBSTONE_RETENTION_MS)
-                .unwrap_or(true)
-        });
-        before - self.state.tombstones.len()
+        prune_tombstone_map(&mut self.state.tombstones, now_ms, |tomb| &tomb.deleted_at)
     }
 
     fn ensure_pre_sync_backup(&mut self) -> Result<bool, String> {

@@ -23,8 +23,11 @@ import {
   lastWeeks,
   safeGitHubUrl,
   shortRepo,
+  stepContributionGrid,
   weekColumn,
   type ContributionDay,
+  type ContributionGrid,
+  type ContributionGridSlot,
   type GitHubActivity,
   type GitHubPR,
   type GitHubPulse,
@@ -74,7 +77,7 @@ import {
   type Triagem,
   type TriagemAberta,
 } from "../core/github-triagem";
-import { t, tl } from "../i18n/i18n";
+import { t, tl } from "../i18n/runtime";
 import { paneErrorView } from "./pane-error";
 
 const SEARCH_PATH =
@@ -284,10 +287,7 @@ function contributionGrid(
   activity: GitHubActivity,
   onSelectDay: (day: ContributionDay | null) => void,
 ): HTMLElement {
-  interface GridSlot {
-    col: number;
-    row: number;
-    day: ContributionDay;
+  interface GridSlot extends ContributionGridSlot {
     el: HTMLButtonElement;
   }
 
@@ -307,6 +307,7 @@ function contributionGrid(
 
   const columns: (GridSlot | null)[][] = [];
   const flatDays: GridSlot[] = [];
+  const gridModel: ContributionGrid<GridSlot> = { columns, flatDays };
 
   for (let col = 0; col < weeks.length; col++) {
     const days = weekColumn(weeks[col]);
@@ -384,23 +385,6 @@ function contributionGrid(
     }
   };
 
-  const nearestInColumn = (col: number, targetRow: number): GridSlot | null => {
-    const slots = columns[col];
-    if (!slots) return null;
-    if (slots[targetRow]) return slots[targetRow];
-    let best: GridSlot | null = null;
-    let bestDist = Infinity;
-    for (const s of slots) {
-      if (!s) continue;
-      const d = Math.abs(s.row - targetRow);
-      if (d < bestDist) {
-        best = s;
-        bestDist = d;
-      }
-    }
-    return best;
-  };
-
   for (const slot of flatDays) {
     slot.el.addEventListener("pointerenter", () => {
       setActive(slot);
@@ -436,49 +420,16 @@ function contributionGrid(
       pinned ??
       tabStop ??
       flatDays[flatDays.length - 1];
-    let next: GridSlot | null = null;
+    const next = stepContributionGrid(gridModel, cur, e.key);
+    if (next) {
+      e.preventDefault();
+      moveTabStop(next);
+      setActive(next);
+      next.el.focus();
+      return;
+    }
 
     switch (e.key) {
-      case "ArrowRight": {
-        for (let c = cur.col + 1; c < columns.length; c++) {
-          const candidate = nearestInColumn(c, cur.row);
-          if (candidate) {
-            next = candidate;
-            break;
-          }
-        }
-        next = next ?? cur;
-        break;
-      }
-      case "ArrowLeft": {
-        for (let c = cur.col - 1; c >= 0; c--) {
-          const candidate = nearestInColumn(c, cur.row);
-          if (candidate) {
-            next = candidate;
-            break;
-          }
-        }
-        next = next ?? cur;
-        break;
-      }
-      case "ArrowDown": {
-        const idx = flatDays.indexOf(cur);
-        next = flatDays[Math.min(flatDays.length - 1, idx + 1)];
-        break;
-      }
-      case "ArrowUp": {
-        const idx = flatDays.indexOf(cur);
-        next = flatDays[Math.max(0, idx - 1)];
-        break;
-      }
-      case "Home": {
-        next = flatDays[0];
-        break;
-      }
-      case "End": {
-        next = flatDays[flatDays.length - 1];
-        break;
-      }
       case "Enter":
       case " ": {
         e.preventDefault();
@@ -503,11 +454,6 @@ function contributionGrid(
       default:
         return;
     }
-
-    e.preventDefault();
-    moveTabStop(next);
-    setActive(next);
-    next.el.focus();
   });
 
   return h("div", { class: "pn-grid-wrap" }, months, grid);

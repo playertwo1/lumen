@@ -632,6 +632,7 @@ pub fn spec_from_acao(
                     todo_id: None,
                 },
             },
+            policy_target: None,
         }),
         AcaoProposta::RascunhoWhatsapp { destino, rascunho } => {
             let chat_id = resolved_id.filter(|id| is_canonical_whatsapp_card_id(id))?;
@@ -650,6 +651,7 @@ pub fn spec_from_acao(
                     draft: rascunho.clone(),
                     promise_id: None,
                 },
+                policy_target: None,
             })
         }
         AcaoProposta::RascunhoEmail {
@@ -673,6 +675,7 @@ pub fn spec_from_acao(
                     subject: assunto.clone(),
                     draft: Some(rascunho.clone()),
                 },
+                policy_target: None,
             })
         }
     }

@@ -288,7 +288,7 @@ import {
   WHATSAPP_ID,
   WhatsApp,
 } from "../core/whatsapp";
-import { t, tl } from "../i18n/i18n";
+import { t, tl } from "../i18n/runtime";
 import { pruneMiniBots } from "../mochi/minibots";
 import {
   getFocusable,

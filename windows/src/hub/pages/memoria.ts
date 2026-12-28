@@ -10,7 +10,7 @@ import {
   redrawPreservingFocus,
 } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
-import { t } from "../../i18n/i18n";
+import { t } from "../../i18n/runtime";
 import {
   filtrarItensMemoria,
   type FonteMemoria,

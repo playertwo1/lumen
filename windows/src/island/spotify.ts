@@ -8,7 +8,7 @@ import { Bridge, onEvent } from "../core/bridge";
 import { pillDefinition } from "../core/pills";
 import { MUSIC_IDS, Spotify, isAd, type SpotifyState } from "../core/spotify";
 import { State } from "../core/state";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 export interface SpotifyHost {
   /** Compact island from hidden, no peek sound. */

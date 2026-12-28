@@ -4,7 +4,7 @@
 
 import { MochiBridge, type McpAgentStatus } from "../core/bridge";
 import { DIFF_REVIEW_TEXT, diffItemSection, diffManagedBlock } from "./parts";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 const TEXT = {
   get title() {

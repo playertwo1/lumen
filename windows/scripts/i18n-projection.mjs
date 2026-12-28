@@ -28,6 +28,8 @@ const unquoteSingle = (s) => s.replace(/\\'/g, "'").replace(/\\\\/g, "\\");
 
 const IMPORT_RE =
   /(?:import|export)\s+(?!type\b)(?:[^;"']*\s+from\s+)?["']([^"']+)["']/g;
+const DYNAMIC_IMPORT_RE =
+  /(?:typeof\s+|:\s*|<\s*)?\bimport\(\s*["']([^"']+)["']\s*\)/g;
 
 function stripCommentLines(text) {
   return text
@@ -57,8 +59,13 @@ function resolveRelativeSource(fromFile, specifier) {
   return null;
 }
 
-/** Collects all static TypeScript/JavaScript source files reachable from `entryFile`. */
-export function collectGraphFiles(entryFile) {
+/**
+ * Collects TypeScript/JavaScript source files reachable from `entryFile`.
+ * Follows static imports by default; pass `{ followDynamic: true }` to also
+ * follow runtime dynamic `import("...")` specifiers.
+ */
+export function collectGraphFiles(entryFile, options = {}) {
+  const { followDynamic = false } = options;
   const visited = new Set();
   const queue = [resolve(entryFile)];
   while (queue.length > 0) {
@@ -70,6 +77,13 @@ export function collectGraphFiles(entryFile) {
     for (const match of text.matchAll(IMPORT_RE)) {
       const target = resolveRelativeSource(file, match[1]);
       if (target && !visited.has(target)) queue.push(target);
+    }
+    if (followDynamic) {
+      for (const match of text.matchAll(DYNAMIC_IMPORT_RE)) {
+        if (/^(?:typeof\b|:|<)/.test(match[0])) continue;
+        const target = resolveRelativeSource(file, match[1]);
+        if (target && !visited.has(target)) queue.push(target);
+      }
     }
   }
   return [...visited].sort();
@@ -98,10 +112,10 @@ export function extractKeysFromSource(sourceText) {
   return keys;
 }
 
-/** Collects all literal translation keys reachable from `entryFile`'s static import graph. */
-export function collectEntryKeys(entryFile) {
+/** Collects all literal translation keys reachable from `entryFile`'s import graph. */
+export function collectEntryKeys(entryFile, options = {}) {
   const keys = new Set();
-  const files = collectGraphFiles(entryFile);
+  const files = collectGraphFiles(entryFile, options);
   for (const file of files) {
     if (!/\.(?:[cm]?[jt]s|tsx)$/.test(file)) continue;
     for (const key of extractKeysFromSource(readFileSync(file, "utf8"))) {
@@ -133,17 +147,18 @@ export function scopeCatalog({ mac, extra, keys, keep = WINDOWS_LANGUAGES }) {
   return { strings };
 }
 
-/** Builds a scoped, projected catalog for a lightweight window entrypoint. */
+/** Builds a scoped, projected catalog for a window entrypoint. */
 export function buildScopedCatalog(
   entryFile,
   windowsDir,
   keep = WINDOWS_LANGUAGES,
+  options = {},
 ) {
   const macPath = join(windowsDir, "src/i18n/strings.json");
   const extraPath = join(windowsDir, "src/i18n/extra.json");
   const mac = JSON.parse(readFileSync(macPath, "utf8"));
   const extra = JSON.parse(readFileSync(extraPath, "utf8"));
-  const { files, keys } = collectEntryKeys(entryFile);
+  const { files, keys } = collectEntryKeys(entryFile, options);
   return {
     catalog: scopeCatalog({ mac, extra, keys, keep }),
     files: [...files, macPath, extraPath],

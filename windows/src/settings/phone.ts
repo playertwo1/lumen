@@ -21,7 +21,7 @@ import { h } from "../views/dom";
 import { liveBannerSlot } from "../core/live-region";
 import { showUserErrorInSlot, userErrorText } from "../core/user-error";
 import { anchor } from "../hub/ui";
-import { t, tl } from "../i18n/i18n";
+import { t, tl } from "../i18n/runtime";
 import { setSwitch, textField } from "./parts";
 
 type Toggle = (on: boolean, onChange: (v: boolean) => void) => HTMLElement;

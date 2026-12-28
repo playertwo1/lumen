@@ -1,9 +1,9 @@
 // Catalog-agnostic i18n runtime shared by every window.
 //
-// Full-featured windows (index.html, settings.html) import src/i18n/i18n.ts,
-// which registers the complete strings.json + extra.json catalogs. Lightweight
-// windows (pill.html, lumen.html) import this module directly and register only
-// their build-time scoped catalog.
+// Each browser window (index.html, settings.html, pill.html, lumen.html)
+// imports this module and registers only its build-time scoped catalog via
+// `virtual:i18n-scope/*`. Node tests and the synthetic harness import
+// src/i18n/i18n.ts to register the complete strings.json + extra.json catalogs.
 
 export const LANGUAGE_CODES = [
   "en",

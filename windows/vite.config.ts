@@ -6,9 +6,26 @@ import {
   projectCatalog,
 } from "./scripts/i18n-projection.mjs";
 
-const SCOPED_I18N_ENTRIES: Record<string, string> = {
-  "virtual:i18n-scope/pill": resolve(__dirname, "src/pill/main.ts"),
-  "virtual:i18n-scope/lumen": resolve(__dirname, "src/desktop/main.ts"),
+const SCOPED_I18N_ENTRIES: Record<
+  string,
+  { entry: string; followDynamic: boolean }
+> = {
+  "virtual:i18n-scope/pill": {
+    entry: resolve(__dirname, "src/pill/main.ts"),
+    followDynamic: false,
+  },
+  "virtual:i18n-scope/lumen": {
+    entry: resolve(__dirname, "src/desktop/main.ts"),
+    followDynamic: false,
+  },
+  "virtual:i18n-scope/island": {
+    entry: resolve(__dirname, "src/main.ts"),
+    followDynamic: true,
+  },
+  "virtual:i18n-scope/settings": {
+    entry: resolve(__dirname, "src/settings/main.ts"),
+    followDynamic: true,
+  },
 };
 
 export default defineConfig({
@@ -51,9 +68,14 @@ export default defineConfig({
       },
       load(id) {
         if (!id.startsWith("\0")) return null;
-        const entry = SCOPED_I18N_ENTRIES[id.slice(1)];
-        if (!entry) return null;
-        const { catalog, files } = buildScopedCatalog(entry, __dirname);
+        const scope = SCOPED_I18N_ENTRIES[id.slice(1)];
+        if (!scope) return null;
+        const { catalog, files } = buildScopedCatalog(
+          scope.entry,
+          __dirname,
+          undefined,
+          { followDynamic: scope.followDynamic },
+        );
         for (const file of files) this.addWatchFile(file);
         return `export default ${JSON.stringify(catalog)};`;
       },
@@ -89,6 +111,10 @@ export default defineConfig({
           const normalized = id.replace(/\\/g, "/");
           if (normalized === "\0virtual:i18n-scope/pill") return "i18n-pill";
           if (normalized === "\0virtual:i18n-scope/lumen") return "i18n-lumen";
+          if (normalized === "\0virtual:i18n-scope/island")
+            return "i18n-island";
+          if (normalized === "\0virtual:i18n-scope/settings")
+            return "i18n-settings";
           if (/\/src\/i18n\/[^/]+\.json$/.test(normalized)) return "i18n";
           if (/\/src\/lumen\/compass-engine\.ts$/.test(normalized))
             return "compass-engine";

@@ -12,7 +12,8 @@ import {
   redrawPreservingFocus,
 } from "../../views/a11y";
 import { h, clear } from "../../views/dom";
-import { t } from "../../i18n/i18n";
+import "../../pill/command-button-labels";
+import { t } from "../../i18n/runtime";
 import { onEvent } from "../../core/bridge";
 import {
   botoesMostrados,

@@ -3,7 +3,7 @@
 
 import { redrawPreservingFocus } from "../../views/a11y";
 import { h, clear } from "../../views/dom";
-import { t, tl } from "../../i18n/i18n";
+import { t, tl } from "../../i18n/runtime";
 import { liveBannerSlot } from "../../core/live-region";
 import {
   FlowBridge,

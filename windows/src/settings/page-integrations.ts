@@ -13,7 +13,7 @@ import { availablePills } from "../core/pills";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { googleWizard } from "../hub/conectar";
 import { anchor, createInlineConfirmScope } from "../hub/ui";
-import { LUMEN_WINDOWS, N_, t } from "../i18n/i18n";
+import { LUMEN_WINDOWS, N_, t } from "../i18n/runtime";
 import { clear, disclosureButton, h } from "../views/dom";
 import { colorDot } from "./colors";
 import {

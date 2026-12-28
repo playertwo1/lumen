@@ -37,9 +37,11 @@ import {
   safeGitHubUrl,
   sectionTitle,
   shortRepo,
+  stepContributionGrid,
   weekColumn,
   worstCI,
-  type ContributionDay,
+  type ContributionGrid,
+  type ContributionGridSlot,
   type GitHubActivity,
   type GitHubPR,
   type GitHubPulse,
@@ -304,15 +306,13 @@ function activityDetail(
     );
   }
 
-  interface GridSlot {
-    col: number;
-    row: number;
-    day: ContributionDay;
+  interface GridSlot extends ContributionGridSlot {
     el: HTMLElement;
   }
 
   const columns: (GridSlot | null)[][] = [];
   const flatDays: GridSlot[] = [];
+  const gridModel: ContributionGrid<GridSlot> = { columns, flatDays };
 
   const grid = h("div", {
     class: "gh-grid",
@@ -409,23 +409,6 @@ function activityDetail(
     return null;
   };
 
-  const nearestInColumn = (col: number, targetRow: number): GridSlot | null => {
-    const slots = columns[col];
-    if (!slots) return null;
-    if (slots[targetRow]) return slots[targetRow];
-    let best: GridSlot | null = null;
-    let bestDist = Infinity;
-    for (const s of slots) {
-      if (!s) continue;
-      const d = Math.abs(s.row - targetRow);
-      if (d < bestDist) {
-        best = s;
-        bestDist = d;
-      }
-    }
-    return best;
-  };
-
   grid.addEventListener("pointermove", (e) => {
     const slot = slotAtPointer(e);
     setActive(slot ?? pinned);
@@ -459,49 +442,14 @@ function activityDetail(
   grid.addEventListener("keydown", (e) => {
     if (flatDays.length === 0) return;
     const cur = active ?? pinned ?? flatDays[flatDays.length - 1];
-    let next: GridSlot | null = null;
+    const next = stepContributionGrid(gridModel, cur, e.key);
+    if (next) {
+      e.preventDefault();
+      setActive(next);
+      return;
+    }
 
     switch (e.key) {
-      case "ArrowRight": {
-        for (let c = cur.col + 1; c < columns.length; c++) {
-          const candidate = nearestInColumn(c, cur.row);
-          if (candidate) {
-            next = candidate;
-            break;
-          }
-        }
-        next = next ?? cur;
-        break;
-      }
-      case "ArrowLeft": {
-        for (let c = cur.col - 1; c >= 0; c--) {
-          const candidate = nearestInColumn(c, cur.row);
-          if (candidate) {
-            next = candidate;
-            break;
-          }
-        }
-        next = next ?? cur;
-        break;
-      }
-      case "ArrowDown": {
-        const idx = flatDays.indexOf(cur);
-        next = flatDays[Math.min(flatDays.length - 1, idx + 1)];
-        break;
-      }
-      case "ArrowUp": {
-        const idx = flatDays.indexOf(cur);
-        next = flatDays[Math.max(0, idx - 1)];
-        break;
-      }
-      case "Home": {
-        next = flatDays[0];
-        break;
-      }
-      case "End": {
-        next = flatDays[flatDays.length - 1];
-        break;
-      }
       case "Enter":
       case " ": {
         e.preventDefault();
@@ -523,9 +471,6 @@ function activityDetail(
       default:
         return;
     }
-
-    e.preventDefault();
-    setActive(next);
   });
 
   return h("div", { class: "int-card" }, head, grid);

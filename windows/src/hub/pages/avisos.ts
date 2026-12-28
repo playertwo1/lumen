@@ -58,7 +58,7 @@ import { statusBanner } from "../../core/live-region";
 import { createMemoryQueueHandlers } from "../../core/memoria";
 import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
-import { t } from "../../i18n/i18n";
+import { t } from "../../i18n/runtime";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
 import { clear, h, setExpanded } from "../../views/dom";
 import { buildEsperandoVoceQueue } from "../../views/esperando-voce";

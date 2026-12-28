@@ -3,7 +3,7 @@
 // se rotula a origem e o tipo, e se diz qual pedido cada botão manda. Sem timer: a lista é lida
 // quando a página abre e depois de cada ação.
 
-import { N_, t } from "../i18n/i18n";
+import { N_, t } from "../i18n/runtime";
 import { ask, type AskResult } from "./ask";
 import type { PreparedActionView } from "./esperando-voce";
 

@@ -1228,7 +1228,8 @@ pub(crate) fn processar_leitura_radar_com_trecho(
             None,
         );
     };
-    let fonte_id = hash_id("src", &v.id);
+    let alvo_opaco = crate::proativo::politica::opaque_target(Some(&v.id))
+        .unwrap_or_else(|| hash_id("tg", &v.id));
     let anterior = v.radar_ref.as_ref().map(|r| Referencia {
         hash: r.hash.clone(),
         lido_em_ms: r.lido_em_ms,
@@ -1299,7 +1300,6 @@ pub(crate) fn processar_leitura_radar_com_trecho(
         Resultado::Mudanca { ref para, .. } => {
             let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
             let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
-            let alvo_opaco = crate::proativo::estado::hash_id("radsrc", &fonte_id);
             let preferencia = crate::proativo::politica::with_policy(|p| {
                 p.inferred_preference(
                     crate::proativo::politica::AlertType::Vigia,
@@ -1308,7 +1308,7 @@ pub(crate) fn processar_leitura_radar_com_trecho(
                 )
             });
             let desfecho = radar.avaliar_mudanca_com_preferencia(
-                &fonte_id,
+                &alvo_opaco,
                 &interest_id,
                 classe,
                 isolada,
@@ -1432,7 +1432,9 @@ fn vigia_para_aviso<'a>(
             && estado::parse_radar_target(&v.target)
                 .ok()
                 .is_some_and(|(id, _)| id == interest_id)
-            && alvo_opaco.is_none_or(|alvo| hash_id("radsrc", &hash_id("src", &v.id)) == alvo)
+            && alvo_opaco.is_none_or(|alvo| {
+                crate::proativo::politica::opaque_target(Some(&v.id)).as_deref() == Some(alvo)
+            })
     })
 }
 
@@ -1467,19 +1469,24 @@ pub(crate) fn drenar_radar_para_saida(
     }
     let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
     let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
-    let preferencia = crate::proativo::politica::with_policy(|p| {
-        p.inferred_preference(crate::proativo::politica::AlertType::Vigia, None, now_ms)
+    let liberados = crate::proativo::politica::with_policy(|policy| {
+        radar.soltar_avisos_com_preferencia(
+            doser,
+            modos,
+            contexto,
+            now_ms,
+            minuto,
+            zone,
+            quiet,
+            |alvo_opaco| {
+                policy.inferred_preference(
+                    crate::proativo::politica::AlertType::Vigia,
+                    alvo_opaco,
+                    now_ms,
+                )
+            },
+        )
     });
-    let liberados = radar.soltar_avisos_com_preferencia(
-        doser,
-        modos,
-        contexto,
-        now_ms,
-        minuto,
-        zone,
-        quiet,
-        preferencia,
-    );
     for (chave, assunto_id, alvo_opaco) in liberados {
         let Some(interest_id) = radar.id_por_assunto(&assunto_id) else {
             continue;
@@ -1569,15 +1576,29 @@ async fn read_radar(v: &Vigia, now: i64) -> (Reading, String) {
     (Reading::Radar(radar_reading), status)
 }
 
+fn pr_status_falha(rate_limited: bool) -> Reading {
+    Reading::PrStatus(motor::PrStatusReading {
+        failed: true,
+        rate_limited,
+        ..Default::default()
+    })
+}
+
 /// Lê as PRs de um repositório (somente leitura) e separa os eventos.
+/// Quando `token` é `Some`, reutiliza o token já resolvido para o ciclo.
 async fn ler_prs(
     repo: &str,
+    token: Option<&str>,
     now: i64,
 ) -> (
     Reading,
     Option<(crate::github_triagem::Triagem, Vec<EventoPr>)>,
 ) {
-    match crate::github_triagem::ler_repo_atual(repo.to_string()).await {
+    let resultado = match token {
+        Some(t) => crate::github_triagem::ler_repo_com_token(t, repo).await,
+        None => crate::github_triagem::ler_repo_atual(repo.to_string()).await,
+    };
+    match resultado {
         Ok(triagem) => {
             let eventos = coletar_eventos_pr(&triagem, now);
             (
@@ -1585,14 +1606,7 @@ async fn ler_prs(
                 Some((triagem, eventos)),
             )
         }
-        Err(err) => (
-            Reading::PrStatus(motor::PrStatusReading {
-                failed: true,
-                rate_limited: err == crate::github_conta::E_LIMITE,
-                ..Default::default()
-            }),
-            None,
-        ),
+        Err(err) => (pr_status_falha(err == crate::github_conta::E_LIMITE), None),
     }
 }
 
@@ -1748,7 +1762,7 @@ async fn read_one(
             (reading, None, Some(status))
         }
         Kind::PrStatus => {
-            let (reading, lida) = ler_prs(&v.target, now).await;
+            let (reading, lida) = ler_prs(&v.target, None, now).await;
             if let Some((triagem, eventos)) = lida {
                 guardar_leitura_pr(&mut runtime(), v, triagem, eventos);
             }
@@ -1922,15 +1936,118 @@ where
     g
 }
 
-async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
+type PrReadOutput = (
+    Reading,
+    Option<(crate::github_triagem::Triagem, Vec<EventoPr>)>,
+);
+
+#[allow(clippy::too_many_arguments)]
+async fn gather_with_pr<
+    Fsync,
+    Fci,
+    CiFut,
+    Fradar,
+    RadarFut,
+    Fquota,
+    QuotaFut,
+    Fevents,
+    EventsFut,
+    Ftoken,
+    TokenFut,
+    Fpr,
+    PrFut,
+>(
+    plan: &motor::Plan,
+    ci_concurrency: usize,
+    read_sync: Fsync,
+    read_ci: Fci,
+    read_radar_fn: Fradar,
+    read_quota_pcts: Fquota,
+    read_events: Fevents,
+    resolve_pr_token: Ftoken,
+    read_pr: Fpr,
+) -> Gathered
+where
+    Fsync: Fn(&Vigia) -> Reading,
+    Fci: Fn(String) -> CiFut,
+    CiFut: std::future::Future<Output = CiInfo>,
+    Fradar: Fn(Vigia) -> RadarFut,
+    RadarFut: std::future::Future<Output = (Reading, String)>,
+    Fquota: FnOnce() -> QuotaFut,
+    QuotaFut: std::future::Future<Output = Option<(Option<f64>, Option<f64>)>>,
+    Fevents: FnOnce() -> EventsFut,
+    EventsFut: std::future::Future<Output = Vec<Evento>>,
+    Ftoken: FnOnce() -> TokenFut,
+    TokenFut: std::future::Future<Output = Result<Option<String>, String>>,
+    Fpr: Fn(String, String) -> PrFut,
+    PrFut: std::future::Future<Output = PrReadOutput>,
+{
     let pr_vigias: Vec<Vigia> = plan
         .read
         .iter()
         .filter(|v| v.kind == Kind::PrStatus)
         .cloned()
         .collect();
-    let pr_sem = tokio::sync::Semaphore::new(CI_CONCURRENCY.max(1));
-    let mut gathered = gather_with_radar(
+    let pr_sem = tokio::sync::Semaphore::new(ci_concurrency.max(1));
+
+    let radar_fut = gather_with_radar(
+        plan,
+        ci_concurrency,
+        read_sync,
+        read_ci,
+        read_radar_fn,
+        read_quota_pcts,
+        read_events,
+    );
+
+    let pr_fut = async {
+        if pr_vigias.is_empty() {
+            return Vec::new();
+        }
+        let token = match resolve_pr_token().await {
+            Ok(Some(token)) => token,
+            Ok(None) => {
+                return pr_vigias
+                    .into_iter()
+                    .map(|v| (v, pr_status_falha(false), None))
+                    .collect();
+            }
+            Err(err) => {
+                let rate_limited = err == crate::github_conta::E_LIMITE;
+                return pr_vigias
+                    .into_iter()
+                    .map(|v| (v, pr_status_falha(rate_limited), None))
+                    .collect();
+            }
+        };
+        let futs: Vec<_> = pr_vigias
+            .into_iter()
+            .map(|v| {
+                let sem = &pr_sem;
+                let read_pr = &read_pr;
+                let token = token.clone();
+                async move {
+                    let _permit = sem.acquire().await.ok();
+                    let (reading, lida) = read_pr(token, v.target.clone()).await;
+                    (v, reading, lida)
+                }
+            })
+            .collect();
+        join_all_local(futs).await
+    };
+
+    let (mut gathered, pr_results) = tokio::join!(radar_fut, pr_fut);
+    for (v, reading, lida) in pr_results {
+        gathered.readings.insert(v.id.clone(), reading);
+        if let Some((triagem, eventos)) = lida {
+            gathered.pr_lidas.push((v, triagem, eventos));
+        }
+    }
+    gathered
+}
+
+async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
+    let mut gathered = gather_with_pr(
         plan,
         CI_CONCURRENCY,
         |v| match v.kind {
@@ -1944,27 +2061,10 @@ async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
         |v| async move { read_radar(&v, now).await },
         || quota_pcts(app),
         || refresh_events(app, now),
+        crate::github_conta::token_leitura_resultado_async,
+        |token, repo| async move { ler_prs(&repo, Some(&token), now).await },
     )
     .await;
-    if !pr_vigias.is_empty() {
-        let futs: Vec<_> = pr_vigias
-            .into_iter()
-            .map(|v| {
-                let sem = &pr_sem;
-                async move {
-                    let _permit = sem.acquire().await.ok();
-                    let (reading, lida) = ler_prs(&v.target, now).await;
-                    (v, reading, lida)
-                }
-            })
-            .collect();
-        for (v, reading, lida) in join_all_local(futs).await {
-            gathered.readings.insert(v.id.clone(), reading);
-            if let Some((triagem, eventos)) = lida {
-                gathered.pr_lidas.push((v, triagem, eventos));
-            }
-        }
-    }
     if plan.events {
         for e in &gathered.events {
             if e.end_ms <= e.start_ms {
@@ -2191,19 +2291,20 @@ pub fn toast_text_full(
 }
 
 struct RadarAlertItem {
+    vigia_id: String,
     source_url: String,
     excerpt: Option<String>,
     publicada_ms: i64,
 }
 
-fn alert_lines_from_parts(
+fn alert_lines_with_watchers_from_parts(
     released: &[Pend],
     vigias: &[Vigia],
     ci: &HashMap<String, CiInfo>,
     radar_changes: &mut HashMap<String, RadarChangeMeta>,
     pr_novos: &mut HashMap<String, Vec<EventoPr>>,
     tema_por_id: impl Fn(&str) -> Option<String>,
-) -> Vec<AlertLine> {
+) -> Vec<(Option<String>, AlertLine)> {
     let mut radar_groups: HashMap<String, (String, Vec<RadarAlertItem>)> = HashMap::new();
     for p in released.iter().filter(|p| p.what == What::Alert) {
         let Some(v) = vigias
@@ -2254,6 +2355,7 @@ fn alert_lines_from_parts(
             }
         } else {
             entry.1.push(RadarAlertItem {
+                vigia_id: v.id.clone(),
                 source_url,
                 excerpt,
                 publicada_ms,
@@ -2262,13 +2364,17 @@ fn alert_lines_from_parts(
     }
 
     let mut seen_radar_groups = std::collections::HashSet::new();
-    let mut lines: Vec<AlertLine> = released
+    let mut lines: Vec<(Option<String>, AlertLine)> = released
         .iter()
         .filter_map(|p| match p.what {
-            What::Disabled => Some(AlertLine::Disabled),
+            What::Disabled => {
+                let watcher_id = (!p.who.trim().is_empty()).then(|| p.who.clone());
+                Some((watcher_id, AlertLine::Disabled))
+            }
             What::Alert => {
                 let v = vigias.iter().find(|v| v.id == p.who)?;
-                Some(match v.kind {
+                let mut alvo = v.id.clone();
+                let line = match v.kind {
                     Kind::Message => AlertLine::Message,
                     Kind::GroupKeyword => AlertLine::GroupKeyword,
                     Kind::Mail => AlertLine::Mail,
@@ -2325,6 +2431,12 @@ fn alert_lines_from_parts(
                                 .into_iter()
                                 .next()
                             {
+                                // A preferência aprendida vai para a fonte que o cartão abre.
+                                if let Some(it) =
+                                    items.iter().find(|it| it.source_url == rel.original)
+                                {
+                                    alvo = it.vigia_id.clone();
+                                }
                                 AlertLine::RadarAgrupado {
                                     tema,
                                     original: rel.original,
@@ -2352,7 +2464,8 @@ fn alert_lines_from_parts(
                         }
                     }
                     Kind::PrStatus => return None, // saem abaixo, várias por vigia
-                })
+                };
+                Some((Some(alvo), line))
             }
             _ => None,
         })
@@ -2365,13 +2478,18 @@ fn alert_lines_from_parts(
             .map(|v| v.target.clone());
         if let Some(repo) = repo.filter(|_| vistos.insert(p.who.clone())) {
             let novos = pr_novos.remove(&p.who).unwrap_or_default();
-            lines.extend(linhas_pr(&repo, novos));
+            let watcher_id = p.who.clone();
+            lines.extend(
+                linhas_pr(&repo, novos)
+                    .into_iter()
+                    .map(|line| (Some(watcher_id.clone()), line)),
+            );
         }
     }
     lines
 }
 
-fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
+fn alert_lines_with_watchers(released: &[Pend]) -> Vec<(Option<String>, AlertLine)> {
     let mut rt = runtime();
     let Runtime {
         state,
@@ -2380,7 +2498,7 @@ fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
         pr_novos,
         ..
     } = &mut *rt;
-    alert_lines_from_parts(
+    alert_lines_with_watchers_from_parts(
         released,
         &state.vigias,
         ci,
@@ -2489,11 +2607,15 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         None => (None, None, None),
     };
     let allowed_pends = allowed_alert_pends(&plan);
-    let lines = if allowed_pends.is_empty() {
+    let targeted_lines = if allowed_pends.is_empty() {
         Vec::new()
     } else {
-        alert_lines(&allowed_pends)
+        alert_lines_with_watchers(&allowed_pends)
     };
+    let lines: Vec<AlertLine> = targeted_lines
+        .iter()
+        .map(|(_, line)| line.clone())
+        .collect();
     {
         let mut rt = runtime();
         esquecer_pr_novos(&mut rt, &out.released, &plan.retained_alert_whos);
@@ -2526,8 +2648,11 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     if let Some(candidates) = briefing_candidates.as_ref() {
         new_prepared.extend(resumo::prepared_actions_for_summary(candidates, now));
     }
-    if !lines.is_empty() {
-        new_prepared.extend(resumo::prepared_actions_for_alerts(&lines, now));
+    if !targeted_lines.is_empty() {
+        new_prepared.extend(resumo::prepared_actions_for_alerts_with_targets(
+            &targeted_lines,
+            now,
+        ));
     }
     for (ctx, chat_ids, mail_ids, _) in &computed_befores {
         new_prepared.extend(resumo::prepared_actions_for_before_with_after(
@@ -4498,13 +4623,13 @@ pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result
     rt.radar_changes.remove(&id);
     rt.radar_last_text.remove(&id);
     drop(rt);
-    let alvo = hash_id("radsrc", &hash_id("src", &id));
+    let alvo = crate::proativo::politica::opaque_target(Some(&id));
     interesses::com_radar_mut(|radar| {
         let antes = radar.estado.fila.len();
         radar
             .estado
             .fila
-            .retain(|a| a.alvo_opaco.as_deref() != Some(alvo.as_str()));
+            .retain(|a| a.alvo_opaco.is_none() || a.alvo_opaco != alvo);
         ((), radar.estado.fila.len() != antes)
     });
     Ok(current_view())
@@ -6932,6 +7057,437 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             !code.contains("aplicar_leitura_pr_em_memoria"),
             "vigia não pode chamar aplicar_leitura_pr_em_memoria"
         );
+    }
+
+    fn alert_lines_from_parts(
+        released: &[Pend],
+        vigias: &[Vigia],
+        ci: &HashMap<String, CiInfo>,
+        radar_changes: &mut HashMap<String, RadarChangeMeta>,
+        pr_novos: &mut HashMap<String, Vec<EventoPr>>,
+        tema_por_id: impl Fn(&str) -> Option<String>,
+    ) -> Vec<AlertLine> {
+        alert_lines_with_watchers_from_parts(
+            released,
+            vigias,
+            ci,
+            radar_changes,
+            pr_novos,
+            tema_por_id,
+        )
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect()
+    }
+
+    fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
+        alert_lines_with_watchers(released)
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect()
+    }
+
+    #[test]
+    fn radar_stamps_canonical_watcher_hash_and_never_uses_radsrc() {
+        use crate::web::radar::Perfil;
+
+        let now = 1_796_000_000_000;
+        let mut radar = interesses::Radar::default();
+        let interest_id = radar.adicionar_do_dono("Parser Sintético", now).unwrap();
+        let target =
+            estado::format_radar_target(&interest_id, "https://docs.example.test/parser").unwrap();
+        let Resultado::ReferenciaInicial(ref_inicial) =
+            crate::web::radar::comparar(None, &Leitura::Ok("Versão 1.0".into()), &[], now - 60_000)
+        else {
+            panic!("esperava referência inicial");
+        };
+        let vigia = Vigia {
+            id: "vg-radar-canon-1".into(),
+            kind: Kind::Radar,
+            target,
+            interval_min: 30,
+            enabled: true,
+            radar_ref: Some(RadarRef {
+                hash: ref_inicial.hash,
+                lido_em_ms: ref_inicial.lido_em_ms,
+            }),
+            ..Vigia::default()
+        };
+        let modos = Modos::default();
+        let ler_ok = Decisao::Ler {
+            perfil: Perfil::Pessoal,
+        };
+        let (_, _, mudou, _) = processar_leitura_radar_com_trecho(
+            &vigia,
+            &ler_ok,
+            &Leitura::Ok("Versão 2.0".into()),
+            Some("Versão 1.0"),
+            &[],
+            &mut radar,
+            &modos,
+            Contexto::Normal,
+            now,
+            ZONE,
+        );
+        assert!(mudou, "mudança real deve enfileirar aviso");
+        let expected_hash = crate::proativo::politica::opaque_target(Some(&vigia.id));
+        let aviso = radar.estado.fila.first().expect("aviso enfileirado");
+        assert_eq!(aviso.alvo_opaco, expected_hash);
+        assert!(
+            aviso
+                .alvo_opaco
+                .as_deref()
+                .is_some_and(|h| h.starts_with("tg-")),
+            "alvo_opaco deve usar o prefixo canônico tg-"
+        );
+    }
+
+    #[test]
+    fn watcher_and_radar_prepared_actions_preserve_canonical_policy_target_and_dedup_keys() {
+        let now = 1_796_000_000_000;
+        let watcher_radar = "vg-radar-42".to_string();
+        let watcher_ci = "vg-ci-7".to_string();
+        let specs = resumo::prepared_actions_for_alerts_with_targets(
+            &[
+                (
+                    Some(watcher_radar.clone()),
+                    AlertLine::Radar {
+                        tema: "Parser".into(),
+                        source_url: Some("https://docs.example.test/releases".into()),
+                        excerpt: Some("Nova versão 2.0".into()),
+                    },
+                ),
+                (
+                    Some(watcher_ci.clone()),
+                    AlertLine::Ci {
+                        repo: "owner/repo".into(),
+                        sha: "abc1234".into(),
+                        workflow: "CI".into(),
+                    },
+                ),
+            ],
+            now,
+        );
+        let expected_radar = crate::proativo::politica::opaque_target(Some(&watcher_radar));
+        let expected_ci = crate::proativo::politica::opaque_target(Some(&watcher_ci));
+
+        let radar_specs: Vec<_> = specs
+            .iter()
+            .filter(|s| s.idempotency_key.starts_with("vigia:radar:"))
+            .collect();
+        assert_eq!(radar_specs.len(), 2);
+        assert_eq!(
+            radar_specs[0].idempotency_key,
+            format!("vigia:radar:task:{now}:0")
+        );
+        assert_eq!(
+            radar_specs[1].idempotency_key,
+            format!("vigia:radar:source:{now}:0")
+        );
+        for spec in radar_specs {
+            assert_eq!(spec.policy_target, expected_radar);
+        }
+
+        let ci_specs: Vec<_> = specs
+            .iter()
+            .filter(|s| s.idempotency_key.starts_with("vigia:ci"))
+            .collect();
+        assert_eq!(ci_specs.len(), 2);
+        for spec in ci_specs {
+            assert_eq!(spec.policy_target, expected_ci);
+        }
+    }
+
+    #[test]
+    fn gather_with_pr_runs_radar_and_pr_status_concurrently_and_resolves_token_once() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, Instant};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let mut plan = motor::Plan {
+                read: vec![Vigia {
+                    id: "vg-radar-1".into(),
+                    kind: Kind::Radar,
+                    target: "https://example.invalid/feed".into(),
+                    enabled: true,
+                    ..Vigia::default()
+                }],
+                events: false,
+            };
+            for i in 1..=4 {
+                plan.read.push(Vigia {
+                    id: format!("vg-pr-{i}"),
+                    kind: Kind::PrStatus,
+                    target: format!("sint/repo-{i}"),
+                    enabled: true,
+                    ..Vigia::default()
+                });
+            }
+
+            let delay = Duration::from_millis(150);
+            let token_calls = AtomicUsize::new(0);
+            let pr_calls = AtomicUsize::new(0);
+            let start = Instant::now();
+
+            let gathered = gather_with_pr(
+                &plan,
+                CI_CONCURRENCY,
+                |_| Reading::Failed,
+                |_| async { CiInfo::unknown() },
+                |_| async move {
+                    tokio::time::sleep(delay).await;
+                    (Reading::Radar(RadarReading::Preservada), "ok".into())
+                },
+                || async { None },
+                || async { Vec::new() },
+                || {
+                    token_calls.fetch_add(1, Ordering::SeqCst);
+                    async { Ok(Some("tok-sintetico".to_string())) }
+                },
+                |token, repo| {
+                    let pr_calls = &pr_calls;
+                    async move {
+                        assert_eq!(token, "tok-sintetico");
+                        pr_calls.fetch_add(1, Ordering::SeqCst);
+                        tokio::time::sleep(delay).await;
+                        (
+                            Reading::PrStatus(motor::PrStatusReading {
+                                open_keys: vec![format!("mc:{repo}:pr:1:aberta")],
+                                ..Default::default()
+                            }),
+                            None,
+                        )
+                    }
+                },
+            )
+            .await;
+
+            let elapsed = start.elapsed();
+            assert!(
+                elapsed < Duration::from_millis(270),
+                "radar (150 ms) e 4 PRs (150 ms, concorrência 4) devem sobrepor (~150 ms), levou {elapsed:?}"
+            );
+            assert_eq!(token_calls.load(Ordering::SeqCst), 1);
+            assert_eq!(pr_calls.load(Ordering::SeqCst), 4);
+            assert_eq!(
+                gathered.readings.get("vg-radar-1"),
+                Some(&Reading::Radar(RadarReading::Preservada))
+            );
+            for i in 1..=4 {
+                let id = format!("vg-pr-{i}");
+                assert!(
+                    matches!(
+                        gathered.readings.get(&id),
+                        Some(Reading::PrStatus(r)) if !r.failed && r.open_keys.len() == 1
+                    ),
+                    "leitura de PR ausente ou inválida para {id}"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn gather_with_pr_bounds_eight_pr_repos_with_semaphore_overlapped_with_radar() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, Instant};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let mut plan = motor::Plan {
+                read: vec![Vigia {
+                    id: "vg-radar-1".into(),
+                    kind: Kind::Radar,
+                    target: "https://example.invalid/feed".into(),
+                    enabled: true,
+                    ..Vigia::default()
+                }],
+                events: false,
+            };
+            for i in 1..=8 {
+                plan.read.push(Vigia {
+                    id: format!("vg-pr-{i}"),
+                    kind: Kind::PrStatus,
+                    target: format!("sint/repo-{i}"),
+                    enabled: true,
+                    ..Vigia::default()
+                });
+            }
+
+            let delay = Duration::from_millis(150);
+            let active = AtomicUsize::new(0);
+            let peak = AtomicUsize::new(0);
+            let token_calls = AtomicUsize::new(0);
+            let start = Instant::now();
+
+            let gathered = gather_with_pr(
+                &plan,
+                CI_CONCURRENCY,
+                |_| Reading::Failed,
+                |_| async { CiInfo::unknown() },
+                |_| async move {
+                    tokio::time::sleep(delay).await;
+                    (Reading::Radar(RadarReading::Preservada), "ok".into())
+                },
+                || async { None },
+                || async { Vec::new() },
+                || {
+                    token_calls.fetch_add(1, Ordering::SeqCst);
+                    async { Ok(Some("tok-sintetico".to_string())) }
+                },
+                |_token, _repo| {
+                    let active = &active;
+                    let peak = &peak;
+                    async move {
+                        let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(cur, Ordering::SeqCst);
+                        tokio::time::sleep(delay).await;
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        (Reading::PrStatus(motor::PrStatusReading::default()), None)
+                    }
+                },
+            )
+            .await;
+
+            let elapsed = start.elapsed();
+            assert_eq!(peak.load(Ordering::SeqCst), CI_CONCURRENCY);
+            assert_eq!(token_calls.load(Ordering::SeqCst), 1);
+            // Radar (150 ms) sobrepõe a 1ª rodada de 4 PRs; 8 PRs em 2 rodadas levam ~300 ms (sequencial seria ~450 ms).
+            assert!(
+                elapsed < Duration::from_millis(420),
+                "esperava sobreposição de radar + 2 rodadas de PR (~300 ms), levou {elapsed:?}"
+            );
+            assert_eq!(gathered.readings.len(), 9);
+        });
+    }
+
+    #[test]
+    fn gather_with_pr_skips_token_when_no_pr_vigias_and_handles_token_failures() {
+        use std::sync::atomic::AtomicUsize;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            // 1) Sem vigias de PR: não toca no resolvedor de token.
+            let empty_plan = motor::Plan {
+                read: vec![Vigia {
+                    id: "vg-msg".into(),
+                    kind: Kind::Message,
+                    target: "chat-1".into(),
+                    enabled: true,
+                    ..Vigia::default()
+                }],
+                events: false,
+            };
+            let token_calls = AtomicUsize::new(0);
+            let gathered = gather_with_pr(
+                &empty_plan,
+                CI_CONCURRENCY,
+                |_| Reading::Keys(vec!["m-1".into()]),
+                |_| async { CiInfo::unknown() },
+                |_| async { (Reading::Radar(RadarReading::Falha), String::new()) },
+                || async { None },
+                || async { Vec::new() },
+                || {
+                    token_calls.fetch_add(1, Ordering::SeqCst);
+                    async { Ok(Some("tok".to_string())) }
+                },
+                |_, _| async { unreachable!("sem vigias de PR") },
+            )
+            .await;
+            assert_eq!(token_calls.load(Ordering::SeqCst), 0);
+            assert_eq!(
+                gathered.readings.get("vg-msg"),
+                Some(&Reading::Keys(vec!["m-1".into()]))
+            );
+
+            // 2) Ok(None): pula chamadas HTTP e marca todas as vigias de PR como failed (rate_limited = false).
+            let pr_plan = motor::Plan {
+                read: vec![
+                    Vigia {
+                        id: "vg-pr-1".into(),
+                        kind: Kind::PrStatus,
+                        target: "sint/a".into(),
+                        enabled: true,
+                        ..Vigia::default()
+                    },
+                    Vigia {
+                        id: "vg-pr-2".into(),
+                        kind: Kind::PrStatus,
+                        target: "sint/b".into(),
+                        enabled: true,
+                        ..Vigia::default()
+                    },
+                ],
+                events: false,
+            };
+            let repo_calls = AtomicUsize::new(0);
+            let gathered_none = gather_with_pr(
+                &pr_plan,
+                CI_CONCURRENCY,
+                |_| Reading::Failed,
+                |_| async { CiInfo::unknown() },
+                |_| async { (Reading::Radar(RadarReading::Falha), String::new()) },
+                || async { None },
+                || async { Vec::new() },
+                || async { Ok(None) },
+                |_, _| {
+                    repo_calls.fetch_add(1, Ordering::SeqCst);
+                    async { (Reading::Failed, None) }
+                },
+            )
+            .await;
+            assert_eq!(repo_calls.load(Ordering::SeqCst), 0);
+            for id in ["vg-pr-1", "vg-pr-2"] {
+                assert_eq!(
+                    gathered_none.readings.get(id),
+                    Some(&Reading::PrStatus(motor::PrStatusReading {
+                        failed: true,
+                        rate_limited: false,
+                        ..Default::default()
+                    }))
+                );
+            }
+
+            // 3) Err(E_LIMITE): pula chamadas HTTP e marca rate_limited = true.
+            let gathered_limit = gather_with_pr(
+                &pr_plan,
+                CI_CONCURRENCY,
+                |_| Reading::Failed,
+                |_| async { CiInfo::unknown() },
+                |_| async { (Reading::Radar(RadarReading::Falha), String::new()) },
+                || async { None },
+                || async { Vec::new() },
+                || async { Err(crate::github_conta::E_LIMITE.to_string()) },
+                |_, _| {
+                    repo_calls.fetch_add(1, Ordering::SeqCst);
+                    async { (Reading::Failed, None) }
+                },
+            )
+            .await;
+            assert_eq!(repo_calls.load(Ordering::SeqCst), 0);
+            for id in ["vg-pr-1", "vg-pr-2"] {
+                assert_eq!(
+                    gathered_limit.readings.get(id),
+                    Some(&Reading::PrStatus(motor::PrStatusReading {
+                        failed: true,
+                        rate_limited: true,
+                        ..Default::default()
+                    }))
+                );
+            }
+        });
     }
 
     #[test]

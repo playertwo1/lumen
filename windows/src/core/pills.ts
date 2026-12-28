@@ -9,7 +9,7 @@
 // nothing at all.
 
 import type { AgentSource } from "./state";
-import { brandText, N_ } from "../i18n/i18n";
+import { brandText, N_ } from "../i18n/runtime";
 
 export type PillCategory = "workspace" | "agent" | "ai" | "service";
 

@@ -2,7 +2,7 @@
 // Compartilhado entre o Hub (hub/pages/kanban.ts) e o painel flutuante (painel/aba-quadro.ts).
 // Sem DOM e sem envios: toda ação só altera a coluna local do cartão pelo token de uso único.
 
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import {
   ACTIVE_COLUMNS,
   canDropTodo,
@@ -10,10 +10,15 @@ import {
   type KanbanBoard,
   type KanbanCard,
   type KanbanColumn,
+  type KanbanFocusDirection,
   moveTargets,
+  resolveFocusDirection,
+  resolveNextFocus,
   type TodoColumnTransition,
 } from "./kanban";
 import type { TodoItem } from "./tasks";
+
+export { resolveNextFocus };
 
 export const TODO_TRIAGE_PREFIX = "todo:";
 
@@ -37,7 +42,7 @@ export interface TriageColumnCards {
 
 export type TriageColumnList = readonly TriageColumnCards[];
 
-export type TriageDirection = "down" | "up" | "left" | "right";
+export type TriageDirection = KanbanFocusDirection;
 
 export interface PendingCardMoveUndo {
   kind?: "card";
@@ -131,74 +136,6 @@ function nonEmptyColumns(columns: TriageColumnList): TriageColumnCards[] {
   return columns.filter((col) => col.cardIds.length > 0);
 }
 
-/** Calcula o próximo cartão focado na navegação por teclado (j/k, setas). */
-export function resolveNextFocus(
-  columns: TriageColumnList,
-  currentId: string | null,
-  direction: TriageDirection,
-): string | null {
-  const populated = nonEmptyColumns(columns);
-  if (populated.length === 0) return null;
-
-  let colIdx = -1;
-  let cardIdx = -1;
-  if (currentId) {
-    for (let i = 0; i < populated.length; i++) {
-      const idx = populated[i].cardIds.indexOf(currentId);
-      if (idx !== -1) {
-        colIdx = i;
-        cardIdx = idx;
-        break;
-      }
-    }
-  }
-
-  if (colIdx === -1) {
-    if (direction === "up" || direction === "left") {
-      const lastCol = populated[populated.length - 1];
-      return lastCol.cardIds[lastCol.cardIds.length - 1] ?? null;
-    }
-    return populated[0].cardIds[0] ?? null;
-  }
-
-  const currentCol = populated[colIdx];
-  if (direction === "down") {
-    if (cardIdx + 1 < currentCol.cardIds.length) {
-      return currentCol.cardIds[cardIdx + 1];
-    }
-    if (colIdx + 1 < populated.length) {
-      return populated[colIdx + 1].cardIds[0];
-    }
-    return currentCol.cardIds[cardIdx];
-  }
-
-  if (direction === "up") {
-    if (cardIdx > 0) {
-      return currentCol.cardIds[cardIdx - 1];
-    }
-    if (colIdx > 0) {
-      const prevCol = populated[colIdx - 1];
-      return prevCol.cardIds[prevCol.cardIds.length - 1];
-    }
-    return currentCol.cardIds[cardIdx];
-  }
-
-  if (direction === "right") {
-    if (colIdx + 1 < populated.length) {
-      const nextCol = populated[colIdx + 1];
-      return nextCol.cardIds[Math.min(cardIdx, nextCol.cardIds.length - 1)];
-    }
-    return currentCol.cardIds[cardIdx];
-  }
-
-  // direction === "left"
-  if (colIdx > 0) {
-    const prevCol = populated[colIdx - 1];
-    return prevCol.cardIds[Math.min(cardIdx, prevCol.cardIds.length - 1)];
-  }
-  return currentCol.cardIds[cardIdx];
-}
-
 /** Escolhe qual cartão deve receber o foco logo após `movedCardId` sair da coluna atual. */
 export function resolveAfterMoveFocus(
   previousColumns: TriageColumnList,
@@ -254,20 +191,9 @@ export function resolveTriageShortcut(
 
   const currentFocusId = focusedCard?.id ?? focusedTodo?.id ?? null;
 
-  if (lower === "j" || key === "ArrowDown") {
-    const next = resolveNextFocus(columns, currentFocusId, "down");
-    return next ? { kind: "focus", cardId: next } : null;
-  }
-  if (lower === "k" || key === "ArrowUp") {
-    const next = resolveNextFocus(columns, currentFocusId, "up");
-    return next ? { kind: "focus", cardId: next } : null;
-  }
-  if (key === "ArrowLeft") {
-    const next = resolveNextFocus(columns, currentFocusId, "left");
-    return next ? { kind: "focus", cardId: next } : null;
-  }
-  if (key === "ArrowRight") {
-    const next = resolveNextFocus(columns, currentFocusId, "right");
+  const direction = resolveFocusDirection(key);
+  if (direction) {
+    const next = resolveNextFocus(columns, currentFocusId, direction);
     return next ? { kind: "focus", cardId: next } : null;
   }
   if (lower === "z") {

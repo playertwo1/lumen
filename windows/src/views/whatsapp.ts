@@ -36,7 +36,7 @@ import {
   type WaConversation,
   type WaMessage,
 } from "../core/whatsapp";
-import { language, t, tl } from "../i18n/i18n";
+import { language, t, tl } from "../i18n/runtime";
 
 export interface WhatsAppCardHost {
   openSettings(): void;
