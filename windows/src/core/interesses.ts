@@ -14,6 +14,7 @@ export type AcaoInteresse =
   | "recusar"
   | "pausar"
   | "retomar"
+  | "corrigir"
   | "remover";
 
 export interface InteresseRadar {
@@ -38,8 +39,14 @@ export const InteressesBridge = {
   /** Cria um interesse escrito pelo dono. O Rust valida o tema e devolve o erro curto. */
   criar: (tema: string) =>
     ask<ListaInteresses>("vigia_interesse_criar", { tema }),
-  acao: (id: string, acao: AcaoInteresse) =>
-    ask<ListaInteresses>("vigia_interesse_acao", { pedido: { id, acao } }),
+  acao: (id: string, acao: AcaoInteresse, novoTema?: string) =>
+    ask<ListaInteresses>("vigia_interesse_acao", {
+      pedido: {
+        id,
+        acao,
+        ...(novoTema !== undefined ? { novoTema } : {}),
+      },
+    }),
 };
 
 /** Aceita só a lista no formato do Rust; a resposta de outras pontes não passa. */

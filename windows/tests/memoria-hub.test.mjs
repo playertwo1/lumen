@@ -55,6 +55,7 @@ async function montar(visaoInicial, respostas = {}) {
     if (cmd.startsWith("plugin:")) return undefined;
     calls.push([cmd, args]);
     if (cmd in respostas) return respostas[cmd](args);
+    if (cmd === "proativo_memoria_fontes") return [];
     return visaoInicial;
   };
   const host = root();
@@ -138,7 +139,7 @@ test("abrir só lê; cada item mostra origem, tipo, data e motivo, sem id intern
   );
   assert.deepEqual(
     calls.map((c) => c[0]),
-    ["proativo_memoria"],
+    ["proativo_memoria", "proativo_memoria_fontes"],
     "abrir só lê",
   );
 });
@@ -359,7 +360,7 @@ test("filtro no Hub restringe os itens exibidos sem chamar o backend", async () 
   assert.match(host.textContent, /Café: expresso curto/);
   assert.deepEqual(
     calls.map((c) => c[0]),
-    ["proativo_memoria"],
+    ["proativo_memoria", "proativo_memoria_fontes"],
     "filtrar é puramente local",
   );
 });
@@ -544,4 +545,192 @@ test("itens inferidos pendentes aparecem destacados no topo em Configurações -
     null,
     "após confirmar, a seção de pendentes desaparece",
   );
+});
+
+test("regras puras de fontes e conversão de datas locais para inicioMs/fimMs", () => {
+  assert.equal(
+    memoria.fontesMemoriaValidas([
+      { id: "whatsapp", nome: "WhatsApp", aprendizado: true },
+    ]),
+    true,
+  );
+  assert.equal(memoria.fontesMemoriaValidas(null), false);
+  assert.equal(
+    memoria.fontesMemoriaValidas([{ id: "whatsapp", nome: "WhatsApp" }]),
+    false,
+  );
+
+  const inicio = memoria.inicioDoDiaLocalMs("2026-12-01");
+  const fim = memoria.fimDoDiaLocalMs("2026-12-15");
+  assert.equal(inicio, new Date(2026, 11, 1, 0, 0, 0, 0).getTime());
+  assert.equal(fim, new Date(2026, 11, 15, 23, 59, 59, 999).getTime());
+  assert.equal(memoria.inicioDoDiaLocalMs("2026-02-30"), null);
+
+  assert.ok(
+    "error" in
+      memoria.montarCriterioEsquecimento({
+        pessoa: "",
+        assunto: "",
+        inicio: "",
+        fim: "",
+      }),
+  );
+  assert.ok(
+    "error" in
+      memoria.montarCriterioEsquecimento({
+        pessoa: "",
+        assunto: "",
+        inicio: "2026-12-20",
+        fim: "2026-12-10",
+      }),
+  );
+
+  const ok = memoria.montarCriterioEsquecimento({
+    pessoa: " Ana Sintética ",
+    assunto: " projeto ",
+    inicio: "2026-12-01",
+    fim: "2026-12-15",
+  });
+  assert.ok(!("error" in ok));
+  assert.deepEqual(ok.pedido, {
+    pessoa: "Ana Sintética",
+    assunto: "projeto",
+    inicioMs: inicio,
+    fimMs: fim,
+  });
+  assert.match(ok.resumo, /Ana Sintética/);
+  assert.match(ok.resumo, /projeto/);
+  assert.match(ok.resumo, /01\/12\/2026/);
+  assert.match(ok.resumo, /15\/12\/2026/);
+});
+
+test("Com o que o Lumen pode aprender: mostra uma chave por fonte, altera via proativo_memoria_fonte_definir e reverte em erro", async () => {
+  let fontes = [
+    { id: "whatsapp", nome: "Conversas do WhatsApp", aprendizado: true },
+    { id: "agenda", nome: "Agenda", aprendizado: false },
+  ];
+  let falhar = false;
+  const { host, calls } = await montar(visao(), {
+    proativo_memoria_fontes: () => fontes,
+    proativo_memoria_fonte_definir: ({ id, aprendizado }) => {
+      if (falhar) throw "Não foi possível gravar a fonte.";
+      fontes = fontes.map((f) => (f.id === id ? { ...f, aprendizado } : f));
+      return fontes;
+    },
+  });
+
+  const secaoFontes = host.querySelector('[data-kind="memoria-fontes"]');
+  assert.ok(secaoFontes, "seção de fontes aparece");
+  assert.match(secaoFontes.textContent, /Com o que o Lumen pode aprender/);
+  assert.match(secaoFontes.textContent, /Conversas do WhatsApp/);
+  assert.match(secaoFontes.textContent, /Agenda/);
+
+  const swWhatsapp = host.querySelector(
+    '[data-focus-key="memoria-fonte-whatsapp"]',
+  );
+  const swAgenda = host.querySelector(
+    '[data-focus-key="memoria-fonte-agenda"]',
+  );
+  assert.equal(swWhatsapp.getAttribute("role"), "switch");
+  assert.equal(swWhatsapp.getAttribute("aria-checked"), "true");
+  assert.equal(swAgenda.getAttribute("aria-checked"), "false");
+
+  // Liga Agenda.
+  swAgenda.fire("click");
+  await flush();
+  assert.deepEqual(ultimo(calls, "proativo_memoria_fonte_definir")[1], {
+    id: "agenda",
+    aprendizado: true,
+  });
+  assert.equal(
+    host
+      .querySelector('[data-focus-key="memoria-fonte-agenda"]')
+      .getAttribute("aria-checked"),
+    "true",
+  );
+
+  // Em falha, mostra erro com aria-live e mantém estado anterior.
+  falhar = true;
+  host.querySelector('[data-focus-key="memoria-fonte-whatsapp"]').fire("click");
+  await flush();
+  assert.match(secaoFontes.textContent, /Não foi possível gravar a fonte\./);
+  assert.equal(
+    host
+      .querySelector('[data-focus-key="memoria-fonte-whatsapp"]')
+      .getAttribute("aria-checked"),
+    "true",
+  );
+});
+
+test("Esquecer por pessoa, assunto ou período: valida, pede confirmação com o resumo e envia inicioMs/fimMs locais", async () => {
+  const { host, calls } = await montar(visao(), {
+    proativo_memoria_esquecer_criterio: () => visao({ itens: [] }),
+  });
+
+  const secaoCriterio = host.querySelector('[data-kind="memoria-criterio"]');
+  assert.ok(secaoCriterio, "seção de esquecimento seletivo aparece");
+  assert.match(
+    secaoCriterio.textContent,
+    /Esquecer por pessoa, assunto ou período/,
+  );
+
+  // Critério vazio mostra erro sem abrir confirmação nem chamar o backend.
+  host
+    .querySelector('[data-focus-key="memoria-esquecer-criterio"]')
+    .fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_memoria_esquecer_criterio"), undefined);
+  assert.match(
+    secaoCriterio.textContent,
+    /Preencha pessoa, assunto ou período/,
+  );
+
+  const pessoaInput = host.querySelector(
+    '[data-focus-key="memoria-criterio-pessoa"]',
+  );
+  const assuntoInput = host.querySelector(
+    '[data-focus-key="memoria-criterio-assunto"]',
+  );
+  const inicioInput = host.querySelector(
+    '[data-focus-key="memoria-criterio-inicio"]',
+  );
+  const fimInput = host.querySelector(
+    '[data-focus-key="memoria-criterio-fim"]',
+  );
+
+  pessoaInput.value = "Carla Sintética";
+  pessoaInput.fire("input");
+  assuntoInput.value = "orçamento";
+  assuntoInput.fire("input");
+  inicioInput.value = "2026-12-01";
+  inicioInput.fire("input");
+  fimInput.value = "2026-12-10";
+  fimInput.fire("input");
+
+  // Primeiro clique abre confirmação dizendo o que será esquecido e não chama o backend.
+  host
+    .querySelector('[data-focus-key="memoria-esquecer-criterio"]')
+    .fire("click");
+  await flush();
+  assert.equal(ultimo(calls, "proativo_memoria_esquecer_criterio"), undefined);
+  assert.match(secaoCriterio.textContent, /Carla Sintética/);
+  assert.match(secaoCriterio.textContent, /orçamento/);
+  assert.match(secaoCriterio.textContent, /01\/12\/2026/);
+  assert.match(secaoCriterio.textContent, /10\/12\/2026/);
+
+  const confirmar = botao(secaoCriterio, "Confirmar: esquecer seleção");
+  assert.ok(confirmar);
+  confirmar.fire("click");
+  await flush();
+
+  const call = ultimo(calls, "proativo_memoria_esquecer_criterio");
+  assert.deepEqual(call[1], {
+    pedido: {
+      pessoa: "Carla Sintética",
+      assunto: "orçamento",
+      inicioMs: new Date(2026, 11, 1, 0, 0, 0, 0).getTime(),
+      fimMs: new Date(2026, 11, 10, 23, 59, 59, 999).getTime(),
+    },
+  });
+  assert.match(host.textContent, /Nada aprendido ainda\./);
 });

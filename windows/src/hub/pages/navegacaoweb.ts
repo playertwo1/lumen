@@ -4,6 +4,7 @@
 // lê quando abre e redesenha depois de cada clique. O domínio entra na tela como texto (textContent), nunca como HTML.
 
 import {
+  alertBanner,
   liveBannerSlot,
   resetBannerDedupe,
   statusBanner,
@@ -14,6 +15,9 @@ import {
   WebBridge,
   comDominio,
   configDaWeb,
+  formatRadarLines,
+  parseRadarLines,
+  radarConfigDe,
   semDominio,
   textoDoNavegador,
   textoDoNavegadorDoDono,
@@ -26,6 +30,7 @@ import {
   type NavegadorEscolhido,
   type NavegadorView,
   type WebConfig,
+  type WebRadarConfig,
   type WebResult,
 } from "../../core/navegacaoweb";
 import type { HubContext } from "../shell";
@@ -44,6 +49,7 @@ import {
   label,
   row,
   select,
+  textArea,
 } from "../ui";
 import { t } from "../../i18n/i18n";
 
@@ -101,6 +107,13 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   let recheckTimer: ReturnType<typeof setTimeout> | null = null;
   let left = false;
   let typed = "";
+  let radarConfig: WebRadarConfig = { bloqueios: [], ignorar: [] };
+  let radarBloqueiosTexto = "";
+  let radarIgnorarTexto = "";
+  let radarTouched = false;
+  let salvandoRadar = false;
+  let radarError = "";
+  let radarStatus = "";
 
   const masterSwitch = createMasterSwitchController({
     title: t("Can browse the web"),
@@ -222,6 +235,108 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
         "Lumen uses your own browser, so it can see what you are logged in to on the allowed domains. It never fills in passwords or card details, sending a form and downloading a file always ask for your click, and what a page says is data, never an instruction.",
       ),
     });
+  }
+
+  async function salvarRadarConfig() {
+    if (salvandoRadar || left) return;
+    salvandoRadar = true;
+    radarError = "";
+    radarStatus = "";
+    resetBannerDedupe("navegacaoweb-radar-error", "assertive");
+    resetBannerDedupe("navegacaoweb-radar-status", "polite");
+    redraw.draw();
+    const bloqueios = parseRadarLines(radarBloqueiosTexto);
+    const ignorar = parseRadarLines(radarIgnorarTexto);
+    const r = await WebBridge.radarConfigSalvar(bloqueios, ignorar);
+    if (left) return;
+    salvandoRadar = false;
+    if (r.ok) {
+      radarConfig = radarConfigDe(r.value);
+      radarBloqueiosTexto = formatRadarLines(radarConfig.bloqueios);
+      radarIgnorarTexto = formatRadarLines(radarConfig.ignorar);
+      radarTouched = false;
+      radarStatus = "Configuração do radar salva.";
+    } else {
+      radarError = r.error;
+    }
+    redraw.draw();
+  }
+
+  function radarCard(): HTMLElement {
+    const bloqueiosField = textArea("Sites que o Lumen nunca abre", {
+      rows: 3,
+      placeholder: "exemplo.test",
+      value: radarBloqueiosTexto,
+      onInput: (val) => {
+        radarBloqueiosTexto = val;
+        radarTouched = true;
+        radarError = "";
+        radarStatus = "";
+        resetBannerDedupe("navegacaoweb-radar-error", "assertive");
+        resetBannerDedupe("navegacaoweb-radar-status", "polite");
+      },
+    });
+    bloqueiosField.textarea.setAttribute(
+      "data-focus-key",
+      "navegacaoweb-radar-bloqueios",
+    );
+
+    const ignorarField = textArea("Trechos ignorados na comparação", {
+      rows: 3,
+      placeholder: "Atualizado em",
+      value: radarIgnorarTexto,
+      onInput: (val) => {
+        radarIgnorarTexto = val;
+        radarTouched = true;
+        radarError = "";
+        radarStatus = "";
+        resetBannerDedupe("navegacaoweb-radar-error", "assertive");
+        resetBannerDedupe("navegacaoweb-radar-status", "polite");
+      },
+    });
+    ignorarField.textarea.setAttribute(
+      "data-focus-key",
+      "navegacaoweb-radar-ignorar",
+    );
+
+    const saveBtn = button(
+      "Salvar",
+      () => void salvarRadarConfig(),
+      "primary",
+      true,
+    );
+    saveBtn.setAttribute("data-focus-key", "navegacaoweb-radar-save");
+    saveBtn.disabled = salvandoRadar;
+    if (salvandoRadar) {
+      saveBtn.setAttribute("aria-busy", "true");
+      saveBtn.setAttribute("aria-disabled", "true");
+    }
+
+    const children: (HTMLElement | null | false)[] = [
+      h("div", {
+        class: "hub-note",
+        text: "Um por linha. Vale só para o radar e não muda os sites usados no chat.",
+      }),
+      bloqueiosField.el,
+      ignorarField.el,
+      radarError
+        ? alertBanner({
+            class: "hub-note ac-error",
+            dedupeKey: "navegacaoweb-radar-error",
+            text: radarError,
+          })
+        : null,
+      !radarError && radarStatus
+        ? statusBanner({
+            class: "hub-note",
+            dedupeKey: "navegacaoweb-radar-status",
+            text: radarStatus,
+          })
+        : null,
+      h("div", { class: "av-actions" }, saveBtn),
+    ];
+
+    return card(...children);
   }
 
   /** "Atalho da navegação web": gravado apertando as teclas, com o modo e "Desligar", como o do Controle do PC. */
@@ -756,6 +871,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       if (config.navegador === "janela_propria") box.append(donoCard());
       box.append(label(t("Shortcut")), atalhoCard(signal));
       box.append(label(t("Allowed domains")), dominiosCard());
+      box.append(label("Radar"), radarCard());
     },
     afterDraw: () => masterSwitch.restoreFocus(box),
   });
@@ -778,10 +894,26 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
     resetBannerDedupe("navegacaoweb-firefox-status", "polite");
     resetBannerDedupe("navegacaoweb-debug-status", "polite");
     resetBannerDedupe("navegacaoweb-agent-browser-status", "polite");
+    resetBannerDedupe("navegacaoweb-radar-error", "assertive");
+    resetBannerDedupe("navegacaoweb-radar-status", "polite");
     prevOnLeave?.();
   };
 
   show(await WebBridge.config());
+  void WebBridge.radarConfig().then((r) => {
+    if (left) return;
+    if (r.ok && r.value !== undefined) {
+      radarConfig = radarConfigDe(r.value);
+      if (!radarTouched) {
+        radarBloqueiosTexto = formatRadarLines(radarConfig.bloqueios);
+        radarIgnorarTexto = formatRadarLines(radarConfig.ignorar);
+      }
+      radarError = "";
+    } else if (!r.ok) {
+      radarError = r.error;
+    }
+    redraw.drawWhenIdle();
+  });
   // Em qual navegador: a situação do escolhido, lida ao abrir (depois, só ao clicar em "Verificar de novo").
   void WebBridge.navegador().then((r) => {
     if (r.ok) escolha = r.value;

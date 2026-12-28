@@ -13,6 +13,7 @@ pub const MAX_VIGIAS: usize = 12;
 pub const MAX_KEYWORDS: usize = 10;
 pub const MIN_KEYWORD_CHARS: usize = 2;
 pub const MAX_KEYWORD_CHARS: usize = 40;
+pub const MAX_RADAR_TRECHO_CHARS: usize = 120;
 pub const DEFAULT_COOLDOWN_MIN: i64 = 15;
 /// Falhas seguidas que desligam um vigia (D10).
 pub const MAX_FAILURES: u32 = 10;
@@ -126,6 +127,36 @@ pub fn clean_target(kind: Kind, raw: &str) -> Result<String, &'static str> {
     }
 }
 
+/// Valida e normaliza a URL de uma fonte do radar (`http`/`https`, fora da rede local).
+pub fn clean_radar_url(raw: &str) -> Result<String, &'static str> {
+    let alvo = crate::web::autorizacao::analisar_url(raw.trim())
+        .map_err(|_| "endereço da fonte inválido")?;
+    if crate::web::autorizacao::e_rede_local(&alvo.host) {
+        return Err("endereço local não permitido");
+    }
+    Ok(alvo.url)
+}
+
+/// Higieniza o trecho opcional do radar: remove caracteres de controle, colapsa espaços e limita a
+/// `MAX_RADAR_TRECHO_CHARS` caracteres. Vazio vira `None`.
+pub fn clean_radar_trecho(raw: Option<&str>) -> Option<String> {
+    let raw = raw?;
+    let sem_controle: String = raw
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .collect();
+    let limpo = sem_controle
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    if limpo.is_empty() {
+        return None;
+    }
+    let truncado: String = limpo.chars().take(MAX_RADAR_TRECHO_CHARS).collect();
+    let final_s = truncado.trim_end().to_string();
+    (!final_s.is_empty()).then_some(final_s)
+}
+
 /// Separa e valida o alvo de um vigia de radar no formato `<interesse_id>|<url>`.
 /// Só aceita id opaco (`int-...`), endereço `http`/`https` válido e fora da rede local.
 pub fn parse_radar_target(raw: &str) -> Result<(String, String), &'static str> {
@@ -142,12 +173,8 @@ pub fn parse_radar_target(raw: &str) -> Result<(String, String), &'static str> {
     if !id_ok {
         return Err("interesse inválido");
     }
-    let alvo =
-        crate::web::autorizacao::analisar_url(url_raw).map_err(|_| "endereço da fonte inválido")?;
-    if crate::web::autorizacao::e_rede_local(&alvo.host) {
-        return Err("endereço local não permitido");
-    }
-    Ok((id.to_string(), alvo.url))
+    let url = clean_radar_url(url_raw)?;
+    Ok((id.to_string(), url))
 }
 
 /// Última referência boa de uma fonte do radar: apenas hash SHA-256 e timestamp (sem URL nem texto).
@@ -253,6 +280,9 @@ pub struct Vigia {
     /// Última referência boa do radar (só hash e timestamp; sem URL nem texto de página).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub radar_ref: Option<RadarRef>,
+    /// Trecho literal opcional monitorado na página do radar (até 120 caracteres, sem controle).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub radar_trecho: Option<String>,
     /// Palavras-chave escolhidas pelo dono para `Kind::GroupKeyword` (normalizadas, até 10).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keywords: Vec<String>,
@@ -284,6 +314,7 @@ impl Default for Vigia {
             seeded: false,
             seen: Vec::new(),
             radar_ref: None,
+            radar_trecho: None,
             keywords: Vec::new(),
             urgent: false,
             cooldown_min: 0,
@@ -526,10 +557,14 @@ pub fn dir() -> PathBuf {
 }
 
 pub fn load_from(dir: &std::path::Path) -> State {
-    std::fs::read(dir.join("vigia.json"))
+    let mut state: State = std::fs::read(dir.join("vigia.json"))
         .ok()
         .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_default()
+        .unwrap_or_default();
+    for v in &mut state.vigias {
+        v.radar_trecho = clean_radar_trecho(v.radar_trecho.as_deref());
+    }
+    state
 }
 
 /// Grava por um temporário e uma troca.
@@ -745,5 +780,46 @@ mod tests {
         let over_limit: Vec<String> = (0..MAX_SEEN + 15).map(|i| format!("k-{i}")).collect();
         large.reconcile_seen(over_limit.clone());
         assert_eq!(large.seen, over_limit);
+    }
+
+    #[test]
+    fn radar_trecho_cleans_controls_limits_120_and_serde_defaults() {
+        assert_eq!(clean_radar_trecho(None), None);
+        assert_eq!(clean_radar_trecho(Some("")), None);
+        assert_eq!(clean_radar_trecho(Some("  \t\n\x00  ")), None);
+        assert_eq!(
+            clean_radar_trecho(Some("  Versão\x07\n  atual:\t2.0  ")),
+            Some("Versão atual: 2.0".to_string())
+        );
+
+        let longo = "a".repeat(150);
+        let limpo = clean_radar_trecho(Some(&longo)).unwrap();
+        assert_eq!(limpo.chars().count(), MAX_RADAR_TRECHO_CHARS);
+
+        // JSON antigo sem `radarTrecho` desserializa como `None`.
+        let antigo = r#"{"id":"vg-r","kind":"radar","target":"int-1|https://exemplo.test/a","intervalMin":30,"enabled":true}"#;
+        let v_antigo: Vigia = serde_json::from_str(antigo).unwrap();
+        assert_eq!(v_antigo.radar_trecho, None);
+
+        // Campo `radarTrecho` vai ao JSON e volta com controles limpos na carga.
+        let mut s = State::default();
+        s.vigias.push(Vigia {
+            id: "vg-r".into(),
+            kind: Kind::Radar,
+            target: "int-1|https://exemplo.test/a".into(),
+            radar_trecho: Some("Notas de\nversão\x00".into()),
+            ..Vigia::default()
+        });
+        let json = serde_json::to_string(&s).unwrap();
+        assert!(json.contains("\"radarTrecho\""));
+        let dir = std::env::temp_dir().join(format!("lumen-vigia-trecho-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(save_to(&dir, &s));
+        let carregado = load_from(&dir);
+        assert_eq!(
+            carregado.vigias[0].radar_trecho.as_deref(),
+            Some("Notas de versão")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -162,6 +162,28 @@ fn mesmo_dominio(a: &str, b: &str) -> bool {
     a == b || dominio_registravel(a) == dominio_registravel(b)
 }
 
+fn caminho_eh_login(path: &str) -> bool {
+    path.split('/').filter(|s| !s.is_empty()).any(|seg| {
+        let lower = seg.to_ascii_lowercase();
+        let base = lower.split('.').next().unwrap_or(&lower);
+        matches!(base, "login" | "signin" | "sign-in" | "entrar" | "auth")
+    })
+}
+
+/// Heurística conservadora para detectar login vencido quando o endereço final mudou para uma
+/// tela de entrada (`login`, `signin`, `entrar`, `auth`). Se o endereço inicial já apontava para
+/// um caminho de entrada e o caminho/servidor não mudou, devolve `false`.
+pub fn eh_caminho_login_mudado(url_inicial: &str, url_final: &str) -> bool {
+    let (Ok(ini), Ok(fin)) = (
+        reqwest::Url::parse(url_inicial),
+        reqwest::Url::parse(url_final),
+    ) else {
+        return false;
+    };
+    let mudou = (ini.host_str(), ini.path()) != (fin.host_str(), fin.path());
+    mudou && !caminho_eh_login(ini.path()) && caminho_eh_login(fin.path())
+}
+
 // ── Normalização e referência ────────────────────────────────────────────────
 
 /// Minúsculas, sem os trechos de `ignorar`, sem datas `dd/mm/aaaa` e `aaaa-mm-dd` nem horas `hh:mm`, e com
@@ -264,10 +286,8 @@ pub enum Leitura {
     Ok(String),
     Parcial,
     AcessoNegado,
-    #[allow(dead_code)]
     LoginVencido,
     ForaDoEscopo,
-    #[allow(dead_code)]
     SeletorAusente,
     Falha,
 }
@@ -1042,5 +1062,34 @@ mod tests {
         assert!(!trecho.contains('\0'));
         assert!(trecho.contains("Versão 2.0"));
         assert!(!trecho.contains("Banner rotativo"));
+    }
+
+    #[test]
+    fn heuristica_de_login_vencido_exige_mudanca_para_caminho_de_entrada() {
+        assert!(eh_caminho_login_mudado(
+            "https://exemplo.test/painel",
+            "https://exemplo.test/login?next=/painel"
+        ));
+        assert!(eh_caminho_login_mudado(
+            "https://exemplo.test/docs",
+            "https://sso.exemplo.test/auth/signin"
+        ));
+        assert!(eh_caminho_login_mudado(
+            "https://exemplo.test/pedidos",
+            "https://exemplo.test/conta/entrar.html"
+        ));
+        // Sem mudança de caminho ou falso positivo em palavras parecidas: não aciona.
+        assert!(!eh_caminho_login_mudado(
+            "https://exemplo.test/login",
+            "https://exemplo.test/login?erro=1"
+        ));
+        assert!(!eh_caminho_login_mudado(
+            "https://exemplo.test/home",
+            "https://exemplo.test/author/ana"
+        ));
+        assert!(!eh_caminho_login_mudado(
+            "https://exemplo.test/blog",
+            "https://exemplo.test/blog/how-to-login"
+        ));
     }
 }

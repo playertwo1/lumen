@@ -20,6 +20,7 @@
 // Dias distintos de recorrência usam `em_ms` em UTC (`dia_de`). Só a chave de consolidação diária
 // é o dia local (`dia_local`), e quem chama a passa (AP05a.2, ciclo do app).
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -30,6 +31,8 @@ use crate::tasks::model::local_parts_at;
 pub const DIA_MS: i64 = 86_400_000;
 /// Janela de validade para inferências recorrentes aguardando confirmação do dono (14 dias).
 pub const VALIDEZ_CONFIRMACAO_MS: i64 = 14 * DIA_MS;
+/// Janela de validade para um evento único relevante aguardando confirmação do dono (7 dias).
+pub const VALIDEZ_RELEVANTE_MS: i64 = 7 * DIA_MS;
 /// Motivo de bloqueio quando outra inferência do mesmo assunto ainda tem mais ou igual recorrência.
 pub const MOTIVO_CONFLITO_RIVAL: &str = "inferência em conflito com outra mais recorrente";
 /// Dias distintos a partir dos quais um padrão é recorrente.
@@ -98,6 +101,8 @@ pub struct Evento {
     pub pedido_explicito: bool,
     pub sensivel: bool,
     pub ambigua: bool,
+    /// Evento único relevante: fica como Diaria por 7 dias aguardando confirmação.
+    pub relevante: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -147,6 +152,38 @@ pub struct Estado {
     /// Períodos em que o modo privado esteve ligado. Ausente no arquivo antigo = nenhum.
     #[serde(default)]
     pub periodos_privados: Vec<Periodo>,
+    /// Fontes com aprendizado inferido desligado pelo dono (`id -> true`). Ausente = pode aprender.
+    #[serde(default)]
+    pub fontes_sem_aprendizado: BTreeMap<String, bool>,
+}
+
+/// Consentimento efetivo de uma fonte segundo o estado cifrado. Ausente no mapa = pode aprender.
+pub fn consentimento_da_fonte(estado: &Estado, fonte: &str) -> Consentimento {
+    let bloqueada = estado
+        .fontes_sem_aprendizado
+        .get(fonte)
+        .copied()
+        .unwrap_or(false);
+    Consentimento {
+        consulta: true,
+        aprendizado: !bloqueada,
+    }
+}
+
+/// Liga ou desliga o aprendizado inferido de uma fonte. Devolve `true` se o estado mudou.
+pub fn definir_aprendizado_fonte(estado: &mut Estado, fonte: &str, aprendizado: bool) -> bool {
+    let atual = pode_aprender(&consentimento_da_fonte(estado, fonte));
+    if atual == aprendizado {
+        return false;
+    }
+    if aprendizado {
+        estado.fontes_sem_aprendizado.remove(fonte);
+    } else {
+        estado
+            .fontes_sem_aprendizado
+            .insert(fonte.to_string(), true);
+    }
+    true
 }
 
 /// Uma linha do painel: origem e tipo do aprendizado, e o motivo de uso.
@@ -162,14 +199,17 @@ pub fn recorrente(dias_distintos: u32) -> bool {
     dias_distintos >= LIMITE_RECORRENCIA
 }
 
-/// Sensível ou ambígua exige confirmação. Declarado pode ser permanente. Inferido exige recorrência.
+/// Sensível ou ambígua exige confirmação. Declarado pode ser permanente. Inferido exige recorrência
+/// ou confirmação explícita de um evento relevante (`Diaria` já confirmada).
 pub fn pode_ser_permanente(m: &Memoria) -> bool {
     if (m.sensivel || m.ambigua) && !m.confirmada {
         return false;
     }
     match m.origem {
         Origem::Declarado => true,
-        Origem::Inferido => recorrente(m.dias_distintos),
+        Origem::Inferido => {
+            recorrente(m.dias_distintos) || (m.duracao >= Duracao::Diaria && m.confirmada)
+        }
     }
 }
 
@@ -177,13 +217,20 @@ fn dia_de(em_ms: i64) -> i64 {
     em_ms.div_euclid(DIA_MS)
 }
 
+fn mesmo_texto(a: &str, b: &str) -> bool {
+    crate::text_fold::fold_pt_search(a.trim()) == crate::text_fold::fold_pt_search(b.trim())
+}
+
 /// O critério casa com (pessoa, fonte, instante, assunto)? Campo ausente não restringe.
+/// Pessoa e assunto casam sem diferenciar maiúsculas nem acentos.
 fn casa(k: &Esquecido, sujeito: &str, fonte: &str, em_ms: i64, categoria: &str) -> bool {
-    k.sujeito.as_deref().is_none_or(|s| s == sujeito)
+    k.sujeito.as_deref().is_none_or(|s| mesmo_texto(s, sujeito))
         && k.fonte.as_deref().is_none_or(|f| f == fonte)
         && k.periodo
             .is_none_or(|(ini, fim)| ini <= em_ms && em_ms <= fim)
-        && k.assunto.as_deref().is_none_or(|a| a == categoria)
+        && k.assunto
+            .as_deref()
+            .is_none_or(|a| mesmo_texto(a, categoria))
 }
 
 fn esquecida(esquecidos: &[Esquecido], m: &Memoria) -> bool {
@@ -402,6 +449,7 @@ pub fn inferir(estado: &mut Estado, ev: &Evento, agora_ms: i64) -> Result<(), St
         }
     };
     let m = &mut estado.memorias[i];
+    let relevante = ev.relevante || m.duracao >= Duracao::Diaria;
     m.dias_distintos = dias;
     m.certeza = certeza_inferida(dias);
     m.sensivel |= ev.sensivel;
@@ -412,6 +460,14 @@ pub fn inferir(estado: &mut Estado, ev: &Evento, agora_ms: i64) -> Result<(), St
     } else if recorrente(dias) {
         m.duracao = Duracao::Diaria;
         m.valida_ate_ms = Some(agora_ms + VALIDEZ_CONFIRMACAO_MS);
+    } else if relevante {
+        if m.confirmada && pode_ser_permanente(m) {
+            m.duracao = Duracao::Permanente;
+            m.valida_ate_ms = None;
+        } else {
+            m.duracao = Duracao::Diaria;
+            m.valida_ate_ms = Some(agora_ms + VALIDEZ_RELEVANTE_MS);
+        }
     } else {
         m.duracao = Duracao::Temporaria;
         m.valida_ate_ms = Some(agora_ms + DIA_MS);
@@ -493,9 +549,32 @@ pub fn aplicar_correcao(
 }
 
 /// Esquece tudo que casa com o critério e guarda o critério. Devolve quantas memórias saíram.
-/// Critério vazio é recusado: não esquece tudo por engano.
+/// Critério vazio ou período invertido é recusado.
 /// As contagens do assunto também zeram. Sem pessoa nem assunto, zera todas (conservador).
-pub fn esquecer(estado: &mut Estado, criterio: Esquecido) -> Result<usize, String> {
+pub fn esquecer(estado: &mut Estado, mut criterio: Esquecido) -> Result<usize, String> {
+    criterio.sujeito = criterio
+        .sujeito
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    criterio.fonte = criterio
+        .fonte
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    criterio.assunto = criterio
+        .assunto
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    if let Some((ini, fim)) = criterio.periodo {
+        if ini > fim {
+            return Err("período inválido: o início deve ser anterior ao fim".to_string());
+        }
+    }
     if criterio.sujeito.is_none()
         && criterio.fonte.is_none()
         && criterio.periodo.is_none()
@@ -508,8 +587,14 @@ pub fn esquecer(estado: &mut Estado, criterio: Esquecido) -> Result<usize, Strin
         .memorias
         .retain(|m| !casa(&criterio, &m.sujeito, &m.fonte, m.criada_ms, &m.categoria));
     estado.contagem_dias.retain(|c| {
-        !(criterio.sujeito.as_deref().is_none_or(|s| s == c.sujeito)
-            && criterio.assunto.as_deref().is_none_or(|a| a == c.categoria))
+        !(criterio
+            .sujeito
+            .as_deref()
+            .is_none_or(|s| mesmo_texto(s, &c.sujeito))
+            && criterio
+                .assunto
+                .as_deref()
+                .is_none_or(|a| mesmo_texto(a, &c.categoria)))
     });
     if !estado.esquecidos.contains(&criterio) {
         estado.esquecidos.push(criterio);
@@ -534,9 +619,9 @@ pub fn reconstruir_indice(estado: &Estado, memorias_antigas: &[Memoria]) -> Vec<
 }
 
 /// Devolve memórias de um backup ou resumo antigo. Nunca traz item esquecido, nem duplicata, nem
-/// nada de um assunto que tenha correção explícita, nem item com instante em período privado. Com o
-/// modo privado ligado, não traz nada. Devolve quantas entraram.
-#[cfg(test)]
+/// nada de um assunto que tenha correção explícita, nem item com instante em período privado, nem
+/// inferência de fonte atualmente desligada. Com o modo privado ligado, não traz nada. Devolve
+/// quantas entraram.
 pub fn restaurar(estado: &mut Estado, backup: &[Memoria], privado: bool) -> usize {
     if privado {
         return 0;
@@ -547,6 +632,8 @@ pub fn restaurar(estado: &mut Estado, backup: &[Memoria], privado: bool) -> usiz
             || em_periodo_privado(estado, m.criada_ms)
             || estado.memorias.iter().any(|x| x.id == m.id)
             || tem_correcao(estado, &m.sujeito, &m.categoria)
+            || (m.origem == Origem::Inferido
+                && !pode_aprender(&consentimento_da_fonte(estado, &m.fonte)))
         {
             continue;
         }
@@ -671,6 +758,9 @@ fn motivo(m: &Memoria) -> String {
         (Origem::Inferido, _) if recorrente(m.dias_distintos) => {
             format!("padrão em {} dias distintos", m.dias_distintos)
         }
+        (Origem::Inferido, _) if m.duracao >= Duracao::Diaria => {
+            "evento relevante aguardando sua confirmação".to_string()
+        }
         (Origem::Inferido, _) => format!(
             "fato isolado observado em {} dia(s); ainda não é padrão",
             m.dias_distintos
@@ -747,6 +837,18 @@ pub const CHAVE_NOME: &str = "proativo-memoria-key";
 pub const ARQUIVO: &str = "memoria.lumen";
 /// A única linha de log deste módulo. Não traz conteúdo nem chave.
 pub const LOG_BLOQUEADO: &str = "proativo: memória bloqueada";
+
+/// Confere cabeçalho e tamanho mínimo de um arquivo `memoria.lumen` (magic + nonce + tag GCM).
+pub fn parece_arquivo_valido(bytes: &[u8]) -> bool {
+    bytes.len() >= MAGIC.len() + crate::sealed_store::NONCE_LEN + 16 && bytes.starts_with(MAGIC)
+}
+
+/// Decifra um arquivo `memoria.lumen` (ex.: backup) usando a chave vinda de `fonte`.
+pub fn decifrar_estado(bytes: &[u8], fonte: &dyn FonteDeChave) -> Option<Estado> {
+    let chave = fonte.ler().ok().flatten()?;
+    let plain = crate::sealed_store::open_sealed(MAGIC, &chave, bytes)?;
+    serde_json::from_slice(&plain).ok()
+}
 
 /// De onde vem a chave da memória. Produção: Credential Manager. Testes: memória.
 pub trait FonteDeChave {
@@ -897,6 +999,7 @@ mod tests {
             pedido_explicito: false,
             sensivel: false,
             ambigua: false,
+            relevante: false,
         }
     }
 
@@ -1528,6 +1631,7 @@ mod armazenamento_tests {
             pedido_explicito: true,
             sensivel: false,
             ambigua: false,
+            relevante: false,
         };
         assert_eq!(
             registrar_evento(&mut e, &ev, &APRENDE, false, T0),
@@ -1816,6 +1920,7 @@ mod armazenamento_tests {
                 pedido_explicito: false,
                 sensivel: false,
                 ambigua: true,
+                relevante: false,
             };
             assert_eq!(
                 registrar_evento(&mut estado, &ev, &consent, false, t0 + d * DIA_MS),
@@ -1859,6 +1964,7 @@ mod armazenamento_tests {
                 pedido_explicito: false,
                 sensivel: false,
                 ambigua: true,
+                relevante: false,
             };
             assert_eq!(
                 registrar_evento(&mut estado, &ev, &consent, false, t0 + d * DIA_MS),
@@ -1881,6 +1987,7 @@ mod armazenamento_tests {
                 pedido_explicito: false,
                 sensivel: false,
                 ambigua: true,
+                relevante: false,
             };
             assert_eq!(
                 registrar_evento(&mut estado, &ev, &consent, false, t0 + d * DIA_MS),
@@ -1897,6 +2004,7 @@ mod armazenamento_tests {
             pedido_explicito: false,
             sensivel: false,
             ambigua: true,
+            relevante: false,
         };
         assert_eq!(
             registrar_evento(&mut estado, &ev_b4, &consent, false, t0 + 6 * DIA_MS),
@@ -1923,5 +2031,202 @@ mod armazenamento_tests {
         assert_eq!(estado.memorias.len(), 1);
         assert_eq!(estado.memorias[0].id, id_b);
         assert_eq!(estado.memorias[0].duracao, Duracao::Permanente);
+    }
+
+    #[test]
+    fn arquivo_cifrado_antigo_sem_fontes_abre_sem_perda_e_permite_aprender() {
+        let dir = pasta("estado-antigo-sem-fontes");
+        let fonte = ChaveEmMemoria::com(Some(CHAVE_A));
+        let antigo_json = serde_json::json!({
+            "memorias": [{
+                "id": "pedido:p1",
+                "fonte": "hub",
+                "categoria": "preferencia",
+                "sujeito": "Pessoa Sintetica Ana",
+                "valor": "prefere manhã",
+                "origem": "Declarado",
+                "duracao": "Permanente",
+                "criada_ms": T0,
+                "valida_ate_ms": null,
+                "certeza": 100,
+                "sensivel": false,
+                "ambigua": false,
+                "confirmada": true,
+                "correcao_explicita": false,
+                "dias_distintos": 1
+            }],
+            "esquecidos": [],
+            "ids_vistos": ["p1"],
+            "contagem_dias": [],
+            "consolidado_dia": null
+        });
+        let plain = serde_json::to_vec(&antigo_json).unwrap();
+        let cifrado = crate::sealed_store::seal(MAGIC, &CHAVE_A, &plain).unwrap();
+        std::fs::write(arquivo(&dir), cifrado).unwrap();
+
+        let cofre = abre(&dir, &fonte);
+        assert!(!cofre.bloqueado());
+        let estado = cofre.estado().unwrap();
+        assert_eq!(estado.memorias.len(), 1);
+        assert_eq!(estado.memorias[0].sujeito, "Pessoa Sintetica Ana");
+        assert!(estado.fontes_sem_aprendizado.is_empty());
+        assert!(estado.periodos_privados.is_empty());
+        assert!(pode_aprender(&consentimento_da_fonte(
+            estado,
+            "sinal-silencio"
+        )));
+    }
+
+    #[test]
+    fn esquecer_casa_pessoa_sem_maiusculas_nem_acento_e_impede_voltar() {
+        let mut e = Estado::default();
+        let ev1 = Evento {
+            id_evento: "i1".to_string(),
+            fonte: "sinal-sintetico".to_string(),
+            categoria: "Saúde".to_string(),
+            sujeito: "João".to_string(),
+            valor: "prefere manhã".to_string(),
+            em_ms: T0,
+            pedido_explicito: false,
+            sensivel: false,
+            ambigua: false,
+            relevante: false,
+        };
+        assert_eq!(
+            registrar_evento(&mut e, &ev1, &APRENDE, false, T0),
+            Resultado::Aprendeu
+        );
+        let antes = e.memorias.clone();
+
+        // Apaga usando minúsculas e sem acento (inclusive em NFD).
+        let criterio = Esquecido {
+            sujeito: Some("  joao ".to_string()),
+            assunto: Some("saude".to_string()),
+            ..Default::default()
+        };
+        assert_eq!(esquecer(&mut e, criterio), Ok(1));
+        assert!(e.memorias.is_empty());
+        assert!(e.contagem_dias.is_empty());
+
+        // Guarda impede voltar com maiúsculas, acento NFC ou NFD, inclusive após reinício/consolidação/restauração.
+        let salvo = serde_json::to_string(&e).unwrap();
+        let mut reiniciado: Estado = serde_json::from_str(&salvo).unwrap();
+        consolidar_dia(&mut reiniciado, T0 + DIA_MS);
+        assert_eq!(restaurar(&mut reiniciado, &antes, false), 0);
+        assert!(reconstruir_indice(&reiniciado, &antes).is_empty());
+
+        for variacao in ["JOÃO", "Joa\u{0303}o", "joão"] {
+            let volta = Evento {
+                id_evento: format!("i-{variacao}"),
+                sujeito: variacao.to_string(),
+                categoria: "SAUDE".to_string(),
+                em_ms: T0 + DIA_MS,
+                ..ev1.clone()
+            };
+            assert!(matches!(
+                registrar_evento(&mut reiniciado, &volta, &APRENDE, false, T0 + DIA_MS),
+                Resultado::Bloqueado(_)
+            ));
+        }
+
+        // Critério vazio ou período invertido é recusado.
+        assert!(esquecer(
+            &mut reiniciado,
+            Esquecido {
+                sujeito: Some("   ".to_string()),
+                ..Default::default()
+            }
+        )
+        .is_err());
+        assert!(esquecer(
+            &mut reiniciado,
+            Esquecido {
+                periodo: Some((T0 + 10, T0)),
+                ..Default::default()
+            }
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn evento_unico_relevante_fica_diaria_por_7_dias_e_so_vira_permanente_no_clique() {
+        let mut e = Estado::default();
+        let ev = Evento {
+            id_evento: "rel-1".to_string(),
+            fonte: "sinal-silencio".to_string(),
+            categoria: "rotina".to_string(),
+            sujeito: "Horário de silêncio".to_string(),
+            valor: "prefere silêncio das 22:00 às 07:00".to_string(),
+            em_ms: T0,
+            pedido_explicito: false,
+            sensivel: false,
+            ambigua: false,
+            relevante: true,
+        };
+        assert_eq!(
+            registrar_evento(&mut e, &ev, &APRENDE, false, T0),
+            Resultado::Aprendeu
+        );
+        let m = e.memorias.first().unwrap().clone();
+        assert_eq!(m.origem, Origem::Inferido);
+        assert_eq!(m.duracao, Duracao::Diaria);
+        assert_eq!(m.valida_ate_ms, Some(T0 + 7 * DIA_MS));
+        assert!(!pode_ser_permanente(&m), "sem clique não vira permanente");
+
+        // Dia 6: ainda vivo como Diaria; dia 7: expira se não confirmar.
+        let mut expira = e.clone();
+        consolidar_dia(&mut expira, T0 + 6 * DIA_MS);
+        assert_eq!(expira.memorias.len(), 1);
+        assert_eq!(expira.memorias[0].duracao, Duracao::Diaria);
+        consolidar_dia(&mut expira, T0 + 7 * DIA_MS);
+        assert!(expira.memorias.is_empty());
+
+        // Com o clique (`confirmar`), vira Permanente e sobrevive depois do dia 7.
+        assert!(confirmar(&mut e, &m.id));
+        let confirmada = &e.memorias[0];
+        assert!(confirmada.confirmada);
+        assert_eq!(confirmada.duracao, Duracao::Permanente);
+        assert_eq!(confirmada.valida_ate_ms, None);
+        consolidar_dia(&mut e, T0 + 30 * DIA_MS);
+        assert_eq!(e.memorias.len(), 1);
+        assert_eq!(e.memorias[0].duracao, Duracao::Permanente);
+    }
+
+    #[test]
+    fn fonte_desligada_bloqueia_restauracao_de_inferencia_mas_aceita_pedido_explicito() {
+        let mut e = Estado::default();
+        assert!(definir_aprendizado_fonte(&mut e, "sinal-silencio", false));
+        assert!(!pode_aprender(&consentimento_da_fonte(
+            &e,
+            "sinal-silencio"
+        )));
+
+        let inf = Memoria {
+            id: "inf:1".to_string(),
+            fonte: "sinal-silencio".to_string(),
+            categoria: "rotina".to_string(),
+            sujeito: "Foco".to_string(),
+            valor: "manhã".to_string(),
+            origem: Origem::Inferido,
+            duracao: Duracao::Permanente,
+            criada_ms: T0,
+            valida_ate_ms: None,
+            certeza: 90,
+            sensivel: false,
+            ambigua: false,
+            confirmada: true,
+            correcao_explicita: false,
+            dias_distintos: 3,
+        };
+        let decl = Memoria {
+            id: "pedido:1".to_string(),
+            fonte: "hub".to_string(),
+            origem: Origem::Declarado,
+            ..inf.clone()
+        };
+        // Inferência de fonte desligada não entra na restauração; declarado do dono entra.
+        assert_eq!(restaurar(&mut e, &[inf, decl], false), 1);
+        assert_eq!(e.memorias.len(), 1);
+        assert_eq!(e.memorias[0].id, "pedido:1");
     }
 }

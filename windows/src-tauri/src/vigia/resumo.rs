@@ -267,6 +267,13 @@ pub enum AlertLine {
         source_url: Option<String>,
         excerpt: Option<String>,
     },
+    RadarAgrupado {
+        tema: String,
+        original: String,
+        links: Vec<String>,
+        data_ms: i64,
+        divergencias: Vec<String>,
+    },
     PrEvent {
         repo: String,
         pr_number: i64,
@@ -294,6 +301,49 @@ fn radar_source_label(url: &str) -> Option<String> {
     }
     let clean = crate::mochi::sanitize::sanitize_external_text(trimmed, 80);
     (!clean.is_empty()).then_some(clean)
+}
+
+pub(crate) fn format_radar_data(data_ms: i64) -> String {
+    let (y, m, d, h, min) = local_parts_at(data_ms, TODO_TIME_ZONE);
+    format!("{d:02}/{m:02}/{y:04} {h:02}:{min:02}")
+}
+
+pub(crate) fn radar_agrupado_resumo(
+    tema: &str,
+    original: &str,
+    links: &[String],
+    data_ms: i64,
+    divergencias: &[String],
+) -> String {
+    let tema_s = short(tema, 80);
+    let orig_s = crate::mochi::sanitize::sanitize_external_text(original, 160);
+    let data_s = format_radar_data(data_ms);
+    let links_s: Vec<String> = links
+        .iter()
+        .map(|l| crate::mochi::sanitize::sanitize_external_text(l, 160))
+        .filter(|l| !l.is_empty())
+        .collect();
+    let divs_s: Vec<String> = divergencias
+        .iter()
+        .map(|d| crate::mochi::sanitize::sanitize_external_text(d, 140))
+        .filter(|d| !d.is_empty())
+        .collect();
+    let mut partes = Vec::new();
+    if !orig_s.is_empty() {
+        partes.push(format!("Fonte original: {orig_s} ({data_s})"));
+    } else {
+        partes.push(format!("Data: {data_s}"));
+    }
+    if !links_s.is_empty() {
+        partes.push(format!("Links: {}", links_s.join(", ")));
+    }
+    if !divs_s.is_empty() {
+        partes.push(format!("Divergência: {}", divs_s.join("; ")));
+    }
+    if !tema_s.is_empty() {
+        partes.push(format!("Por que interessa: {tema_s}"));
+    }
+    partes.join("\n  ")
 }
 
 pub fn alerts_text(lines: &[AlertLine]) -> String {
@@ -349,6 +399,31 @@ pub fn alerts_text(lines: &[AlertLine]) -> String {
                 }
                 if !out.ends_with(['.', '!', '?']) {
                     out.push('.');
+                }
+                if !tema_s.is_empty() {
+                    out.push_str(&format!("\n  Por que interessa: {tema_s}"));
+                }
+            }
+            AlertLine::RadarAgrupado {
+                tema,
+                original,
+                links,
+                data_ms,
+                divergencias,
+            } => {
+                let tema_s = short(tema, 80);
+                let n = links.len().max(1);
+                if tema_s.is_empty() {
+                    out.push_str(&format!("O radar detectou mudança em {n} fontes:"));
+                } else {
+                    out.push_str(&format!(
+                        "O radar detectou mudança em {tema_s} ({n} fontes):"
+                    ));
+                }
+                let detalhes = radar_agrupado_resumo(tema, original, links, *data_ms, divergencias);
+                if !detalhes.is_empty() {
+                    out.push_str("\n  ");
+                    out.push_str(&detalhes);
                 }
             }
             AlertLine::PrEvent {
@@ -592,10 +667,100 @@ pub fn before_text(c: &Context) -> String {
     out
 }
 
+#[allow(clippy::too_many_arguments)]
+fn push_radar_prepared_actions(
+    out: &mut Vec<crate::prepared_actions::PreparedActionSpec>,
+    at_ms: i64,
+    idx: usize,
+    tema: &str,
+    primary_url: Option<&str>,
+    base_context: String,
+    termos_privados: &[String],
+) {
+    use crate::prepared_actions::{
+        ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
+        TaskDraftPayload,
+    };
+
+    let tema_s = short(tema, 80);
+    let src_label = primary_url.and_then(radar_source_label);
+    let consulta = (!tema_s.is_empty())
+        .then(|| crate::web::radar::montar_consulta(&tema_s, termos_privados).ok())
+        .flatten();
+    let card_title = if tema_s.is_empty() {
+        "Revisar mudança detectada pelo radar".to_string()
+    } else {
+        format!("Revisar mudança no radar: {tema_s}")
+    };
+    let task_title = match &consulta {
+        Some(c) => format!("Pesquisar: {c}"),
+        None => card_title.clone(),
+    };
+    let task_context = match &consulta {
+        Some(c) => format!("{base_context} · Pesquisar: {c}"),
+        None => base_context.clone(),
+    };
+    out.push(PreparedActionSpec {
+        idempotency_key: format!("vigia:radar:task:{at_ms}:{idx}"),
+        source: ActionSource::Watcher,
+        kind: PreparedActionKind::CreateTaskProposal,
+        title: card_title,
+        context: task_context,
+        action_label: "Criar tarefa de revisão".to_string(),
+        quota_state: DraftQuotaState::Deterministic,
+        ttl_ms: None,
+        payload: PreparedPayload::CreateTaskProposal {
+            task: TaskDraftPayload {
+                title: task_title,
+                due_date: None,
+                date_note: Some("Sem prazo definido — escolha a data ao confirmar.".to_string()),
+                note_id: None,
+                todo_id: None,
+            },
+        },
+    });
+    if let Some(url) = primary_url
+        .and_then(|u| crate::web::autorizacao::analisar_url(u).ok())
+        .map(|a| a.url)
+    {
+        let inspect_title = if !tema_s.is_empty() {
+            format!("Abrir fonte do radar: {tema_s}")
+        } else if let Some(src) = &src_label {
+            format!("Abrir fonte do radar: {src}")
+        } else {
+            "Abrir fonte permitida do radar".to_string()
+        };
+        out.push(PreparedActionSpec {
+            idempotency_key: format!("vigia:radar:source:{at_ms}:{idx}"),
+            source: ActionSource::Watcher,
+            kind: PreparedActionKind::InspectTarget,
+            title: inspect_title,
+            context: base_context,
+            action_label: "Abrir fonte permitida".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms: None,
+            payload: PreparedPayload::InspectTarget {
+                target: url,
+                route: "external_url".to_string(),
+            },
+        });
+    }
+}
+
 /// Constrói ações preparadas 100 % determinísticas (zero chamadas ao modelo) para alertas dos vigias.
 pub fn prepared_actions_for_alerts(
     lines: &[AlertLine],
     at_ms: i64,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    prepared_actions_for_alerts_com_termos_privados(lines, at_ms, &[])
+}
+
+/// Constrói ações preparadas determinísticas para alertas dos vigias, filtrando termos privados ao
+/// sugerir a consulta de pesquisa do radar (`web::radar::montar_consulta`).
+pub fn prepared_actions_for_alerts_com_termos_privados(
+    lines: &[AlertLine],
+    at_ms: i64,
+    termos_privados: &[String],
 ) -> Vec<crate::prepared_actions::PreparedActionSpec> {
     use crate::prepared_actions::{
         ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
@@ -740,77 +905,68 @@ pub fn prepared_actions_for_alerts(
             } => {
                 let tema_s = short(tema, 80);
                 let src_label = source_url.as_deref().and_then(radar_source_label);
+                let max_ex = if !tema_s.is_empty()
+                    && crate::web::radar::montar_consulta(&tema_s, termos_privados).is_ok()
+                {
+                    110
+                } else {
+                    180
+                };
                 let excerpt_s = excerpt
                     .as_deref()
-                    .map(|e| crate::mochi::sanitize::sanitize_external_text(e, 180))
+                    .map(|e| crate::mochi::sanitize::sanitize_external_text(e, max_ex))
                     .filter(|s| !s.is_empty());
-                let task_title = if tema_s.is_empty() {
-                    "Revisar mudança detectada pelo radar".to_string()
-                } else {
-                    format!("Revisar mudança no radar: {tema_s}")
-                };
-                let task_context = match (&src_label, &excerpt_s) {
+                let base_context = match (&src_label, &excerpt_s) {
                     (Some(src), Some(ex)) => format!("Fonte: {src} — {ex}"),
                     (None, Some(ex)) => format!("Mudança detectada: {ex}"),
                     (Some(src), None) => format!("Mudança detectada na fonte permitida {src}."),
                     (None, None) => "Mudança detectada na fonte permitida do radar.".to_string(),
                 };
-                out.push(PreparedActionSpec {
-                    idempotency_key: format!("vigia:radar:task:{at_ms}:{idx}"),
-                    source: ActionSource::Watcher,
-                    kind: PreparedActionKind::CreateTaskProposal,
-                    title: task_title.clone(),
-                    context: task_context.clone(),
-                    action_label: "Criar tarefa de revisão".to_string(),
-                    quota_state: DraftQuotaState::Deterministic,
-                    ttl_ms: None,
-                    payload: PreparedPayload::CreateTaskProposal {
-                        task: TaskDraftPayload {
-                            title: task_title,
-                            due_date: None,
-                            date_note: Some(
-                                "Sem prazo definido — escolha a data ao confirmar.".to_string(),
-                            ),
-                            note_id: None,
-                            todo_id: None,
-                        },
-                    },
+                push_radar_prepared_actions(
+                    &mut out,
+                    at_ms,
+                    idx,
+                    tema,
+                    source_url.as_deref(),
+                    base_context,
+                    termos_privados,
+                );
+            }
+            AlertLine::RadarAgrupado {
+                tema,
+                original,
+                links,
+                data_ms,
+                divergencias,
+            } => {
+                let orig_label = radar_source_label(original).unwrap_or_else(|| {
+                    crate::mochi::sanitize::sanitize_external_text(original, 80)
                 });
-                if let Some(url) = source_url
-                    .as_deref()
-                    .and_then(|u| crate::web::autorizacao::analisar_url(u).ok())
-                    .map(|a| a.url)
-                {
-                    let inspect_title = if !tema_s.is_empty() {
-                        format!("Abrir fonte do radar: {tema_s}")
-                    } else if let Some(src) = &src_label {
-                        format!("Abrir fonte do radar: {src}")
-                    } else {
-                        "Abrir fonte permitida do radar".to_string()
-                    };
-                    let inspect_context = match (&src_label, &excerpt_s) {
-                        (Some(src), Some(ex)) => format!("{src} — {ex}"),
-                        (Some(src), None) => {
-                            format!("Abrir {src} para conferir a atualização da fonte permitida.")
-                        }
-                        (None, Some(ex)) => ex.clone(),
-                        (None, None) => "Abrir a fonte permitida para conferir a mudança.".into(),
-                    };
-                    out.push(PreparedActionSpec {
-                        idempotency_key: format!("vigia:radar:source:{at_ms}:{idx}"),
-                        source: ActionSource::Watcher,
-                        kind: PreparedActionKind::InspectTarget,
-                        title: inspect_title,
-                        context: inspect_context,
-                        action_label: "Abrir fonte permitida".to_string(),
-                        quota_state: DraftQuotaState::Deterministic,
-                        ttl_ms: None,
-                        payload: PreparedPayload::InspectTarget {
-                            target: url,
-                            route: "external_url".to_string(),
-                        },
-                    });
-                }
+                let data_s = format_radar_data(*data_ms);
+                let n = links.len().max(1);
+                let div_s = divergencias
+                    .first()
+                    .map(|d| crate::mochi::sanitize::sanitize_external_text(d, 80))
+                    .filter(|d| !d.is_empty());
+                let base_context = match (orig_label.is_empty(), div_s) {
+                    (false, Some(div)) => {
+                        format!(
+                            "{n} fontes · Original: {orig_label} ({data_s}) · Divergência: {div}"
+                        )
+                    }
+                    (false, None) => format!("{n} fontes · Original: {orig_label} ({data_s})"),
+                    (true, Some(div)) => format!("{n} fontes ({data_s}) · Divergência: {div}"),
+                    (true, None) => format!("{n} fontes ({data_s})"),
+                };
+                push_radar_prepared_actions(
+                    &mut out,
+                    at_ms,
+                    idx,
+                    tema,
+                    (!original.trim().is_empty()).then_some(original.as_str()),
+                    base_context,
+                    termos_privados,
+                );
             }
             AlertLine::PrEvent {
                 repo,
@@ -1786,6 +1942,27 @@ mod tests {
         assert!(radar.contains(
             "O radar detectou mudança em Rust 1.90 (docs.exemplo.com): Nova versão estável publicada."
         ));
+        assert!(radar.contains("Por que interessa: Lançamento do Parser"));
+        assert!(radar.contains("Por que interessa: Rust 1.90"));
+
+        let data_ms = crate::tasks::model::utc_ms_from_local(2026, 12, 15, 10, 30, TODO_TIME_ZONE);
+        let agrupado = alerts_text(&[AlertLine::RadarAgrupado {
+            tema: "Lançamento do Parser".into(),
+            original: "https://a.exemplo.test/post".into(),
+            links: vec![
+                "https://a.exemplo.test/post".into(),
+                "https://b.exemplo.test/nota".into(),
+            ],
+            data_ms,
+            divergencias: vec!["Data adiada para sexta".into()],
+        }]);
+        assert!(agrupado.contains("Lançamento do Parser (2 fontes):"));
+        assert!(agrupado.contains("Fonte original: https://a.exemplo.test/post (15/12/2026 10:30)"));
+        assert!(
+            agrupado.contains("Links: https://a.exemplo.test/post, https://b.exemplo.test/nota")
+        );
+        assert!(agrupado.contains("Divergência: Data adiada para sexta"));
+        assert!(agrupado.contains("Por que interessa: Lançamento do Parser"));
     }
 
     #[test]
@@ -1999,11 +2176,36 @@ mod tests {
             .expect("alerta do radar deve gerar CreateTaskProposal");
         assert!(task_card.title.contains("API Pagamentos"));
         assert!(task_card.context.contains("docs.exemplo.com"));
+        assert!(task_card.context.contains("Pesquisar: API Pagamentos"));
         assert!(!task_card.context.contains("<b>"));
         match &task_card.payload {
             crate::prepared_actions::PreparedPayload::CreateTaskProposal { task } => {
+                assert_eq!(task.title, "Pesquisar: API Pagamentos");
                 assert_eq!(task.due_date, None);
                 assert!(task.date_note.is_some());
+            }
+            other => panic!("esperava CreateTaskProposal, veio {other:?}"),
+        }
+
+        // Quando montar_consulta recusa por termo privado, não sugere "Pesquisar:".
+        let recusada = prepared_actions_for_alerts_com_termos_privados(
+            &[AlertLine::Radar {
+                tema: "Projeto Aurora".into(),
+                source_url: Some("https://docs.exemplo.com/aurora".into()),
+                excerpt: Some("Atualização publicada".into()),
+            }],
+            1_700_000_000_600,
+            &["Aurora".into()],
+        );
+        let recusada_card = recusada
+            .iter()
+            .find(|a| a.kind == PreparedActionKind::CreateTaskProposal)
+            .expect("alerta recusado ainda gera CreateTaskProposal sem pesquisa");
+        assert!(!recusada_card.context.contains("Pesquisar:"));
+        match &recusada_card.payload {
+            crate::prepared_actions::PreparedPayload::CreateTaskProposal { task } => {
+                assert!(!task.title.contains("Pesquisar:"));
+                assert!(task.title.contains("Projeto Aurora"));
             }
             other => panic!("esperava CreateTaskProposal, veio {other:?}"),
         }

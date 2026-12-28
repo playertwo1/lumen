@@ -15,6 +15,9 @@ use crate::computer_use::autorizacao::{normalizar_atalho, ModoAgente};
 pub const MAX_DOMINIOS: usize = 50;
 pub const MAX_DOMINIO: usize = 253;
 pub const MAX_URL: usize = 2000;
+pub const MAX_BLOQUEIOS: usize = 200;
+pub const MAX_IGNORAR_RADAR: usize = 50;
+pub const MAX_TEXTO_IGNORAR_RADAR: usize = 120;
 const ARQUIVO: &str = "navegacao-web.json";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -283,6 +286,10 @@ pub fn normalizar_dominio(bruto: &str) -> Option<String> {
 
 /// A lista aceita: domínios válidos, sem repetição, no máximo `MAX_DOMINIOS`.
 pub fn filtrar_dominios(lista: &[String]) -> Vec<String> {
+    filtrar_dominios_com_limite(lista, MAX_DOMINIOS)
+}
+
+fn filtrar_dominios_com_limite(lista: &[String], limite: usize) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for bruto in lista {
         let Some(d) = normalizar_dominio(bruto) else {
@@ -292,7 +299,39 @@ pub fn filtrar_dominios(lista: &[String]) -> Vec<String> {
             continue;
         }
         out.push(d);
-        if out.len() >= MAX_DOMINIOS {
+        if out.len() >= limite {
+            break;
+        }
+    }
+    out
+}
+
+/// Bloqueios do radar: normalizados com `normalizar_dominio`, sem repetição, até `MAX_BLOQUEIOS` (200).
+pub fn filtrar_bloqueios(lista: &[String]) -> Vec<String> {
+    filtrar_dominios_com_limite(lista, MAX_BLOQUEIOS)
+}
+
+/// Textos ignorados ao normalizar páginas no radar: até `MAX_IGNORAR_RADAR` (50) itens de até
+/// `MAX_TEXTO_IGNORAR_RADAR` (120) caracteres, sem repetição nem vazios.
+pub fn filtrar_radar_ignorar(lista: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for bruto in lista {
+        let limpo: String = bruto
+            .chars()
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect();
+        let limpo = limpo
+            .trim()
+            .chars()
+            .take(MAX_TEXTO_IGNORAR_RADAR)
+            .collect::<String>()
+            .trim_end()
+            .to_string();
+        if limpo.is_empty() || out.contains(&limpo) {
+            continue;
+        }
+        out.push(limpo);
+        if out.len() >= MAX_IGNORAR_RADAR {
             break;
         }
     }
@@ -343,18 +382,8 @@ pub fn carregar_de(path: &Path) -> Config {
         navegador: c.navegador,
         atalho_web: atalho_web_valido(&c.atalho_web),
         modo_web: c.modo_web,
-        bloqueios: c
-            .bloqueios
-            .into_iter()
-            .map(|b| b.trim().to_string())
-            .filter(|b| !b.is_empty())
-            .collect(),
-        radar_ignorar: c
-            .radar_ignorar
-            .into_iter()
-            .map(|p| p.trim().to_string())
-            .filter(|p| !p.is_empty())
-            .collect(),
+        bloqueios: filtrar_bloqueios(&c.bloqueios),
+        radar_ignorar: filtrar_radar_ignorar(&c.radar_ignorar),
     }
 }
 
@@ -793,5 +822,39 @@ mod tests {
         assert_eq!(carregar_de(&p).modo_web, ModoAgente::Segurar);
         assert!(atalho_web_valido(&[]).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bloqueios_e_ignorar_do_radar_normalizam_deduplicam_e_limitam() {
+        let mut brutos = vec![
+            "https://Rastreio.Exemplo.test:8443/x".to_string(),
+            "rastreio.exemplo.test".to_string(),
+            "com".to_string(),
+            "".to_string(),
+        ];
+        brutos.extend((0..250).map(|i| format!("bloq{i}.exemplo.test")));
+        let bloqueios = filtrar_bloqueios(&brutos);
+        assert_eq!(bloqueios.len(), MAX_BLOQUEIOS);
+        assert_eq!(bloqueios[0], "rastreio.exemplo.test");
+        assert_eq!(
+            bloqueios
+                .iter()
+                .filter(|b| *b == "rastreio.exemplo.test")
+                .count(),
+            1
+        );
+
+        let longo = "x".repeat(200);
+        let mut ignorar_bruto = vec![
+            "  Banner: frete grátis  ".to_string(),
+            "Banner: frete grátis".to_string(),
+            "   ".to_string(),
+            longo,
+        ];
+        ignorar_bruto.extend((0..80).map(|i| format!("rodape {i}")));
+        let ignorar = filtrar_radar_ignorar(&ignorar_bruto);
+        assert_eq!(ignorar.len(), MAX_IGNORAR_RADAR);
+        assert_eq!(ignorar[0], "Banner: frete grátis");
+        assert_eq!(ignorar[1].chars().count(), MAX_TEXTO_IGNORAR_RADAR);
     }
 }

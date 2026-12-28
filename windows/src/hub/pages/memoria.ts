@@ -12,9 +12,12 @@ import { clear, h } from "../../views/dom";
 import { t } from "../../i18n/i18n";
 import {
   filtrarItensMemoria,
+  type FonteMemoria,
+  fontesMemoriaValidas,
   isMemoriaInferidaPendente,
   type ItemMemoria,
   MemoriaBridge,
+  montarCriterioEsquecimento,
   ordenarItensMemoria,
   origemLabel,
   podeConfirmarMemoria,
@@ -32,9 +35,12 @@ import {
   contextualButton,
   createInlineConfirmScope,
   createInlineEditorScope,
+  divider,
+  row,
   sectionHeading,
   sectionNoticeSlot,
   textInput,
+  toggle,
 } from "../ui";
 
 /** Seção de memória. `ativa` diz se a página ainda está aberta (uma resposta tardia não redesenha). */
@@ -49,9 +55,32 @@ export function memoriaSecao(ativa: () => boolean): {
   const lista = h("div", { class: "av-list" });
   const acoes = h("div", { class: "av-actions" });
   const confirmSlot = h("div", { class: "hub-confirm-slot" });
+  const fontesWrap = h("div", {
+    class: "memoria-section-block",
+    "data-kind": "memoria-fontes",
+  });
+  const fontesAviso = sectionNoticeSlot();
+  const criterioWrap = h("div", {
+    class: "memoria-section-block",
+    "data-kind": "memoria-criterio",
+  });
+  const criterioAviso = sectionNoticeSlot();
+  const criterioConfirmSlot = h("div", {
+    class: "memoria-criterio-confirm-slot",
+  });
   const confirmacao = createInlineConfirmScope();
+  const criterioConfirmacao = createInlineConfirmScope();
   const editor = createInlineEditorScope();
   let visao: VisaoMemoria | null = null;
+  let fontesLista: FonteMemoria[] | null = null;
+  let salvandoFonteId: string | null = null;
+  let criterioRascunho = {
+    pessoa: "",
+    assunto: "",
+    inicio: "",
+    fim: "",
+  };
+  let esquecendoCriterio = false;
   let filtroTexto = "";
   let editandoId: string | null = null;
   let focarEdicao = false;
@@ -414,12 +443,230 @@ export function memoriaSecao(ativa: () => boolean): {
     redrawPreservingFocus(controles, renderControles);
   }
 
+  function desenharFontes() {
+    redrawPreservingFocus(fontesWrap, () => {
+      if (!visao || visao.bloqueada) return;
+      if (fontesLista === null) {
+        if (!fontesAviso.el.hidden) {
+          fontesWrap.append(
+            divider(),
+            sectionHeading("Com o que o Lumen pode aprender", "av-title"),
+            fontesAviso.el,
+          );
+        }
+        return;
+      }
+      fontesWrap.append(
+        divider(),
+        sectionHeading("Com o que o Lumen pode aprender", "av-title"),
+        h("p", {
+          class: "hub-note",
+          text: "Desligar uma fonte impede o Lumen de aprender novos fatos a partir dela.",
+        }),
+        fontesAviso.el,
+      );
+      if (fontesLista.length === 0) {
+        fontesWrap.append(
+          h("p", { class: "hub-note", text: "Nenhuma fonte disponível." }),
+        );
+        return;
+      }
+      for (const fonte of fontesLista) {
+        const sw = toggle(
+          fonte.aprendizado,
+          (next) => {
+            if (!ativa() || salvandoFonteId) return;
+            salvandoFonteId = fonte.id;
+            fontesAviso.clear();
+            desenharFontes();
+            void MemoriaBridge.definirFonte(fonte.id, next).then((res) => {
+              if (!ativa()) return;
+              salvandoFonteId = null;
+              if (res.ok && fontesMemoriaValidas(res.value)) {
+                fontesLista = res.value;
+                fontesAviso.clear();
+              } else {
+                fontesAviso.show(
+                  res.ok
+                    ? "Não foi possível atualizar as fontes de aprendizado."
+                    : res.error,
+                  { force: true },
+                );
+              }
+              desenharFontes();
+            });
+          },
+          { labelledByRow: true },
+        );
+        sw.setAttribute("data-focus-key", `memoria-fonte-${fonte.id}`);
+        if (salvandoFonteId === fonte.id) {
+          (sw as HTMLButtonElement).disabled = true;
+          sw.setAttribute("aria-busy", "true");
+          sw.setAttribute("aria-disabled", "true");
+        }
+        fontesWrap.append(row(fonte.nome, null, sw));
+      }
+    });
+  }
+
+  function desenharCriterio() {
+    redrawPreservingFocus(criterioWrap, () => {
+      criterioConfirmacao.close(false);
+      if (!visao || !podeEsquecerTudo(visao)) return;
+      criterioWrap.append(
+        divider(),
+        sectionHeading("Esquecer por pessoa, assunto ou período", "av-title"),
+        h("p", {
+          class: "hub-note",
+          text: "Preencha um ou mais filtros para apagar apenas o que corresponde.",
+        }),
+        criterioAviso.el,
+      );
+
+      const pessoaField = textInput("Pessoa", {
+        placeholder: "Opcional",
+        value: criterioRascunho.pessoa,
+        onInput: (val) => {
+          criterioRascunho.pessoa = val;
+        },
+      });
+      pessoaField.input.setAttribute(
+        "data-focus-key",
+        "memoria-criterio-pessoa",
+      );
+
+      const assuntoField = textInput("Assunto", {
+        placeholder: "Opcional",
+        value: criterioRascunho.assunto,
+        onInput: (val) => {
+          criterioRascunho.assunto = val;
+        },
+      });
+      assuntoField.input.setAttribute(
+        "data-focus-key",
+        "memoria-criterio-assunto",
+      );
+
+      const inicioField = textInput("Data inicial", {
+        type: "date",
+        value: criterioRascunho.inicio,
+        onInput: (val) => {
+          criterioRascunho.inicio = val;
+        },
+      });
+      inicioField.input.setAttribute(
+        "data-focus-key",
+        "memoria-criterio-inicio",
+      );
+
+      const fimField = textInput("Data final", {
+        type: "date",
+        value: criterioRascunho.fim,
+        onInput: (val) => {
+          criterioRascunho.fim = val;
+        },
+      });
+      fimField.input.setAttribute("data-focus-key", "memoria-criterio-fim");
+
+      const fieldMap = {
+        pessoa: pessoaField.input,
+        assunto: assuntoField.input,
+        inicio: inicioField.input,
+        fim: fimField.input,
+      };
+
+      const esquecerCriterioBtn: HTMLButtonElement = button(
+        "Esquecer seleção",
+        () => {
+          if (esquecendoCriterio || !ativa()) return;
+          const res = montarCriterioEsquecimento(criterioRascunho);
+          if ("error" in res) {
+            criterioAviso.show(res.error, {
+              force: true,
+              controls: res.campos.map((c) => fieldMap[c]),
+              focusFirst: true,
+              clearOnInput: true,
+            });
+            return;
+          }
+          criterioAviso.clear();
+          criterioConfirmacao.open({
+            message: res.resumo,
+            trigger: esquecerCriterioBtn,
+            host: criterioConfirmSlot,
+            confirmLabel: "Confirmar: esquecer seleção",
+            onConfirm: () => {
+              if (esquecendoCriterio || !ativa()) return;
+              esquecendoCriterio = true;
+              esquecerCriterioBtn.disabled = true;
+              esquecerCriterioBtn.setAttribute("aria-busy", "true");
+              void MemoriaBridge.esquecerCriterio(res.pedido).then((r) => {
+                esquecendoCriterio = false;
+                if (!ativa()) return;
+                esquecerCriterioBtn.disabled = false;
+                esquecerCriterioBtn.removeAttribute("aria-busy");
+                if (r.ok && visaoMemoriaValida(r.value)) {
+                  criterioRascunho = {
+                    pessoa: "",
+                    assunto: "",
+                    inicio: "",
+                    fim: "",
+                  };
+                  criterioAviso.clear();
+                  receber(r);
+                  if (el.contains(document.activeElement) === false) {
+                    el.focus?.();
+                  }
+                } else {
+                  criterioAviso.show(
+                    r.ok
+                      ? "Não foi possível esquecer as memórias agora."
+                      : r.error,
+                    { force: true },
+                  );
+                }
+              });
+            },
+          });
+        },
+        "",
+        true,
+      );
+      esquecerCriterioBtn.setAttribute(
+        "data-focus-key",
+        "memoria-esquecer-criterio",
+      );
+      esquecerCriterioBtn.disabled = esquecendoCriterio;
+      if (esquecendoCriterio) {
+        esquecerCriterioBtn.setAttribute("aria-busy", "true");
+      }
+
+      criterioWrap.append(
+        h(
+          "div",
+          { class: "memoria-criterio-grid" },
+          pessoaField.el,
+          assuntoField.el,
+          inicioField.el,
+          fimField.el,
+        ),
+        h("div", { class: "av-actions" }, esquecerCriterioBtn),
+        criterioConfirmSlot,
+      );
+    });
+  }
+
   function desenharConteudo() {
     confirmacao.close(false);
+    criterioConfirmacao.close(false);
     if (!editandoId) editor.close(false);
     if (!visao) return;
     if (visao.bloqueada) {
       editor.close(false);
+      fontesAviso.clear();
+      criterioAviso.clear();
+      clear(fontesWrap);
+      clear(criterioWrap);
       bloqueio.show(
         t(
           "Memory blocked: the Windows key does not open the file. Nothing was deleted.",
@@ -454,6 +701,8 @@ export function memoriaSecao(ativa: () => boolean): {
       esquecerTudo.setAttribute("data-focus-key", "memoria-esquecer-tudo");
       acoes.append(esquecerTudo);
     }
+    desenharFontes();
+    desenharCriterio();
   }
 
   function desenhar() {
@@ -463,6 +712,26 @@ export function memoriaSecao(ativa: () => boolean): {
       clear(acoes);
       desenharConteudo();
     });
+  }
+
+  function receberFontes(resultado: AskResult<FonteMemoria[]>) {
+    if (!ativa()) return;
+    if (!resultado.ok) {
+      fontesAviso.show(resultado.error, { force: true });
+      desenharFontes();
+      return;
+    }
+    if (resultado.value === undefined || resultado.value === null) return;
+    if (!fontesMemoriaValidas(resultado.value)) {
+      fontesAviso.show("Não foi possível ler as fontes de aprendizado agora.", {
+        force: true,
+      });
+      desenharFontes();
+      return;
+    }
+    fontesAviso.clear();
+    fontesLista = resultado.value;
+    desenharFontes();
   }
 
   function receber(resultado: AskResult<VisaoMemoria>) {
@@ -500,9 +769,20 @@ export function memoriaSecao(ativa: () => boolean): {
     lista,
     acoes,
     confirmSlot,
+    fontesWrap,
+    criterioWrap,
   );
   return {
     el,
-    reload: () => MemoriaBridge.visao().then(receber),
+    reload: async () => {
+      const res = await MemoriaBridge.visao();
+      if (!ativa()) return;
+      receber(res);
+      if (res.ok && visaoMemoriaValida(res.value) && !res.value.bloqueada) {
+        const fontesRes = await MemoriaBridge.fontes();
+        if (!ativa()) return;
+        receberFontes(fontesRes);
+      }
+    },
   };
 }

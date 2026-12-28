@@ -12,7 +12,8 @@
 //   2 h), como qualquer outro aviso. Só então sai, pelo broker existente.
 //
 // Regras:
-// - só fonte `Autorizada` entra; pública e desconhecida são ignoradas aqui;
+// - fonte `Autorizada` entra sempre; `Publica` e `Desconhecida` entram apenas quando a leitura foi
+//   isolada (`isolada: true`, sem credenciais nem cookies do dono);
 // - só `Resultado::Mudanca` vira aviso. Referência inicial, sem mudança e leitura preservada não avisam;
 // - nada lê o relógio, nada grava, nada chama rede nem modelo. O relógio entra em `Ambiente`.
 //
@@ -77,6 +78,8 @@ pub struct Mudanca<'a> {
     /// Id opaco da fonte. Nunca o endereço em texto.
     pub fonte: &'a str,
     pub classe: ClasseFonte,
+    /// `true` quando a leitura foi feita em perfil isolado (sem credenciais nem cookies do dono).
+    pub isolada: bool,
     /// O tema de interesse a que a fonte pertence (só entra como id de assunto).
     pub tema: &'a str,
     pub resultado: &'a Resultado,
@@ -159,7 +162,11 @@ fn aviso_do_radar(chave: &str, fonte: &str, tema: &str, agora_ms: i64) -> Aviso 
 
 /// Uma mudança do vigia: relevância, deduplicação e silêncio. Não entrega nada; só enfileira.
 pub fn avaliar(estado: &mut EstadoRadar, m: &Mudanca, amb: &Ambiente) -> Desfecho {
-    if m.classe != ClasseFonte::Autorizada {
+    let fonte_permitida = match m.classe {
+        ClasseFonte::Autorizada => true,
+        ClasseFonte::Publica | ClasseFonte::Desconhecida => m.isolada,
+    };
+    if !fonte_permitida {
         return Desfecho::Ignorado(Motivo::FonteNaoAutorizada);
     }
     let Resultado::Mudanca { de, para } = m.resultado else {
@@ -274,6 +281,17 @@ mod tests {
         Mudanca {
             fonte: FONTE,
             classe,
+            isolada: false,
+            tema: TEMA,
+            resultado: r,
+        }
+    }
+
+    fn mudanca_isolada<'a>(r: &'a Resultado, classe: ClasseFonte) -> Mudanca<'a> {
+        Mudanca {
+            fonte: FONTE,
+            classe,
+            isolada: true,
             tema: TEMA,
             resultado: r,
         }
@@ -633,5 +651,62 @@ mod tests {
             soltar(&mut estado, &mut doser, &amb_libera, ZONE, QUIET).len(),
             1
         );
+    }
+
+    #[test]
+    fn fonte_publica_e_desconhecida_isolada_aceita_mudanca_com_mesmas_regras() {
+        let clock = FakeClock::at(2026, 12, 15, 10, 0);
+        let interesses = [Interesse::do_dono(TEMA)];
+        let modos = Modos::default();
+
+        for (idx, classe) in [ClasseFonte::Publica, ClasseFonte::Desconhecida]
+            .into_iter()
+            .enumerate()
+        {
+            let mut estado = EstadoRadar::default();
+            let mut doser = Doser::default();
+            let r = troca(&format!("Versão 1.{idx}"), &format!("Versão 2.{idx}"), &[]);
+            let a = amb(&interesses, &modos, clock.now_ms(), MIN_10H);
+
+            // Sem isolamento continua bloqueada.
+            assert_eq!(
+                avaliar(&mut estado, &mudanca(&r, classe), &a),
+                Desfecho::Ignorado(Motivo::FonteNaoAutorizada)
+            );
+
+            // Com leitura isolada entra, deduplica e respeita silêncio/pausa.
+            let d = avaliar(&mut estado, &mudanca_isolada(&r, classe), &a);
+            assert!(matches!(d, Desfecho::Devido { .. }));
+            assert_eq!(
+                avaliar(&mut estado, &mudanca_isolada(&r, classe), &a),
+                Desfecho::Ignorado(Motivo::Repetida)
+            );
+            assert_eq!(soltar(&mut estado, &mut doser, &a, ZONE, QUIET).len(), 1);
+        }
+
+        // Interesse sugerido ou pausa global continuam valendo também para leitura isolada.
+        let sugerido = [Interesse::sugerido(TEMA)];
+        let r_sug = troca("Antes", "Depois", &[]);
+        let mut est_sug = EstadoRadar::default();
+        assert_eq!(
+            avaliar(
+                &mut est_sug,
+                &mudanca_isolada(&r_sug, ClasseFonte::Desconhecida),
+                &amb(&sugerido, &modos, clock.now_ms(), MIN_10H)
+            ),
+            Desfecho::Ignorado(Motivo::SemInteresseAtivo)
+        );
+        let pausado = Modos {
+            pausa_global: true,
+            ..Modos::default()
+        };
+        assert!(matches!(
+            avaliar(
+                &mut est_sug,
+                &mudanca_isolada(&r_sug, ClasseFonte::Publica),
+                &amb(&interesses, &pausado, clock.now_ms(), MIN_10H)
+            ),
+            Desfecho::Ignorado(Motivo::Bloqueada(_))
+        ));
     }
 }

@@ -49,6 +49,7 @@ export interface Watcher {
   nextMs: number;
   ci: CiInfo | null;
   radarStatus?: string | null;
+  radarTrecho?: string | null;
   keywords?: string[];
   urgent?: boolean;
   cooldownMin?: number;
@@ -219,6 +220,12 @@ export interface EmailCobrarResult {
   webUrl: string | null;
 }
 
+export interface RadarAmostra {
+  amostra: string;
+  isolado: boolean;
+  motivo: string | null;
+}
+
 export const VigiaBridge = {
   view: () => ask<VigiaView>("vigia_view"),
   /** AP01.2: a pauta de hoje para o Meu dia (só leitura; o aviso do dia não muda com ela). */
@@ -245,6 +252,7 @@ export const VigiaBridge = {
       keywords?: string[];
       urgent?: boolean;
       cooldownMin?: number;
+      radarTrecho?: string;
     },
   ) =>
     ask<VigiaView>("vigia_add", {
@@ -256,6 +264,10 @@ export const VigiaBridge = {
       ...(options?.cooldownMin !== undefined
         ? { cooldownMin: options.cooldownMin }
         : {}),
+      ...(options?.radarTrecho !== undefined &&
+      options.radarTrecho.trim() !== ""
+        ? { radarTrecho: options.radarTrecho.trim() }
+        : {}),
     }),
   update: (
     id: string,
@@ -264,6 +276,7 @@ export const VigiaBridge = {
       keywords?: string[];
       urgent?: boolean;
       cooldownMin?: number;
+      radarTrecho?: string;
     },
   ) =>
     ask<VigiaView>("vigia_update", {
@@ -274,7 +287,12 @@ export const VigiaBridge = {
       ...(options?.cooldownMin !== undefined
         ? { cooldownMin: options.cooldownMin }
         : {}),
+      ...(options?.radarTrecho !== undefined
+        ? { radarTrecho: options.radarTrecho }
+        : {}),
     }),
+  radarAmostra: (url: string, trecho: string | null) =>
+    ask<RadarAmostra>("vigia_radar_amostra", { url, trecho }),
   setEnabled: (id: string, enabled: boolean) =>
     ask<VigiaView>("vigia_set_enabled", { id, enabled }),
   setInterval: (id: string, minutes: number) =>
