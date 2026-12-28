@@ -32,7 +32,7 @@ export interface CodexPlanUsage extends PlanUsage {
   planType?: string;
 }
 
-import { dayMonth, t, weekdayShort } from "../i18n/i18n";
+import { dayMonth, t, weekdayShort } from "../i18n/runtime";
 
 const DAY_MS = 86_400_000;
 

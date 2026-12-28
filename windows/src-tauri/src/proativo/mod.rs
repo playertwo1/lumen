@@ -4985,6 +4985,7 @@ mod tests {
                 action_label: "Abrir".to_string(),
                 quota_state: crate::prepared_actions::DraftQuotaState::Deterministic,
                 ttl_ms: None,
+                policy_target: None,
                 payload: crate::prepared_actions::PreparedPayload::InspectTarget {
                     target: format!("t-{i}"),
                     route: "avisos".to_string(),

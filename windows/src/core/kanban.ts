@@ -7,7 +7,7 @@
 
 import { ask, type AskResult } from "./ask";
 import { TasksBridge } from "./bridge";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import {
   type GhSectionId,
   githubSections,
@@ -1585,10 +1585,25 @@ export interface TechShortcutInput {
   focusedItem: TechCardProjection | null;
 }
 
-function nextTechFocus(
-  columns: readonly { column: TechColumn; cardIds: string[] }[],
+export type KanbanFocusDirection = "down" | "up" | "left" | "right";
+
+/** Mapeia teclas de navegação 2D (j/k e setas) para a direção de foco no quadro. */
+export function resolveFocusDirection(
+  key: string,
+): KanbanFocusDirection | null {
+  const lower = key.toLowerCase();
+  if (lower === "j" || key === "ArrowDown") return "down";
+  if (lower === "k" || key === "ArrowUp") return "up";
+  if (key === "ArrowLeft") return "left";
+  if (key === "ArrowRight") return "right";
+  return null;
+}
+
+/** Calcula o próximo cartão focado na navegação 2D por teclado (j/k, setas). */
+export function resolveNextFocus(
+  columns: readonly { cardIds: readonly string[] }[],
   currentId: string | null,
-  direction: "down" | "up" | "left" | "right",
+  direction: KanbanFocusDirection,
 ): string | null {
   const populated = columns.filter((col) => col.cardIds.length > 0);
   if (populated.length === 0) return null;
@@ -1658,20 +1673,9 @@ export function resolveTechShortcut(
   const lower = key.toLowerCase();
   const currentId = focusedItem?.triageId ?? null;
 
-  if (lower === "j" || key === "ArrowDown") {
-    const next = nextTechFocus(columns, currentId, "down");
-    return next ? { kind: "focus", cardId: next } : null;
-  }
-  if (lower === "k" || key === "ArrowUp") {
-    const next = nextTechFocus(columns, currentId, "up");
-    return next ? { kind: "focus", cardId: next } : null;
-  }
-  if (key === "ArrowLeft") {
-    const next = nextTechFocus(columns, currentId, "left");
-    return next ? { kind: "focus", cardId: next } : null;
-  }
-  if (key === "ArrowRight") {
-    const next = nextTechFocus(columns, currentId, "right");
+  const direction = resolveFocusDirection(key);
+  if (direction) {
+    const next = resolveNextFocus(columns, currentId, direction);
     return next ? { kind: "focus", cardId: next } : null;
   }
   if (!focusedItem) return null;

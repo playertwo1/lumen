@@ -1,5 +1,5 @@
 import { h, informativeCanvas } from "../views/dom";
-import { tl } from "../i18n/i18n";
+import { tl } from "../i18n/runtime";
 import type { ViewActions, ViewHost } from "../views/views";
 import { drawCompass } from "./compass";
 

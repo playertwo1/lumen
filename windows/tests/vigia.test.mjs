@@ -2466,10 +2466,7 @@ test("radar estruturado em Adicionar vigia: dropdown de temas ativos, URL, Testa
     byRadarFocusKey(page, "vigia-add-test").fire("click");
     await flush();
     assert.equal(calls.filter((c) => c[0] === "vigia_test").length, 0);
-    assert.match(
-      page.textContent,
-      /Digite o endereço completo de um site permitido/,
-    );
+    assert.match(page.textContent, /Digite o endereço completo do site/);
 
     // URL válida envia alvo composto para vigia_test.
     urlInput.value = "https://exemplo.test/notas";
@@ -3285,4 +3282,428 @@ test("hub.css define regras de layout para .vg-urgent-row, .vg-brief-feedback e 
     css,
     /\.vg-brief-snooze-presets\[hidden\]\s*\{[^}]*display:\s*none;/s,
   );
+  // Campo dentro de .hub-field (coluna): sem a base de 200px, que viraria altura.
+  assert.match(
+    css,
+    /\.vg-edit-row \.hub-field \.hub-input\s*\{[^}]*flex:\s*none;/s,
+  );
+});
+
+test("radar: campo opcional Trecho da página ao criar e editar vigia de radar", async () => {
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  const interessesPayload = {
+    ativos: [
+      {
+        id: "int-1",
+        tema: "Preços Sintéticos",
+        fonte: "dono",
+        estado: "ativo",
+        desdeMs: Date.UTC(2026, 11, 5, 15, 30),
+      },
+    ],
+    sugeridos: [],
+  };
+  let current = view({
+    defaults: { ...view().defaults, radar: 30 },
+    vigias: [],
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return interessesPayload;
+    if (cmd === "vigia_add") {
+      current = view({
+        vigias: [
+          watcher({
+            id: "v-rad-trecho",
+            kind: "radar",
+            target: args.target.split("|")[1] ?? args.target,
+            targetId: args.target,
+            radarTrecho: args.radarTrecho ?? null,
+            ci: null,
+          }),
+        ],
+      });
+      return current;
+    }
+    if (cmd === "vigia_update") {
+      current = view({
+        vigias: current.vigias.map((w) =>
+          w.id === args.id
+            ? {
+                ...w,
+                targetId: args.target,
+                target: args.target.split("|")[1] ?? args.target,
+                radarTrecho:
+                  "radarTrecho" in args
+                    ? args.radarTrecho || null
+                    : w.radarTrecho,
+              }
+            : w,
+        ),
+      });
+      return current;
+    }
+    return current;
+  };
+
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const kindSel = byRadarFocusKey(page, "vigia-add-kind");
+    kindSel.value = "radar";
+    kindSel.fire("change");
+    await flush();
+
+    const interestSel = byRadarFocusKey(page, "vigia-add-radar-interest");
+    interestSel.value = "int-1";
+    interestSel.fire("change");
+    const urlInput = byRadarFocusKey(page, "vigia-add-radar-url");
+    urlInput.value = "https://exemplo.test/precos";
+    urlInput.fire("input");
+    const trechoInput = byRadarFocusKey(page, "vigia-add-radar-trecho");
+    assert.ok(trechoInput, "campo Trecho da página existe ao criar");
+    trechoInput.value = "Plano Pro";
+    trechoInput.fire("input");
+
+    byRadarFocusKey(page, "vigia-add-submit").fire("click");
+    await flush();
+
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_add"),
+      [
+        "vigia_add",
+        {
+          kind: "radar",
+          target: "int-1|https://exemplo.test/precos",
+          intervalMin: 30,
+          radarTrecho: "Plano Pro",
+        },
+      ],
+    );
+    assert.match(radarCards(page)[0].textContent, /Trecho: Plano Pro/);
+
+    // Editar: pré-preenche Trecho da página e limpar envia "".
+    byRadarFocusKey(page, "vigia-v-rad-trecho-edit").fire("click");
+    await flush();
+    const editTrecho = byRadarFocusKey(
+      page,
+      "vigia-v-rad-trecho-edit-radar-trecho",
+    );
+    assert.equal(editTrecho.value, "Plano Pro");
+    editTrecho.value = "";
+    editTrecho.fire("input");
+    byRadarFocusKey(page, "vigia-v-rad-trecho-edit-save").fire("click");
+    await flush();
+
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_update"),
+      [
+        "vigia_update",
+        {
+          id: "v-rad-trecho",
+          target: "int-1|https://exemplo.test/precos",
+          radarTrecho: "",
+        },
+      ],
+    );
+    assert.doesNotMatch(radarCards(page)[0].textContent, /Trecho:/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("radar: Ver amostra chama vigia_radar_amostra, ocupa botão, mostra texto sem HTML, isolado e motivo", async () => {
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  let resolveAmostra;
+  let modo = "isolado";
+  const current = view({ vigias: [] });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+    if (cmd === "vigia_radar_amostra") {
+      return await new Promise((resolve) => {
+        resolveAmostra = () => {
+          if (modo === "isolado") {
+            resolve({
+              amostra: "Preço atual <script>alert(1)</script> R$ 99",
+              isolado: true,
+              motivo: null,
+            });
+          } else {
+            resolve({
+              amostra: "",
+              isolado: false,
+              motivo: "A página pediu login.",
+            });
+          }
+        };
+      });
+    }
+    return current;
+  };
+
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const kindSel = byRadarFocusKey(page, "vigia-add-kind");
+    kindSel.value = "radar";
+    kindSel.fire("change");
+    await flush();
+
+    const urlInput = byRadarFocusKey(page, "vigia-add-radar-url");
+    urlInput.value = "https://exemplo.test/pagina";
+    urlInput.fire("input");
+    const trechoInput = byRadarFocusKey(page, "vigia-add-radar-trecho");
+    trechoInput.value = "Preço";
+    trechoInput.fire("input");
+
+    byRadarFocusKey(page, "vigia-add-radar-sample").fire("click");
+    await flush();
+
+    const sampleBtn = byRadarFocusKey(page, "vigia-add-radar-sample");
+    assert.equal(sampleBtn.disabled, true);
+    assert.equal(sampleBtn.getAttribute("aria-busy"), "true");
+    assert.match(page.textContent, /Lendo amostra…/);
+
+    resolveAmostra();
+    await flush();
+
+    assert.deepEqual(
+      calls.find((c) => c[0] === "vigia_radar_amostra"),
+      [
+        "vigia_radar_amostra",
+        { url: "https://exemplo.test/pagina", trecho: "Preço" },
+      ],
+    );
+    assert.equal(
+      byRadarFocusKey(page, "vigia-add-radar-sample").disabled,
+      false,
+    );
+    assert.match(page.textContent, /Lido sem a sua conta/);
+    assert.match(
+      page.textContent,
+      /Preço atual <script>alert\(1\)<\/script> R\$ 99/,
+    );
+    assert.equal(page.find("script").length, 0);
+
+    // Quando não deu para ler, mostra o motivo.
+    modo = "motivo";
+    byRadarFocusKey(page, "vigia-add-radar-sample").fire("click");
+    await flush();
+    resolveAmostra();
+    await flush();
+    assert.match(page.textContent, /A página pediu login\./);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("radar: resposta atrasada de vigia_radar_amostra para URL antiga é descartada", async () => {
+  const originalInvoke = internals.invoke;
+  let resolveAntiga;
+  const current = view({ vigias: [] });
+
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "vigia_interesses") return { ativos: [], sugeridos: [] };
+    if (cmd === "vigia_radar_amostra") {
+      return await new Promise((resolve) => {
+        resolveAntiga = () =>
+          resolve({
+            amostra: "TEXTO DA URL ANTIGA",
+            isolado: true,
+            motivo: null,
+          });
+      });
+    }
+    return current;
+  };
+
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    const kindSel = byRadarFocusKey(page, "vigia-add-kind");
+    kindSel.value = "radar";
+    kindSel.fire("change");
+    await flush();
+
+    const urlInput = byRadarFocusKey(page, "vigia-add-radar-url");
+    urlInput.value = "https://antiga.exemplo.test/a";
+    urlInput.fire("input");
+    byRadarFocusKey(page, "vigia-add-radar-sample").fire("click");
+    await flush();
+
+    // Usuário muda a URL antes da resposta antiga voltar.
+    const urlInputAtual = byRadarFocusKey(page, "vigia-add-radar-url");
+    urlInputAtual.value = "https://nova.exemplo.test/b";
+    urlInputAtual.fire("input");
+    await flush();
+
+    assert.equal(
+      byRadarFocusKey(page, "vigia-add-radar-sample").disabled,
+      false,
+    );
+
+    resolveAntiga();
+    await flush();
+    assert.doesNotMatch(page.textContent, /TEXTO DA URL ANTIGA/);
+    assert.doesNotMatch(page.textContent, /Lido sem a sua conta/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("radar: mudar Trecho da página invalida leitura em curso e limpa amostra antiga ao criar e ao editar", async () => {
+  const originalInvoke = internals.invoke;
+  let resolveAmostra;
+  let amostraTexto = "AMOSTRA DO TRECHO ANTIGO";
+  const current = view({
+    vigias: [
+      watcher({
+        id: "v-rad-1",
+        kind: "radar",
+        target: "https://exemplo.test/pagina",
+        targetId: "int-1|https://exemplo.test/pagina",
+        radarTrecho: "Preço",
+        ci: null,
+      }),
+    ],
+  });
+
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "vigia_interesses") {
+      return {
+        ativos: [
+          {
+            id: "int-1",
+            tema: "Preços",
+            fonte: "dono",
+            estado: "ativo",
+            desdeMs: 1,
+          },
+        ],
+        sugeridos: [],
+      };
+    }
+    if (cmd === "vigia_radar_amostra") {
+      return await new Promise((resolve) => {
+        const texto = amostraTexto;
+        resolveAmostra = () =>
+          resolve({
+            amostra: texto,
+            isolado: true,
+            motivo: null,
+          });
+      });
+    }
+    return current;
+  };
+
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    // 1. Ao criar: mostra amostra carregada, mudar trecho remove amostra antiga.
+    const kindSel = byRadarFocusKey(page, "vigia-add-kind");
+    kindSel.value = "radar";
+    kindSel.fire("change");
+    await flush();
+
+    const addUrl = byRadarFocusKey(page, "vigia-add-radar-url");
+    addUrl.value = "https://exemplo.test/pagina";
+    addUrl.fire("input");
+    const addTrecho = byRadarFocusKey(page, "vigia-add-radar-trecho");
+    addTrecho.value = "Preço";
+    addTrecho.fire("input");
+
+    byRadarFocusKey(page, "vigia-add-radar-sample").fire("click");
+    await flush();
+    resolveAmostra();
+    await flush();
+    assert.match(page.textContent, /AMOSTRA DO TRECHO ANTIGO/);
+
+    const addTrechoDepois = byRadarFocusKey(page, "vigia-add-radar-trecho");
+    addTrechoDepois.focus();
+    addTrechoDepois.value = "Plano Pro";
+    addTrechoDepois.fire("input");
+    await flush();
+    assert.doesNotMatch(
+      page.textContent,
+      /AMOSTRA DO TRECHO ANTIGO/,
+      "amostra velha some ao mudar o trecho na criação",
+    );
+
+    // 1b. Ao criar: resposta atrasada após mudar trecho em voo é descartada.
+    amostraTexto = "AMOSTRA ATRASADA CRIACAO";
+    byRadarFocusKey(page, "vigia-add-radar-sample").fire("click");
+    await flush();
+    const addTrechoEmVoo = byRadarFocusKey(page, "vigia-add-radar-trecho");
+    addTrechoEmVoo.value = "Outro trecho";
+    addTrechoEmVoo.fire("input");
+    await flush();
+    assert.equal(
+      byRadarFocusKey(page, "vigia-add-radar-sample").disabled,
+      false,
+    );
+    resolveAmostra();
+    await flush();
+    assert.doesNotMatch(page.textContent, /AMOSTRA ATRASADA CRIACAO/);
+
+    // 2. Ao editar: mudar trecho remove amostra antiga e descarta leitura atrasada.
+    byRadarFocusKey(page, "vigia-v-rad-1-edit").fire("click");
+    await flush();
+    amostraTexto = "AMOSTRA EDIT ANTIGA";
+    byRadarFocusKey(page, "vigia-v-rad-1-edit-radar-sample").fire("click");
+    await flush();
+    resolveAmostra();
+    await flush();
+    assert.match(page.textContent, /AMOSTRA EDIT ANTIGA/);
+
+    const editTrechoDepois = byRadarFocusKey(
+      page,
+      "vigia-v-rad-1-edit-radar-trecho",
+    );
+    editTrechoDepois.value = "Novo trecho";
+    editTrechoDepois.fire("input");
+    await flush();
+    assert.doesNotMatch(
+      page.textContent,
+      /AMOSTRA EDIT ANTIGA/,
+      "amostra velha some ao mudar o trecho na edição",
+    );
+
+    amostraTexto = "AMOSTRA ATRASADA EDICAO";
+    byRadarFocusKey(page, "vigia-v-rad-1-edit-radar-sample").fire("click");
+    await flush();
+    const editTrechoEmVoo = byRadarFocusKey(
+      page,
+      "vigia-v-rad-1-edit-radar-trecho",
+    );
+    editTrechoEmVoo.value = "Trecho final";
+    editTrechoEmVoo.fire("input");
+    await flush();
+    assert.equal(
+      byRadarFocusKey(page, "vigia-v-rad-1-edit-radar-sample").disabled,
+      false,
+    );
+    resolveAmostra();
+    await flush();
+    assert.doesNotMatch(page.textContent, /AMOSTRA ATRASADA EDICAO/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
 });

@@ -7,6 +7,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  collectGraphFiles,
   projectCatalog,
   WINDOWS_LANGUAGES,
 } from "../scripts/i18n-projection.mjs";
@@ -100,5 +101,39 @@ test("the Vite config applies the projection unconditionally", () => {
   assert.match(
     cfg,
     /!\/\[\\\\\/\]src\[\\\\\/\]i18n\[\\\\\/\]\(strings\|extra\)\\\.json\$\/\.test\(id\)\)[\s\S]*?return null;\s*\n\s*return JSON\.stringify\(\s*projectCatalog\(/,
+  );
+});
+
+test("collectGraphFiles follows dynamic import() only when followDynamic is true", () => {
+  const islandEntry = join(WINDOWS, "src/main.ts");
+  const staticOnly = collectGraphFiles(islandEntry);
+  const withDynamic = collectGraphFiles(islandEntry, { followDynamic: true });
+
+  const recapFile = join(WINDOWS, "src/recap/recap.ts");
+  const chatViewFile = join(WINDOWS, "src/views/chat.ts");
+  assert.equal(
+    staticOnly.includes(recapFile),
+    false,
+    "static-only traversal must not follow dynamic import('./recap/recap')",
+  );
+  assert.equal(
+    withDynamic.includes(recapFile),
+    true,
+    "followDynamic traversal must include dynamically imported src/recap/recap.ts",
+  );
+  assert.equal(
+    withDynamic.includes(chatViewFile),
+    true,
+    "followDynamic traversal must include transitively dynamically imported src/views/chat.ts",
+  );
+
+  // Type-only import() expressions (e.g. `import("../pill/mascot").PillMascot`) must not be followed.
+  const flowFiles = collectGraphFiles(join(WINDOWS, "src/core/flow.ts"), {
+    followDynamic: true,
+  });
+  assert.equal(
+    flowFiles.includes(join(WINDOWS, "src/pill/mascot.ts")),
+    false,
+    "followDynamic must skip type-only import() expressions",
   );
 });

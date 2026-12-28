@@ -6,12 +6,12 @@
 // Privacidade: a tela recebe um id opaco (`hash_id`), nunca o id interno, que traz pessoa e assunto.
 // Nada daqui vai a log: a visão só sai para a janela do Hub.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::WebviewWindow;
 
@@ -54,15 +54,33 @@ pub const CHAT_CAPABILITY: &str = "memoria_chat";
 /// Identificador da ferramenta Mochi para salvar/corrigir memórias declaradas no chat.
 pub const LEMBRAR_TOOL_ID: &str = "lembrar_memoria";
 
-const CONSENTIMENTO_EXPLICITO: Consentimento = Consentimento {
-    consulta: true,
-    aprendizado: true,
-};
-/// Consentimento exigido para sinais comportamentais internos.
-pub const CONSENTIMENTO_COMPORTAMENTAL: Consentimento = Consentimento {
-    consulta: true,
-    aprendizado: true,
-};
+/// Fontes conhecidas de aprendizado comportamental e seus rótulos curtos em pt-BR.
+pub const FONTES_MEMORIA: &[(&str, &str)] = &[
+    ("sinal-politica", "Avisos e alertas"),
+    ("sinal-silencio", "Foco e silêncio"),
+    ("sinal-adiamento", "Adiamento de avisos"),
+    ("sinal-tarefas", "Propostas de tarefa"),
+];
+
+/// Estado de consentimento de uma fonte de aprendizado para o Hub.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FonteMemoria {
+    pub id: &'static str,
+    pub nome: &'static str,
+    pub aprendizado: bool,
+}
+
+/// Critério enviado pelo Hub para esquecer memórias por pessoa, assunto ou período.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PedidoEsquecerCriterio {
+    pub pessoa: Option<String>,
+    pub assunto: Option<String>,
+    pub inicio_ms: Option<i64>,
+    pub fim_ms: Option<i64>,
+}
+
 /// Limite diário de cartões de confirmação de memória na fila "Esperando você" para conter ruído.
 pub const MAX_CONFIRMACOES_MEMORIA_DIA: usize = 2;
 
@@ -74,6 +92,8 @@ pub struct SinalComportamental {
     pub categoria: &'static str,
     pub sujeito: String,
     pub valor: String,
+    /// Verdadeiro para evento único relevante que entra direto na fila de confirmação por 7 dias.
+    pub relevante: bool,
 }
 
 /// Constrói um sinal de preferência de alerta a partir da utilidade agregada por categoria (zero PII).
@@ -95,6 +115,7 @@ pub fn sinal_politica_alerta(
         categoria: "notificacoes",
         sujeito: format!("Avisos de {}", alert_type.label_pt()),
         valor: valor.to_string(),
+        relevante: false,
     }
 }
 
@@ -114,10 +135,13 @@ pub fn sinal_foco(agora_ms: i64) -> SinalComportamental {
         categoria: "rotina",
         sujeito: "Horário de foco".to_string(),
         valor: valor.to_string(),
+        relevante: false,
     }
 }
 
 /// Constrói um sinal de horário de silêncio recorrente (apenas horas locais HH:MM).
+/// Por ser uma preferência explícita de rotina configurada pelo dono, entra como evento único
+/// relevante aguardando confirmação para se tornar permanente.
 pub fn sinal_horario_silencio(inicio_min: u32, fim_min: u32, agora_ms: i64) -> SinalComportamental {
     let dia = memoria::dia_local(agora_ms, super::ZONE);
     SinalComportamental {
@@ -132,6 +156,7 @@ pub fn sinal_horario_silencio(inicio_min: u32, fim_min: u32, agora_ms: i64) -> S
             fim_min / 60,
             fim_min % 60,
         ),
+        relevante: true,
     }
 }
 
@@ -153,6 +178,7 @@ pub fn sinal_adiamento(duration_ms: i64, agora_ms: i64) -> SinalComportamental {
         categoria: "rotina",
         sujeito: "Adiamento de avisos".to_string(),
         valor: valor.to_string(),
+        relevante: false,
     }
 }
 
@@ -176,6 +202,7 @@ pub fn sinal_edicao_tarefa(was_edited: bool, agora_ms: i64) -> SinalComportament
         categoria: "tarefas",
         sujeito: "Propostas de tarefa".to_string(),
         valor: valor.to_string(),
+        relevante: false,
     }
 }
 
@@ -387,6 +414,85 @@ impl Vivo {
         Ok(depois)
     }
 
+    /// Esquece memórias pelo critério informado (pessoa, assunto ou período) e grava.
+    pub fn esquecer_criterio(
+        &mut self,
+        abrir: impl FnOnce() -> Cofre,
+        pedido: &PedidoEsquecerCriterio,
+    ) -> Result<VisaoMemoria, String> {
+        let criterio = montar_criterio(pedido)?;
+        let cofre = self.cofre(abrir);
+        mudar_e_gravar(cofre, |estado| {
+            memoria::esquecer(estado, criterio).map(|_| ())
+        })?;
+        let depois = visao(cofre);
+        self.geracao += 1;
+        Ok(depois)
+    }
+
+    /// Lista as fontes conhecidas de aprendizado com o estado atual (`aprendizado: true` se ausente).
+    pub fn fontes(
+        &mut self,
+        arquivo_existe: bool,
+        abrir: impl FnOnce() -> Cofre,
+    ) -> Result<Vec<FonteMemoria>, String> {
+        if !self.aberto() && !arquivo_existe {
+            return Ok(listar_fontes(None));
+        }
+        let cofre = self.cofre(abrir);
+        let estado = aberto(cofre)?;
+        Ok(listar_fontes(Some(estado)))
+    }
+
+    /// Liga ou desliga o aprendizado inferido de uma fonte conhecida e grava no estado cifrado.
+    pub fn definir_fonte(
+        &mut self,
+        arquivo_existe: bool,
+        abrir: impl FnOnce() -> Cofre,
+        id: &str,
+        aprendizado: bool,
+    ) -> Result<Vec<FonteMemoria>, String> {
+        if !FONTES_MEMORIA.iter().any(|(known, _)| *known == id) {
+            return Err("Fonte desconhecida.".to_string());
+        }
+        if !self.aberto() && !arquivo_existe && aprendizado {
+            return Ok(listar_fontes(None));
+        }
+        let cofre = self.cofre(abrir);
+        let atual = memoria::pode_aprender(&memoria::consentimento_da_fonte(aberto(cofre)?, id));
+        if atual != aprendizado {
+            mudar_e_gravar(cofre, |estado| {
+                memoria::definir_aprendizado_fonte(estado, id, aprendizado);
+                Ok(())
+            })?;
+        }
+        let fontes = listar_fontes(Some(aberto(cofre)?));
+        if atual != aprendizado {
+            self.geracao += 1;
+        }
+        Ok(fontes)
+    }
+
+    /// Lê o consentimento efetivo de uma fonte no estado cifrado sem criar arquivo novo se não existe.
+    pub fn consentimento_para_fonte(
+        &mut self,
+        arquivo_existe: bool,
+        abrir: impl FnOnce() -> Cofre,
+        fonte: &str,
+    ) -> Consentimento {
+        if !self.aberto() && !arquivo_existe {
+            return Consentimento {
+                consulta: true,
+                aprendizado: true,
+            };
+        }
+        let cofre = self.cofre(abrir);
+        match cofre.estado() {
+            Some(estado) => memoria::consentimento_da_fonte(estado, fonte),
+            None => Consentimento::default(),
+        }
+    }
+
     /// Cria uma memória declarada explícita (do Hub ou do chat) e grava.
     /// Com o modo privado ligado, recusa ANTES de abrir o cofre (não cria chave nem toca disco).
     #[allow(clippy::too_many_arguments)]
@@ -417,17 +523,16 @@ impl Vivo {
             pedido_explicito: true,
             sensivel: false,
             ambigua: false,
+            relevante: false,
         };
         let interno_id = format!("pedido:{id_evento}");
+        let consent = Consentimento {
+            consulta: true,
+            aprendizado: true,
+        };
         let cofre = self.cofre(abrir);
         mudar_e_gravar(cofre, |estado| {
-            match memoria::registrar_evento(
-                estado,
-                &evento,
-                &CONSENTIMENTO_EXPLICITO,
-                privado,
-                agora_ms,
-            ) {
+            match memoria::registrar_evento(estado, &evento, &consent, privado, agora_ms) {
                 Resultado::Aprendeu => {
                     if permanente {
                         memoria::confirmar(estado, &interno_id);
@@ -556,16 +661,15 @@ impl Vivo {
             pedido_explicito: true,
             sensivel: false,
             ambigua: false,
+            relevante: false,
         };
         let interno_id = format!("pedido:{id_evento}");
+        let consent = Consentimento {
+            consulta: true,
+            aprendizado: true,
+        };
         mudar_e_gravar(cofre, |estado| {
-            match memoria::registrar_evento(
-                estado,
-                &evento,
-                &CONSENTIMENTO_EXPLICITO,
-                privado,
-                agora_ms,
-            ) {
+            match memoria::registrar_evento(estado, &evento, &consent, privado, agora_ms) {
                 Resultado::Aprendeu => {
                     if permanente {
                         memoria::confirmar(estado, &interno_id);
@@ -613,6 +717,7 @@ impl Vivo {
             pedido_explicito: false,
             sensivel: false,
             ambigua: true,
+            relevante: sinal.relevante,
         };
         let cofre = self.cofre(abrir);
         let antes = match aberto(cofre) {
@@ -622,7 +727,12 @@ impl Vivo {
         let Some(estado) = cofre.estado_mut() else {
             return Resultado::Bloqueado(MENSAGEM_BLOQUEADA.to_string());
         };
-        let res = memoria::registrar_evento(estado, &evento, &consent, privado, agora_ms);
+        let consent_estado = memoria::consentimento_da_fonte(estado, sinal.fonte);
+        let consent_efetivo = Consentimento {
+            consulta: consent.consulta && consent_estado.consulta,
+            aprendizado: consent.aprendizado && consent_estado.aprendizado,
+        };
+        let res = memoria::registrar_evento(estado, &evento, &consent_efetivo, privado, agora_ms);
         match res {
             Resultado::Aprendeu => {
                 if cofre.gravar().is_err() {
@@ -675,7 +785,8 @@ impl Vivo {
             .filter(|m| {
                 m.origem == Origem::Inferido
                     && !m.confirmada
-                    && memoria::recorrente(m.dias_distintos)
+                    && (memoria::recorrente(m.dias_distintos) || m.duracao >= Duracao::Diaria)
+                    && memoria::pode_aprender(&memoria::consentimento_da_fonte(estado, &m.fonte))
             })
             .collect();
         candidatas.sort_by(|a, b| {
@@ -690,10 +801,14 @@ impl Vivo {
             .map(|m| {
                 let opaco = hash_id("mem", &m.id);
                 let title = format!("Confirmar preferência: {}", m.sujeito);
-                let context = format!(
-                    "{} · Padrão observado em {} dias distintos",
-                    m.valor, m.dias_distintos
-                );
+                let context = if memoria::recorrente(m.dias_distintos) {
+                    format!(
+                        "{} · Padrão observado em {} dias distintos",
+                        m.valor, m.dias_distintos
+                    )
+                } else {
+                    format!("{} · Evento relevante observado", m.valor)
+                };
                 PreparedActionSpec {
                     idempotency_key: format!("mem-confirm:{opaco}"),
                     source: ActionSource::Memory,
@@ -710,26 +825,31 @@ impl Vivo {
                         category: m.categoria,
                         distinct_days: m.dias_distintos,
                     },
+                    policy_target: None,
                 }
             })
             .collect()
     }
 
-    /// Lê todas as memórias ativas (não esquecidas, não expiradas) sem criar chave se não há arquivo.
-    pub fn ler_ativas(
+    /// Lê as memórias ativas e o mapa de fontes desligadas na mesma leitura do cofre,
+    /// sem criar chave se não há arquivo.
+    pub fn ler_ativas_e_fontes(
         &mut self,
         arquivo_existe: bool,
         abrir: impl FnOnce() -> Cofre,
         agora_ms: i64,
-    ) -> Vec<Memoria> {
+    ) -> (Vec<Memoria>, BTreeMap<String, bool>) {
         if !self.aberto() && !arquivo_existe {
-            return Vec::new();
+            return (Vec::new(), BTreeMap::new());
         }
         let cofre = self.cofre(abrir);
         let Some(estado) = cofre.estado() else {
-            return Vec::new();
+            return (Vec::new(), BTreeMap::new());
         };
-        memoria::ativas(estado, agora_ms)
+        (
+            memoria::ativas(estado, agora_ms),
+            estado.fontes_sem_aprendizado.clone(),
+        )
     }
 }
 
@@ -739,25 +859,33 @@ impl Vivo {
 pub struct CacheRecall {
     geracao: Option<u64>,
     itens: Vec<Memoria>,
+    fontes_sem_aprendizado: Option<BTreeMap<String, bool>>,
 }
 
 impl CacheRecall {
-    /// Devolve as memórias ativas em `agora_ms`, recarregando de `recarregar` só quando `geracao` muda.
-    pub fn ativas(
+    /// Devolve as memórias ativas e o mapa de fontes desligadas, recarregando quando `geracao` muda.
+    pub fn ativas_com_fontes(
         &mut self,
         geracao: u64,
         agora_ms: i64,
-        recarregar: impl FnOnce() -> Vec<Memoria>,
-    ) -> Vec<Memoria> {
-        if self.geracao != Some(geracao) {
-            self.itens = recarregar();
+        recarregar: impl FnOnce() -> (Vec<Memoria>, BTreeMap<String, bool>),
+    ) -> (Vec<Memoria>, BTreeMap<String, bool>) {
+        if self.geracao != Some(geracao) || self.fontes_sem_aprendizado.is_none() {
+            let (itens, fontes) = recarregar();
+            self.itens = itens;
+            self.fontes_sem_aprendizado = Some(fontes);
             self.geracao = Some(geracao);
         }
-        self.itens
+        let ativas = self
+            .itens
             .iter()
             .filter(|m| m.valida_ate_ms.is_none_or(|v| agora_ms < v))
             .cloned()
-            .collect()
+            .collect();
+        (
+            ativas,
+            self.fontes_sem_aprendizado.clone().unwrap_or_default(),
+        )
     }
 }
 
@@ -925,21 +1053,47 @@ pub fn normalizar_bloco_memoria(memoria: Option<&str>) -> Option<String> {
     ))
 }
 
+/// Remove itens inferidos de fontes cujo aprendizado foi desligado pelo dono;
+/// memórias declaradas e correções explícitas continuam visíveis.
+fn filtrar_ativas_para_recall(
+    ativas: Vec<Memoria>,
+    fontes_desligadas: &BTreeMap<String, bool>,
+) -> Vec<Memoria> {
+    ativas
+        .into_iter()
+        .filter(|m| {
+            !(m.origem == Origem::Inferido
+                && !m.correcao_explicita
+                && fontes_desligadas.get(&m.fonte).copied().unwrap_or(false))
+        })
+        .collect()
+}
+
+fn montar_bloco_recall(
+    ativas: Vec<Memoria>,
+    fontes_desligadas: &BTreeMap<String, bool>,
+    consulta: &str,
+    agora_ms: i64,
+) -> Option<String> {
+    let visiveis = filtrar_ativas_para_recall(ativas, fontes_desligadas);
+    let selecionadas = selecionar_para_recall(&visiveis, consulta, agora_ms, RECALL_MAX_CHARS);
+    formatar_bloco_memoria(&selecionadas)
+}
+
 /// Lê as memórias ativas do app (via cache invalidado por `geracao_do_app()`), seleciona dentro do
 /// orçamento fixo e devolve o bloco `<memoria_pessoal>` pronto para prompts e cartões.
 /// Sem arquivo `memoria.lumen` e sem cofre aberto, devolve `None` sem criar chave no Credential Manager.
 pub fn bloco_para_consulta(consulta: &str) -> Option<String> {
     let agora = agora_ms();
     let geracao = geracao_do_app();
-    let ativas = {
+    let (ativas, fontes_desligadas) = {
         let mut cache = RECALL_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-        cache.ativas(geracao, agora, || {
+        cache.ativas_com_fontes(geracao, agora, || {
             let arquivo_existe = super::estado::dir().join(memoria::ARQUIVO).exists();
-            trancar().ler_ativas(arquivo_existe, Cofre::abrir_do_app, agora)
+            trancar().ler_ativas_e_fontes(arquivo_existe, Cofre::abrir_do_app, agora)
         })
     };
-    let selecionadas = selecionar_para_recall(&ativas, consulta, agora, RECALL_MAX_CHARS);
-    formatar_bloco_memoria(&selecionadas)
+    montar_bloco_recall(ativas, &fontes_desligadas, consulta, agora)
 }
 
 fn limpar_texto(raw: &str, max: usize) -> String {
@@ -989,19 +1143,19 @@ pub fn marcar_privado(ligado: bool, agora_ms: i64) {
 }
 
 /// Registra um sinal comportamental determinístico no cofre do app. Respeita modo privado,
-/// períodos privados e consentimento explícito; nunca persiste texto livre nem PII.
+/// períodos privados e o consentimento salvo por fonte; nunca persiste texto livre nem PII.
 pub fn registrar_inferencia_no_app(sinal: SinalComportamental, agora_ms: i64) -> Resultado {
     let privado = silencio::modos_no_app().privado;
     if privado {
         return Resultado::Bloqueado(MENSAGEM_PRIVADO.to_string());
     }
-    trancar().registrar_inferencia(
-        Cofre::abrir_do_app,
-        &sinal,
-        CONSENTIMENTO_COMPORTAMENTAL,
-        privado,
-        agora_ms,
-    )
+    let arquivo_existe = super::estado::dir().join(memoria::ARQUIVO).exists();
+    let mut vivo = trancar();
+    let consent = vivo.consentimento_para_fonte(arquivo_existe, Cofre::abrir_do_app, sinal.fonte);
+    if !memoria::pode_aprender(&consent) {
+        return Resultado::Bloqueado("fonte sem permissão para aprender".to_string());
+    }
+    vivo.registrar_inferencia(Cofre::abrir_do_app, &sinal, consent, privado, agora_ms)
 }
 
 /// Confirma uma memória pendente no cofre do app. Respeita o modo privado.
@@ -1020,7 +1174,26 @@ pub fn prepared_memory_confirmation_specs(agora_ms: i64) -> Vec<PreparedActionSp
     trancar().confirmacoes_pendentes(arquivo_existe, Cofre::abrir_do_app, privado, agora_ms)
 }
 
+fn filtrar_sujeitos_confirmados(
+    ativas: &[Memoria],
+    fontes_desligadas: &BTreeMap<String, bool>,
+    limit: usize,
+) -> Vec<String> {
+    ativas
+        .iter()
+        .filter(|m| {
+            m.confirmada
+                && !m.sensivel
+                && !fontes_desligadas.get(&m.fonte).copied().unwrap_or(false)
+        })
+        .map(|m| m.sujeito.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .take(limit)
+        .collect()
+}
+
 /// Sujeitos de memórias confirmadas (não sensíveis) ativas em `agora_ms`, para sugestões locais do radar.
+/// Exclui o que veio apenas de fontes cujo aprendizado está desligado.
 /// Retorna vazio em modo privado ou quando o cofre não está aberto/existente.
 pub fn sujeitos_confirmados(agora_ms: i64, limit: usize) -> Vec<String> {
     if limit == 0 || super::silencio::modos_no_app().privado {
@@ -1028,19 +1201,13 @@ pub fn sujeitos_confirmados(agora_ms: i64, limit: usize) -> Vec<String> {
     }
     let arquivo_existe = super::estado::dir().join(memoria::ARQUIVO).exists();
     let geracao = geracao_do_app();
-    let ativas = {
+    let (ativas, fontes_desligadas) = {
         let mut cache = RECALL_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-        cache.ativas(geracao, agora_ms, || {
-            trancar().ler_ativas(arquivo_existe, Cofre::abrir_do_app, agora_ms)
+        cache.ativas_com_fontes(geracao, agora_ms, || {
+            trancar().ler_ativas_e_fontes(arquivo_existe, Cofre::abrir_do_app, agora_ms)
         })
     };
-    ativas
-        .into_iter()
-        .filter(|m| m.confirmada && !m.sensivel)
-        .map(|m| m.sujeito.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .take(limit)
-        .collect()
+    filtrar_sujeitos_confirmados(&ativas, &fontes_desligadas, limit)
 }
 
 /// Chamado pelo ciclo do app (`proativo::after_cycle`, a cada minuto com a ponte pessoal). Consolida
@@ -1078,6 +1245,53 @@ fn mudar_e_gravar(
         return Err(MENSAGEM_GRAVAR.into());
     }
     Ok(())
+}
+
+fn listar_fontes(estado: Option<&Estado>) -> Vec<FonteMemoria> {
+    FONTES_MEMORIA
+        .iter()
+        .map(|&(id, nome)| FonteMemoria {
+            id,
+            nome,
+            aprendizado: estado
+                .is_none_or(|e| memoria::pode_aprender(&memoria::consentimento_da_fonte(e, id))),
+        })
+        .collect()
+}
+
+fn montar_criterio(pedido: &PedidoEsquecerCriterio) -> Result<Esquecido, String> {
+    let sujeito = pedido
+        .pessoa
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let assunto = pedido
+        .assunto
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let periodo = match (pedido.inicio_ms, pedido.fim_ms) {
+        (None, None) => None,
+        (Some(ini), Some(fim)) => {
+            if ini > fim {
+                return Err("Período inválido: o início deve ser anterior ao fim.".to_string());
+            }
+            Some((ini, fim))
+        }
+        (Some(ini), None) => Some((ini, i64::MAX)),
+        (None, Some(fim)) => Some((i64::MIN, fim)),
+    };
+    if sujeito.is_none() && assunto.is_none() && periodo.is_none() {
+        return Err("Critério vazio: informe pessoa, assunto ou período.".to_string());
+    }
+    Ok(Esquecido {
+        sujeito,
+        fonte: None,
+        periodo,
+        assunto,
+    })
 }
 
 /// O critério que esquece uma memória só: pessoa, fonte, instante exato e assunto.
@@ -1197,6 +1411,36 @@ pub fn proativo_memoria_esquecer(
 pub fn proativo_memoria_esquecer_tudo(window: WebviewWindow) -> Result<VisaoMemoria, String> {
     crate::window_guard::only_hub(&window)?;
     trancar().esquecer_tudo(Cofre::abrir_do_app)
+}
+
+/// Esquece memórias pelo critério (pessoa, assunto ou período) pelo Hub.
+#[tauri::command]
+pub fn proativo_memoria_esquecer_criterio(
+    window: WebviewWindow,
+    pedido: PedidoEsquecerCriterio,
+) -> Result<VisaoMemoria, String> {
+    crate::window_guard::only_hub(&window)?;
+    trancar().esquecer_criterio(Cofre::abrir_do_app, &pedido)
+}
+
+/// Lista as fontes conhecidas de aprendizado com seu consentimento atual.
+#[tauri::command]
+pub fn proativo_memoria_fontes(window: WebviewWindow) -> Result<Vec<FonteMemoria>, String> {
+    crate::window_guard::only_hub(&window)?;
+    let arquivo_existe = super::estado::dir().join(memoria::ARQUIVO).exists();
+    trancar().fontes(arquivo_existe, Cofre::abrir_do_app)
+}
+
+/// Liga ou desliga o aprendizado inferido de uma fonte pelo Hub e devolve a lista atualizada.
+#[tauri::command]
+pub fn proativo_memoria_fonte_definir(
+    window: WebviewWindow,
+    id: String,
+    aprendizado: bool,
+) -> Result<Vec<FonteMemoria>, String> {
+    crate::window_guard::only_hub(&window)?;
+    let arquivo_existe = super::estado::dir().join(memoria::ARQUIVO).exists();
+    trancar().definir_fonte(arquivo_existe, Cofre::abrir_do_app, &id, aprendizado)
 }
 
 /// Cria uma memória declarada explícita a partir do Hub. Recusa se o modo privado estiver ligado.
@@ -1421,6 +1665,10 @@ mod tests {
         consulta: true,
         aprendizado: true,
     };
+    const CONSENTIMENTO_COMPORTAMENTAL: Consentimento = Consentimento {
+        consulta: true,
+        aprendizado: true,
+    };
 
     /// Chave em memória, sem o Credential Manager. `ler` devolve o que estiver guardado.
     struct ChaveEmMemoria(Cell<Option<[u8; 32]>>);
@@ -1466,6 +1714,7 @@ mod tests {
             pedido_explicito: pedido,
             sensivel: false,
             ambigua: false,
+            relevante: false,
         }
     }
 
@@ -1986,26 +2235,26 @@ mod tests {
         let mut cache = CacheRecall::default();
         let leituras = Cell::new(0usize);
 
-        let r1 = cache.ativas(vivo.geracao(), AGORA, || {
+        let (r1, _) = cache.ativas_com_fontes(vivo.geracao(), AGORA, || {
             leituras.set(leituras.get() + 1);
-            vivo.ler_ativas(true, || cofre_em(&dir, &fonte), AGORA)
+            vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), AGORA)
         });
         assert_eq!(r1.len(), 1);
         assert_eq!(leituras.get(), 1);
 
         // Mesma geração: usa snapshot em memória sem reler o cofre.
-        let r2 = cache.ativas(vivo.geracao(), AGORA + 500, || {
+        let (r2, _) = cache.ativas_com_fontes(vivo.geracao(), AGORA + 500, || {
             leituras.set(leituras.get() + 1);
-            vivo.ler_ativas(true, || cofre_em(&dir, &fonte), AGORA + 500)
+            vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), AGORA + 500)
         });
         assert_eq!(r2.len(), 1);
         assert_eq!(leituras.get(), 1);
 
         // Esquecer sobe a geração, invalida o cache e remove o item do recall.
         vivo.esquecer(|| cofre_em(&dir, &fonte), &id_opaco).unwrap();
-        let r3 = cache.ativas(vivo.geracao(), AGORA + 1_000, || {
+        let (r3, _) = cache.ativas_com_fontes(vivo.geracao(), AGORA + 1_000, || {
             leituras.set(leituras.get() + 1);
-            vivo.ler_ativas(true, || cofre_em(&dir, &fonte), AGORA + 1_000)
+            vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), AGORA + 1_000)
         });
         assert!(r3.is_empty());
         assert_eq!(leituras.get(), 2);
@@ -2329,7 +2578,7 @@ mod tests {
             );
         }
         let agora = d0 + 2 * DIA_MS + 1_000;
-        let ativas_antes = vivo.ler_ativas(true, || cofre_em(&dir, &fonte), agora);
+        let (ativas_antes, _) = vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), agora);
         assert_eq!(ativas_antes.len(), 1);
         assert!(!ativas_antes[0].confirmada);
 
@@ -2350,7 +2599,7 @@ mod tests {
         vivo.confirmar(|| cofre_em(&dir, &fonte), &opaco, false)
             .expect("confirmar deve funcionar");
 
-        let ativas_depois = vivo.ler_ativas(true, || cofre_em(&dir, &fonte), agora);
+        let (ativas_depois, _) = vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), agora);
         assert!(ativas_depois[0].confirmada);
         assert_eq!(ativas_depois[0].duracao, Duracao::Permanente);
 
@@ -2544,6 +2793,9 @@ mod tests {
         for cmd in [
             "pub fn proativo_memoria(",
             "pub fn proativo_memoria_esquecer_tudo(",
+            "pub fn proativo_memoria_esquecer_criterio(",
+            "pub fn proativo_memoria_fontes(",
+            "pub fn proativo_memoria_fonte_definir(",
             "pub fn proativo_memoria_criar(",
         ] {
             let fn_body = corpo(cmd);
@@ -2649,6 +2901,7 @@ mod tests {
                     categoria: "rotina",
                     sujeito: format!("Hábito {idx}"),
                     valor: format!("valor {idx}"),
+                    relevante: false,
                 };
                 assert_eq!(
                     vivo.registrar_inferencia(
@@ -2685,5 +2938,297 @@ mod tests {
         let lote2 =
             vivo.confirmacoes_pendentes(true, || cofre_em(&dir, &fonte), false, t_rec + 2 * dia);
         assert_eq!(lote2.len(), 2);
+    }
+
+    #[test]
+    fn fonte_desligada_bloqueia_inferencia_cartoes_e_sujeitos_mas_permite_pedido_explicito() {
+        let dir = pasta("fonte-desligada");
+        let fonte = ChaveEmMemoria::com(None);
+        let mut vivo = Vivo::default();
+
+        // Sem arquivo: todas as fontes vêm ligadas e não cria chave.
+        let iniciais = vivo.fontes(false, || cofre_em(&dir, &fonte)).unwrap();
+        assert_eq!(iniciais.len(), FONTES_MEMORIA.len());
+        assert!(iniciais.iter().all(|f| f.aprendizado));
+        assert!(fonte.0.get().is_none());
+
+        // Aprendizado prévio de uma fonte + um pedido explícito com o mesmo assunto em outro item.
+        let t0 = AGORA;
+        for d in 0..3_i64 {
+            let s = sinal_foco(t0 + d * memoria::DIA_MS);
+            assert_eq!(
+                vivo.registrar_inferencia(
+                    || cofre_em(&dir, &fonte),
+                    &s,
+                    CONSENTIMENTO_COMPORTAMENTAL,
+                    false,
+                    t0 + d * memoria::DIA_MS,
+                ),
+                Resultado::Aprendeu
+            );
+        }
+        // Também cria uma inferência recorrente ainda não confirmada da mesma fonte.
+        let s_antes = SinalComportamental {
+            id_evento: "sig:silencio-pendente".to_string(),
+            fonte: "sinal-silencio",
+            categoria: "rotina",
+            sujeito: "Silêncio pendente".to_string(),
+            valor: "valor".to_string(),
+            relevante: true,
+        };
+        assert_eq!(
+            vivo.registrar_inferencia(
+                || cofre_em(&dir, &fonte),
+                &s_antes,
+                CONSENTIMENTO_COMPORTAMENTAL,
+                false,
+                t0,
+            ),
+            Resultado::Aprendeu
+        );
+        // Confirma apenas "Horário de foco".
+        let vis0 = vivo.visao(|| cofre_em(&dir, &fonte));
+        let id_foco = id_de(&vis0, "Horário de foco");
+        vivo.confirmar(|| cofre_em(&dir, &fonte), &id_foco, false)
+            .unwrap();
+
+        let (ativas, fontes_desligadas) =
+            vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), t0);
+        let antes_suj = filtrar_sujeitos_confirmados(&ativas, &fontes_desligadas, 10);
+        assert_eq!(antes_suj, vec!["Horário de foco".to_string()]);
+
+        // Desliga "sinal-silencio": gera nova geração, persiste no estado cifrado.
+        let gen_antes = vivo.geracao();
+        let depois = vivo
+            .definir_fonte(true, || cofre_em(&dir, &fonte), "sinal-silencio", false)
+            .unwrap();
+        assert_eq!(vivo.geracao(), gen_antes + 1);
+        assert!(
+            !depois
+                .iter()
+                .find(|f| f.id == "sinal-silencio")
+                .unwrap()
+                .aprendizado
+        );
+
+        // O que já foi aprendido fica no painel até o dono esquecer.
+        assert_eq!(vivo.visao(|| cofre_em(&dir, &fonte)).itens.len(), 2);
+
+        // Não gera cartão de confirmação nem devolve em sujeitos_confirmados o que veio só dela.
+        assert!(vivo
+            .confirmacoes_pendentes(true, || cofre_em(&dir, &fonte), false, t0)
+            .is_empty());
+        let (ativas, fontes_desligadas) =
+            vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), t0);
+        assert!(filtrar_sujeitos_confirmados(&ativas, &fontes_desligadas, 10).is_empty());
+
+        // Se existir outro item confirmado de fonte ligada (ex.: "hub"), esse continua saindo.
+        vivo.criar_declarada(
+            || cofre_em(&dir, &fonte),
+            "Preferência do Hub",
+            "sempre objetivo",
+            None,
+            "hub",
+            true,
+            false,
+            t0,
+        )
+        .unwrap();
+        let (ativas, fontes_desligadas) =
+            vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), t0);
+        let suj_com_hub = filtrar_sujeitos_confirmados(&ativas, &fontes_desligadas, 10);
+        assert_eq!(suj_com_hub, vec!["Preferência do Hub".to_string()]);
+
+        // Novo sinal inferido da fonte desligada não entra.
+        let s_bloqueado = sinal_foco(t0 + 5 * memoria::DIA_MS);
+        assert!(matches!(
+            vivo.registrar_inferencia(
+                || cofre_em(&dir, &fonte),
+                &s_bloqueado,
+                CONSENTIMENTO_COMPORTAMENTAL,
+                false,
+                t0 + 5 * memoria::DIA_MS,
+            ),
+            Resultado::Bloqueado(_)
+        ));
+
+        // Pedido explícito do dono ("lembrar") continua funcionando sempre.
+        let (chat_id, acao) = vivo
+            .salvar_ou_corrigir_do_chat(
+                || cofre_em(&dir, &fonte),
+                "Foco explícito",
+                "manhã sem reuniões",
+                None,
+                false,
+                true,
+                false,
+                t0,
+            )
+            .unwrap();
+        assert!(chat_id.starts_with("mem-"));
+        assert_eq!(acao, "criada");
+    }
+
+    #[test]
+    fn esquecer_criterio_no_hub_valida_erros_e_sobe_geracao() {
+        let dir = pasta("esquecer-criterio-hub");
+        let fonte = ChaveEmMemoria::com(None);
+        let mut vivo = Vivo::default();
+        vivo.criar_declarada(
+            || cofre_em(&dir, &fonte),
+            "João Silva",
+            "prefere manhã",
+            Some("Saúde"),
+            "hub",
+            true,
+            false,
+            AGORA,
+        )
+        .unwrap();
+        vivo.criar_declarada(
+            || cofre_em(&dir, &fonte),
+            "Outra Pessoa",
+            "prefere tarde",
+            Some("contato"),
+            "hub",
+            true,
+            false,
+            AGORA + 10_000,
+        )
+        .unwrap();
+
+        let gen = vivo.geracao();
+        // Critério vazio e período invertido falham sem subir geração.
+        assert!(vivo
+            .esquecer_criterio(
+                || cofre_em(&dir, &fonte),
+                &PedidoEsquecerCriterio::default()
+            )
+            .is_err());
+        assert!(vivo
+            .esquecer_criterio(
+                || cofre_em(&dir, &fonte),
+                &PedidoEsquecerCriterio {
+                    inicio_ms: Some(AGORA + 100),
+                    fim_ms: Some(AGORA),
+                    ..Default::default()
+                },
+            )
+            .is_err());
+        assert_eq!(vivo.geracao(), gen);
+
+        // Casa pessoa sem diferenciar maiúsculas/acentos e assunto sem acento.
+        let vis = vivo
+            .esquecer_criterio(
+                || cofre_em(&dir, &fonte),
+                &PedidoEsquecerCriterio {
+                    pessoa: Some("joao silva".to_string()),
+                    assunto: Some("saude".to_string()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(vivo.geracao(), gen + 1);
+        assert_eq!(vis.itens.len(), 1);
+        assert_eq!(vis.itens[0].sujeito, "Outra Pessoa");
+    }
+
+    #[test]
+    fn sinal_horario_silencio_entra_como_evento_unico_relevante_na_fila_de_confirmacao() {
+        let dir = pasta("horario-silencio-relevante");
+        let fonte = ChaveEmMemoria::com(None);
+        let mut vivo = Vivo::default();
+        let s = sinal_horario_silencio(22 * 60, 7 * 60, AGORA);
+        assert!(s.relevante);
+        assert_eq!(
+            vivo.registrar_inferencia(
+                || cofre_em(&dir, &fonte),
+                &s,
+                CONSENTIMENTO_COMPORTAMENTAL,
+                false,
+                AGORA,
+            ),
+            Resultado::Aprendeu
+        );
+        let (ativas, _) = vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), AGORA);
+        assert_eq!(ativas.len(), 1);
+        assert_eq!(ativas[0].duracao, Duracao::Diaria);
+        assert_eq!(ativas[0].valida_ate_ms, Some(AGORA + 7 * memoria::DIA_MS));
+
+        let cards = vivo.confirmacoes_pendentes(true, || cofre_em(&dir, &fonte), false, AGORA);
+        assert_eq!(cards.len(), 1);
+        assert!(cards[0].context.contains("Evento relevante observado"));
+    }
+
+    #[test]
+    fn recall_exclui_inferencia_confirmada_de_fonte_desligada_e_preserva_declarada_e_corrigida() {
+        let dir = pasta("recall-fonte-desligada");
+        let fonte = ChaveEmMemoria::com(None);
+        let mut vivo = Vivo::default();
+        let t0 = AGORA;
+
+        for d in 0..3_i64 {
+            let s = sinal_foco(t0 + d * memoria::DIA_MS);
+            assert_eq!(
+                vivo.registrar_inferencia(
+                    || cofre_em(&dir, &fonte),
+                    &s,
+                    CONSENTIMENTO_COMPORTAMENTAL,
+                    false,
+                    t0 + d * memoria::DIA_MS,
+                ),
+                Resultado::Aprendeu
+            );
+        }
+        let vis = vivo.visao(|| cofre_em(&dir, &fonte));
+        let id_foco = id_de(&vis, "Horário de foco");
+        vivo.confirmar(|| cofre_em(&dir, &fonte), &id_foco, false)
+            .unwrap();
+
+        vivo.criar_declarada(
+            || cofre_em(&dir, &fonte),
+            "Estilo do resumo",
+            "sempre em tópicos curtos",
+            None,
+            "hub",
+            true,
+            false,
+            t0,
+        )
+        .unwrap();
+
+        vivo.salvar_ou_corrigir_do_chat(
+            || cofre_em(&dir, &fonte),
+            "Canal preferido",
+            "avisar apenas na ilha",
+            None,
+            true,
+            true,
+            false,
+            t0,
+        )
+        .unwrap();
+
+        let mut cache = CacheRecall::default();
+        let ler_bloco = |vivo: &mut Vivo, cache: &mut CacheRecall| {
+            let (ativas, fontes) = cache.ativas_com_fontes(vivo.geracao(), t0, || {
+                vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), t0)
+            });
+            montar_bloco_recall(ativas, &fontes, "foco estilo canal", t0)
+        };
+
+        let antes = ler_bloco(&mut vivo, &mut cache).expect("bloco antes de desligar");
+        assert!(antes.contains("Horário de foco"));
+        assert!(antes.contains("Estilo do resumo"));
+        assert!(antes.contains("Canal preferido"));
+
+        // Desligar "sinal-silencio" tira a inferência confirmada dela, mas preserva declarado e corrigido.
+        vivo.definir_fonte(true, || cofre_em(&dir, &fonte), "sinal-silencio", false)
+            .unwrap();
+        let depois = ler_bloco(&mut vivo, &mut cache).expect("bloco depois de desligar");
+        assert!(!depois.contains("Horário de foco"));
+        assert!(depois.contains("Estilo do resumo"));
+        assert!(depois.contains("Canal preferido"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

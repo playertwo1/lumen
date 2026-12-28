@@ -28,7 +28,7 @@ import {
   sectionNoticeSlot,
   setContextualLabel,
 } from "../hub/ui";
-import { LANGUAGES, LUMEN_WINDOWS, N_, t, tn } from "../i18n/i18n";
+import { LANGUAGES, LUMEN_WINDOWS, N_, t, tn } from "../i18n/runtime";
 import { redrawPreservingFocus } from "../views/a11y";
 import { clear, h } from "../views/dom";
 import { applyLanguage, save, settingsState, toggle } from "./context";

@@ -29,7 +29,7 @@ import {
 import { State } from "../core/state";
 import { clear, dot, h, scrollableRegion, svg } from "./dom";
 import { ICONS } from "./icons";
-import { language } from "../i18n/i18n";
+import { language } from "../i18n/runtime";
 import { UsoHoje, forAgent, modelRowText, todayLine } from "../core/uso-hoje";
 
 const claudeColor = (now = Date.now()) =>

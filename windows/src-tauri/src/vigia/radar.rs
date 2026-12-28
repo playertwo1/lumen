@@ -12,7 +12,8 @@
 //   2 h), como qualquer outro aviso. Só então sai, pelo broker existente.
 //
 // Regras:
-// - só fonte `Autorizada` entra; pública e desconhecida são ignoradas aqui;
+// - fonte `Autorizada` entra sempre; `Publica` e `Desconhecida` entram apenas quando a leitura foi
+//   isolada (`isolada: true`, sem credenciais nem cookies do dono);
 // - só `Resultado::Mudanca` vira aviso. Referência inicial, sem mudança e leitura preservada não avisam;
 // - nada lê o relógio, nada grava, nada chama rede nem modelo. O relógio entra em `Ambiente`.
 //
@@ -22,7 +23,7 @@
 use crate::agenda::plano::Quiet;
 use crate::proativo::dose::{Doser, Due, Kind as DoseKind};
 use crate::proativo::estado::hash_id;
-use crate::proativo::politica::AlertType;
+use crate::proativo::politica::{opaque_target, AlertType};
 use crate::proativo::silencio::{
     decidir, id_do_assunto, Aviso, Contexto, Modos, Prioridade, Veredito,
 };
@@ -77,6 +78,8 @@ pub struct Mudanca<'a> {
     /// Id opaco da fonte. Nunca o endereço em texto.
     pub fonte: &'a str,
     pub classe: ClasseFonte,
+    /// `true` quando a leitura foi feita em perfil isolado (sem credenciais nem cookies do dono).
+    pub isolada: bool,
     /// O tema de interesse a que a fonte pertence (só entra como id de assunto).
     pub tema: &'a str,
     pub resultado: &'a Resultado,
@@ -153,13 +156,17 @@ fn aviso_do_radar(chave: &str, fonte: &str, tema: &str, agora_ms: i64) -> Aviso 
         resolvido: false,
         criado_ms: agora_ms,
         tipo_alerta: Some(AlertType::Vigia),
-        alvo_opaco: Some(hash_id("radsrc", fonte)),
+        alvo_opaco: opaque_target(Some(fonte)),
     }
 }
 
 /// Uma mudança do vigia: relevância, deduplicação e silêncio. Não entrega nada; só enfileira.
 pub fn avaliar(estado: &mut EstadoRadar, m: &Mudanca, amb: &Ambiente) -> Desfecho {
-    if m.classe != ClasseFonte::Autorizada {
+    let fonte_permitida = match m.classe {
+        ClasseFonte::Autorizada => true,
+        ClasseFonte::Publica | ClasseFonte::Desconhecida => m.isolada,
+    };
+    if !fonte_permitida {
         return Desfecho::Ignorado(Motivo::FonteNaoAutorizada);
     }
     let Resultado::Mudanca { de, para } = m.resultado else {
@@ -202,6 +209,7 @@ pub fn avaliar(estado: &mut EstadoRadar, m: &Mudanca, amb: &Ambiente) -> Desfech
 /// Um ciclo da entrega. Reavalia o silêncio de cada aviso da fila (pausa e silêncio sempre vencem),
 /// passa o que o silêncio liberou pela dose do proativo e devolve as chaves que saem para o broker.
 /// O que a dose segura continua na fila.
+#[allow(dead_code)]
 pub fn soltar(
     estado: &mut EstadoRadar,
     doser: &mut Doser,
@@ -209,16 +217,35 @@ pub fn soltar(
     zone: &str,
     quiet: Quiet,
 ) -> Vec<String> {
+    soltar_com_preferencia(estado, doser, amb, zone, quiet, |_| {
+        amb.preferencia_inferida_permite
+    })
+}
+
+/// Variante de [`soltar`] que consulta a preferência inferida individualmente para o `alvo_opaco`
+/// canônico de cada aviso retido na fila.
+pub fn soltar_com_preferencia<F>(
+    estado: &mut EstadoRadar,
+    doser: &mut Doser,
+    amb: &Ambiente,
+    zone: &str,
+    quiet: Quiet,
+    mut preferencia_para_alvo: F,
+) -> Vec<String>
+where
+    F: FnMut(Option<&str>) -> Option<bool>,
+{
     let mut liberados: Vec<Aviso> = Vec::new();
     let mut seguram: Vec<Aviso> = Vec::new();
     for aviso in std::mem::take(&mut estado.fila) {
+        let preferencia = preferencia_para_alvo(aviso.alvo_opaco.as_deref());
         match decidir(
             &aviso,
             amb.contexto,
             amb.modos,
             amb.agora_ms,
             amb.minuto_do_dia,
-            amb.preferencia_inferida_permite,
+            preferencia,
         ) {
             Veredito::Entregar { .. } => liberados.push(aviso),
             Veredito::Segurar { .. } => seguram.push(aviso),
@@ -274,6 +301,17 @@ mod tests {
         Mudanca {
             fonte: FONTE,
             classe,
+            isolada: false,
+            tema: TEMA,
+            resultado: r,
+        }
+    }
+
+    fn mudanca_isolada<'a>(r: &'a Resultado, classe: ClasseFonte) -> Mudanca<'a> {
+        Mudanca {
+            fonte: FONTE,
+            classe,
+            isolada: true,
             tema: TEMA,
             resultado: r,
         }
@@ -617,7 +655,7 @@ mod tests {
         assert!(matches!(d, Desfecho::Retido { .. }));
         let aviso = estado.fila.first().expect("aviso retido na fila");
         assert_eq!(aviso.tipo_alerta, Some(AlertType::Vigia));
-        assert_eq!(aviso.alvo_opaco, Some(hash_id("radsrc", FONTE)));
+        assert_eq!(aviso.alvo_opaco, opaque_target(Some(FONTE)));
 
         // `silencio::decidir` libera `Prioridade::Alta` em contexto de interrupção quando
         // `preferencia_inferida_permite == Some(true)`. Com `Some(false)` continua retido.
@@ -633,5 +671,133 @@ mod tests {
             soltar(&mut estado, &mut doser, &amb_libera, ZONE, QUIET).len(),
             1
         );
+    }
+
+    #[test]
+    fn fonte_publica_e_desconhecida_isolada_aceita_mudanca_com_mesmas_regras() {
+        let clock = FakeClock::at(2026, 12, 15, 10, 0);
+        let interesses = [Interesse::do_dono(TEMA)];
+        let modos = Modos::default();
+
+        for (idx, classe) in [ClasseFonte::Publica, ClasseFonte::Desconhecida]
+            .into_iter()
+            .enumerate()
+        {
+            let mut estado = EstadoRadar::default();
+            let mut doser = Doser::default();
+            let r = troca(&format!("Versão 1.{idx}"), &format!("Versão 2.{idx}"), &[]);
+            let a = amb(&interesses, &modos, clock.now_ms(), MIN_10H);
+
+            // Sem isolamento continua bloqueada.
+            assert_eq!(
+                avaliar(&mut estado, &mudanca(&r, classe), &a),
+                Desfecho::Ignorado(Motivo::FonteNaoAutorizada)
+            );
+
+            // Com leitura isolada entra, deduplica e respeita silêncio/pausa.
+            let d = avaliar(&mut estado, &mudanca_isolada(&r, classe), &a);
+            assert!(matches!(d, Desfecho::Devido { .. }));
+            assert_eq!(
+                avaliar(&mut estado, &mudanca_isolada(&r, classe), &a),
+                Desfecho::Ignorado(Motivo::Repetida)
+            );
+            assert_eq!(soltar(&mut estado, &mut doser, &a, ZONE, QUIET).len(), 1);
+        }
+
+        // Interesse sugerido ou pausa global continuam valendo também para leitura isolada.
+        let sugerido = [Interesse::sugerido(TEMA)];
+        let r_sug = troca("Antes", "Depois", &[]);
+        let mut est_sug = EstadoRadar::default();
+        assert_eq!(
+            avaliar(
+                &mut est_sug,
+                &mudanca_isolada(&r_sug, ClasseFonte::Desconhecida),
+                &amb(&sugerido, &modos, clock.now_ms(), MIN_10H)
+            ),
+            Desfecho::Ignorado(Motivo::SemInteresseAtivo)
+        );
+        let pausado = Modos {
+            pausa_global: true,
+            ..Modos::default()
+        };
+        assert!(matches!(
+            avaliar(
+                &mut est_sug,
+                &mudanca_isolada(&r_sug, ClasseFonte::Publica),
+                &amb(&interesses, &pausado, clock.now_ms(), MIN_10H)
+            ),
+            Desfecho::Ignorado(Motivo::Bloqueada(_))
+        ));
+    }
+
+    #[test]
+    fn soltar_com_preferencia_avalia_cada_aviso_pelo_proprio_alvo_opaco() {
+        let clock = FakeClock::at(2026, 12, 15, 10, 0);
+        let interesses = [Interesse::do_dono(TEMA)];
+        let modos = Modos::default();
+        let r1 = troca("Versão 1.0", "Versão 2.0", &[]);
+        let r2 = troca("Versão 2.0", "Versão 3.0", &[]);
+        let mut estado = EstadoRadar::default();
+        let mut doser = Doser::default();
+
+        let alvo_a = opaque_target(Some("vg-radar-a")).unwrap();
+        let alvo_b = opaque_target(Some("vg-radar-b")).unwrap();
+        let amb_foco = Ambiente {
+            interesses: &interesses,
+            modos: &modos,
+            contexto: Contexto::Foco,
+            agora_ms: clock.now_ms(),
+            minuto_do_dia: MIN_10H,
+            preferencia_inferida_permite: Some(false),
+        };
+        let d_a = avaliar(
+            &mut estado,
+            &Mudanca {
+                fonte: &alvo_a,
+                classe: ClasseFonte::Autorizada,
+                isolada: false,
+                tema: TEMA,
+                resultado: &r1,
+            },
+            &amb_foco,
+        );
+        let d_b = avaliar(
+            &mut estado,
+            &Mudanca {
+                fonte: &alvo_b,
+                classe: ClasseFonte::Autorizada,
+                isolada: false,
+                tema: TEMA,
+                resultado: &r2,
+            },
+            &amb_foco,
+        );
+        let Desfecho::Retido { chave: chave_a } = d_a else {
+            panic!("esperava retido para A: {d_a:?}");
+        };
+        let Desfecho::Retido { chave: chave_b } = d_b else {
+            panic!("esperava retido para B: {d_b:?}");
+        };
+        assert_eq!(estado.fila[0].alvo_opaco.as_deref(), Some(alvo_a.as_str()));
+        assert_eq!(estado.fila[1].alvo_opaco.as_deref(), Some(alvo_b.as_str()));
+
+        // Promove ambos para Prioridade::Alta para que a preferência inferida decida a liberação.
+        for aviso in &mut estado.fila {
+            aviso.prioridade = Prioridade::Alta;
+        }
+        let mut vistos = Vec::new();
+        let saem =
+            soltar_com_preferencia(&mut estado, &mut doser, &amb_foco, ZONE, QUIET, |alvo| {
+                vistos.push(alvo.map(str::to_string));
+                match alvo {
+                    Some(h) if h == alvo_a => Some(true),
+                    Some(h) if h == alvo_b => Some(false),
+                    _ => None,
+                }
+            });
+        assert_eq!(vistos, vec![Some(alvo_a.clone()), Some(alvo_b.clone())]);
+        assert_eq!(saem, vec![chave_a]);
+        assert_eq!(estado.fila.len(), 1);
+        assert_eq!(estado.fila[0].id, chave_b);
     }
 }

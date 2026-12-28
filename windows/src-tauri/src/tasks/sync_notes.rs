@@ -5,27 +5,26 @@
 //! Erros registrados em `last_error` nunca incluem conteúdo da nota.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Map;
 
-use super::store::write_atomic;
-use super::sync::{new_uuid_v4, room_tag};
+use super::sync::new_uuid_v4;
+use super::sync_store_common::{
+    begin_room_change, load_json_state, persist_json_state, prune_tombstone_map,
+};
 use super::sync_v11::{EntityHandler, SyncV11Store};
 use crate::notes::{Note, Status};
 use crate::sync_contract::{
     outgoing_envelopes, ContractError, OriginRole, SyncEnvelopeV11, SyncNote, Tombstone,
 };
-use crate::whatsapp::gateway::{iso_utc, rfc3339_ms};
+use crate::whatsapp::gateway::iso_utc;
 
 pub const NOTES_SYNC_SCHEMA_VERSION: u32 = 1;
 pub const NOTES_SYNC_FILENAME: &str = "sync_notes_v11.json";
 /// §9.6: janela inicial de 30 dias a partir de `start`.
 pub const INITIAL_WINDOW_MS: i64 = 30 * 86_400 * 1000;
-/// §9.3: marcas de exclusão ficam no mínimo 90 dias.
-pub const TOMBSTONE_RETENTION_MS: i64 = 90 * 86_400 * 1000;
 
 /// Erro fixo quando uma nota excede 64 partes (sem conteúdo).
 const ERROR_NOTE_TOO_LARGE: &str = "Uma nota excedeu o limite de 64 partes para sincronização.";
@@ -125,35 +124,32 @@ pub struct NoteSyncStore {
 
 impl NoteSyncStore {
     pub fn load_at(sync_dir: PathBuf) -> Self {
-        let _ = fs::create_dir_all(&sync_dir);
-        let path = sync_dir.join(NOTES_SYNC_FILENAME);
-        let mut state = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<NotesSyncFileState>(&bytes).ok())
-            .unwrap_or_default();
-        if state.schema_version == 0 {
-            state.schema_version = NOTES_SYNC_SCHEMA_VERSION;
-        }
+        let state = load_json_state(
+            &sync_dir,
+            NOTES_SYNC_FILENAME,
+            NOTES_SYNC_SCHEMA_VERSION,
+            |s: &mut NotesSyncFileState| &mut s.schema_version,
+        );
         Self { sync_dir, state }
     }
 
     pub fn persist(&self) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
-        write_atomic(&self.sync_dir.join(NOTES_SYNC_FILENAME), &bytes)
+        persist_json_state(&self.sync_dir, NOTES_SYNC_FILENAME, &self.state)
     }
 
     /// Detecta novo pareamento (§9.3): esquece versões e `synced_note_ids` anteriores,
     /// preservando tombstones (>= 90 dias).
     pub fn ensure_room(&mut self, room: &str) -> Result<bool, String> {
-        let tag = room_tag(room);
-        if self.state.paired_room.as_deref() == Some(tag.as_str()) {
+        if !begin_room_change(
+            &mut self.state.paired_room,
+            &mut self.state.last_error,
+            room,
+        ) {
             return Ok(false);
         }
-        self.state.paired_room = Some(tag);
         self.state.versions.clear();
         self.state.synced_note_ids.clear();
         self.state.last_payload_hashes.clear();
-        self.state.last_error = None;
         self.persist()?;
         Ok(true)
     }
@@ -182,13 +178,7 @@ impl NoteSyncStore {
 
     /// Remove tombstones com mais de 90 dias (§9.3).
     pub fn prune_old_tombstones(&mut self, now_ms: i64) -> usize {
-        let before = self.state.tombstones.len();
-        self.state.tombstones.retain(|_, tomb| {
-            rfc3339_ms(Some(&tomb.deleted_at))
-                .map(|ms| now_ms.saturating_sub(ms) <= TOMBSTONE_RETENTION_MS)
-                .unwrap_or(true)
-        });
-        before - self.state.tombstones.len()
+        prune_tombstone_map(&mut self.state.tombstones, now_ms, |tomb| &tomb.deleted_at)
     }
 
     fn enqueue_note_inner(
@@ -428,6 +418,7 @@ mod tests {
     use crate::tasks::store::TaskStore;
     use crate::tasks::sync::{MailboxTransport, SyncStore};
     use crate::tasks::sync_v11::{run_sync_cycle_v11, SyncHandlerRegistry, SyncV11Config};
+    use std::fs;
     use std::sync::Mutex;
 
     fn temp_dir(name: &str) -> PathBuf {

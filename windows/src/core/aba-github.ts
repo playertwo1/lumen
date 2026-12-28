@@ -4,7 +4,7 @@
 // propostas dos ajudantes (`AjudantesBridge.propostas`). Quem desenha é src/painel/aba-github.ts.
 // Nada novo é lido daqui: links passam por `safeGitHubUrl` antes de abrir.
 
-import { language, t } from "../i18n/i18n";
+import { language, t } from "../i18n/runtime";
 import type { InventarioGithub, RepoGithub } from "./github-conta";
 import { matchesSearch } from "./painel";
 import {

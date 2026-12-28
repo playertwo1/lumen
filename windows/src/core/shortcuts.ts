@@ -16,7 +16,7 @@
 // English keys: Settings shows them through `t()` (src/i18n). Key names
 // (Ctrl, Alt, Space…) are never translated.
 
-import { N_ } from "../i18n/i18n";
+import { N_ } from "../i18n/runtime";
 
 export const SHORTCUT_TEXT = {
   toggleIsland: N_("Open or close the island"),

@@ -15,7 +15,7 @@ import {
   redrawPreservingFocus,
 } from "../views/a11y";
 import { clear, h, scrollableRegion, type Attrs } from "../views/dom";
-import { type Msg, t } from "../i18n/i18n";
+import { type Msg, t } from "../i18n/runtime";
 import { settingsState } from "./context";
 
 let nextFieldId = 0;

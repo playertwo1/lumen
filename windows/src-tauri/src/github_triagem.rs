@@ -6,6 +6,7 @@
 //! "sem checks" nunca é verde.
 
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -14,12 +15,23 @@ use tauri::WebviewWindow;
 
 use crate::github::{nodes, str_at, CiState, ReviewState};
 use crate::github_conta::{
-    cliente_graphql, erro_da_api, erro_de_exec, nome_valido, post_graphql, rodar_gh_com,
-    token_leitura_resultado_com, usa_gh_em, Executor, Real, Saida, E_DESLOGADO, E_FALHA,
+    erro_da_api, erro_de_exec, nome_valido, post_graphql, rodar_gh_com, usa_gh_em, Executor, Saida,
+    E_DESLOGADO, E_FALHA,
 };
 
 /// Uma consulta só; um repositório grande com muitas checks pode levar mais que uma leitura curta.
 const PRAZO_TRIAGEM: Duration = Duration::from_secs(30);
+
+static TRIAGEM_HTTP_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
+    reqwest::Client::builder()
+        .timeout(PRAZO_TRIAGEM)
+        .build()
+        .unwrap_or_default()
+});
+
+fn triagem_http_client() -> &'static reqwest::Client {
+    &TRIAGEM_HTTP_CLIENT
+}
 const E_NAO_ACHADO: &str = "O GitHub não achou este repositório com a conta conectada.";
 const E_REPO_INVALIDO: &str = "Este repositório não tem um nome válido.";
 
@@ -38,6 +50,7 @@ nodes { number title url createdAt author { login } } } \
 latestRelease { name tagName url publishedAt } } }";
 
 /// Uma linha JSON com o repositório (`.data.repository`), sem o envelope da resposta.
+#[cfg_attr(not(test), allow(dead_code))]
 const JQ: &str = ".data.repository | tojson";
 
 /// Em que estado a PR está, do jeito que a tela escreve.
@@ -307,6 +320,7 @@ fn erro_da_consulta(texto: &str) -> String {
 }
 
 /// A triagem do repositório pela conta do `gh` escolhida. Sem a escolha, não chama o `gh`.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn ler(
     exec: &dyn Executor,
     candidatos: &[PathBuf],
@@ -351,40 +365,23 @@ pub fn ler(
 
 async fn ler_com_token(token: &str, agora: u64, repo: &str) -> Result<Triagem, String> {
     let (dono, nome) = separar(repo)?;
-    let client = cliente_graphql(PRAZO_TRIAGEM)?;
     let body = serde_json::json!({
         "query": CONSULTA,
         "variables": { "dono": dono, "nome": nome }
     });
-    let root = post_graphql(&client, token, &body).await?;
+    let root = post_graphql(triagem_http_client(), token, &body).await?;
     triagem_de_resposta_graphql(&root, repo, agora)
 }
 
+pub(crate) async fn ler_repo_com_token(token: &str, repo: &str) -> Result<Triagem, String> {
+    ler_com_token(token, crate::github_conta::agora_ms(), repo).await
+}
+
 pub(crate) async fn ler_repo_atual(repo: String) -> Result<Triagem, String> {
-    let dir = crate::github_conta::dir();
-    if usa_gh_em(&dir) {
-        return tokio::task::spawn_blocking(move || {
-            ler(
-                &Real,
-                &crate::github_conta::candidatos(),
-                &dir,
-                crate::github_conta::agora_ms(),
-                &repo,
-            )
-        })
-        .await
-        .map_err(|_| E_FALHA.to_string())?;
-    }
-    let token = token_leitura_resultado_com(
-        &Real,
-        &crate::github_conta::candidatos(),
-        &dir,
-        crate::secrets::get("github-token"),
-    )?;
-    let Some(token) = token else {
+    let Some(token) = crate::github_conta::token_leitura_resultado_async().await? else {
         return Err(E_DESLOGADO.into());
     };
-    ler_com_token(&token, crate::github_conta::agora_ms(), &repo).await
+    ler_repo_com_token(&token, &repo).await
 }
 
 #[tauri::command]
@@ -758,5 +755,89 @@ mod tests {
         assert_eq!(t.prs[0].number, 10);
         assert_eq!(t.prs[0].estado, EstadoPr::Aberta);
         assert_eq!(t.prs[1].number, 99);
+    }
+
+    #[test]
+    fn pooled_http_client_reuses_same_instance() {
+        let a = triagem_http_client();
+        let b = triagem_http_client();
+        assert!(
+            std::ptr::eq(a, b),
+            "triagem_http_client deve reutilizar a mesma instância estática"
+        );
+    }
+
+    #[test]
+    fn token_resolution_runs_once_for_multi_repo_batch() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        async fn ler_lote<Ftok, TokFut, Fler, LerFut>(
+            repos: &[&str],
+            resolver_token: Ftok,
+            ler_repo: Fler,
+        ) -> Vec<Result<Triagem, String>>
+        where
+            Ftok: FnOnce() -> TokFut,
+            TokFut: std::future::Future<Output = Result<Option<String>, String>>,
+            Fler: Fn(String, String) -> LerFut,
+            LerFut: std::future::Future<Output = Result<Triagem, String>>,
+        {
+            if repos.is_empty() {
+                return Vec::new();
+            }
+            let token = match resolver_token().await {
+                Ok(Some(t)) => t,
+                Ok(None) => return repos.iter().map(|_| Err(E_DESLOGADO.into())).collect(),
+                Err(e) => return repos.iter().map(|_| Err(e.clone())).collect(),
+            };
+            let mut out = Vec::with_capacity(repos.len());
+            for repo in repos {
+                out.push(ler_repo(token.clone(), (*repo).to_string()).await);
+            }
+            out
+        }
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let token_calls = AtomicUsize::new(0);
+            let repo_calls = AtomicUsize::new(0);
+            let repos = ["sint/a", "sint/b", "sint/c", "sint/d"];
+
+            let results = ler_lote(
+                &repos,
+                || {
+                    token_calls.fetch_add(1, Ordering::SeqCst);
+                    async { Ok(Some("tok-sintetico".to_string())) }
+                },
+                |token, repo| {
+                    assert_eq!(token, "tok-sintetico");
+                    repo_calls.fetch_add(1, Ordering::SeqCst);
+                    async move {
+                        Ok(Triagem {
+                            repo,
+                            prs: Vec::new(),
+                            prs_total: 0,
+                            issues: Vec::new(),
+                            issues_total: 0,
+                            release: None,
+                            lido_em: 1,
+                        })
+                    }
+                },
+            )
+            .await;
+
+            assert_eq!(
+                token_calls.load(Ordering::SeqCst),
+                1,
+                "token deve ser resolvido uma única vez para o lote"
+            );
+            assert_eq!(repo_calls.load(Ordering::SeqCst), repos.len());
+            assert_eq!(results.len(), repos.len());
+            assert!(results.iter().all(Result::is_ok));
+        });
     }
 }

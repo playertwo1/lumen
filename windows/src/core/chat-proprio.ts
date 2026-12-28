@@ -1,7 +1,7 @@
 // O chat "Mensagem para você mesmo" (J7) nos Ajustes: o que src-tauri/src/chat_proprio/mod.rs informa.
 // Só estado e contagens; nenhum texto de conversa, nenhum PIN (só se existe e se está bloqueado).
 
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 /** ChatProprioView em src-tauri/src/chat_proprio/mod.rs. */
 export interface ChatProprioView {

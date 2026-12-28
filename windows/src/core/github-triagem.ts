@@ -4,7 +4,7 @@
 // nada daqui escreve no GitHub, e título ou texto de terceiros são mostrados só com textContent.
 
 import { ask, type AskResult } from "./ask";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import { ciLine } from "./aba-github";
 import { safeGitHubUrl, type CIState, type ReviewState } from "./github";
 

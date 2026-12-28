@@ -27,7 +27,7 @@ import type { SessionTrack } from "./session-mood";
 import type { Bindings } from "./shortcuts";
 import { pillColor } from "./pill-colors";
 import { Spotify, musicPlaying } from "./spotify";
-import { N_ } from "../i18n/i18n";
+import { N_ } from "../i18n/runtime";
 
 export type MochiRunPhase =
   | "thinking"

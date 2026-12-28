@@ -51,7 +51,7 @@ import {
 } from "../core/mail";
 import { timeAgo } from "./integrations";
 import { recordMailAlertAction } from "../island/integrations";
-import { language, t, tl } from "../i18n/i18n";
+import { language, t, tl } from "../i18n/runtime";
 
 export interface MailCardHost {
   /** The island takes the keyboard for the search field, and gives it back. */

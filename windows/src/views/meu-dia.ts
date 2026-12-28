@@ -6,7 +6,7 @@
 import { h, clear, svg } from "./dom";
 import { ICONS } from "./icons";
 import type { ViewActions } from "./views";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import { State } from "../core/state";
 import { IlhaInfo, eventTime, nothingConnected } from "../core/ilha-info";
 import { IS_TAURI, TasksBridge } from "../core/bridge";

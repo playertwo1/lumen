@@ -21,6 +21,7 @@ pub mod autorizacao;
 pub mod depuracao;
 pub mod download;
 pub mod firefox;
+pub mod isolado;
 pub mod leitura;
 pub mod pagina;
 pub mod radar;
@@ -296,6 +297,8 @@ fn mudar(f: impl FnOnce(&mut Config)) -> Result<Config, String> {
     let mut c = autorizacao::carregar_de(&path);
     f(&mut c);
     c.dominios = autorizacao::filtrar_dominios(&c.dominios);
+    c.bloqueios = autorizacao::filtrar_bloqueios(&c.bloqueios);
+    c.radar_ignorar = autorizacao::filtrar_radar_ignorar(&c.radar_ignorar);
     autorizacao::salvar_em(&path, &c)?;
     Ok(c)
 }
@@ -358,6 +361,43 @@ pub fn web_todos_sites(window: WebviewWindow, todos: bool) -> Result<Config, Str
     let c = mudar(|c| c.todos_sites = todos)?;
     emitir_config(&window, &c);
     Ok(c)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RadarConfigView {
+    pub bloqueios: Vec<String>,
+    pub ignorar: Vec<String>,
+}
+
+/// Configuração do radar (bloqueios de domínio e trechos ignorados). Só pelo Hub.
+#[tauri::command]
+pub fn web_radar_config(window: WebviewWindow) -> Result<RadarConfigView, String> {
+    crate::window_guard::only_hub(&window)?;
+    let c = autorizacao::carregar_de(&autorizacao::arquivo());
+    Ok(RadarConfigView {
+        bloqueios: c.bloqueios,
+        ignorar: c.radar_ignorar,
+    })
+}
+
+/// Salva os bloqueios e trechos ignorados do radar (normalizados e limitados). Só pelo Hub.
+#[tauri::command]
+pub fn web_radar_config_salvar(
+    window: WebviewWindow,
+    bloqueios: Vec<String>,
+    ignorar: Vec<String>,
+) -> Result<RadarConfigView, String> {
+    crate::window_guard::only_hub(&window)?;
+    let c = mudar(|c| {
+        c.bloqueios = bloqueios;
+        c.radar_ignorar = ignorar;
+    })?;
+    emitir_config(&window, &c);
+    Ok(RadarConfigView {
+        bloqueios: c.bloqueios,
+        ignorar: c.radar_ignorar,
+    })
 }
 
 /// Instalado ou ausente, e se o navegador do dono está com a porta aberta. Roda `--version` uma vez, quando a página abre; nenhum navegador é aberto.
@@ -832,6 +872,7 @@ mod tests {
             include_str!("leitura.rs"),
             include_str!("autorizacao.rs"),
             include_str!("mod.rs"),
+            include_str!("isolado.rs"),
             include_str!("acao.rs"),
             include_str!("download.rs"),
             include_str!("pagina.rs"),
@@ -846,6 +887,7 @@ mod tests {
             include_str!("leitura.rs"),
             include_str!("autorizacao.rs"),
             include_str!("mod.rs"),
+            include_str!("isolado.rs"),
             include_str!("acao.rs"),
             include_str!("download.rs"),
             include_str!("pagina.rs"),
@@ -881,6 +923,7 @@ mod tests {
             include_str!("leitura.rs"),
             include_str!("autorizacao.rs"),
             include_str!("mod.rs"),
+            include_str!("isolado.rs"),
             include_str!("acao.rs"),
             include_str!("download.rs"),
             include_str!("pagina.rs"),
@@ -922,6 +965,7 @@ mod tests {
         for src in [
             include_str!("leitura.rs"),
             include_str!("autorizacao.rs"),
+            include_str!("isolado.rs"),
             include_str!("acao.rs"),
             include_str!("download.rs"),
             include_str!("pagina.rs"),
@@ -933,5 +977,43 @@ mod tests {
                 .unwrap()
                 .contains("Command::new"));
         }
+    }
+
+    #[test]
+    fn comandos_do_radar_passam_pelo_hub_e_devolvem_campos_esperados() {
+        let src = include_str!("mod.rs")
+            .replace("\r\n", "\n")
+            .split("#[cfg(test)]")
+            .next()
+            .unwrap()
+            .to_string();
+        for cmd in [
+            "pub fn web_radar_config(",
+            "pub fn web_radar_config_salvar(",
+        ] {
+            let corpo = src
+                .split(cmd)
+                .nth(1)
+                .unwrap()
+                .split("\n}\n")
+                .next()
+                .unwrap();
+            assert!(corpo.contains("only_hub(&window)?"), "{cmd}");
+        }
+        let salvar = src
+            .split("pub fn web_radar_config_salvar(")
+            .nth(1)
+            .unwrap()
+            .split("\n}\n")
+            .next()
+            .unwrap();
+        assert!(salvar.contains("mudar(") && salvar.contains("emitir_config(&window, &c);"));
+        let v = serde_json::to_value(RadarConfigView {
+            bloqueios: vec!["rastreio.exemplo.test".into()],
+            ignorar: vec!["Banner".into()],
+        })
+        .unwrap();
+        assert_eq!(v["bloqueios"][0], "rastreio.exemplo.test");
+        assert_eq!(v["ignorar"][0], "Banner");
     }
 }

@@ -4,7 +4,7 @@
 import { h, scrollableRegion, svg } from "./dom";
 import { ICONS } from "./icons";
 import { fileName, type DiffKind, type FileDiff } from "../core/diff";
-import { N_, tl } from "../i18n/i18n";
+import { N_, tl } from "../i18n/runtime";
 
 const STRINGS = {
   back: N_("Back"),

@@ -3,7 +3,7 @@
 // números vêm do que já existe: `UsoHoje` (tokens e custo de hoje, `core/uso-hoje.ts`), o histórico local
 // (`agent_usage_read` → `history`, `core/agent-usage.ts`) e o quadro (cartões `sessao`).
 
-import { t } from "../i18n/i18n";
+import { N_, t } from "../i18n/runtime";
 import type { HistorySession, HistoryState } from "./agent-usage";
 import type { KanbanCard } from "./kanban";
 import { isSessionCard } from "./kanban";
@@ -89,18 +89,18 @@ export function sessoesDeHoje(
 
 /** Os verbos que a ilha grava antes do " · " (o rótulo do `TOOL_LABELS` de hooks.ts), em inglês. */
 const VERBOS = [
-  "Runs",
-  "Reads",
-  "Writes",
-  "Edits",
-  "Searches",
-  "Searches the web",
-  "Fetches",
-  "Tasks",
-  "Agent",
-  "Lists",
-  "Notebook",
-  "Needs input",
+  N_("Runs"),
+  N_("Reads"),
+  N_("Writes"),
+  N_("Edits"),
+  N_("Searches"),
+  N_("Searches the web"),
+  N_("Fetches"),
+  N_("Tasks"),
+  N_("Agent"),
+  N_("Lists"),
+  N_("Notebook"),
+  N_("Needs input"),
 ] as const;
 
 /** Corta um texto no tamanho dado, com reticências, e tira os espaços repetidos. */

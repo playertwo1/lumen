@@ -1,6 +1,70 @@
 {
   "releases": [
     {
+      "version": "0.9.9",
+      "items": [
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Radar de sites públicos"
+          },
+          "detail": {
+            "pt-BR": "Acompanhe um trecho ou compare fontes, sem conta nem perfil do navegador."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Memória sob seu controle"
+          },
+          "detail": {
+            "pt-BR": "Escolha de quais fontes o Lumen aprende e esqueça por pessoa, assunto ou período."
+          }
+        }
+      ]
+    },
+    {
+      "version": "0.9.8",
+      "items": [
+        {
+          "icon": "checklist",
+          "title": {
+            "pt-BR": "Mission Control"
+          },
+          "detail": {
+            "pt-BR": "Reserve tarefas e delegue a agentes com a sua aprovação."
+          }
+        },
+        {
+          "icon": "eye",
+          "title": {
+            "pt-BR": "Busca no Anotador"
+          },
+          "detail": {
+            "pt-BR": "Filtros, trechos destacados e importação de Markdown."
+          }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "Avisos em dia"
+          },
+          "detail": {
+            "pt-BR": "Descartar um cartão também encerra o aviso dele."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Mais leve e acessível"
+          },
+          "detail": {
+            "pt-BR": "Menos consumo nas animações e foco preservado."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.7",
       "items": [
         {

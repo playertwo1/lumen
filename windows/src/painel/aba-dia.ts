@@ -60,7 +60,7 @@ import {
   type ProposalOverrides,
 } from "../core/aba-dia";
 import { shortClock } from "../core/vigia";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import type { AsyncPaneState } from "../core/async-pane";
 import type { PreparedActionView, SourceFilter } from "../core/esperando-voce";
 import { buildEsperandoVoceQueue } from "../views/esperando-voce";

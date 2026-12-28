@@ -13,7 +13,7 @@ import {
 } from "../core/user-error";
 import { CUSTOM_SERVER_KEY, providerDef, urlExposure } from "../core/providers";
 import { anchor } from "../hub/ui";
-import { LUMEN_WINDOWS, N_, t, tn } from "../i18n/i18n";
+import { LUMEN_WINDOWS, N_, t, tn } from "../i18n/runtime";
 import { clear, h } from "../views/dom";
 import { KEY_STORE, save, settingsState, toggle } from "./context";
 import {

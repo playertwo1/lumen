@@ -3,7 +3,7 @@
 // clique do dono salva e aprova. Texto de ferramenta e argumento entra na tela como texto.
 
 import { ask, type AskResult } from "./ask";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import type { VigiaKind } from "./vigia";
 
 export type Risco = "low" | "medium" | "high";

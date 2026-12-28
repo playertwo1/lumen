@@ -7,15 +7,15 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use serde::{Deserialize, Serialize};
 
 use super::model::{TodoDateShortcut, TodoShortcutSettings};
-use super::store::{write_atomic, TaskStore};
+use super::store::TaskStore;
 use super::sync::{new_uuid_v4, room_tag};
+use super::sync_store_common::{load_json_state, persist_json_state};
 use super::sync_v11::{EntityHandler, SyncV11Store};
 use crate::notes::personas::{load_comment_settings_in, save_comment_settings_in, CommentSettings};
 use crate::sync_contract::{
@@ -89,15 +89,12 @@ pub struct PreferenceSyncStore {
 
 impl PreferenceSyncStore {
     pub fn load_at(sync_dir: PathBuf, todo_dir: PathBuf, personas_dir: PathBuf) -> Self {
-        let _ = fs::create_dir_all(&sync_dir);
-        let path = sync_dir.join(PREFERENCES_SYNC_FILENAME);
-        let mut state = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<PreferencesSyncFileState>(&bytes).ok())
-            .unwrap_or_default();
-        if state.schema_version == 0 {
-            state.schema_version = PREFERENCES_SYNC_SCHEMA_VERSION;
-        }
+        let state = load_json_state(
+            &sync_dir,
+            PREFERENCES_SYNC_FILENAME,
+            PREFERENCES_SYNC_SCHEMA_VERSION,
+            |s: &mut PreferencesSyncFileState| &mut s.schema_version,
+        );
         Self {
             sync_dir,
             todo_dir,
@@ -107,8 +104,7 @@ impl PreferenceSyncStore {
     }
 
     pub fn persist(&self) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
-        write_atomic(&self.sync_dir.join(PREFERENCES_SYNC_FILENAME), &bytes)
+        persist_json_state(&self.sync_dir, PREFERENCES_SYNC_FILENAME, &self.state)
     }
 
     #[allow(dead_code)]
@@ -550,6 +546,7 @@ mod tests {
         run_sync_cycle_v11, SyncHandlerRegistry, SyncV11Config, SyncV11CycleOutcome,
     };
     use serde_json::{json, Value};
+    use std::fs;
 
     struct TestDirs {
         root: PathBuf,

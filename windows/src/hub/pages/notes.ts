@@ -8,7 +8,7 @@ import {
   scrollableRegion,
   setExpanded,
 } from "../../views/dom";
-import { t, tl, LUMEN_WINDOWS } from "../../i18n/i18n";
+import { t, tl, LUMEN_WINDOWS } from "../../i18n/runtime";
 import { IS_TAURI, onDragDrop, onEvent } from "../../core/bridge";
 import { userErrorText } from "../../core/user-error";
 import {

@@ -5,7 +5,7 @@
 import { ask, type AskResult } from "../core/ask";
 import { onEvent } from "../core/bridge";
 import { liveBannerSlot } from "../core/live-region";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import { horaObservacao, type VisaoObservacao } from "../island/observacao";
 import { h } from "../views/dom";
 import type { HubContext } from "./shell";

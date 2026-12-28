@@ -1,6 +1,6 @@
 // "Tempo atrás" curto ("agora", "5m", "2h", "3d"), usado pelas pílulas, pelas integrações e pelo WhatsApp.
 
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 export interface TimeAgoOptions {
   now?: number;

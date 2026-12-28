@@ -4,7 +4,7 @@
 // Tudo vem desligado e vazio; o Rust revalida. Sem timer: lê ao abrir a página e depois de cada clique.
 
 import { askT as ask, type AskResult } from "./ask";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import type { ModoAgente } from "./computador";
 
 /** Em qual navegador o Lumen age: o Edge ou o Chrome do dono (já abertos), o Firefox pela extensão do Lumen
@@ -48,6 +48,11 @@ export interface NavegadorView {
   versao: string | null;
   /** O navegador do dono está aberto com a porta de depuração. */
   aberto?: boolean;
+}
+
+export interface WebRadarConfig {
+  bloqueios: string[];
+  ignorar: string[];
 }
 
 export type WebResult<T> = AskResult<T>;
@@ -281,6 +286,36 @@ export function semDominio(dominios: string[], d: string): string[] {
   return dominios.filter((x) => x !== d);
 }
 
+/** Separa linhas não vazias, tirando espaços nas pontas e repetições, na ordem digitada. */
+export function parseRadarLines(raw: string): string[] {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const line of raw.split(/\r?\n/)) {
+    const clean = line.trim();
+    if (!clean || seen.has(clean)) continue;
+    seen.add(clean);
+    out.push(clean);
+  }
+  return out;
+}
+
+export function formatRadarLines(items: readonly string[]): string {
+  return items.join("\n");
+}
+
+export function radarConfigDe(
+  v: Partial<WebRadarConfig> | null | undefined,
+): WebRadarConfig {
+  return {
+    bloqueios: Array.isArray(v?.bloqueios)
+      ? v.bloqueios.filter((x): x is string => typeof x === "string")
+      : [],
+    ignorar: Array.isArray(v?.ignorar)
+      ? v.ignorar.filter((x): x is string => typeof x === "string")
+      : [],
+  };
+}
+
 /** A configuração que veio do Rust; um arquivo antigo, sem o campo novo, fica com "Todos os sites" desligado. */
 export function configDaWeb(
   v: Partial<WebConfig> | null | undefined,
@@ -402,4 +437,8 @@ export const WebBridge = {
   firefoxPermitir: () => ask<void>("web_firefox_permitir"),
   /** Só pelo clique do dono (NW-A.9), e o Hub só oferece o botão em `sem_extensao`: abre a página da extensão no Firefox. */
   firefoxInstalar: () => ask<void>("web_firefox_instalar"),
+  /** Configuração da seção Radar (só pelo Hub): sites nunca abertos e trechos ignorados na comparação. */
+  radarConfig: () => ask<WebRadarConfig>("web_radar_config"),
+  radarConfigSalvar: (bloqueios: string[], ignorar: string[]) =>
+    ask<WebRadarConfig>("web_radar_config_salvar", { bloqueios, ignorar }),
 };

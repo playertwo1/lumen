@@ -128,7 +128,7 @@ import {
 import type { UploadCanvas } from "../upload/canvas";
 import { dominantPct, planColor } from "../core/plan";
 import type { PlanProvider, PlanThresholdAlert } from "../core/plan-alerts";
-import { language, N_, t, tl } from "../i18n/i18n";
+import { language, N_, t, tl } from "../i18n/runtime";
 import {
   claudeCompactPillVisible,
   closePlanCard,

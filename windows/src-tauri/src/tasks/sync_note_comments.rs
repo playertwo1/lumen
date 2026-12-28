@@ -27,8 +27,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Map;
 
 use super::store::write_atomic;
-use super::sync::{new_uuid_v4, room_tag};
+use super::sync::new_uuid_v4;
 use super::sync_notes::NoteSyncStore;
+use super::sync_store_common::{
+    begin_room_change, load_json_state, persist_json_state, prune_tombstone_map,
+};
 use super::sync_v11::{EntityHandler, SyncV11Store};
 use crate::notes::personas::NoteComment;
 use crate::notes::{Note, RemoteNoteOp};
@@ -39,8 +42,6 @@ use crate::whatsapp::gateway::{iso_utc, rfc3339_ms};
 
 pub const NOTE_COMMENTS_SYNC_SCHEMA_VERSION: u32 = 1;
 pub const NOTE_COMMENTS_SYNC_FILENAME: &str = "sync_note_comments_v11.json";
-/// §9.3: marcas de exclusão ficam no mínimo 90 dias.
-pub const TOMBSTONE_RETENTION_MS: i64 = 90 * 86_400 * 1000;
 
 /// Marca de exclusão curta de comentário (§9.3 / §9.7).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -93,15 +94,12 @@ pub struct NoteCommentSyncStore {
 
 impl NoteCommentSyncStore {
     pub fn load_at(sync_dir: PathBuf, notes_dir: PathBuf) -> Self {
-        let _ = fs::create_dir_all(&sync_dir);
-        let path = sync_dir.join(NOTE_COMMENTS_SYNC_FILENAME);
-        let mut state = fs::read(&path)
-            .ok()
-            .and_then(|bytes| serde_json::from_slice::<NoteCommentsSyncFileState>(&bytes).ok())
-            .unwrap_or_default();
-        if state.schema_version == 0 {
-            state.schema_version = NOTE_COMMENTS_SYNC_SCHEMA_VERSION;
-        }
+        let state = load_json_state(
+            &sync_dir,
+            NOTE_COMMENTS_SYNC_FILENAME,
+            NOTE_COMMENTS_SYNC_SCHEMA_VERSION,
+            |s: &mut NoteCommentsSyncFileState| &mut s.schema_version,
+        );
         Self {
             sync_dir,
             notes_dir,
@@ -110,21 +108,21 @@ impl NoteCommentSyncStore {
     }
 
     pub fn persist(&self) -> Result<(), String> {
-        let bytes = serde_json::to_vec_pretty(&self.state).map_err(|e| e.to_string())?;
-        write_atomic(&self.sync_dir.join(NOTE_COMMENTS_SYNC_FILENAME), &bytes)
+        persist_json_state(&self.sync_dir, NOTE_COMMENTS_SYNC_FILENAME, &self.state)
     }
 
     /// Detecta novo pareamento (§9.3): esquece `known_ids` e mapeamentos anteriores,
     /// preservando tombstones (>= 90 dias).
     pub fn ensure_room(&mut self, room: &str) -> Result<bool, String> {
-        let tag = room_tag(room);
-        if self.state.paired_room.as_deref() == Some(tag.as_str()) {
+        if !begin_room_change(
+            &mut self.state.paired_room,
+            &mut self.state.last_error,
+            room,
+        ) {
             return Ok(false);
         }
-        self.state.paired_room = Some(tag);
         self.state.known_ids.clear();
         self.state.comment_notes.clear();
-        self.state.last_error = None;
         self.persist()?;
         Ok(true)
     }
@@ -144,13 +142,7 @@ impl NoteCommentSyncStore {
 
     /// Remove tombstones com mais de 90 dias (§9.3).
     pub fn prune_old_tombstones(&mut self, now_ms: i64) -> usize {
-        let before = self.state.tombstones.len();
-        self.state.tombstones.retain(|_, tomb| {
-            rfc3339_ms(Some(&tomb.deleted_at))
-                .map(|ms| now_ms.saturating_sub(ms) <= TOMBSTONE_RETENTION_MS)
-                .unwrap_or(true)
-        });
-        before - self.state.tombstones.len()
+        prune_tombstone_map(&mut self.state.tombstones, now_ms, |tomb| &tomb.deleted_at)
     }
 
     fn note_json_path(&self, note_id: &str) -> PathBuf {

@@ -10,7 +10,7 @@
 import { Bridge } from "../core/bridge";
 import { h, svg } from "./dom";
 import { ICONS } from "./icons";
-import { N_, t } from "../i18n/i18n";
+import { N_, t } from "../i18n/runtime";
 
 const STRINGS = {
   copy: N_("Copy"),

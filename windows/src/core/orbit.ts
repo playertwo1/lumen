@@ -4,7 +4,7 @@
 // Texto de pendência e nome de cliente só passam por aqui para a tela mostrar, sempre como texto.
 
 import { ask, type AskResult } from "./ask";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import type { KanbanColumn } from "./kanban";
 
 /** "ok", "notConfigured" ou "offline"; os dois últimos aparecem como "Orbit não conectado". */

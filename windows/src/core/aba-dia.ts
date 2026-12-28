@@ -28,7 +28,7 @@ import {
 } from "./painel";
 import { alvoDaProposta, tipoDaProposta, type Proposta } from "./ajudantes";
 import type { ApprovalInfo } from "./state";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import {
   DEFAULT_SHORTCUT_SETTINGS,
   PRIORITY_LABELS,
