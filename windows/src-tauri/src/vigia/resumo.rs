@@ -593,7 +593,7 @@ pub fn before_text(c: &Context) -> String {
 }
 
 /// Constrói ações preparadas 100 % determinísticas (zero chamadas ao modelo) para alertas dos vigias.
-#[cfg(test)]
+#[allow(dead_code)]
 pub fn prepared_actions_for_alerts(
     lines: &[AlertLine],
     at_ms: i64,

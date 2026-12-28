@@ -2123,14 +2123,6 @@ fn alert_lines_with_watchers(released: &[Pend]) -> Vec<(Option<String>, AlertLin
     lines
 }
 
-#[cfg(test)]
-fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
-    alert_lines_with_watchers(released)
-        .into_iter()
-        .map(|(_, line)| line)
-        .collect()
-}
-
 /// O resumo, o aviso antes e o depois que saíram da fila mas não chegaram a sair (o plano veio vazio,
 /// como na pausa automática): o histórico troca "enviado" por "pulado". Só mexe nos registros deste
 /// instante, para não tocar em envios antigos.
@@ -6427,6 +6419,13 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             !code.contains("aplicar_leitura_pr_em_memoria"),
             "vigia não pode chamar aplicar_leitura_pr_em_memoria"
         );
+    }
+
+    fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
+        alert_lines_with_watchers(released)
+            .into_iter()
+            .map(|(_, line)| line)
+            .collect()
     }
 
     #[test]

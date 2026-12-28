@@ -202,7 +202,7 @@ pub fn avaliar(estado: &mut EstadoRadar, m: &Mudanca, amb: &Ambiente) -> Desfech
 /// Um ciclo da entrega. Reavalia o silêncio de cada aviso da fila (pausa e silêncio sempre vencem),
 /// passa o que o silêncio liberou pela dose do proativo e devolve as chaves que saem para o broker.
 /// O que a dose segura continua na fila.
-#[cfg(test)]
+#[allow(dead_code)]
 pub fn soltar(
     estado: &mut EstadoRadar,
     doser: &mut Doser,
