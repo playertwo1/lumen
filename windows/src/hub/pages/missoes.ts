@@ -40,10 +40,20 @@ function rotuloDaAcao(acao: AcaoMissao): string {
   }
 }
 
+export interface MissoesSecaoOptions {
+  /** Informa quando a lista válida de missões é carregada ou atualizada. */
+  onChange?: (fichas: readonly FichaMissao[]) => void;
+}
+
 /** Seção de missões. `ativa` diz se a página ainda está aberta (uma resposta tardia não redesenha). */
-export function missoesSecao(ativa: () => boolean): {
+export function missoesSecao(
+  ativa: () => boolean,
+  options?: MissoesSecaoOptions,
+): {
   el: HTMLElement;
   reload: () => Promise<void>;
+  hasMission: (id: string) => boolean;
+  isAwaitingApproval: (id: string) => boolean;
 } {
   const el = anchor("rotinas.missoes", h("div", { class: "av-list" }));
   const aviso = sectionNoticeSlot();
@@ -173,11 +183,15 @@ export function missoesSecao(ativa: () => boolean): {
     aviso.clear();
     fichas = resultado.value;
     preserveFocusAroundRedraw(lista, desenhar);
+    options?.onChange?.(fichas);
   }
 
   el.append(sectionHeading(t("Missions"), "av-title"), aviso.el, lista);
   return {
     el,
     reload: () => MissoesBridge.list().then(receber),
+    hasMission: (id: string) => fichas.some((f) => f.id === id),
+    isAwaitingApproval: (id: string) =>
+      fichas.some((f) => f.id === id && f.estado === "aguardando aprovação"),
   };
 }

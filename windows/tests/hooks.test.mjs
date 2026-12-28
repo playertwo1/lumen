@@ -1725,6 +1725,28 @@ test("propor_delegacao fica no cartão inline com a aba Agentes visível e cai n
   assert.deepEqual(asked, ["alert:approval"]);
 });
 
+test("fechar a aba Agentes com pedido em aberto o leva para a ilha; redesenhar a aba não", async () => {
+  State.painelNanobotVisible = true;
+  hook({
+    hook_event_name: "PermissionRequest",
+    coucou_kind: "mochi_tool",
+    request_id: "mochi-deleg-saiu",
+    tool_name: "encerrar_sessao_agente",
+    mochi_summary: "Encerrar sessão",
+    mochi_risk: "high",
+    mochi_allow_always: false,
+  });
+  assert.deepEqual(asked, []);
+  State.painelNanobotVisible = false;
+  State.painelNanobotVisible = true;
+  await Promise.resolve();
+  assert.deepEqual(asked, []);
+  State.painelNanobotVisible = false;
+  await Promise.resolve();
+  assert.deepEqual(asked, ["alert:approval"]);
+  emit("approval-decided", "mochi-deleg-saiu");
+});
+
 test("propor_delegacao só suprime alerta/toast quando a janela está visível e com foco", () => {
   const prevDoc = globalThis.document;
   try {
@@ -1759,19 +1781,33 @@ test("propor_delegacao só suprime alerta/toast quando a janela está visível e
     assert.deepEqual(asked, ["alert:approval"]);
     emit("approval-decided", "mochi-deleg-unfocused");
 
-    // Janela visível e com foco -> alerta é suprimido (fica inline no nanobot).
-    asked = [];
-    globalThis.document = { visibilityState: "visible", hasFocus: () => true };
-    hook({
-      hook_event_name: "PermissionRequest",
-      coucou_kind: "mochi_tool",
-      request_id: "mochi-deleg-active",
-      tool_name: "propor_delegacao",
-      mochi_summary: "Delegar com foco e visível",
-      mochi_risk: "high",
-      mochi_allow_always: false,
-    });
-    assert.deepEqual(asked, []);
+    // Janela visível e com foco -> alerta é suprimido (fica inline no nanobot) para os 3 pedidos externos.
+    for (const [reqId, toolName] of [
+      ["mochi-deleg-active", "propor_delegacao"],
+      ["mochi-inst-active", "propor_instrucao_sessao"],
+      ["mochi-enc-active", "encerrar_sessao_agente"],
+    ]) {
+      asked = [];
+      globalThis.document = {
+        visibilityState: "visible",
+        hasFocus: () => true,
+      };
+      hook({
+        hook_event_name: "PermissionRequest",
+        coucou_kind: "mochi_tool",
+        request_id: reqId,
+        tool_name: toolName,
+        mochi_summary: `Ação ${toolName} com foco e visível`,
+        mochi_risk: "high",
+        mochi_allow_always: false,
+      });
+      assert.deepEqual(
+        asked,
+        [],
+        `${toolName} não deve duplicar cartão na Ilha`,
+      );
+      emit("approval-decided", reqId);
+    }
   } finally {
     if (prevDoc === undefined) delete globalThis.document;
     else globalThis.document = prevDoc;

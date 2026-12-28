@@ -24,7 +24,7 @@ pub mod radar;
 pub mod resumo;
 pub mod teste;
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
@@ -923,12 +923,15 @@ fn read_group_keyword(target: &str, keywords: &[String]) -> Reading {
             .into_iter()
             .find(|c| crate::whatsapp::model::is_group(c) && kanban::card_id(c) == target)?;
         let copy = store.chat(&chat)?;
-        let keys: Vec<String> = copy
+        let mut keys: Vec<String> = copy
             .messages
             .iter()
+            .rev()
             .filter(|m| !m.from_me && estado::message_matches_keywords(&m.text, keywords))
+            .take(estado::MAX_SEEN)
             .map(|m| hash_id("m", &m.id))
             .collect();
+        keys.reverse();
         Some(Reading::Keys(keys))
     })
     .flatten()
@@ -1536,8 +1539,11 @@ fn guardar_leitura_pr(
     rt.pr_triagens.insert(lido.id.clone(), triagem);
 }
 
-fn esquecer_pr_novos(rt: &mut Runtime, released: &[Pend]) {
-    for p in released.iter().filter(|p| p.what == What::Alert) {
+fn esquecer_pr_novos(rt: &mut Runtime, released: &[Pend], retained_alert_whos: &BTreeSet<String>) {
+    for p in released
+        .iter()
+        .filter(|p| p.what == What::Alert && !retained_alert_whos.contains(&p.who))
+    {
         rt.pr_novos.remove(&p.who);
     }
 }
@@ -2134,6 +2140,15 @@ fn anotar_nao_entregues(state: &mut State, released: &[Pend], now: i64) -> bool 
     mudou
 }
 
+fn desktop_only_vigia_ids(state: &State) -> std::collections::BTreeSet<String> {
+    state
+        .vigias
+        .iter()
+        .filter(|v| v.kind == Kind::PrStatus)
+        .map(|v| v.id.clone())
+        .collect()
+}
+
 async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     // As rotinas aprovadas ligadas ao vigia rodam por conta própria: o laço do vigia não espera por elas.
     for (id, _) in &out.fired {
@@ -2166,11 +2181,15 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         }
         return;
     }
-    let plan = broker::plan_vigia_for_app(app, &out.released, now);
+    let desktop_only_vigias = {
+        let rt = runtime();
+        desktop_only_vigia_ids(&rt.state)
+    };
+    let plan = broker::plan_vigia_for_app(app, &out.released, &desktop_only_vigias, now);
     if plan.is_empty() {
         {
             let mut rt = runtime();
-            esquecer_pr_novos(&mut rt, &out.released);
+            esquecer_pr_novos(&mut rt, &out.released, &plan.retained_alert_whos);
             if anotar_nao_entregues(&mut rt.state, &out.released, now) {
                 persist(&rt.state);
             }
@@ -2185,9 +2204,13 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     } else {
         None
     };
-    let (summary_counts, briefing_candidates) = match summary_result {
-        Some((counts, candidates)) => (Some(counts), Some(candidates)),
-        None => (None, None),
+    let (summary_counts, briefing_candidates, summary_fontes) = match summary_result {
+        Some(snapshot) => (
+            Some(snapshot.counts),
+            Some(snapshot.briefing_candidates),
+            Some(snapshot.fontes_pauta),
+        ),
+        None => (None, None, None),
     };
     let lines = if plan.alerts > 0 || plan.disabled > 0 {
         let mut allowed_pends = plan.alert_items.clone();
@@ -2196,7 +2219,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     } else {
         Vec::new()
     };
-    esquecer_pr_novos(&mut runtime(), &out.released);
+    esquecer_pr_novos(&mut runtime(), &out.released, &plan.retained_alert_whos);
     let computed_befores: Vec<(Context, Vec<String>, Vec<String>)> = plan
         .befores
         .iter()
@@ -2213,8 +2236,10 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     };
     let after_on = runtime().state.after_on;
     let needs_text = plan.surface == Some(Surface::SelfChat);
-    let summary_msg = match summary_counts.as_ref() {
-        Some(counts) if needs_text => Some(texto_do_resumo(app, counts, now).await),
+    let summary_msg = match (summary_counts.as_ref(), summary_fontes) {
+        (Some(counts), Some(fontes)) if needs_text => {
+            Some(texto_do_resumo(app, counts, fontes, now))
+        }
         _ => None,
     };
     let mut new_prepared = Vec::new();
@@ -2288,6 +2313,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         && alerts_msg.is_none()
         && before_msgs.is_empty()
         && after_msgs.is_empty()
+        && plan.desktop_pr_plan.is_none()
     {
         return;
     }
@@ -2304,18 +2330,35 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
 }
 // ── O resumo do dia (J9.1) ────────────────────────────────────────────────────
 
-async fn fetch_summary_sources<T, Ef, Of, Qf>(
+/// Fontes remotas da pauta já buscadas durante o resumo do dia, reaproveitadas uma única vez em
+/// `texto_do_resumo` para evitar novas chamadas à agenda e ao e-mail.
+struct FontesPauta {
+    eventos: Vec<crate::agenda::fontes::AgendaEvent>,
+    agenda_ok: bool,
+    emails: Option<Vec<crate::mail::nativo::followup::EmailFollowUp>>,
+}
+
+struct SummarySnapshot {
+    counts: Counts,
+    briefing_candidates: resumo::DailyBriefingCandidates,
+    fontes_pauta: FontesPauta,
+}
+
+async fn fetch_summary_sources<T, M, Ef, Mf, Of, Qf>(
     events_fut: Ef,
+    email_fut: Mf,
     orbit_fut: Of,
     quota_fut: Qf,
-) -> (Option<T>, Option<usize>, (Option<f64>, Option<f64>))
+) -> (T, M, Option<usize>, (Option<f64>, Option<f64>))
 where
     Ef: std::future::Future<Output = T>,
+    Mf: std::future::Future<Output = M>,
     Of: std::future::Future<Output = Option<usize>>,
     Qf: std::future::Future<Output = Option<(Option<f64>, Option<f64>)>>,
 {
-    let (events, orbit_open, quota) = tokio::join!(events_fut, orbit_fut, quota_fut);
-    (Some(events), orbit_open, quota.unwrap_or((None, None)))
+    let (events, emails, orbit_open, quota) =
+        tokio::join!(events_fut, email_fut, orbit_fut, quota_fut);
+    (events, emails, orbit_open, quota.unwrap_or((None, None)))
 }
 
 fn apply_schedule_analysis(
@@ -2337,7 +2380,7 @@ fn apply_schedule_analysis(
     }
 }
 
-async fn summary_counts(app: &AppHandle, now: i64) -> (Counts, resumo::DailyBriefingCandidates) {
+async fn summary_counts(app: &AppHandle, now: i64) -> SummarySnapshot {
     let (waiting, waiting_other, mut waiting_other_items, waiting_replies) =
         crate::whatsapp::pessoal::with_store(|store| {
             let (w, o) = crate::proativo::summary_chat_counts(store, now);
@@ -2351,15 +2394,26 @@ async fn summary_counts(app: &AppHandle, now: i64) -> (Counts, resumo::DailyBrie
         );
     let open_promises = crate::proativo::open_promises_summary(now);
     let open_promises_count = Some(open_promises.len());
-    let email_followups = crate::mail::nativo::followup::coletar_aguardando(now).await;
+    let tasks_today = today_tasks(app, now).map(|v| v.len());
+    let tasks_active = today_and_overdue_task_count(app, now);
+    let (y, m, d) = day_after(now, ZONE, 0);
+    let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
+    let ((eventos, agenda_ok), email_followups, orbit_open, (claude_pct, codex_pct)) =
+        fetch_summary_sources(
+            crate::agenda::upcoming_events_com_estado(app, day_start, day_start + 24 * 3_600_000),
+            crate::mail::nativo::followup::coletar_aguardando(now),
+            crate::orbit::open_count(),
+            quota_pcts(app),
+        )
+        .await;
     let email_waiting_other = email_followups.as_ref().map(Vec::len);
-    if let Some(emails) = email_followups {
+    if let Some(emails) = email_followups.as_deref() {
         for e in emails {
             waiting_other_items.push(resumo::WaitingOtherItem {
                 source: "E-mail",
-                target_id: e.id_opaco,
-                contact: e.recipient_name,
-                subject: e.subject,
+                target_id: e.id_opaco.clone(),
+                contact: e.recipient_name.clone(),
+                subject: e.subject.clone(),
                 elapsed_days: e.elapsed_days,
             });
         }
@@ -2372,34 +2426,23 @@ async fn summary_counts(app: &AppHandle, now: i64) -> (Counts, resumo::DailyBrie
         waiting_other_items: waiting_other_items.clone(),
         ..resumo::DailyBriefingCandidates::default()
     };
-    let tasks_today = today_tasks(app, now).map(|v| v.len());
-    let tasks_active = today_and_overdue_task_count(app, now);
-    let (y, m, d) = day_after(now, ZONE, 0);
-    let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
-    let (events_res, orbit_open, (claude_pct, codex_pct)) = fetch_summary_sources(
-        crate::agenda::upcoming_events_com_estado(app, day_start, day_start + 24 * 3_600_000),
-        crate::orbit::open_count(),
-        quota_pcts(app),
-    )
-    .await;
-    let (events_today, analise_agenda) = match events_res {
-        Some((eventos, true)) => {
-            let qtd = eventos.len();
-            let analise = tasks_active.map(|tarefas_dia| {
-                let intervalos: Vec<pauta::IntervaloAgenda> = eventos
-                    .iter()
-                    .filter(|e| !e.all_day && e.end_ms > e.start_ms)
-                    .map(|e| pauta::IntervaloAgenda {
-                        inicio_ms: e.start_ms,
-                        fim_ms: e.end_ms,
-                        titulo: e.title.clone(),
-                    })
-                    .collect();
-                pauta::analisar_carga_agenda(&intervalos, tarefas_dia)
-            });
-            (Some(qtd), analise)
-        }
-        _ => (None, None),
+    let (events_today, analise_agenda) = if agenda_ok {
+        let qtd = eventos.len();
+        let analise = tasks_active.map(|tarefas_dia| {
+            let intervalos: Vec<pauta::IntervaloAgenda> = eventos
+                .iter()
+                .filter(|e| !e.all_day && e.end_ms > e.start_ms)
+                .map(|e| pauta::IntervaloAgenda {
+                    inicio_ms: e.start_ms,
+                    fim_ms: e.end_ms,
+                    titulo: e.title.clone(),
+                })
+                .collect();
+            pauta::analisar_carga_agenda(&intervalos, tarefas_dia)
+        });
+        (Some(qtd), analise)
+    } else {
+        (None, None)
     };
     apply_schedule_analysis(&mut briefing_candidates, analise_agenda.as_ref());
     let mut rt = runtime();
@@ -2446,7 +2489,15 @@ async fn summary_counts(app: &AppHandle, now: i64) -> (Counts, resumo::DailyBrie
     // Os builds contam desde o último resumo.
     rt.builds_ok = 0;
     rt.builds_failed = 0;
-    (counts, briefing_candidates)
+    SummarySnapshot {
+        counts,
+        briefing_candidates,
+        fontes_pauta: FontesPauta {
+            eventos,
+            agenda_ok,
+            emails: email_followups,
+        },
+    }
 }
 
 // ── A pauta do dia (AP01) ─────────────────────────────────────────────────────
@@ -2496,22 +2547,19 @@ fn resumo_com_pauta_e_memoria(
 }
 
 /// O resumo da J9 e, no fim, a pauta do dia. Com a pauta desligada, sai só o resumo da J9.
-/// Pendências que o dia já avisou saem de novo; as resolvidas entre a coleta e o envio também. O que
-/// sai fica registrado antes do envio (na dúvida, não repete no mesmo dia).
-async fn texto_do_resumo(app: &AppHandle, counts: &Counts, now: i64) -> String {
+/// Reaproveita a agenda e os e-mails já buscados em `summary_counts` em passagem única; pendências
+/// que o dia já avisou não repetem, e o que sai fica registrado antes do envio.
+fn texto_do_resumo(app: &AppHandle, counts: &Counts, fontes: FontesPauta, now: i64) -> String {
     let base = resumo::summary_text(counts);
     if !PAUTA_ATIVA {
         return base;
     }
     let (y, m, d) = day_after(now, ZONE, 0);
     let dia = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
-    let (itens, estados) = coletar_pauta(app, now).await;
-    let coletada = pauta::montar(itens, &estados, now);
-    // Releitura logo antes de avisar: o que foi resolvido enquanto a coleta esperava a agenda sai.
-    let (itens, estados) = coletar_pauta(app, now).await;
-    let relida = pauta::montar(itens, &estados, now);
+    let (itens, estados) = coletar_pauta_com_fontes(app, now, fontes);
+    let pauta = pauta::montar(itens, &estados, now);
     let avisados = crate::proativo::pauta_avisada::carregar(dia);
-    let Some((aviso, chaves)) = pauta::aviso_do_dia(&coletada, &relida, &avisados, dia) else {
+    let Some((aviso, chaves)) = pauta::aviso_do_dia(&pauta, &pauta, &avisados, dia) else {
         return base;
     };
     if !crate::proativo::pauta_avisada::registrar(dia, &chaves) {
@@ -2530,14 +2578,16 @@ async fn texto_do_resumo(app: &AppHandle, counts: &Counts, now: i64) -> String {
     resumo_com_pauta_e_memoria(base, &aviso, memoria_bloco.as_deref())
 }
 
-/// Os itens da pauta e se cada fonte respondeu, lidos das mesmas fontes do resumo (tarefas de hoje,
-/// conversas e compromissos do dia). Não lê nada além disso.
-async fn coletar_pauta(
-    app: &AppHandle,
-    now: i64,
+/// Monta itens e disponibilidade das fontes da pauta a partir das leituras locais e das fontes
+/// remotas já coletadas (agenda e e-mails).
+fn montar_fontes_pauta(
+    tarefas: Option<Vec<crate::tasks::model::TodoItem>>,
+    conversas: Option<Vec<(String, pauta::Sinal)>>,
+    notas: Option<Vec<crate::notes::proactive_cues::PautaNoteCue>>,
+    promessas: Vec<resumo::OpenPromiseItem>,
+    fontes: FontesPauta,
 ) -> (Vec<pauta::ItemPauta>, Vec<pauta::EstadoFonte>) {
     use pauta::{EstadoFonte, Fonte, ItemPauta, Papel};
-    let tarefas = today_tasks(app, now);
     let tarefas_ok = tarefas.is_some();
     let mut itens: Vec<ItemPauta> = tarefas
         .unwrap_or_default()
@@ -2553,10 +2603,6 @@ async fn coletar_pauta(
             ambigua: false,
         })
         .collect();
-    // AP01.3: conversas pelo cartão (id opaco). Lidas no mesmo travamento do resumo.
-    let conversas = crate::whatsapp::pessoal::with_store(|store| {
-        crate::proativo::conversas_da_pauta(store, now)
-    });
     let conversas_ok = conversas.is_some();
     itens.extend(
         conversas
@@ -2564,10 +2610,11 @@ async fn coletar_pauta(
             .into_iter()
             .map(|(cartao, sinal)| pauta::item_conversa(&cartao, sinal)),
     );
-    let (y, m, d) = day_after(now, ZONE, 0);
-    let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
-    let (eventos, agenda_ok) =
-        crate::agenda::upcoming_events_com_estado(app, day_start, day_start + 24 * 3_600_000).await;
+    let FontesPauta {
+        eventos,
+        agenda_ok,
+        emails,
+    } = fontes;
     itens.extend(eventos.into_iter().map(|e| ItemPauta {
         id: format!("agenda:{}", e.id),
         fonte: Fonte::Agenda,
@@ -2578,14 +2625,10 @@ async fn coletar_pauta(
         resolvido: false,
         ambigua: false,
     }));
-    // L-DU10 / D28: e-mails pessoais aguardando resposta (contas pessoais conectadas).
-    let emails = crate::mail::nativo::followup::coletar_aguardando(now).await;
     let email_ok = emails.is_some();
     itens.extend(emails.unwrap_or_default().into_iter().map(|e| {
         pauta::item_email_aguardo(&e.id_opaco, &e.recipient_name, &e.subject, e.elapsed_days)
     }));
-    // Anotador: notas em revisão pendente e pendências abertas ainda não convertidas em tarefa.
-    let notas = crate::notes::proactive_cues::pauta_cues(app);
     let notas_ok = notas.is_some();
     itens.extend(
         notas
@@ -2593,8 +2636,6 @@ async fn coletar_pauta(
             .into_iter()
             .map(|n| pauta::item_nota(&n.id_opaco, &n.titulo)),
     );
-    // Promessas em aberto (estado local do pró-ativo; zero chamadas ao modelo).
-    let promessas = crate::proativo::open_promises_summary(now);
     itens.extend(
         promessas
             .into_iter()
@@ -2623,6 +2664,47 @@ async fn coletar_pauta(
         },
     ];
     (itens, estados)
+}
+
+/// Lê as fontes locais da pauta uma vez e combina com a agenda e os e-mails já buscados.
+fn coletar_pauta_com_fontes(
+    app: &AppHandle,
+    now: i64,
+    fontes: FontesPauta,
+) -> (Vec<pauta::ItemPauta>, Vec<pauta::EstadoFonte>) {
+    let tarefas = today_tasks(app, now);
+    // AP01.3: conversas pelo cartão (id opaco). Lidas no mesmo travamento do resumo.
+    let conversas = crate::whatsapp::pessoal::with_store(|store| {
+        crate::proativo::conversas_da_pauta(store, now)
+    });
+    // Anotador: notas em revisão pendente e pendências abertas ainda não convertidas em tarefa.
+    let notas = crate::notes::proactive_cues::pauta_cues(app);
+    // Promessas em aberto (estado local do pró-ativo; zero chamadas ao modelo).
+    let promessas = crate::proativo::open_promises_summary(now);
+    montar_fontes_pauta(tarefas, conversas, notas, promessas, fontes)
+}
+
+/// Os itens da pauta e se cada fonte respondeu, lidos das mesmas fontes do resumo (tarefas de hoje,
+/// conversas e compromissos do dia). Não lê nada além disso.
+async fn coletar_pauta(
+    app: &AppHandle,
+    now: i64,
+) -> (Vec<pauta::ItemPauta>, Vec<pauta::EstadoFonte>) {
+    let (y, m, d) = day_after(now, ZONE, 0);
+    let day_start = crate::tasks::model::utc_ms_from_local(y, m, d, 0, 0, ZONE);
+    let ((eventos, agenda_ok), emails) = tokio::join!(
+        crate::agenda::upcoming_events_com_estado(app, day_start, day_start + 24 * 3_600_000),
+        crate::mail::nativo::followup::coletar_aguardando(now),
+    );
+    coletar_pauta_com_fontes(
+        app,
+        now,
+        FontesPauta {
+            eventos,
+            agenda_ok,
+            emails,
+        },
+    )
 }
 
 /// AP01.2 (Meu dia): a pauta de hoje para o painel. Lê as mesmas fontes do resumo, uma vez, e não
@@ -2723,6 +2805,7 @@ fn assemble_before_context_com_memoria(
         .take(MAX_BEFORE_ITEMS)
         .collect();
     Context {
+        event_key: String::new(),
         title,
         minutes,
         chats,
@@ -2849,7 +2932,7 @@ fn before_context_with_ids(
         format!("{corr_text} {}", words.join(" "))
     };
     let memoria_bloco = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
-    let ctx = assemble_before_context_com_memoria(
+    let mut ctx = assemble_before_context_com_memoria(
         title,
         minutes,
         chats,
@@ -2860,6 +2943,7 @@ fn before_context_with_ids(
         promises,
         memoria_bloco,
     );
+    ctx.event_key = p.who.clone();
     (ctx, chat_ids, mail_ids)
 }
 
@@ -3988,8 +4072,12 @@ pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result
 pub async fn vigia_summary_now(window: WebviewWindow, app: AppHandle) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
-    let (counts, briefing_candidates) = summary_counts(&app, now).await;
-    let summary_msg = texto_do_resumo(&app, &counts, now).await;
+    let SummarySnapshot {
+        counts,
+        briefing_candidates,
+        fontes_pauta,
+    } = summary_counts(&app, now).await;
+    let summary_msg = texto_do_resumo(&app, &counts, fontes_pauta, now);
     let new_prepared = resumo::prepared_actions_for_summary(&briefing_candidates, now);
     crate::log::line("vigia: resumo enviado a pedido");
     let _ = broker::deliver_vigia_summary_now(&app, &summary_msg).await;
@@ -4392,6 +4480,7 @@ mod tests {
             comment_hash: None,
             review: Review::Kept,
             origin: Some("meeting".into()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,
@@ -4474,6 +4563,7 @@ mod tests {
             comment_hash: None,
             review: Review::Pending,
             origin: Some("meeting".into()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,
@@ -5239,32 +5329,130 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         rt.block_on(async {
             let delay = Duration::from_millis(80);
             let start = Instant::now();
-            let (events_today, orbit_open, (claude_pct, codex_pct)) = fetch_summary_sources(
-                async move {
-                    tokio::time::sleep(delay).await;
-                    3
-                },
-                async move {
-                    tokio::time::sleep(delay).await;
-                    Some(5)
-                },
-                async move {
-                    tokio::time::sleep(delay).await;
-                    Some((Some(72.0), Some(84.0)))
-                },
-            )
-            .await;
+            let (events_today, email_followups, orbit_open, (claude_pct, codex_pct)) =
+                fetch_summary_sources(
+                    async move {
+                        tokio::time::sleep(delay).await;
+                        3
+                    },
+                    async move {
+                        tokio::time::sleep(delay).await;
+                        Some(2usize)
+                    },
+                    async move {
+                        tokio::time::sleep(delay).await;
+                        Some(5)
+                    },
+                    async move {
+                        tokio::time::sleep(delay).await;
+                        Some((Some(72.0), Some(84.0)))
+                    },
+                )
+                .await;
             let elapsed = start.elapsed();
-            // Três fontes de 80 ms em paralelo levam ~80 ms (sequencial seria >= 240 ms).
+            // Quatro fontes de 80 ms em paralelo levam ~80 ms (sequencial seria >= 320 ms).
             assert!(
                 elapsed < Duration::from_millis(200),
                 "esperava fontes do resumo em paralelo, levou {elapsed:?}"
             );
-            assert_eq!(events_today, Some(3));
+            assert_eq!(events_today, 3);
+            assert_eq!(email_followups, Some(2));
             assert_eq!(orbit_open, Some(5));
             assert_eq!(claude_pct, Some(72.0));
             assert_eq!(codex_pct, Some(84.0));
         });
+    }
+
+    #[test]
+    fn pauta_com_fontes_reutilizadas_preserva_disponibilidade_e_deduplicacao() {
+        use crate::agenda::fontes::AgendaEvent;
+        use crate::mail::nativo::followup::EmailFollowUp;
+        use crate::mail::nativo::Provedor;
+
+        let dia = 1_765_335_600_000; // 2026-12-10 00:00 BRT
+        let now = dia + 9 * 3_600_000;
+        let evento = AgendaEvent {
+            id: "ev-1".into(),
+            source: "google",
+            title: "Reunião de alinhamento".into(),
+            start_ms: now + 3_600_000,
+            end_ms: now + 2 * 3_600_000,
+            all_day: false,
+            tz: None,
+            link: None,
+            attendees: Vec::new(),
+            organizer: None,
+            description: None,
+        };
+        let email = EmailFollowUp {
+            id_opaco: "em-0123456789abcdef".into(),
+            entry_id: "gm:conta:msg1".into(),
+            conta_id: "conta".into(),
+            provedor: Provedor::Gmail,
+            recipient_name: "Ana".into(),
+            recipient_address: "ana@exemplo.test".into(),
+            subject: "Proposta".into(),
+            sent_ms: now - 3 * 86_400_000,
+            elapsed_days: 3,
+        };
+
+        // 1. Todas as fontes disponíveis: single-pass aviso_do_dia deduplica o que já saiu.
+        let (itens, estados) = montar_fontes_pauta(
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Vec::new(),
+            FontesPauta {
+                eventos: vec![evento.clone()],
+                agenda_ok: true,
+                emails: Some(vec![email.clone()]),
+            },
+        );
+        let pauta_ok = pauta::montar(itens, &estados, now);
+        assert!(pauta_ok.indisponiveis.is_empty());
+        assert_eq!(pauta_ok.itens.len(), 2);
+
+        let (aviso1, chaves1) =
+            pauta::aviso_do_dia(&pauta_ok, &pauta_ok, &[], dia).expect("deve emitir aviso inicial");
+        assert_eq!(aviso1.itens.len(), 2);
+        assert_eq!(chaves1.len(), 2);
+
+        // Só o compromisso já foi avisado: o e-mail continua saindo, sem repetir a reunião.
+        let chave_evento = aviso1
+            .itens
+            .iter()
+            .zip(&chaves1)
+            .find(|(item, _)| item.fonte == pauta::Fonte::Agenda)
+            .map(|(_, chave)| chave.clone())
+            .expect("chave da agenda");
+        let (aviso2, chaves2) = pauta::aviso_do_dia(&pauta_ok, &pauta_ok, &[chave_evento], dia)
+            .expect("deve manter apenas o e-mail pendente");
+        assert_eq!(aviso2.itens.len(), 1);
+        assert_eq!(aviso2.itens[0].fonte, pauta::Fonte::Email);
+        assert_eq!(chaves2.len(), 1);
+
+        // Tudo já avisado: retorna None (não repete a seção).
+        assert!(pauta::aviso_do_dia(&pauta_ok, &pauta_ok, &chaves1, dia).is_none());
+
+        // 2. Falha parcial de agenda e falha de e-mail preservam fontes indisponíveis.
+        let (itens_falha, estados_falha) = montar_fontes_pauta(
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Some(Vec::new()),
+            Vec::new(),
+            FontesPauta {
+                eventos: Vec::new(),
+                agenda_ok: false,
+                emails: None,
+            },
+        );
+        let pauta_falha = pauta::montar(itens_falha, &estados_falha, now);
+        assert!(pauta_falha.indisponiveis.contains(&pauta::Fonte::Agenda));
+        assert!(pauta_falha.indisponiveis.contains(&pauta::Fonte::Email));
+        let (aviso_falha, _) = pauta::aviso_do_dia(&pauta_falha, &pauta_falha, &[], dia)
+            .expect("deve informar fontes indisponíveis");
+        assert!(aviso_falha.indisponiveis.contains(&pauta::Fonte::Agenda));
+        assert!(aviso_falha.indisponiveis.contains(&pauta::Fonte::Email));
     }
 
     #[test]
@@ -6169,6 +6357,32 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             at_ms: 1,
             start_ms: 0,
         };
+        let dropped_id = "vg-mc10-descartado";
+        let pend_dropped = Pend {
+            key: "a-drop".into(),
+            what: What::Alert,
+            who: dropped_id.into(),
+            at_ms: 1,
+            start_ms: 0,
+        };
+        {
+            let mut rt = runtime();
+            rt.pr_novos.insert(
+                dropped_id.into(),
+                coletar_eventos_pr(&triagem_sintetica(vec![falha(7)]), 1_000),
+            );
+            let retained = BTreeSet::from([id.to_string()]);
+            // Durante o silêncio, `deliver()` chama `esquecer_pr_novos`: preserva o retido e limpa o descartado.
+            esquecer_pr_novos(&mut rt, &[pend("a1"), pend_dropped], &retained);
+            assert!(
+                rt.pr_novos.contains_key(id),
+                "eventos do vigia retido precisam sobreviver até o fim do silêncio"
+            );
+            assert!(
+                !rt.pr_novos.contains_key(dropped_id),
+                "eventos de vigia não retido devem ser limpos"
+            );
+        }
         let numeros: Vec<i64> = alert_lines(&[pend("a1"), pend("a2")])
             .iter()
             .map(|l| match l {
@@ -6234,5 +6448,70 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             !code.contains("aplicar_leitura_pr_em_memoria"),
             "vigia não pode chamar aplicar_leitura_pr_em_memoria"
         );
+    }
+
+    #[test]
+    fn mc10_desktop_only_vigia_ids_inclui_todos_pr_status_e_roteia_para_desktop() {
+        let mut state = State::default();
+        state.vigias.push(Vigia {
+            id: "v-pr-on".into(),
+            kind: Kind::PrStatus,
+            enabled: true,
+            ..Vigia::default()
+        });
+        state.vigias.push(Vigia {
+            id: "v-pr-off".into(),
+            kind: Kind::PrStatus,
+            enabled: false,
+            ..Vigia::default()
+        });
+        state.vigias.push(Vigia {
+            id: "v-ci".into(),
+            kind: Kind::Ci,
+            enabled: true,
+            ..Vigia::default()
+        });
+
+        let ids = desktop_only_vigia_ids(&state);
+        assert!(ids.contains("v-pr-on"));
+        assert!(ids.contains("v-pr-off"));
+        assert!(!ids.contains("v-ci"));
+
+        let broker_state = broker::BrokerState::default();
+        let policy = crate::proativo::politica::PolicyState::default();
+        let caladas = std::collections::BTreeMap::new();
+        let sit = crate::proativo::canais::Situacao::default();
+        let now = 1_700_000_000_000;
+        let avail = broker::SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+        let released = vec![crate::proativo::silencio::Entregavel {
+            item: Pend {
+                key: "a:v-pr-off".into(),
+                what: What::Alert,
+                who: "v-pr-off".into(),
+                at_ms: now,
+                start_ms: 0,
+            },
+            canais: crate::proativo::silencio::canais_padrao(
+                crate::proativo::silencio::Prioridade::Alta,
+            ),
+        }];
+        let plan = broker::plan_vigia_com_situacao(
+            &broker_state,
+            &policy,
+            &released,
+            &caladas,
+            now,
+            crate::tasks::model::TODO_TIME_ZONE,
+            avail,
+            &sit,
+            &ids,
+        );
+        assert_eq!(plan.surface, Some(Surface::Island));
+        assert!(plan.desktop_pr_plan.is_none());
     }
 }
