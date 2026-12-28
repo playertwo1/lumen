@@ -1,6 +1,29 @@
 {
   "releases": [
     {
+      "version": "0.9.8",
+      "items": [
+        {
+          "icon": "phone",
+          "title": {
+            "pt-BR": "Sincronização v1.1 com o celular"
+          },
+          "detail": {
+            "pt-BR": "Preferências, personas, notas e comentários sincronizados com a Segunda Mente."
+          }
+        },
+        {
+          "icon": "shield",
+          "title": {
+            "pt-BR": "Conflitos e exclusões mais seguros"
+          },
+          "detail": {
+            "pt-BR": "Reenvios preservam a data da edição e restauração de backup encerra o pareamento."
+          }
+        }
+      ]
+    },
+    {
       "version": "0.9.7",
       "items": [
         {
