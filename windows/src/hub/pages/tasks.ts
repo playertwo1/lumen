@@ -1711,6 +1711,7 @@ export async function tasksPage(
       time_shortcuts_minutes: nextList,
     });
     snap = { ...snap, shortcuts: saved };
+    void reload();
     return saved;
   }
 
@@ -1726,6 +1727,7 @@ export async function tasksPage(
       time_shortcuts_minutes: nextList,
     });
     snap = { ...snap, shortcuts: saved };
+    void reload();
     return saved;
   }
 

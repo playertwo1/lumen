@@ -5,8 +5,6 @@
 //! de `personas.json`, e espelha os conjuntos `synced_ids`/`deleted_ids` em `.sync_guards.json`
 //! no diretório de personas para proteger semente, restauração padrão e exclusão local.
 
-#![allow(dead_code)]
-
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -40,12 +38,22 @@ pub type CollisionRenameCallback = Arc<dyn Fn(&str, &str) + Send + Sync>;
 pub struct PersonaSyncMeta {
     pub id: String,
     pub version: u32,
+    /// Última versão vinda do celular. `version` também sobe quando este PC troca `enabled`,
+    /// e uma edição feita no celular ao mesmo tempo não pode parecer antiga por isso.
+    #[serde(default)]
+    pub phone_version: Option<u32>,
     pub enabled_updated_at: String,
     pub enabled_device_id: String,
     #[serde(default)]
     pub enabled_version: u32,
     #[serde(default)]
     pub synced_from_phone: bool,
+}
+
+impl PersonaSyncMeta {
+    fn known_phone_version(&self) -> u32 {
+        self.phone_version.unwrap_or(self.version)
+    }
 }
 
 /// Marca de exclusão (tombstone) de persona (§9.3).
@@ -151,40 +159,24 @@ impl PersonaSyncStore {
         Ok(true)
     }
 
-    pub fn meta(&self, id: &str) -> Option<&PersonaSyncMeta> {
-        self.state.entries.get(id)
-    }
-
-    pub fn tombstone(&self, id: &str) -> Option<&PersonaTombstone> {
-        self.state.tombstones.get(id)
-    }
-
+    #[cfg(test)]
     pub fn is_synced_from_phone(&self, id: &str) -> bool {
         self.state.synced_ids.contains(id)
     }
 
+    #[cfg(test)]
     pub fn is_local_only(&self, id: &str) -> bool {
         self.state.local_only_ids.contains(id)
     }
 
+    #[cfg(test)]
     pub fn is_deleted(&self, id: &str) -> bool {
         self.state.tombstones.contains_key(id)
     }
 
-    pub fn synced_ids(&self) -> &BTreeSet<String> {
-        &self.state.synced_ids
-    }
-
-    pub fn local_only_ids(&self) -> &BTreeSet<String> {
-        &self.state.local_only_ids
-    }
-
+    #[cfg(test)]
     pub fn pre_sync_backup_done(&self) -> bool {
         self.state.pre_sync_backup_done
-    }
-
-    pub fn last_error(&self) -> Option<&str> {
-        self.state.last_error.as_deref()
     }
 
     /// Remove tombstones com mais de 90 dias (§9.3).
@@ -221,6 +213,7 @@ impl PersonaSyncStore {
     }
 
     /// Aplica um envelope `persona` vindo do celular (ou tombstone curto).
+    #[cfg(test)]
     pub fn apply_remote_envelope(
         &mut self,
         envelope: &SyncEnvelopeV11,
@@ -232,6 +225,7 @@ impl PersonaSyncStore {
 
     /// Variante que invoca `on_rename(old_id, new_id)` se uma persona local não padrão
     /// colidir com o ID vindo do celular e precisar ser renomeada para `pc-<uuid>`.
+    #[cfg(test)]
     pub fn apply_remote_envelope_with_rename(
         &mut self,
         envelope: &SyncEnvelopeV11,
@@ -267,7 +261,7 @@ impl PersonaSyncStore {
                     }
                 }
                 if let Some(prev_meta) = self.state.entries.get(&tomb.id) {
-                    if tomb.version <= prev_meta.version {
+                    if tomb.version <= prev_meta.known_phone_version() {
                         return Ok((false, None));
                     }
                 }
@@ -290,6 +284,7 @@ impl PersonaSyncStore {
                     PersonaSyncMeta {
                         id: tomb.id,
                         version: tomb.version,
+                        phone_version: Some(tomb.version),
                         enabled_updated_at: tomb.deleted_at,
                         enabled_device_id: envelope.device_id.clone(),
                         enabled_version: tomb.version,
@@ -326,7 +321,7 @@ impl PersonaSyncStore {
                 };
                 let is_newer_version = match &local_meta {
                     None => true,
-                    Some(meta) => envelope.new_version > meta.version,
+                    Some(meta) => envelope.new_version > meta.known_phone_version(),
                 };
 
                 if !is_newer_version && !enabled_wins {
@@ -407,6 +402,12 @@ impl PersonaSyncStore {
                         .as_ref()
                         .map(|m| m.version.max(envelope.new_version))
                         .unwrap_or(envelope.new_version),
+                    phone_version: Some(
+                        local_meta
+                            .as_ref()
+                            .map(|m| m.known_phone_version().max(envelope.new_version))
+                            .unwrap_or(envelope.new_version),
+                    ),
                     enabled_updated_at: if enabled_wins {
                         envelope.updated_at.clone()
                     } else {
@@ -463,6 +464,7 @@ impl PersonaSyncStore {
         let Some(pos) = personas.iter().position(|p| p.id == persona_id) else {
             return Err("Persona não encontrada.".into());
         };
+        let unchanged = personas[pos].enabled == enabled;
         personas[pos].enabled = enabled;
         save_personas_in(&self.personas_dir, &personas)?;
 
@@ -476,8 +478,16 @@ impl PersonaSyncStore {
             return Ok(None);
         }
 
-        let prev_meta = self.state.entries.get(persona_id).cloned();
-        let prev_version = prev_meta.as_ref().map(|m| m.version).unwrap_or(0);
+        // Sem registro neste pareamento, a persona veio de outro celular: o atual não a conhece.
+        let Some(prev_meta) = self.state.entries.get(persona_id).cloned() else {
+            return Ok(None);
+        };
+        // Repetir um valor que este PC já enviou não duplica. Se a troca foi feita antes do
+        // envio inicial, o último registro ainda é do celular e a repetição precisa sair.
+        if unchanged && prev_meta.enabled_device_id == device_id {
+            return Ok(None);
+        }
+        let prev_version = prev_meta.version;
         let new_version = prev_version.saturating_add(1);
         let wire =
             SyncPersona::from_local(&personas[pos], new_version).map_err(|e| e.to_string())?;
@@ -502,6 +512,7 @@ impl PersonaSyncStore {
             PersonaSyncMeta {
                 id: persona_id.to_string(),
                 version: new_version,
+                phone_version: Some(prev_meta.known_phone_version()),
                 enabled_updated_at: updated_at,
                 enabled_device_id: device_id.to_string(),
                 enabled_version: new_version,
