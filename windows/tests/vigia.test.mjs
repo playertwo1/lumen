@@ -2466,10 +2466,7 @@ test("radar estruturado em Adicionar vigia: dropdown de temas ativos, URL, Testa
     byRadarFocusKey(page, "vigia-add-test").fire("click");
     await flush();
     assert.equal(calls.filter((c) => c[0] === "vigia_test").length, 0);
-    assert.match(
-      page.textContent,
-      /Digite o endereço completo de um site permitido/,
-    );
+    assert.match(page.textContent, /Digite o endereço completo do site/);
 
     // URL válida envia alvo composto para vigia_test.
     urlInput.value = "https://exemplo.test/notas";
@@ -3284,6 +3281,11 @@ test("hub.css define regras de layout para .vg-urgent-row, .vg-brief-feedback e 
   assert.match(
     css,
     /\.vg-brief-snooze-presets\[hidden\]\s*\{[^}]*display:\s*none;/s,
+  );
+  // Campo dentro de .hub-field (coluna): sem a base de 200px, que viraria altura.
+  assert.match(
+    css,
+    /\.vg-edit-row \.hub-field \.hub-input\s*\{[^}]*flex:\s*none;/s,
   );
 });
 
