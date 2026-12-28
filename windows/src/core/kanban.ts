@@ -7,7 +7,7 @@
 
 import { ask, type AskResult } from "./ask";
 import { TasksBridge } from "./bridge";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import {
   type GhSectionId,
   githubSections,

@@ -3,7 +3,7 @@
 // Sem timer: a página lê quando abre e depois de cada clique.
 
 import { askT as ask, type AskResult } from "./ask";
-import { N_, t } from "../i18n/i18n";
+import { N_, t } from "../i18n/runtime";
 
 export interface RepoConfig {
   repo: string;

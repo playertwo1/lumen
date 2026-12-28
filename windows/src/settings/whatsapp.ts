@@ -25,7 +25,7 @@ import {
 } from "../core/whatsapp";
 import { h } from "../views/dom";
 import { alertBanner } from "../core/live-region";
-import { t, tl } from "../i18n/i18n";
+import { t, tl } from "../i18n/runtime";
 import {
   bindSettingsSection,
   guardAsyncButton,

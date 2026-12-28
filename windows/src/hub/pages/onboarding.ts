@@ -11,7 +11,7 @@ import {
   flowKeyId,
 } from "../../core/flow";
 import { announce, liveBannerSlot } from "../../core/live-region";
-import { t } from "../../i18n/i18n";
+import { t } from "../../i18n/runtime";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import {

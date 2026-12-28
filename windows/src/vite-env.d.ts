@@ -11,3 +11,15 @@ declare module "virtual:i18n-scope/lumen" {
   const catalog: { strings: Table };
   export default catalog;
 }
+
+declare module "virtual:i18n-scope/island" {
+  import type { Table } from "./i18n/runtime";
+  const catalog: { strings: Table };
+  export default catalog;
+}
+
+declare module "virtual:i18n-scope/settings" {
+  import type { Table } from "./i18n/runtime";
+  const catalog: { strings: Table };
+  export default catalog;
+}

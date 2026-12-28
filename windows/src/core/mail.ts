@@ -4,7 +4,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { IS_TAURI, callOrThrow } from "./bridge";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 export const MAIL_ID = "integration_mail";
 export const MAIL_BLUE = "#2F8CFF";

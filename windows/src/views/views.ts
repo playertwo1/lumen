@@ -59,7 +59,7 @@ import { AVISOS_WINDOWS_ID } from "../core/avisos-windows-id";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { MAIL_ID, type MailCardData } from "../core/mail";
 import { focusTargetLabel, resolveJumpTarget } from "../core/compact";
-import { language, N_, t, tl, type Msg } from "../i18n/i18n";
+import { language, N_, t, tl, type Msg } from "../i18n/runtime";
 import type { ViewCommand } from "../island/shortcuts";
 
 export interface ViewActions {

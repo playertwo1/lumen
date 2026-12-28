@@ -10,7 +10,7 @@ import { State } from "../core/state";
 import { decorativeCanvas } from "../views/dom";
 import { HOST_OS } from "../core/pills";
 import { SCRIPT_FONTS } from "../core/fonts";
-import { N_, isRtl, t } from "../i18n/i18n";
+import { N_, isRtl, t } from "../i18n/runtime";
 import { drawCompass } from "../lumen/compass";
 import {
   USC,

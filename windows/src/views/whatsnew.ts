@@ -18,7 +18,7 @@ import {
   type Stat,
 } from "../whats-new/whats-new";
 import type { ViewHost } from "./views";
-import { language, LUMEN_WINDOWS, t } from "../i18n/i18n";
+import { language, LUMEN_WINDOWS, t } from "../i18n/runtime";
 
 function btn(
   label: string,

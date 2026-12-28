@@ -3,7 +3,7 @@
 // FlowHubWords.swift.
 
 import { h, clear } from "../../views/dom";
-import { t } from "../../i18n/i18n";
+import { t } from "../../i18n/runtime";
 import {
   FlowBridge,
   type AppStyle,

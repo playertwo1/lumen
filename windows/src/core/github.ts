@@ -6,7 +6,7 @@
 // Parsing and alert detection happen in Rust (src-tauri/src/github.rs); this
 // reads what Rust sends and turns it into what the card shows.
 
-import { dayMonth, t, tn } from "../i18n/i18n";
+import { dayMonth, t, tn } from "../i18n/runtime";
 
 export type CIState = "pending" | "success" | "failure" | "unknown";
 export type ReviewState =

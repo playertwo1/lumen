@@ -25,7 +25,7 @@ import {
   resume,
   saveNote,
 } from "../island/coucoudoro";
-import { brandText, t, tl } from "../i18n/i18n";
+import { brandText, t, tl } from "../i18n/runtime";
 
 /** Runs `paint` twice a second while a session runs and `el` is on the overview. */
 function liveClock(el: HTMLElement, paint: () => void) {

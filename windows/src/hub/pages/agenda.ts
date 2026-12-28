@@ -44,7 +44,7 @@ import { ConectarBridge } from "../../core/conectar";
 import { FlowBridge } from "../../core/flow";
 import { OrbitBridge, connected as orbitIsOn } from "../../core/orbit";
 import { userErrorText } from "../../core/user-error";
-import { t } from "../../i18n/i18n";
+import { t } from "../../i18n/runtime";
 import { googleWizard, orbitConnector } from "../conectar";
 import type { HubContext } from "../shell";
 import {

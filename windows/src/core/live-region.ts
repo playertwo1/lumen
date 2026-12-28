@@ -7,7 +7,7 @@
 // and one assertive (role="alert") — and routing dynamic announcements through
 // them with a clear-then-set cycle ensures reliable speech without stealing focus.
 
-import type { Msg } from "../i18n/i18n";
+import type { Msg } from "../i18n/runtime";
 import { clear, h, type Attrs, type Child } from "../views/dom";
 
 export type Politeness = "polite" | "assertive";

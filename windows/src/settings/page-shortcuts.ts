@@ -14,7 +14,7 @@ import {
   SHORTCUTS,
 } from "../core/shortcuts";
 import { anchor } from "../hub/ui";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import { redrawPreservingFocus } from "../views/a11y";
 import { clear, h } from "../views/dom";
 import { save, settingsState, toggle } from "./context";

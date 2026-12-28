@@ -8,7 +8,12 @@ import { userErrorText } from "../core/user-error";
 import { MAX_DECLARED } from "../core/pills";
 import { DEFAULT_SETTINGS, type Settings } from "../core/state";
 import type { PageId } from "../hub/shell";
-import { resolveLanguage, setLanguage, systemLanguages, t } from "../i18n/i18n";
+import {
+  resolveLanguage,
+  setLanguage,
+  systemLanguages,
+  t,
+} from "../i18n/runtime";
 import { h } from "../views/dom";
 import { closeColorPalette } from "./colors";
 import { setSwitch } from "./parts";

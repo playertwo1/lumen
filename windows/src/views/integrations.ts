@@ -15,7 +15,7 @@ import {
 import { readActivity, readPulse, readStats } from "../core/github";
 import { githubDetail, githubPulseCard, type ForgeCardOptions } from "./github";
 import { githubDraftButton } from "./github-draft";
-import { N_, language, t } from "../i18n/i18n";
+import { N_, language, t } from "../i18n/runtime";
 import { timeAgo as sharedTimeAgo } from "../core/time-ago";
 
 /** Same shape as the Swift `timeAgo` computed properties. */

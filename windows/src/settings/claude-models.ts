@@ -2,7 +2,7 @@ import { Bridge, type ModelInfo } from "../core/bridge";
 import { liveBannerSlot } from "../core/live-region";
 import { userErrorText } from "../core/user-error";
 import { h, clear } from "../views/dom";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 // Verified against Anthropic's catalog. Account discovery replaces these
 // choices when a key is present; never replace a saved model automatically.

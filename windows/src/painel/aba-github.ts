@@ -74,7 +74,7 @@ import {
   type Triagem,
   type TriagemAberta,
 } from "../core/github-triagem";
-import { t, tl } from "../i18n/i18n";
+import { t, tl } from "../i18n/runtime";
 import { paneErrorView } from "./pane-error";
 
 const SEARCH_PATH =

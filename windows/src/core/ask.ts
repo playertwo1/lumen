@@ -3,7 +3,7 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { IS_TAURI } from "./bridge";
-import { N_, t } from "../i18n/i18n";
+import { N_, t } from "../i18n/runtime";
 
 export type AskResult<T> =
   | { ok: true; value: T }

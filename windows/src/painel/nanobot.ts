@@ -25,7 +25,7 @@ import {
   type NanobotViewState,
 } from "../core/nanobot";
 import { userErrorText } from "../core/user-error";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import { armedActionButton, h, scrollableRegion } from "../views/dom";
 import { type BottomPin, pinToBottom } from "../views/stick-to-bottom";
 

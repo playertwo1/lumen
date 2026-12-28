@@ -8,7 +8,7 @@
 import type { PhoneLinkService } from "../core/bridge";
 import { State } from "../core/state";
 import { timeAgo } from "../core/time-ago";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 const obj = (id: string): Record<string, unknown> =>
   (State.integrations[id]?.data ?? {}) as Record<string, unknown>;

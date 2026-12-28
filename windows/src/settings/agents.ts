@@ -21,7 +21,7 @@ import {
   statusDot,
 } from "./parts";
 import { userErrorText } from "../core/user-error";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 /** In the current language (src/i18n); the settings window redraws on a change. */
 const TEXT = {

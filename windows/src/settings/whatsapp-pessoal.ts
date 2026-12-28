@@ -25,7 +25,7 @@ import {
 import { WHATSAPP_GREEN } from "../core/whatsapp";
 import { chatProprioSection } from "./chat-proprio";
 import { clear, h } from "../views/dom";
-import { t, tl } from "../i18n/i18n";
+import { t, tl } from "../i18n/runtime";
 import {
   bindSettingsSection,
   guardAsyncButton,

@@ -3,7 +3,7 @@
 // server. Pure data and helpers, so they can be tested without a webview.
 
 import type { Settings } from "./state";
-import { N_ } from "../i18n/i18n";
+import { N_ } from "../i18n/runtime";
 
 export type ProviderId =
   | "anthropic"

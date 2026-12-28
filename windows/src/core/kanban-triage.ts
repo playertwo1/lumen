@@ -2,7 +2,7 @@
 // Compartilhado entre o Hub (hub/pages/kanban.ts) e o painel flutuante (painel/aba-quadro.ts).
 // Sem DOM e sem envios: toda ação só altera a coluna local do cartão pelo token de uso único.
 
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import {
   ACTIVE_COLUMNS,
   canDropTodo,

@@ -19,7 +19,7 @@ import type { ClassifiedMail, MailCardData, MailMessage } from "./mail";
 import type { WaConversation, WaIslandView, WaMessage } from "./whatsapp";
 import type { AgentTask, ApprovalInfo } from "./state";
 import { sessionMood, type SessionMood } from "./session-mood";
-import { t, weekdayShort } from "../i18n/i18n";
+import { t, weekdayShort } from "../i18n/runtime";
 
 /** As áreas do painel, na ordem das abas: Meu dia, Conversas, E-mails, Agentes e GitHub. */
 export type PainelArea =

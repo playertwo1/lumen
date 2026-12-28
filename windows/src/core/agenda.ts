@@ -5,7 +5,7 @@
 // uso único da proposta. Texto de conversa, e-mail e evento só entra na tela como texto.
 
 import { ask, type AskResult } from "./ask";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 /** O fuso do dono: o mesmo das tarefas (`TODO_TIME_ZONE` no Rust). */
 export const OWNER_ZONE = "America/Sao_Paulo";

@@ -17,7 +17,7 @@ import {
   senderName,
   type PlanRun,
 } from "../core/mail";
-import { t, tl } from "../i18n/i18n";
+import { t, tl } from "../i18n/runtime";
 
 const runs = new Map<string, PlanRun>();
 const cards = new Map<string, Set<() => void>>();

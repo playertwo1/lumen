@@ -14,7 +14,7 @@ import { formatUserError } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { redrawPreservingFocus } from "../../views/a11y";
 import { clear, h, scrollableRegion, setExpanded } from "../../views/dom";
-import { tl } from "../../i18n/i18n";
+import { tl } from "../../i18n/runtime";
 import {
   AJUDANTES,
   AjudantesBridge,
@@ -45,7 +45,7 @@ import {
   sectionNoticeSlot,
   toggle,
 } from "../ui";
-import { t } from "../../i18n/i18n";
+import { t } from "../../i18n/runtime";
 import { githubContaSection } from "../../settings/github-conta";
 import { GithubContaBridge } from "../../core/github-conta";
 import { prsSection } from "./prs";

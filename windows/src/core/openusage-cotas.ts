@@ -3,7 +3,7 @@
 // e a regra do que a tela mostra em cada caso: ausente, sem resposta, sem contas, ou as janelas. Nunca 0 %
 // no lugar de "não sei": uma janela sem número some, e um estado sem dados diz o que falta.
 
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import { planColor, PLAN_TEXT, resetLabel } from "./plan";
 
 export interface JanelaCotaDto {

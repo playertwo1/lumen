@@ -14,7 +14,7 @@ import {
   t,
   tl,
   onLanguageChange,
-} from "../i18n/i18n";
+} from "../i18n/runtime";
 import { Bridge, onEvent } from "../core/bridge";
 import type { Bindings } from "../core/shortcuts";
 import {

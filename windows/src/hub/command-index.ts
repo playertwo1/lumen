@@ -37,7 +37,7 @@ import {
   type ShortcutId,
 } from "../core/shortcuts";
 import { formatDueLabel, type TodoItem } from "../core/tasks";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import {
   fuzzyMatchDisplay,
   fuzzyScoreNormalized,

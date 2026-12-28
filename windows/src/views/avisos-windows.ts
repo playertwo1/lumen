@@ -23,7 +23,7 @@ import {
 import { resumoTitulo } from "../core/atencao";
 import { State } from "../core/state";
 import { timeAgo } from "../core/time-ago";
-import { language } from "../i18n/i18n";
+import { language } from "../i18n/runtime";
 
 export interface AvisosCardHost {
   openSettings(): void;

@@ -48,7 +48,7 @@ import {
   type TodoShortcutSettings,
   type UpdateTaskInput,
 } from "../core/tasks";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import {
   disclosureButton,
   h,

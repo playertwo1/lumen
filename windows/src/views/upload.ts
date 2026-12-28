@@ -6,7 +6,7 @@ import { createProgressBar } from "../core/progress";
 import { State } from "../core/state";
 import { HOST_OS } from "../core/pills";
 import type { ViewActions, ViewHost } from "./views";
-import { N_, t, tl } from "../i18n/i18n";
+import { N_, t, tl } from "../i18n/runtime";
 
 /** Dashed rounded rect drawn as SVG so the dashes can march like on macOS. */
 function dashedFrame(): SVGSVGElement {

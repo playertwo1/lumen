@@ -13,7 +13,7 @@ import {
 import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { createModalHost, trapFocus } from "../../views/a11y";
-import { t } from "../../i18n/i18n";
+import { t } from "../../i18n/runtime";
 import {
   GoogleBridge,
   IS_TAURI,

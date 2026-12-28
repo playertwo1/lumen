@@ -5,7 +5,7 @@
 // Custo `null` vira "custo desconhecido". Sem timer: lê quando a página abre e depois de cada troca.
 
 import { ask } from "./ask";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 export type JanelaConta = "cinco_horas" | "semanal";
 

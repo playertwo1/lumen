@@ -11,7 +11,7 @@ import {
 } from "../core/update";
 import { userErrorBanner } from "../core/user-error";
 import { h } from "../views/dom";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import { registerUpdatesListener } from "./update-slot";
 import { labeledRow, setSwitch } from "./parts";
 

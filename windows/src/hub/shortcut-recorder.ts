@@ -3,7 +3,7 @@
 
 import { Bridge } from "../core/bridge";
 import { announce, statusBanner } from "../core/live-region";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import { redrawPreservingFocus } from "../views/a11y";
 import { h, setPressed } from "../views/dom";
 import { comboFromKeys } from "./keys";

@@ -45,6 +45,7 @@ Object.defineProperty(globalThis, "localStorage", {
   },
 });
 
+await import("../src/i18n/i18n.ts");
 const { Falas, handleProativoAviso } = await import("../src/core/bom-dia.ts");
 const { CALAR_MS } = await import("../src/core/falas.ts");
 const { IlhaInfo } = await import("../src/core/ilha-info.ts");

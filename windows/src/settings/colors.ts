@@ -10,7 +10,7 @@ import {
 } from "../core/pill-colors";
 import { trapFocus } from "../views/a11y";
 import { h } from "../views/dom";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 /** The palette on screen, if any: there is never more than one. */
 let closeOpen: ((restoreFocus?: boolean) => void) | null = null;

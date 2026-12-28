@@ -4,7 +4,7 @@
 
 import { setPressed, svg, toggleButton } from "./dom";
 import { FlowBridge, dictationModel } from "../core/flow";
-import { tl } from "../i18n/i18n";
+import { tl } from "../i18n/runtime";
 
 const MIC =
   "M12 3.5a3 3 0 0 1 3 3v5a3 3 0 0 1-6 0v-5a3 3 0 0 1 3-3zM6.5 11.5a5.5 5.5 0 0 0 11 0M12 17v3.5";

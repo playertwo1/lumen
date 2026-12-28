@@ -4,7 +4,7 @@
 // Sem timer: a lista é lida quando a página abre e depois de cada ação.
 
 import { ask } from "./ask";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 export type ModoMissao =
   | "somente_na_sessao"

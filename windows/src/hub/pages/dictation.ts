@@ -18,7 +18,7 @@ import {
 } from "../../core/flow";
 import { liveBannerSlot } from "../../core/live-region";
 import { userErrorText } from "../../core/user-error";
-import { t, tl } from "../../i18n/i18n";
+import { t, tl } from "../../i18n/runtime";
 import { preserveFocusAroundRedraw } from "../../views/a11y";
 import { clear, h, setPressed, toggleButton } from "../../views/dom";
 import { glowCard } from "../hero";

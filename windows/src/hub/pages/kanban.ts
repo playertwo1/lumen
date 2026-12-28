@@ -154,7 +154,7 @@ import {
   orbitNote,
   overdueLabel,
 } from "../../core/orbit";
-import { t, tl } from "../../i18n/i18n";
+import { t, tl } from "../../i18n/runtime";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
 import { clear, h, labeledField, scrollableRegion } from "../../views/dom";
 import { orbitConnector } from "../conectar";

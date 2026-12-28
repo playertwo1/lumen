@@ -5,7 +5,7 @@
 
 import { userErrorText } from "../core/user-error";
 import { h } from "../views/dom";
-import { t, tl } from "../i18n/i18n";
+import { t, tl } from "../i18n/runtime";
 import {
   createStatusPill,
   type StatusPillMountOptions,

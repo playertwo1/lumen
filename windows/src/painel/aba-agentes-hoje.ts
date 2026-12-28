@@ -15,7 +15,7 @@ import type { TodayUsage } from "../core/uso-hoje";
 import { messageTime } from "../core/painel";
 import { historyStateLabel, tokensDeHoje } from "../core/aba-agentes-hoje";
 import type { CotaConta, CotaLinha, CotasView } from "../core/openusage-cotas";
-import { t, tl } from "../i18n/i18n";
+import { t, tl } from "../i18n/runtime";
 
 function block(
   title: string,

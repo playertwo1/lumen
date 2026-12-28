@@ -45,7 +45,7 @@ import {
   row,
   select,
 } from "../ui";
-import { t } from "../../i18n/i18n";
+import { t } from "../../i18n/runtime";
 
 export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   page.append(

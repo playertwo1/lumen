@@ -14,7 +14,7 @@ import {
   effective,
   type Bindings,
 } from "../core/shortcuts";
-import { t, tn } from "../i18n/i18n";
+import { t, tn } from "../i18n/runtime";
 import {
   trapFocus,
   wireListbox,

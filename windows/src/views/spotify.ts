@@ -34,7 +34,7 @@ import {
 } from "./now-playing";
 import { createMiniBot } from "../mochi/minibots";
 import { pillDefinition } from "../core/pills";
-import { N_, t, tl } from "../i18n/i18n";
+import { N_, t, tl } from "../i18n/runtime";
 
 function lighter(hex: string, amount: number): string {
   const v = parseInt(hex.replace("#", ""), 16);

@@ -3,7 +3,7 @@
 
 import { h } from "../../views/dom";
 import { redrawPreservingFocus } from "../../views/a11y";
-import { PRODUCT_NAME, t, tl } from "../../i18n/i18n";
+import { PRODUCT_NAME, t, tl } from "../../i18n/runtime";
 import { Bridge } from "../../core/bridge";
 import { userErrorText } from "../../core/user-error";
 import type { VoiceOutput } from "../../core/flow";
