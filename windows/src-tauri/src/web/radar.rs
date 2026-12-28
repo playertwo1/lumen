@@ -137,7 +137,7 @@ pub fn decidir_acesso(
 }
 
 /// O host é um dos bloqueios, ou um subdomínio dele (sem diferenciar maiúsculas).
-fn bloqueado(host: &str, bloqueios: &[String]) -> bool {
+pub(super) fn bloqueado(host: &str, bloqueios: &[String]) -> bool {
     bloqueios
         .iter()
         .map(|b| b.trim().trim_start_matches("*.").to_ascii_lowercase())

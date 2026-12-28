@@ -171,7 +171,7 @@ fn porta_valida(p: &str) -> bool {
     !p.is_empty()
         && p.len() <= 5
         && p.chars().all(|c| c.is_ascii_digit())
-        && p.parse::<u32>().is_ok_and(|n| n <= 65535)
+        && p.parse::<u32>().is_ok_and(|n| (1..=65535).contains(&n))
 }
 
 /// Confere um endereço de página. Só `http` e `https`, sem usuário e senha, com servidor válido.
@@ -217,19 +217,6 @@ fn ip_de(host: &str) -> Option<IpAddr> {
     host.parse::<IpAddr>().ok()
 }
 
-fn ipv4_privado(a: Ipv4Addr) -> bool {
-    let o = a.octets();
-    a.is_private()
-        || a.is_loopback()
-        || a.is_link_local()
-        || a.is_unspecified()
-        || a.is_broadcast()
-        || a.is_documentation()
-        || a.is_multicast()
-        || (o[0] == 100 && (64..=127).contains(&o[1]))
-        || o[0] == 0
-}
-
 /// `localhost`, endereços do próprio computador, da rede local e nomes locais.
 pub fn e_rede_local(host: &str) -> bool {
     if host == "localhost"
@@ -241,21 +228,7 @@ pub fn e_rede_local(host: &str) -> bool {
     {
         return true;
     }
-    match ip_de(host) {
-        Some(IpAddr::V4(a)) => ipv4_privado(a),
-        Some(IpAddr::V6(a)) => match a.to_ipv4_mapped() {
-            Some(v4) => ipv4_privado(v4),
-            None => {
-                let s = a.segments();
-                a.is_loopback()
-                    || a.is_unspecified()
-                    || a.is_multicast()
-                    || (s[0] & 0xfe00) == 0xfc00
-                    || (s[0] & 0xffc0) == 0xfe80
-            }
-        },
-        None => false,
-    }
+    ip_de(host).is_some_and(crate::net::is_private_or_special_ip)
 }
 
 /// O domínio como a lista guarda: o servidor em minúsculas, sem esquema, porta, caminho nem `www.`
@@ -856,5 +829,15 @@ mod tests {
         assert_eq!(ignorar.len(), MAX_IGNORAR_RADAR);
         assert_eq!(ignorar[0], "Banner: frete grátis");
         assert_eq!(ignorar[1].chars().count(), MAX_TEXTO_IGNORAR_RADAR);
+    }
+
+    #[test]
+    fn porta_zero_e_recusada_e_e_rede_local_usa_regra_ssrf_compartilhada() {
+        assert!(analisar_url("https://exemplo.com:0/").is_err());
+        assert!(analisar_url("https://[::1]:0/").is_err());
+        assert!(e_rede_local("64:ff9b::10.0.0.1"));
+        assert!(e_rede_local("64:ff9b:1::93.184.216.34"));
+        assert!(e_rede_local("2002:7f00:0001::1"));
+        assert!(!e_rede_local("64:ff9b::93.184.216.34"));
     }
 }

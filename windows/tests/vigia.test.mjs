@@ -3562,3 +3562,146 @@ test("radar: resposta atrasada de vigia_radar_amostra para URL antiga é descart
     internals.invoke = originalInvoke;
   }
 });
+
+test("radar: mudar Trecho da página invalida leitura em curso e limpa amostra antiga ao criar e ao editar", async () => {
+  const originalInvoke = internals.invoke;
+  let resolveAmostra;
+  let amostraTexto = "AMOSTRA DO TRECHO ANTIGO";
+  const current = view({
+    vigias: [
+      watcher({
+        id: "v-rad-1",
+        kind: "radar",
+        target: "https://exemplo.test/pagina",
+        targetId: "int-1|https://exemplo.test/pagina",
+        radarTrecho: "Preço",
+        ci: null,
+      }),
+    ],
+  });
+
+  internals.invoke = async (cmd) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "vigia_interesses") {
+      return {
+        ativos: [
+          {
+            id: "int-1",
+            tema: "Preços",
+            fonte: "dono",
+            estado: "ativo",
+            desdeMs: 1,
+          },
+        ],
+        sugeridos: [],
+      };
+    }
+    if (cmd === "vigia_radar_amostra") {
+      return await new Promise((resolve) => {
+        const texto = amostraTexto;
+        resolveAmostra = () =>
+          resolve({
+            amostra: texto,
+            isolado: true,
+            motivo: null,
+          });
+      });
+    }
+    return current;
+  };
+
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    // 1. Ao criar: mostra amostra carregada, mudar trecho remove amostra antiga.
+    const kindSel = byRadarFocusKey(page, "vigia-add-kind");
+    kindSel.value = "radar";
+    kindSel.fire("change");
+    await flush();
+
+    const addUrl = byRadarFocusKey(page, "vigia-add-radar-url");
+    addUrl.value = "https://exemplo.test/pagina";
+    addUrl.fire("input");
+    const addTrecho = byRadarFocusKey(page, "vigia-add-radar-trecho");
+    addTrecho.value = "Preço";
+    addTrecho.fire("input");
+
+    byRadarFocusKey(page, "vigia-add-radar-sample").fire("click");
+    await flush();
+    resolveAmostra();
+    await flush();
+    assert.match(page.textContent, /AMOSTRA DO TRECHO ANTIGO/);
+
+    const addTrechoDepois = byRadarFocusKey(page, "vigia-add-radar-trecho");
+    addTrechoDepois.focus();
+    addTrechoDepois.value = "Plano Pro";
+    addTrechoDepois.fire("input");
+    await flush();
+    assert.doesNotMatch(
+      page.textContent,
+      /AMOSTRA DO TRECHO ANTIGO/,
+      "amostra velha some ao mudar o trecho na criação",
+    );
+
+    // 1b. Ao criar: resposta atrasada após mudar trecho em voo é descartada.
+    amostraTexto = "AMOSTRA ATRASADA CRIACAO";
+    byRadarFocusKey(page, "vigia-add-radar-sample").fire("click");
+    await flush();
+    const addTrechoEmVoo = byRadarFocusKey(page, "vigia-add-radar-trecho");
+    addTrechoEmVoo.value = "Outro trecho";
+    addTrechoEmVoo.fire("input");
+    await flush();
+    assert.equal(
+      byRadarFocusKey(page, "vigia-add-radar-sample").disabled,
+      false,
+    );
+    resolveAmostra();
+    await flush();
+    assert.doesNotMatch(page.textContent, /AMOSTRA ATRASADA CRIACAO/);
+
+    // 2. Ao editar: mudar trecho remove amostra antiga e descarta leitura atrasada.
+    byRadarFocusKey(page, "vigia-v-rad-1-edit").fire("click");
+    await flush();
+    amostraTexto = "AMOSTRA EDIT ANTIGA";
+    byRadarFocusKey(page, "vigia-v-rad-1-edit-radar-sample").fire("click");
+    await flush();
+    resolveAmostra();
+    await flush();
+    assert.match(page.textContent, /AMOSTRA EDIT ANTIGA/);
+
+    const editTrechoDepois = byRadarFocusKey(
+      page,
+      "vigia-v-rad-1-edit-radar-trecho",
+    );
+    editTrechoDepois.value = "Novo trecho";
+    editTrechoDepois.fire("input");
+    await flush();
+    assert.doesNotMatch(
+      page.textContent,
+      /AMOSTRA EDIT ANTIGA/,
+      "amostra velha some ao mudar o trecho na edição",
+    );
+
+    amostraTexto = "AMOSTRA ATRASADA EDICAO";
+    byRadarFocusKey(page, "vigia-v-rad-1-edit-radar-sample").fire("click");
+    await flush();
+    const editTrechoEmVoo = byRadarFocusKey(
+      page,
+      "vigia-v-rad-1-edit-radar-trecho",
+    );
+    editTrechoEmVoo.value = "Trecho final";
+    editTrechoEmVoo.fire("input");
+    await flush();
+    assert.equal(
+      byRadarFocusKey(page, "vigia-v-rad-1-edit-radar-sample").disabled,
+      false,
+    );
+    resolveAmostra();
+    await flush();
+    assert.doesNotMatch(page.textContent, /AMOSTRA ATRASADA EDICAO/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});

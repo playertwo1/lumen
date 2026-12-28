@@ -367,15 +367,15 @@ impl Radar {
         zone: &str,
         quiet: Quiet,
         preferencia_inferida_permite: Option<bool>,
-    ) -> Vec<(String, String)> {
+    ) -> Vec<(String, String, Option<String>)> {
         if self.estado.fila.is_empty() {
             return Vec::new();
         }
-        let assuntos: Vec<(String, String)> = self
+        let avisos: Vec<(String, String, Option<String>)> = self
             .estado
             .fila
             .iter()
-            .map(|a| (a.id.clone(), a.assunto.clone()))
+            .map(|a| (a.id.clone(), a.assunto.clone(), a.alvo_opaco.clone()))
             .collect();
         let interesses: Vec<Interesse> =
             self.registros.iter().map(|r| r.interesse.clone()).collect();
@@ -390,10 +390,10 @@ impl Radar {
         let saem = soltar_radar(&mut self.estado, doser, &amb, zone, quiet);
         saem.into_iter()
             .filter_map(|chave| {
-                assuntos
+                avisos
                     .iter()
-                    .find(|(id, _)| *id == chave)
-                    .map(|(_, assunto)| (chave, assunto.clone()))
+                    .find(|(id, _, _)| *id == chave)
+                    .map(|(_, assunto, alvo)| (chave, assunto.clone(), alvo.clone()))
             })
             .collect()
     }
@@ -776,6 +776,8 @@ struct AvisoGuardado {
     vence_ms: Option<i64>,
     resolvido: bool,
     criado_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alvo_opaco: Option<String>,
 }
 
 /// Formato do arquivo. Campo ausente vira o padrão, então um arquivo mais antigo ainda carrega.
@@ -799,6 +801,7 @@ fn aviso_guardado(a: &Aviso) -> AvisoGuardado {
         vence_ms: a.vence_ms,
         resolvido: a.resolvido,
         criado_ms: a.criado_ms,
+        alvo_opaco: a.alvo_opaco.clone(),
     }
 }
 
@@ -812,7 +815,7 @@ fn aviso_do_arquivo(g: AvisoGuardado) -> Aviso {
         resolvido: g.resolvido,
         criado_ms: g.criado_ms,
         tipo_alerta: None,
-        alvo_opaco: None,
+        alvo_opaco: g.alvo_opaco,
     }
 }
 
@@ -1096,13 +1099,51 @@ mod tests {
             .unwrap();
         assert_eq!(r.recusados, vec![recusado.clone()]);
         r.estado.vistas.push(hash_id("rad", "troca-1"));
+        let mut aviso_com_alvo = aviso_do_tema(&hash_id("rad", "troca-1"), TEMA);
+        aviso_com_alvo.alvo_opaco = Some(hash_id("radsrc", "src-sintetico-1"));
+        r.estado.fila.push(aviso_com_alvo);
         r.estado
             .fila
-            .push(aviso_do_tema(&hash_id("rad", "troca-1"), TEMA));
+            .push(aviso_do_tema(&hash_id("rad", "troca-2"), TEMA));
         assert!(salvar_em(&dir, &r));
+        let raw = std::fs::read_to_string(dir.join(ARQUIVO_RADAR)).unwrap();
+        assert!(raw.contains("alvoOpaco"));
+        // Sem alvo_opaco o campo é omitido no JSON, mantendo compatibilidade com arquivos antigos.
+        assert_eq!(raw.matches("alvoOpaco").count(), 1);
         let volta = carregar_de(&dir);
         assert_eq!(volta, r);
         assert_eq!(volta.publico(), r.publico());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn arquivo_antigo_sem_alvo_opaco_carrega_como_none_e_soltar_preserva_alvo() {
+        let dir = pasta("aviso-legado");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut r = Radar::default();
+        r.adicionar_do_dono(TEMA, AGORA).unwrap();
+        let assunto = id_do_assunto(TEMA);
+        let json = format!(
+            r#"{{"interesses":[{{"tema":"{TEMA}","sugerido":false,"aceito":true,"ignorado":false,"desdeMs":{AGORA}}}],"recusados":[],"vistas":[],"fila":[{{"id":"rad-legado","assuntoId":"{assunto}","prioridade":"media","ePedidoDeAprovacao":false,"venceMs":null,"resolvido":false,"criadoMs":{AGORA}}}]}}"#
+        );
+        std::fs::write(dir.join(ARQUIVO_RADAR), json).unwrap();
+        let mut carregado = carregar_de(&dir);
+        assert_eq!(carregado.estado.fila.len(), 1);
+        assert_eq!(carregado.estado.fila[0].alvo_opaco, None);
+
+        let mut doser = Doser::default();
+        let modos = Modos::default();
+        let soltos = carregado.soltar_avisos_com_preferencia(
+            &mut doser,
+            &modos,
+            Contexto::Normal,
+            AGORA,
+            10 * 60,
+            crate::proativo::dose::tests::ZONE,
+            crate::agenda::plano::QUIET,
+            None,
+        );
+        assert_eq!(soltos, vec![("rad-legado".into(), assunto, None)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

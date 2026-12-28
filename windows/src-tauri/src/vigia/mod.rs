@@ -299,11 +299,7 @@ fn extract_memory_notes(bloco: Option<&str>) -> Vec<String> {
 }
 
 impl BeforeBrief {
-    fn from_context(at_ms: i64, ctx: &Context) -> Self {
-        Self::from_context_com_geracao(at_ms, ctx, 0)
-    }
-
-    fn from_context_com_geracao(at_ms: i64, ctx: &Context, memoria_geracao: u64) -> Self {
+    fn from_context(at_ms: i64, ctx: &Context, memoria_geracao: u64) -> Self {
         let chats = ctx
             .chats
             .iter()
@@ -448,16 +444,9 @@ impl BriefFeed {
         self.recent_alerts.truncate(MAX_ALERT_BRIEFS);
     }
 
-    fn record_before(&mut self, at_ms: i64, ctx: &Context) {
-        let geracao = crate::proativo::memoria_hub::geracao_do_app();
-        self.record_before_com_geracao(at_ms, ctx, geracao);
-    }
-
-    fn record_before_com_geracao(&mut self, at_ms: i64, ctx: &Context, memoria_geracao: u64) {
-        self.recent_befores.insert(
-            0,
-            BeforeBrief::from_context_com_geracao(at_ms, ctx, memoria_geracao),
-        );
+    fn record_before(&mut self, at_ms: i64, ctx: &Context, memoria_geracao: u64) {
+        self.recent_befores
+            .insert(0, BeforeBrief::from_context(at_ms, ctx, memoria_geracao));
         self.recent_befores.truncate(MAX_BEFORE_BRIEFS);
     }
 
@@ -1433,6 +1422,20 @@ pub(crate) fn processar_leitura_radar_com_trecho(
     }
 }
 
+fn vigia_para_aviso<'a>(
+    vigias: &'a [Vigia],
+    interest_id: &str,
+    alvo_opaco: Option<&str>,
+) -> Option<&'a Vigia> {
+    vigias.iter().find(|v| {
+        v.kind == Kind::Radar
+            && estado::parse_radar_target(&v.target)
+                .ok()
+                .is_some_and(|(id, _)| id == interest_id)
+            && alvo_opaco.is_none_or(|alvo| hash_id("radsrc", &hash_id("src", &v.id)) == alvo)
+    })
+}
+
 /// Drena avisos prontos de `EstadoRadar.fila` usando `vigia::radar::soltar` e injeta os itens
 /// liberados em `out.released` e `out.fired` para entrega pelo `proativo::broker`.
 #[allow(clippy::too_many_arguments)]
@@ -1451,6 +1454,17 @@ pub(crate) fn drenar_radar_para_saida(
     if antes == 0 {
         return false;
     }
+    // Descarta avisos órfãos (interesse corrigido/removido ou vigia apagado) para não travar a fila nem gastar dose.
+    let mut fila = std::mem::take(&mut radar.estado.fila);
+    fila.retain(|a| {
+        radar.id_por_assunto(&a.assunto).is_some_and(|interest_id| {
+            vigia_para_aviso(vigias, &interest_id, a.alvo_opaco.as_deref()).is_some()
+        })
+    });
+    radar.estado.fila = fila;
+    if radar.estado.fila.is_empty() {
+        return radar.estado.fila.len() != antes;
+    }
     let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
     let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
     let preferencia = crate::proativo::politica::with_policy(|p| {
@@ -1466,16 +1480,11 @@ pub(crate) fn drenar_radar_para_saida(
         quiet,
         preferencia,
     );
-    for (chave, assunto_id) in liberados {
+    for (chave, assunto_id, alvo_opaco) in liberados {
         let Some(interest_id) = radar.id_por_assunto(&assunto_id) else {
             continue;
         };
-        let Some(v) = vigias.iter().find(|v| {
-            v.kind == Kind::Radar
-                && estado::parse_radar_target(&v.target)
-                    .ok()
-                    .is_some_and(|(id, _)| id == interest_id)
-        }) else {
+        let Some(v) = vigia_para_aviso(vigias, &interest_id, alvo_opaco.as_deref()) else {
             continue;
         };
         out.released.push(Pend {
@@ -1633,13 +1642,47 @@ fn guardar_leitura_pr(
     rt.pr_triagens.insert(lido.id.clone(), triagem);
 }
 
-fn esquecer_pr_novos(rt: &mut Runtime, released: &[Pend], retained_alert_whos: &BTreeSet<String>) {
+fn limpar_mapa_alertas<V>(
+    mapa: &mut HashMap<String, V>,
+    released: &[Pend],
+    retained_alert_whos: &BTreeSet<String>,
+) {
     for p in released
         .iter()
         .filter(|p| p.what == What::Alert && !retained_alert_whos.contains(&p.who))
     {
-        rt.pr_novos.remove(&p.who);
+        mapa.remove(&p.who);
     }
+}
+
+fn esquecer_pr_novos(rt: &mut Runtime, released: &[Pend], retained_alert_whos: &BTreeSet<String>) {
+    limpar_mapa_alertas(&mut rt.pr_novos, released, retained_alert_whos);
+}
+
+fn esquecer_radar_changes(
+    rt: &mut Runtime,
+    released: &[Pend],
+    retained_alert_whos: &BTreeSet<String>,
+) {
+    limpar_mapa_alertas(&mut rt.radar_changes, released, retained_alert_whos);
+}
+
+fn allowed_alert_pends(plan: &broker::VigiaPlan) -> Vec<Pend> {
+    let pr_alert_items = plan
+        .desktop_pr_plan
+        .as_deref()
+        .map(|p| p.alert_items.as_slice())
+        .unwrap_or(&[]);
+    if plan.alerts == 0 && plan.disabled == 0 && pr_alert_items.is_empty() {
+        return Vec::new();
+    }
+    let mut allowed_pends = Vec::with_capacity(
+        plan.alert_items.len() + pr_alert_items.len() + plan.disabled_items.len(),
+    );
+    allowed_pends.extend(plan.alert_items.iter().cloned());
+    allowed_pends.extend(pr_alert_items.iter().cloned());
+    allowed_pends.extend(plan.disabled_items.iter().cloned());
+    allowed_pends
 }
 
 /// Máximo de avisos separados por repositório em uma entrega; o resto vira uma linha só.
@@ -2422,6 +2465,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         {
             let mut rt = runtime();
             esquecer_pr_novos(&mut rt, &out.released, &plan.retained_alert_whos);
+            esquecer_radar_changes(&mut rt, &out.released, &plan.retained_alert_whos);
             if anotar_nao_entregues(&mut rt.state, &out.released, now) {
                 persist(&rt.state);
             }
@@ -2444,14 +2488,17 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         ),
         None => (None, None, None),
     };
-    let lines = if plan.alerts > 0 || plan.disabled > 0 {
-        let mut allowed_pends = plan.alert_items.clone();
-        allowed_pends.extend(plan.disabled_items.iter().cloned());
-        alert_lines(&allowed_pends)
-    } else {
+    let allowed_pends = allowed_alert_pends(&plan);
+    let lines = if allowed_pends.is_empty() {
         Vec::new()
+    } else {
+        alert_lines(&allowed_pends)
     };
-    esquecer_pr_novos(&mut runtime(), &out.released, &plan.retained_alert_whos);
+    {
+        let mut rt = runtime();
+        esquecer_pr_novos(&mut rt, &out.released, &plan.retained_alert_whos);
+        esquecer_radar_changes(&mut rt, &out.released, &plan.retained_alert_whos);
+    }
     let computed_befores: Vec<(Context, Vec<String>, Vec<String>, u64)> = plan
         .befores
         .iter()
@@ -2504,7 +2551,7 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
             rt.feed.record_alerts(now, &lines);
         }
         for (ctx, _, _, mem_gen) in &computed_befores {
-            rt.feed.record_before_com_geracao(now, ctx, *mem_gen);
+            rt.feed.record_before(now, ctx, *mem_gen);
         }
         for ((ctx, _, _), prepared_count) in computed_afters.iter().zip(after_prepared_counts) {
             rt.feed.record_after(now, ctx, prepared_count);
@@ -4451,6 +4498,15 @@ pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result
     rt.radar_changes.remove(&id);
     rt.radar_last_text.remove(&id);
     drop(rt);
+    let alvo = hash_id("radsrc", &hash_id("src", &id));
+    interesses::com_radar_mut(|radar| {
+        let antes = radar.estado.fila.len();
+        radar
+            .estado
+            .fila
+            .retain(|a| a.alvo_opaco.as_deref() != Some(alvo.as_str()));
+        ((), radar.estado.fila.len() != antes)
+    });
     Ok(current_view())
 }
 
@@ -5019,6 +5075,7 @@ mod tests {
                     }],
                     ..Context::default()
                 },
+                0,
             );
         }
         assert_eq!(feed.recent_alerts.len(), MAX_ALERT_BRIEFS);
@@ -5120,7 +5177,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             memoria_bloco: Some(bloco.into()),
             ..Context::default()
         };
-        let brief = BeforeBrief::from_context(4_000, &ctx);
+        let brief = BeforeBrief::from_context(4_000, &ctx, 0);
         assert_eq!(
             brief.memoria_notas,
             vec![
@@ -5133,13 +5190,13 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             assert!(!nota.contains("</memoria_pessoal>"));
         }
 
-        let empty_brief = BeforeBrief::from_context(4_001, &Context::default());
+        let empty_brief = BeforeBrief::from_context(4_001, &Context::default(), 0);
         assert!(empty_brief.memoria_notas.is_empty());
 
         // O feed guarda BeforeBrief apenas em memória; `State` e `SummaryBrief` nunca gravam notas.
         let mut feed = BriefFeed::default();
         feed.record_summary(1_000, Counts::default());
-        feed.record_before(4_000, &ctx);
+        feed.record_before(4_000, &ctx, 0);
         let summary_json = serde_json::to_string(feed.latest_summary.as_ref().unwrap()).unwrap();
         assert!(!summary_json.contains("Carla Mendes"));
         assert!(!summary_json.contains("memoriaNotas"));
@@ -7235,7 +7292,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             ..Context::default()
         };
         let mut feed = BriefFeed::default();
-        feed.record_before_com_geracao(1_000, &ctx, 7);
+        feed.record_before(1_000, &ctx, 7);
         assert_eq!(feed.recent_befores[0].memoria_geracao, 7);
         assert_eq!(
             feed.recent_befores[0].memoria_notas,
@@ -7250,5 +7307,490 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         feed.invalidar_memoria_se_mudou(8);
         assert!(feed.recent_befores[0].memoria_notas.is_empty());
         assert_eq!(feed.recent_befores[0].title, "Alinhamento");
+    }
+
+    #[test]
+    fn radar_duas_fontes_mesmo_interesse_ciclo_e_silencio_com_persistencia_agrupam_sem_colapsar() {
+        use crate::agenda::plano::QUIET;
+        use crate::vigia::interesses::{carregar_de, salvar_em, Acao, PedidoInteresse, Radar};
+        use crate::web::radar::Perfil;
+
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-vigia-radar-duas-fontes-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let url_a = "https://a.exemplo.test/release";
+        let url_b = "https://b.exemplo.test/blog";
+        let ler_ok = Decisao::Ler {
+            perfil: Perfil::Pessoal,
+        };
+        let t0 = crate::tasks::model::utc_ms_from_local(2026, 12, 15, 10, 0, ZONE);
+
+        let mut radar = Radar::default();
+        let interest_id = radar.adicionar_do_dono("Lançamento do Parser", t0).unwrap();
+
+        let make_vigia = |id: &str, url: &str| Vigia {
+            id: id.into(),
+            kind: Kind::Radar,
+            target: estado::format_radar_target(&interest_id, url).unwrap(),
+            interval_min: 30,
+            enabled: true,
+            ..Vigia::default()
+        };
+
+        // ── Parte 1: duas fontes do mesmo interesse mudam no mesmo ciclo (sem silêncio) ──
+        let mut state = State::default();
+        state.vigias.push(make_vigia("vg-r1", url_a));
+        state.vigias.push(make_vigia("vg-r2", url_b));
+        let modos = Modos::default();
+        let mut doser = Doser::default();
+
+        // Referência inicial nas duas fontes.
+        let mut g_init = Gathered::default();
+        for (idx, txt) in ["Versão 1.0 em preparação", "Versão 1.0 em preparação"]
+            .into_iter()
+            .enumerate()
+        {
+            let (rr, _, _, _) = processar_leitura_radar_com_trecho(
+                &state.vigias[idx],
+                &ler_ok,
+                &Leitura::Ok(txt.into()),
+                None,
+                &[],
+                &mut radar,
+                &modos,
+                Contexto::Normal,
+                t0,
+                ZONE,
+            );
+            g_init
+                .readings
+                .insert(state.vigias[idx].id.clone(), Reading::Radar(rr));
+        }
+        motor::tick(
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: t0,
+                zone: ZONE,
+                quiet: QUIET,
+            },
+            &g_init,
+        );
+
+        // Mudança simultânea no mesmo ciclo com textos divergentes.
+        let t1 = t0 + 30 * estado::MIN_MS;
+        let mut radar_changes = HashMap::new();
+        let mut g_mud = Gathered::default();
+        let leituras_t1 = [
+            (url_a, "Versão 2.0 lançada hoje"),
+            (url_b, "Versão 2.0 adiada para amanhã"),
+        ];
+        for (idx, (url, txt)) in leituras_t1.into_iter().enumerate() {
+            let (rr, _, changed, trecho) = processar_leitura_radar_com_trecho(
+                &state.vigias[idx],
+                &ler_ok,
+                &Leitura::Ok(txt.into()),
+                Some("Versão 1.0 em preparação"),
+                &[],
+                &mut radar,
+                &modos,
+                Contexto::Normal,
+                t1,
+                ZONE,
+            );
+            assert!(changed);
+            if let Some(excerpt) = trecho {
+                radar_changes.insert(
+                    state.vigias[idx].id.clone(),
+                    RadarChangeMeta {
+                        source_url: url.into(),
+                        excerpt,
+                        lido_em_ms: t1,
+                    },
+                );
+            }
+            g_mud
+                .readings
+                .insert(state.vigias[idx].id.clone(), Reading::Radar(rr));
+        }
+        let mut out = motor::tick(
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: t1,
+                zone: ZONE,
+                quiet: QUIET,
+            },
+            &g_mud,
+        );
+        assert!(drenar_radar_para_saida(
+            &mut radar,
+            &state.vigias,
+            &mut doser,
+            &modos,
+            Contexto::Normal,
+            t1,
+            ZONE,
+            QUIET,
+            &mut out,
+        ));
+        assert_eq!(out.released.len(), 2);
+        let whos: BTreeSet<&str> = out.released.iter().map(|p| p.who.as_str()).collect();
+        assert_eq!(whos, BTreeSet::from(["vg-r1", "vg-r2"]));
+
+        let mut pr_novos = HashMap::new();
+        let lines = alert_lines_from_parts(
+            &out.released,
+            &state.vigias,
+            &HashMap::new(),
+            &mut radar_changes,
+            &mut pr_novos,
+            |id| radar.tema_por_id(id).map(str::to_string),
+        );
+        assert_eq!(lines.len(), 1);
+        match &lines[0] {
+            AlertLine::RadarAgrupado {
+                links,
+                divergencias,
+                ..
+            } => {
+                assert_eq!(links.len(), 2);
+                assert!(links.contains(&url_a.to_string()));
+                assert!(links.contains(&url_b.to_string()));
+                assert!(divergencias
+                    .iter()
+                    .any(|d| d.contains("adiada para amanhã")));
+            }
+            outra => panic!("esperava RadarAgrupado, veio {outra:?}"),
+        }
+        assert!(radar_changes.is_empty());
+
+        // ── Parte 2: com silêncio ligado, persiste e recarrega radar.json antes de soltar ──
+        let t2 = t1 + 3 * 3_600_000;
+        let silencio = Modos {
+            silencio_inicio_min: Some(9 * 60),
+            silencio_fim_min: Some(15 * 60),
+            ..Modos::default()
+        };
+        let mut g_sil = Gathered::default();
+        let leituras_t2 = [
+            (url_a, "Versão 3.0 publicada agora"),
+            (url_b, "Versão 3.0 cancelada nesta semana"),
+        ];
+        for (idx, (url, txt)) in leituras_t2.into_iter().enumerate() {
+            let (rr, _, changed, trecho) = processar_leitura_radar_com_trecho(
+                &state.vigias[idx],
+                &ler_ok,
+                &Leitura::Ok(txt.into()),
+                Some(leituras_t1[idx].1),
+                &[],
+                &mut radar,
+                &silencio,
+                Contexto::Normal,
+                t2,
+                ZONE,
+            );
+            assert!(changed);
+            if let Some(excerpt) = trecho {
+                radar_changes.insert(
+                    state.vigias[idx].id.clone(),
+                    RadarChangeMeta {
+                        source_url: url.into(),
+                        excerpt,
+                        lido_em_ms: t2,
+                    },
+                );
+            }
+            g_sil
+                .readings
+                .insert(state.vigias[idx].id.clone(), Reading::Radar(rr));
+        }
+        let mut out_sil = motor::tick(
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: t2,
+                zone: ZONE,
+                quiet: QUIET,
+            },
+            &g_sil,
+        );
+        assert!(!drenar_radar_para_saida(
+            &mut radar,
+            &state.vigias,
+            &mut doser,
+            &silencio,
+            Contexto::Normal,
+            t2,
+            ZONE,
+            QUIET,
+            &mut out_sil,
+        ));
+        assert!(out_sil.released.is_empty());
+        assert_eq!(radar.estado.fila.len(), 2);
+
+        assert!(salvar_em(&dir, &radar));
+        let mut recarregado = carregar_de(&dir);
+        assert_eq!(recarregado.estado.fila.len(), 2);
+
+        // Solta após o fim do silêncio.
+        let t3 = crate::tasks::model::utc_ms_from_local(2026, 12, 15, 16, 0, ZONE);
+        let mut out_pos = Out::default();
+        assert!(drenar_radar_para_saida(
+            &mut recarregado,
+            &state.vigias,
+            &mut doser,
+            &Modos::default(),
+            Contexto::Normal,
+            t3,
+            ZONE,
+            QUIET,
+            &mut out_pos,
+        ));
+        assert!(recarregado.estado.fila.is_empty());
+        assert_eq!(out_pos.released.len(), 2);
+        let whos_pos: BTreeSet<&str> = out_pos.released.iter().map(|p| p.who.as_str()).collect();
+        assert_eq!(whos_pos, BTreeSet::from(["vg-r1", "vg-r2"]));
+
+        let lines_pos = alert_lines_from_parts(
+            &out_pos.released,
+            &state.vigias,
+            &HashMap::new(),
+            &mut radar_changes,
+            &mut pr_novos,
+            |id| recarregado.tema_por_id(id).map(str::to_string),
+        );
+        assert_eq!(lines_pos.len(), 1);
+        match &lines_pos[0] {
+            AlertLine::RadarAgrupado {
+                links,
+                divergencias,
+                ..
+            } => {
+                assert_eq!(links.len(), 2);
+                assert!(links.contains(&url_a.to_string()));
+                assert!(links.contains(&url_b.to_string()));
+                assert!(divergencias
+                    .iter()
+                    .any(|d| d.contains("cancelada nesta semana")));
+            }
+            outra => panic!("esperava RadarAgrupado após recarga, veio {outra:?}"),
+        }
+        assert!(radar_changes.is_empty());
+
+        // ── Parte 3: aviso órfão (vigia apagado ou interesse corrigido) não trava a fila ──
+        let t4 = t3 + 3 * 3_600_000;
+        let (rr_orf, _, _, _) = processar_leitura_radar_com_trecho(
+            &state.vigias[0],
+            &ler_ok,
+            &Leitura::Ok("Versão 4.0".into()),
+            Some("Versão 3.0 publicada agora"),
+            &[],
+            &mut recarregado,
+            &silencio,
+            Contexto::Normal,
+            t4,
+            ZONE,
+        );
+        assert!(matches!(
+            rr_orf,
+            RadarReading::Comparado { mudou: true, .. }
+        ));
+        assert_eq!(recarregado.estado.fila.len(), 1);
+        // Apaga o vigia `vg-r1`: o aviso órfão é limpo e não consome a janela do Doser.
+        state.vigias.retain(|v| v.id != "vg-r1");
+        let mut out_orf = Out::default();
+        assert!(drenar_radar_para_saida(
+            &mut recarregado,
+            &state.vigias,
+            &mut doser,
+            &Modos::default(),
+            Contexto::Normal,
+            t4,
+            ZONE,
+            QUIET,
+            &mut out_orf,
+        ));
+        assert!(out_orf.released.is_empty());
+        assert!(recarregado.estado.fila.is_empty());
+
+        // Corrigir o interesse enquanto há aviso pendente de `vg-r2` também não trava a fila.
+        let (rr_corr, _, _, _) = processar_leitura_radar_com_trecho(
+            &state.vigias[0],
+            &ler_ok,
+            &Leitura::Ok("Versão 4.0 no blog".into()),
+            Some("Versão 3.0 cancelada nesta semana"),
+            &[],
+            &mut recarregado,
+            &silencio,
+            Contexto::Normal,
+            t4 + 1_000,
+            ZONE,
+        );
+        assert!(matches!(
+            rr_corr,
+            RadarReading::Comparado { mudou: true, .. }
+        ));
+        recarregado
+            .agir(
+                &PedidoInteresse {
+                    id: interest_id.clone(),
+                    acao: Acao::Corrigir,
+                    novo_tema: Some("Parser Corrigido".into()),
+                },
+                t4 + 2_000,
+            )
+            .unwrap();
+        let novo_id = interesses::id_do_interesse("Parser Corrigido");
+        reassociar_vigias_radar_em(&mut state, &interest_id, &novo_id);
+        let mut out_corr = Out::default();
+        assert!(!drenar_radar_para_saida(
+            &mut recarregado,
+            &state.vigias,
+            &mut doser,
+            &Modos::default(),
+            Contexto::Normal,
+            t4 + 3_000,
+            ZONE,
+            QUIET,
+            &mut out_corr,
+        ));
+        assert!(recarregado.estado.fila.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn radar_changes_e_pr_desktop_plan_limpam_sem_perder_retidos_nem_antes_de_alert_lines() {
+        let now = 1_700_000_000_000;
+        let mut rt = Runtime {
+            state: State::default(),
+            events: Vec::new(),
+            events_ms: 0,
+            ci: HashMap::new(),
+            pr_triagens: HashMap::new(),
+            pr_novos: HashMap::new(),
+            radar_status: HashMap::new(),
+            radar_changes: HashMap::new(),
+            radar_last_text: HashMap::new(),
+            last_topic_mine_ms: 0,
+            feed: BriefFeed::default(),
+            builds_ok: 0,
+            builds_failed: 0,
+        };
+        rt.radar_changes.insert(
+            "vg-r-retido".into(),
+            RadarChangeMeta {
+                source_url: "https://a.exemplo.test/1".into(),
+                excerpt: "Retido no silêncio".into(),
+                lido_em_ms: now,
+            },
+        );
+        rt.radar_changes.insert(
+            "vg-r-bloqueado".into(),
+            RadarChangeMeta {
+                source_url: "https://b.exemplo.test/2".into(),
+                excerpt: "Bloqueado pela política".into(),
+                lido_em_ms: now,
+            },
+        );
+        let released = vec![
+            Pend {
+                key: "k-ret".into(),
+                what: What::Alert,
+                who: "vg-r-retido".into(),
+                at_ms: now,
+                start_ms: 0,
+            },
+            Pend {
+                key: "k-blk".into(),
+                what: What::Alert,
+                who: "vg-r-bloqueado".into(),
+                at_ms: now,
+                start_ms: 0,
+            },
+        ];
+        let retained = BTreeSet::from(["vg-r-retido".to_string()]);
+        esquecer_radar_changes(&mut rt, &released, &retained);
+        assert!(rt.radar_changes.contains_key("vg-r-retido"));
+        assert!(!rt.radar_changes.contains_key("vg-r-bloqueado"));
+
+        // Quando o lote misto envia resumo por SelfChat e alertas de PR via `desktop_pr_plan`,
+        // `allowed_alert_pends` precisa incluir `desktop_pr_plan.alert_items` para `alert_lines`
+        // rodar ANTES de `esquecer_pr_novos`.
+        let vigias = vec![Vigia {
+            id: "vg-pr-1".into(),
+            kind: Kind::PrStatus,
+            target: "dono/piloto".into(),
+            enabled: true,
+            ..Vigia::default()
+        }];
+        rt.pr_novos.insert(
+            "vg-pr-1".into(),
+            coletar_eventos_pr(
+                &triagem_sintetica(vec![pr_sintetica(
+                    42,
+                    crate::github_triagem::EstadoPr::Aberta,
+                    crate::github_triagem::Checks::Vermelho,
+                    crate::github::ReviewState::Approved,
+                    None,
+                    Some("deadbeef"),
+                )]),
+                now,
+            ),
+        );
+        let pr_pend = Pend {
+            key: "a-pr-42".into(),
+            what: What::Alert,
+            who: "vg-pr-1".into(),
+            at_ms: now,
+            start_ms: 0,
+        };
+        let plan = broker::VigiaPlan {
+            surface: Some(Surface::SelfChat),
+            deliver_summary: true,
+            alerts: 0,
+            alert_items: Vec::new(),
+            disabled: 0,
+            disabled_items: Vec::new(),
+            befores: Vec::new(),
+            afters: Vec::new(),
+            skipped: Vec::new(),
+            allow_toast: false,
+            desktop_pr_plan: Some(Box::new(broker::VigiaPlan {
+                surface: Some(Surface::Island),
+                deliver_summary: false,
+                alerts: 1,
+                alert_items: vec![pr_pend.clone()],
+                disabled: 0,
+                disabled_items: Vec::new(),
+                befores: Vec::new(),
+                afters: Vec::new(),
+                skipped: Vec::new(),
+                allow_toast: true,
+                desktop_pr_plan: None,
+                retained_alert_whos: BTreeSet::new(),
+            })),
+            retained_alert_whos: BTreeSet::new(),
+        };
+        let allowed = allowed_alert_pends(&plan);
+        assert_eq!(allowed.len(), 1);
+        let lines = alert_lines_from_parts(
+            &allowed,
+            &vigias,
+            &HashMap::new(),
+            &mut rt.radar_changes,
+            &mut rt.pr_novos,
+            |_| None,
+        );
+        assert!(matches!(
+            lines.as_slice(),
+            [AlertLine::PrEvent { pr_number: 42, .. }]
+        ));
+        esquecer_pr_novos(&mut rt, &[pr_pend], &plan.retained_alert_whos);
+        assert!(rt.pr_novos.is_empty());
     }
 }

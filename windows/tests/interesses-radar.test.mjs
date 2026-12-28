@@ -704,3 +704,60 @@ test("Corrigir: erro fica junto da linha e não perde o texto digitado", async (
   assert.equal(inputDepois.getAttribute("aria-invalid"), "true");
   assert.equal(inputDepois.getAttribute("aria-describedby"), errEl.id);
 });
+
+test("Corrigir: quando o backend troca o id na resposta, foca o botão Corrigir do novo interesse", async () => {
+  const { host } = await montar(
+    {
+      ativos: [ativo({ id: "int-1", tema: "Tema antigo" })],
+      sugeridos: [sugerido({ id: "int-2", tema: "Sugestão antiga" })],
+    },
+    {
+      vigia_interesse_acao: ({ pedido }) => {
+        if (pedido.id === "int-1") {
+          return {
+            ativos: [ativo({ id: "int-novo-99", tema: pedido.novoTema })],
+            sugeridos: [sugerido({ id: "int-2", tema: "Sugestão antiga" })],
+          };
+        }
+        return {
+          ativos: [ativo({ id: "int-novo-99", tema: "Tema novo" })],
+          sugeridos: [sugerido({ id: "int-sug-100", tema: pedido.novoTema })],
+        };
+      },
+    },
+  );
+
+  host.querySelector('[data-focus-key="radar-int-1-corrigir"]').fire("click");
+  await flush();
+  const inputAtivo = host.querySelector(
+    '[data-focus-key="radar-int-1-tema-input"]',
+  );
+  inputAtivo.focus();
+  inputAtivo.value = "Tema novo";
+  inputAtivo.fire("input");
+  inputAtivo.fire("keydown", { key: "Enter" });
+  await flush();
+
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "radar-int-novo-99-corrigir",
+    "foca o botão Corrigir do novo id do interesse ativo",
+  );
+
+  host.querySelector('[data-focus-key="radar-int-2-corrigir"]').fire("click");
+  await flush();
+  const inputSug = host.querySelector(
+    '[data-focus-key="radar-int-2-tema-input"]',
+  );
+  inputSug.focus();
+  inputSug.value = "Sugestão nova";
+  inputSug.fire("input");
+  inputSug.fire("keydown", { key: "Enter" });
+  await flush();
+
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "radar-int-sug-100-corrigir",
+    "foca o botão Corrigir do novo id do interesse sugerido",
+  );
+});

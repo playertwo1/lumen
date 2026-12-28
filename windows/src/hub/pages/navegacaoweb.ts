@@ -111,6 +111,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   let radarBloqueiosTexto = "";
   let radarIgnorarTexto = "";
   let radarTouched = false;
+  let radarSeq = 0;
   let salvandoRadar = false;
   let radarError = "";
   let radarStatus = "";
@@ -240,6 +241,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   async function salvarRadarConfig() {
     if (salvandoRadar || left) return;
     salvandoRadar = true;
+    radarSeq += 1;
     radarError = "";
     radarStatus = "";
     resetBannerDedupe("navegacaoweb-radar-error", "assertive");
@@ -900,8 +902,9 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
   };
 
   show(await WebBridge.config());
+  const radarLoadSeq = radarSeq;
   void WebBridge.radarConfig().then((r) => {
-    if (left) return;
+    if (left || radarLoadSeq !== radarSeq || salvandoRadar) return;
     if (r.ok && r.value !== undefined) {
       radarConfig = radarConfigDe(r.value);
       if (!radarTouched) {

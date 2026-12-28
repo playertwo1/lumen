@@ -839,18 +839,6 @@ pub const ARQUIVO: &str = "memoria.lumen";
 /// A única linha de log deste módulo. Não traz conteúdo nem chave.
 pub const LOG_BLOQUEADO: &str = "proativo: memória bloqueada";
 
-/// Confere cabeçalho e tamanho mínimo de um arquivo `memoria.lumen` (magic + nonce + tag GCM).
-pub fn parece_arquivo_valido(bytes: &[u8]) -> bool {
-    bytes.len() >= MAGIC.len() + crate::sealed_store::NONCE_LEN + 16 && bytes.starts_with(MAGIC)
-}
-
-/// Decifra um arquivo `memoria.lumen` (ex.: backup) usando a chave vinda de `fonte`.
-pub fn decifrar_estado(bytes: &[u8], fonte: &dyn FonteDeChave) -> Option<Estado> {
-    let chave = fonte.ler().ok().flatten()?;
-    let plain = crate::sealed_store::open_sealed(MAGIC, &chave, bytes)?;
-    serde_json::from_slice(&plain).ok()
-}
-
 /// De onde vem a chave da memória. Produção: Credential Manager. Testes: memória.
 pub trait FonteDeChave {
     /// `Ok(Some)`: a chave guardada. `Ok(None)`: o cofre diz com certeza que não há chave.

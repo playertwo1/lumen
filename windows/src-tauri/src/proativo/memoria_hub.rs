@@ -830,17 +830,8 @@ impl Vivo {
             .collect()
     }
 
-    /// Lê todas as memórias ativas (não esquecidas, não expiradas) sem criar chave se não há arquivo.
-    pub fn ler_ativas(
-        &mut self,
-        arquivo_existe: bool,
-        abrir: impl FnOnce() -> Cofre,
-        agora_ms: i64,
-    ) -> Vec<Memoria> {
-        self.ler_ativas_e_fontes(arquivo_existe, abrir, agora_ms).0
-    }
-
-    /// Lê as memórias ativas e o mapa de fontes desligadas na mesma leitura do cofre.
+    /// Lê as memórias ativas e o mapa de fontes desligadas na mesma leitura do cofre,
+    /// sem criar chave se não há arquivo.
     pub fn ler_ativas_e_fontes(
         &mut self,
         arquivo_existe: bool,
@@ -859,22 +850,6 @@ impl Vivo {
             estado.fontes_sem_aprendizado.clone(),
         )
     }
-
-    /// Sujeitos confirmados (não sensíveis) cuja fonte pode ensinar atualmente.
-    pub fn sujeitos_confirmados(
-        &mut self,
-        arquivo_existe: bool,
-        abrir: impl FnOnce() -> Cofre,
-        privado: bool,
-        agora_ms: i64,
-        limit: usize,
-    ) -> Vec<String> {
-        if limit == 0 || privado {
-            return Vec::new();
-        }
-        let (ativas, fontes_desligadas) = self.ler_ativas_e_fontes(arquivo_existe, abrir, agora_ms);
-        filtrar_sujeitos_confirmados(&ativas, &fontes_desligadas, limit)
-    }
 }
 
 /// Cache em memória para recall: guarda as memórias ativas lidas numa geração e descarta
@@ -887,25 +862,6 @@ pub struct CacheRecall {
 }
 
 impl CacheRecall {
-    /// Devolve as memórias ativas em `agora_ms`, recarregando de `recarregar` só quando `geracao` muda.
-    pub fn ativas(
-        &mut self,
-        geracao: u64,
-        agora_ms: i64,
-        recarregar: impl FnOnce() -> Vec<Memoria>,
-    ) -> Vec<Memoria> {
-        if self.geracao != Some(geracao) {
-            self.itens = recarregar();
-            self.fontes_sem_aprendizado = None;
-            self.geracao = Some(geracao);
-        }
-        self.itens
-            .iter()
-            .filter(|m| m.valida_ate_ms.is_none_or(|v| agora_ms < v))
-            .cloned()
-            .collect()
-    }
-
     /// Devolve as memórias ativas e o mapa de fontes desligadas, recarregando quando `geracao` muda.
     pub fn ativas_com_fontes(
         &mut self,
@@ -1096,21 +1052,47 @@ pub fn normalizar_bloco_memoria(memoria: Option<&str>) -> Option<String> {
     ))
 }
 
+/// Remove itens inferidos de fontes cujo aprendizado foi desligado pelo dono;
+/// memórias declaradas e correções explícitas continuam visíveis.
+fn filtrar_ativas_para_recall(
+    ativas: Vec<Memoria>,
+    fontes_desligadas: &BTreeMap<String, bool>,
+) -> Vec<Memoria> {
+    ativas
+        .into_iter()
+        .filter(|m| {
+            !(m.origem == Origem::Inferido
+                && !m.correcao_explicita
+                && fontes_desligadas.get(&m.fonte).copied().unwrap_or(false))
+        })
+        .collect()
+}
+
+fn montar_bloco_recall(
+    ativas: Vec<Memoria>,
+    fontes_desligadas: &BTreeMap<String, bool>,
+    consulta: &str,
+    agora_ms: i64,
+) -> Option<String> {
+    let visiveis = filtrar_ativas_para_recall(ativas, fontes_desligadas);
+    let selecionadas = selecionar_para_recall(&visiveis, consulta, agora_ms, RECALL_MAX_CHARS);
+    formatar_bloco_memoria(&selecionadas)
+}
+
 /// Lê as memórias ativas do app (via cache invalidado por `geracao_do_app()`), seleciona dentro do
 /// orçamento fixo e devolve o bloco `<memoria_pessoal>` pronto para prompts e cartões.
 /// Sem arquivo `memoria.lumen` e sem cofre aberto, devolve `None` sem criar chave no Credential Manager.
 pub fn bloco_para_consulta(consulta: &str) -> Option<String> {
     let agora = agora_ms();
     let geracao = geracao_do_app();
-    let ativas = {
+    let (ativas, fontes_desligadas) = {
         let mut cache = RECALL_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
-        cache.ativas(geracao, agora, || {
+        cache.ativas_com_fontes(geracao, agora, || {
             let arquivo_existe = super::estado::dir().join(memoria::ARQUIVO).exists();
-            trancar().ler_ativas(arquivo_existe, Cofre::abrir_do_app, agora)
+            trancar().ler_ativas_e_fontes(arquivo_existe, Cofre::abrir_do_app, agora)
         })
     };
-    let selecionadas = selecionar_para_recall(&ativas, consulta, agora, RECALL_MAX_CHARS);
-    formatar_bloco_memoria(&selecionadas)
+    montar_bloco_recall(ativas, &fontes_desligadas, consulta, agora)
 }
 
 fn limpar_texto(raw: &str, max: usize) -> String {
@@ -2252,26 +2234,26 @@ mod tests {
         let mut cache = CacheRecall::default();
         let leituras = Cell::new(0usize);
 
-        let r1 = cache.ativas(vivo.geracao(), AGORA, || {
+        let (r1, _) = cache.ativas_com_fontes(vivo.geracao(), AGORA, || {
             leituras.set(leituras.get() + 1);
-            vivo.ler_ativas(true, || cofre_em(&dir, &fonte), AGORA)
+            vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), AGORA)
         });
         assert_eq!(r1.len(), 1);
         assert_eq!(leituras.get(), 1);
 
         // Mesma geração: usa snapshot em memória sem reler o cofre.
-        let r2 = cache.ativas(vivo.geracao(), AGORA + 500, || {
+        let (r2, _) = cache.ativas_com_fontes(vivo.geracao(), AGORA + 500, || {
             leituras.set(leituras.get() + 1);
-            vivo.ler_ativas(true, || cofre_em(&dir, &fonte), AGORA + 500)
+            vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), AGORA + 500)
         });
         assert_eq!(r2.len(), 1);
         assert_eq!(leituras.get(), 1);
 
         // Esquecer sobe a geração, invalida o cache e remove o item do recall.
         vivo.esquecer(|| cofre_em(&dir, &fonte), &id_opaco).unwrap();
-        let r3 = cache.ativas(vivo.geracao(), AGORA + 1_000, || {
+        let (r3, _) = cache.ativas_com_fontes(vivo.geracao(), AGORA + 1_000, || {
             leituras.set(leituras.get() + 1);
-            vivo.ler_ativas(true, || cofre_em(&dir, &fonte), AGORA + 1_000)
+            vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), AGORA + 1_000)
         });
         assert!(r3.is_empty());
         assert_eq!(leituras.get(), 2);
@@ -2595,7 +2577,7 @@ mod tests {
             );
         }
         let agora = d0 + 2 * DIA_MS + 1_000;
-        let ativas_antes = vivo.ler_ativas(true, || cofre_em(&dir, &fonte), agora);
+        let (ativas_antes, _) = vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), agora);
         assert_eq!(ativas_antes.len(), 1);
         assert!(!ativas_antes[0].confirmada);
 
@@ -2616,7 +2598,7 @@ mod tests {
         vivo.confirmar(|| cofre_em(&dir, &fonte), &opaco, false)
             .expect("confirmar deve funcionar");
 
-        let ativas_depois = vivo.ler_ativas(true, || cofre_em(&dir, &fonte), agora);
+        let (ativas_depois, _) = vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), agora);
         assert!(ativas_depois[0].confirmada);
         assert_eq!(ativas_depois[0].duracao, Duracao::Permanente);
 
@@ -3009,7 +2991,9 @@ mod tests {
         vivo.confirmar(|| cofre_em(&dir, &fonte), &id_foco, false)
             .unwrap();
 
-        let antes_suj = vivo.sujeitos_confirmados(true, || cofre_em(&dir, &fonte), false, t0, 10);
+        let (ativas, fontes_desligadas) =
+            vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), t0);
+        let antes_suj = filtrar_sujeitos_confirmados(&ativas, &fontes_desligadas, 10);
         assert_eq!(antes_suj, vec!["Horário de foco".to_string()]);
 
         // Desliga "sinal-silencio": gera nova geração, persiste no estado cifrado.
@@ -3033,9 +3017,9 @@ mod tests {
         assert!(vivo
             .confirmacoes_pendentes(true, || cofre_em(&dir, &fonte), false, t0)
             .is_empty());
-        assert!(vivo
-            .sujeitos_confirmados(true, || cofre_em(&dir, &fonte), false, t0, 10)
-            .is_empty());
+        let (ativas, fontes_desligadas) =
+            vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), t0);
+        assert!(filtrar_sujeitos_confirmados(&ativas, &fontes_desligadas, 10).is_empty());
 
         // Se existir outro item confirmado de fonte ligada (ex.: "hub"), esse continua saindo.
         vivo.criar_declarada(
@@ -3049,7 +3033,9 @@ mod tests {
             t0,
         )
         .unwrap();
-        let suj_com_hub = vivo.sujeitos_confirmados(true, || cofre_em(&dir, &fonte), false, t0, 10);
+        let (ativas, fontes_desligadas) =
+            vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), t0);
+        let suj_com_hub = filtrar_sujeitos_confirmados(&ativas, &fontes_desligadas, 10);
         assert_eq!(suj_com_hub, vec!["Preferência do Hub".to_string()]);
 
         // Novo sinal inferido da fonte desligada não entra.
@@ -3163,7 +3149,7 @@ mod tests {
             ),
             Resultado::Aprendeu
         );
-        let ativas = vivo.ler_ativas(true, || cofre_em(&dir, &fonte), AGORA);
+        let (ativas, _) = vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), AGORA);
         assert_eq!(ativas.len(), 1);
         assert_eq!(ativas[0].duracao, Duracao::Diaria);
         assert_eq!(ativas[0].valida_ate_ms, Some(AGORA + 7 * memoria::DIA_MS));
@@ -3171,5 +3157,77 @@ mod tests {
         let cards = vivo.confirmacoes_pendentes(true, || cofre_em(&dir, &fonte), false, AGORA);
         assert_eq!(cards.len(), 1);
         assert!(cards[0].context.contains("Evento relevante observado"));
+    }
+
+    #[test]
+    fn recall_exclui_inferencia_confirmada_de_fonte_desligada_e_preserva_declarada_e_corrigida() {
+        let dir = pasta("recall-fonte-desligada");
+        let fonte = ChaveEmMemoria::com(None);
+        let mut vivo = Vivo::default();
+        let t0 = AGORA;
+
+        for d in 0..3_i64 {
+            let s = sinal_foco(t0 + d * memoria::DIA_MS);
+            assert_eq!(
+                vivo.registrar_inferencia(
+                    || cofre_em(&dir, &fonte),
+                    &s,
+                    CONSENTIMENTO_COMPORTAMENTAL,
+                    false,
+                    t0 + d * memoria::DIA_MS,
+                ),
+                Resultado::Aprendeu
+            );
+        }
+        let vis = vivo.visao(|| cofre_em(&dir, &fonte));
+        let id_foco = id_de(&vis, "Horário de foco");
+        vivo.confirmar(|| cofre_em(&dir, &fonte), &id_foco, false)
+            .unwrap();
+
+        vivo.criar_declarada(
+            || cofre_em(&dir, &fonte),
+            "Estilo do resumo",
+            "sempre em tópicos curtos",
+            None,
+            "hub",
+            true,
+            false,
+            t0,
+        )
+        .unwrap();
+
+        vivo.salvar_ou_corrigir_do_chat(
+            || cofre_em(&dir, &fonte),
+            "Canal preferido",
+            "avisar apenas na ilha",
+            None,
+            true,
+            true,
+            false,
+            t0,
+        )
+        .unwrap();
+
+        let mut cache = CacheRecall::default();
+        let ler_bloco = |vivo: &mut Vivo, cache: &mut CacheRecall| {
+            let (ativas, fontes) = cache.ativas_com_fontes(vivo.geracao(), t0, || {
+                vivo.ler_ativas_e_fontes(true, || cofre_em(&dir, &fonte), t0)
+            });
+            montar_bloco_recall(ativas, &fontes, "foco estilo canal", t0)
+        };
+
+        let antes = ler_bloco(&mut vivo, &mut cache).expect("bloco antes de desligar");
+        assert!(antes.contains("Horário de foco"));
+        assert!(antes.contains("Estilo do resumo"));
+        assert!(antes.contains("Canal preferido"));
+
+        // Desligar "sinal-silencio" tira a inferência confirmada dela, mas preserva declarado e corrigido.
+        vivo.definir_fonte(true, || cofre_em(&dir, &fonte), "sinal-silencio", false)
+            .unwrap();
+        let depois = ler_bloco(&mut vivo, &mut cache).expect("bloco depois de desligar");
+        assert!(!depois.contains("Horário de foco"));
+        assert!(depois.contains("Estilo do resumo"));
+        assert!(depois.contains("Canal preferido"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

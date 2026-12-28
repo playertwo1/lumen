@@ -5,6 +5,7 @@
 // de cada ação.
 
 import {
+  getFocusable,
   preserveFocusAroundRedraw,
   redrawPreservingFocus,
 } from "../../views/a11y";
@@ -73,6 +74,8 @@ export function memoriaSecao(ativa: () => boolean): {
   const editor = createInlineEditorScope();
   let visao: VisaoMemoria | null = null;
   let fontesLista: FonteMemoria[] | null = null;
+  let visaoSeq = 0;
+  let fontesSeq = 0;
   let salvandoFonteId: string | null = null;
   let criterioRascunho = {
     pessoa: "",
@@ -194,7 +197,14 @@ export function memoriaSecao(ativa: () => boolean): {
       const confirmarBtn = contextualButton(
         t("Confirm"),
         item.rotulo,
-        () => void MemoriaBridge.confirmar(item.id).then(receber),
+        () => {
+          visaoSeq += 1;
+          void MemoriaBridge.confirmar(item.id).then((res) => {
+            if (!ativa()) return;
+            visaoSeq += 1;
+            receber(res);
+          });
+        },
         pendente ? "primary" : "",
         true,
       );
@@ -224,7 +234,14 @@ export function memoriaSecao(ativa: () => boolean): {
     const esquecerBtn = contextualButton(
       t("Forget"),
       item.rotulo,
-      () => void MemoriaBridge.esquecer(item.id).then(receber),
+      () => {
+        visaoSeq += 1;
+        void MemoriaBridge.esquecer(item.id).then((res) => {
+          if (!ativa()) return;
+          visaoSeq += 1;
+          receber(res);
+        });
+      },
       "",
       true,
     );
@@ -282,8 +299,10 @@ export function memoriaSecao(ativa: () => boolean): {
           });
           return;
         }
+        visaoSeq += 1;
         void MemoriaBridge.corrigir(item.id, novoValor).then((res) => {
           if (!ativa()) return;
+          visaoSeq += 1;
           if (res.ok && visaoMemoriaValida(res.value)) {
             editandoId = null;
             focarEdicao = false;
@@ -353,8 +372,10 @@ export function memoriaSecao(ativa: () => boolean): {
         return;
       }
       const cat = categoriaAtual;
+      visaoSeq += 1;
       void MemoriaBridge.criar(sujeito, valor, cat, true).then((res) => {
         if (!ativa()) return;
+        visaoSeq += 1;
         if (res.ok && visaoMemoriaValida(res.value)) {
           categoriaAtual = undefined;
           campoSujeito.value = "";
@@ -477,11 +498,13 @@ export function memoriaSecao(ativa: () => boolean): {
           (next) => {
             if (!ativa() || salvandoFonteId) return;
             salvandoFonteId = fonte.id;
+            fontesSeq += 1;
             fontesAviso.clear();
             desenharFontes();
             void MemoriaBridge.definirFonte(fonte.id, next).then((res) => {
               if (!ativa()) return;
               salvandoFonteId = null;
+              fontesSeq += 1;
               if (res.ok && fontesMemoriaValidas(res.value)) {
                 fontesLista = res.value;
                 fontesAviso.clear();
@@ -600,11 +623,19 @@ export function memoriaSecao(ativa: () => boolean): {
               esquecendoCriterio = true;
               esquecerCriterioBtn.disabled = true;
               esquecerCriterioBtn.setAttribute("aria-busy", "true");
+              visaoSeq += 1;
+              const dono = document.activeElement;
               void MemoriaBridge.esquecerCriterio(res.pedido).then((r) => {
                 esquecendoCriterio = false;
                 if (!ativa()) return;
+                visaoSeq += 1;
                 esquecerCriterioBtn.disabled = false;
                 esquecerCriterioBtn.removeAttribute("aria-busy");
+                const donoAinda =
+                  !document.activeElement ||
+                  document.activeElement === document.body ||
+                  document.activeElement === dono ||
+                  document.activeElement.parentNode === null;
                 if (r.ok && visaoMemoriaValida(r.value)) {
                   criterioRascunho = {
                     pessoa: "",
@@ -614,8 +645,15 @@ export function memoriaSecao(ativa: () => boolean): {
                   };
                   criterioAviso.clear();
                   receber(r);
-                  if (el.contains(document.activeElement) === false) {
-                    el.focus?.();
+                  if (donoAinda && !el.contains(document.activeElement)) {
+                    const alvo =
+                      (criterioWrap.querySelector(
+                        '[data-focus-key="memoria-esquecer-criterio"]',
+                      ) as HTMLElement | null) ??
+                      getFocusable(criterioWrap)[0] ??
+                      getFocusable(el)[0] ??
+                      null;
+                    alvo?.focus?.();
                   }
                 } else {
                   criterioAviso.show(
@@ -624,6 +662,13 @@ export function memoriaSecao(ativa: () => boolean): {
                       : r.error,
                     { force: true },
                   );
+                  if (donoAinda) {
+                    const forgetBtn =
+                      (criterioWrap.querySelector(
+                        '[data-focus-key="memoria-esquecer-criterio"]',
+                      ) as HTMLElement | null) ?? esquecerCriterioBtn;
+                    forgetBtn?.focus?.();
+                  }
                 }
               });
             },
@@ -692,7 +737,12 @@ export function memoriaSecao(ativa: () => boolean): {
             confirmLabel: t("Confirm: forget everything"),
             onConfirm: () => {
               esquecerTudo.focus();
-              void MemoriaBridge.esquecerTudo().then(receber);
+              visaoSeq += 1;
+              void MemoriaBridge.esquecerTudo().then((res) => {
+                if (!ativa()) return;
+                visaoSeq += 1;
+                receber(res);
+              });
             },
           }),
         "",
@@ -775,12 +825,14 @@ export function memoriaSecao(ativa: () => boolean): {
   return {
     el,
     reload: async () => {
+      const vSeq = ++visaoSeq;
+      const fSeq = ++fontesSeq;
       const res = await MemoriaBridge.visao();
-      if (!ativa()) return;
+      if (!ativa() || vSeq !== visaoSeq) return;
       receber(res);
       if (res.ok && visaoMemoriaValida(res.value) && !res.value.bloqueada) {
         const fontesRes = await MemoriaBridge.fontes();
-        if (!ativa()) return;
+        if (!ativa() || fSeq !== fontesSeq) return;
         receberFontes(fontesRes);
       }
     },

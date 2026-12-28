@@ -42,6 +42,10 @@ pub fn is_loopback_url(url: &Url) -> bool {
     url.host_str().is_some_and(is_loopback_host)
 }
 
+fn ipv4_embutido_v6(hi: u16, lo: u16) -> Ipv4Addr {
+    Ipv4Addr::from(((hi as u32) << 16) | (lo as u32))
+}
+
 /// Verdadeiro para IPs privados, loopback, link-local, não especificados, CGNAT,
 /// broadcast ou multicast — recusados em pedidos externos (proteção contra SSRF).
 pub fn is_private_or_special_ip(ip: IpAddr) -> bool {
@@ -66,16 +70,32 @@ pub fn is_private_or_special_ip(ip: IpAddr) -> bool {
             if let Some(v4) = v6.to_ipv4_mapped() {
                 return is_private_or_special_ip(IpAddr::V4(v4));
             }
-            let seg0 = v6.segments()[0];
-            v6.is_loopback()
-                || v6.is_unspecified()
-                || v6.is_multicast()
-                // Unique Local Address (fc00::/7)
-                || (seg0 & 0xfe00) == 0xfc00
+            if v6.is_loopback() || v6.is_unspecified() || v6.is_multicast() {
+                return true;
+            }
+            let s = v6.segments();
+            // NAT64 local-use (64:ff9b:1::/48) sempre bloqueado.
+            if s[0] == 0x0064 && s[1] == 0xff9b && s[2] == 0x0001 {
+                return true;
+            }
+            // NAT64 bem-conhecido (64:ff9b::/96): avalia o IPv4 embutido para manter DNS64 público funcional.
+            if s[0] == 0x0064 && s[1] == 0xff9b && s[2..6] == [0, 0, 0, 0] {
+                return is_private_or_special_ip(IpAddr::V4(ipv4_embutido_v6(s[6], s[7])));
+            }
+            // IPv4-compatível (::/96) e IPv4-traduzido (::ffff:0:0:0/96): avalia o IPv4 embutido.
+            if s[..6] == [0, 0, 0, 0, 0, 0] || s[..6] == [0, 0, 0, 0, 0xffff, 0] {
+                return is_private_or_special_ip(IpAddr::V4(ipv4_embutido_v6(s[6], s[7])));
+            }
+            // 6to4 (2002::/16): avalia o IPv4 embutido nos segmentos 1 e 2.
+            if s[0] == 0x2002 {
+                return is_private_or_special_ip(IpAddr::V4(ipv4_embutido_v6(s[1], s[2])));
+            }
+            // Unique Local Address (fc00::/7)
+            (s[0] & 0xfe00) == 0xfc00
                 // Link-Local (fe80::/10)
-                || (seg0 & 0xffc0) == 0xfe80
+                || (s[0] & 0xffc0) == 0xfe80
                 // Documentação (2001:db8::/32)
-                || (seg0 == 0x2001 && v6.segments()[1] == 0x0db8)
+                || (s[0] == 0x2001 && s[1] == 0x0db8)
         }
     }
 }
@@ -495,6 +515,36 @@ pub(crate) mod tests {
                 validate_external_https_url(bad).is_err(),
                 "deveria recusar {bad}"
             );
+        }
+    }
+
+    #[test]
+    fn ssrf_trata_prefixos_ipv6_com_ipv4_embutido_e_nat64_local() {
+        for privado in [
+            "64:ff9b::10.0.0.1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::169.254.169.254",
+            "64:ff9b:1::93.184.216.34",
+            "64:ff9b:1::1",
+            "::127.0.0.1",
+            "::10.0.0.5",
+            "::ffff:0:127.0.0.1",
+            "::ffff:0:192.168.1.1",
+            "2002:7f00:0001::1",
+            "2002:a9fe:a9fe::1",
+        ] {
+            let ip: IpAddr = privado.parse().unwrap();
+            assert!(is_private_or_special_ip(ip), "deveria bloquear {privado}");
+        }
+
+        for publico in [
+            "64:ff9b::93.184.216.34",
+            "::93.184.216.34",
+            "::ffff:0:93.184.216.34",
+            "2002:5db8:d822::1",
+        ] {
+            let ip: IpAddr = publico.parse().unwrap();
+            assert!(!is_private_or_special_ip(ip), "deveria permitir {publico}");
         }
     }
 }

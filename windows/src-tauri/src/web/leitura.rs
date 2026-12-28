@@ -69,8 +69,9 @@ pub(super) fn limpo(t: &str, max: usize) -> String {
 /// O snapshot vira texto de linhas: sem controles nem invisíveis, `<` e `>` escapados, a indentação
 /// (até 16 espaços) mantida, os identificadores de elemento (`@e12`) tirados, tudo cortado em `MAX_TEXTO`.
 /// O segundo valor é `true` se o corte aconteceu.
-pub fn limpar_snapshot(bruto: &str, max: usize) -> (String, bool) {
+fn limpar_snapshot(bruto: &str, max: usize, detectar_corte_linha: bool) -> (String, bool) {
     let mut out = String::new();
+    let mut linha_cortada = false;
     for linha in bruto.lines() {
         let corpo = linha.trim();
         if corpo.is_empty() {
@@ -81,7 +82,21 @@ pub fn limpar_snapshot(bruto: &str, max: usize) -> (String, bool) {
             Some(r) if r.starts_with('e') => r.split_once(' ').map_or("", |(_, resto)| resto),
             _ => corpo,
         };
-        let corpo = limpo(corpo, MAX_LINHA);
+        let corpo = if detectar_corte_linha {
+            let limpa = limpo(corpo, MAX_LINHA + 1);
+            if limpa.chars().count() > MAX_LINHA {
+                linha_cortada = true;
+                let fim = limpa
+                    .char_indices()
+                    .nth(MAX_LINHA)
+                    .map_or(limpa.len(), |(idx, _)| idx);
+                limpa[..fim].trim_end().to_string()
+            } else {
+                limpa
+            }
+        } else {
+            limpo(corpo, MAX_LINHA)
+        };
         if corpo.is_empty() {
             continue;
         }
@@ -92,7 +107,7 @@ pub fn limpar_snapshot(bruto: &str, max: usize) -> (String, bool) {
         out.push_str(&corpo);
         out.push('\n');
     }
-    (out, false)
+    (out, linha_cortada)
 }
 
 /// Abre a página pedida e confere o endereço em que ela parou: depois de um redirecionamento, o destino
@@ -100,12 +115,13 @@ pub fn limpar_snapshot(bruto: &str, max: usize) -> (String, bool) {
 fn abrir_permitida<'a, 'b>(
     nav: &'b adaptador::AgentBrowser<'a>,
     cfg: &Config,
+    bloqueios: &[String],
     alvo: &autorizacao::Alvo,
 ) -> Result<(adaptador::Sessao<'a, 'b>, autorizacao::Alvo), ToolError> {
     let mut sessao = nav.sessao();
     sessao.abrir(&alvo.url).map_err(erro)?;
     let final_url = sessao.url_atual().map_err(erro)?;
-    let final_alvo = destino_permitido(&final_url, cfg)?;
+    let final_alvo = destino_permitido_com_bloqueios(&final_url, cfg, bloqueios)?;
     Ok((sessao, final_alvo))
 }
 
@@ -123,6 +139,21 @@ pub(super) fn com_sessao_autorizada<T, F>(
 where
     F: FnOnce(&adaptador::Sessao<'_, '_>, autorizacao::Alvo, bool) -> Result<T, ToolError>,
 {
+    com_sessao_autorizada_com_bloqueios(alvo, cfg, &[], loc, proc, perfil, f)
+}
+
+fn com_sessao_autorizada_com_bloqueios<T, F>(
+    alvo: &autorizacao::Alvo,
+    cfg: &Config,
+    bloqueios: &[String],
+    loc: &dyn Localizador,
+    proc: &dyn Processo,
+    perfil: &Path,
+    f: F,
+) -> Result<T, ToolError>
+where
+    F: FnOnce(&adaptador::Sessao<'_, '_>, autorizacao::Alvo, bool) -> Result<T, ToolError>,
+{
     cfg.autoriza(alvo)
         .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
     let nav = adaptador::conectar(loc, proc, perfil)
@@ -131,7 +162,7 @@ where
             cfg.navegador,
             super::depuracao::porta_do_dono(cfg.navegador).map_err(erro)?,
         );
-    let (mut sessao, final_alvo) = abrir_permitida(&nav, cfg, alvo)?;
+    let (mut sessao, final_alvo) = abrir_permitida(&nav, cfg, bloqueios, alvo)?;
     let apareceu = sessao.esperar_conteudo();
     let resultado = f(&sessao, final_alvo, apareceu);
     sessao.fechar();
@@ -142,11 +173,25 @@ where
 /// página: um redirecionamento atrasado (script ou `meta refresh`) levaria o navegador do dono, com os
 /// logins dele, a um site fora da lista.
 pub(super) fn destino_permitido(url: &str, cfg: &Config) -> Result<autorizacao::Alvo, ToolError> {
+    destino_permitido_com_bloqueios(url, cfg, &[])
+}
+
+pub(super) fn destino_permitido_com_bloqueios(
+    url: &str,
+    cfg: &Config,
+    bloqueios: &[String],
+) -> Result<autorizacao::Alvo, ToolError> {
     let final_alvo = autorizacao::analisar_url(url).map_err(|_| {
         ToolError::PermissionDenied(
             "a página terminou num endereço que não é http nem https; não li nada".into(),
         )
     })?;
+    if super::radar::bloqueado(&final_alvo.host, bloqueios) {
+        return Err(ToolError::PermissionDenied(format!(
+            "o endereço pedido redirecionou para \"{}\", que está na lista de bloqueios; não li nada",
+            limpo(&final_alvo.host, 100)
+        )));
+    }
     if let Err(r) = cfg.autoriza(&final_alvo) {
         let porque = match r {
             Recusa::ForaDaLista(h) | Recusa::RedeLocal(h) => format!(
@@ -168,6 +213,18 @@ pub fn executar(
     proc: &dyn Processo,
     perfil: &Path,
 ) -> Result<Value, ToolError> {
+    executar_com_bloqueios(url, cfg, &[], false, loc, proc, perfil)
+}
+
+fn executar_com_bloqueios(
+    url: &str,
+    cfg: &Config,
+    bloqueios: &[String],
+    detectar_corte_linha: bool,
+    loc: &dyn Localizador,
+    proc: &dyn Processo,
+    perfil: &Path,
+) -> Result<Value, ToolError> {
     let alvo = planejar(&json!({ "url": url }))?;
     // Com o Firefox escolhido, a página é lida pela extensão (NW-A.4), não pelo Agent Browser.
     if cfg.navegador == Navegador::Firefox {
@@ -175,16 +232,27 @@ pub fn executar(
             .map_err(|r| ToolError::PermissionDenied(r.explicacao()))?;
         let canal = super::firefox::canal_ativo()
             .ok_or_else(|| erro(ErroNavegador::FirefoxDesconectado))?;
-        return super::firefox::ler::executar(&alvo, cfg, &canal);
+        return super::firefox::ler::executar(&alvo, cfg, bloqueios, detectar_corte_linha, &canal);
     }
-    let (bruto, final_alvo, apareceu) =
-        com_sessao_autorizada(&alvo, cfg, loc, proc, perfil, |sessao, _, apareceu| {
+    let (bruto, final_alvo, apareceu) = com_sessao_autorizada_com_bloqueios(
+        &alvo,
+        cfg,
+        bloqueios,
+        loc,
+        proc,
+        perfil,
+        |sessao, _, apareceu| {
             let bruto = sessao.snapshot().map_err(erro)?;
-            // O texto só sai daqui se a aba ainda está num site da lista.
-            let final_alvo = destino_permitido(&sessao.url_atual().map_err(erro)?, cfg)?;
+            // O texto só sai daqui se a aba ainda está num site da lista e fora dos bloqueios.
+            let final_alvo = destino_permitido_com_bloqueios(
+                &sessao.url_atual().map_err(erro)?,
+                cfg,
+                bloqueios,
+            )?;
             Ok((bruto, final_alvo, apareceu))
-        })?;
-    montar_resultado(&final_alvo.url, &bruto, apareceu)
+        },
+    )?;
+    montar_resultado(&final_alvo.url, &bruto, apareceu, detectar_corte_linha)
 }
 
 /// Filtra a leitura mantendo apenas as linhas que contêm `trecho` (literal, sem diferenciar
@@ -193,7 +261,10 @@ pub fn executar(
 pub fn filtrar_trecho(texto: &str, trecho: Option<&str>) -> super::radar::Leitura {
     use super::radar::Leitura;
 
-    let Some(t) = trecho.map(str::trim).filter(|s| !s.is_empty()) else {
+    let Some(t) = trecho
+        .map(|s| limpo(s, s.len().saturating_mul(4)))
+        .filter(|s| !s.is_empty())
+    else {
         return Leitura::Ok(texto.to_string());
     };
     let agulha = t.to_lowercase();
@@ -339,10 +410,13 @@ pub fn ler_para_radar(
     bloqueios: &[String],
 ) -> (super::radar::Decisao, super::radar::Leitura) {
     let cfg = autorizacao::carregar_de(&autorizacao::arquivo());
+    // Desliga `todos_sites` no perfil pessoal do radar para redirecionamento fora da lista parar antes do snapshot.
+    let mut cfg_pessoal = cfg.clone();
+    cfg_pessoal.todos_sites = false;
     ler_para_radar_com(
         url,
         trecho,
-        &cfg,
+        &cfg_pessoal,
         bloqueios,
         true,
         |u| {
@@ -353,7 +427,15 @@ pub fn ler_para_radar(
             crate::platform::ensure_private_dir(&perfil).map_err(|_| {
                 ToolError::ExecutionFailed("pasta do navegador indisponível".into())
             })?;
-            executar(u, &cfg, &LocalizadorReal, &ProcessoReal, &perfil)
+            executar_com_bloqueios(
+                u,
+                &cfg_pessoal,
+                bloqueios,
+                true,
+                &LocalizadorReal,
+                &ProcessoReal,
+                &perfil,
+            )
         },
         super::isolado::ler,
     )
@@ -365,8 +447,9 @@ pub(super) fn montar_resultado(
     fonte: &str,
     bruto: &str,
     apareceu: bool,
+    detectar_corte_linha: bool,
 ) -> Result<Value, ToolError> {
-    let (texto, cortado) = limpar_snapshot(bruto, MAX_TEXTO);
+    let (texto, cortado) = limpar_snapshot(bruto, MAX_TEXTO, detectar_corte_linha);
     if texto.is_empty() {
         return Err(ToolError::ExecutionFailed(
             "a página não tem texto para ler".into(),
@@ -1292,5 +1375,74 @@ mod tests {
             |_, _, _, _, _| unreachable!(),
         );
         assert_eq!(leit_login, Leitura::LoginVencido);
+    }
+
+    #[test]
+    fn radar_pessoal_bloqueia_redirecionamento_para_fora_da_lista_e_bloqueio_antes_do_snapshot() {
+        let mut cfg_radar = cfg(&["exemplo.com"]);
+        // Simula a cópia usada por `ler_para_radar` com `todos_sites` desligado.
+        cfg_radar.todos_sites = false;
+
+        // 1) Redirecionamento para fora da lista para antes de wait/snapshot.
+        let p = leitura("https://outro.org/externo", "Page: x\n");
+        let e = executar_com_bloqueios(
+            "https://exemplo.com/",
+            &cfg_radar,
+            &[],
+            true,
+            &exe(),
+            &p,
+            &perfil(),
+        )
+        .unwrap_err();
+        assert!(matches!(e, ToolError::PermissionDenied(_)));
+        assert!(!nomes(&p).iter().any(|x| x == "wait" || x == "snapshot"));
+
+        // 2) Redirecionamento para subdomínio bloqueado (mesmo dentro do domínio permitido) para antes de wait/snapshot.
+        let p = leitura("https://sub.exemplo.com/rastreador", "Page: x\n");
+        let bloqueios = vec!["sub.exemplo.com".to_string()];
+        let e = executar_com_bloqueios(
+            "https://exemplo.com/",
+            &cfg_radar,
+            &bloqueios,
+            true,
+            &exe(),
+            &p,
+            &perfil(),
+        )
+        .unwrap_err();
+        assert!(matches!(e, ToolError::PermissionDenied(_)));
+        assert!(!nomes(&p).iter().any(|x| x == "wait" || x == "snapshot"));
+    }
+
+    #[test]
+    fn filtrar_trecho_limpa_trecho_e_radar_marca_linha_acima_de_600_chars_como_incompleta() {
+        use super::super::radar::Leitura;
+
+        let texto = "Cabecalho\nversao &lt;b&gt;2.0&lt;/b&gt;\nDisponivel hoje";
+        assert_eq!(
+            filtrar_trecho(texto, Some("  versao   <b>2.0</b>  ")),
+            Leitura::Ok("versao &lt;b&gt;2.0&lt;/b&gt;\nDisponivel hoje".into())
+        );
+
+        let linha_gigante = format!("@e1 [text] \"{}\"\n", "x".repeat(MAX_LINHA + 50));
+        // Caminho do chat (`executar` / `montar_resultado`) não altera `completo`.
+        let p_chat = leitura("https://exemplo.com/", &linha_gigante);
+        let r_chat = rodar("https://exemplo.com/", &cfg(&["exemplo.com"]), &p_chat).unwrap();
+        assert_eq!(r_chat["completo"], true);
+
+        // Caminho do radar (`detectar_corte_linha = true`) marca `completo = false` para não esconder mudança.
+        let p_radar = leitura("https://exemplo.com/", &linha_gigante);
+        let r_radar = executar_com_bloqueios(
+            "https://exemplo.com/",
+            &cfg(&["exemplo.com"]),
+            &[],
+            true,
+            &exe(),
+            &p_radar,
+            &perfil(),
+        )
+        .unwrap();
+        assert_eq!(r_radar["completo"], false);
     }
 }

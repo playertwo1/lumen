@@ -6,6 +6,7 @@
 //! (`crate::net::is_private_or_special_ip`) e fixa o cliente `reqwest` no IP validado. Nunca grava nada
 //! em disco; PDFs e tipos binários viram falha sem leitura do corpo.
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
@@ -109,7 +110,12 @@ fn decodificar_entidades(texto: &str, out: &mut String) {
         out.push_str(&texto[i..i + rel]);
         let amp = i + rel;
         let resto = &texto[amp..];
-        let Some(semi) = resto.find(';').filter(|&p| p <= 12) else {
+        // Limita a busca de ';' a 13 bytes em fronteira UTF-8 para evitar custo quadrático em '&' repetidos.
+        let mut fim_janela = resto.len().min(13);
+        while !resto.is_char_boundary(fim_janela) {
+            fim_janela -= 1;
+        }
+        let Some(semi) = resto[..fim_janela].find(';') else {
             out.push('&');
             i = amp + 1;
             continue;
@@ -153,15 +159,184 @@ fn encontrar_fechamento_tag(html: &str, nome: &str) -> Option<usize> {
             && apos[..nome.len()].eq_ignore_ascii_case(nome)
         {
             let cauda = &apos[nome.len()..];
-            if let Some(fim) = cauda.find('>') {
-                if cauda[..fim].chars().all(|c| c.is_ascii_whitespace()) {
-                    return Some(inicio + 2 + nome.len() + fim + 1);
-                }
+            let bytes = cauda.as_bytes();
+            let mut j = 0;
+            while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                j += 1;
             }
+            if j == bytes.len() {
+                return None;
+            }
+            if bytes[j] == b'>' {
+                return Some(inicio + 2 + nome.len() + j + 1);
+            }
+            // Para no primeiro caractere diferente de espaço para não varrer até o fim repetidas vezes.
+            pos = inicio + 2 + nome.len() + j;
+            continue;
         }
         pos = inicio + 2;
     }
     None
+}
+
+// Mapeamento de 0x80..=0x9F no padrão Windows-1252 (usado também para ISO-8859-1).
+const TABELA_WINDOWS_1252: [char; 32] = [
+    '\u{20AC}', '\u{FFFD}', '\u{201A}', '\u{0192}', '\u{201E}', '\u{2026}', '\u{2020}', '\u{2021}',
+    '\u{02C6}', '\u{2030}', '\u{0160}', '\u{2039}', '\u{0152}', '\u{FFFD}', '\u{017D}', '\u{FFFD}',
+    '\u{FFFD}', '\u{2018}', '\u{2019}', '\u{201C}', '\u{201D}', '\u{2022}', '\u{2013}', '\u{2014}',
+    '\u{02DC}', '\u{2122}', '\u{0161}', '\u{203A}', '\u{0153}', '\u{FFFD}', '\u{017E}', '\u{0178}',
+];
+
+fn charset_de_content_type(valor: &str) -> Option<String> {
+    for parte in valor.split(';') {
+        let Some((nome, val)) = parte.split_once('=') else {
+            continue;
+        };
+        if nome.trim().eq_ignore_ascii_case("charset") {
+            let limpo = val.trim().trim_matches(|c| c == '"' || c == '\'').trim();
+            if !limpo.is_empty() {
+                return Some(limpo.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn charset_em_meta_tag(tag: &str) -> Option<String> {
+    let bytes = tag.as_bytes();
+    let mut i = 0;
+    let mut eh_content_type = false;
+    let mut valor_content: Option<&str> = None;
+
+    while i < bytes.len() {
+        while i < bytes.len() && (bytes[i].is_ascii_whitespace() || bytes[i] == b'/') {
+            i += 1;
+        }
+        if i >= bytes.len() {
+            break;
+        }
+        let nome_ini = i;
+        while i < bytes.len()
+            && !bytes[i].is_ascii_whitespace()
+            && bytes[i] != b'='
+            && bytes[i] != b'/'
+        {
+            i += 1;
+        }
+        let nome = &tag[nome_ini..i];
+        while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        let mut valor = "";
+        if i < bytes.len() && bytes[i] == b'=' {
+            i += 1;
+            while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+                i += 1;
+            }
+            if i < bytes.len() && (bytes[i] == b'"' || bytes[i] == b'\'') {
+                let aspa = bytes[i];
+                i += 1;
+                let val_ini = i;
+                while i < bytes.len() && bytes[i] != aspa {
+                    i += 1;
+                }
+                valor = &tag[val_ini..i];
+                if i < bytes.len() {
+                    i += 1;
+                }
+            } else {
+                let val_ini = i;
+                while i < bytes.len() && !bytes[i].is_ascii_whitespace() {
+                    i += 1;
+                }
+                valor = &tag[val_ini..i];
+            }
+        }
+        if nome.eq_ignore_ascii_case("charset") {
+            let cs = valor.trim();
+            if !cs.is_empty() {
+                return Some(cs.to_string());
+            }
+        } else if nome.eq_ignore_ascii_case("http-equiv") {
+            eh_content_type = valor.trim().eq_ignore_ascii_case("content-type");
+        } else if nome.eq_ignore_ascii_case("content") {
+            valor_content = Some(valor);
+        }
+    }
+
+    if eh_content_type {
+        return valor_content.and_then(charset_de_content_type);
+    }
+    None
+}
+
+fn charset_de_meta(corpo: &[u8]) -> Option<String> {
+    let cabeca = String::from_utf8_lossy(&corpo[..corpo.len().min(1024)]);
+    let minusculo = cabeca.to_ascii_lowercase();
+    let mut pos = 0;
+    while let Some(rel) = minusculo[pos..].find("<meta") {
+        let inicio = pos + rel + 5;
+        let Some(prox) = minusculo.as_bytes().get(inicio) else {
+            break;
+        };
+        if !prox.is_ascii_whitespace() {
+            pos = inicio;
+            continue;
+        }
+        let Some(rel_fim) = minusculo[inicio..].find('>') else {
+            break;
+        };
+        if let Some(cs) = charset_em_meta_tag(&cabeca[inicio..inicio + rel_fim]) {
+            return Some(cs);
+        }
+        pos = inicio + rel_fim + 1;
+    }
+    None
+}
+
+fn eh_windows_1252(charset: &str) -> bool {
+    matches!(
+        charset.trim().to_ascii_lowercase().as_str(),
+        "windows-1252"
+            | "cp1252"
+            | "x-cp1252"
+            | "iso-8859-1"
+            | "iso_8859-1"
+            | "iso8859-1"
+            | "latin1"
+            | "latin-1"
+    )
+}
+
+fn decodificar_windows_1252(corpo: &[u8]) -> String {
+    let mut out = String::with_capacity(corpo.len());
+    for &b in corpo {
+        let ch = match b {
+            0x80..=0x9F => TABELA_WINDOWS_1252[(b - 0x80) as usize],
+            _ => b as char,
+        };
+        out.push(ch);
+    }
+    out
+}
+
+fn decodificar_corpo<'a>(
+    corpo: &'a [u8],
+    content_type: Option<&str>,
+    tipo: TipoConteudo,
+) -> Cow<'a, str> {
+    let charset = content_type.and_then(charset_de_content_type).or_else(|| {
+        if tipo == TipoConteudo::Html {
+            charset_de_meta(corpo)
+        } else {
+            None
+        }
+    });
+    if charset.as_deref().is_some_and(eh_windows_1252) {
+        Cow::Owned(decodificar_windows_1252(corpo))
+    } else {
+        String::from_utf8_lossy(corpo)
+    }
 }
 
 /// Extrai texto simples de HTML removendo comentários e blocos `<script>`, `<style>` e `<noscript>`,
@@ -387,7 +562,15 @@ where
             .trim_start_matches('[')
             .trim_end_matches(']')
             .to_string();
-        let porta = url_atual.port_or_known_default().unwrap_or(443);
+        let porta = url_atual.port_or_known_default().unwrap_or(0);
+        if porta != 443 {
+            return (
+                Decisao::Bloquear {
+                    motivo: "o leitor isolado aceita apenas a porta 443".into(),
+                },
+                Leitura::ForaDoEscopo,
+            );
+        }
 
         let addrs = match resolver(host.clone(), porta).await {
             Ok(a) if !a.is_empty() => a,
@@ -460,13 +643,14 @@ where
         let Some(tipo) = tipo_conteudo_aceito(resp.content_type.as_deref()) else {
             return (dec, Leitura::Falha);
         };
-        let bruto = String::from_utf8_lossy(&resp.corpo);
+        let bruto = decodificar_corpo(&resp.corpo, resp.content_type.as_deref(), tipo);
         let (texto, cortado) = limpar_texto_isolado(&bruto, tipo);
-        if texto.is_empty() {
-            return (dec, Leitura::Falha);
-        }
+        // Conferir `cortado` antes de `texto.is_empty()` garante que linha única gigante vire Parcial.
         if cortado {
             return (dec, Leitura::Parcial);
+        }
+        if texto.is_empty() {
+            return (dec, Leitura::Falha);
         }
         return (dec, Leitura::Ok(texto));
     }
@@ -909,5 +1093,182 @@ mod tests {
 
         // E construir_cliente monta reqwest::Client sem erro com IP público fixado.
         assert!(construir_cliente("exemplo.test", &ip_publico(443)).is_ok());
+    }
+
+    #[test]
+    fn extrair_texto_html_termina_rapido_em_entradas_hostis_de_2_mib() {
+        use std::time::{Duration, Instant};
+
+        let amps = "&".repeat(2 * 1024 * 1024);
+        let scripts = format!(
+            "<script>{}</script>",
+            "</script ".repeat((2 * 1024 * 1024) / 9)
+        );
+        let abertos = "<".repeat(2 * 1024 * 1024);
+        let comentarios = "<!--".repeat(512 * 1024);
+
+        let inicio = Instant::now();
+        assert!(!extrair_texto_html(&amps).is_empty());
+        assert_eq!(extrair_texto_html(&scripts), "");
+        assert_eq!(extrair_texto_html(&abertos), "");
+        assert_eq!(extrair_texto_html(&comentarios), "");
+        assert!(
+            inicio.elapsed() < Duration::from_secs(5),
+            "demorou {:?}",
+            inicio.elapsed()
+        );
+    }
+
+    #[test]
+    fn porta_diferente_de_443_e_bloqueada_antes_do_dns_na_inicial_e_no_salto() {
+        let dns_chamadas = Rc::new(Cell::new(0usize));
+        let dns_ref = dns_chamadas.clone();
+        let (dec, leit) = tauri::async_runtime::block_on(ler_async_com(
+            "https://desconhecido.exemplo.test:8443/inicio",
+            ClasseFonte::Desconhecida,
+            false,
+            &[],
+            true,
+            move |_host, porta| {
+                dns_ref.set(dns_ref.get() + 1);
+                async move { Ok(ip_publico(porta)) }
+            },
+            |_url, _host, _addrs, _cab| async move { unreachable!() },
+        ));
+        assert!(matches!(dec, Decisao::Bloquear { .. }), "{dec:?}");
+        assert_eq!(leit, Leitura::ForaDoEscopo);
+        assert_eq!(dns_chamadas.get(), 0);
+
+        // Redirecionamento para outra porta também bloqueia antes de resolver DNS no 2º salto.
+        let dns_chamadas = Rc::new(Cell::new(0usize));
+        let dns_ref = dns_chamadas.clone();
+        let (dec, leit) = tauri::async_runtime::block_on(ler_async_com(
+            "https://desconhecido.exemplo.test/inicio",
+            ClasseFonte::Desconhecida,
+            false,
+            &[],
+            true,
+            move |_host, porta| {
+                dns_ref.set(dns_ref.get() + 1);
+                async move { Ok(ip_publico(porta)) }
+            },
+            |_url, _host, _addrs, _cab| async move {
+                Ok(RespostaHttp {
+                    status: 302,
+                    location: Some("https://desconhecido.exemplo.test:8443/salto".into()),
+                    content_type: None,
+                    corpo: Vec::new(),
+                })
+            },
+        ));
+        assert!(matches!(dec, Decisao::Bloquear { .. }), "{dec:?}");
+        assert_eq!(leit, Leitura::ForaDoEscopo);
+        assert_eq!(dns_chamadas.get(), 1);
+    }
+
+    #[test]
+    fn codificacao_respeita_content_type_e_meta_para_windows_1252_e_iso_8859_1() {
+        // 1) Header ISO-8859-1 tratado como Windows-1252 (0x80='€', 0x93='“', 0x94='”', 0xE7='ç', 0xE3='ã').
+        let corpo_1252 = b"<p>\x80 \x93promo\xe7\xe3o\x94</p>".to_vec();
+        let (_, leit) = tauri::async_runtime::block_on(ler_async_com(
+            "https://desconhecido.exemplo.test/1252",
+            ClasseFonte::Desconhecida,
+            false,
+            &[],
+            true,
+            |_host, porta| async move { Ok(ip_publico(porta)) },
+            move |_, _, _, _| {
+                let c = corpo_1252.clone();
+                async move {
+                    Ok(RespostaHttp {
+                        status: 200,
+                        location: None,
+                        content_type: Some("text/html; charset=ISO-8859-1".into()),
+                        corpo: c,
+                    })
+                }
+            },
+        ));
+        assert_eq!(leit, Leitura::Ok("€ “promoção”".into()));
+
+        // 2) Sem charset no Content-Type: lê <meta charset="windows-1252"> e <meta http-equiv="Content-Type">.
+        let meta_charset = b"<meta charset=\"windows-1252\"><p>Vers\xe3o \x80</p>".to_vec();
+        let (_, leit_meta) = tauri::async_runtime::block_on(ler_async_com(
+            "https://desconhecido.exemplo.test/meta",
+            ClasseFonte::Desconhecida,
+            false,
+            &[],
+            true,
+            |_host, porta| async move { Ok(ip_publico(porta)) },
+            move |_, _, _, _| {
+                let c = meta_charset.clone();
+                async move {
+                    Ok(RespostaHttp {
+                        status: 200,
+                        location: None,
+                        content_type: Some("text/html".into()),
+                        corpo: c,
+                    })
+                }
+            },
+        ));
+        assert_eq!(leit_meta, Leitura::Ok("Versão €".into()));
+
+        let mut meta_http_equiv =
+            b"<meta http-equiv=\"Content-Type\" content=\"text/html; charset=iso-8859-1\"><p>\xe9</p>"
+                .to_vec();
+        assert_eq!(
+            decodificar_corpo(&meta_http_equiv, Some("text/html"), TipoConteudo::Html),
+            "<meta http-equiv=\"Content-Type\" content=\"text/html; charset=iso-8859-1\"><p>é</p>"
+        );
+
+        // 3) <meta charset> após os primeiros 1024 bytes é ignorado e cai em UTF-8 com perda.
+        meta_http_equiv.clear();
+        meta_http_equiv.resize(1025, b' ');
+        meta_http_equiv.extend_from_slice(b"<meta charset=\"windows-1252\"><p>\xe9</p>");
+        assert!(
+            decodificar_corpo(&meta_http_equiv, Some("text/html"), TipoConteudo::Html)
+                .contains('\u{FFFD}')
+        );
+
+        // 4) Charset do Content-Type prevalece sobre <meta charset>.
+        let conflito = b"<meta charset=\"windows-1252\"><p>\xe9</p>";
+        assert!(decodificar_corpo(
+            conflito,
+            Some("text/html; charset=utf-8"),
+            TipoConteudo::Html
+        )
+        .contains('\u{FFFD}'));
+    }
+
+    #[test]
+    fn linha_unica_gigante_retorna_parcial_em_vez_de_falha() {
+        let gigante = vec![b'a'; super::super::leitura::MAX_TEXTO + 100];
+        let (dec, leit) = tauri::async_runtime::block_on(ler_async_com(
+            "https://desconhecido.exemplo.test/gigante.json",
+            ClasseFonte::Desconhecida,
+            false,
+            &[],
+            true,
+            |_host, porta| async move { Ok(ip_publico(porta)) },
+            move |_, _, _, _| {
+                let c = gigante.clone();
+                async move {
+                    Ok(RespostaHttp {
+                        status: 200,
+                        location: None,
+                        content_type: Some("application/json".into()),
+                        corpo: c,
+                    })
+                }
+            },
+        ));
+        assert_eq!(
+            dec,
+            Decisao::Ler {
+                perfil: Perfil::Isolado
+            }
+        );
+        assert_eq!(leit, Leitura::Parcial);
     }
 }

@@ -734,3 +734,189 @@ test("Esquecer por pessoa, assunto ou período: valida, pede confirmação com o
   });
   assert.match(host.textContent, /Nada aprendido ainda\./);
 });
+
+test("reload() tardio não sobrescreve o resultado de definirFonte() nem de esquecerCriterio()", async () => {
+  const itemA = item({ id: "mem-a", rotulo: "Pessoa A: lembrar" });
+  const itemB = item({ id: "mem-b", rotulo: "Pessoa B: manter" });
+  let resolveVisaoTardia;
+  let resolveFontesTardias;
+  let segurarReload = false;
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "proativo_memoria") {
+      if (segurarReload) {
+        return await new Promise((resolve) => {
+          resolveVisaoTardia = () => resolve(visao({ itens: [itemA, itemB] }));
+        });
+      }
+      return visao({ itens: [itemA, itemB] });
+    }
+    if (cmd === "proativo_memoria_fontes") {
+      if (segurarReload) {
+        return await new Promise((resolve) => {
+          resolveFontesTardias = () =>
+            resolve([{ id: "whatsapp", nome: "WhatsApp", aprendizado: true }]);
+        });
+      }
+      return [{ id: "whatsapp", nome: "WhatsApp", aprendizado: true }];
+    }
+    if (cmd === "proativo_memoria_fonte_definir") {
+      return [{ id: args.id, nome: "WhatsApp", aprendizado: args.aprendizado }];
+    }
+    if (cmd === "proativo_memoria_esquecer_criterio") {
+      return visao({ itens: [itemB] });
+    }
+    return undefined;
+  };
+
+  const host = root();
+  const secao = memoriaSecao(() => true);
+  host.append(secao.el);
+  await secao.reload();
+  await flush();
+
+  // 1. reload() com proativo_memoria atrasada não sobrescreve esquecerCriterio().
+  segurarReload = true;
+  const reloadVisaoPromise = secao.reload();
+  await flush();
+
+  const pessoaInput = host.querySelector(
+    '[data-focus-key="memoria-criterio-pessoa"]',
+  );
+  pessoaInput.value = "Pessoa A";
+  pessoaInput.fire("input");
+  host
+    .querySelector('[data-focus-key="memoria-esquecer-criterio"]')
+    .fire("click");
+  await flush();
+  botao(host, "Confirmar: esquecer seleção").fire("click");
+  await flush();
+
+  assert.doesNotMatch(host.textContent, /Pessoa A: lembrar/);
+  assert.match(host.textContent, /Pessoa B: manter/);
+
+  resolveVisaoTardia();
+  await reloadVisaoPromise;
+  await flush();
+  assert.doesNotMatch(
+    host.textContent,
+    /Pessoa A: lembrar/,
+    "visão tardia de reload() não restaura item já esquecido",
+  );
+
+  // 2. reload() com proativo_memoria_fontes atrasada não sobrescreve definirFonte().
+  segurarReload = false;
+  await secao.reload();
+  await flush();
+
+  let segurarSoFontes = true;
+  const origInvoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_memoria") {
+      return visao({ itens: [itemA, itemB] });
+    }
+    if (cmd === "proativo_memoria_fontes" && segurarSoFontes) {
+      segurarSoFontes = false;
+      return await new Promise((resolve) => {
+        resolveFontesTardias = () =>
+          resolve([{ id: "whatsapp", nome: "WhatsApp", aprendizado: true }]);
+      });
+    }
+    return origInvoke(cmd, args);
+  };
+
+  const reloadFontesPromise = secao.reload();
+  await flush();
+
+  host.querySelector('[data-focus-key="memoria-fonte-whatsapp"]').fire("click");
+  await flush();
+  assert.equal(
+    host
+      .querySelector('[data-focus-key="memoria-fonte-whatsapp"]')
+      .getAttribute("aria-checked"),
+    "false",
+  );
+
+  resolveFontesTardias();
+  await reloadFontesPromise;
+  await flush();
+  assert.equal(
+    host
+      .querySelector('[data-focus-key="memoria-fonte-whatsapp"]')
+      .getAttribute("aria-checked"),
+    "false",
+    "fontes tardias de reload() não sobrescrevem definirFonte()",
+  );
+});
+
+test("esquecerCriterio: erro devolve o foco ao botão Esquecer seleção e sucesso foca um controle visível e focável da seção", async () => {
+  const itemA = item({ id: "mem-a", rotulo: "Pessoa A: lembrar" });
+  const itemB = item({ id: "mem-b", rotulo: "Pessoa B: manter" });
+  let modo = "erro";
+  const { host } = await montar(visao({ itens: [itemA, itemB] }), {
+    proativo_memoria_esquecer_criterio: () => {
+      if (modo === "erro") throw "Erro ao esquecer critério.";
+      if (modo === "parcial") return visao({ itens: [itemB] });
+      return visao({ itens: [] });
+    },
+  });
+
+  const preencherEConfirmar = async () => {
+    const pessoaInput = host.querySelector(
+      '[data-focus-key="memoria-criterio-pessoa"]',
+    );
+    pessoaInput.value = "Pessoa A";
+    pessoaInput.fire("input");
+    const forgetBtn = host.querySelector(
+      '[data-focus-key="memoria-esquecer-criterio"]',
+    );
+    forgetBtn.focus();
+    forgetBtn.fire("click");
+    await flush();
+    const confirmar = botao(host, "Confirmar: esquecer seleção");
+    confirmar.focus();
+    confirmar.fire("click");
+    await flush();
+  };
+
+  // Erro: foco volta para o botão de esquecer.
+  await preencherEConfirmar();
+  assert.match(host.textContent, /Erro ao esquecer critério\./);
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "memoria-esquecer-criterio",
+    "no erro, foco volta ao botão Esquecer seleção",
+  );
+
+  // Sucesso parcial (ainda há itens): foco vai para um controle visível e focável (não o contêiner sem tabindex).
+  modo = "parcial";
+  await preencherEConfirmar();
+  const secaoEl = host.firstElementChild;
+  assert.ok(
+    document.activeElement !== secaoEl,
+    "não foca o contêiner sem tabindex",
+  );
+  assert.equal(secaoEl.contains(document.activeElement), true);
+  assert.ok(
+    ["INPUT", "BUTTON", "SELECT", "TEXTAREA"].includes(
+      document.activeElement?.tagName,
+    ),
+    "sucesso parcial foca controle focável da seção",
+  );
+
+  // Sucesso total (criterioWrap fica vazio): foco vai para controle visível e focável da seção.
+  modo = "vazio";
+  await preencherEConfirmar();
+  assert.ok(
+    document.activeElement !== secaoEl,
+    "não foca o contêiner sem tabindex",
+  );
+  assert.equal(secaoEl.contains(document.activeElement), true);
+  assert.ok(
+    ["INPUT", "BUTTON", "SELECT", "TEXTAREA"].includes(
+      document.activeElement?.tagName,
+    ),
+    "sucesso total foca controle focável da seção",
+  );
+});

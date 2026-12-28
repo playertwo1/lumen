@@ -1698,3 +1698,79 @@ test("Navegação web: seção Radar carrega web_radar_config, tem rótulos e sa
   );
   ctx.onLeave?.();
 });
+
+test("Navegação web: leitura inicial tardia de web_radar_config não sobrescreve o que foi editado e salvo", async () => {
+  setLanguage("pt-BR");
+  resetCalls();
+  let resolveRadarInicial;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "web_config") {
+      return {
+        ligado: true,
+        dominios: [],
+        todosSites: false,
+        navegador: "janela_propria",
+        atalhoWeb: [],
+        modoWeb: "segurar",
+      };
+    }
+    if (cmd === "web_diagnostico") {
+      return { estado: "ausente", versao: null, aberto: false };
+    }
+    if (cmd === "web_radar_config") {
+      return await new Promise((resolve) => {
+        resolveRadarInicial = () =>
+          resolve({
+            bloqueios: ["antigo.exemplo.test"],
+            ignorar: ["Trecho antigo"],
+          });
+      });
+    }
+    if (cmd === "web_radar_config_salvar") {
+      return {
+        bloqueios: [...args.bloqueios],
+        ignorar: [...args.ignorar],
+      };
+    }
+    return undefined;
+  };
+
+  const page = root();
+  document.body.append(page);
+  const ctx = makeCtxFor(root)();
+  await navegacaoWebPage(page, ctx);
+  await flush();
+
+  const bloqueiosEl = page.querySelector(
+    '[data-focus-key="navegacaoweb-radar-bloqueios"]',
+  );
+  const ignorarEl = page.querySelector(
+    '[data-focus-key="navegacaoweb-radar-ignorar"]',
+  );
+  bloqueiosEl.value = "salvo.exemplo.test";
+  bloqueiosEl.fire("input");
+  ignorarEl.value = "Rodapé";
+  ignorarEl.fire("input");
+
+  page
+    .querySelector('[data-focus-key="navegacaoweb-radar-save"]')
+    .fire("click");
+  await flush();
+
+  assert.ok(page.textContent.includes("Configuração do radar salva."));
+
+  resolveRadarInicial();
+  await flush();
+
+  assert.equal(
+    page.querySelector('[data-focus-key="navegacaoweb-radar-bloqueios"]').value,
+    "salvo.exemplo.test",
+  );
+  assert.equal(
+    page.querySelector('[data-focus-key="navegacaoweb-radar-ignorar"]').value,
+    "Rodapé",
+  );
+  assert.ok(page.textContent.includes("Configuração do radar salva."));
+  ctx.onLeave?.();
+});

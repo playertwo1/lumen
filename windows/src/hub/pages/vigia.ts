@@ -372,6 +372,9 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
     erroCorrecao = "";
     resetBannerDedupe("vigia-interesses-corrigir-erro", "assertive");
     const dono = document.activeElement;
+    const idsAntes = lista
+      ? new Set([...lista.ativos, ...lista.sugeridos].map((i) => i.id))
+      : null;
     void InteressesBridge.acao(item.id, "corrigir", novoTema).then((r) => {
       ocupado = false;
       if (!isActive()) return;
@@ -380,6 +383,11 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
         document.activeElement === document.body ||
         document.activeElement === dono;
       if (r.ok && listaInteressesValida(r.value)) {
+        const todosDepois = [...r.value.ativos, ...r.value.sugeridos];
+        const novoItem = idsAntes
+          ? todosDepois.find((i) => !idsAntes.has(i.id))
+          : undefined;
+        const alvoId = novoItem?.id ?? item.id;
         corrigindoId = null;
         temaRascunho = "";
         erroCorrecao = "";
@@ -387,10 +395,10 @@ export function interessesRadarSecao(opts: InteressesRadarOpts = {}): {
         aplicar(r);
         if (donoAinda) {
           const btn = el.querySelector(
-            `[data-focus-key="radar-${item.id}-corrigir"]`,
+            `[data-focus-key="radar-${alvoId}-corrigir"]`,
           ) as HTMLElement | null;
           const savedRow = el.querySelector(
-            `[data-interest-id="${item.id}"]`,
+            `[data-interest-id="${alvoId}"]`,
           ) as HTMLElement | null;
           const fallback = savedRow ? getFocusable(savedRow)[0] : null;
           (btn ?? fallback)?.focus?.();
@@ -1059,23 +1067,33 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     seq: number;
     busy: boolean;
     url: string;
+    trecho: string;
     data: RadarAmostra | null;
     error: string;
   };
-  let addSample: SampleState = {
-    seq: 0,
+  const emptySample = (seq = 0): SampleState => ({
+    seq,
     busy: false,
     url: "",
+    trecho: "",
     data: null,
     error: "",
+  });
+  const invalidateSample = (
+    sample: SampleState,
+    url: string,
+    trecho: string,
+  ): SampleState | null => {
+    if (
+      (sample.url !== url.trim() || sample.trecho !== trecho.trim()) &&
+      (sample.busy || sample.data || sample.error)
+    ) {
+      return emptySample(sample.seq + 1);
+    }
+    return null;
   };
-  let editSample: SampleState = {
-    seq: 0,
-    busy: false,
-    url: "",
-    data: null,
-    error: "",
-  };
+  let addSample: SampleState = emptySample();
+  let editSample: SampleState = emptySample();
   const editScope = createInlineEditorScope();
   type BriefAlertType = "antes" | "depois" | "resumo" | "vigia";
   const snoozedBriefs = new Map<BriefAlertType, number>();
@@ -1173,13 +1191,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       editCooldownMin = 15;
       editTestSeq += 1;
       editTest = { busy: false, preview: null, error: "" };
-      editSample = {
-        seq: editSample.seq + 1,
-        busy: false,
-        url: "",
-        data: null,
-        error: "",
-      };
+      editSample = emptySample(editSample.seq + 1);
       editScope.close(false);
     }
     recordUnseenBriefs(view);
@@ -1221,13 +1233,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     }
     editTestSeq += 1;
     editTest = { busy: false, preview: null, error: "" };
-    editSample = {
-      seq: editSample.seq + 1,
-      busy: false,
-      url: "",
-      data: null,
-      error: "",
-    };
+    editSample = emptySample(editSample.seq + 1);
     draw();
     const editRow = listBox.querySelector(".vg-edit-row") as HTMLElement | null;
     if (editRow) {
@@ -1255,13 +1261,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     editCooldownMin = 15;
     editTestSeq += 1;
     editTest = { busy: false, preview: null, error: "" };
-    editSample = {
-      seq: editSample.seq + 1,
-      busy: false,
-      url: "",
-      data: null,
-      error: "",
-    };
+    editSample = emptySample(editSample.seq + 1);
     draw();
     editScope.close(true);
   }
@@ -1363,13 +1363,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         editCooldownMin = 15;
         editTestSeq += 1;
         editTest = { busy: false, preview: null, error: "" };
-        editSample = {
-          seq: editSample.seq + 1,
-          busy: false,
-          url: "",
-          data: null,
-          error: "",
-        };
+        editSample = emptySample(editSample.seq + 1);
       }
       show(r);
       if (!saved && view) drawList(view);
@@ -1446,8 +1440,9 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     dedupeScope: string;
   }) {
     const url = opts.getUrl().trim();
+    const trecho = opts.getTrecho().trim();
     const prev = opts.getState();
-    if (prev.busy && prev.url === url) return;
+    if (prev.busy && prev.url === url && prev.trecho === trecho) return;
     resetBannerDedupe(`${opts.dedupeScope}:busy`, "polite");
     resetBannerDedupe(`${opts.dedupeScope}:error`, "assertive");
     resetBannerDedupe(`${opts.dedupeScope}:motivo`, "polite");
@@ -1458,6 +1453,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         seq: prev.seq + 1,
         busy: false,
         url,
+        trecho,
         data: null,
         error: problem,
       });
@@ -1468,12 +1464,12 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       urlInput?.focus?.();
       return;
     }
-    const trecho = opts.getTrecho().trim();
     const seq = prev.seq + 1;
     opts.setState({
       seq,
       busy: true,
       url,
+      trecho,
       data: null,
       error: "",
     });
@@ -1481,13 +1477,20 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     void VigiaBridge.radarAmostra(url, trecho || null).then((r) => {
       if (left) return;
       const cur = opts.getState();
-      // Descarta resposta atrasada de outra leitura ou de uma URL antiga.
-      if (cur.seq !== seq || opts.getUrl().trim() !== url) return;
+      // Descarta resposta atrasada de outra leitura ou de URL/trecho antigos.
+      if (
+        cur.seq !== seq ||
+        opts.getUrl().trim() !== url ||
+        opts.getTrecho().trim() !== trecho
+      ) {
+        return;
+      }
       if (r.ok && r.value) {
         opts.setState({
           seq,
           busy: false,
           url,
+          trecho,
           data: r.value,
           error: "",
         });
@@ -1496,6 +1499,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           seq,
           busy: false,
           url,
+          trecho,
           data: null,
           error: !r.ok ? r.error : "Não foi possível ler uma amostra agora.",
         });
@@ -2273,17 +2277,13 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         urlInput.value = editRadarUrl;
         urlInput.addEventListener("input", () => {
           editRadarUrl = urlInput.value;
-          if (
-            editSample.url !== editRadarUrl.trim() &&
-            (editSample.busy || editSample.data || editSample.error)
-          ) {
-            editSample = {
-              seq: editSample.seq + 1,
-              busy: false,
-              url: "",
-              data: null,
-              error: "",
-            };
+          const next = invalidateSample(
+            editSample,
+            editRadarUrl,
+            editRadarTrecho,
+          );
+          if (next) {
+            editSample = next;
             if (view) drawList(view);
           }
         });
@@ -2295,6 +2295,15 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           value: editRadarTrecho,
           onInput: (val) => {
             editRadarTrecho = val;
+            const next = invalidateSample(
+              editSample,
+              editRadarUrl,
+              editRadarTrecho,
+            );
+            if (next) {
+              editSample = next;
+              if (view) drawList(view);
+            }
           },
         });
         trechoField.input.setAttribute(
@@ -2595,13 +2604,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           };
           addTestSeq += 1;
           addTest = { busy: false, preview: null, error: "" };
-          addSample = {
-            seq: addSample.seq + 1,
-            busy: false,
-            url: "",
-            data: null,
-            error: "",
-          };
+          addSample = emptySample(addSample.seq + 1);
           resetTestBannerDedupe("vigia-test-add");
           draw();
         },
@@ -2748,17 +2751,13 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           urlInput.value = draft.radarUrl;
           urlInput.addEventListener("input", () => {
             draft.radarUrl = urlInput.value;
-            if (
-              addSample.url !== draft.radarUrl.trim() &&
-              (addSample.busy || addSample.data || addSample.error)
-            ) {
-              addSample = {
-                seq: addSample.seq + 1,
-                busy: false,
-                url: "",
-                data: null,
-                error: "",
-              };
+            const next = invalidateSample(
+              addSample,
+              draft.radarUrl,
+              draft.radarTrecho,
+            );
+            if (next) {
+              addSample = next;
               if (view) drawAdd(view);
             }
           });
@@ -2770,6 +2769,15 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
             value: draft.radarTrecho,
             onInput: (val) => {
               draft.radarTrecho = val;
+              const next = invalidateSample(
+                addSample,
+                draft.radarUrl,
+                draft.radarTrecho,
+              );
+              if (next) {
+                addSample = next;
+                if (view) drawAdd(view);
+              }
             },
           });
           trechoField.input.setAttribute(
@@ -3589,13 +3597,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         };
         addTestSeq += 1;
         addTest = { busy: false, preview: null, error: "" };
-        addSample = {
-          seq: addSample.seq + 1,
-          busy: false,
-          url: "",
-          data: null,
-          error: "",
-        };
+        addSample = emptySample(addSample.seq + 1);
         resetTestBannerDedupe("vigia-test-add");
       }
       show(r);
