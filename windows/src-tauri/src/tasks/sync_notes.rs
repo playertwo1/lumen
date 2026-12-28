@@ -412,39 +412,6 @@ impl NoteSyncStore {
         self.persist()?;
         Ok(was_synced)
     }
-
-    /// Remove a marca de exclusão (tombstone) de uma nota restaurada da Lixeira,
-    /// cancelando também eventual tombstone pendente na outbox.
-    pub fn clear_tombstone(
-        &mut self,
-        note_id: &str,
-        v11: &mut SyncV11Store,
-    ) -> Result<bool, String> {
-        let had_tombstone = self.state.tombstones.remove(note_id).is_some();
-        let removed_outbox = v11.remove_outbox_entity("note", note_id);
-        if removed_outbox {
-            v11.persist()?;
-        }
-        if had_tombstone {
-            self.persist()?;
-        }
-        Ok(had_tombstone || removed_outbox)
-    }
-
-    /// Restauração de nota da Lixeira:
-    /// - Remove o tombstone local (e eventual tombstone pendente na outbox).
-    /// - Reenfileira a nota com `version` maior que a do tombstone se ela estiver `Ready`
-    ///   e elegível para sync (já sincronizada anteriormente ou dentro da janela de 30 dias).
-    pub fn enqueue_note_restore(
-        &mut self,
-        note: &Note,
-        v11: &mut SyncV11Store,
-        device_id: &str,
-        now_ms: i64,
-    ) -> Result<bool, String> {
-        self.clear_tombstone(&note.id, v11)?;
-        self.enqueue_note_upsert(note, v11, device_id, now_ms)
-    }
 }
 
 #[cfg(test)]
@@ -935,126 +902,140 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
     }
 
-    #[test]
-    fn restore_clears_tombstone_and_reenqueues_note_with_higher_version() {
-        let dir = temp_dir("restore-sync");
-        let now_ms = 1_766_000_000_000i64;
-        let start_ms = (now_ms - 86_400 * 1000) as u64;
-        let note = make_note(
-            "note-restore",
-            "Nota restaurada",
-            start_ms,
-            Status::Ready,
-            Review::Kept,
-            "conteúdo preservado",
-        );
+    /// Simula o receptor do celular (`note_sync_handler.dart` / `CONTRATO-SYNC.md`):
+    /// uma vez recebida a marca de exclusão (`deleted_at`), qualquer upsert futuro daquela
+    /// nota é ignorado de forma definitiva, seja qual for a versão.
+    #[derive(Default)]
+    struct StrictPhoneNoteReceiver {
+        notes: BTreeMap<String, (u32, String)>,
+        tombstones: BTreeSet<String>,
+    }
 
-        let mut v11 = SyncV11Store::load_at(dir.clone());
-        let mut ns = NoteSyncStore::load_at(dir.clone());
+    impl StrictPhoneNoteReceiver {
+        fn deliver_outbox(&mut self, v11: &mut SyncV11Store) -> usize {
+            let envelopes: Vec<SyncEnvelopeV11> = v11
+                .outbox()
+                .iter()
+                .filter(|item| item.envelope.entity_type == "note")
+                .map(|item| item.envelope.clone())
+                .collect();
+            let mut applied = 0usize;
+            for env in envelopes {
+                v11.remove_outbox_entity("note", &env.entity_id);
+                if self.apply(&env) {
+                    applied += 1;
+                }
+            }
+            applied
+        }
 
-        // 1) Envio inicial: version 1.
-        assert!(ns
-            .enqueue_note_upsert(&note, &mut v11, "dev-pc-01", now_ms)
-            .unwrap());
-        assert_eq!(v11.outbox().len(), 1);
-        assert_eq!(v11.outbox()[0].envelope.new_version, 1);
-
-        // 2) Excluir para a Lixeira grava tombstone version 2.
-        assert!(ns
-            .enqueue_note_delete("note-restore", &mut v11, "dev-pc-01", now_ms + 1_000)
-            .unwrap());
-        assert!(ns.is_deleted("note-restore"));
-        assert_eq!(v11.outbox().len(), 1);
-        assert_eq!(v11.outbox()[0].envelope.new_version, 2);
-        assert!(v11.outbox()[0]
-            .envelope
-            .payload
-            .get("deleted_at")
-            .and_then(|v| v.as_str())
-            .is_some());
-
-        // 3) Restaurar remove o tombstone e reenfileira a nota com version 3 (deleted_at: null).
-        assert!(ns
-            .enqueue_note_restore(&note, &mut v11, "dev-pc-01", now_ms + 2_000)
-            .unwrap());
-        assert!(!ns.is_deleted("note-restore"));
-        assert_eq!(v11.outbox().len(), 1);
-        let restored_env = &v11.outbox()[0].envelope;
-        assert_eq!(restored_env.entity_type, "note");
-        assert_eq!(restored_env.entity_id, "note-restore");
-        assert_eq!(restored_env.base_version, 2);
-        assert_eq!(restored_env.new_version, 3);
-        assert!(restored_env.payload["deleted_at"].is_null());
-        assert_eq!(restored_env.payload["title"], "Nota restaurada");
-
-        // 4) Edição posterior volta a sincronizar normalmente (version 4).
-        let mut edited = note.clone();
-        edited.title = "Nota restaurada e editada".into();
-        assert!(ns
-            .enqueue_note_upsert(&edited, &mut v11, "dev-pc-01", now_ms + 3_000)
-            .unwrap());
-        assert_eq!(v11.outbox().len(), 1);
-        assert_eq!(v11.outbox()[0].envelope.new_version, 4);
-        assert_eq!(
-            v11.outbox()[0].envelope.payload["title"],
-            "Nota restaurada e editada"
-        );
-
-        let _ = fs::remove_dir_all(&dir);
+        fn apply(&mut self, env: &SyncEnvelopeV11) -> bool {
+            if self.tombstones.contains(&env.entity_id) {
+                return false;
+            }
+            if env
+                .payload
+                .get("deleted_at")
+                .and_then(|v| v.as_str())
+                .is_some()
+            {
+                self.notes.remove(&env.entity_id);
+                self.tombstones.insert(env.entity_id.clone());
+                return true;
+            }
+            let current_version = self.notes.get(&env.entity_id).map(|(v, _)| *v).unwrap_or(0);
+            if env.new_version <= current_version {
+                return false;
+            }
+            let title = env
+                .payload
+                .get("title")
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string();
+            self.notes
+                .insert(env.entity_id.clone(), (env.new_version, title));
+            true
+        }
     }
 
     #[test]
-    fn restore_after_sent_tombstone_and_clear_tombstone_when_unpaired() {
-        let dir = temp_dir("restore-sent-and-unpaired");
+    fn trash_and_restore_keep_receiver_accepting_note_until_permanent_delete() {
+        let dir = temp_dir("trash-restore-receiver");
         let now_ms = 1_766_000_000_000i64;
-        let old_start_ms = (now_ms - (INITIAL_WINDOW_MS + 5 * 86_400 * 1000)) as u64;
-        let old_note = make_note(
-            "note-old-synced",
-            "Antiga sincronizada",
-            old_start_ms,
+        let start_ms = (now_ms - 86_400 * 1000) as u64;
+        let note = make_note(
+            "note-trash-flow",
+            "Nota sincronizada",
+            start_ms,
             Status::Ready,
             Review::Kept,
-            "corpo",
+            "conteúdo inicial",
         );
 
         let mut v11 = SyncV11Store::load_at(dir.clone());
         let mut ns = NoteSyncStore::load_at(dir.clone());
+        let mut phone = StrictPhoneNoteReceiver::default();
 
-        // Nota antiga enviada via enqueue_older_notes (version 1) e depois apagada (version 2).
+        // 1) Envio inicial da nota e entrega ao receptor (version 1).
+        assert!(ns
+            .enqueue_note_upsert(&note, &mut v11, "dev-pc-01", now_ms)
+            .unwrap());
+        assert_eq!(phone.deliver_outbox(&mut v11), 1);
         assert_eq!(
-            ns.enqueue_older_notes(
-                std::slice::from_ref(&old_note),
-                &mut v11,
-                "dev-pc-01",
-                now_ms
-            )
-            .unwrap(),
-            1
+            phone.notes.get("note-trash-flow"),
+            Some(&(1, "Nota sincronizada".to_string()))
         );
-        assert!(ns
-            .enqueue_note_delete("note-old-synced", &mut v11, "dev-pc-01", now_ms + 1_000)
-            .unwrap());
-        // Simula que o tombstone já foi enviado e removido da outbox.
-        assert!(v11.remove_outbox_entity("note", "note-old-synced"));
+        assert!(!phone.tombstones.contains("note-trash-flow"));
+
+        // 2) Mover para a Lixeira (`notes_delete`) não enfileira tombstone.
+        assert!(!ns.is_deleted("note-trash-flow"));
         assert!(v11.outbox().is_empty());
+        assert_eq!(phone.deliver_outbox(&mut v11), 0);
+        assert!(!phone.tombstones.contains("note-trash-flow"));
 
-        // Restaurar deve reenfileirar mesmo sendo > 30 dias (pois já estava em synced_note_ids).
-        assert!(ns
-            .enqueue_note_restore(&old_note, &mut v11, "dev-pc-01", now_ms + 2_000)
-            .unwrap());
-        assert!(!ns.is_deleted("note-old-synced"));
-        assert_eq!(v11.outbox().len(), 1);
-        assert_eq!(v11.outbox()[0].envelope.base_version, 2);
-        assert_eq!(v11.outbox()[0].envelope.new_version, 3);
-        assert!(v11.outbox()[0].envelope.payload["deleted_at"].is_null());
-
-        // Nota apagada sem estar sincronizada (ex.: antes do pareamento): clear_tombstone limpa a marca.
+        // 3) Restaurar (`notes_restore` chama `enqueue_note_upsert`) e editar em seguida:
+        //    o receptor continua aceitando a nota e suas edições futuras.
         assert!(!ns
-            .enqueue_note_delete("note-unpaired", &mut v11, "dev-pc-01", now_ms + 3_000)
+            .enqueue_note_upsert(&note, &mut v11, "dev-pc-01", now_ms + 1_000)
             .unwrap());
-        assert!(ns.is_deleted("note-unpaired"));
-        assert!(ns.clear_tombstone("note-unpaired", &mut v11).unwrap());
-        assert!(!ns.is_deleted("note-unpaired"));
+        let mut edited = note.clone();
+        edited.title = "Nota restaurada e editada".into();
+        assert!(ns
+            .enqueue_note_upsert(&edited, &mut v11, "dev-pc-01", now_ms + 2_000)
+            .unwrap());
+        assert_eq!(phone.deliver_outbox(&mut v11), 1);
+        assert_eq!(
+            phone.notes.get("note-trash-flow"),
+            Some(&(2, "Nota restaurada e editada".to_string()))
+        );
+
+        // 4) Saída definitiva da Lixeira (purga, esvaziar ou expiração de 30 dias)
+        //    enfileira o tombstone definitivo e o receptor remove a nota.
+        assert!(ns
+            .enqueue_note_delete("note-trash-flow", &mut v11, "dev-pc-01", now_ms + 3_000)
+            .unwrap());
+        assert!(ns.is_deleted("note-trash-flow"));
+        assert_eq!(phone.deliver_outbox(&mut v11), 1);
+        assert!(!phone.notes.contains_key("note-trash-flow"));
+        assert!(phone.tombstones.contains("note-trash-flow"));
+
+        // 5) Confirma a regra do contrato: após tombstone entregue, o receptor ignora upserts.
+        let late_upsert = SyncEnvelopeV11 {
+            contract_version: 1,
+            mutation_id: new_uuid_v4(),
+            device_id: "dev-pc-01".into(),
+            origin_role: OriginRole::Pc,
+            entity_type: "note".into(),
+            entity_id: "note-trash-flow".into(),
+            base_version: 3,
+            new_version: 4,
+            updated_at: iso_utc(now_ms + 4_000),
+            payload: serde_json::json!({ "title": "Não deve reviver" }),
+            chunk: None,
+        };
+        assert!(!phone.apply(&late_upsert));
+        assert!(!phone.notes.contains_key("note-trash-flow"));
 
         let _ = fs::remove_dir_all(&dir);
     }

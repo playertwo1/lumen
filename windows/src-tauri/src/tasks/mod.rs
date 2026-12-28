@@ -1576,54 +1576,6 @@ pub fn sync_hook_note_deleted(app: &AppHandle, note_id: &str) {
     }
 }
 
-/// Remove a marca de exclusão (tombstone) de uma nota restaurada da Lixeira e reenvia a nota
-/// (e seus comentários existentes) se ela for elegível para sincronização.
-pub fn sync_hook_note_restored(app: &AppHandle, note: &Note) {
-    let Some(mgr) = get(app) else { return };
-    let now_ms = now_utc_ms();
-    let enqueued = {
-        let mut local = mgr.local.lock().unwrap();
-        let LocalState { sync, v11, .. } = &mut *local;
-        let device_id = sync.device_id_str().to_string();
-        let mut note_store = mgr.v11_bundle.note_store.lock().unwrap();
-        let mut comment_store = mgr.v11_bundle.comment_store.lock().unwrap();
-        if !v11.has_room() {
-            if note_store.clear_tombstone(&note.id, v11).is_err() {
-                crate::log::line("sync v1.1: falha ao limpar marca de exclusão de nota restaurada");
-            }
-            return;
-        }
-        let sent_note = match note_store.enqueue_note_restore(note, v11, &device_id, now_ms) {
-            Ok(v) => v,
-            Err(_) => {
-                crate::log::line("sync v1.1: falha ao enfileirar restauração de nota");
-                false
-            }
-        };
-        let sent_comments = if note_store.is_synced(&note.id) && !note_store.is_deleted(&note.id) {
-            match comment_store.enqueue_existing_comments_for_note(
-                note,
-                &note_store,
-                v11,
-                &device_id,
-                now_ms,
-            ) {
-                Ok(n) => n > 0,
-                Err(_) => {
-                    crate::log::line("sync v1.1: falha ao reenviar comentários de nota restaurada");
-                    false
-                }
-            }
-        } else {
-            false
-        };
-        sent_note || sent_comments
-    };
-    if enqueued {
-        let _ = mgr.sync_wake_tx.send(());
-    }
-}
-
 /// Enfileira comentário recém-criado (de persona ou usuário) se a nota já foi sincronizada.
 pub fn sync_hook_comment_created(app: &AppHandle, note_id: &str, comment: &NoteComment) {
     let Some(mgr) = get(app) else { return };

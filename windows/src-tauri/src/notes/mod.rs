@@ -329,7 +329,7 @@ fn copy_dir_recursive(src: &std::path::Path, dst: &std::path::Path) -> std::io::
     Ok(())
 }
 
-fn move_dir(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> {
+fn move_dir(src: &std::path::Path, dst: &std::path::Path, overwrite: bool) -> Result<(), String> {
     if !src.exists() {
         return Ok(());
     }
@@ -337,6 +337,9 @@ fn move_dir(src: &std::path::Path, dst: &std::path::Path) -> Result<(), String> 
         crate::platform::ensure_private_dir(parent).map_err(|e| e.to_string())?;
     }
     if dst.exists() {
+        if !overwrite {
+            return Err("Já existe uma pasta de destino com este identificador.".into());
+        }
         std::fs::remove_dir_all(dst).map_err(|e| e.to_string())?;
     }
     match std::fs::rename(src, dst) {
@@ -386,10 +389,19 @@ fn load_active_notes_from_dir(notes_root: &std::path::Path) -> Vec<Note> {
     loaded
 }
 
-fn load_trash_from_dir(trash_root: &std::path::Path, now: u64) -> Vec<Note> {
+struct TrashLoad {
+    trashed: Vec<Note>,
+    expired_ids: Vec<String>,
+}
+
+fn load_trash_from_dir(trash_root: &std::path::Path, now: u64) -> TrashLoad {
     let mut loaded: Vec<Note> = Vec::new();
+    let mut expired_ids: Vec<String> = Vec::new();
     let Ok(entries) = std::fs::read_dir(trash_root) else {
-        return loaded;
+        return TrashLoad {
+            trashed: loaded,
+            expired_ids,
+        };
     };
     for entry in entries.flatten() {
         let path = entry.path();
@@ -411,7 +423,9 @@ fn load_trash_from_dir(trash_root: &std::path::Path, now: u64) -> Vec<Note> {
             }
         };
         if now.saturating_sub(deleted_at) >= TRASH_RETENTION_MS {
-            let _ = std::fs::remove_dir_all(&path);
+            if std::fs::remove_dir_all(&path).is_ok() {
+                expired_ids.push(note.id);
+            }
             continue;
         }
         note.deleted_at = Some(deleted_at);
@@ -423,7 +437,10 @@ fn load_trash_from_dir(trash_root: &std::path::Path, now: u64) -> Vec<Note> {
             .cmp(&a.deleted_at.unwrap_or(0))
             .then_with(|| b.start.cmp(&a.start))
     });
-    loaded
+    TrashLoad {
+        trashed: loaded,
+        expired_ids,
+    }
 }
 
 /// J10.8: as notas mais recentes que podem ir anexadas ao chat (id, título, tamanho do texto).
@@ -520,9 +537,15 @@ pub fn reload_from_disk(app: &AppHandle) -> Result<(), String> {
     };
     let mut loaded = load_active_notes_from_dir(&folder());
     loaded.sort_by_key(|a| std::cmp::Reverse(a.start));
-    let trashed = load_trash_from_dir(&trash_folder(), now_ms());
+    let TrashLoad {
+        trashed,
+        expired_ids,
+    } = load_trash_from_dir(&trash_folder(), now_ms());
     *taker.notes.lock_or_recover() = loaded;
     *taker.trashed.lock_or_recover() = trashed;
+    for id in expired_ids {
+        crate::tasks::sync_hook_note_deleted(app, &id);
+    }
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
     Ok(())
 }
@@ -780,7 +803,10 @@ pub fn setup(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut loaded = load_active_notes_from_dir(&folder());
-        let loaded_trash = load_trash_from_dir(&trash_folder(), now_ms());
+        let TrashLoad {
+            trashed: loaded_trash,
+            expired_ids,
+        } = load_trash_from_dir(&trash_folder(), now_ms());
         // A call left recording or being written when Coucou last quit: written now.
         let unfinished: Vec<String> = loaded
             .iter()
@@ -815,6 +841,9 @@ pub fn setup(app: &AppHandle) {
                     .cmp(&a.deleted_at.unwrap_or(0))
                     .then_with(|| b.start.cmp(&a.start))
             });
+        }
+        for id in expired_ids {
+            crate::tasks::sync_hook_note_deleted(&app, &id);
         }
         let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
         for id in unfinished {
@@ -3418,7 +3447,7 @@ fn move_note_to_trash(
     if src.exists() {
         persist_note(&src, &draft)
             .map_err(|err| format!("Não foi possível salvar a anotação na Lixeira ({err})."))?;
-        if let Err(err) = move_dir(&src, &dst) {
+        if let Err(err) = move_dir(&src, &dst, true) {
             let _ = persist_note(&src, &active[pos]);
             return Err(format!(
                 "Não foi possível mover a anotação para a Lixeira ({err})."
@@ -3459,14 +3488,17 @@ fn restore_note_from_trash(
 
     let src = trash_folder_in(notes_root).join(id);
     let dst = notes_root.join(id);
+    if active.iter().any(|n| n.id == id) || dst.exists() {
+        return Err("Já existe uma anotação ativa com este identificador.".into());
+    }
     let had_src = src.exists();
     if had_src {
-        move_dir(&src, &dst)
+        move_dir(&src, &dst, false)
             .map_err(|e| format!("Não foi possível restaurar a anotação ({e})."))?;
     }
     if let Err(err) = persist_note(&dst, &draft) {
         if had_src {
-            let _ = move_dir(&dst, &src);
+            let _ = move_dir(&dst, &src, false);
         }
         return Err(format!(
             "Não foi possível salvar a anotação restaurada ({err})."
@@ -3474,7 +3506,6 @@ fn restore_note_from_trash(
     }
 
     trashed.remove(pos);
-    active.retain(|n| n.id != id);
     active.push(draft.clone());
     active.sort_by_key(|a| std::cmp::Reverse(a.start));
     Ok(draft)
@@ -3484,23 +3515,35 @@ fn purge_note_from_trash(
     notes_root: &std::path::Path,
     trashed: &mut Vec<Note>,
     id: &str,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if !is_valid_note_id(id) {
         return Err("Identificador de anotação inválido.".into());
     }
     let dir = trash_folder_in(notes_root).join(id);
+    let existed_on_disk = dir.exists();
+    let before = trashed.len();
     delete_note_dir(&dir)?;
     trashed.retain(|n| n.id != id);
-    Ok(())
+    Ok(existed_on_disk || trashed.len() != before)
 }
 
-fn empty_trash_dir(notes_root: &std::path::Path, trashed: &mut Vec<Note>) -> Result<usize, String> {
+struct EmptyTrashOutcome {
+    removed: usize,
+    purged_ids: Vec<String>,
+}
+
+fn empty_trash_dir(
+    notes_root: &std::path::Path,
+    trashed: &mut Vec<Note>,
+) -> Result<EmptyTrashOutcome, String> {
     let trash_root = trash_folder_in(notes_root);
     let mut removed = 0usize;
+    let mut purged_ids: Vec<String> = Vec::new();
     let ids: Vec<String> = trashed.iter().map(|n| n.id.clone()).collect();
     for id in ids {
         delete_note_dir(&trash_root.join(&id))?;
         trashed.retain(|n| n.id != id);
+        purged_ids.push(id);
         removed += 1;
     }
     if let Ok(entries) = std::fs::read_dir(&trash_root) {
@@ -3508,12 +3551,20 @@ fn empty_trash_dir(notes_root: &std::path::Path, trashed: &mut Vec<Note>) -> Res
             let path = entry.path();
             if path.is_dir() {
                 delete_note_dir(&path)?;
+                if let Some(name) = entry.file_name().to_str() {
+                    if is_valid_note_id(name) && !purged_ids.iter().any(|id| id == name) {
+                        purged_ids.push(name.to_string());
+                    }
+                }
             } else {
                 let _ = std::fs::remove_file(&path);
             }
         }
     }
-    Ok(removed)
+    Ok(EmptyTrashOutcome {
+        removed,
+        purged_ids,
+    })
 }
 
 #[tauri::command]
@@ -3539,9 +3590,9 @@ pub fn notes_delete(
         let mut trashed = taker.trashed.lock_or_recover();
         move_note_to_trash(&folder(), &mut active, &mut trashed, &id, now_ms())?;
     }
-    crate::tasks::sync_hook_note_deleted(&app, &id);
-    // Um comentário do celular aplicado no mesmo instante pode ter recriado a pasta. Depois da
-    // marca de exclusão acima, o sync não grava mais nesta nota.
+    // A marca de exclusão do sync é definitiva (CONTRATO-SYNC.md) e só é enfileirada quando a
+    // nota sai da Lixeira em definitivo (exclusão permanente, esvaziar ou expiração de 30 dias).
+    // Ainda assim, remove eventual pasta ativa recriada no mesmo instante por comentário remoto.
     delete_note_dir(&note_dir(&id))?;
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
     Ok(())
@@ -3558,16 +3609,19 @@ pub fn notes_restore(
         let mut trashed = taker.trashed.lock_or_recover();
         restore_note_from_trash(&folder(), &mut active, &mut trashed, &id)?
     };
-    crate::tasks::sync_hook_note_restored(&app, &restored);
+    crate::tasks::sync_hook_note_upsert(&app, &restored);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &restored.id);
     Ok(restored)
 }
 
 #[tauri::command]
 pub fn notes_purge(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String) -> Result<(), String> {
-    {
+    let purged = {
         let mut trashed = taker.trashed.lock_or_recover();
-        purge_note_from_trash(&folder(), &mut trashed, &id)?;
+        purge_note_from_trash(&folder(), &mut trashed, &id)?
+    };
+    if purged {
+        crate::tasks::sync_hook_note_deleted(&app, &id);
     }
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
     Ok(())
@@ -3575,12 +3629,15 @@ pub fn notes_purge(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String) -> 
 
 #[tauri::command]
 pub fn notes_empty_trash(app: AppHandle, taker: State<Arc<NoteTaker>>) -> Result<usize, String> {
-    let removed = {
+    let outcome = {
         let mut trashed = taker.trashed.lock_or_recover();
         empty_trash_dir(&folder(), &mut trashed)?
     };
+    for id in outcome.purged_ids {
+        crate::tasks::sync_hook_note_deleted(&app, &id);
+    }
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
-    Ok(removed)
+    Ok(outcome.removed)
 }
 
 fn delete_note_dir(dir: &std::path::Path) -> Result<(), String> {
@@ -6329,22 +6386,28 @@ mod trash_tests {
         persist_note(&trash_root.join(&recent1.id), &recent1).unwrap();
         persist_note(&trash_root.join(&recent2.id), &recent2).unwrap();
 
-        let mut loaded = load_trash_from_dir(&trash_root, now);
+        let TrashLoad {
+            trashed: mut loaded,
+            expired_ids,
+        } = load_trash_from_dir(&trash_root, now);
         assert!(
             !trash_root.join("n-old").exists(),
             "expired note must be purged"
         );
+        assert_eq!(expired_ids, vec!["n-old".to_string()]);
         assert_eq!(
             loaded.iter().map(|n| n.id.as_str()).collect::<Vec<_>>(),
             vec!["n-r1", "n-r2"]
         );
 
-        purge_note_from_trash(&root, &mut loaded, "n-r1").unwrap();
+        assert!(purge_note_from_trash(&root, &mut loaded, "n-r1").unwrap());
+        assert!(!purge_note_from_trash(&root, &mut loaded, "n-inexistente").unwrap());
         assert!(!trash_root.join("n-r1").exists());
         assert_eq!(loaded.len(), 1);
 
-        let removed = empty_trash_dir(&root, &mut loaded).unwrap();
-        assert_eq!(removed, 1);
+        let outcome = empty_trash_dir(&root, &mut loaded).unwrap();
+        assert_eq!(outcome.removed, 1);
+        assert_eq!(outcome.purged_ids, vec!["n-r2".to_string()]);
         assert!(loaded.is_empty());
         assert!(!trash_root.join("n-r2").exists());
 
@@ -6362,7 +6425,11 @@ mod trash_tests {
         old_note.deleted_at = None;
         persist_note(&trash_root.join(&old_note.id), &old_note).unwrap();
 
-        let loaded = load_trash_from_dir(&trash_root, now);
+        let TrashLoad {
+            trashed: loaded,
+            expired_ids,
+        } = load_trash_from_dir(&trash_root, now);
+        assert!(expired_ids.is_empty());
         assert_eq!(
             loaded.len(),
             1,
@@ -6379,7 +6446,8 @@ mod trash_tests {
 
         // Expires normally 30 days after discovery.
         let after_30d = load_trash_from_dir(&trash_root, now + TRASH_RETENTION_MS + 1);
-        assert!(after_30d.is_empty());
+        assert!(after_30d.trashed.is_empty());
+        assert_eq!(after_30d.expired_ids, vec!["n-old-no-ts".to_string()]);
         assert!(!trash_root.join("n-old-no-ts").exists());
 
         let _ = std::fs::remove_dir_all(&root);
@@ -6427,6 +6495,208 @@ mod trash_tests {
         let disk_text = std::fs::read_to_string(root.join("n-fail").join("note.json")).unwrap();
         let disk_note: Note = serde_json::from_str(&disk_text).unwrap();
         assert_eq!(disk_note.deleted_at, None);
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn restore_from_trash_refuses_to_overwrite_existing_active_dir() {
+        let root = temp_notes_root("restore-no-overwrite");
+        let trash_root = trash_folder_in(&root);
+
+        let active_note = sample_note("n-dup", "Versão ativa preservada", Status::Ready);
+        let mut trashed_note = sample_note("n-dup", "Versão antiga na lixeira", Status::Ready);
+        trashed_note.deleted_at = Some(1_750_000_000_000);
+
+        persist_note(&root.join("n-dup"), &active_note).unwrap();
+        persist_note(&trash_root.join("n-dup"), &trashed_note).unwrap();
+
+        let mut active = Vec::new();
+        let mut trashed = vec![trashed_note];
+
+        assert!(restore_note_from_trash(&root, &mut active, &mut trashed, "n-dup").is_err());
+        assert!(active.is_empty());
+        assert_eq!(trashed.len(), 1);
+
+        let active_disk: Note = serde_json::from_str(
+            &std::fs::read_to_string(root.join("n-dup").join("note.json")).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(active_disk.title, "Versão ativa preservada");
+        assert!(trash_root.join("n-dup").join("note.json").exists());
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn trash_restore_and_permanent_delete_sync_with_strict_receiver() {
+        use crate::tasks::sync_notes::NoteSyncStore;
+        use crate::tasks::sync_v11::SyncV11Store;
+        use std::collections::{BTreeMap, BTreeSet};
+
+        #[derive(Default)]
+        struct StrictReceiver {
+            notes: BTreeMap<String, (u32, String)>,
+            tombstones: BTreeSet<String>,
+        }
+
+        impl StrictReceiver {
+            fn deliver(&mut self, v11: &mut SyncV11Store) -> usize {
+                let envs: Vec<_> = v11
+                    .outbox()
+                    .iter()
+                    .filter(|item| item.envelope.entity_type == "note")
+                    .map(|item| item.envelope.clone())
+                    .collect();
+                let mut applied = 0usize;
+                for env in envs {
+                    v11.remove_outbox_entity("note", &env.entity_id);
+                    if self.tombstones.contains(&env.entity_id) {
+                        continue;
+                    }
+                    if env
+                        .payload
+                        .get("deleted_at")
+                        .and_then(|v| v.as_str())
+                        .is_some()
+                    {
+                        self.notes.remove(&env.entity_id);
+                        self.tombstones.insert(env.entity_id.clone());
+                        applied += 1;
+                    } else {
+                        let cur = self.notes.get(&env.entity_id).map(|(v, _)| *v).unwrap_or(0);
+                        if env.new_version > cur {
+                            let title = env
+                                .payload
+                                .get("title")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or_default()
+                                .to_string();
+                            self.notes
+                                .insert(env.entity_id.clone(), (env.new_version, title));
+                            applied += 1;
+                        }
+                    }
+                }
+                applied
+            }
+        }
+
+        let root = temp_notes_root("trash-sync-receiver");
+        let sync_dir = root.join("sync-state");
+        let now_u64 = 1_766_000_000_000u64;
+        let now_i64 = now_u64 as i64;
+
+        let mut n1 = sample_note("n-sync-1", "Nota 1", Status::Ready);
+        n1.start = now_u64 - 86_400_000;
+        let mut n2 = sample_note("n-sync-2", "Nota 2", Status::Ready);
+        n2.start = now_u64 - 86_400_000;
+        let mut n3 = sample_note("n-sync-3", "Nota 3", Status::Ready);
+        n3.start = now_u64 - 86_400_000;
+
+        for n in [&n1, &n2, &n3] {
+            persist_note(&root.join(&n.id), n).unwrap();
+        }
+
+        let mut active = vec![n1.clone(), n2.clone(), n3.clone()];
+        let mut trashed = Vec::new();
+        let mut v11 = SyncV11Store::load_at(sync_dir.clone());
+        let mut ns = NoteSyncStore::load_at(sync_dir);
+        let mut receiver = StrictReceiver::default();
+
+        // Sincroniza todas as notas inicialmente.
+        for n in &active {
+            assert!(ns
+                .enqueue_note_upsert(n, &mut v11, "dev-pc-01", now_i64)
+                .unwrap());
+        }
+        assert_eq!(receiver.deliver(&mut v11), 3);
+
+        // 1) Mover n1 para a Lixeira NÃO gera tombstone; restaurar e editar continua sincronizando.
+        move_note_to_trash(
+            &root,
+            &mut active,
+            &mut trashed,
+            "n-sync-1",
+            now_u64 + 1_000,
+        )
+        .unwrap();
+        assert_eq!(receiver.deliver(&mut v11), 0);
+        assert!(!receiver.tombstones.contains("n-sync-1"));
+
+        let mut restored =
+            restore_note_from_trash(&root, &mut active, &mut trashed, "n-sync-1").unwrap();
+        restored.title = "Nota 1 restaurada".into();
+        assert!(ns
+            .enqueue_note_upsert(&restored, &mut v11, "dev-pc-01", now_i64 + 2_000)
+            .unwrap());
+        assert_eq!(receiver.deliver(&mut v11), 1);
+        assert_eq!(
+            receiver.notes.get("n-sync-1"),
+            Some(&(2, "Nota 1 restaurada".to_string()))
+        );
+
+        // 2) Purga individual, esvaziar lixeira e expiração de 30 dias geram tombstones definitivos.
+        move_note_to_trash(
+            &root,
+            &mut active,
+            &mut trashed,
+            "n-sync-1",
+            now_u64 + 3_000,
+        )
+        .unwrap();
+        move_note_to_trash(
+            &root,
+            &mut active,
+            &mut trashed,
+            "n-sync-2",
+            now_u64 + 3_000,
+        )
+        .unwrap();
+        move_note_to_trash(
+            &root,
+            &mut active,
+            &mut trashed,
+            "n-sync-3",
+            now_u64 + 3_000,
+        )
+        .unwrap();
+
+        assert!(purge_note_from_trash(&root, &mut trashed, "n-sync-1").unwrap());
+        assert!(ns
+            .enqueue_note_delete("n-sync-1", &mut v11, "dev-pc-01", now_i64 + 4_000)
+            .unwrap());
+
+        // Simula expiração de 30 dias em n-sync-2 via load_trash_from_dir.
+        let trash_root = trash_folder_in(&root);
+        let mut expired_n2 = trashed.iter().find(|n| n.id == "n-sync-2").unwrap().clone();
+        expired_n2.deleted_at = Some(now_u64 - TRASH_RETENTION_MS - 1_000);
+        persist_note(&trash_root.join("n-sync-2"), &expired_n2).unwrap();
+        let TrashLoad {
+            trashed: mut remaining,
+            expired_ids,
+        } = load_trash_from_dir(&trash_root, now_u64 + 5_000);
+        assert_eq!(expired_ids, vec!["n-sync-2".to_string()]);
+        for id in expired_ids {
+            assert!(ns
+                .enqueue_note_delete(&id, &mut v11, "dev-pc-01", now_i64 + 5_000)
+                .unwrap());
+        }
+
+        // Esvaziar lixeira remove n-sync-3 e devolve seu ID para enfileirar o tombstone.
+        let emptied = empty_trash_dir(&root, &mut remaining).unwrap();
+        assert_eq!(emptied.purged_ids, vec!["n-sync-3".to_string()]);
+        for id in emptied.purged_ids {
+            assert!(ns
+                .enqueue_note_delete(&id, &mut v11, "dev-pc-01", now_i64 + 6_000)
+                .unwrap());
+        }
+
+        assert_eq!(receiver.deliver(&mut v11), 3);
+        assert!(receiver.notes.is_empty());
+        assert!(receiver.tombstones.contains("n-sync-1"));
+        assert!(receiver.tombstones.contains("n-sync-2"));
+        assert!(receiver.tombstones.contains("n-sync-3"));
 
         let _ = std::fs::remove_dir_all(&root);
     }
