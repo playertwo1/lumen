@@ -2510,6 +2510,368 @@ test("Hub Tarefas: inspetor estreito (<=980px) usa scrim clicável, isola fundo 
   }
 });
 
+test("Hub Tarefas: inspetor estreito isola irmãos do shell e barra de atalhos, bloqueia Ctrl+F/N/Z e preserva prioridade de Escape e overlays externos", async () => {
+  const prevMatchMedia = window.matchMedia;
+  const origDocAdd = document.addEventListener;
+  const origDocRemove = document.removeEventListener;
+  const keyListeners = [];
+  const mediaListeners = [];
+  let narrowMatches = true;
+
+  window.matchMedia = (query) => {
+    const isNarrowQuery = query === "(max-width: 980px)";
+    return {
+      get matches() {
+        return isNarrowQuery ? narrowMatches : false;
+      },
+      media: query,
+      addEventListener: (type, fn) => {
+        if (isNarrowQuery && type === "change") mediaListeners.push(fn);
+      },
+      removeEventListener: (type, fn) => {
+        if (isNarrowQuery && type === "change") {
+          const idx = mediaListeners.indexOf(fn);
+          if (idx !== -1) mediaListeners.splice(idx, 1);
+        }
+      },
+    };
+  };
+  document.addEventListener = (type, fn, opts) => {
+    if (type === "keydown") keyListeners.push(fn);
+    return origDocAdd?.call(document, type, fn, opts);
+  };
+  document.removeEventListener = (type, fn, opts) => {
+    if (type === "keydown") {
+      const idx = keyListeners.indexOf(fn);
+      if (idx !== -1) keyListeners.splice(idx, 1);
+    }
+    return origDocRemove?.call(document, type, fn, opts);
+  };
+
+  // Simula o shell do Hub envolvendo a página + live region em document.body.
+  const shell = document.createElement("div");
+  shell.className = "hub";
+  const skipLink = document.createElement("a");
+  skipLink.className = "hub-skip-link";
+  const sidebar = document.createElement("div");
+  sidebar.id = "hub-side";
+  const mainPanel = document.createElement("main");
+  const topbar = document.createElement("header");
+  topbar.className = "hub-topbar";
+  const scroll = document.createElement("div");
+  scroll.className = "hub-scroll";
+  const container = document.createElement("div");
+  scroll.append(container);
+  mainPanel.append(topbar, scroll);
+  shell.append(skipLink, sidebar, mainPanel);
+  const liveRegion = document.createElement("div");
+  liveRegion.setAttribute("data-live-region", "polite");
+  const externalOverlay = document.createElement("div");
+  externalOverlay.setAttribute("role", "dialog");
+  externalOverlay.setAttribute("aria-modal", "true");
+  externalOverlay.hidden = true;
+  document.body.append(shell, liveRegion, externalOverlay);
+
+  const dispatchDocKey = (opts) => {
+    let prevented = false;
+    const ev = {
+      type: "keydown",
+      key: opts.key,
+      code: opts.code ?? "",
+      ctrlKey: Boolean(opts.ctrlKey),
+      metaKey: Boolean(opts.metaKey),
+      shiftKey: Boolean(opts.shiftKey),
+      altKey: Boolean(opts.altKey),
+      target: opts.target ?? document.activeElement ?? container,
+      defaultPrevented: false,
+      preventDefault() {
+        prevented = true;
+        this.defaultPrevented = true;
+      },
+      stopPropagation() {},
+    };
+    for (const fn of [...keyListeners]) fn(ev);
+    return prevented;
+  };
+
+  try {
+    const todo = fakeTodo({ id: "t-modal-1", text: "Preparar pauta semanal" });
+    const todoDone = fakeTodo({
+      id: "t-modal-2",
+      text: "Enviar atas",
+      done: false,
+    });
+    const snap = makeSnapshot({ items: [todo, todoDone] });
+    const ctx = {};
+    pageCtx = ctx;
+    customInvoke = async (cmd, args) => {
+      if (cmd === "tasks_state") return snap;
+      if (cmd === "tasks_toggle_done") {
+        const target = snap.items.find((i) => i.id === args.id);
+        if (target) target.done = Boolean(args.done);
+        return { item: target, spawned_occurrence: null };
+      }
+      if (cmd === "tasks_undo_complete") {
+        const target = snap.items.find((i) => i.id === args.id);
+        if (target) target.done = false;
+        return { item: target };
+      }
+      return undefined;
+    };
+
+    await tasksPage(container, ctx);
+
+    const inspector = container.find(".tasks-inspector")[0];
+    const scrim = container.find(".tasks-inspector-scrim")[0];
+    const mainCol = container.find(".tasks-main")[0];
+    const pageHeader = container.find(".tasks-page-head")[0];
+    const captureCard = container.find(".tasks-capture-card")[0];
+    const shortcutHintsBar = container.find(".tasks-shortcut-hints")[0];
+    const searchInput = container.find(".tasks-search-input")[0];
+    const captureInput = container.find(".tasks-capture-input")[0];
+
+    // Conclui uma tarefa para ativar undoAction disponível para Ctrl+Z.
+    const secondCheckbox = container.find(".tasks-checkbox")[1];
+    secondCheckbox.checked = true;
+    secondCheckbox.fire("change");
+    await flush();
+    await flush();
+    assert.ok(
+      container.find(".tasks-undo-bar")[0],
+      "barra Desfazer ativa antes de abrir inspetor",
+    );
+
+    // 1. Abrir inspetor no modo estreito isola página e irmãos do shell, preservando live-region e scrim.
+    const editBtn = container.find(".tasks-edit-btn")[0];
+    editBtn.fire("click");
+    assert.equal(inspector.hidden, false);
+    assert.equal(inspector.getAttribute("role"), "dialog");
+    assert.equal(inspector.getAttribute("aria-modal"), "true");
+
+    for (const target of [
+      mainCol,
+      pageHeader,
+      captureCard,
+      shortcutHintsBar,
+      skipLink,
+      sidebar,
+      topbar,
+    ]) {
+      assert.equal(target.hasAttribute("inert"), true);
+      assert.equal(target.getAttribute("aria-hidden"), "true");
+    }
+    assert.equal(
+      liveRegion.hasAttribute("inert"),
+      false,
+      "live region global não deve ficar inert",
+    );
+    assert.equal(
+      scrim.hasAttribute("inert"),
+      false,
+      "scrim de fundo deve permanecer clicável",
+    );
+
+    // 2. Com foco em botão não-editável dentro do modal, Ctrl+F, Ctrl+N e Ctrl+Z são bloqueados.
+    const cancelBtn = inspector
+      .find("BUTTON")
+      .find((b) => b.textContent === "Cancelar");
+    assert.ok(cancelBtn);
+    cancelBtn.focus();
+    assert.equal(document.activeElement, cancelBtn);
+
+    assert.equal(
+      dispatchDocKey({
+        key: "f",
+        code: "KeyF",
+        ctrlKey: true,
+        target: cancelBtn,
+      }),
+      false,
+    );
+    assert.equal(
+      document.activeElement,
+      cancelBtn,
+      "Ctrl+F não deve mover foco para a busca",
+    );
+    assert.notEqual(document.activeElement, searchInput);
+
+    assert.equal(
+      dispatchDocKey({
+        key: "n",
+        code: "KeyN",
+        ctrlKey: true,
+        target: cancelBtn,
+      }),
+      false,
+    );
+    assert.equal(
+      document.activeElement,
+      cancelBtn,
+      "Ctrl+N não deve mover foco para a captura",
+    );
+    assert.notEqual(document.activeElement, captureInput);
+
+    assert.equal(
+      dispatchDocKey({
+        key: "z",
+        code: "KeyZ",
+        ctrlKey: true,
+        target: cancelBtn,
+      }),
+      false,
+    );
+    await flush();
+    assert.equal(
+      sent("tasks_undo_complete").length,
+      0,
+      "Ctrl+Z não deve desfazer tarefa em segundo plano com modal aberto",
+    );
+
+    // 3. Prioridade de Escape: fecha popover de agenda primeiro, depois o modal.
+    const calendarBtn = inspector.find(".tasks-picker-btn")[0];
+    assert.ok(calendarBtn);
+    calendarBtn.fire("click");
+    assert.ok(
+      inspector.querySelector(".tasks-calendar-popover"),
+      "popover de calendário aberto",
+    );
+
+    inspector.fire("keydown", { key: "Escape" });
+    assert.equal(
+      inspector.querySelector(".tasks-calendar-popover"),
+      null,
+      "1º Escape fecha apenas o popover de agenda",
+    );
+    assert.equal(
+      inspector.hidden,
+      false,
+      "inspetor modal permanece aberto após fechar popover",
+    );
+
+    inspector.fire("keydown", { key: "Escape" });
+    assert.equal(inspector.hidden, true, "2º Escape fecha o inspetor modal");
+    for (const target of [
+      mainCol,
+      pageHeader,
+      captureCard,
+      skipLink,
+      sidebar,
+      topbar,
+    ]) {
+      assert.equal(target.hasAttribute("inert"), false);
+      assert.equal(target.getAttribute("aria-hidden"), null);
+    }
+    assert.equal(shortcutHintsBar.hasAttribute("inert"), false);
+    assert.equal(shortcutHintsBar.getAttribute("aria-hidden"), "true");
+
+    // 4. Resize para viewport largo (>980px) limpa inert de todos os elementos e libera Ctrl+F/N/Z.
+    container.find(".tasks-edit-btn")[0].fire("click");
+    assert.equal(skipLink.hasAttribute("inert"), true);
+    narrowMatches = false;
+    for (const fn of [...mediaListeners]) fn({ matches: false });
+
+    assert.equal(inspector.hidden, false);
+    assert.equal(inspector.getAttribute("role"), null);
+    assert.equal(inspector.getAttribute("aria-modal"), null);
+    for (const target of [
+      mainCol,
+      pageHeader,
+      captureCard,
+      skipLink,
+      sidebar,
+      topbar,
+    ]) {
+      assert.equal(target.hasAttribute("inert"), false);
+      assert.equal(target.getAttribute("aria-hidden"), null);
+    }
+    assert.equal(shortcutHintsBar.hasAttribute("inert"), false);
+
+    // 5. Overlay externo [aria-modal="true"] bloqueia Ctrl+F, Ctrl+N e Ctrl+Z mesmo no desktop.
+    externalOverlay.hidden = false;
+    const wideCancelBtn = inspector
+      .find("BUTTON")
+      .find((b) => b.textContent === "Cancelar");
+    wideCancelBtn.focus();
+
+    assert.equal(
+      dispatchDocKey({
+        key: "f",
+        code: "KeyF",
+        ctrlKey: true,
+        target: wideCancelBtn,
+      }),
+      false,
+    );
+    assert.equal(
+      dispatchDocKey({
+        key: "n",
+        code: "KeyN",
+        ctrlKey: true,
+        target: wideCancelBtn,
+      }),
+      false,
+    );
+    assert.equal(
+      dispatchDocKey({
+        key: "z",
+        code: "KeyZ",
+        ctrlKey: true,
+        target: wideCancelBtn,
+      }),
+      false,
+    );
+    await flush();
+    assert.equal(sent("tasks_undo_complete").length, 0);
+    assert.equal(document.activeElement, wideCancelBtn);
+
+    // Fechando o overlay externo, Ctrl+F, Ctrl+N e Ctrl+Z voltam a funcionar no desktop.
+    externalOverlay.hidden = true;
+    assert.equal(
+      dispatchDocKey({
+        key: "f",
+        code: "KeyF",
+        ctrlKey: true,
+        target: wideCancelBtn,
+      }),
+      true,
+    );
+    assert.equal(document.activeElement, searchInput);
+
+    wideCancelBtn.focus();
+    assert.equal(
+      dispatchDocKey({
+        key: "n",
+        code: "KeyN",
+        ctrlKey: true,
+        target: wideCancelBtn,
+      }),
+      true,
+    );
+    assert.equal(document.activeElement, captureInput);
+
+    wideCancelBtn.focus();
+    assert.equal(
+      dispatchDocKey({
+        key: "z",
+        code: "KeyZ",
+        ctrlKey: true,
+        target: wideCancelBtn,
+      }),
+      true,
+    );
+    await flush();
+    await flush();
+    assert.equal(sent("tasks_undo_complete").length, 1);
+  } finally {
+    window.matchMedia = prevMatchMedia;
+    document.addEventListener = origDocAdd;
+    document.removeEventListener = origDocRemove;
+    document.body.childNodes = document.body.childNodes.filter(
+      (n) => n !== shell && n !== liveRegion && n !== externalOverlay,
+    );
+  }
+});
+
 test("core/tasks: tabelas de agenda e formatadores preservam valores, ordem e rótulos do Hub e da Ilha", () => {
   assert.deepEqual(PRIORITY_ORDER, ["low", "normal", "high", "urgent"]);
   assert.deepEqual(
