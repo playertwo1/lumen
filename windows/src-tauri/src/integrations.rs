@@ -105,6 +105,7 @@ pub(crate) fn integration_prepared_action(
             target: update.id.to_string(),
             route: "integrations".to_string(),
         },
+        policy_target: None,
     })
 }
 

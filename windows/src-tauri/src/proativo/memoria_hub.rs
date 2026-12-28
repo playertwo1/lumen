@@ -710,6 +710,7 @@ impl Vivo {
                         category: m.categoria,
                         distinct_days: m.dias_distintos,
                     },
+                    policy_target: None,
                 }
             })
             .collect()

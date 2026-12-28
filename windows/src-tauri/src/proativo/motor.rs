@@ -712,6 +712,7 @@ pub fn promise_prepared_actions_with_subject(
                 draft: reply_draft,
                 promise_id: Some(p.id.clone()),
             },
+            policy_target: None,
         },
         PromiseChannel::Email => {
             let reply_subject = if subject_clean.is_empty() {
@@ -740,6 +741,7 @@ pub fn promise_prepared_actions_with_subject(
                     subject: reply_subject,
                     draft: Some(reply_draft),
                 },
+                policy_target: None,
             }
         }
     };
@@ -764,6 +766,7 @@ pub fn promise_prepared_actions_with_subject(
                     todo_id: None,
                 },
             },
+            policy_target: None,
         },
         reply_spec,
     ]
@@ -812,6 +815,7 @@ pub fn email_followup_prepared_action(
             subject: req.subject,
             draft: Some(req.body),
         },
+        policy_target: None,
     }
 }
 
@@ -861,6 +865,7 @@ pub fn waiting_prepared_action(
             draft: draft.trim().to_string(),
             promise_id: None,
         },
+        policy_target: None,
     }
 }
 
@@ -909,6 +914,7 @@ pub fn whatsapp_followup_prepared_action(
             contact: contact.to_string(),
             draft: draft.trim().to_string(),
         },
+        policy_target: None,
     }
 }
 
@@ -976,6 +982,7 @@ pub fn agenda_proposal_prepared_action(
             time_note: proposal.time_note.map(str::to_string),
             complete: proposal.complete,
         },
+        policy_target: None,
     }
 }
 

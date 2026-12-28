@@ -134,6 +134,7 @@ pub fn prepared_action_specs(now: i64) -> Vec<crate::prepared_actions::PreparedA
                 subject: item.message.subject.clone(),
                 draft,
             },
+            policy_target: None,
         });
     }
     if let Some(spec) = newsletter_cleanup_spec(&r.newsletter_messages, &r.store.settings) {
@@ -254,6 +255,7 @@ pub fn newsletter_cleanup_spec(
             capability_summary,
             top_senders,
         },
+        policy_target: None,
     })
 }
 

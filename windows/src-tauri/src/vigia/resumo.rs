@@ -594,8 +594,31 @@ pub fn before_text(c: &Context) -> String {
 }
 
 /// Constrói ações preparadas 100 % determinísticas (zero chamadas ao modelo) para alertas dos vigias.
+#[allow(dead_code)]
 pub fn prepared_actions_for_alerts(
     lines: &[AlertLine],
+    at_ms: i64,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    let untargeted: Vec<(Option<&str>, &AlertLine)> =
+        lines.iter().map(|line| (None, line)).collect();
+    prepared_actions_for_alert_targets(&untargeted, at_ms)
+}
+
+/// Constrói ações preparadas para alertas dos vigias preservando o id do vigia como `policy_target`
+/// canônico (`tg-<16hex>`), mantendo `idempotency_key` exclusivo para deduplicação de cartões.
+pub fn prepared_actions_for_alerts_with_targets(
+    lines: &[(Option<String>, AlertLine)],
+    at_ms: i64,
+) -> Vec<crate::prepared_actions::PreparedActionSpec> {
+    let borrowed: Vec<(Option<&str>, &AlertLine)> = lines
+        .iter()
+        .map(|(watcher_id, line)| (watcher_id.as_deref(), line))
+        .collect();
+    prepared_actions_for_alert_targets(&borrowed, at_ms)
+}
+
+fn prepared_actions_for_alert_targets(
+    lines: &[(Option<&str>, &AlertLine)],
     at_ms: i64,
 ) -> Vec<crate::prepared_actions::PreparedActionSpec> {
     use crate::prepared_actions::{
@@ -603,7 +626,9 @@ pub fn prepared_actions_for_alerts(
         TaskDraftPayload,
     };
     let mut out = Vec::new();
-    for (idx, line) in lines.iter().enumerate() {
+    for (idx, (watcher_id, line)) in lines.iter().enumerate() {
+        let policy_target =
+            (*watcher_id).and_then(|id| crate::proativo::politica::opaque_target(Some(id)));
         match line {
             AlertLine::Ci {
                 repo,
@@ -632,6 +657,7 @@ pub fn prepared_actions_for_alerts(
                         target: repo_s.clone(),
                         route: "vigia".to_string(),
                     },
+                    policy_target: policy_target.clone(),
                 });
                 out.push(PreparedActionSpec {
                     idempotency_key: format!("vigia:ci-task:{repo_s}:{sha}"),
@@ -651,6 +677,7 @@ pub fn prepared_actions_for_alerts(
                             todo_id: None,
                         },
                     },
+                    policy_target: policy_target.clone(),
                 });
             }
             AlertLine::Message => {
@@ -667,6 +694,7 @@ pub fn prepared_actions_for_alerts(
                         target: "whatsapp".to_string(),
                         route: "kanban".to_string(),
                     },
+                    policy_target: policy_target.clone(),
                 });
             }
             AlertLine::GroupKeyword => {
@@ -683,6 +711,7 @@ pub fn prepared_actions_for_alerts(
                         target: "whatsapp".to_string(),
                         route: "kanban".to_string(),
                     },
+                    policy_target: policy_target.clone(),
                 });
             }
             AlertLine::Mail => {
@@ -699,6 +728,7 @@ pub fn prepared_actions_for_alerts(
                         target: "email".to_string(),
                         route: "kanban".to_string(),
                     },
+                    policy_target: policy_target.clone(),
                 });
             }
             AlertLine::Task => {
@@ -715,6 +745,7 @@ pub fn prepared_actions_for_alerts(
                         target: "tasks".to_string(),
                         route: "tasks".to_string(),
                     },
+                    policy_target: policy_target.clone(),
                 });
             }
             AlertLine::Quota => {
@@ -732,6 +763,7 @@ pub fn prepared_actions_for_alerts(
                         target: "quota".to_string(),
                         route: "vigia".to_string(),
                     },
+                    policy_target: policy_target.clone(),
                 });
             }
             AlertLine::Radar {
@@ -776,6 +808,7 @@ pub fn prepared_actions_for_alerts(
                             todo_id: None,
                         },
                     },
+                    policy_target: policy_target.clone(),
                 });
                 if let Some(url) = source_url
                     .as_deref()
@@ -810,6 +843,7 @@ pub fn prepared_actions_for_alerts(
                             target: url,
                             route: "external_url".to_string(),
                         },
+                        policy_target: policy_target.clone(),
                     });
                 }
             }
@@ -861,6 +895,7 @@ pub fn prepared_actions_for_alerts(
                             "vigia".to_string()
                         },
                     },
+                    policy_target: policy_target.clone(),
                 });
             }
             AlertLine::Disabled => {
@@ -877,6 +912,7 @@ pub fn prepared_actions_for_alerts(
                         target: "vigia".to_string(),
                         route: "vigia".to_string(),
                     },
+                    policy_target: policy_target.clone(),
                 });
             }
         }
@@ -931,6 +967,7 @@ pub fn prepared_actions_for_before_with_after(
                     ),
                     promise_id: None,
                 },
+                policy_target: None,
             });
         } else {
             // L-DU10: quando o dono falou por último, prepara rascunho de cobrança ("Cobrar").
@@ -951,6 +988,7 @@ pub fn prepared_actions_for_before_with_after(
                         "Olá, {name}! Tudo certo para \"{title_short}\" daqui a pouco? Queria confirmar se conseguiu ver minha última mensagem."
                     ),
                 },
+                policy_target: None,
             });
         }
     }
@@ -978,6 +1016,7 @@ pub fn prepared_actions_for_before_with_after(
                     "Olá, {sender},\n\nRetomando o assunto \"{subject}\" antes da nossa reunião \"{title_short}\"."
                 )),
             },
+            policy_target: None,
         });
     }
 
@@ -1000,6 +1039,7 @@ pub fn prepared_actions_for_before_with_after(
                     todo_id: None,
                 },
             },
+            policy_target: None,
         });
     } else if out.is_empty() && !after_on {
         out.push(PreparedActionSpec {
@@ -1020,6 +1060,7 @@ pub fn prepared_actions_for_before_with_after(
                     todo_id: None,
                 },
             },
+            policy_target: None,
         });
     }
 
@@ -1190,6 +1231,7 @@ pub fn prepared_actions_for_after(
                     todo_id: Some(todo.todo_id.clone()),
                 },
             },
+            policy_target: None,
         });
     }
 
@@ -1232,6 +1274,7 @@ pub fn prepared_actions_for_after(
                 contact: display_name.clone(),
                 draft,
             },
+            policy_target: None,
         });
     }
 
@@ -1266,6 +1309,7 @@ pub fn prepared_actions_for_after(
                 subject: subject.clone(),
                 draft: Some(draft),
             },
+            policy_target: None,
         });
     }
 
@@ -1289,6 +1333,7 @@ pub fn prepared_actions_for_after(
                     todo_id: None,
                 },
             },
+            policy_target: None,
         });
     }
 
@@ -1360,6 +1405,7 @@ fn schedule_prepared_actions(
                     todo_id: None,
                 },
             },
+            policy_target: None,
         });
     }
 
@@ -1400,6 +1446,7 @@ fn schedule_prepared_actions(
                 target: target.to_string(),
                 route: route.to_string(),
             },
+            policy_target: None,
         });
     }
 
@@ -1441,6 +1488,7 @@ fn schedule_prepared_actions(
                 target: format!("Agenda ({inicio}–{fim})"),
                 route: "agenda".to_string(),
             },
+            policy_target: None,
         });
     }
 
@@ -1497,6 +1545,7 @@ pub fn prepared_actions_for_summary(
                     draft,
                     promise_id: None,
                 },
+                policy_target: None,
             }
         })
         .collect();
@@ -1546,6 +1595,7 @@ pub fn prepared_actions_for_summary(
                         todo_id: None,
                     },
                 },
+                policy_target: None,
             }
         })
         .collect();
@@ -1584,6 +1634,7 @@ pub fn prepared_actions_for_summary(
                     contact: label_name,
                     draft,
                 },
+                policy_target: None,
             }
         })
         .collect();
@@ -1626,6 +1677,7 @@ pub fn prepared_actions_for_summary(
                     contact: label_name,
                     draft,
                 },
+                policy_target: None,
             }
         })
         .collect();
