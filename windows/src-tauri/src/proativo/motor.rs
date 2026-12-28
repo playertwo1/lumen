@@ -424,6 +424,15 @@ fn followups(store: &Store, state: &mut State, env: &Env, out: &mut Vec<Pending>
     }
 }
 
+fn email_followup_msg_ref(item: &EmailFollowUp) -> String {
+    hash_id("em", &item.entry_id)
+}
+
+/// Chave opaca por mensagem enviada para cobranças de e-mail pessoal (`cobrar:{id_opaco}:{msg_ref}`).
+pub fn email_followup_notice_key(item: &EmailFollowUp) -> String {
+    format!("cobrar:{}:{}", item.id_opaco, email_followup_msg_ref(item))
+}
+
 /// E-mails pessoais enviados sem resposta dentro da janela de cobrança entram no mesmo fluxo de
 /// política e dose (`Kind::FollowUp`), encerrando avisos abertos quando há resposta ou saída da janela.
 fn email_followups(
@@ -441,8 +450,8 @@ fn email_followups(
         if state.is_chat_muted(&item.id_opaco) {
             continue;
         }
-        let msg_ref = hash_id("em", &item.entry_id);
-        let key = format!("cobrar:{}:{msg_ref}", item.id_opaco);
+        let msg_ref = email_followup_msg_ref(item);
+        let key = email_followup_notice_key(item);
         still_open_keys.push(key.clone());
         if !state.has_key(&key) {
             out.push(pending(
@@ -787,8 +796,9 @@ pub fn email_followup_prepared_action(
     } else {
         format!("{subject} — enviado {elapsed} sem resposta")
     };
+    let msg_ref = email_followup_msg_ref(item);
     PreparedActionSpec {
-        idempotency_key: format!("proativo:email-followup:{}", item.id_opaco),
+        idempotency_key: format!("proativo:email-followup:{}:{msg_ref}", item.id_opaco),
         source: ActionSource::Email,
         kind: PreparedActionKind::OpenMailDraft,
         title: format!("Cobrar resposta de {recipient}"),
@@ -2856,6 +2866,15 @@ mod tests {
         }
 
         let f_spec = email_followup_prepared_action(&snap.followups[0]);
+        let expected_msg_ref = hash_id("em", &snap.followups[0].entry_id);
+        assert_eq!(
+            email_followup_notice_key(&snap.followups[0]),
+            format!("cobrar:em-follow00000001:{expected_msg_ref}")
+        );
+        assert_eq!(
+            f_spec.idempotency_key,
+            format!("proativo:email-followup:em-follow00000001:{expected_msg_ref}")
+        );
         assert_eq!(f_spec.kind, PreparedActionKind::OpenMailDraft);
         match &f_spec.payload {
             PreparedPayload::OpenMailDraft {
