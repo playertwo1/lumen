@@ -271,6 +271,7 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
       if (hour >= 12) hour -= 12;
       step = "hour";
       syncUI();
+      notifyLiveTime();
     },
   }) as HTMLButtonElement;
 
@@ -283,6 +284,7 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
       if (hour < 12) hour += 12;
       step = "hour";
       syncUI();
+      notifyLiveTime();
     },
   }) as HTMLButtonElement;
 
@@ -298,6 +300,12 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
 
   function currentHhmm(): string {
     return `${pad2(hour)}:${pad2(minute)}`;
+  }
+
+  function notifyLiveTime() {
+    if (opts.mode === "time") {
+      opts.onApplyTime?.(currentHhmm());
+    }
   }
 
   function renderDial() {
@@ -369,6 +377,7 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
               hour = valHour;
               step = "minute";
               syncUI();
+              notifyLiveTime();
               const nextMinuteBtn =
                 (dialEl.querySelector(
                   ".tasks-clock-num.on",
@@ -394,6 +403,7 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
             onclick: () => {
               minute = valMin;
               syncUI();
+              notifyLiveTime();
             },
           });
           dialEl.append(btn);
@@ -518,6 +528,7 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
         minute = (minute + 59) % 60;
         step = "minute";
         syncUI();
+        notifyLiveTime();
       },
       "",
       true,
@@ -528,6 +539,7 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
         minute = (minute + 1) % 60;
         step = "minute";
         syncUI();
+        notifyLiveTime();
       },
       "",
       true,
