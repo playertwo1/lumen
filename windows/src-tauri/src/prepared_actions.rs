@@ -287,6 +287,8 @@ pub struct PreparedActionSpec {
     /// `Some(ms)` para rascunhos com validade (24 h); `None` para ações locais determinísticas sem expiração.
     pub ttl_ms: Option<i64>,
     pub payload: PreparedPayload,
+    /// Alvo explícito da política adaptativa (ex.: id do vigia); quando presente, é normalizado via `opaque_target`.
+    pub policy_target: Option<String>,
 }
 
 /// Visão serializada enviada ao Hub e à ilha grande.
@@ -427,6 +429,16 @@ pub fn policy_target_hash(idempotency_key: &str, payload: &PreparedPayload) -> S
         }
         _ => hash_id("tg", idempotency_key),
     }
+}
+
+fn resolve_policy_target_hash(
+    policy_target: Option<&str>,
+    idempotency_key: &str,
+    payload: &PreparedPayload,
+) -> String {
+    policy_target
+        .and_then(|raw| politica::opaque_target(Some(raw)))
+        .unwrap_or_else(|| policy_target_hash(idempotency_key, payload))
 }
 
 /// Deriva a chave opaca do aviso proativo correspondente a partir da `idempotency_key`, para o Hub
@@ -604,6 +616,7 @@ struct Record {
     token: Option<String>,
     idempotency_key: String,
     payload: PreparedPayload,
+    policy_target: Option<String>,
     shown_recorded: bool,
     blocked_skip_recorded: bool,
 }
@@ -640,7 +653,11 @@ impl Record {
     fn policy_target(&self) -> PolicyTarget {
         PolicyTarget {
             alert_type: policy_alert_type(self.view.source, self.view.kind),
-            target_hash: policy_target_hash(&self.idempotency_key, &self.payload),
+            target_hash: resolve_policy_target_hash(
+                self.policy_target.as_deref(),
+                &self.idempotency_key,
+                &self.payload,
+            ),
         }
     }
 }
@@ -1095,7 +1112,11 @@ impl PreparedActionStore {
         now_ms: i64,
     ) -> Result<PreparedActionView, PreparedActionError> {
         let alert_type = policy_alert_type(spec.source, spec.kind);
-        let target_hash = policy_target_hash(&spec.idempotency_key, &spec.payload);
+        let target_hash = resolve_policy_target_hash(
+            spec.policy_target.as_deref(),
+            &spec.idempotency_key,
+            &spec.payload,
+        );
         if self.policy.is_blocked(alert_type, &target_hash, now_ms) {
             let target = PolicyTarget {
                 alert_type,
@@ -1200,6 +1221,9 @@ impl PreparedActionStore {
                                 }
                                 let previews = preview_from_payload(&next_payload);
                                 existing.payload = next_payload;
+                                if spec.policy_target.is_some() {
+                                    existing.policy_target = spec.policy_target.clone();
+                                }
                                 existing.view.title = clean_text(&spec.title, MAX_TITLE_CHARS);
                                 existing.view.context =
                                     clean_text(&spec.context, MAX_CONTEXT_CHARS);
@@ -1265,6 +1289,7 @@ impl PreparedActionStore {
                             token: Some(token.clone()),
                             idempotency_key: spec.idempotency_key,
                             payload: spec.payload,
+                            policy_target: spec.policy_target,
                             shown_recorded: false,
                             blocked_skip_recorded: false,
                         };
@@ -3046,6 +3071,7 @@ mod tests {
                 subject: "Orçamento".to_string(),
                 draft: Some("Olá Ana, confirmo o recebimento.".to_string()),
             },
+            policy_target: None,
         }
     }
 
@@ -3227,6 +3253,7 @@ mod tests {
                     todo_id: Some("todo-1".to_string()),
                 },
             },
+            policy_target: None,
         };
         let view = store.propose(spec, now).expect("propose");
         let tok = view.decision_token.clone().expect("token");
@@ -3304,6 +3331,7 @@ mod tests {
                 draft: "Olá Bruno, segue o relatório.".to_string(),
                 promise_id: Some("pr-1".to_string()),
             },
+            policy_target: None,
         }
     }
 
@@ -3524,6 +3552,7 @@ mod tests {
                 contact: "Carlos Sintético".to_string(),
                 draft: "Tudo certo?".to_string(),
             },
+            policy_target: None,
         };
         let fu = store.propose(fu_spec, now + 3).expect("propose fu");
         let fu_tok = fu.decision_token.clone().expect("tok");
@@ -3562,6 +3591,7 @@ mod tests {
                     todo_id: None,
                 },
             },
+            policy_target: None,
         };
         let task_card = store.propose(task_spec, now + 7).expect("propose task");
         let task_tok = task_card.decision_token.clone().expect("tok");
@@ -3685,6 +3715,7 @@ mod tests {
                     todo_id: None,
                 },
             },
+            policy_target: None,
         };
 
         {
@@ -3819,6 +3850,7 @@ mod tests {
                 resumos: Vec::new(),
                 remaining_steps: Vec::new(),
             },
+            policy_target: None,
         }
     }
 
@@ -3903,6 +3935,7 @@ mod tests {
                 resumos: vec!["tarefas_buscar: 1 tarefa(s) (Pagar conta).".to_string()],
                 remaining_steps: vec!["orbit_complete".to_string()],
             },
+            policy_target: None,
         };
 
         let first = store.propose(spec.clone(), t0).expect("propose first");
@@ -3950,6 +3983,7 @@ mod tests {
                 label: "Horário perdido hoje — executar sob demanda".to_string(),
                 error_category: None,
             },
+            policy_target: None,
         };
 
         let first = store.propose(spec.clone(), t0).expect("propose recovery");
@@ -4001,6 +4035,7 @@ mod tests {
                 resumos: Vec::new(),
                 remaining_steps: Vec::new(),
             },
+            policy_target: None,
         };
         let card = store.propose(spec, t0).expect("propose");
         let tok = card.decision_token.clone().expect("token");
@@ -4075,6 +4110,7 @@ mod tests {
                 draft: "Oi Ana, envio hoje.".to_string(),
                 promise_id: None,
             },
+            policy_target: None,
         };
         let wa = store.propose(wa_spec, now + 30).expect("propose wa");
         let wa_tok = wa.decision_token.clone().expect("wa token");
@@ -4105,6 +4141,7 @@ mod tests {
                 contact: "Bruno Sintético".to_string(),
                 draft: "Oi Bruno, conseguiu ver?".to_string(),
             },
+            policy_target: None,
         };
         let fu = store.propose(fu_spec, now + 50).expect("propose fu");
         let fu_tok = fu.decision_token.clone().expect("fu token");
@@ -4152,6 +4189,7 @@ mod tests {
                     todo_id: None,
                 },
             },
+            policy_target: None,
         };
 
         let view = store.propose(spec, t0).expect("propose task");
@@ -4242,6 +4280,7 @@ mod tests {
                 subject: "Assunto privado do cliente".to_string(),
                 draft: Some("Corpo confidencial do rascunho".to_string()),
             },
+            policy_target: None,
         };
 
         let card = store.propose(spec.clone(), t0).expect("propose");
@@ -4682,6 +4721,7 @@ mod tests {
                 category: "rotina".to_string(),
                 distinct_days: 3,
             },
+            policy_target: None,
         };
         let card = store.propose(spec, t0).expect("propose ConfirmMemory");
         assert_eq!(card.source, ActionSource::Memory);
@@ -4750,6 +4790,7 @@ mod tests {
                 label: "Horário perdido hoje — executar sob demanda".to_string(),
                 error_category: None,
             },
+            policy_target: None,
         };
         let recovery_view = store.propose(recovery_spec, t0).expect("propose recovery");
         assert!(store.e_passo_de_rotina(&recovery_view.id));
@@ -4778,6 +4819,7 @@ mod tests {
                 category: "preferencia".to_string(),
                 distinct_days: 3,
             },
+            policy_target: None,
         };
         let memory_view = store
             .propose(memory_spec, t0 + 2_000)
@@ -4832,6 +4874,7 @@ mod tests {
                 label: "Executar sob demanda".to_string(),
                 error_category: None,
             },
+            policy_target: None,
         };
         let view = store.propose(spec.clone(), 1_700_000_000_000).unwrap();
         let token = view.decision_token.clone().expect("decision token");
@@ -4875,6 +4918,7 @@ mod tests {
                     target: format!("int-{i}"),
                     route: "integrations".to_string(),
                 },
+                policy_target: None,
             };
             let res = store.propose_integration_capped(spec, 3, 1_700_000_000_000 + i as i64);
             if i < 3 {
@@ -4915,6 +4959,7 @@ mod tests {
                 label: "09:00".to_string(),
                 error_category: None,
             },
+            policy_target: None,
         };
         let recovery_card = store
             .propose(recovery_spec, t0 + 2_000)
@@ -4976,6 +5021,7 @@ mod tests {
                 label: "09:00".to_string(),
                 error_category: None,
             },
+            policy_target: None,
         };
         let recovery_card = store
             .propose(recovery_spec, t0 + 2_000)
@@ -5070,6 +5116,7 @@ mod tests {
                 time_note: None,
                 complete: true,
             },
+            policy_target: None,
         };
         let card = store.propose(spec.clone(), now).expect("propose agenda");
         assert_eq!(card.kind, PreparedActionKind::AgendaProposal);
@@ -5227,6 +5274,7 @@ mod tests {
                 time_note: None,
                 complete: true,
             },
+            policy_target: None,
         };
         let first = store.propose(spec.clone(), now).expect("first propose");
         let tok1 = first.decision_token.clone().expect("token 1");
@@ -5312,6 +5360,7 @@ mod tests {
                 time_note: None,
                 complete: true,
             },
+            policy_target: None,
         };
         let card = store.propose(spec.clone(), now).expect("propose");
         let old_decision_tok = card.decision_token.clone().expect("old decision token");
@@ -5429,6 +5478,7 @@ mod tests {
                         .to_string(),
                 ),
             },
+            policy_target: None,
         };
         let view = store.propose(spec, t0).expect("propose followup");
         let old_token = view.decision_token.clone().expect("old token");
@@ -5494,6 +5544,191 @@ mod tests {
         assert!(
             em_branch_pos < followup_pos && followup_pos < quadro_pos,
             "ramo em- deve rodar antes de crate::mail::quadro::prepare_draft_for_card"
+        );
+    }
+
+    #[test]
+    fn watcher_and_radar_snooze_and_feedback_use_canonical_watcher_hash() {
+        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let store = PreparedActionStore::with_test_policy(None, policy.clone());
+        let now = 1_796_000_000_000;
+        let radar_watcher_id = "vg-radar-noisy-1";
+        let other_watcher_id = "vg-radar-other-2";
+        let expected_hash = politica::opaque_target(Some(radar_watcher_id)).expect("canonical tg-");
+
+        let specs = crate::vigia::resumo::prepared_actions_for_alerts_with_targets(
+            &[(
+                Some(radar_watcher_id.to_string()),
+                crate::vigia::resumo::AlertLine::Radar {
+                    tema: "Release".to_string(),
+                    source_url: Some("https://docs.example.test/releases".to_string()),
+                    excerpt: Some("v2.0 disponível".to_string()),
+                },
+            )],
+            now,
+        );
+        assert_eq!(specs.len(), 2);
+        assert_eq!(
+            specs[0].policy_target.as_deref(),
+            Some(expected_hash.as_str())
+        );
+        assert_eq!(
+            specs[1].policy_target.as_deref(),
+            Some(expected_hash.as_str())
+        );
+
+        let task_view = store
+            .propose(specs[0].clone(), now)
+            .expect("propose radar task");
+        let task_tok = task_view.decision_token.clone().expect("task token");
+
+        // 1) Snooze grava RuleKind::Snooze sob o hash canônico do vigia e bloqueia o broker para este vigia.
+        store
+            .snooze(&task_view.id, &task_tok, 60 * 60 * 1_000, now + 1_000)
+            .expect("snooze radar card");
+        {
+            let pol = policy.lock().unwrap();
+            let snooze_rule = pol
+                .rules
+                .iter()
+                .find(|r| r.kind == politica::RuleKind::Snooze)
+                .expect("snooze rule recorded");
+            assert_eq!(snooze_rule.alert_type, Some(AlertType::Vigia));
+            assert_eq!(
+                snooze_rule.target_hash.as_deref(),
+                Some(expected_hash.as_str())
+            );
+            assert!(
+                pol.is_blocked(AlertType::Vigia, Some(radar_watcher_id), now + 2_000),
+                "broker deve bloquear o vigia adiado durante a janela de snooze"
+            );
+            assert!(
+                !pol.is_blocked(AlertType::Vigia, Some(other_watcher_id), now + 2_000),
+                "outro vigia não deve ser bloqueado pelo snooze do primeiro"
+            );
+        }
+
+        // Uma nova proposta para o mesmo vigia durante o snooze também é bloqueada mesmo com outra idempotency_key.
+        let later_specs = crate::vigia::resumo::prepared_actions_for_alerts_with_targets(
+            &[(
+                Some(radar_watcher_id.to_string()),
+                crate::vigia::resumo::AlertLine::Radar {
+                    tema: "Release".to_string(),
+                    source_url: None,
+                    excerpt: Some("v2.1 disponível".to_string()),
+                },
+            )],
+            now + 3_000,
+        );
+        assert_eq!(
+            store.propose(later_specs[0].clone(), now + 3_000),
+            Err(PreparedActionError::Blocked)
+        );
+
+        // 2) Após expirar o snooze, dispensas repetidas reduzem utility_score com peso 2x (-40 por dispensa).
+        let after_snooze = now + 2 * 60 * 60 * 1_000;
+        let baseline_target = policy.lock().unwrap().utility_score(
+            AlertType::Vigia,
+            Some(radar_watcher_id),
+            after_snooze,
+        );
+        let baseline_other = policy.lock().unwrap().utility_score(
+            AlertType::Vigia,
+            Some(other_watcher_id),
+            after_snooze,
+        );
+
+        for i in 0..3 {
+            let t = after_snooze + i * 1_000;
+            let batch = crate::vigia::resumo::prepared_actions_for_alerts_with_targets(
+                &[(
+                    Some(radar_watcher_id.to_string()),
+                    crate::vigia::resumo::AlertLine::Radar {
+                        tema: "Release".to_string(),
+                        source_url: None,
+                        excerpt: Some(format!("v2.{i}")),
+                    },
+                )],
+                t,
+            );
+            let card = store
+                .propose(batch[0].clone(), t)
+                .expect("propose after snooze");
+            let tok = card.decision_token.clone().expect("tok");
+            store
+                .dismiss_with_effects(&card.id, &tok, t + 100)
+                .expect("dismiss radar card");
+        }
+
+        let pol = policy.lock().unwrap();
+        let after_target = pol.utility_score(
+            AlertType::Vigia,
+            Some(radar_watcher_id),
+            after_snooze + 5_000,
+        );
+        let after_other = pol.utility_score(
+            AlertType::Vigia,
+            Some(other_watcher_id),
+            after_snooze + 5_000,
+        );
+        // 3 dispensas: peso 2x (-40 * 3 = -120) para o mesmo vigia vs peso 1x (-20 * 3 = -60) para outro vigia.
+        assert_eq!(after_target - baseline_target, -120);
+        assert_eq!(after_other - baseline_other, -60);
+        assert_eq!(
+            pol.inferred_preference(
+                AlertType::Vigia,
+                Some(radar_watcher_id),
+                after_snooze + 5_000
+            ),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn watcher_confirm_updates_utility_score_with_2x_target_weight() {
+        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
+        let store = PreparedActionStore::with_test_policy(None, policy.clone());
+        let now = 1_796_000_000_000;
+        let ci_watcher_id = "vg-ci-main";
+        let other_watcher_id = "vg-ci-other";
+
+        let specs = crate::vigia::resumo::prepared_actions_for_alerts_with_targets(
+            &[(
+                Some(ci_watcher_id.to_string()),
+                crate::vigia::resumo::AlertLine::Ci {
+                    repo: "owner/repo".to_string(),
+                    sha: "deadbeef".to_string(),
+                    workflow: "CI".to_string(),
+                },
+            )],
+            now,
+        );
+        let inspect = store
+            .propose(specs[0].clone(), now)
+            .expect("propose ci inspect");
+        let tok = inspect.decision_token.clone().expect("tok");
+        store
+            .claim_for_execution(&inspect.id, &tok, now + 100)
+            .expect("claim");
+        store
+            .finish_execution(
+                &inspect.id,
+                CardState::Confirmed,
+                "Aberto".to_string(),
+                None,
+                now + 200,
+            )
+            .expect("complete");
+
+        let pol = policy.lock().unwrap();
+        // Outcome::Clicou vale +30; com peso 2x no alvo canônico = +60 vs +30 em outro vigia.
+        assert_eq!(
+            pol.utility_score(AlertType::Vigia, Some(ci_watcher_id), now + 300),
+            60
+        );
+        assert_eq!(
+            pol.utility_score(AlertType::Vigia, Some(other_watcher_id), now + 300),
+            30
         );
     }
 }

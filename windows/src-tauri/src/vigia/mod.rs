@@ -1167,7 +1167,8 @@ pub(crate) fn processar_leitura_radar_com_trecho(
             None,
         );
     };
-    let fonte_id = hash_id("src", &v.id);
+    let alvo_opaco = crate::proativo::politica::opaque_target(Some(&v.id))
+        .unwrap_or_else(|| hash_id("tg", &v.id));
     let anterior = v.radar_ref.as_ref().map(|r| Referencia {
         hash: r.hash.clone(),
         lido_em_ms: r.lido_em_ms,
@@ -1226,7 +1227,6 @@ pub(crate) fn processar_leitura_radar_com_trecho(
         Resultado::Mudanca { ref para, .. } => {
             let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
             let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
-            let alvo_opaco = crate::proativo::estado::hash_id("radsrc", &fonte_id);
             let preferencia = crate::proativo::politica::with_policy(|p| {
                 p.inferred_preference(
                     crate::proativo::politica::AlertType::Vigia,
@@ -1235,7 +1235,7 @@ pub(crate) fn processar_leitura_radar_com_trecho(
                 )
             });
             let desfecho = radar.avaliar_mudanca_com_preferencia(
-                &fonte_id,
+                &alvo_opaco,
                 &interest_id,
                 ClasseFonte::Autorizada,
                 &resultado,
@@ -1364,19 +1364,24 @@ pub(crate) fn drenar_radar_para_saida(
     }
     let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
     let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
-    let preferencia = crate::proativo::politica::with_policy(|p| {
-        p.inferred_preference(crate::proativo::politica::AlertType::Vigia, None, now_ms)
+    let liberados = crate::proativo::politica::with_policy(|policy| {
+        radar.soltar_avisos_com_preferencia(
+            doser,
+            modos,
+            contexto,
+            now_ms,
+            minuto,
+            zone,
+            quiet,
+            |alvo_opaco| {
+                policy.inferred_preference(
+                    crate::proativo::politica::AlertType::Vigia,
+                    alvo_opaco,
+                    now_ms,
+                )
+            },
+        )
     });
-    let liberados = radar.soltar_avisos_com_preferencia(
-        doser,
-        modos,
-        contexto,
-        now_ms,
-        minuto,
-        zone,
-        quiet,
-        preferencia,
-    );
     for (chave, assunto_id) in liberados {
         let Some(interest_id) = radar.id_por_assunto(&assunto_id) else {
             continue;
@@ -2047,15 +2052,18 @@ pub fn toast_text_full(
     (t("Lumen notice"), parts.join(" "))
 }
 
-fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
+fn alert_lines_with_watchers(released: &[Pend]) -> Vec<(Option<String>, AlertLine)> {
     let mut rt = runtime();
-    let mut lines: Vec<AlertLine> = released
+    let mut lines: Vec<(Option<String>, AlertLine)> = released
         .iter()
         .filter_map(|p| match p.what {
-            What::Disabled => Some(AlertLine::Disabled),
+            What::Disabled => {
+                let watcher_id = (!p.who.trim().is_empty()).then(|| p.who.clone());
+                Some((watcher_id, AlertLine::Disabled))
+            }
             What::Alert => {
                 let v = rt.state.vigias.iter().find(|v| v.id == p.who)?;
-                Some(match v.kind {
+                let line = match v.kind {
                     Kind::Message => AlertLine::Message,
                     Kind::GroupKeyword => AlertLine::GroupKeyword,
                     Kind::Mail => AlertLine::Mail,
@@ -2088,7 +2096,8 @@ fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
                         }
                     }
                     Kind::PrStatus => return None, // saem abaixo, várias por vigia
-                })
+                };
+                Some((Some(v.id.clone()), line))
             }
             _ => None,
         })
@@ -2103,10 +2112,23 @@ fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
             .map(|v| v.target.clone());
         if let Some(repo) = repo.filter(|_| vistos.insert(p.who.clone())) {
             let novos = rt.pr_novos.remove(&p.who).unwrap_or_default();
-            lines.extend(linhas_pr(&repo, novos));
+            let watcher_id = p.who.clone();
+            lines.extend(
+                linhas_pr(&repo, novos)
+                    .into_iter()
+                    .map(|line| (Some(watcher_id.clone()), line)),
+            );
         }
     }
     lines
+}
+
+#[cfg(test)]
+fn alert_lines(released: &[Pend]) -> Vec<AlertLine> {
+    alert_lines_with_watchers(released)
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect()
 }
 
 /// O resumo, o aviso antes e o depois que saíram da fila mas não chegaram a sair (o plano veio vazio,
@@ -2193,13 +2215,17 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
         ),
         None => (None, None, None),
     };
-    let lines = if plan.alerts > 0 || plan.disabled > 0 {
+    let targeted_lines = if plan.alerts > 0 || plan.disabled > 0 {
         let mut allowed_pends = plan.alert_items.clone();
         allowed_pends.extend(plan.disabled_items.iter().cloned());
-        alert_lines(&allowed_pends)
+        alert_lines_with_watchers(&allowed_pends)
     } else {
         Vec::new()
     };
+    let lines: Vec<AlertLine> = targeted_lines
+        .iter()
+        .map(|(_, line)| line.clone())
+        .collect();
     esquecer_pr_novos(&mut runtime(), &out.released);
     let computed_befores: Vec<(Context, Vec<String>, Vec<String>)> = plan
         .befores
@@ -2227,8 +2253,11 @@ async fn deliver(app: &AppHandle, out: &Out, now: i64) {
     if let Some(candidates) = briefing_candidates.as_ref() {
         new_prepared.extend(resumo::prepared_actions_for_summary(candidates, now));
     }
-    if !lines.is_empty() {
-        new_prepared.extend(resumo::prepared_actions_for_alerts(&lines, now));
+    if !targeted_lines.is_empty() {
+        new_prepared.extend(resumo::prepared_actions_for_alerts_with_targets(
+            &targeted_lines,
+            now,
+        ));
     }
     for (ctx, chat_ids, mail_ids) in &computed_befores {
         new_prepared.extend(resumo::prepared_actions_for_before_with_after(
@@ -6398,5 +6427,116 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             !code.contains("aplicar_leitura_pr_em_memoria"),
             "vigia não pode chamar aplicar_leitura_pr_em_memoria"
         );
+    }
+
+    #[test]
+    fn radar_stamps_canonical_watcher_hash_and_never_uses_radsrc() {
+        use crate::web::radar::Perfil;
+
+        let now = 1_796_000_000_000;
+        let mut radar = interesses::Radar::default();
+        let interest_id = radar.adicionar_do_dono("Parser Sintético", now).unwrap();
+        let target =
+            estado::format_radar_target(&interest_id, "https://docs.example.test/parser").unwrap();
+        let Resultado::ReferenciaInicial(ref_inicial) =
+            crate::web::radar::comparar(None, &Leitura::Ok("Versão 1.0".into()), &[], now - 60_000)
+        else {
+            panic!("esperava referência inicial");
+        };
+        let vigia = Vigia {
+            id: "vg-radar-canon-1".into(),
+            kind: Kind::Radar,
+            target,
+            interval_min: 30,
+            enabled: true,
+            radar_ref: Some(RadarRef {
+                hash: ref_inicial.hash,
+                lido_em_ms: ref_inicial.lido_em_ms,
+            }),
+            ..Vigia::default()
+        };
+        let modos = Modos::default();
+        let ler_ok = Decisao::Ler {
+            perfil: Perfil::Pessoal,
+        };
+        let (_, _, mudou, _) = processar_leitura_radar_com_trecho(
+            &vigia,
+            &ler_ok,
+            &Leitura::Ok("Versão 2.0".into()),
+            Some("Versão 1.0"),
+            &[],
+            &mut radar,
+            &modos,
+            Contexto::Normal,
+            now,
+            ZONE,
+        );
+        assert!(mudou, "mudança real deve enfileirar aviso");
+        let expected_hash = crate::proativo::politica::opaque_target(Some(&vigia.id));
+        let aviso = radar.estado.fila.first().expect("aviso enfileirado");
+        assert_eq!(aviso.alvo_opaco, expected_hash);
+        assert!(
+            aviso
+                .alvo_opaco
+                .as_deref()
+                .is_some_and(|h| h.starts_with("tg-")),
+            "alvo_opaco deve usar o prefixo canônico tg-"
+        );
+    }
+
+    #[test]
+    fn watcher_and_radar_prepared_actions_preserve_canonical_policy_target_and_dedup_keys() {
+        let now = 1_796_000_000_000;
+        let watcher_radar = "vg-radar-42".to_string();
+        let watcher_ci = "vg-ci-7".to_string();
+        let specs = resumo::prepared_actions_for_alerts_with_targets(
+            &[
+                (
+                    Some(watcher_radar.clone()),
+                    AlertLine::Radar {
+                        tema: "Parser".into(),
+                        source_url: Some("https://docs.example.test/releases".into()),
+                        excerpt: Some("Nova versão 2.0".into()),
+                    },
+                ),
+                (
+                    Some(watcher_ci.clone()),
+                    AlertLine::Ci {
+                        repo: "owner/repo".into(),
+                        sha: "abc1234".into(),
+                        workflow: "CI".into(),
+                    },
+                ),
+            ],
+            now,
+        );
+        let expected_radar = crate::proativo::politica::opaque_target(Some(&watcher_radar));
+        let expected_ci = crate::proativo::politica::opaque_target(Some(&watcher_ci));
+
+        let radar_specs: Vec<_> = specs
+            .iter()
+            .filter(|s| s.idempotency_key.starts_with("vigia:radar:"))
+            .collect();
+        assert_eq!(radar_specs.len(), 2);
+        assert_eq!(
+            radar_specs[0].idempotency_key,
+            format!("vigia:radar:task:{now}:0")
+        );
+        assert_eq!(
+            radar_specs[1].idempotency_key,
+            format!("vigia:radar:source:{now}:0")
+        );
+        for spec in radar_specs {
+            assert_eq!(spec.policy_target, expected_radar);
+        }
+
+        let ci_specs: Vec<_> = specs
+            .iter()
+            .filter(|s| s.idempotency_key.starts_with("vigia:ci"))
+            .collect();
+        assert_eq!(ci_specs.len(), 2);
+        for spec in ci_specs {
+            assert_eq!(spec.policy_target, expected_ci);
+        }
     }
 }

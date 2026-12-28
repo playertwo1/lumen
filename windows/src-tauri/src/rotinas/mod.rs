@@ -831,6 +831,7 @@ fn construir_acao_recuperacao_rotina(
             label,
             error_category: erro_categoria.map(String::from),
         },
+        policy_target: None,
     }
 }
 
@@ -1097,6 +1098,7 @@ fn construir_acao_passo_de_checkpoint(
             resumos: resumos_limpos,
             remaining_steps: passos_restantes,
         },
+        policy_target: None,
     }
 }
 

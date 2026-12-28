@@ -31,8 +31,8 @@ use crate::proativo::estado::hash_id;
 use crate::proativo::silencio::{id_do_assunto, Aviso, Contexto, Modos, Prioridade};
 use crate::text_fold::fold_pt_trimmed;
 use crate::vigia::radar::{
-    avaliar as avaliar_radar, soltar as soltar_radar, Ambiente, Desfecho, EstadoRadar, Interesse,
-    Motivo, Mudanca, MAX_VISTAS,
+    avaliar as avaliar_radar, soltar_com_preferencia as soltar_radar_com_preferencia, Ambiente,
+    Desfecho, EstadoRadar, Interesse, Motivo, Mudanca, MAX_VISTAS,
 };
 use crate::web::radar::{ClasseFonte, Resultado};
 
@@ -328,9 +328,10 @@ impl Radar {
         avaliar_radar(&mut self.estado, &m, &amb)
     }
 
-    /// Drena a fila do radar encaminhando a preferência inferida pela política local.
+    /// Drena a fila do radar consultando a preferência inferida pela política local para cada
+    /// `alvo_opaco` canônico na fila.
     #[allow(clippy::too_many_arguments)]
-    pub fn soltar_avisos_com_preferencia(
+    pub fn soltar_avisos_com_preferencia<F>(
         &mut self,
         doser: &mut Doser,
         modos: &Modos,
@@ -339,8 +340,11 @@ impl Radar {
         minuto_do_dia: u32,
         zone: &str,
         quiet: Quiet,
-        preferencia_inferida_permite: Option<bool>,
-    ) -> Vec<(String, String)> {
+        preferencia_para_alvo: F,
+    ) -> Vec<(String, String)>
+    where
+        F: FnMut(Option<&str>) -> Option<bool>,
+    {
         if self.estado.fila.is_empty() {
             return Vec::new();
         }
@@ -358,9 +362,16 @@ impl Radar {
             contexto,
             agora_ms,
             minuto_do_dia,
-            preferencia_inferida_permite,
+            preferencia_inferida_permite: None,
         };
-        let saem = soltar_radar(&mut self.estado, doser, &amb, zone, quiet);
+        let saem = soltar_radar_com_preferencia(
+            &mut self.estado,
+            doser,
+            &amb,
+            zone,
+            quiet,
+            preferencia_para_alvo,
+        );
         saem.into_iter()
             .filter_map(|chave| {
                 assuntos
@@ -749,6 +760,8 @@ struct AvisoGuardado {
     vence_ms: Option<i64>,
     resolvido: bool,
     criado_ms: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    alvo_opaco: Option<String>,
 }
 
 /// Formato do arquivo. Campo ausente vira o padrão, então um arquivo mais antigo ainda carrega.
@@ -772,6 +785,7 @@ fn aviso_guardado(a: &Aviso) -> AvisoGuardado {
         vence_ms: a.vence_ms,
         resolvido: a.resolvido,
         criado_ms: a.criado_ms,
+        alvo_opaco: crate::proativo::politica::opaque_target(a.alvo_opaco.as_deref()),
     }
 }
 
@@ -785,7 +799,7 @@ fn aviso_do_arquivo(g: AvisoGuardado) -> Aviso {
         resolvido: g.resolvido,
         criado_ms: g.criado_ms,
         tipo_alerta: None,
-        alvo_opaco: None,
+        alvo_opaco: crate::proativo::politica::opaque_target(g.alvo_opaco.as_deref()),
     }
 }
 
