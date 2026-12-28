@@ -4,7 +4,7 @@
 
 import { h, svg } from "../views/dom";
 import { alertBanner } from "../core/live-region";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 const ICON_ALERT_CIRCLE =
   "M12 22a10 10 0 1 0 0-20 10 10 0 0 0 0 20ZM12 8v4m0 4h.01";

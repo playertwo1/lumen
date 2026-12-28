@@ -2,7 +2,7 @@
 // que a tela escolhe a partir dos códigos. O Rust só manda códigos; nenhum texto de mensagem passa
 // por aqui, só o nome da conversa que a ponte lista, para a tela mostrar.
 
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 export type PessoalLink =
   | {

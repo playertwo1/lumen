@@ -31,7 +31,7 @@ import {
   setContextualLabel,
   textInput,
 } from "../hub/ui";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import { redrawPreservingFocus } from "./a11y";
 import { wireToolbar } from "./a11y-toolbar";
 import { h, setExpanded, toggleButton } from "./dom";

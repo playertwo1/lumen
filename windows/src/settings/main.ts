@@ -11,7 +11,14 @@ import type { Settings } from "../core/state";
 import type { UpdateStatus } from "../core/update";
 import { FLOW_PAGE_RENDERERS } from "../hub/pages";
 import { type PageId, startHub } from "../hub/shell";
-import { isRtl, onLanguageChange, PRODUCT_NAME, t } from "../i18n/i18n";
+import scopedI18n from "virtual:i18n-scope/settings";
+import {
+  isRtl,
+  onLanguageChange,
+  PRODUCT_NAME,
+  registerCatalog,
+  t,
+} from "../i18n/runtime";
 import { redrawPreservingFocus } from "../views/a11y";
 import { h } from "../views/dom";
 import {
@@ -29,6 +36,8 @@ import {
 } from "./context";
 import { labeledRow, setSwitch } from "./parts";
 import { notifyUpdatesListener } from "./update-slot";
+
+registerCatalog(scopedI18n.strings);
 
 export { configureSettingsForTest, labeledRow, save, setSwitch, toggle };
 

@@ -4,7 +4,7 @@
 // a página e depois de cada clique.
 
 import { askT as ask, type AskResult } from "./ask";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 /** Quanto o dono aprova antes de o Lumen agir: um cartão por sequência (padrão), o plano uma vez, ou nunca. */
 export type Aprovacao = "cadaPasso" | "umaVez" | "nunca";

@@ -26,7 +26,7 @@ import {
 import type { IslandViewName } from "../core/layout";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
-import { brandText, t } from "../i18n/i18n";
+import { brandText, t } from "../i18n/runtime";
 
 export interface CoucoudoroHost {
   /** Open the island on this view (the hook server's alert path). */

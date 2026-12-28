@@ -1,4 +1,4 @@
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import type { VitalsReading } from "../core/bridge";
 import type { IslandMode } from "../core/layout";
 import type { MochiMood } from "./mood";

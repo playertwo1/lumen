@@ -3,7 +3,7 @@
 // ("15% of 240", "200 + 10%"), and common unit conversions (km/mi, kg/lb, C/F,
 // px/rem, MB/GB) without eval or Function.
 
-import { language, t } from "../i18n/i18n";
+import { language, t } from "../i18n/runtime";
 
 export type CalculatorCategory = "arithmetic" | "percentage" | "unit";
 

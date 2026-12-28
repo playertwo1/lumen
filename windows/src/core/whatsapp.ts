@@ -3,7 +3,7 @@
 // WhatsAppViews.swift (status labels, the time since). Rust only ever sends codes; the words are
 // chosen here, in the user's language. Nothing of a message is stored by the page either.
 
-import { N_, t } from "../i18n/i18n";
+import { N_, t } from "../i18n/runtime";
 import { timeAgo as sharedTimeAgo } from "./time-ago";
 import { Bridge } from "./bridge";
 

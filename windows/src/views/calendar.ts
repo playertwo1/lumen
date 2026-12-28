@@ -6,7 +6,7 @@ import {
   type Booking,
 } from "../core/calendar";
 import { h, clear, scrollableRegion } from "./dom";
-import { language, t } from "../i18n/i18n";
+import { language, t } from "../i18n/runtime";
 
 /** Month → day → booking, inside the existing integration detail card. */
 export function calendarDetail(

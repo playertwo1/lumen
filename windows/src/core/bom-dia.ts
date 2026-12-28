@@ -65,7 +65,7 @@ import {
   ilhaQuieta,
   portao,
 } from "../island/atencao";
-import { LUMEN_WINDOWS } from "../i18n/i18n";
+import { LUMEN_WINDOWS } from "../i18n/runtime";
 import { registerFalaLeaveHandler } from "./bom-dia-slot";
 import { clampSnoozeMs, DEFAULT_SNOOZE_MS } from "./snooze";
 

@@ -6,7 +6,7 @@ import { type GitHubPulse, readPulse, shortRepo } from "./github";
 import { MAIL_ID, type MailCardData } from "./mail";
 import { State } from "./state";
 import { WHATSAPP_ID, WhatsApp } from "./whatsapp";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 export const GITHUB_INTEGRATION_ID = "integration_github";
 

@@ -21,7 +21,7 @@ import {
   type WebConfig,
 } from "../core/navegacaoweb";
 import { Bridge, onEvent } from "../core/bridge";
-import { t, tl } from "../i18n/i18n";
+import { t, tl } from "../i18n/runtime";
 
 export type Modo = "pc" | "web";
 

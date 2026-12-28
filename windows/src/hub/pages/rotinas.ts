@@ -73,7 +73,7 @@ import {
   type Quando,
   type Rascunho,
 } from "../../core/rotinas-construtor";
-import { t } from "../../i18n/i18n";
+import { t } from "../../i18n/runtime";
 import type { HubContext } from "../shell";
 import { missoesSecao } from "./missoes";
 import { propostasSecao } from "./propostas";

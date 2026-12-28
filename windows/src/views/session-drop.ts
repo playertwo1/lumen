@@ -9,7 +9,7 @@
 import { h, dot } from "./dom";
 import { State } from "../core/state";
 import { dropTargets, dropTargetsLayout } from "../core/launch";
-import { tl } from "../i18n/i18n";
+import { tl } from "../i18n/runtime";
 
 export interface SessionDropList {
   el: HTMLElement;

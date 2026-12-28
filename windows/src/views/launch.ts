@@ -27,7 +27,7 @@ import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { washRGBA } from "../core/layout";
 import type { ViewActions, ViewHost } from "./views";
-import { t, tl } from "../i18n/i18n";
+import { t, tl } from "../i18n/runtime";
 
 export interface LaunchOptions {
   /** "big": the panel's Agents tab (no Mochi gap, the recent projects always in view). */

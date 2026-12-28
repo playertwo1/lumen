@@ -11,7 +11,7 @@ import { createProgressBar } from "../core/progress";
 import { headerLine, percent } from "../core/update";
 import { Updates } from "../island/update";
 import type { ViewHost } from "./views";
-import { language, t } from "../i18n/i18n";
+import { language, t } from "../i18n/runtime";
 
 let updateTitleUid = 0;
 

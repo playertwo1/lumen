@@ -3,7 +3,7 @@
 // every default; the `pillColors` preference holds only what the user changed,
 // by pill ID, so an empty one paints the island exactly as the catalog says.
 
-import { N_, t } from "../i18n/i18n";
+import { N_, t } from "../i18n/runtime";
 
 /**
  * What the palette offers, in the order it is shown. Every colour is one the

@@ -5,7 +5,7 @@
 
 import { ask } from "./ask";
 import { clock, type Watcher } from "./vigia";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 
 export type EstadoInteresse = "ativo" | "pausado" | "sugerido";
 export type FonteInteresse = "dono" | "lumen";

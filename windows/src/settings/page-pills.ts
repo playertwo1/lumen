@@ -11,7 +11,7 @@ import {
   toggleDeclared,
 } from "../core/pills";
 import { anchor } from "../hub/ui";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import { redrawPreservingFocus } from "../views/a11y";
 import { h } from "../views/dom";
 import { closeColorPalette, colorDot } from "./colors";

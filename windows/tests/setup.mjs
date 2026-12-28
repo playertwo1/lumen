@@ -12,8 +12,22 @@ import { internals } from "./tauri.mjs";
 
 const WINDOWS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
 const SCOPED_I18N_ENTRIES = {
-  "virtual:i18n-scope/pill": join(WINDOWS_DIR, "src/pill/main.ts"),
-  "virtual:i18n-scope/lumen": join(WINDOWS_DIR, "src/desktop/main.ts"),
+  "virtual:i18n-scope/pill": {
+    entry: join(WINDOWS_DIR, "src/pill/main.ts"),
+    followDynamic: false,
+  },
+  "virtual:i18n-scope/lumen": {
+    entry: join(WINDOWS_DIR, "src/desktop/main.ts"),
+    followDynamic: false,
+  },
+  "virtual:i18n-scope/island": {
+    entry: join(WINDOWS_DIR, "src/main.ts"),
+    followDynamic: true,
+  },
+  "virtual:i18n-scope/settings": {
+    entry: join(WINDOWS_DIR, "src/settings/main.ts"),
+    followDynamic: true,
+  },
 };
 
 // The sources import each other without an extension, which Vite resolves.
@@ -46,9 +60,14 @@ registerHooks({
   load(url, context, nextLoad) {
     if (url.startsWith("lumen-virtual:///")) {
       const id = url.slice("lumen-virtual:///".length);
-      const entry = SCOPED_I18N_ENTRIES[id];
-      if (entry) {
-        const { catalog } = buildScopedCatalog(entry, WINDOWS_DIR);
+      const scope = SCOPED_I18N_ENTRIES[id];
+      if (scope) {
+        const { catalog } = buildScopedCatalog(
+          scope.entry,
+          WINDOWS_DIR,
+          undefined,
+          { followDynamic: scope.followDynamic },
+        );
         return {
           format: "module",
           source: `export default ${JSON.stringify(catalog)};`,

@@ -4,7 +4,7 @@
 // Tudo vem desligado e vazio; o Rust revalida. Sem timer: lê ao abrir a página e depois de cada clique.
 
 import { askT as ask, type AskResult } from "./ask";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import type { ModoAgente } from "./computador";
 
 /** Em qual navegador o Lumen age: o Edge ou o Chrome do dono (já abertos), o Firefox pela extensão do Lumen

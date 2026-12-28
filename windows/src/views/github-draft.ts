@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { IS_TAURI } from "../core/bridge";
 import { liveBannerSlot } from "../core/live-region";
 import { State } from "../core/state";
-import { t } from "../i18n/i18n";
+import { t } from "../i18n/runtime";
 import { redrawPreservingFocus } from "./a11y";
 import { isBlockedByOpenOverlay } from "./a11y-focus";
 import { h, scrollableRegion, svg } from "./dom";

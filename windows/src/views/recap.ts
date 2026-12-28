@@ -22,7 +22,7 @@ import {
   type WeeklySummary,
 } from "../recap/summary";
 import type { ViewActions, ViewHost } from "./views";
-import { onLanguageChange, t, tl, type Msg } from "../i18n/i18n";
+import { onLanguageChange, t, tl, type Msg } from "../i18n/runtime";
 
 /** User-visible strings, in the current language (src/i18n). */
 const T = {

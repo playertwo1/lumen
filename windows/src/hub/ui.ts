@@ -42,7 +42,7 @@ import {
   type Attrs,
 } from "../views/dom";
 export { decorativeCanvas, informativeCanvas };
-import { Msg, t } from "../i18n/i18n";
+import { Msg, t } from "../i18n/runtime";
 import type { FlowKeyId } from "../core/flow";
 import { codeLabel, HUB_ICONS, icon, keyLabel } from "./ui-shared";
 export { codeLabel, HUB_ICONS, icon, keyLabel };

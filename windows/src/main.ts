@@ -41,14 +41,18 @@ import type { PlanProvider } from "./core/plan-alerts";
 import type { IslandNotice } from "./core/avisos";
 import { registerPlanAlertSink, startPlanAlertPolling } from "./views/usage";
 import { Updates } from "./island/update";
+import scopedI18n from "virtual:i18n-scope/island";
 import {
   PRODUCT_NAME,
   onLanguageChange,
+  registerCatalog,
   resolveLanguage,
   setLanguage,
   systemLanguages,
   t,
-} from "./i18n/i18n";
+} from "./i18n/runtime";
+
+registerCatalog(scopedI18n.strings);
 
 function cached<T>(load: () => Promise<T>): () => Promise<T> {
   let pending: Promise<T> | null = null;

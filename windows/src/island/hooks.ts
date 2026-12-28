@@ -25,7 +25,7 @@ import {
   setClaudePlanUsage,
   storedClaudePlanUsage,
 } from "../views/usage";
-import { N_, t } from "../i18n/i18n";
+import { N_, t } from "../i18n/runtime";
 import { Launch } from "../core/launch";
 import { recordAgentWork } from "../mochi/work-streak";
 import { createLocalRunWatcher } from "./local-runs";

@@ -25,7 +25,7 @@ import {
 import { formatUserError, userErrorText } from "../../core/user-error";
 import { parseMarkdown, parseInline, type Inline } from "../../views/markdown";
 import { IS_TAURI } from "../../core/bridge";
-import { t, LUMEN_WINDOWS } from "../../i18n/i18n";
+import { t, LUMEN_WINDOWS } from "../../i18n/runtime";
 import {
   MAIL_FIELDS,
   MailBridge,

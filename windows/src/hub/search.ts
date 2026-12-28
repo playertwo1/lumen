@@ -3,7 +3,7 @@
 // Port of SettingsSearch.swift and SettingsSearchMatch.swift, extended with
 // Record<PageId, PageSearchMeta> exhaustiveness and live page derivation.
 
-import { LUMEN_WINDOWS, language, N_, t, type Language } from "../i18n/i18n";
+import { LUMEN_WINDOWS, language, N_, t, type Language } from "../i18n/runtime";
 import { HOST_OS } from "../core/pills";
 import { fuzzyScoreNormalized, fuzzyScoreSingleToken } from "./fuzzy";
 import type { PageId } from "./shell";
