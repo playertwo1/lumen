@@ -982,11 +982,22 @@ pub fn agenda_proposal_prepared_action(
 /// J6.3: as sugestões, só na hora de varrer.
 fn suggestions(
     store: Option<&Store>,
-    state: &State,
+    state: &mut State,
     env: &Env,
     proposals: &[String],
     out: &mut Vec<Pending>,
 ) {
+    for aviso in state
+        .avisos
+        .iter_mut()
+        .filter(|a| a.kind == Kind::Suggestion && a.state == AState::New)
+    {
+        if let Some(id) = aviso.key.strip_prefix("sug:agenda:") {
+            if !proposals.iter().any(|p| p == id) {
+                aviso.state = AState::Dismissed;
+            }
+        }
+    }
     if !state.is_suggestion_muted("agenda") {
         for id in proposals {
             let key = format!("sug:agenda:{id}");
@@ -3271,5 +3282,107 @@ mod tests {
         assert!(!scan_single_promise(&store, &mut state, A, "v2", now, ZONE));
         assert!(!scan_single_promise(&store, &mut state, A, "v3", now, ZONE));
         assert_eq!(state.promises.len(), 1);
+    }
+
+    #[test]
+    fn suggestions_reconciles_removed_agenda_notices_and_preserves_active_and_other_suggestions() {
+        use crate::proativo::estado::{RuleKind, SuppressionRule};
+
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 10, 10, 0));
+        let now = rig.clock.now_ms();
+        rig.state.scan_ms = now;
+        rig.state.suggest_ms = now;
+        rig.state.push_aviso(Aviso {
+            key: "sug:agenda:ev-keep".into(),
+            kind: Kind::Suggestion,
+            chat_id: String::new(),
+            ref_id: "ev-keep".into(),
+            at_ms: now - HOUR_MS,
+            state: AState::New,
+        });
+        rig.state.push_aviso(Aviso {
+            key: "sug:agenda:ev-gone".into(),
+            kind: Kind::Suggestion,
+            chat_id: String::new(),
+            ref_id: "ev-gone".into(),
+            at_ms: now - HOUR_MS,
+            state: AState::New,
+        });
+        rig.state.push_aviso(Aviso {
+            key: "sug:rotina:r-keep".into(),
+            kind: Kind::Suggestion,
+            chat_id: String::new(),
+            ref_id: "r-keep".into(),
+            at_ms: now - HOUR_MS,
+            state: AState::New,
+        });
+
+        // Ciclo sem lista de propostas (`None`) nunca descarta avisos `sug:agenda:*` ativos.
+        let skipped = rig.tick_with(None);
+        assert!(!skipped.changed);
+        assert_eq!(
+            rig.state
+                .avisos
+                .iter()
+                .find(|a| a.key == "sug:agenda:ev-gone")
+                .unwrap()
+                .state,
+            AState::New
+        );
+
+        // Quando a varredura de propostas roda, propostas ausentes viram `Dismissed`,
+        // enquanto propostas ativas e sugestões de rotina continuam `New`.
+        let active = vec!["ev-keep".to_string()];
+        let reconciled = rig.tick_with(Some(&active));
+        assert!(reconciled.changed);
+        assert_eq!(
+            rig.state
+                .avisos
+                .iter()
+                .find(|a| a.key == "sug:agenda:ev-keep")
+                .unwrap()
+                .state,
+            AState::New
+        );
+        assert_eq!(
+            rig.state
+                .avisos
+                .iter()
+                .find(|a| a.key == "sug:agenda:ev-gone")
+                .unwrap()
+                .state,
+            AState::Dismissed
+        );
+        assert_eq!(
+            rig.state
+                .avisos
+                .iter()
+                .find(|a| a.key == "sug:rotina:r-keep")
+                .unwrap()
+                .state,
+            AState::New
+        );
+
+        // Mesmo com sugestões de agenda silenciadas, avisos obsoletos ainda são reconciliados
+        // e nenhuma nova sugestão de agenda é criada.
+        rig.state.push_rule(SuppressionRule {
+            id: "r-mute-agenda".into(),
+            kind: RuleKind::MuteSuggestionAgenda,
+            chat_id: String::new(),
+            at_ms: now,
+        });
+        let next = vec!["ev-new".to_string()];
+        let muted_out = rig.tick_with(Some(&next));
+        assert!(muted_out.changed);
+        assert_eq!(
+            rig.state
+                .avisos
+                .iter()
+                .find(|a| a.key == "sug:agenda:ev-keep")
+                .unwrap()
+                .state,
+            AState::Dismissed
+        );
+        assert!(!rig.state.has_key("sug:agenda:ev-new"));
     }
 }
