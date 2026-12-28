@@ -15,13 +15,12 @@
 // - `EstadoEfeito::Incerto` após queda/timeout/cancelamento é reconciliado antes de tentar de novo
 //   ou escalado ao dono pelo broker.
 
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::Serialize;
-use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager};
 
 use super::broker;
@@ -33,10 +32,10 @@ use super::missao::{
 };
 use super::observacao;
 use super::observacao_vigia::{self, TransicaoJanela};
-use crate::mochi::approval_bridge::TauriApprovalRequester;
 use crate::mochi::guardas::PRAZO_TURNO;
-use crate::mochi::registry::ToolError;
+use crate::mochi::registry::{RiskLevel, ToolError};
 use crate::mochi::MochiRuntime;
+use crate::rotinas::executor::ConfirmedCardApprovalRequester;
 
 /// Margem padrão antes de uma reunião para oferecer "Abrir pauta" durante a observação ativa.
 pub const MARGEM_OFERTA_PAUTA_MS: i64 = 10 * 60_000;
@@ -199,8 +198,10 @@ pub fn confirmar_oferta_pauta(oferta_id: &str) -> Result<(), String> {
     )
 }
 
-/// Missões atualmente em execução no coordenador (evita disparo simultâneo da mesma missão).
-static EM_EXECUCAO: LazyLock<Mutex<HashSet<String>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+/// Missões em execução no coordenador (evita disparo simultâneo da mesma missão). O valor diz se
+/// chegou outro disparo durante a rodada, para não perder o clique do dono dado nesse intervalo.
+static EM_EXECUCAO: LazyLock<Mutex<HashMap<String, bool>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Resultado de executar um passo individual de missão.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -275,8 +276,17 @@ pub trait VerificadorPermissao: Send + Sync {
     fn permissao_vigente(&self, missao: &Missao, passo: &Passo) -> bool;
 }
 
-/// Verificador real contra o `ToolRegistry`: a lista permitida não pode estar vazia e a ferramenta
-/// precisa estar registrada e habilitada.
+fn risco_do_motor(risco: Risco) -> RiskLevel {
+    match risco {
+        Risco::Baixo => RiskLevel::Low,
+        Risco::Medio => RiskLevel::Medium,
+        Risco::Alto => RiskLevel::High,
+    }
+}
+
+/// Verificador real contra o `ToolRegistry`: a lista permitida não pode estar vazia, a ferramenta
+/// precisa estar registrada e habilitada, e o risco dela tem de ser o que o dono aprovou. Uma
+/// atualização que mude o risco nega o passo, em vez de rodar com a regra antiga.
 struct VerificadorRegistro<'a> {
     registro: &'a crate::mochi::registry::ToolRegistry,
 }
@@ -287,7 +297,10 @@ impl VerificadorPermissao for VerificadorRegistro<'_> {
             return false;
         }
         missao.ferramentas_permitidas.contains(&passo.ferramenta)
-            && self.registro.definition(&passo.ferramenta).is_some()
+            && self
+                .registro
+                .definition(&passo.ferramenta)
+                .is_some_and(|d| d.risk == risco_do_motor(passo.risco))
     }
 }
 
@@ -375,18 +388,21 @@ impl ExecutorDePasso for ExecutorRotinas {
         let app = self.app.clone();
         let runtime = self.runtime.clone();
         let ferramenta = passo.ferramenta.clone();
+        let argumentos = passo.argumentos.clone();
         let escreve = passo.escreve();
+        // Todo passo acima de risco baixo só chega aqui com o clique do dono já consumido no portão:
+        // o motor de permissão recebe esse clique, sem abrir um segundo pedido fora do broker.
+        let confirmado =
+            ConfirmedCardApprovalRequester::new(ferramenta.clone(), risco_do_motor(passo.risco));
         Box::pin(async move {
             let tool_ctx = crate::mochi::host::context(super::pausa_global_ativa()).await;
-            let app_req = app.clone();
-            let rt_req = runtime.clone();
             let res = crate::rotinas::executor::executar_passo_unico(
                 &runtime,
                 &tool_ctx,
-                move |run_id| Box::new(TauriApprovalRequester::for_run(app_req, rt_req, run_id)),
+                move |_| Box::new(confirmado),
                 &app,
                 &ferramenta,
-                Value::Object(serde_json::Map::new()),
+                argumentos,
                 &runtime.registry,
                 PRAZO_TURNO,
             )
@@ -399,7 +415,7 @@ impl ExecutorDePasso for ExecutorRotinas {
                     | ToolError::ExecutionFailed(_)
                     | ToolError::VerificationFailed(_),
                 ) if escreve => ResultadoPasso::Incerto(
-                    "O passo de escrita foi interrompido; o efeito precisa ser verificado.".into(),
+                    "O passo foi interrompido e pode já ter sido feito. Confira antes: aprovar faz de novo.".into(),
                 ),
                 Err(e) => ResultadoPasso::Ausente(e.to_string()),
             }
@@ -476,6 +492,8 @@ pub async fn executar_missao_com(
 
         // 1. Retomada / reconciliação de tentativas anteriores (efeito confirmado nunca repete).
         let mut permite_reexecutar_apos_ausente = false;
+        // Efeito incerto: só o clique do dono libera uma nova tentativa, e ele vale uma vez.
+        let mut confirmado = false;
         if let Some(tentativa) = registro
             .tentativas
             .iter()
@@ -509,6 +527,12 @@ pub async fn executar_missao_com(
                             );
                             permite_reexecutar_apos_ausente = true;
                         }
+                        Acao::PedirDecisaoDoDono | Acao::Revalidar
+                            if portao.consumir(&m.id, &passo.id, &imp_atual) =>
+                        {
+                            confirmado = true;
+                            permite_reexecutar_apos_ausente = true;
+                        }
                         Acao::PedirDecisaoDoDono | Acao::Revalidar => {
                             let Decisao::PedirDecisaoDoDono(motivo) = Decisao::PedirDecisaoDoDono(
                                 "Efeito incerto após interrupção: não foi possível comprovar se o passo ocorreu. Confirme antes de tentar de novo.".into(),
@@ -529,6 +553,10 @@ pub async fn executar_missao_com(
                     if tentativa.estado == EstadoEfeito::ComprovadamenteAusente {
                         permite_reexecutar_apos_ausente = true;
                     }
+                }
+                Acao::PedirDecisaoDoDono if portao.consumir(&m.id, &passo.id, &imp_atual) => {
+                    confirmado = true;
+                    permite_reexecutar_apos_ausente = true;
                 }
                 Acao::PedirDecisaoDoDono => {
                     let motivo = "Confirme este passo antes de continuar.";
@@ -558,7 +586,7 @@ pub async fn executar_missao_com(
             Decisao::Parar(motivo) => return ResultadoMissao::Parada(motivo),
             Decisao::Negar(motivo) => return ResultadoMissao::Negada(motivo),
             Decisao::PedirClique(motivo) | Decisao::PedirDecisaoDoDono(motivo) => {
-                if !portao.consumir(&m.id, &passo.id, &imp_atual) {
+                if !confirmado && !portao.consumir(&m.id, &passo.id, &imp_atual) {
                     let risco_alto = passo.risco == Risco::Alto || passo.envia_a_terceiros;
                     let ocorrencia_id =
                         portao.solicitar(m, passo, &motivo, risco_alto, ctx.agora_ms);
@@ -571,7 +599,8 @@ pub async fn executar_missao_com(
             }
             Decisao::Executar => {
                 // Toda escrita ou mutação exige clique explícito do dono vinculado à impressão atual.
-                if passo.escreve() && !portao.consumir(&m.id, &passo.id, &imp_atual) {
+                if passo.escreve() && !confirmado && !portao.consumir(&m.id, &passo.id, &imp_atual)
+                {
                     let motivo = "Este passo faz uma alteração: confirme antes de executar.";
                     let risco_alto = passo.risco == Risco::Alto || passo.envia_a_terceiros;
                     let ocorrencia_id =
@@ -681,18 +710,24 @@ pub async fn executar_missao_com(
 
 // ── Ligação ao runtime Tauri ──────────────────────────────────────────────────
 
-fn adquirir_missao(missao_id: &str) -> bool {
-    EM_EXECUCAO
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(missao_id.to_string())
+/// Com a missão já rodando devolve `false`; `repetir` pede outra rodada quando ela terminar.
+fn adquirir_missao(missao_id: &str, repetir: bool) -> bool {
+    let mut em_execucao = EM_EXECUCAO.lock().unwrap_or_else(PoisonError::into_inner);
+    if let Some(pendente) = em_execucao.get_mut(missao_id) {
+        *pendente |= repetir;
+        return false;
+    }
+    em_execucao.insert(missao_id.to_string(), false);
+    true
 }
 
-fn liberar_missao(missao_id: &str) {
+/// Libera a missão e devolve `true` quando outro disparo chegou durante a rodada.
+fn liberar_missao(missao_id: &str) -> bool {
     EM_EXECUCAO
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
-        .remove(missao_id);
+        .remove(missao_id)
+        .unwrap_or(false)
 }
 
 fn contexto_atual(janela: Option<TransicaoJanela>) -> ContextoExecucao {
@@ -730,7 +765,8 @@ fn disparar_missao_com_janela(app: &AppHandle, missao_id: &str, janela: Option<T
     let Some(runtime) = app.try_state::<MochiRuntime>() else {
         return;
     };
-    if !adquirir_missao(missao_id) {
+    // Troca de janela não repete: outra virá. O clique do dono, sim.
+    if !adquirir_missao(missao_id, janela.is_none()) {
         return;
     }
     let app_handle = app.clone();
@@ -759,8 +795,10 @@ fn disparar_missao_com_janela(app: &AppHandle, missao_id: &str, janela: Option<T
             &ReconciliadorPadrao,
         )
         .await;
-        liberar_missao(&id);
-        let _ = app_handle.emit_to(crate::HUB_LABEL, "proativo-missoes-changed", ());
+        if liberar_missao(&id) {
+            disparar_missao(&app_handle, &id);
+        }
+        broker::emitir_missoes_changed(&app_handle);
     });
 }
 
@@ -933,6 +971,7 @@ mod tests {
                 impressao_esperada: missao::impressao(missao),
                 vence_ms: agora_ms + 60_000,
                 risco_alto,
+                motivo: String::new(),
             };
             broker::registrar_confirmacao_passo(
                 &mut self.broker.lock().unwrap(),
@@ -1019,6 +1058,7 @@ mod tests {
                     risco: Risco::Baixo,
                     destino: "leitura:pauta".into(),
                     exclusivo_do_chat: false,
+                    argumentos: missao::sem_argumentos(),
                     envia_a_terceiros: false,
                 },
                 Passo {
@@ -1027,6 +1067,7 @@ mod tests {
                     risco: Risco::Medio,
                     destino: "editor:rascunho".into(),
                     exclusivo_do_chat: false,
+                    argumentos: missao::sem_argumentos(),
                     envia_a_terceiros: false,
                 },
             ],
@@ -1253,6 +1294,91 @@ mod tests {
             1,
             "efeito já presente não se repete"
         );
+    }
+
+    #[test]
+    fn risco_da_ferramenta_diferente_do_aprovado_nega_o_passo() {
+        let registro = crate::mochi::registry::ToolRegistry::with_default_tools();
+        let risco = registro.definition("ping").unwrap().risk;
+        let mut m = missao_leitura_e_escrita().missao;
+        m.ferramentas_permitidas = vec!["ping".into()];
+        m.passos[0].ferramenta = "ping".into();
+        let verificador = VerificadorRegistro {
+            registro: &registro,
+        };
+        for r in [Risco::Baixo, Risco::Medio, Risco::Alto] {
+            m.passos[0].risco = r;
+            assert_eq!(
+                verificador.permissao_vigente(&m, &m.passos[0]),
+                risco_do_motor(r) == risco
+            );
+        }
+    }
+
+    #[test]
+    fn efeito_incerto_repete_uma_vez_so_com_novo_clique() {
+        let mut reg = missao_leitura_e_escrita();
+        reg.missao.passos.remove(0);
+        let imp = missao::impressao(&reg.missao);
+        missao::aprovar(&mut reg.missao, &imp).unwrap();
+        let arm = ArmazenamentoMemoria::com(reg);
+        let portao = PortaoMemoria::novo();
+        let clicar = || {
+            portao.broker.lock().unwrap().passos_confirmados.insert((
+                "ms-coord-1".into(),
+                "p2".into(),
+                imp.clone(),
+            ));
+        };
+        let perm = PermissoesFixas {
+            permitidas: vec!["editor_inserir".into()],
+        };
+        let exec = ExecutorFake::com(vec![
+            ResultadoPasso::Incerto("queda".into()),
+            ResultadoPasso::Confirmado,
+        ]);
+        let ctx = ctx_sessao_ativa();
+        let rodar = || {
+            run_async(executar_missao_com(
+                "ms-coord-1",
+                &ctx,
+                &arm,
+                &perm,
+                &portao,
+                &exec,
+                &ReconciliadorPadrao,
+            ))
+        };
+        let feitos = || exec.executados.lock().unwrap().len();
+
+        clicar();
+        assert!(matches!(
+            rodar(),
+            ResultadoMissao::AguardandoConfirmacao { .. }
+        ));
+        // Sem clique novo não repete, por mais que rode.
+        assert!(matches!(
+            rodar(),
+            ResultadoMissao::AguardandoConfirmacao { .. }
+        ));
+        assert_eq!(feitos(), 1);
+        clicar();
+        assert_eq!(rodar(), ResultadoMissao::Concluida);
+        assert_eq!(rodar(), ResultadoMissao::Concluida);
+        assert_eq!(feitos(), 2);
+    }
+
+    #[test]
+    fn clique_durante_a_rodada_pede_outra_e_troca_de_janela_nao() {
+        let id = "ms-teste-em-execucao";
+        assert!(adquirir_missao(id, true));
+        assert!(!adquirir_missao(id, false));
+        assert!(!liberar_missao(id));
+        assert!(adquirir_missao(id, true));
+        assert!(!adquirir_missao(id, true));
+        assert!(!adquirir_missao(id, false));
+        assert!(liberar_missao(id));
+        assert!(!liberar_missao(id));
     }
 
     #[test]

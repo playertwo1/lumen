@@ -72,6 +72,8 @@ pub enum Action {
     SendNow(String),
     /// Descartar a pergunta pendente.
     DropQuestion,
+    /// Recusar a decisão de missão pendente no chat próprio ("não missão").
+    RefuseMission,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -188,6 +190,8 @@ impl Core {
             Input::Summarize(name) => vec![Action::Summarize(name)],
             Input::Run(name) => vec![Action::RunRoutine(name)],
             Input::Help => say(HELP),
+            Input::RefuseMission => vec![Action::RefuseMission],
+            Input::ApproveMission => say("Aprovação só no PC."),
             Input::Free(text) => {
                 let live = self.live_question(now).map(|q| q.is_some());
                 match live {
@@ -761,5 +765,79 @@ mod tests {
         core.clear_queue();
         assert!(core.queue.is_empty());
         assert!(!core.active_turn);
+    }
+
+    #[test]
+    fn mission_refuse_and_approve_attempt_in_core() {
+        let mut core = Core::default();
+        let mut v = MemVault::default();
+        core.tickets.open("req-1", Risk::Low, 0);
+
+        assert_eq!(
+            run(&mut core, &mut v, "não missão", 10),
+            vec![Action::RefuseMission]
+        );
+        assert_eq!(
+            run(&mut core, &mut v, "nao missao", 11),
+            vec![Action::RefuseMission]
+        );
+
+        let approve_attempt = run(&mut core, &mut v, "sim missão", 12);
+        assert_eq!(
+            approve_attempt,
+            vec![Action::Say("Aprovação só no PC.".into())]
+        );
+        assert_eq!(decided(&approve_attempt), None);
+
+        // Os pedidos com letra e PIN continuam intactos.
+        assert_eq!(decided(&run(&mut core, &mut v, "1", 13)), Some(true));
+    }
+
+    #[test]
+    fn mission_commands_only_pass_from_owner_in_self_chat() {
+        let mut sent = SentIds::default();
+        sent.add("sent-1");
+        assert!(is_owner_message(
+            &msg("ok-1", ME, true, "não missão", 10),
+            ME,
+            &sent,
+            0
+        ));
+        assert!(!is_owner_message(
+            &msg("sent-1", ME, true, "não missão", 10),
+            ME,
+            &sent,
+            0
+        ));
+        assert!(!is_owner_message(
+            &msg("other-1", OTHER, false, "não missão", 10),
+            ME,
+            &sent,
+            0
+        ));
+        assert!(!is_owner_message(
+            &msg("other-2", OTHER, true, "não missão", 10),
+            ME,
+            &sent,
+            0
+        ));
+        assert!(!is_owner_message(
+            &msg("grp-1", "120363000000000001@g.us", true, "não missão", 10),
+            ME,
+            &sent,
+            0
+        ));
+        assert!(!is_owner_message(
+            &msg(
+                "lumen-1",
+                ME,
+                true,
+                "◆ Lumen: O Lumen precisa da sua decisão no PC. Responda NÃO MISSÃO para recusar.",
+                10
+            ),
+            ME,
+            &sent,
+            0
+        ));
     }
 }

@@ -18829,6 +18829,18 @@
       "tr": "Temel klasörde commit edilmemiş değişiklikler var. Yalnızca planlama modu başlatılmaya hazır; klasör temizlenene kadar yazma modu engelli kalır.",
       "ko": "기준 폴더에 커밋되지 않은 변경 사항이 있습니다. 계획 전용 모드는 시작할 준비가 되었으며, 폴더가 정리될 때까지 쓰기 모드는 차단됩니다.",
       "ja": "ベースフォルダに未コミットの変更があります。計画のみモードは開始できますが、フォルダがクリーンになるまで書き込みモードはブロックされたままになります。"
+    },
+    "See details": {
+      "pt-BR": "Ver detalhes"
+    },
+    "Mission awaiting approval": {
+      "pt-BR": "Missão aguardando aprovação"
+    },
+    "Lumen needs your decision": {
+      "pt-BR": "Lumen precisa da sua decisão"
+    },
+    "Open Routines in the Hub to review.": {
+      "pt-BR": "Abra Rotinas no Hub para revisar."
     }
   }
 }

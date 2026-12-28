@@ -1310,6 +1310,10 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Copy clone command",
   "Clone command copied",
   "Ask an agent",
+  "See details",
+  "Mission awaiting approval",
+  "Lumen needs your decision",
+  "Open Routines in the Hub to review.",
 ]);
 
 /** Runs `fn` in `lang`, then puts English back for the other tests. */

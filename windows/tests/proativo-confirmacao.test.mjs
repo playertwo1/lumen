@@ -69,11 +69,17 @@ internals.metadata = {
 };
 
 const { setLanguage } = await import("../src/i18n/i18n.ts");
-const { State } = await import("../src/core/state.ts");
-const { Island } = await import("../src/island/island.ts");
-const { iniciarConfirmacaoProativo } = await import(
-  "../src/island/proativo-confirmacao.ts"
+const { confirmacaoPassoValida, normalizarConfirmacaoProativo } = await import(
+  "../src/core/missoes.ts"
 );
+const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
+const { Island } = await import("../src/island/island.ts");
+const {
+  VENCIMENTO_CONFIRMACAO_PROATIVO_MS,
+  handleProativoConfirmacao,
+  iniciarConfirmacaoProativo,
+  limparTimersConfirmacaoProativo,
+} = await import("../src/island/proativo-confirmacao.ts");
 const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
 
 setLanguage("pt-BR");
@@ -139,19 +145,31 @@ function setupListenerInvoke(handler) {
   };
 }
 
+let activeIsland = null;
+
 beforeEach(() => {
   resetCalls();
   listeners.clear();
+  activeIsland = null;
   State.mode = "hidden";
   State.view = "overview";
   State.paused = false;
+  State.isPinned = false;
   State.pendingApproval = null;
   State.approvalQueue = [];
+  State.settings = {
+    ...DEFAULT_SETTINGS,
+    mochiReactsToPc: false,
+    closedIsland: "hidden",
+  };
 });
 
 afterEach(() => {
   internals.invoke = originalInvoke;
   listeners.clear();
+  limparTimersConfirmacaoProativo();
+  activeIsland?.fsm.cancelTimers();
+  activeIsland = null;
   State.pendingApproval = null;
   State.approvalQueue = [];
 });
@@ -168,6 +186,7 @@ test("ilha: proativo-missao-confirmacao exibe ferramenta, motivo e risco e aprov
 
   const host = root();
   const island = new Island(host);
+  activeIsland = island;
   const unlisten = await iniciarConfirmacaoProativo(island);
 
   emitEvent("proativo-missao-confirmacao", EVENTO_CONFIRMACAO());
@@ -234,6 +253,7 @@ test("ilha: recusar envia decisao recusar, recolher nunca aprova e resposta recu
 
   const host = root();
   const island = new Island(host);
+  activeIsland = island;
   const unlisten = await iniciarConfirmacaoProativo(island);
 
   emitEvent("proativo-missao-confirmacao", EVENTO_CONFIRMACAO());
@@ -383,4 +403,418 @@ test("Hub Rotinas: exibe confirmação de passo, envia proativo_responder, atual
   ctx.onLeave?.();
   assert.equal((listeners.get("proativo-missoes-changed") ?? []).length, 0);
   assert.equal((listeners.get("proativo-missao-confirmacao") ?? []).length, 0);
+});
+
+test("confirmacaoPassoValida: aceita evento sem tipo/discreto como passo não discreto e rejeita tipos inválidos", () => {
+  const legado = EVENTO_CONFIRMACAO();
+  assert.equal(confirmacaoPassoValida(legado), true);
+  assert.deepEqual(
+    {
+      tipo: normalizarConfirmacaoProativo(legado).tipo,
+      discreto: normalizarConfirmacaoProativo(legado).discreto,
+    },
+    { tipo: "passo", discreto: false },
+  );
+
+  assert.equal(
+    confirmacaoPassoValida(
+      EVENTO_CONFIRMACAO({
+        tipo: "missao",
+        discreto: false,
+        passoId: "",
+        ferramenta: "",
+        motivo: "Acompanhar revisão diária",
+      }),
+    ),
+    true,
+  );
+  assert.equal(
+    confirmacaoPassoValida(
+      EVENTO_CONFIRMACAO({
+        tipo: "missao",
+        discreto: true,
+        passoId: "",
+        ferramenta: "",
+        motivo: "",
+      }),
+    ),
+    true,
+  );
+
+  assert.equal(
+    confirmacaoPassoValida(EVENTO_CONFIRMACAO({ tipo: "outro" })),
+    false,
+  );
+  assert.equal(
+    confirmacaoPassoValida(EVENTO_CONFIRMACAO({ tipo: 123 })),
+    false,
+  );
+  assert.equal(
+    confirmacaoPassoValida(EVENTO_CONFIRMACAO({ tipo: null })),
+    false,
+  );
+  assert.equal(
+    confirmacaoPassoValida(EVENTO_CONFIRMACAO({ discreto: "true" })),
+    false,
+  );
+  assert.equal(
+    confirmacaoPassoValida(EVENTO_CONFIRMACAO({ discreto: 1 })),
+    false,
+  );
+  assert.equal(
+    confirmacaoPassoValida(EVENTO_CONFIRMACAO({ discreto: null })),
+    false,
+  );
+});
+
+test("ilha: cartão de missão exibe título próprio, objetivo, Recusar, Aprovar e Ver detalhes (abre Rotinas sem decidir)", async () => {
+  const calls = [];
+  setupListenerInvoke(async (cmd, args) => {
+    calls.push([cmd, args]);
+    if (cmd === "proativo_responder") {
+      return { resultado: "efeito", mensagem: "" };
+    }
+    return null;
+  });
+
+  const host = root();
+  const island = new Island(host);
+  activeIsland = island;
+  const unlisten = await iniciarConfirmacaoProativo(island);
+
+  emitEvent(
+    "proativo-missao-confirmacao",
+    EVENTO_CONFIRMACAO({
+      ocorrenciaId: "cnl-missao-1",
+      missaoId: "ms-rotina-1",
+      versaoPedido: 4,
+      passoId: "",
+      ferramenta: "",
+      impressao: "imp-missao-4",
+      motivo: "Resumir pendências da manhã",
+      riscoAlto: false,
+      tipo: "missao",
+      discreto: false,
+    }),
+  );
+  await flush();
+  island.syncDom();
+
+  assert.equal(State.view, "approval");
+  assert.match(host.textContent, /Missão aguardando aprovação/);
+  assert.match(host.textContent, /Resumir pendências da manhã/);
+
+  const buttons = host.find("button");
+  const verDetalhesBtn = buttons.find((b) =>
+    b.textContent.includes("Ver detalhes"),
+  );
+  const aprovarBtn = buttons.find((b) => b.textContent.includes("Aprovar"));
+  const recusarBtn = buttons.find((b) => b.textContent.includes("Recusar"));
+  assert.ok(verDetalhesBtn, "botão Ver detalhes presente");
+  assert.ok(aprovarBtn, "botão Aprovar presente");
+  assert.ok(recusarBtn, "botão Recusar presente");
+
+  // Ver detalhes abre o Hub em Rotinas sem responder nem decidir.
+  verDetalhesBtn.fire("click");
+  await flush();
+  assert.deepEqual(
+    calls.find(([cmd]) => cmd === "open_settings_window"),
+    ["open_settings_window", { page: "rotinas" }],
+  );
+  assert.equal(
+    calls.filter(([cmd]) => cmd === "proativo_responder").length,
+    0,
+    "Ver detalhes não decide nada",
+  );
+  assert.ok(State.pendingApproval, "missão segue aguardando após Ver detalhes");
+
+  // Reabrir e aprovar envia proativo_responder com a mesma impressão.
+  island.expand("approval");
+  island.syncDom();
+  const origPerf = performance.now;
+  performance.now = () => origPerf.call(performance) + 2000;
+  try {
+    const aprovar = host
+      .find("button")
+      .find((b) => b.textContent.includes("Aprovar"));
+    assert.ok(aprovar);
+    aprovar.fire("click");
+    await flush();
+  } finally {
+    performance.now = origPerf;
+  }
+
+  assert.deepEqual(
+    calls.find(([cmd]) => cmd === "proativo_responder"),
+    [
+      "proativo_responder",
+      {
+        ocorrenciaId: "cnl-missao-1",
+        versaoPedido: 4,
+        decisao: "aprovar",
+        impressao: "imp-missao-4",
+      },
+    ],
+  );
+  assert.equal(State.pendingApproval, null);
+
+  // Novo cartão de missão pode ser recusado.
+  emitEvent(
+    "proativo-missao-confirmacao",
+    EVENTO_CONFIRMACAO({
+      ocorrenciaId: "cnl-missao-2",
+      passoId: "",
+      ferramenta: "",
+      impressao: "imp-missao-5",
+      motivo: "Organizar lembretes da semana",
+      riscoAlto: false,
+      tipo: "missao",
+      discreto: false,
+    }),
+  );
+  await flush();
+  island.syncDom();
+
+  const origPerf2 = performance.now;
+  performance.now = () => origPerf2.call(performance) + 2000;
+  try {
+    const recusar = host
+      .find("button")
+      .find((b) => b.textContent.includes("Recusar"));
+    assert.ok(recusar);
+    recusar.fire("click");
+    await flush();
+  } finally {
+    performance.now = origPerf2;
+  }
+  assert.deepEqual(
+    calls.filter(([cmd]) => cmd === "proativo_responder").at(-1),
+    [
+      "proativo_responder",
+      {
+        ocorrenciaId: "cnl-missao-2",
+        versaoPedido: 2,
+        decisao: "recusar",
+        impressao: "imp-missao-5",
+      },
+    ],
+  );
+  unlisten();
+});
+
+test("ilha: cartão discreto mostra só texto genérico, Ver detalhes e Fechar; nunca aprova", async () => {
+  const calls = [];
+  setupListenerInvoke(async (cmd, args) => {
+    calls.push([cmd, args]);
+    return null;
+  });
+
+  const host = root();
+  const island = new Island(host);
+  activeIsland = island;
+  const unlisten = await iniciarConfirmacaoProativo(island);
+
+  emitEvent(
+    "proativo-missao-confirmacao",
+    EVENTO_CONFIRMACAO({
+      ocorrenciaId: "cnl-discreto-1",
+      missaoId: "ms-secreta-99",
+      passoId: "",
+      ferramenta: "ferramenta_privada",
+      motivo: "Objetivo privado que não deve aparecer",
+      impressao: "imp-discreta",
+      tipo: "missao",
+      discreto: true,
+    }),
+  );
+  await flush();
+  island.syncDom();
+
+  assert.equal(State.view, "approval");
+  assert.match(host.textContent, /Lumen precisa da sua decisão/);
+  assert.match(host.textContent, /Abra Rotinas no Hub para revisar\./);
+  assert.doesNotMatch(host.textContent, /Objetivo privado/);
+  assert.doesNotMatch(host.textContent, /ferramenta_privada/);
+  assert.doesNotMatch(host.textContent, /ms-secreta-99/);
+
+  const buttons = host.find("button");
+  const verDetalhesBtn = buttons.find((b) =>
+    b.textContent.includes("Ver detalhes"),
+  );
+  const fecharBtn = buttons.find((b) => b.textContent.includes("Fechar"));
+  assert.ok(verDetalhesBtn, "botão Ver detalhes presente");
+  assert.ok(fecharBtn, "botão Fechar presente");
+  assert.equal(
+    buttons.some((b) => /Aprovar|Permitir|Recusar|Negar/.test(b.textContent)),
+    false,
+    "cartão discreto não tem botão de aprovar ou recusar",
+  );
+
+  // Atalho Ctrl+Y nunca aprova cartão discreto.
+  const origPerf = performance.now;
+  performance.now = () => origPerf.call(performance) + 2000;
+  try {
+    island.viewCommand("approveAllow");
+    await flush();
+  } finally {
+    performance.now = origPerf;
+  }
+  assert.equal(calls.filter(([cmd]) => cmd === "proativo_responder").length, 0);
+  assert.ok(State.pendingApproval);
+
+  // Fechar recolhe sem responder.
+  fecharBtn.fire("click");
+  await flush();
+  assert.notEqual(State.mode, "expanded");
+  assert.equal(
+    calls.filter(([cmd]) => cmd === "proativo_responder").length,
+    0,
+    "fechar não responde",
+  );
+  assert.ok(State.pendingApproval);
+
+  // Reabrir e clicar Ver detalhes abre Rotinas sem responder.
+  island.expand("approval");
+  island.syncDom();
+  const verDetalhes2 = host
+    .find("button")
+    .find((b) => b.textContent.includes("Ver detalhes"));
+  assert.ok(verDetalhes2);
+  verDetalhes2.fire("click");
+  await flush();
+  assert.deepEqual(
+    calls.find(([cmd]) => cmd === "open_settings_window"),
+    ["open_settings_window", { page: "rotinas" }],
+  );
+  assert.equal(calls.filter(([cmd]) => cmd === "proativo_responder").length, 0);
+  unlisten();
+});
+
+test("ilha: cartão some ao receber proativo-missoes-changed (aberto ou recolhido) e não afeta aprovação comum", async () => {
+  const calls = [];
+  setupListenerInvoke(async (cmd, args) => {
+    calls.push([cmd, args]);
+    return null;
+  });
+
+  const host = root();
+  const island = new Island(host);
+  activeIsland = island;
+  const unlisten = await iniciarConfirmacaoProativo(island);
+
+  // 1) Aberto na ilha -> some quando resposta chega em outro canal (`proativo-missoes-changed`).
+  emitEvent(
+    "proativo-missao-confirmacao",
+    EVENTO_CONFIRMACAO({
+      ocorrenciaId: "cnl-changed-1",
+      tipo: "missao",
+      passoId: "",
+      ferramenta: "",
+      motivo: "Missão respondida no Hub",
+      discreto: false,
+    }),
+  );
+  await flush();
+  island.syncDom();
+  assert.equal(State.view, "approval");
+
+  // O backend avisa "missões mudaram" logo depois de pedir a decisão: o cartão ainda aberto fica.
+  emitEvent("proativo-missoes-changed", ["cnl-changed-1"]);
+  await flush();
+  assert.equal(State.pendingApproval?.requestId, "proativo:cnl-changed-1");
+
+  emitEvent("proativo-missoes-changed", []);
+  await flush();
+  island.syncDom();
+  assert.equal(State.pendingApproval, null);
+  assert.notEqual(State.view, "approval");
+  assert.equal(calls.filter(([cmd]) => cmd === "proativo_responder").length, 0);
+
+  // 2) Recolhido no modo compacto -> limpa pendência sem expandir a ilha.
+  emitEvent(
+    "proativo-missao-confirmacao",
+    EVENTO_CONFIRMACAO({
+      ocorrenciaId: "cnl-changed-2",
+      discreto: true,
+      passoId: "",
+      ferramenta: "",
+      motivo: "",
+    }),
+  );
+  await flush();
+  island.foldApproval();
+  assert.equal(State.mode, "compact");
+  assert.ok(State.pendingApproval);
+
+  emitEvent("proativo-missoes-changed", null);
+  await flush();
+  assert.equal(State.pendingApproval, null);
+  assert.equal(State.mode, "compact");
+
+  // 3) Aprovação comum em foco permanece intacta; apenas o item pró-ativo da fila é descartado.
+  State.beginApproval({
+    requestId: "claude-req-1",
+    sessionId: "sess-1",
+    pillId: "integration_claude",
+    tool: "Bash",
+    command: "echo ok",
+  });
+  handleProativoConfirmacao(
+    island,
+    EVENTO_CONFIRMACAO({ ocorrenciaId: "cnl-changed-3" }),
+  );
+  assert.equal(State.approvalQueue.length, 1);
+
+  emitEvent("proativo-missoes-changed", null);
+  await flush();
+  assert.equal(State.pendingApproval?.requestId, "claude-req-1");
+  assert.equal(State.approvalQueue.length, 0);
+
+  unlisten();
+  assert.equal((listeners.get("proativo-missao-confirmacao") ?? []).length, 0);
+  assert.equal((listeners.get("proativo-missoes-changed") ?? []).length, 0);
+});
+
+test("ilha: cartão some quando o prazo vence, sem aprovar nem responder", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.after(() => t.mock.timers.reset());
+
+  const calls = [];
+  setupListenerInvoke(async (cmd, args) => {
+    calls.push([cmd, args]);
+    return null;
+  });
+
+  const host = root();
+  const island = new Island(host);
+  activeIsland = island;
+  const unlisten = await iniciarConfirmacaoProativo(island);
+
+  emitEvent(
+    "proativo-missao-confirmacao",
+    EVENTO_CONFIRMACAO({
+      ocorrenciaId: "cnl-expira-1",
+      tipo: "missao",
+      passoId: "",
+      ferramenta: "",
+      motivo: "Missão que expira",
+      discreto: false,
+    }),
+  );
+  assert.equal(State.pendingApproval?.requestId, "proativo:cnl-expira-1");
+  assert.equal(State.view, "approval");
+
+  t.mock.timers.tick(VENCIMENTO_CONFIRMACAO_PROATIVO_MS - 1);
+  assert.equal(State.pendingApproval?.requestId, "proativo:cnl-expira-1");
+
+  t.mock.timers.tick(1);
+  assert.equal(State.pendingApproval, null);
+  assert.notEqual(State.view, "approval");
+  assert.equal(
+    calls.filter(([cmd]) => cmd === "proativo_responder").length,
+    0,
+    "vencimento nunca aprova nem envia resposta",
+  );
+
+  unlisten();
 });
