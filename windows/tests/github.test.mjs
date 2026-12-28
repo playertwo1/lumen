@@ -248,6 +248,16 @@ test("a picked day shows its date and count, otherwise the year", () => {
   assert.equal(activityHeader(null, stats, null), "");
 });
 
+test("totalLabel segue o idioma da interface: ponto em pt-BR, vírgula em inglês", async (t) => {
+  const { setLanguage, language } = await import("../src/i18n/i18n.ts");
+  const anterior = language();
+  t.after(() => setLanguage(anterior));
+  setLanguage("pt-BR");
+  assert.equal(totalLabel(5414), "5.414");
+  setLanguage("en");
+  assert.equal(totalLabel(1234), "1,234");
+});
+
 // ── Card summaries ────────────────────────────────────────────────────────────
 
 test("the worst CI wins: failure, then pending, then success", () => {

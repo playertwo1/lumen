@@ -21,6 +21,7 @@ document.visibilityState = "hidden";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const rotinas = await import("../src/core/rotinas.ts");
+const construtor = await import("../src/core/rotinas-construtor.ts");
 const { hubDrafts } = await import("../src/hub/drafts.ts");
 const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
@@ -189,6 +190,208 @@ test("só a rotina aprovada pode rodar, e rodar mostra o relato", async () => {
   assert.deepEqual(calls.at(-1), ["rotinas_rodar", { id: "r1" }]);
   assert.match(page.textContent, /concluída: 2 passo/);
   internals.invoke = originalInvoke;
+});
+
+test("detalhesPasso: uma linha por argumento, com rótulo do catálogo e nome da ação", () => {
+  assert.deepEqual(
+    construtor.detalhesPasso(
+      passo("audio", "medium", { acao: "definir_volume", nivel: 20 }),
+    ),
+    ["O que fazer: Definir o volume", "Volume: 20"],
+  );
+  assert.deepEqual(
+    construtor.detalhesPasso(passo("audio", "low", { acao: "apagar_tudo" })),
+    ["O que fazer: apagar_tudo"],
+    "ação fora do catálogo aparece como veio",
+  );
+});
+
+test("detalhesPasso: ferramenta desconhecida mostra todos os argumentos, sem omitir nenhum", () => {
+  assert.deepEqual(
+    construtor.detalhesPasso(
+      passo("ferramenta_nova", "low", {
+        acao: "x",
+        alvo: "3",
+        extra: { a: 1 },
+        outro: null,
+      }),
+    ),
+    ["O que fazer: x", "Número: 3", 'extra: {"a":1}', "outro: null"],
+  );
+  assert.deepEqual(
+    construtor.detalhesPasso(passo("constructor", "low", { constructor: 1 })),
+    ["constructor: 1"],
+    "propriedades herdadas não viram rótulo",
+  );
+  assert.deepEqual(
+    construtor.detalhesPasso({
+      ferramenta: "ping",
+      descricao: "d",
+      risco: "low",
+    }),
+    [],
+    "argumentos ausentes contam como vazio",
+  );
+});
+
+test("detalhesPasso: quebra de linha dentro de um valor vira ' ↵ ' e não parece outra linha", () => {
+  assert.deepEqual(
+    construtor.detalhesPasso(
+      passo("apps", "low", { acao: "abrir", nome: "a\nb\r\nc\u2028d" }),
+    ),
+    ["O que fazer: Abrir", "Nome do aplicativo: a ↵ b ↵ c ↵ d"],
+  );
+});
+
+test("a página não mostra o JSON de um passo não aprovado fora do Avançado", async () => {
+  internals.invoke = async (cmd) =>
+    cmd.startsWith("plugin:")
+      ? undefined
+      : view({
+          rotinas: [
+            rotina({
+              passos: [
+                passo("audio", "medium", { acao: "definir_volume", nivel: 20 }),
+              ],
+            }),
+          ],
+          propostas: [],
+        });
+  try {
+    const page = root();
+    await rotinasPage(page, makeCtx());
+    await flush();
+    const quotes = page.find(".av-quote").filter((q) => q.tagName !== "PRE");
+    assert.ok(quotes.length > 0, "o passo mostra as linhas legíveis");
+    assert.match(quotes[0].textContent, /O que fazer: Definir o volume/);
+    assert.match(quotes[0].textContent, /Volume: 20/);
+    assert.ok(
+      !quotes.some((q) => q.textContent.includes('{"acao"')),
+      "o JSON fica só no Avançado",
+    );
+    assert.match(
+      page.find("pre")[0].textContent,
+      /\{"acao":"definir_volume","nivel":20\}/,
+    );
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("a barra Desfazer some depois de aprovar a rotina salva", async () => {
+  const ferramentas = [
+    {
+      id: "audio",
+      descricao: "Volume",
+      risco: "low",
+      esquema: {
+        type: "object",
+        properties: {
+          acao: {
+            type: "string",
+            enum: ["definir_volume", "silenciar", "reativar_som"],
+          },
+          nivel: { type: "integer", minimum: 0, maximum: 100 },
+        },
+        required: ["acao"],
+      },
+    },
+    {
+      id: "apps",
+      descricao: "Abrir aplicativo",
+      risco: "low",
+      esquema: {
+        type: "object",
+        properties: {
+          acao: { type: "string", enum: ["abrir"] },
+          nome: { type: "string", minLength: 1, maxLength: 64 },
+        },
+        required: ["acao"],
+      },
+    },
+  ];
+  let lista = [];
+  const vista = () =>
+    view({
+      rotinas: lista,
+      propostas: [],
+      ferramentas,
+      vigias: [],
+      cerebroDisponivel: true,
+    });
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    if (cmd === "rotinas_ler_frase")
+      return {
+        kind: "ready",
+        rascunho: {
+          nome: "Início da semana",
+          passos: [
+            {
+              ferramenta: "audio",
+              argumentos: { acao: "definir_volume", nivel: 30 },
+            },
+            {
+              ferramenta: "apps",
+              argumentos: { acao: "abrir", nome: "Outlook" },
+            },
+          ],
+          horario: null,
+          vigia: null,
+        },
+      };
+    if (cmd === "rotinas_salvar") {
+      lista = [
+        {
+          id: "rt-nova",
+          nome: args.entrada.nome,
+          passos: args.entrada.passos.map((p) =>
+            passo(p.ferramenta, "low", p.argumentos),
+          ),
+          horario: null,
+          vigia: null,
+          aprovada: false,
+          impressao: "imp-nova",
+          erro: null,
+          ultima: null,
+        },
+      ];
+      return vista();
+    }
+    if (cmd === "rotinas_aprovar") {
+      lista = lista.map((r) => ({ ...r, aprovada: true }));
+      return vista();
+    }
+    return vista();
+  };
+  try {
+    const page = root();
+    await rotinasPage(page, makeCtx());
+    await flush();
+    page.find(".rotinas-composer-input")[0].value =
+      "Ajustar volume para 30% e abrir Outlook";
+    page
+      .find("button")
+      .find((b) => b.textContent === "Ler rotina")
+      .fire("click");
+    await flush();
+    page
+      .find("button")
+      .find((b) => b.textContent === "Salvar")
+      .fire("click");
+    await flush();
+    assert.equal(page.find(".rotinas-undo-bar").length, 1);
+
+    page
+      .find("button")
+      .find((b) => b.textContent === "Aprovar")
+      .fire("click");
+    await flush();
+    assert.equal(page.find(".rotinas-undo-bar").length, 0);
+    assert.doesNotMatch(page.textContent, /aguardando aprovação\)\./);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
 });
 
 test("não há timer na página nem no módulo puro (D10: 0 % de CPU)", () => {

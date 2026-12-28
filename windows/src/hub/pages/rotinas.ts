@@ -51,6 +51,7 @@ import {
   argumentosIniciais,
   camposVisiveis,
   descricaoFerramenta,
+  detalhesPasso,
   escolherQuando,
   ferramentasDisponiveis,
   iconeFerramenta,
@@ -621,6 +622,8 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   function stepsList(passos: PassoView[]): HTMLElement {
     const list = h("ol", { class: "av-context" });
     for (const p of passos) {
+      const textoPrevia = p.previa ?? null;
+      const linhas = textoPrevia === null ? detalhesPasso(p) : [];
       list.append(
         h(
           "li",
@@ -633,10 +636,15 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             class: "hub-note",
             text: `${riscoLabel(p.risco)} · ${p.descricao}`,
           }),
-          h("div", {
-            class: "av-quote",
-            text: p.previa ?? argumentosTexto(p.argumentos),
-          }),
+          textoPrevia !== null
+            ? h("div", { class: "av-quote", text: textoPrevia })
+            : linhas.length > 0
+              ? h(
+                  "div",
+                  { class: "av-quote" },
+                  ...linhas.map((linha) => h("div", { text: linha })),
+                )
+              : null,
         ),
       );
     }
@@ -1815,7 +1823,11 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     deleteConfirm.close(false);
     propostas.setRotinaProposals(v.propostas);
     syncComposer();
-    if (lastSaved && !v.rotinas.some((r) => r.id === lastSaved?.id)) {
+    // A barra "aguardando aprovação" some também quando a rotina já foi aprovada: Desfazer não vale mais.
+    const salva = lastSaved
+      ? v.rotinas.find((r) => r.id === lastSaved?.id)
+      : undefined;
+    if (lastSaved && (!salva || salva.aprovada)) {
       clearUndoBar();
     }
     redrawPreservingFocus(
@@ -1895,7 +1907,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             ? t("Pending confirmation")
             : isMissao
               ? item.motivo || t("Waiting for your approval")
-              : item.ferramenta;
+              : nomeFerramenta(item.ferramenta);
           const { el: card, heading } = assistantCard(titulo, {
             className: "av-card",
             headingClassName: "av-title",
@@ -1922,7 +1934,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
             !isDiscreto && !isMissao
               ? h("div", {
                   class: "hub-note",
-                  text: item.motivo || item.ferramenta,
+                  text: item.motivo || nomeFerramenta(item.ferramenta),
                 })
               : null;
           const erroCard = confirmacoesMensagens.get(item.ocorrenciaId);

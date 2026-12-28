@@ -234,6 +234,32 @@ export function resumoPasso(p: PassoRascunho | PassoView): string {
   return c ? c.resumo(p.argumentos ?? {}) : p.ferramenta;
 }
 
+/** Propriedade própria só: ferramenta, chave e valor vêm de propostas, e `constructor` não é um rótulo. */
+const proprio = <T>(
+  obj: Record<string, T> | undefined,
+  chave: string,
+): T | undefined => (obj && Object.hasOwn(obj, chave) ? obj[chave] : undefined);
+
+/**
+ * Uma linha "Rótulo: valor" por argumento, para o dono ler antes de aprovar. Não omite nem trunca.
+ * Quebra de linha dentro de um valor vira " ↵ ", para não parecer outra linha.
+ */
+export function detalhesPasso(p: PassoView): string[] {
+  const cat = Object.hasOwn(CATALOGO, p.ferramenta)
+    ? CATALOGO[p.ferramenta]
+    : undefined;
+  return Object.entries(p.argumentos ?? {}).map(([chave, valor]) => {
+    const rotulo =
+      proprio(cat?.rotulos, chave) ?? proprio(ROTULO_PADRAO, chave) ?? chave;
+    let texto: string;
+    if (typeof valor !== "string")
+      texto = JSON.stringify(valor) ?? String(valor);
+    else if (chave === "acao") texto = proprio(cat?.acoes, valor) ?? valor;
+    else texto = valor;
+    return `${rotulo}: ${texto}`.replace(/[\r\n\u2028\u2029]+/g, " ↵ ");
+  });
+}
+
 /** O selo de risco de um passo, lido do registro; vazio quando o risco é baixo. */
 export function seloRisco(risco: Risco | null | undefined): string {
   if (risco === "high") return "pede clique na hora";
