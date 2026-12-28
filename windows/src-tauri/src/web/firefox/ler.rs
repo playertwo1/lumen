@@ -15,20 +15,27 @@ use crate::web::leitura;
 use crate::web::pagina::Pagina;
 
 /// Lê `alvo` pela extensão do Firefox. Quem chama já conferiu a chave e o domínio do endereço pedido.
-pub fn executar(alvo: &Alvo, cfg: &Config, pedidos: &Pedidos) -> Result<Value, ToolError> {
+/// `bloqueios` e `detectar_corte_linha` são do radar; o chat passa a lista vazia e `false`.
+pub fn executar(
+    alvo: &Alvo,
+    cfg: &Config,
+    bloqueios: &[String],
+    detectar_corte_linha: bool,
+    pedidos: &Pedidos,
+) -> Result<Value, ToolError> {
     let pagina = PaginaFirefox::abrir(pedidos, &alvo.url, cfg).map_err(leitura::erro)?;
     let _fechar = Fechar(&pagina);
 
     // Um redirecionamento logo no começo já pode ter levado a aba para fora da lista.
     let inicial = pagina.url_atual().map_err(leitura::erro)?;
-    leitura::destino_permitido(&inicial, cfg)?;
+    leitura::destino_permitido_com_bloqueios(&inicial, cfg, bloqueios)?;
 
     let apareceu = pagina.esperar_conteudo();
     let bruto = pagina.snapshot().map_err(leitura::erro)?;
     // O texto só sai daqui se a aba ainda está num site da lista (um redirecionamento atrasado não passa).
     let final_url = pagina.url_atual().map_err(leitura::erro)?;
-    let final_alvo = leitura::destino_permitido(&final_url, cfg)?;
-    leitura::montar_resultado(&final_alvo.url, &bruto, apareceu)
+    let final_alvo = leitura::destino_permitido_com_bloqueios(&final_url, cfg, bloqueios)?;
+    leitura::montar_resultado(&final_alvo.url, &bruto, apareceu, detectar_corte_linha)
 }
 
 #[cfg(test)]
@@ -99,7 +106,14 @@ mod testes {
     #[test]
     fn le_a_pagina_com_a_fonte_e_fecha_a_aba_no_fim() {
         let f = falso(bom("https://www.exemplo.com/", PAGINA));
-        let r = executar(&alvo("https://exemplo.com/inicio"), &cfg(), &f.pedidos).unwrap();
+        let r = executar(
+            &alvo("https://exemplo.com/inicio"),
+            &cfg(),
+            &[],
+            false,
+            &f.pedidos,
+        )
+        .unwrap();
         assert_eq!(r["fonte"], "https://www.exemplo.com/");
         assert_eq!(r["completo"], true);
         let texto = r["texto"].as_str().unwrap();
@@ -118,7 +132,14 @@ mod testes {
             "snapshot" => json!({"ok": false, "erro": "lento"}),
             _ => bom("https://exemplo.com/", PAGINA)(tipo),
         });
-        let e = executar(&alvo("https://exemplo.com/"), &cfg(), &f.pedidos).unwrap_err();
+        let e = executar(
+            &alvo("https://exemplo.com/"),
+            &cfg(),
+            &[],
+            false,
+            &f.pedidos,
+        )
+        .unwrap_err();
         assert!(matches!(e, ToolError::ExecutionFailed(_)), "{e:?}");
         assert_eq!(tipos(&f).last().map(String::as_str), Some("fechar"));
         f.pedidos.cliente_saiu();
@@ -127,7 +148,14 @@ mod testes {
     #[test]
     fn redirecionamento_para_fora_nao_le_nada_e_fecha_a_aba() {
         let f = falso(bom("https://outro.org/login", PAGINA));
-        let e = executar(&alvo("https://exemplo.com/"), &cfg(), &f.pedidos).unwrap_err();
+        let e = executar(
+            &alvo("https://exemplo.com/"),
+            &cfg(),
+            &[],
+            false,
+            &f.pedidos,
+        )
+        .unwrap_err();
         assert!(
             matches!(&e, ToolError::PermissionDenied(m) if m.contains("redirecionou") && m.contains("não li nada")),
             "{e:?}"
@@ -138,6 +166,30 @@ mod testes {
             "{t:?}"
         );
         assert_eq!(t.last().map(String::as_str), Some("fechar"));
+        f.pedidos.cliente_saiu();
+    }
+
+    #[test]
+    fn radar_para_no_bloqueio_antes_do_snapshot_e_marca_linha_cortada() {
+        let f = falso(bom("https://sub.exemplo.com/", PAGINA));
+        let bloqueios = ["sub.exemplo.com".to_string()];
+        let e = executar(
+            &alvo("https://exemplo.com/"),
+            &cfg(),
+            &bloqueios,
+            true,
+            &f.pedidos,
+        )
+        .unwrap_err();
+        assert!(matches!(e, ToolError::PermissionDenied(_)), "{e:?}");
+        assert_eq!(tipos(&f), vec!["abrir", "url", "fechar"]);
+        f.pedidos.cliente_saiu();
+
+        let longa: &'static str =
+            Box::leak(format!("[text] {}\n", "a".repeat(700)).into_boxed_str());
+        let f = falso(bom("https://exemplo.com/", longa));
+        let r = executar(&alvo("https://exemplo.com/"), &cfg(), &[], true, &f.pedidos).unwrap();
+        assert_eq!(r["completo"], false);
         f.pedidos.cliente_saiu();
     }
 
@@ -159,7 +211,14 @@ mod testes {
             }
             _ => bom("https://exemplo.com/", "@e1 [text] \"caixa sintetica\"\n")(tipo),
         });
-        let e = executar(&alvo("https://exemplo.com/"), &cfg(), &f.pedidos).unwrap_err();
+        let e = executar(
+            &alvo("https://exemplo.com/"),
+            &cfg(),
+            &[],
+            false,
+            &f.pedidos,
+        )
+        .unwrap_err();
         assert!(
             matches!(&e, ToolError::PermissionDenied(m) if m.contains("outro.org") && !m.contains("caixa sintetica")),
             "{e:?}"
@@ -171,7 +230,14 @@ mod testes {
     #[test]
     fn rede_local_no_redirecionamento_e_recusada() {
         let f = falso(bom("http://127.0.0.1:9222/", PAGINA));
-        let e = executar(&alvo("https://exemplo.com/"), &cfg(), &f.pedidos).unwrap_err();
+        let e = executar(
+            &alvo("https://exemplo.com/"),
+            &cfg(),
+            &[],
+            false,
+            &f.pedidos,
+        )
+        .unwrap_err();
         assert!(matches!(e, ToolError::PermissionDenied(_)), "{e:?}");
         assert!(!tipos(&f).iter().any(|x| x == "snapshot"));
         f.pedidos.cliente_saiu();
@@ -183,7 +249,14 @@ mod testes {
             "abrir" => json!({"ok": false, "erro": "falha"}),
             _ => json!({"ok": true}),
         });
-        let e = executar(&alvo("https://exemplo.com/"), &cfg(), &f.pedidos).unwrap_err();
+        let e = executar(
+            &alvo("https://exemplo.com/"),
+            &cfg(),
+            &[],
+            false,
+            &f.pedidos,
+        )
+        .unwrap_err();
         assert!(matches!(e, ToolError::ExecutionFailed(_)), "{e:?}");
         assert_eq!(tipos(&f), vec!["abrir"]);
         f.pedidos.cliente_saiu();
@@ -192,7 +265,7 @@ mod testes {
     #[test]
     fn sem_extensao_conectada_recusa_sem_nada_a_fechar() {
         let p = Pedidos::new();
-        let e = executar(&alvo("https://exemplo.com/"), &cfg(), &p).unwrap_err();
+        let e = executar(&alvo("https://exemplo.com/"), &cfg(), &[], false, &p).unwrap_err();
         assert!(
             matches!(&e, ToolError::PrerequisiteMissing(m) if m == "O Firefox não está conectado ao Lumen."),
             "{e:?}"

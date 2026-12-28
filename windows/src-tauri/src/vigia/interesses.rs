@@ -22,7 +22,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
-use tauri::WebviewWindow;
+use tauri::{AppHandle, Emitter, WebviewWindow};
 
 use crate::agenda::plano::Quiet;
 use crate::i18n::{t, tf};
@@ -120,7 +120,7 @@ pub struct ListaInteresses {
 }
 
 /// Ação que o Hub pede sobre um interesse. `aceitar` e `recusar` só valem para sugerido; `pausar` e
-/// `retomar` só para o que é do dono ou já foi aceito.
+/// `retomar` só para o que é do dono ou já foi aceito; `corrigir` vale para sugerido ou ativo.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Acao {
@@ -129,6 +129,7 @@ pub enum Acao {
     Pausar,
     Retomar,
     Remover,
+    Corrigir,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -136,6 +137,8 @@ pub enum Acao {
 pub struct PedidoInteresse {
     pub id: String,
     pub acao: Acao,
+    #[serde(default)]
+    pub novo_tema: Option<String>,
 }
 
 /// Só o que o interesse pede para ser ativo: escrito pelo dono, ou sugerido e já aceito.
@@ -239,6 +242,28 @@ impl Radar {
                 let assunto = id_do_assunto(&removido.interesse.tema);
                 self.estado.fila.retain(|a| a.assunto != assunto);
             }
+            Acao::Corrigir => {
+                if self.registros[i].interesse.ignorado {
+                    return Err("Retome o interesse antes de corrigir o tema.".to_string());
+                }
+                let novo_tema = tema_limpo(pedido.novo_tema.as_deref().unwrap_or(""))?;
+                let novo_id = id_do_interesse(&novo_tema);
+                if self.registros.iter().any(|r| r.id == novo_id) {
+                    return Err(t("This topic is already on the radar."));
+                }
+                let antigo_id = self.registros[i].id.clone();
+                let antigo_assunto = id_do_assunto(&self.registros[i].interesse.tema);
+                self.registros[i] = Registro {
+                    id: novo_id.clone(),
+                    desde_ms: agora_ms,
+                    interesse: Interesse::do_dono(&novo_tema),
+                };
+                if !self.recusados.contains(&antigo_id) {
+                    self.recusados.push(antigo_id);
+                }
+                self.recusados.retain(|r| *r != novo_id);
+                self.estado.fila.retain(|a| a.assunto != antigo_assunto);
+            }
         }
         Ok(())
     }
@@ -299,6 +324,7 @@ impl Radar {
         fonte_id: &str,
         interesse_id: &str,
         classe: ClasseFonte,
+        isolada: bool,
         resultado: &Resultado,
         modos: &Modos,
         contexto: Contexto,
@@ -322,6 +348,7 @@ impl Radar {
         let m = Mudanca {
             fonte: fonte_id,
             classe,
+            isolada,
             tema: &tema,
             resultado,
         };
@@ -341,18 +368,18 @@ impl Radar {
         zone: &str,
         quiet: Quiet,
         preferencia_para_alvo: F,
-    ) -> Vec<(String, String)>
+    ) -> Vec<(String, String, Option<String>)>
     where
         F: FnMut(Option<&str>) -> Option<bool>,
     {
         if self.estado.fila.is_empty() {
             return Vec::new();
         }
-        let assuntos: Vec<(String, String)> = self
+        let avisos: Vec<(String, String, Option<String>)> = self
             .estado
             .fila
             .iter()
-            .map(|a| (a.id.clone(), a.assunto.clone()))
+            .map(|a| (a.id.clone(), a.assunto.clone(), a.alvo_opaco.clone()))
             .collect();
         let interesses: Vec<Interesse> =
             self.registros.iter().map(|r| r.interesse.clone()).collect();
@@ -374,10 +401,10 @@ impl Radar {
         );
         saem.into_iter()
             .filter_map(|chave| {
-                assuntos
+                avisos
                     .iter()
-                    .find(|(id, _)| *id == chave)
-                    .map(|(_, assunto)| (chave, assunto.clone()))
+                    .find(|(id, _, _)| *id == chave)
+                    .map(|(_, assunto, alvo)| (chave, assunto.clone(), alvo.clone()))
             })
             .collect()
     }
@@ -986,22 +1013,35 @@ pub fn vigia_interesse_criar(
     Ok(radar.publico())
 }
 
-/// Aceita, recusa, pausa, retoma ou remove um interesse. Devolve a lista depois da mudança.
+/// Aceita, recusa, pausa, retoma, corrige ou remove um interesse. Devolve a lista depois da mudança.
 #[tauri::command]
 pub fn vigia_interesse_acao(
     window: WebviewWindow,
+    app: AppHandle,
     pedido: PedidoInteresse,
 ) -> Result<ListaInteresses, String> {
     crate::window_guard::only_hub(&window)?;
     let agora = SystemClock.now_ms();
-    let mut radar = trancar();
-    radar.agir(&pedido, agora)?;
-    // A foto vai ao gravador com a trava ainda segura: a última mudança é a que fica no disco.
-    enviar_para_gravacao(Foto {
-        dir: dir(),
-        radar: radar.clone(),
-    });
-    Ok(radar.publico())
+    let (lista, reassociar) = {
+        let mut radar = trancar();
+        radar.agir(&pedido, agora)?;
+        let reassociar = (pedido.acao == Acao::Corrigir).then(|| {
+            let novo_tema = pedido.novo_tema.as_deref().unwrap_or("").trim();
+            (pedido.id.clone(), id_do_interesse(novo_tema))
+        });
+        // A foto vai ao gravador com a trava ainda segura: a última mudança é a que fica no disco.
+        enviar_para_gravacao(Foto {
+            dir: dir(),
+            radar: radar.clone(),
+        });
+        (radar.publico(), reassociar)
+    };
+    if let Some((antigo_id, novo_id)) = reassociar {
+        if super::reassociar_vigias_radar(&antigo_id, &novo_id) {
+            let _ = app.emit("vigia-changed", ());
+        }
+    }
+    Ok(lista)
 }
 
 #[cfg(test)]
@@ -1024,6 +1064,15 @@ mod tests {
         PedidoInteresse {
             id: id.into(),
             acao,
+            novo_tema: None,
+        }
+    }
+
+    fn pedido_corrigir(id: &str, novo_tema: &str) -> PedidoInteresse {
+        PedidoInteresse {
+            id: id.into(),
+            acao: Acao::Corrigir,
+            novo_tema: Some(novo_tema.into()),
         }
     }
 
@@ -1061,13 +1110,53 @@ mod tests {
             .unwrap();
         assert_eq!(r.recusados, vec![recusado.clone()]);
         r.estado.vistas.push(hash_id("rad", "troca-1"));
+        let mut aviso_com_alvo = aviso_do_tema(&hash_id("rad", "troca-1"), TEMA);
+        aviso_com_alvo.alvo_opaco =
+            crate::proativo::politica::opaque_target(Some("src-sintetico-1"));
+        r.estado.fila.push(aviso_com_alvo);
         r.estado
             .fila
-            .push(aviso_do_tema(&hash_id("rad", "troca-1"), TEMA));
+            .push(aviso_do_tema(&hash_id("rad", "troca-2"), TEMA));
         assert!(salvar_em(&dir, &r));
+        let raw = std::fs::read_to_string(dir.join(ARQUIVO_RADAR)).unwrap();
+        assert!(raw.contains("alvoOpaco"));
+        // Sem alvo_opaco o campo é omitido no JSON, mantendo compatibilidade com arquivos antigos.
+        assert_eq!(raw.matches("alvoOpaco").count(), 1);
         let volta = carregar_de(&dir);
         assert_eq!(volta, r);
         assert_eq!(volta.publico(), r.publico());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn arquivo_antigo_sem_alvo_opaco_carrega_como_none_e_soltar_preserva_alvo() {
+        let dir = pasta("aviso-legado");
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut r = Radar::default();
+        r.adicionar_do_dono(TEMA, AGORA).unwrap();
+        let assunto = id_do_assunto(TEMA);
+        let json = format!(
+            r#"{{"interesses":[{{"tema":"{TEMA}","sugerido":false,"aceito":true,"ignorado":false,"desdeMs":{AGORA}}}],"recusados":[],"vistas":[],"fila":[{{"id":"rad-legado","assuntoId":"{assunto}","prioridade":"media","ePedidoDeAprovacao":false,"venceMs":null,"resolvido":false,"criadoMs":{AGORA}}}]}}"#
+        );
+        std::fs::write(dir.join(ARQUIVO_RADAR), json).unwrap();
+        let mut carregado = carregar_de(&dir);
+        assert_eq!(carregado.estado.fila.len(), 1);
+        assert_eq!(carregado.estado.fila[0].alvo_opaco, None);
+
+        let mut doser = Doser::default();
+        let modos = Modos::default();
+        let soltos = carregado.soltar_avisos_com_preferencia(
+            &mut doser,
+            &modos,
+            Contexto::Normal,
+            // 10h em São Paulo; `AGORA` cai às 5h, dentro do silêncio da noite.
+            AGORA + 5 * 3_600_000,
+            10 * 60,
+            crate::proativo::dose::tests::ZONE,
+            crate::agenda::plano::QUIET,
+            |_| None,
+        );
+        assert_eq!(soltos, vec![("rad-legado".into(), assunto, None)]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1413,5 +1502,84 @@ mod tests {
             minerar_e_propor_sugestoes(&mut r, &sinais, false, AGORA + 1000),
             0
         );
+    }
+
+    #[test]
+    fn corrigir_sugerido_e_ativo_lembra_recusa_limpa_fila_e_valida_tema() {
+        let mut r = Radar::default();
+        let id_sug = r
+            .propor_sugerido("Versão antiga do Parser", AGORA)
+            .unwrap()
+            .unwrap();
+        let id_outro = r.adicionar_do_dono("Outro tema", AGORA).unwrap();
+        r.estado
+            .fila
+            .push(aviso_do_tema("rad-sug", "Versão antiga do Parser"));
+        r.estado.fila.push(aviso_do_tema("rad-outro", "Outro tema"));
+
+        // Erros iguais aos de criar (vazio, longo, repetido).
+        assert_eq!(
+            r.agir(&pedido_corrigir(&id_sug, "   "), AGORA + 1),
+            Err(t("Write the topic the radar should follow."))
+        );
+        assert_eq!(
+            r.agir(
+                &pedido_corrigir(&id_sug, &"x".repeat(MAX_TEMA + 1)),
+                AGORA + 1
+            ),
+            Err(tf(
+                "The topic is longer than {max} characters.",
+                &[("max", &MAX_TEMA.to_string())]
+            ))
+        );
+        assert_eq!(
+            r.agir(&pedido_corrigir(&id_sug, "  outro tema "), AGORA + 1),
+            Err(t("This topic is already on the radar."))
+        );
+        assert_eq!(
+            r.agir(
+                &pedido_corrigir(&id_sug, "versao antiga do parser"),
+                AGORA + 1
+            ),
+            Err(t("This topic is already on the radar."))
+        );
+
+        // Corrigir sugerido: vira do dono e ativo, lembra id antigo em recusados e limpa fila antiga.
+        r.agir(&pedido_corrigir(&id_sug, "  Parser 2.0  "), AGORA + 5)
+            .unwrap();
+        let id_novo = id_do_interesse("Parser 2.0");
+        assert!(r.recusados.contains(&id_sug));
+        assert_eq!(
+            r.propor_sugerido("Versão antiga do Parser", AGORA + 6),
+            Ok(None),
+            "sugestão antiga não deve voltar"
+        );
+        assert_eq!(r.estado.fila.len(), 1);
+        assert_eq!(r.estado.fila[0].id, "rad-outro");
+
+        let lista = r.publico();
+        assert!(lista.sugeridos.is_empty());
+        let corrigido = lista.ativos.iter().find(|i| i.id == id_novo).unwrap();
+        assert_eq!(corrigido.tema, "Parser 2.0");
+        assert_eq!(corrigido.fonte, Fonte::Dono);
+        assert_eq!(corrigido.estado, Estado::Ativo);
+        assert_eq!(corrigido.desde_ms, AGORA + 5);
+
+        // Corrigir ativo: também atualiza tema, lembra id antigo e tira avisos da fila antiga.
+        r.estado.fila.push(aviso_do_tema("rad-v2", "Parser 2.0"));
+        r.agir(&pedido_corrigir(&id_novo, "Parser 3.0"), AGORA + 10)
+            .unwrap();
+        let id_v3 = id_do_interesse("Parser 3.0");
+        assert!(r.recusados.contains(&id_novo));
+        assert_eq!(r.estado.fila.len(), 1);
+        assert_eq!(r.estado.fila[0].id, "rad-outro");
+        assert_eq!(r.tema_por_id(&id_v3), Some("Parser 3.0"));
+
+        // Pausado recusa correção até ser retomado.
+        r.agir(&pedido(&id_outro, Acao::Pausar), AGORA + 11)
+            .unwrap();
+        assert!(r
+            .agir(&pedido_corrigir(&id_outro, "Outro 2"), AGORA + 12)
+            .is_err());
     }
 }

@@ -556,3 +556,208 @@ test("tema ativo já vinculado oferece Editar fonte inline, pré-preenche a URL 
   assert.match(host.textContent, /Monitorando outro\.test/);
   assert.ok(botao(host, "Editar fonte"));
 });
+
+test("Corrigir aparece em ativo e sugerido (não em pausado) e salva com Enter via vigia_interesse_acao", async () => {
+  const { host, calls } = await montar(
+    {
+      ativos: [
+        ativo(),
+        ativo({ id: "int-3", tema: "Tema pausado", estado: "pausado" }),
+      ],
+      sugeridos: [sugerido()],
+    },
+    {
+      vigia_interesse_acao: ({ pedido }) => {
+        if (pedido.id === "int-2" && pedido.acao === "corrigir") {
+          return {
+            ativos: [
+              ativo(),
+              ativo({ id: "int-3", tema: "Tema pausado", estado: "pausado" }),
+            ],
+            sugeridos: [sugerido({ tema: pedido.novoTema })],
+          };
+        }
+        return {
+          ativos: [
+            ativo({ tema: pedido.novoTema }),
+            ativo({ id: "int-3", tema: "Tema pausado", estado: "pausado" }),
+          ],
+          sugeridos: [sugerido({ tema: "Novo tema sugerido" })],
+        };
+      },
+    },
+  );
+
+  // Pausado não oferece Corrigir.
+  assert.equal(
+    host.querySelector('[data-focus-key="radar-int-3-corrigir"]'),
+    null,
+  );
+
+  // Sugerido oferece Corrigir e salva com Enter.
+  const btnSug = host.querySelector('[data-focus-key="radar-int-2-corrigir"]');
+  assert.ok(btnSug);
+  btnSug.fire("click");
+  await flush();
+
+  const inputSug = host.querySelector(
+    '[data-focus-key="radar-int-2-tema-input"]',
+  );
+  assert.ok(inputSug);
+  assert.equal(inputSug.value, "Versão nova do Parser");
+  inputSug.value = "Novo tema sugerido";
+  inputSug.fire("input");
+  inputSug.fire("keydown", { key: "Enter" });
+  await flush();
+
+  assert.deepEqual(calls.at(-1), [
+    "vigia_interesse_acao",
+    {
+      pedido: {
+        id: "int-2",
+        acao: "corrigir",
+        novoTema: "Novo tema sugerido",
+      },
+    },
+  ]);
+  assert.match(host.textContent, /Novo tema sugerido/);
+
+  // Ativo também oferece Corrigir e salva com Enter.
+  const btnAtivo = host.querySelector(
+    '[data-focus-key="radar-int-1-corrigir"]',
+  );
+  assert.ok(btnAtivo);
+  btnAtivo.fire("click");
+  await flush();
+  const inputAtivo = host.querySelector(
+    '[data-focus-key="radar-int-1-tema-input"]',
+  );
+  inputAtivo.value = "Parser v2";
+  inputAtivo.fire("input");
+  inputAtivo.fire("keydown", { key: "Enter" });
+  await flush();
+  assert.deepEqual(calls.at(-1), [
+    "vigia_interesse_acao",
+    { pedido: { id: "int-1", acao: "corrigir", novoTema: "Parser v2" } },
+  ]);
+  assert.match(host.textContent, /Parser v2/);
+});
+
+test("Corrigir: Esc cancela sem enviar e devolve o foco para o botão Corrigir", async () => {
+  const { host, calls } = await montar({
+    ativos: [ativo()],
+    sugeridos: [],
+  });
+
+  const btn = host.querySelector('[data-focus-key="radar-int-1-corrigir"]');
+  btn.focus();
+  btn.fire("click");
+  await flush();
+
+  const input = host.querySelector('[data-focus-key="radar-int-1-tema-input"]');
+  assert.equal(document.activeElement, input);
+  input.value = "Texto descartado";
+  input.fire("input");
+  input.fire("keydown", { key: "Escape" });
+  await flush();
+
+  assert.equal(calls.filter((c) => c[0] === "vigia_interesse_acao").length, 0);
+  assert.equal(
+    host.querySelector('[data-focus-key="radar-int-1-tema-input"]'),
+    null,
+  );
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "radar-int-1-corrigir",
+  );
+});
+
+test("Corrigir: erro fica junto da linha e não perde o texto digitado", async () => {
+  const { host } = await montar(
+    { ativos: [ativo()], sugeridos: [] },
+    {
+      vigia_interesse_acao: () => {
+        throw "Já existe outro interesse com esse tema.";
+      },
+    },
+  );
+
+  host.querySelector('[data-focus-key="radar-int-1-corrigir"]').fire("click");
+  await flush();
+
+  const input = host.querySelector('[data-focus-key="radar-int-1-tema-input"]');
+  input.value = "Tema duplicado";
+  input.fire("input");
+  input.fire("keydown", { key: "Enter" });
+  await flush();
+
+  const row = host.querySelector('[data-interest-id="int-1"]');
+  const errEl = row.querySelector('[role="alert"]');
+  assert.ok(errEl, "erro fica junto da própria linha");
+  assert.match(errEl.textContent, /Já existe outro interesse com esse tema\./);
+
+  const inputDepois = row.querySelector(
+    '[data-focus-key="radar-int-1-tema-input"]',
+  );
+  assert.ok(inputDepois, "editor permanece aberto");
+  assert.equal(inputDepois.value, "Tema duplicado");
+  assert.equal(inputDepois.getAttribute("aria-invalid"), "true");
+  assert.equal(inputDepois.getAttribute("aria-describedby"), errEl.id);
+});
+
+test("Corrigir: quando o backend troca o id na resposta, foca o botão Corrigir do novo interesse", async () => {
+  const { host } = await montar(
+    {
+      ativos: [ativo({ id: "int-1", tema: "Tema antigo" })],
+      sugeridos: [sugerido({ id: "int-2", tema: "Sugestão antiga" })],
+    },
+    {
+      vigia_interesse_acao: ({ pedido }) => {
+        if (pedido.id === "int-1") {
+          return {
+            ativos: [ativo({ id: "int-novo-99", tema: pedido.novoTema })],
+            sugeridos: [sugerido({ id: "int-2", tema: "Sugestão antiga" })],
+          };
+        }
+        return {
+          ativos: [ativo({ id: "int-novo-99", tema: "Tema novo" })],
+          sugeridos: [sugerido({ id: "int-sug-100", tema: pedido.novoTema })],
+        };
+      },
+    },
+  );
+
+  host.querySelector('[data-focus-key="radar-int-1-corrigir"]').fire("click");
+  await flush();
+  const inputAtivo = host.querySelector(
+    '[data-focus-key="radar-int-1-tema-input"]',
+  );
+  inputAtivo.focus();
+  inputAtivo.value = "Tema novo";
+  inputAtivo.fire("input");
+  inputAtivo.fire("keydown", { key: "Enter" });
+  await flush();
+
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "radar-int-novo-99-corrigir",
+    "foca o botão Corrigir do novo id do interesse ativo",
+  );
+
+  host.querySelector('[data-focus-key="radar-int-2-corrigir"]').fire("click");
+  await flush();
+  const inputSug = host.querySelector(
+    '[data-focus-key="radar-int-2-tema-input"]',
+  );
+  inputSug.focus();
+  inputSug.value = "Sugestão nova";
+  inputSug.fire("input");
+  inputSug.fire("keydown", { key: "Enter" });
+  await flush();
+
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "radar-int-sug-100-corrigir",
+    "foca o botão Corrigir do novo id do interesse sugerido",
+  );
+});
