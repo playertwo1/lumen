@@ -447,6 +447,7 @@ mod tests {
             comment_hash: None,
             review,
             origin: Some("meeting".into()),
+            tags: Vec::new(),
             task_id: None,
             summary_edited: false,
             template_id: None,

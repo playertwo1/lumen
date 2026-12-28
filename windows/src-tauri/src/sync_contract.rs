@@ -1346,6 +1346,7 @@ mod tests {
             comment_hash: Some("local".into()),
             review: Review::Pending,
             origin: Some("meeting".into()),
+            tags: vec!["local-tag".into()],
             task_id: Some("task-local".into()),
             summary_edited: true,
             template_id: Some("local".into()),
