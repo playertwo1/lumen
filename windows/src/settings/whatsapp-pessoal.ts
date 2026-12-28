@@ -517,7 +517,7 @@ export function whatsappPessoalSection(host: PessoalSettingsHost): HTMLElement {
         confirmFocus?.focus();
       } else {
         chatConfirmScope.close(false);
-        chatList.focus();
+        if (confirmFocus) chatList.focus();
       }
     }
     if (v.storedChats <= 0) {
