@@ -622,6 +622,7 @@ fn tick_in_runtime(
 }
 
 fn run_cycle(app: &AppHandle, now: i64, scan_whatsapp: bool) {
+    broker::tentar_pendentes(app);
     if politica::evaluate_auto_pause_now(now) {
         let _ = app.emit_to("island", "proativo-pausa", ());
         let _ = app.emit("proativo-changed", ());
