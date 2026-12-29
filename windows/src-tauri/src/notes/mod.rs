@@ -7152,7 +7152,9 @@ mod trash_tests {
 
     #[test]
     fn trashed_note_mutations_return_trash_locked_error_without_modifying_note() {
-        let mut active = vec![sample_note("n-active", "Ativa", Status::Ready)];
+        let mut active_note = sample_note("n-active", "Ativa", Status::Ready);
+        active_note.linked_note_ids.clear();
+        let mut active = vec![active_note];
         let mut trashed_note = sample_note("n-trash", "Na lixeira", Status::Ready);
         trashed_note.deleted_at = Some(1_750_000_000_000);
         trashed_note.todos.push(Todo {
