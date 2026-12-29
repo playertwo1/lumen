@@ -710,3 +710,113 @@ test("Remover e Enviar agora na fila preservam foco no próximo item ou no campo
   await flush();
   view.el.remove();
 });
+
+const politeText = () =>
+  document.body.querySelector('[data-live-region="polite"]')?.textContent ?? "";
+const queueOrder = () =>
+  view.el
+    .find(".mochi-queue-item")
+    .map((el) => Number(el.getAttribute("data-queue-id")));
+
+test("remover da fila que falha devolve a mensagem à posição certa, mostra o erro e não anuncia removida", async () => {
+  document.body.append(view.el);
+  const itens = [
+    { id: 901, text: "Primeira da fila" },
+    { id: 902, text: "Mensagem que falha" },
+    { id: 903, text: "Terceira da fila" },
+  ];
+  emit("mochi-queue", itens);
+  view.sync();
+  answers.mochi_remove_queued_message = () => {
+    throw new Error("falha simulada do backend");
+  };
+
+  view.el.find(".mochi-queue-remove")[1].fire("click");
+  await flush();
+  await wait(80);
+  view.sync();
+
+  assert.deepEqual(queueOrder(), [901, 902, 903]);
+  assert.match(
+    $(".mochi-run-error").textContent,
+    /Não foi possível remover a mensagem da fila\./,
+  );
+  assert.ok(
+    !politeText().includes("Mensagem removida da fila: Mensagem que falha"),
+  );
+  view.el.remove();
+});
+
+test("remover que falha não sobrescreve uma fila que mudou durante a espera", async () => {
+  document.body.append(view.el);
+  emit("mochi-queue", [
+    { id: 911, text: "A" },
+    { id: 912, text: "B falha" },
+    { id: 913, text: "C" },
+  ]);
+  view.sync();
+  answers.mochi_remove_queued_message = () => {
+    // Enquanto o backend responde, chega um item novo e A continua na frente.
+    emit("mochi-queue", [
+      { id: 911, text: "A" },
+      { id: 913, text: "C" },
+      { id: 914, text: "Chegou agora" },
+    ]);
+    throw new Error("falha simulada do backend");
+  };
+
+  view.el.find(".mochi-queue-remove")[1].fire("click");
+  await flush();
+  await wait(80);
+  view.sync();
+
+  assert.deepEqual(queueOrder(), [911, 912, 913, 914]);
+  view.el.remove();
+});
+
+test("remover só anuncia removida depois que o backend confirma", async () => {
+  document.body.append(view.el);
+  emit("mochi-queue", [
+    { id: 921, text: "Primeira" },
+    { id: 922, text: "Confirma depois" },
+  ]);
+  view.sync();
+  let confirmar;
+  answers.mochi_remove_queued_message = () =>
+    new Promise((resolve) => {
+      confirmar = () => resolve(true);
+    });
+
+  view.el.find(".mochi-queue-remove")[1].fire("click");
+  await flush();
+  await wait(80);
+  view.sync();
+  assert.deepEqual(queueOrder(), [921]);
+  assert.ok(
+    !politeText().includes("Mensagem removida da fila: Confirma depois"),
+  );
+
+  confirmar();
+  await flush();
+  await wait(80);
+  assert.match(politeText(), /Mensagem removida da fila: Confirma depois/);
+  view.el.remove();
+});
+
+test("remover quando o turno já tirou a mensagem da fila avisa que ela já não estava na fila", async () => {
+  document.body.append(view.el);
+  emit("mochi-queue", [{ id: 931, text: "Já enviada pelo turno" }]);
+  view.sync();
+  answers.mochi_remove_queued_message = () => false;
+
+  view.el.find(".mochi-queue-remove")[0].fire("click");
+  await flush();
+  await wait(80);
+  view.sync();
+
+  assert.deepEqual(queueOrder(), []);
+  assert.ok(!$(".mochi-run-error")?.textContent?.includes("Não foi possível"));
+  assert.match(politeText(), /Essa mensagem já não estava na fila\./);
+  assert.ok(!politeText().includes("Mensagem removida da fila: Já enviada"));
+  view.el.remove();
+});

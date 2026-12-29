@@ -466,6 +466,7 @@ export function googleSection(
         const authRow = h("div", {
           class: "row-inline-wrap divider-top",
         });
+        const signOutConfirmHost = h("div", { class: "hub-confirm-slot" });
         authRow.append(
           statusDot(status.connected),
           h("strong", {
@@ -504,19 +505,24 @@ export function googleSection(
             text: "Sair da conta Google",
           });
           markBusy(signOutBtn);
-          signOutBtn.addEventListener("click", () => {
-            if (busy) return;
-            void runAction(
-              async () => {
-                status = await GoogleBridge.signOut();
-                notice = "Sessão Google encerrada.";
-              },
-              { fallbackFocusKey: "google-auth-toggle" },
-            );
+          wireDestructiveAction(signOutBtn, {
+            scope: restoreConfirm,
+            host: signOutConfirmHost,
+            message:
+              "Sair da conta Google? A sessão salva no cofre será encerrada.",
+            confirmLabel: "Sair da conta Google",
+            onConfirm: () =>
+              runAction(
+                async () => {
+                  status = await GoogleBridge.signOut();
+                  notice = "Sessão Google encerrada.";
+                },
+                { fallbackFocusKey: "google-auth-toggle" },
+              ),
           });
           authRow.append(signOutBtn);
         }
-        body.append(authRow);
+        body.append(authRow, signOutConfirmHost);
 
         // 3) Backup semanal e restauração no Google Drive (`Segunda Mente/Lumen-PC`)
         const driveBox = h("div", { class: "stack-8 divider-top" });

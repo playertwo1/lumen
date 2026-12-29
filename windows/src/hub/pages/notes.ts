@@ -2489,8 +2489,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     const jsonBox = h("textarea", {
       class: "hub-input notes-import-textarea",
       rows: "6",
-      placeholder: "Cole o texto de uma ou mais personas em JSON ou YAML",
-      "aria-label": "Conteúdo JSON ou YAML das personas",
+      placeholder: "Cole aqui o texto das personas",
+      "aria-label": "Texto das personas",
     }) as HTMLTextAreaElement;
     jsonBox.value = personaDraft;
     jsonBox.addEventListener("input", () => {
@@ -2588,7 +2588,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     const busy = personaBusy !== "";
     const importBtn = button(
-      personaBusy === "import" ? "Importando…" : "Importar JSON/YAML",
+      personaBusy === "import" ? "Importando…" : "Importar personas",
       () => void importAction(),
       "primary",
       true,
@@ -2600,7 +2600,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       true,
     );
     const syncAdbBtn = button(
-      personaBusy === "adb" ? "Sincronizando…" : "Sincronizar do celular (ADB)",
+      personaBusy === "adb"
+        ? "Sincronizando…"
+        : "Sincronizar do celular por cabo",
       () => void syncAdbAction(),
       "",
       true,
@@ -2900,7 +2902,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           { class: "notes-advanced-section" },
           h("div", {
             class: "notes-advanced-label",
-            text: "Colar JSON ou YAML",
+            text: "Colar texto das personas",
           }),
           jsonBox,
           h("div", { class: "notes-advanced-actions" }, importBtn),
@@ -2913,7 +2915,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             { class: "notes-advanced-copy" },
             h("div", {
               class: "notes-advanced-label",
-              text: "Sincronização por cabo (ADB)",
+              text: "Sincronização por cabo",
             }),
             h("div", {
               class: "hub-note",

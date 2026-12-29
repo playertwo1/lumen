@@ -531,3 +531,52 @@ test("Overflow menu read and flag actions update row DOM indicators", async () =
 
   host.remove();
 });
+
+test("excluir por teclado: o desarme de 4 s avisa o cancelamento e tira a frase de 'Pressione'", async (t) => {
+  calls.length = 0;
+  mockView = {
+    settings: {
+      autoSort: false,
+      autoSortSince: null,
+      banned: [],
+      vip: [],
+      rules: [],
+    },
+    journal: [],
+    sent: [],
+    today: { sorted: 0, junk: 0, important: 0 },
+    windows: true,
+    outlookOpen: false,
+    backend: "mailcraft",
+    classified: [
+      makeClassified("401", "Atualização de status", "importante", "ler"),
+    ],
+  };
+
+  const host = document.createElement("div");
+  document.body.append(host);
+  await mailOverviewPage(host, makeCtx());
+  await flush();
+
+  const triageCard = host.querySelector('[data-anchor="mail.autosort"]');
+  const row0 = host.querySelectorAll(".mail-triage-row")[0];
+  row0.fire("focusin");
+  const statusEl = triageCard.querySelector(".mail-status-line");
+
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  dispatchKey(row0, "d");
+  assert.ok(row0.classList.contains("is-delete-armed"));
+  assert.match(statusEl.textContent, /Pressione d novamente/);
+
+  t.mock.timers.tick(4000);
+  assert.ok(!row0.classList.contains("is-delete-armed"));
+  assert.doesNotMatch(statusEl.textContent, /Pressione d novamente/);
+  assert.match(statusEl.textContent, /Exclusão cancelada\./);
+  assert.ok(
+    !calls.some((c) => c.cmd === "mail_act" && c.args.kind === "delete"),
+    "o desarme por tempo não apaga nada",
+  );
+  t.mock.timers.reset();
+
+  host.remove();
+});

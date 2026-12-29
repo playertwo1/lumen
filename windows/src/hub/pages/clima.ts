@@ -22,7 +22,7 @@ import {
   type WeatherConfig,
 } from "../../core/ilha-info";
 import type { HubContext } from "../shell";
-import { button, card, row, segmented } from "../ui";
+import { button, card, row, segmented, setContextualLabel } from "../ui";
 
 const SEARCH_DELAY_MS = 400;
 const WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
@@ -213,6 +213,16 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
         ),
       );
     }
+    if (!forecast.ok || !forecast.value) {
+      const retry = button(
+        "Tentar de novo",
+        () => void drawCurrent(),
+        "",
+        true,
+      );
+      retry.setAttribute("data-focus-key", "clima-retry");
+      current.append(h("div", { class: "hub-row" }, retry));
+    }
   }
 
   function drawResults(list: WeatherCity[]) {
@@ -268,6 +278,11 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
             true,
           );
           chooseBtn.setAttribute("data-focus-key", `clima-result-${index}`);
+          setContextualLabel(
+            chooseBtn,
+            "Escolher",
+            [city.name, city.region].filter(Boolean).join(", "),
+          );
           results.append(row(city.name, detail, chooseBtn));
         }
       },
@@ -279,6 +294,8 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
     if (timer != null) window.clearTimeout(timer);
     const query = input.value.trim();
     if (query.length < 2) {
+      // Um pedido em andamento já não vale: quando ele voltar, não reabre a lista.
+      token++;
       results.hidden = true;
       return;
     }

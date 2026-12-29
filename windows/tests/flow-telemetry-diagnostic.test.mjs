@@ -86,15 +86,26 @@ async function mountSettings(t, { diagnostic = DICTATION_DIAGNOSTIC } = {}) {
     userName: null,
     summaryBackends: { claude: null, chatgpt: null, gemini: null, chat: null },
   };
+  const pageCleanups = [];
   const ctx = {
     hero: root,
     status,
     refresh: async () => status,
     setPrefs: async (change) => change(status.prefs),
+    addCleanup: (fn) => pageCleanups.push(fn),
   };
   await flowSettingsPage(page, ctx);
-  t.after(() => ctx.onLeave?.());
-  return { page, ctx };
+  t.after(() => {
+    ctx.onLeave?.();
+    for (const fn of pageCleanups.splice(0)) fn();
+  });
+  return {
+    page,
+    ctx,
+    leavePage: () => {
+      for (const fn of pageCleanups.splice(0)) fn();
+    },
+  };
 }
 
 const findButton = (el, text) =>
@@ -125,5 +136,55 @@ test("dictation diagnostic button reports failure when clipboard write rejects",
 
   assert.equal(sent("flow_dictation_diagnostic").length, 1);
   assert.deepEqual(copied, []);
-  assert.equal(copy.textContent, "Não foi possível copiar");
+  assert.equal(copy.textContent, "Não foi possível copiar. Tente de novo.");
+});
+
+test("dictation diagnostic button treats a missing clipboard API as a failed copy", async (t) => {
+  const { page } = await mountSettings(t);
+  const saved = navigator.clipboard;
+  Object.defineProperty(globalThis, "navigator", {
+    configurable: true,
+    value: {},
+  });
+  t.after(() =>
+    Object.defineProperty(globalThis, "navigator", {
+      configurable: true,
+      value: { clipboard: saved },
+    }),
+  );
+  const copy = findButton(page, "Copiar diagnóstico");
+  copy.fire("click");
+  await settle();
+
+  assert.equal(copy.textContent, "Não foi possível copiar. Tente de novo.");
+  // announce() escreve na região viva com um pequeno atraso.
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.match(
+    document.body.querySelector('[data-live-region="polite"]')?.textContent ??
+      "",
+    /Não foi possível copiar\. Tente de novo\./,
+  );
+});
+
+test("dictation diagnostic button goes back to its label about 2 s after copying", async (t) => {
+  const { page } = await mountSettings(t);
+  const copy = findButton(page, "Copiar diagnóstico");
+  copy.fire("click");
+  await settle();
+  assert.equal(copy.textContent, "Diagnóstico copiado");
+
+  await new Promise((resolve) => setTimeout(resolve, 2300));
+  assert.equal(copy.textContent, "Copiar diagnóstico");
+});
+
+test("leaving the page clears the copy button's reset timer", async (t) => {
+  const { page, leavePage } = await mountSettings(t);
+  const copy = findButton(page, "Copiar diagnóstico");
+  copy.fire("click");
+  await settle();
+  assert.equal(copy.textContent, "Diagnóstico copiado");
+
+  leavePage();
+  await new Promise((resolve) => setTimeout(resolve, 2300));
+  assert.equal(copy.textContent, "Diagnóstico copiado");
 });

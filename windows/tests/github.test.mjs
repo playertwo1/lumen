@@ -1123,3 +1123,31 @@ test("Big Panel githubTab contribution grid handles empty activity weeks safely"
     grid.fire("keydown", { key: "Escape" });
   });
 });
+
+test("linha de PR com CI traz o estado em texto para leitor de tela, sem texto quando o CI é desconhecido", async () => {
+  const { installFakeDom } = await import("./fakedom.mjs");
+  installFakeDom();
+  const { githubDetail, listRows } = await import("../src/views/github.ts");
+  const pr = (n, ci) => ({
+    id: `me/app#${n}`,
+    title: `PR ${n}`,
+    url: `https://github.com/me/app/pull/${n}`,
+    repo: "me/app",
+    number: n,
+    isDraft: false,
+    ci,
+    review: "none",
+    headSha: null,
+  });
+  const pulse = {
+    login: "me",
+    fetchedAt: 1,
+    toReview: [],
+    mainCI: [],
+    myPRs: [pr(1, "success"), pr(2, "failure"), pr(3, "unknown")],
+  };
+  const rows = listRows(githubDetail(pulse, null, null, () => {}));
+  const words = rows.map((row) => row.find(".sr-only")[0]?.textContent ?? null);
+  assert.deepEqual(words, [ciWord("success"), ciWord("failure"), null]);
+  assert.ok(ciWord("success"));
+});

@@ -67,8 +67,8 @@
       "hub-muted": {
         "role": "neutral",
         "displayName": "Cinza Mudo Quente",
-        "canonical": "oklch(53.5% 0.008 75)",
-        "tonalRamp": ["#141312", "#22211f", "#34322f", "#484542", "#5d5a55", "#706d68", "#94908a", "#d2cec8"]
+        "canonical": "oklch(67.5% 0.013 80)",
+        "tonalRamp": ["#141312", "#22211f", "#34322f", "#484542", "#5d5a55", "#706d68", "#9b968e", "#d2cec8"]
       },
       "hub-accent": {
         "role": "primary",
@@ -163,7 +163,7 @@
       "refersTo": "input-field",
       "description": "Campo de entrada editorial com foco único em âmbar cobre.",
       "html": "<input class=\"ds-input\" type=\"text\" placeholder=\"Nova tarefa… ex.: ligar pro contador amanhã 9h\" />",
-      "css": ".ds-input { width: 100%; padding: 9px 12px; border: 1px solid rgba(243, 238, 230, 0.14); border-radius: 10px; background: #1f2024; color: #F3EEE6; font: 400 13.5px/1.4 'Inter', 'Segoe UI Variable Text', system-ui, sans-serif; color-scheme: dark; transition: border-color 120ms ease-out, box-shadow 120ms ease-out; } .ds-input::placeholder { color: #706D68; } .ds-input:focus { outline: none; border-color: #E99A3D; box-shadow: 0 0 0 2px rgba(233, 154, 61, 0.22); }"
+      "css": ".ds-input { width: 100%; padding: 9px 12px; border: 1px solid rgba(243, 238, 230, 0.14); border-radius: 10px; background: #1f2024; color: #F3EEE6; font: 400 13.5px/1.4 'Inter', 'Segoe UI Variable Text', system-ui, sans-serif; color-scheme: dark; transition: border-color 120ms ease-out, box-shadow 120ms ease-out; } .ds-input::placeholder { color: #9b968e; } .ds-input:focus { outline: none; border-color: #E99A3D; box-shadow: 0 0 0 2px rgba(233, 154, 61, 0.22); }"
     },
     {
       "name": "Filter Pill",
@@ -186,7 +186,7 @@
       "refersTo": "inspector-drawer",
       "description": "Painel direito sticky do Master-Detail para confirmar propostas da IA ou editar tarefa sem espremer controles.",
       "html": "<aside class=\"ds-inspector\"><div class=\"ds-inspector-head\"><h2 class=\"ds-inspector-heading\">Confirmar proposta</h2><button class=\"ds-ghost-close\" type=\"button\" aria-label=\"Fechar\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 16 16\" fill=\"none\"><path d=\"M4 4l8 8M12 4l-8 8\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\"/></svg></button></div><div class=\"ds-inspector-alert\">Data ambígua (\"sexta\") — confirme o dia</div><div class=\"ds-inspector-grid\"><div class=\"ds-field-box\"><span class=\"ds-field-label\">Data exata</span><span class=\"ds-field-val\">15/11/2026</span></div><div class=\"ds-field-box\"><span class=\"ds-field-label\">Prioridade</span><span class=\"ds-field-val\">Alta</span></div></div></aside>",
-      "css": ".ds-inspector { background: #141518; border: 1px solid rgba(243, 238, 230, 0.14); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 11px; } .ds-inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; } .ds-inspector-heading { margin: 0; color: #F3EEE6; font: 700 17px/1.25 'Inter', 'Segoe UI Variable Text', system-ui, sans-serif; letter-spacing: -0.01em; } .ds-inspector-alert { border-radius: 10px; background: rgba(233, 154, 61, 0.14); border: 1px solid rgba(233, 154, 61, 0.35); color: #f8dcb5; padding: 9px 12px; font: 400 12.5px/1.45 'Inter', system-ui, sans-serif; } .ds-ghost-close { border: 0; background: transparent; color: #AAA6A0; padding: 4px; border-radius: 8px; cursor: pointer; } .ds-ghost-close:hover { background: rgba(243, 238, 230, 0.08); color: #F3EEE6; } .ds-inspector-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .ds-field-box { background: #1f2024; border: 1px solid rgba(243, 238, 230, 0.08); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; } .ds-field-label { color: #706D68; font: 600 11px/1.2 'Inter', system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.06em; } .ds-field-val { color: #F3EEE6; font: 500 13px 'Inter', system-ui, sans-serif; font-variant-numeric: tabular-nums; }"
+      "css": ".ds-inspector { background: #141518; border: 1px solid rgba(243, 238, 230, 0.14); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 11px; } .ds-inspector-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; } .ds-inspector-heading { margin: 0; color: #F3EEE6; font: 700 17px/1.25 'Inter', 'Segoe UI Variable Text', system-ui, sans-serif; letter-spacing: -0.01em; } .ds-inspector-alert { border-radius: 10px; background: rgba(233, 154, 61, 0.14); border: 1px solid rgba(233, 154, 61, 0.35); color: #f8dcb5; padding: 9px 12px; font: 400 12.5px/1.45 'Inter', system-ui, sans-serif; } .ds-ghost-close { border: 0; background: transparent; color: #AAA6A0; padding: 4px; border-radius: 8px; cursor: pointer; } .ds-ghost-close:hover { background: rgba(243, 238, 230, 0.08); color: #F3EEE6; } .ds-inspector-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; } .ds-field-box { background: #1f2024; border: 1px solid rgba(243, 238, 230, 0.08); border-radius: 10px; padding: 8px 10px; display: flex; flex-direction: column; gap: 3px; } .ds-field-label { color: #9b968e; font: 600 11px/1.2 'Inter', system-ui, sans-serif; text-transform: uppercase; letter-spacing: 0.06em; } .ds-field-val { color: #F3EEE6; font: 500 13px 'Inter', system-ui, sans-serif; font-variant-numeric: tabular-nums; }"
     },
     {
       "name": "Chat Todo Proposal Card",

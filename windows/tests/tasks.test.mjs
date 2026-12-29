@@ -1051,7 +1051,7 @@ test("Hub Tarefas: Confirmar proposta usa botões Calendário, Relógio e Predef
   assert.equal(confirmed[0].input.due_time, "15:25");
 });
 
-test("Hub Tarefas: editar subtarefa preserva rascunho não salvo e move 'Testar aviso' para o inspetor", async () => {
+test("Hub Tarefas: editar subtarefa preserva rascunho não salvo e move 'Testar lembrete' para o inspetor", async () => {
   const item = fakeTodo({
     id: "t-draft-1",
     text: "Preparar pauta",
@@ -1079,10 +1079,10 @@ test("Hub Tarefas: editar subtarefa preserva rascunho não salvo e move 'Testar 
     tasks_preview_reminder: () => true,
   });
 
-  // "Testar aviso" não polui mais cada linha da lista
+  // "Testar lembrete" não polui mais cada linha da lista
   const rowCard = page.find(".tasks-item")[0];
   assert.equal(
-    rowCard.find("BUTTON").some((b) => b.textContent === "Testar aviso"),
+    rowCard.find("BUTTON").some((b) => b.textContent === "Testar lembrete"),
     false,
   );
 
@@ -1094,10 +1094,10 @@ test("Hub Tarefas: editar subtarefa preserva rascunho não salvo e move 'Testar 
   titleInput.value = "Preparar pauta final da semana";
   titleInput.fire("input");
 
-  // "Testar aviso" fica acessível dentro do inspetor de edição
+  // "Testar lembrete" fica acessível dentro do inspetor de edição
   const previewBtn = inspector
     .find("BUTTON")
-    .find((b) => b.textContent === "Testar aviso");
+    .find((b) => b.textContent === "Testar lembrete");
   assert.ok(previewBtn);
   previewBtn.fire("click");
   await flush();

@@ -544,7 +544,7 @@ test("rows with hasAudio show Play/Stop and Re-transcribe controls and stop clea
   const retranscribeButtons = page
     .find("button")
     .filter((b) =>
-      b.getAttribute("aria-label")?.startsWith("Re-transcrever: "),
+      b.getAttribute("aria-label")?.startsWith("Transcrever de novo: "),
     );
   assert.equal(playButtons.length, 2);
   assert.equal(retranscribeButtons.length, 2);
@@ -556,6 +556,8 @@ test("rows with hasAudio show Play/Stop and Re-transcribe controls and stop clea
   assert.equal(audioInstances.length, 1);
   assert.equal(audioInstances[0].paused, false);
   assert.ok(button(page, "Parar áudio"));
+  // Um único sinal de estado: o rótulo muda, sem aria-pressed.
+  assert.equal(button(page, "Parar áudio").getAttribute("aria-pressed"), null);
 
   // Starting the second clip pauses the first clip cleanly.
   const secondPlay = page
@@ -619,7 +621,7 @@ test("re-transcribe popover sends selected profile and style, updates row in pla
   t.after(() => ctx.onLeave?.());
   await flush();
 
-  button(page, "Re-transcrever").fire("click");
+  button(page, "Transcrever de novo").fire("click");
   await flush();
   const selects = page.find("select");
   const profileSel = selects.find(
@@ -637,7 +639,7 @@ test("re-transcribe popover sends selected profile and style, updates row in pla
 
   const submitBtn = page
     .find("button")
-    .find((b) => b.textContent === "Re-transcrever");
+    .find((b) => b.textContent === "Transcrever de novo");
   submitBtn.fire("click");
   await flush();
 
@@ -716,11 +718,11 @@ test("deleting an entry with audio purges its audio only when undo banner is dis
   assert.deepEqual(sent("flow_purge_entry_audio"), [{ id: "clip-del" }]);
 });
 
-test("privacy settings expose audio retention toggle and describe DPAPI-sealed local audio", async (t) => {
+test("privacy settings expose audio retention toggle and say the audio is protected on this computer", async (t) => {
   const f = await fixture(t, flowSettingsPage);
   f.status.prefs.keepAudio = true;
   assert.match(f.page.textContent, /Guardar áudio dos ditados/);
-  assert.match(f.page.textContent, /DPAPI/);
+  assert.match(f.page.textContent, /protegido pelo seu usuário do Windows/);
   assert.match(f.page.textContent, /50 clipes ou 50 MB/);
 
   const allEls = [...f.page.walk()];
@@ -830,7 +832,7 @@ test("dictation history renders h3 day headings, contextual row labels, stable f
   );
   assert.match(
     retranscribeBtn.getAttribute("aria-label"),
-    /^Re-transcrever: .*Revisar PR do fluxo de ditado$/,
+    /^Transcrever de novo: .*Revisar PR do fluxo de ditado$/,
   );
   assert.match(
     correctBtn.getAttribute("aria-label"),
@@ -959,7 +961,7 @@ test("failed retranscribe persists error in mounted fieldErrorSlot after draw, a
   t.after(() => ctx.onLeave?.());
   await flush();
 
-  button(page, "Re-transcrever").fire("click");
+  button(page, "Transcrever de novo").fire("click");
   await flush();
 
   const runBtn = page
@@ -982,12 +984,12 @@ test("failed retranscribe persists error in mounted fieldErrorSlot after draw, a
   assert.equal(errEl.hidden, false);
   assert.match(
     errEl.textContent,
-    /Não foi possível re-transcrever este ditado\./,
+    /Não foi possível transcrever de novo este ditado\./,
   );
   await new Promise((r) => setTimeout(r, 65));
   assert.match(
     regions.assertive.textContent,
-    /Não foi possível re-transcrever este ditado\./,
+    /Não foi possível transcrever de novo este ditado\./,
   );
 
   // Changing the style select clears the error

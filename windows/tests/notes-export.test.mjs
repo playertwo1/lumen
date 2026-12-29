@@ -436,8 +436,7 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
     .find("textarea")
     .find(
       (ta) =>
-        ta.getAttribute("placeholder") ===
-        "Cole o texto de uma ou mais personas em JSON ou YAML",
+        ta.getAttribute("placeholder") === "Cole aqui o texto das personas",
     );
   assert.ok(importArea, "textarea deve usar placeholder em linguagem simples");
   assert.equal(
@@ -457,7 +456,7 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
   );
   const adbBtn = page
     .find("button")
-    .find((b) => b.textContent === "Sincronizar do celular (ADB)");
+    .find((b) => b.textContent === "Sincronizar do celular por cabo");
   adbBtn.fire("click");
   const syncingBtn = page
     .find("button")
@@ -646,7 +645,7 @@ test("Gerenciador de personas exibe ordem limpa, omite exemplo sintético/QwenPa
   const textarea = detailEl.querySelector(".notes-import-textarea");
   assert.equal(
     textarea.getAttribute("placeholder"),
-    "Cole o texto de uma ou mais personas em JSON ou YAML",
+    "Cole aqui o texto das personas",
   );
   assert.doesNotMatch(textarea.getAttribute("placeholder"), /QwenPaw|---/);
 
@@ -744,7 +743,7 @@ test("Gerenciador de personas exibe ordem limpa, omite exemplo sintético/QwenPa
   pasteBox.fire("input");
   page
     .find("button")
-    .find((b) => b.textContent === "Importar JSON/YAML")
+    .find((b) => b.textContent === "Importar personas")
     .fire("click");
   await flush();
   assert.equal(importedRaw, "name: Nova");

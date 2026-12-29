@@ -770,3 +770,70 @@ test("createSettingsEventScope swallows sync throws and rejected promises from u
     "runs all unlisten callbacks despite earlier sync/async failures",
   );
 });
+
+test("Sair da conta ChatGPT pede confirmação e, sem conta ativa, volta o chat para Anthropic com o aviso", async () => {
+  const { chatGptAccountSection } = await import("../src/settings/chatgpt.ts");
+  const { DEFAULT_SETTINGS } = await import("../src/core/state.ts");
+  const chamadas = [];
+  let statusDepois = null;
+  const plainInvoke = internals.invoke;
+  internals.invoke = async (cmd) => {
+    chamadas.push(cmd);
+    if (cmd === "chatgpt_sign_out")
+      return { localCleared: true, remoteRevoked: false };
+    if (cmd === "chatgpt_status") return statusDepois;
+    return null;
+  };
+  try {
+    const conta = {
+      profileId: "p-1",
+      label: "Conta Pessoal (Plus)",
+      connected: true,
+      planEnabled: true,
+      active: true,
+    };
+    const inicial = { activeProfileId: "p-1", accounts: [conta] };
+    statusDepois = {
+      activeProfileId: null,
+      accounts: [{ ...conta, connected: false, active: false }],
+    };
+    const settings = { ...DEFAULT_SETTINGS, chatProvider: "chatgpt" };
+    let salvo = 0;
+    const el = chatGptAccountSection(inicial, null, {
+      settings,
+      save: async () => {
+        salvo += 1;
+      },
+    });
+
+    el.find("button")
+      .find((b) => b.textContent === "Sair")
+      .fire("click");
+    await flush();
+    assert.equal(
+      chamadas.includes("chatgpt_sign_out"),
+      false,
+      "não sai antes de confirmar",
+    );
+    assert.ok(
+      el.find(".hub-confirm-banner").length > 0,
+      "mostra a confirmação inline",
+    );
+
+    el.find("button")
+      .find((b) => b.textContent === "Sair da conta")
+      .fire("click");
+    await flush();
+    await flush();
+
+    assert.equal(chamadas.filter((c) => c === "chatgpt_sign_out").length, 1);
+    assert.equal(settings.chatProvider, "anthropic");
+    assert.equal(salvo, 1);
+    assert.equal(
+      el.querySelector(".notice.ok").textContent,
+      "Conta desconectada deste computador. O ChatGPT não confirmou a desconexão; para garantir, remova o Lumen nas configurações da sua conta ChatGPT. O chat voltou para o Claude (Anthropic), porque não há conta ChatGPT ativa.",
+    );
+  } finally {
+    internals.invoke = plainInvoke;
+  }
+});

@@ -6,6 +6,7 @@ import { AjudantesBridge, nomeDaPasta } from "../../core/ajudantes";
 import { Bridge } from "../../core/bridge";
 import { safeGitHubUrl, shortRepo } from "../../core/github";
 import { liveBannerSlot } from "../../core/live-region";
+import { userErrorText } from "../../core/user-error";
 import {
   AGENTES_PR,
   MAX_EXTRA,
@@ -94,7 +95,15 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     const r = await PrsBridge.abertas();
     lendo = false;
     if (saiu) return;
-    falha = r.ok ? "" : r.error;
+    falha = r.ok
+      ? ""
+      : userErrorText(
+          r.error,
+          "não foi possível ler as PRs agora. Tente de novo.",
+          {
+            context: "hub.prs.carregar",
+          },
+        );
     if (r.ok) {
       semConta = r.value === null;
       guardada =

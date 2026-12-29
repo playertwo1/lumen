@@ -185,7 +185,12 @@ test("sem conta manda conectar; uma falha ao atualizar mantém a lista na tela",
   };
   botao("Atualizar").fire("click");
   await flush();
-  assert.match(el.textContent, /Não deu para atualizar: sem rede sintética/);
+  // O texto técnico do erro não aparece; a tela mostra a frase de falha.
+  assert.match(
+    el.textContent,
+    /Não deu para atualizar: não foi possível ler as PRs agora\. Tente de novo\./,
+  );
+  assert.doesNotMatch(el.textContent, /sem rede sintética/);
   assert.equal(el.find(".pr-title").length, 5);
   quadro.leave();
 });

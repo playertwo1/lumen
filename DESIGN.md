@@ -12,7 +12,7 @@ colors:
   hub-ink: "#F3EEE6"
   hub-body: "#DED9D1"
   hub-secondary: "#AAA6A0"
-  hub-muted: "#706D68"
+  hub-muted: "#9b968e"
   hub-accent: "#E99A3D"
   hub-accent-soft: "rgba(233, 154, 61, 0.14)"
   hub-on-accent: "#160D02"

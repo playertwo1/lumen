@@ -3278,7 +3278,7 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--dim-3);
   display: grid;
   place-items: center;
-  cursor: default;
+  cursor: pointer;
   flex: 0 0 auto;
 }
 
@@ -4828,7 +4828,7 @@ input[type="range"]::-webkit-slider-thumb {
   background: rgba(37, 211, 102, 0.3);
   display: grid;
   place-items: center;
-  cursor: default;
+  cursor: pointer;
   flex: 0 0 auto;
 }
 

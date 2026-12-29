@@ -987,6 +987,7 @@ function caladasRow(
   let regras: ProativoRegra[] = [];
   let summary: ProativoOutcomeSummary7d | null = null;
   let summaryLoaded = false;
+  const regraConfirm = createInlineConfirmScope();
   const events = createSettingsEventScope({
     cleanups: settingsState.pageCleanups,
     isDisconnected: () =>
@@ -1094,7 +1095,7 @@ function caladasRow(
             "data-focus-key": `calada-regra-${regra.id}`,
           }) as HTMLButtonElement;
           setContextualLabel(btn, actionText, regra.description);
-          btn.addEventListener("click", async () => {
+          const removeRegra = async () => {
             if (btn.getAttribute("aria-disabled") === "true") return;
             btn.setAttribute("aria-disabled", "true");
             try {
@@ -1107,14 +1108,26 @@ function caladasRow(
             } catch {
               btn.removeAttribute("aria-disabled");
             }
+          };
+          const hint = h("span", {
+            class: "hint",
+            text: regra.description,
           });
-          box.append(
-            h("span", {
-              class: "hint",
-              text: regra.description,
-            }),
-            btn,
-          );
+          if (regra.kind === "autoPause") {
+            btn.addEventListener("click", () => void removeRegra());
+            box.append(hint, btn);
+          } else {
+            // "Apagar" pede confirmação; "Reativar" (pausa automática) segue direto.
+            const confirmSlot = h("div", { class: "hub-confirm-slot" });
+            wireDestructiveAction(btn, {
+              scope: regraConfirm,
+              host: confirmSlot,
+              message: `Apagar a regra “${regra.description}”?`,
+              confirmLabel: "Apagar regra",
+              onConfirm: removeRegra,
+            });
+            box.append(hint, btn, confirmSlot);
+          }
         }
         for (const { kind, ate, label } of vivas) {
           const dia = new Date(ate).toLocaleDateString("pt-BR", {

@@ -413,7 +413,7 @@ function createScheduleFields(
 
   const alertHint = h("span", {
     class: "tasks-field-hint",
-    text: "Defina dia e horário para ativar o aviso",
+    text: "Defina dia e horário para ativar o lembrete",
     hidden: true,
   });
 
@@ -1419,7 +1419,7 @@ export async function tasksPage(
     }
     if (!snap.windows_notifications_available) {
       notes.push(
-        "Notificações nativas do Windows indisponíveis nesta sessão — avisos abrem direto na Ilha.",
+        "Notificações nativas do Windows indisponíveis nesta sessão — lembretes abrem direto na Ilha.",
       );
     }
     if (notes.length > 0) pageStatusBanner.show(notes.join(" "));
@@ -1975,7 +1975,7 @@ export async function tasksPage(
     deleteBtn.classList.add("tasks-inspector-delete");
     const previewBtn = item.due_date
       ? button(
-          "Testar aviso",
+          "Testar lembrete",
           () => void runMutation(() => TasksBridge.previewReminder(item.id)),
           "",
           true,

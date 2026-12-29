@@ -10,7 +10,7 @@
 // Built once and synced in place: the field keeps its draft and the keyboard while messages arrive.
 
 import { h, svg, clear, dot, scrollableRegion } from "./dom";
-import { liveBannerSlot } from "../core/live-region";
+import { announce, liveBannerSlot } from "../core/live-region";
 import { ICONS } from "./icons";
 import { botaoCopiarCodigo } from "./copiar-codigo";
 import { pinToBottom } from "./stick-to-bottom";
@@ -183,6 +183,13 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
   let listKey = "";
   let markingRead = false;
   let convoKey = "";
+  /** Rascunho por conversa, só em memória: nunca em disco nem em log. */
+  const drafts = new Map<string, string>();
+  /** Guarda o que está no campo para a conversa; campo vazio apaga a entrada. */
+  function keepDraft(id: string) {
+    if (field.value.trim()) drafts.set(id, field.value);
+    else drafts.delete(id);
+  }
 
   /** Silenciar conversa pede um segundo clique; a escolha de tempo fica fechada ao trocar de conversa. */
   function resetSilence() {
@@ -197,6 +204,9 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     if (silenceChatBtn.dataset.armed !== "yes") {
       silenceChatBtn.dataset.armed = "yes";
       silenceChatBtn.textContent = "Confirmar: silenciar";
+      announce("Clique de novo para confirmar: silenciar esta conversa.", {
+        politeness: "polite",
+      });
       return;
     }
     resetSilence();
@@ -213,9 +223,11 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
       : undefined;
 
   function open(id: string) {
+    // Trocar direto de conversa, ou reabrir a mesma, também guarda o que estava no campo.
+    if (openChat != null) keepDraft(openChat);
     openChat = id;
     ignoring = null;
-    field.value = "";
+    field.value = drafts.get(id) ?? "";
     convoKey = "";
     resetSilence();
     void Bridge.whatsappOpen(id);
@@ -229,6 +241,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
   function close(restoreFocus = false) {
     const id = openChat;
     if (id == null) return;
+    keepDraft(id);
     void Bridge.whatsappClose(id);
     openChat = null;
     field.value = "";
@@ -255,7 +268,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     const chat = openChat;
     const text = field.value;
     if (!chat) return;
-    await sendReply(
+    const sent = await sendReply(
       chat,
       text,
       () => openChat === chat && field.value === text,
@@ -265,6 +278,8 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
         syncSendButton();
       },
     );
+    // Enviado com sucesso: o rascunho guardado dessa conversa sai, mesmo se já houve troca de conversa.
+    if (sent && drafts.get(chat) === text) drafts.delete(chat);
     if (openChat === chat) field.focus();
   }
 

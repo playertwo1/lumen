@@ -636,7 +636,7 @@ function mailCraftTriageCard(
     entry.row.classList.add("is-delete-armed");
     entry.deleteHandle.arm();
     const timer = setTimeout(() => {
-      clearArmedDelete();
+      clearArmedDelete({ announceCancel: true });
     }, 4000);
     if (typeof timer === "object" && timer !== null && "unref" in timer) {
       (timer as { unref: () => void }).unref();

@@ -242,6 +242,11 @@ test("chatGptAccountSection handles disconnected, active switching, activation a
   const signOutBtn = el.find("button").find((b) => b.textContent === "Sair");
   signOutBtn.fire("click");
   await flush();
+  assert.equal(sent("chatgpt_sign_out").length, 0, "sair pede confirmação");
+  el.find("button")
+    .find((b) => b.textContent === "Sair da conta")
+    .fire("click");
+  await flush();
   assert.equal(sent("chatgpt_sign_out").length, 1);
   assert.equal(
     el.querySelector(".notice.ok").textContent,
@@ -366,6 +371,11 @@ test("chatGptAccountSection uses live getSettings after settings object is repla
   const signOutBtn = el.find("button").find((b) => b.textContent === "Sair");
   assert.ok(signOutBtn);
   signOutBtn.fire("click");
+  await flush();
+  assert.equal(sent("chatgpt_sign_out").length, 0, "sair pede confirmação");
+  el.find("button")
+    .find((b) => b.textContent === "Sair da conta")
+    .fire("click");
   await flush();
 
   assert.equal(liveSettings.chatProvider, "anthropic");

@@ -495,9 +495,9 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
         } else {
           draw();
         }
-        showFeedback("Ditado re-transcrito com sucesso.");
+        showFeedback("Ditado transcrito de novo.");
         undoHistory.show(
-          "Ditado re-transcrito.",
+          "Ditado transcrito de novo.",
           async () => {
             const restored = await saveHistory(async () => {
               await FlowBridge.restoreEntry(previous);
@@ -518,7 +518,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       } catch (err) {
         const errMsg = userErrorText(
           err,
-          "Não foi possível re-transcrever este ditado.",
+          "Não foi possível transcrever de novo este ditado.",
           {
             context: "hub.dictation.retranscribe",
           },
@@ -533,7 +533,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     };
 
     const runBtn = button(
-      busy ? "Re-transcrevendo…" : "Re-transcrever",
+      busy ? "Transcrevendo de novo…" : "Transcrever de novo",
       () => {
         if (busy || retranscribingBusyId) return;
         void runRetranscribe();
@@ -1005,14 +1005,16 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
         );
         setContextualLabel(playBtn, playLabel, entryCtx);
         playBtn.setAttribute("data-focus-key", `dictation-play-${e.id}`);
-        playBtn.setAttribute("aria-pressed", String(isPlaying));
+        if (isLoadingAudio) playBtn.setAttribute("aria-busy", "true");
         if (isPlaying || isLoadingAudio) playBtn.classList.add("active");
         rowActions.push(playBtn);
 
-        const retranscribeBtn = iconButton("refresh", "Re-transcrever", () =>
-          openRetranscribe(e),
+        const retranscribeBtn = iconButton(
+          "refresh",
+          "Transcrever de novo",
+          () => openRetranscribe(e),
         );
-        setContextualLabel(retranscribeBtn, "Re-transcrever", entryCtx);
+        setContextualLabel(retranscribeBtn, "Transcrever de novo", entryCtx);
         retranscribeBtn.setAttribute(
           "data-focus-key",
           `dictation-retranscribe-${e.id}`,

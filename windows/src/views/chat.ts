@@ -981,21 +981,75 @@ export function buildPrompt(
 
   const queuedPreparedActions = new Map<number, PreparedActionChatContext>();
 
+  // Devolve a mensagem à fila na posição em que estava, usando a fila atual
+  // (ela pode ter mudado durante a espera) e sem repor uma cópia antiga.
+  function restoreQueuedItem(
+    item: MochiQueuedMessage,
+    index: number,
+    beforeId: number | null,
+    preparedAction: PreparedActionChatContext | null,
+  ) {
+    if (preparedAction) queuedPreparedActions.set(item.id, preparedAction);
+    const next = [...State.mochiQueue];
+    if (next.some((q) => q.id === item.id)) return;
+    let at = Math.min(index, next.length);
+    if (beforeId === null) {
+      at = 0;
+    } else {
+      const pos = next.findIndex((q) => q.id === beforeId);
+      if (pos >= 0) at = pos + 1;
+    }
+    next.splice(at, 0, item);
+    State.applyMochiQueue(next);
+    renderQueue();
+    onHeightChange();
+  }
+
   async function removeQueued(id: number) {
+    const index = State.mochiQueue.findIndex((item) => item.id === id);
+    if (index < 0) return;
+    const removed = State.mochiQueue[index];
+    const beforeId = index > 0 ? State.mochiQueue[index - 1].id : null;
+    const preparedAction = queuedPreparedActions.get(id) ?? null;
     queuedPreparedActions.delete(id);
-    const removed = State.mochiQueue.find((item) => item.id === id);
     State.applyMochiQueue(State.mochiQueue.filter((item) => item.id !== id));
     renderQueue();
     onHeightChange();
+    if (id > 0) {
+      // `call` devolve null quando a chamada falha (não lança): null é falha.
+      const removedFromBackend = await MochiBridge.removeQueuedMessage(id);
+      if (removedFromBackend === false) {
+        // O turno já tirou a mensagem da fila (enviada ou encerrada): não volta para a tela.
+        announce("Essa mensagem já não estava na fila.", {
+          politeness: "polite",
+        });
+        return;
+      }
+      if (removedFromBackend !== true) {
+        restoreQueuedItem(removed, index, beforeId, preparedAction);
+        errorBanner.show(
+          "Não foi possível remover a mensagem da fila. Tente de novo.",
+          {
+            politeness: "assertive",
+            children: [
+              h("button", {
+                type: "button",
+                class: "mochi-error-btn mochi-error-dismiss",
+                text: tl(STRINGS.dismiss),
+                onclick: () => errorBanner.clear(),
+              }),
+            ],
+          },
+        );
+        return;
+      }
+    }
     announce(
-      removed?.text
+      removed.text
         ? `Mensagem removida da fila: ${removed.text}`
         : "Mensagem removida da fila.",
       { politeness: "polite" },
     );
-    if (id > 0) {
-      await MochiBridge.removeQueuedMessage(id);
-    }
   }
 
   async function sendQueuedNow(item: MochiQueuedMessage) {
