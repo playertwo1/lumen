@@ -157,10 +157,17 @@ test("todas as 5 falas proativas têm Menos disso e registram mostrou, clicou, d
     ]);
 
     const btns = view.el.find("button");
+    const firstAction = fala.actions[0];
+    const expectedOutcome =
+      firstAction === "verDia" ||
+      firstAction === "abrirChat" ||
+      firstAction === "verAgenda"
+        ? "abriu"
+        : "clicou";
     btns[0].fire("click");
     assert.deepEqual(sent("proativo_registrar").at(-1), {
       alertType: fala.kind,
-      outcome: "clicou",
+      outcome: expectedOutcome,
       targetHash: null,
     });
 

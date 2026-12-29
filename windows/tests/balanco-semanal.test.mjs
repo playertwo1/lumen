@@ -439,3 +439,71 @@ test("dispensa semanal isola bolha do cartão e painel usa balancoSemanalDevido 
     "concluirBalancoSemana deve persistir dispensa do cartão e coordenar com a bolha",
   );
 });
+
+test("falaBalancoSemanal inclui destaques proativos de 7 dias quando há sinais e fica silenciosa sem sinais", () => {
+  const emptyResumo = {
+    completedCount: 0,
+    slippingTasks: [],
+    agingPromises: [],
+    overloadedDays: 0,
+    hasSignals: false,
+  };
+
+  assert.equal(
+    falaBalancoSemanal(emptyResumo, null),
+    null,
+    "sem sinais de tarefas/agenda nem proativos deve retornar null",
+  );
+  assert.equal(
+    falaBalancoSemanal(emptyResumo, {
+      totals: {
+        mostrou: 3,
+        clicou: 0,
+        executou: 0,
+        abriu: 2,
+        repreparou: 0,
+        falhou: 0,
+        dispensou: 0,
+        adiou: 0,
+        pulou: 0,
+        calou: 0,
+      },
+      byType: {},
+    }),
+    null,
+    "apenas aberturas passivas sem ações confirmadas/rotinas/retrabalho/falhas não gera ruído",
+  );
+
+  const onlyProativo = falaBalancoSemanal(emptyResumo, {
+    totals: {
+      mostrou: 5,
+      clicou: 0,
+      executou: 4,
+      abriu: 1,
+      repreparou: 1,
+      falhou: 1,
+      dispensou: 0,
+      adiou: 0,
+      pulou: 0,
+      calou: 0,
+    },
+    byType: {
+      rotina: {
+        mostrou: 0,
+        clicou: 0,
+        executou: 2,
+        abriu: 0,
+        repreparou: 0,
+        falhou: 1,
+        dispensou: 0,
+        adiou: 0,
+        pulou: 0,
+        calou: 0,
+      },
+    },
+  });
+  assert.ok(onlyProativo, "deve emitir balanço quando há sinais proativos");
+  assert.deepEqual(onlyProativo.lines, [
+    "Proativo (7d): 2 ações confirmadas, 2 rotinas concluídas, 1 rascunho repreparado, 1 falha de execução.",
+  ]);
+});

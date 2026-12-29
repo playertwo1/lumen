@@ -471,11 +471,12 @@ class FalasController {
       return fecharDia(contexto.tasks, now, contexto.ctx);
     }
     if (item.kind === "balancoSemanal") {
-      const [snap, board] = await Promise.all([
+      const [snap, board, outcomeSummary] = await Promise.all([
         TasksBridge.state(),
         PainelBridge.board(),
+        Bridge.proativoOutcomeSummary7d().catch(() => null),
       ]);
-      if (!snap && !board.ok) return null;
+      if (!snap && !board.ok && !outcomeSummary) return null;
       const resumo = calcularBalancoSemanal({
         tasks: snap?.items ?? [],
         cards: board.ok ? board.value.cards : [],
@@ -485,7 +486,7 @@ class FalasController {
             : null,
         now,
       });
-      return falaBalancoSemanal(resumo);
+      return falaBalancoSemanal(resumo, outcomeSummary);
     }
     if (item.kind === "conversa") {
       const board = await PainelBridge.board();
@@ -1029,17 +1030,20 @@ class FalasController {
       if (await this.emSilencioOs()) return;
       if (!(await this.permitidoPelaPolitica(host, "balancoSemanal"))) return;
       if (!IlhaInfo.loaded) await IlhaInfo.refresh().catch(() => {});
-      const [snap, board, openPromises, weekEvents] = await Promise.all([
-        TasksBridge.state(),
-        PainelBridge.board(),
-        Bridge.proativoOpenPromisesSummary(State.settings.falaNomes ?? false),
-        IlhaInfo.pastWeekEvents(now).catch(() =>
-          IlhaInfo.loaded && IlhaInfo.sources.some((src) => src.state === "ok")
-            ? IlhaInfo.events
-            : null,
-        ),
-      ]);
-      if (!snap && !board.ok && !openPromises) return;
+      const [snap, board, openPromises, weekEvents, outcomeSummary] =
+        await Promise.all([
+          TasksBridge.state(),
+          PainelBridge.board(),
+          Bridge.proativoOpenPromisesSummary(State.settings.falaNomes ?? false),
+          IlhaInfo.pastWeekEvents(now).catch(() =>
+            IlhaInfo.loaded &&
+            IlhaInfo.sources.some((src) => src.state === "ok")
+              ? IlhaInfo.events
+              : null,
+          ),
+          Bridge.proativoOutcomeSummary7d().catch(() => null),
+        ]);
+      if (!snap && !board.ok && !openPromises && !outcomeSummary) return;
       const resumo = calcularBalancoSemanal({
         tasks: snap?.items ?? [],
         cards: board.ok ? board.value.cards : [],
@@ -1047,7 +1051,7 @@ class FalasController {
         events: weekEvents,
         now,
       });
-      const fala = falaBalancoSemanal(resumo);
+      const fala = falaBalancoSemanal(resumo, outcomeSummary);
       if (!fala) return;
       if ((await this.emSilencio()) || (await this.emSilencioOs())) return;
       window.setTimeout(() => {
@@ -1218,7 +1222,16 @@ class FalasController {
   }
 
   /** Registra uma única vez o resultado da fala silenciável aberta e limpa a pendência. */
-  registrarResultado(outcome: "clicou" | "dispensou" | "calou") {
+  registrarResultado(
+    outcome:
+      | "clicou"
+      | "executou"
+      | "abriu"
+      | "repreparou"
+      | "falhou"
+      | "dispensou"
+      | "calou",
+  ) {
     const kind = this.pendenteResultado;
     const targetHash = this.pendenteTargetHash;
     if (!kind) return;

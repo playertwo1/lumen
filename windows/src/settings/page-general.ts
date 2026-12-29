@@ -10,7 +10,12 @@ import {
   MAX_INSTRUCOES,
   MAX_TEXTO_INSTRUCAO,
 } from "../core/falas-prefs";
-import { alertBanner, announce, liveBannerSlot } from "../core/live-region";
+import {
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../core/live-region";
 import { HOST_OS } from "../core/pills";
 import { SOUND_NAMES } from "../core/sound";
 import { clampIslandZoom, ISLAND_ZOOM_MIN } from "../core/state";
@@ -908,6 +913,10 @@ type ProativoRegra = {
 type ProativoOutcomeCounts = {
   mostrou: number;
   clicou: number;
+  executou?: number;
+  abriu?: number;
+  repreparou?: number;
+  falhou?: number;
   dispensou: number;
   adiou: number;
   pulou: number;
@@ -935,6 +944,10 @@ const PROATIVO_ALERT_LABELS: Record<string, string> = {
   vigia: "Vigias",
   resumo: "Resumo do dia",
   antes: "Aviso antes do compromisso",
+  depois: "Pós-reunião",
+  integracao: "Integrações",
+  balancoSemanal: "Balanço da semana",
+  rotina: "Rotinas",
 };
 
 function proativoAlertLabel(alertType: string): string {
@@ -951,24 +964,63 @@ function formatDayShortPtBr(isoDay: string): string {
 function formatOutcomeCountsPtBr(counts: ProativoOutcomeCounts): string {
   const plural = (n: number, singular: string, pluralWord: string) =>
     `${n} ${n === 1 ? singular : pluralWord}`;
-  return [
+  const parts = [
     plural(counts.mostrou, "mostrado", "mostrados"),
     plural(counts.clicou, "clicado", "clicados"),
     plural(counts.adiou, "adiado", "adiados"),
     plural(counts.dispensou, "dispensado", "dispensados"),
     plural(counts.pulou, "pulado", "pulados"),
-  ].join(" · ");
+  ];
+  const executou = counts.executou ?? 0;
+  const abriu = counts.abriu ?? 0;
+  const repreparou = counts.repreparou ?? 0;
+  const falhou = counts.falhou ?? 0;
+  if (executou > 0) parts.push(plural(executou, "executado", "executados"));
+  if (abriu > 0) parts.push(plural(abriu, "aberto", "abertos"));
+  if (repreparou > 0) {
+    parts.push(plural(repreparou, "repreparado", "repreparados"));
+  }
+  if (falhou > 0) parts.push(plural(falhou, "falha", "falhas"));
+  return parts.join(" · ");
 }
 
 function totalOutcomeActivity(counts: ProativoOutcomeCounts): number {
   return (
     counts.mostrou +
     counts.clicou +
+    (counts.executou ?? 0) +
+    (counts.abriu ?? 0) +
+    (counts.repreparou ?? 0) +
+    (counts.falhou ?? 0) +
     counts.adiou +
     counts.dispensou +
     counts.pulou +
     counts.calou
   );
+}
+
+function downloadLocalTextFile(
+  filename: string,
+  content: string,
+  mimeType: string,
+): void {
+  if (
+    typeof Blob === "undefined" ||
+    typeof URL === "undefined" ||
+    typeof URL.createObjectURL !== "function"
+  ) {
+    return;
+  }
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const a = h("a", { href: url, download: filename }) as HTMLAnchorElement;
+  a.style.display = "none";
+  document.body?.append(a);
+  if (typeof a.click === "function") a.click();
+  if (typeof a.remove === "function") a.remove();
+  if (typeof URL.revokeObjectURL === "function") {
+    URL.revokeObjectURL(url);
+  }
 }
 
 /**
@@ -987,6 +1039,7 @@ function caladasRow(
   let regras: ProativoRegra[] = [];
   let summary: ProativoOutcomeSummary7d | null = null;
   let summaryLoaded = false;
+  let exportStatus = "";
   const events = createSettingsEventScope({
     cleanups: settingsState.pageCleanups,
     isDisconnected: () =>
@@ -1157,6 +1210,51 @@ function caladasRow(
           summary.fromDay && summary.toDay
             ? ` (${formatDayShortPtBr(summary.fromDay)} a ${formatDayShortPtBr(summary.toDay)})`
             : "";
+        const exportJsonBtn = h("button", {
+          type: "button",
+          text: "Exportar JSON",
+          "data-focus-key": "proativo-summary-export-json",
+        }) as HTMLButtonElement;
+        const exportCsvBtn = h("button", {
+          type: "button",
+          text: "Exportar CSV",
+          "data-focus-key": "proativo-summary-export-csv",
+        }) as HTMLButtonElement;
+        const runExport = async (
+          format: "json" | "csv",
+          btn: HTMLButtonElement,
+        ) => {
+          if (btn.getAttribute("aria-disabled") === "true") return;
+          btn.setAttribute("aria-disabled", "true");
+          try {
+            const exported =
+              await Bridge.proativoExportOutcomeSummary7d(format);
+            if (events.isDisposed()) return;
+            if (exported) {
+              downloadLocalTextFile(
+                exported.filename,
+                exported.content,
+                format === "json"
+                  ? "application/json;charset=utf-8"
+                  : "text/csv;charset=utf-8",
+              );
+              exportStatus = `Resumo de 7 dias exportado em ${format.toUpperCase()} (somente números, sem dados pessoais).`;
+            } else {
+              exportStatus = "Não foi possível exportar o resumo agora.";
+            }
+            drawSummary();
+          } catch {
+            if (events.isDisposed()) return;
+            exportStatus = "Não foi possível exportar o resumo agora.";
+            drawSummary();
+          }
+        };
+        exportJsonBtn.addEventListener("click", () => {
+          void runExport("json", exportJsonBtn);
+        });
+        exportCsvBtn.addEventListener("click", () => {
+          void runExport("csv", exportCsvBtn);
+        });
         summaryBox.append(
           h(
             "div",
@@ -1166,6 +1264,20 @@ function caladasRow(
               class: "hint proativo-summary-totals",
               text: `Total${periodo}: ${formatOutcomeCountsPtBr(summary.totals)}`,
             }),
+          ),
+          h(
+            "div",
+            { class: "row proativo-summary-export" },
+            exportJsonBtn,
+            exportCsvBtn,
+            ...(exportStatus
+              ? [
+                  statusBanner({
+                    class: "hint proativo-summary-export-status",
+                    text: exportStatus,
+                  }),
+                ]
+              : []),
           ),
         );
 

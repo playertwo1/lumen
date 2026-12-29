@@ -562,15 +562,77 @@ export function fecharDia(
   };
 }
 
+export interface BalancoProativoResumo {
+  totals: {
+    mostrou?: number;
+    clicou?: number;
+    executou?: number;
+    abriu?: number;
+    repreparou?: number;
+    falhou?: number;
+    dispensou?: number;
+    adiou?: number;
+    pulou?: number;
+    calou?: number;
+  };
+  byType?: Record<
+    string,
+    {
+      mostrou?: number;
+      clicou?: number;
+      executou?: number;
+      abriu?: number;
+      repreparou?: number;
+      falhou?: number;
+      dispensou?: number;
+      adiou?: number;
+      pulou?: number;
+      calou?: number;
+    }
+  >;
+}
+
+/** Linha concisa (zero PII) resumindo ajuda proativa e rotinas nos últimos 7 dias. */
+function linhaProativoSemanal(
+  proativo?: BalancoProativoResumo | null,
+): string | null {
+  if (!proativo) return null;
+  const rotinasOk = proativo.byType?.rotina?.executou ?? 0;
+  const executadas = Math.max(0, (proativo.totals.executou ?? 0) - rotinasOk);
+  const repreparadas = proativo.totals.repreparou ?? 0;
+  const falhas = proativo.totals.falhou ?? 0;
+  const partes: string[] = [];
+  if (executadas > 0) {
+    partes.push(plural(executadas, "ação confirmada", "ações confirmadas"));
+  }
+  if (rotinasOk > 0) {
+    partes.push(plural(rotinasOk, "rotina concluída", "rotinas concluídas"));
+  }
+  if (repreparadas > 0) {
+    partes.push(
+      plural(repreparadas, "rascunho repreparado", "rascunhos repreparados"),
+    );
+  }
+  if (falhas > 0) {
+    partes.push(plural(falhas, "falha de execução", "falhas de execução"));
+  }
+  if (partes.length === 0) return null;
+  return `Proativo (7d): ${partes.join(", ")}.`;
+}
+
 /** Cartão conciso da ilha para o Balanço da semana (sexta à tarde ou segunda de manhã se pulado). */
-export function falaBalancoSemanal(resumo: {
-  completedCount: number;
-  slippingTasks: { id: string }[];
-  agingPromises: { id: string }[];
-  overloadedDays: number;
-  hasSignals: boolean;
-}): Fala | null {
-  if (!resumo.hasSignals) return null;
+export function falaBalancoSemanal(
+  resumo: {
+    completedCount: number;
+    slippingTasks: { id: string }[];
+    agingPromises: { id: string }[];
+    overloadedDays: number;
+    hasSignals: boolean;
+  },
+  proativo?: BalancoProativoResumo | null,
+): Fala | null {
+  const linhaProativo = linhaProativoSemanal(proativo);
+  if (!resumo.hasSignals && !linhaProativo) return null;
   const lines: string[] = [];
   if (resumo.completedCount > 0) {
     lines.push(
@@ -591,6 +653,9 @@ export function falaBalancoSemanal(resumo: {
     lines.push(
       `${plural(resumo.overloadedDays, "dia pesado", "dias pesados")} na agenda esta semana.`,
     );
+  }
+  if (linhaProativo) {
+    lines.push(linhaProativo);
   }
   if (lines.length === 0) return null;
   return {

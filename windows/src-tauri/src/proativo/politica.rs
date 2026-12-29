@@ -79,6 +79,7 @@ pub enum AlertType {
     Mail,
     Integracao,
     BalancoSemanal,
+    Rotina,
 }
 
 impl AlertType {
@@ -101,6 +102,7 @@ impl AlertType {
         AlertType::Mail,
         AlertType::Integracao,
         AlertType::BalancoSemanal,
+        AlertType::Rotina,
     ];
 
     pub fn from_kind(kind: Kind) -> Option<Self> {
@@ -133,6 +135,7 @@ impl AlertType {
             AlertType::Mail => "mail",
             AlertType::Integracao => "integracao",
             AlertType::BalancoSemanal => "balancoSemanal",
+            AlertType::Rotina => "rotina",
         }
     }
 
@@ -155,6 +158,7 @@ impl AlertType {
             "mail" => Some(AlertType::Mail),
             "integracao" => Some(AlertType::Integracao),
             "balancoSemanal" => Some(AlertType::BalancoSemanal),
+            "rotina" => Some(AlertType::Rotina),
             _ => None,
         }
     }
@@ -178,6 +182,7 @@ impl AlertType {
             AlertType::Mail => "E-mails",
             AlertType::Integracao => "Integrações",
             AlertType::BalancoSemanal => "Balanço da semana",
+            AlertType::Rotina => "Rotinas",
         }
     }
 }
@@ -188,6 +193,10 @@ impl AlertType {
 pub enum Outcome {
     Mostrou,
     Clicou,
+    Executou,
+    Abriu,
+    Repreparou,
+    Falhou,
     Dispensou,
     Adiou,
     Pulou,
@@ -274,6 +283,10 @@ pub struct DeliveryDecision {
 pub struct OutcomeCounts {
     pub mostrou: u64,
     pub clicou: u64,
+    pub executou: u64,
+    pub abriu: u64,
+    pub repreparou: u64,
+    pub falhou: u64,
     pub dispensou: u64,
     pub adiou: u64,
     pub pulou: u64,
@@ -285,6 +298,10 @@ impl OutcomeCounts {
         match outcome {
             Outcome::Mostrou => self.mostrou = self.mostrou.saturating_add(1),
             Outcome::Clicou => self.clicou = self.clicou.saturating_add(1),
+            Outcome::Executou => self.executou = self.executou.saturating_add(1),
+            Outcome::Abriu => self.abriu = self.abriu.saturating_add(1),
+            Outcome::Repreparou => self.repreparou = self.repreparou.saturating_add(1),
+            Outcome::Falhou => self.falhou = self.falhou.saturating_add(1),
             Outcome::Dispensou => self.dispensou = self.dispensou.saturating_add(1),
             Outcome::Adiou => self.adiou = self.adiou.saturating_add(1),
             Outcome::Pulou => self.pulou = self.pulou.saturating_add(1),
@@ -295,6 +312,10 @@ impl OutcomeCounts {
     pub fn add_assign(&mut self, other: &OutcomeCounts) {
         self.mostrou = self.mostrou.saturating_add(other.mostrou);
         self.clicou = self.clicou.saturating_add(other.clicou);
+        self.executou = self.executou.saturating_add(other.executou);
+        self.abriu = self.abriu.saturating_add(other.abriu);
+        self.repreparou = self.repreparou.saturating_add(other.repreparou);
+        self.falhou = self.falhou.saturating_add(other.falhou);
         self.dispensou = self.dispensou.saturating_add(other.dispensou);
         self.adiou = self.adiou.saturating_add(other.adiou);
         self.pulou = self.pulou.saturating_add(other.pulou);
@@ -310,6 +331,91 @@ pub struct OutcomeSummary7d {
     pub to_day: String,
     pub totals: OutcomeCounts,
     pub by_type: BTreeMap<AlertType, OutcomeCounts>,
+}
+
+/// Formato suportado para exportação local do resumo de 7 dias (zero PII, zero rede).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum OutcomeExportFormat {
+    Json,
+    Csv,
+}
+
+/// Conteúdo serializado localmente para download em Ajustes (somente datas, enums e números).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OutcomeSummaryExport {
+    pub format: OutcomeExportFormat,
+    pub filename: String,
+    pub content: String,
+}
+
+/// Serializa `OutcomeSummary7d` em JSON ou CSV determinístico, sem PII e sem I/O de rede.
+pub fn export_outcome_summary_7d(
+    summary: &OutcomeSummary7d,
+    format: OutcomeExportFormat,
+) -> Result<OutcomeSummaryExport, String> {
+    let ext = match format {
+        OutcomeExportFormat::Json => "json",
+        OutcomeExportFormat::Csv => "csv",
+    };
+    let filename = format!(
+        "lumen-proativo-7d-{}-a-{}.{ext}",
+        summary.from_day, summary.to_day
+    );
+    let content = match format {
+        OutcomeExportFormat::Json => {
+            serde_json::to_string_pretty(summary).map_err(|e| e.to_string())?
+        }
+        OutcomeExportFormat::Csv => {
+            use std::fmt::Write as _;
+            let mut out = String::from(
+                "from_day,to_day,alert_type,mostrou,clicou,executou,abriu,repreparou,falhou,dispensou,adiou,pulou,calou\n",
+            );
+            for (alert_type, c) in &summary.by_type {
+                let _ = writeln!(
+                    out,
+                    "{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                    summary.from_day,
+                    summary.to_day,
+                    alert_type.key(),
+                    c.mostrou,
+                    c.clicou,
+                    c.executou,
+                    c.abriu,
+                    c.repreparou,
+                    c.falhou,
+                    c.dispensou,
+                    c.adiou,
+                    c.pulou,
+                    c.calou
+                );
+            }
+            let t = &summary.totals;
+            let _ = writeln!(
+                out,
+                "{},{},total,{},{},{},{},{},{},{},{},{},{}",
+                summary.from_day,
+                summary.to_day,
+                t.mostrou,
+                t.clicou,
+                t.executou,
+                t.abriu,
+                t.repreparou,
+                t.falhou,
+                t.dispensou,
+                t.adiou,
+                t.pulou,
+                t.calou
+            );
+            out
+        }
+    };
+    Ok(OutcomeSummaryExport {
+        format,
+        filename,
+        content,
+    })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -602,9 +708,14 @@ impl PolicyState {
             }
             match entry.outcome {
                 Outcome::Dispensou => count += 1,
-                Outcome::Clicou => break,
-                // `Adiou` nunca conta como dispensa consecutiva e nunca ativa recuo multi-dia.
-                Outcome::Mostrou | Outcome::Pulou | Outcome::Calou | Outcome::Adiou => {}
+                Outcome::Clicou | Outcome::Executou | Outcome::Abriu => break,
+                // `Adiou`, `Repreparou` e `Falhou` nunca contam como dispensa consecutiva.
+                Outcome::Mostrou
+                | Outcome::Pulou
+                | Outcome::Calou
+                | Outcome::Adiou
+                | Outcome::Repreparou
+                | Outcome::Falhou => {}
             }
         }
         count
@@ -735,8 +846,8 @@ impl PolicyState {
         }
 
         match outcome {
-            Outcome::Clicou => {
-                // Um clique restaura recuo e adiamento daquele tipo e também encerra eventual pausa automática.
+            Outcome::Clicou | Outcome::Executou | Outcome::Abriu => {
+                // Engajamento positivo restaura recuo e adiamento daquele tipo e encerra pausa automática.
                 self.rules.retain(|r| {
                     !(matches!(r.kind, RuleKind::Backoff | RuleKind::Snooze)
                         && r.alert_type == Some(alert_type)
@@ -809,7 +920,11 @@ impl PolicyState {
                     });
                 }
             }
-            Outcome::Adiou | Outcome::Mostrou | Outcome::Pulou => {}
+            Outcome::Adiou
+            | Outcome::Mostrou
+            | Outcome::Pulou
+            | Outcome::Repreparou
+            | Outcome::Falhou => {}
         }
     }
 
@@ -835,9 +950,12 @@ impl PolicyState {
                 _ => 1,
             };
             let delta: i64 = match entry.outcome {
-                Outcome::Clicou => 30,
+                Outcome::Clicou | Outcome::Executou => 30,
+                Outcome::Abriu => 10,
                 Outcome::Adiou => 5,
                 Outcome::Mostrou | Outcome::Pulou => 0,
+                Outcome::Repreparou => -5,
+                Outcome::Falhou => -15,
                 Outcome::Dispensou => -20,
                 Outcome::Calou => -50,
             };
@@ -891,7 +1009,14 @@ impl PolicyState {
                     && e.at_ms >= cutoff_ms
                     && matches!(
                         e.outcome,
-                        Outcome::Clicou | Outcome::Dispensou | Outcome::Adiou | Outcome::Calou
+                        Outcome::Clicou
+                            | Outcome::Executou
+                            | Outcome::Abriu
+                            | Outcome::Repreparou
+                            | Outcome::Falhou
+                            | Outcome::Dispensou
+                            | Outcome::Adiou
+                            | Outcome::Calou
                     )
             });
         if !has_signal {
@@ -933,7 +1058,12 @@ impl PolicyState {
         let last_engagement_ms = self
             .entries
             .iter()
-            .filter(|e| matches!(e.outcome, Outcome::Clicou | Outcome::Adiou))
+            .filter(|e| {
+                matches!(
+                    e.outcome,
+                    Outcome::Clicou | Outcome::Executou | Outcome::Abriu | Outcome::Adiou
+                )
+            })
             .map(|e| e.at_ms)
             .max()
             .unwrap_or(i64::MIN);
@@ -1174,6 +1304,13 @@ pub fn record_now(alert_type: AlertType, target_hash: Option<&str>, outcome: Out
     let now = SystemClock.now_ms();
     let mut state = lock();
     state.record(alert_type, target_hash, outcome, now);
+    persist(&state);
+}
+
+pub fn record_outcome_only_now(alert_type: AlertType, target_hash: Option<&str>, outcome: Outcome) {
+    let now = SystemClock.now_ms();
+    let mut state = lock();
+    state.record_outcome_only(alert_type, target_hash, outcome, now);
     persist(&state);
 }
 
@@ -1876,5 +2013,138 @@ mod tests {
         let d3 = s.check_delivery(AlertType::Instrucao, Some("inst-x"), now + 3_000, ZONE);
         assert!(d3.allowed);
         assert!(!d3.muted);
+    }
+
+    #[test]
+    fn split_outcomes_deserialize_legacy_policy_state_and_calibrate_utility_scores() {
+        // Legacy JSON with only the 6 original OutcomeCounts fields and legacy `clicou`.
+        let legacy_json = r#"{
+            "entries": [
+                {"alertType": "mail", "atMs": 1700000000000, "outcome": "clicou"}
+            ],
+            "dailyRollups": {
+                "2026-12-10": {
+                    "mail": {"mostrou": 4, "clicou": 2, "dispensou": 1, "adiou": 0, "pulou": 1, "calou": 0}
+                }
+            }
+        }"#;
+        let loaded: PolicyState =
+            serde_json::from_str(legacy_json).expect("legacy PolicyState must deserialize");
+        assert_eq!(loaded.entries.len(), 1);
+        assert_eq!(loaded.entries[0].outcome, Outcome::Clicou);
+        let mail_counts = loaded
+            .daily_rollups
+            .get("2026-12-10")
+            .and_then(|m| m.get(&AlertType::Mail))
+            .expect("legacy mail rollup present");
+        assert_eq!(mail_counts.clicou, 2);
+        assert_eq!(mail_counts.executou, 0);
+        assert_eq!(mail_counts.abriu, 0);
+        assert_eq!(mail_counts.repreparou, 0);
+        assert_eq!(mail_counts.falhou, 0);
+
+        // Utility scoring: Executou (+30) > Abriu (+10), while Repreparou (-5) and Falhou (-15)
+        // never inflate positive preference scores.
+        let now = 1_700_000_000_000i64;
+        let mut s = PolicyState::default();
+        s.record(AlertType::Mail, None, Outcome::Executou, now);
+        assert_eq!(s.utility_score(AlertType::Mail, None, now), 30);
+        assert_eq!(
+            s.inferred_preference(AlertType::Mail, None, now),
+            Some(true)
+        );
+
+        s.record(AlertType::Mail, None, Outcome::Repreparou, now + 1_000);
+        assert_eq!(s.utility_score(AlertType::Mail, None, now + 1_000), 25);
+
+        s.record(AlertType::Mail, None, Outcome::Falhou, now + 2_000);
+        assert_eq!(s.utility_score(AlertType::Mail, None, now + 2_000), 10);
+
+        let mut passive = PolicyState::default();
+        passive.record(AlertType::BomDia, None, Outcome::Abriu, now);
+        assert_eq!(passive.utility_score(AlertType::BomDia, None, now), 10);
+        assert_eq!(
+            passive.inferred_preference(AlertType::BomDia, None, now),
+            None
+        );
+
+        let mut failures = PolicyState::default();
+        failures.record(AlertType::Rotina, None, Outcome::Falhou, now);
+        failures.record(AlertType::Rotina, None, Outcome::Falhou, now + 1_000);
+        assert_eq!(
+            failures.utility_score(AlertType::Rotina, None, now + 1_000),
+            -30
+        );
+        assert_eq!(
+            failures.inferred_preference(AlertType::Rotina, None, now + 1_000),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn rotina_alert_type_and_zero_pii_json_csv_export() {
+        assert_eq!(AlertType::from_key("rotina"), Some(AlertType::Rotina));
+        assert_eq!(AlertType::Rotina.key(), "rotina");
+        assert!(AlertType::ALL.contains(&AlertType::Rotina));
+
+        let clock = FakeClock::at(2026, 12, 16, 10, 0);
+        let now = clock.now_ms();
+        let mut s = PolicyState::default();
+        s.record_outcome_only(
+            AlertType::Rotina,
+            Some("rotina-secreta-nome"),
+            Outcome::Executou,
+            now,
+        );
+        s.record_outcome_only(
+            AlertType::Rotina,
+            Some("rotina-secreta-nome"),
+            Outcome::Falhou,
+            now,
+        );
+        s.record(
+            AlertType::Mail,
+            Some("Assunto privado"),
+            Outcome::Repreparou,
+            now,
+        );
+        s.record(AlertType::BomDia, None, Outcome::Abriu, now);
+
+        let summary = s.outcome_summary_7d(now, TZ);
+        assert_eq!(summary.totals.executou, 1);
+        assert_eq!(summary.totals.falhou, 1);
+        assert_eq!(summary.totals.repreparou, 1);
+        assert_eq!(summary.totals.abriu, 1);
+        let rotina = summary
+            .by_type
+            .get(&AlertType::Rotina)
+            .expect("rotina rollup");
+        assert_eq!(rotina.executou, 1);
+        assert_eq!(rotina.falhou, 1);
+
+        let json_export =
+            export_outcome_summary_7d(&summary, OutcomeExportFormat::Json).expect("json export");
+        assert!(json_export.filename.ends_with(".json"));
+        let parsed: serde_json::Value =
+            serde_json::from_str(&json_export.content).expect("valid json");
+        assert_eq!(parsed["totals"]["executou"], 1);
+        assert_eq!(parsed["byType"]["rotina"]["falhou"], 1);
+        assert!(!json_export.content.contains("rotina-secreta-nome"));
+        assert!(!json_export.content.contains("Assunto privado"));
+
+        let csv_export =
+            export_outcome_summary_7d(&summary, OutcomeExportFormat::Csv).expect("csv export");
+        assert!(csv_export.filename.ends_with(".csv"));
+        let lines: Vec<&str> = csv_export.content.lines().collect();
+        assert_eq!(
+            lines[0],
+            "from_day,to_day,alert_type,mostrou,clicou,executou,abriu,repreparou,falhou,dispensou,adiou,pulou,calou"
+        );
+        assert!(lines
+            .iter()
+            .any(|l| l.contains(",rotina,0,0,1,0,0,1,0,0,0,0")));
+        assert!(lines.last().unwrap().contains(",total,0,0,1,1,1,1,0,0,0,0"));
+        assert!(!csv_export.content.contains("rotina-secreta-nome"));
+        assert!(!csv_export.content.contains("Assunto privado"));
     }
 }

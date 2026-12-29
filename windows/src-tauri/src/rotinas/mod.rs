@@ -1544,12 +1544,17 @@ pub(crate) async fn executar_passo_preparado(
     } else {
         rotina.nome.clone()
     };
+    let fim_rotina = match &execucao {
+        ExecucaoPassoRetomada::FalhaPasso { relato, .. }
+        | ExecucaoPassoRetomada::Retomada(relato) => relato.fim.clone(),
+    };
     let resultado = {
         let mut l = loja();
         let res = aplicar_pos_retomada(&mut l, &routine_id, &nome_real, &cp, execucao, now_ms());
         persistir(&l);
         res
     };
+    registrar_resultado_politica_rotina(&routine_id, &fim_rotina);
     if let Some(spec) = resultado.novo_cartao {
         if crate::prepared_actions::register(spec).is_some() {
             crate::prepared_actions::emit_changed(app);
@@ -1564,6 +1569,44 @@ pub(crate) async fn executar_passo_preparado(
         Some(routine_id),
         None,
     )
+}
+
+fn resultado_politica_rotina(fim: &executor::Fim) -> crate::proativo::politica::Outcome {
+    use crate::proativo::politica::Outcome;
+    match fim {
+        executor::Fim::Concluida => Outcome::Executou,
+        executor::Fim::AguardandoAprovacao(_) => Outcome::Adiou,
+        executor::Fim::Pausada | executor::Fim::Cancelada | executor::Fim::NaoRodou => {
+            Outcome::Pulou
+        }
+        executor::Fim::Falhou(_)
+        | executor::Fim::Prazo
+        | executor::Fim::Iguais
+        | executor::Fim::Teto => Outcome::Falhou,
+    }
+}
+
+#[cfg(test)]
+fn registrar_resultado_politica_rotina_em(
+    policy: &mut crate::proativo::politica::PolicyState,
+    routine_id: &str,
+    fim: &executor::Fim,
+    agora_ms: i64,
+) {
+    policy.record_outcome_only(
+        crate::proativo::politica::AlertType::Rotina,
+        Some(routine_id),
+        resultado_politica_rotina(fim),
+        agora_ms,
+    );
+}
+
+fn registrar_resultado_politica_rotina(routine_id: &str, fim: &executor::Fim) {
+    crate::proativo::politica::record_outcome_only_now(
+        crate::proativo::politica::AlertType::Rotina,
+        Some(routine_id),
+        resultado_politica_rotina(fim),
+    );
 }
 
 fn aplicar_resultado_desacompanhada(
@@ -1674,6 +1717,7 @@ pub async fn rodar_rotina_desacompanhada(
         persistir(&l);
         spec
     };
+    registrar_resultado_politica_rotina(id, &relato.fim);
     if sincronizar_cartao_passo_apos_execucao(
         crate::prepared_actions::global_store(),
         id,
@@ -1723,6 +1767,7 @@ pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> 
         aplicar_resultado_manual(&mut l, id, &relato, now_ms());
         persistir(&l);
     }
+    registrar_resultado_politica_rotina(id, &relato.fim);
     if sincronizar_cartao_passo_apos_execucao(
         crate::prepared_actions::global_store(),
         id,
@@ -4049,5 +4094,68 @@ mod tests {
             t0 + 2_000
         ));
         assert!(l.achar(&id).unwrap().pendente.is_none());
+    }
+
+    #[test]
+    fn rotinas_registram_conclusao_parada_e_falha_em_policy_state_sem_pii() {
+        use crate::proativo::politica::{AlertType, Outcome, PolicyState};
+
+        let mut policy = PolicyState::default();
+        let t0 = 1_766_224_800_000i64; // 2025-12-20 10:00 UTC
+
+        registrar_resultado_politica_rotina_em(
+            &mut policy,
+            "rotina-privada-1",
+            &executor::Fim::Concluida,
+            t0,
+        );
+        registrar_resultado_politica_rotina_em(
+            &mut policy,
+            "rotina-privada-1",
+            &executor::Fim::AguardandoAprovacao(2),
+            t0 + 1_000,
+        );
+        registrar_resultado_politica_rotina_em(
+            &mut policy,
+            "rotina-privada-1",
+            &executor::Fim::Pausada,
+            t0 + 2_000,
+        );
+        registrar_resultado_politica_rotina_em(
+            &mut policy,
+            "rotina-privada-1",
+            &executor::Fim::Falhou(1),
+            t0 + 3_000,
+        );
+        registrar_resultado_politica_rotina_em(
+            &mut policy,
+            "rotina-privada-1",
+            &executor::Fim::Prazo,
+            t0 + 4_000,
+        );
+
+        let summary = policy.outcome_summary_7d(t0 + 5_000, modelo::ZONA);
+        let rotina = summary
+            .by_type
+            .get(&AlertType::Rotina)
+            .expect("AlertType::Rotina deve aparecer no resumo de 7 dias");
+        assert_eq!(rotina.executou, 1);
+        assert_eq!(rotina.adiou, 1);
+        assert_eq!(rotina.pulou, 1);
+        assert_eq!(rotina.falhou, 2);
+        assert_eq!(summary.totals.executou, 1);
+        assert_eq!(summary.totals.falhou, 2);
+        // Nenhuma regra de snooze ou mute deve ser sintetizada por execuções de rotina.
+        assert!(policy.rules.is_empty());
+        assert_eq!(
+            policy
+                .entries
+                .iter()
+                .filter(|e| e.outcome == Outcome::Falhou)
+                .count(),
+            2
+        );
+        let raw = serde_json::to_string(&policy).expect("serialize policy");
+        assert!(!raw.contains("rotina-privada-1"));
     }
 }

@@ -1813,6 +1813,17 @@ pub fn proativo_outcome_summary_7d(
     Ok(politica::outcome_summary_7d_now())
 }
 
+/// Exporta o resumo local dos últimos 7 dias em JSON ou CSV (somente Hub, sem PII e sem rede).
+#[tauri::command]
+pub fn proativo_export_outcome_summary_7d(
+    window: WebviewWindow,
+    format: politica::OutcomeExportFormat,
+) -> Result<politica::OutcomeSummaryExport, String> {
+    crate::window_guard::only_hub(&window)?;
+    let summary = politica::outcome_summary_7d_now();
+    politica::export_outcome_summary_7d(&summary, format)
+}
+
 /// Núcleo puro de reativação compartilhado entre `proativo_religar`, `proativo_resume` e
 /// `proativo_apagar_regra` (para regras `RuleKind::AutoPause`).
 pub(crate) fn resume_auto_pause_in(
@@ -5035,5 +5046,52 @@ mod tests {
         );
         assert_eq!(view_after_expiry.avisos.len(), 5);
         assert_eq!(count_pending_excluding_snoozed(&state, &expired_snoozed), 5);
+    }
+
+    #[test]
+    fn outcome_summary_export_command_is_hub_guarded_and_produces_zero_pii_json_and_csv() {
+        let src = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
+        let export_fn = src
+            .split("pub fn proativo_export_outcome_summary_7d(")
+            .nth(1)
+            .expect("proativo_export_outcome_summary_7d deve existir");
+        let export_body = export_fn.split("\n}\n").next().unwrap_or(export_fn);
+        assert!(
+            export_body.contains("crate::window_guard::only_hub(&window)?"),
+            "proativo_export_outcome_summary_7d deve exigir only_hub(&window)?"
+        );
+
+        let clock = FakeClock::at(2026, 12, 20, 10, 0);
+        let now = clock.now_ms();
+        let mut policy = politica::PolicyState::default();
+        policy.record(
+            politica::AlertType::Mail,
+            Some("Assunto confidencial"),
+            politica::Outcome::Executou,
+            now,
+        );
+        policy.record_outcome_only(
+            politica::AlertType::Rotina,
+            Some("rotina-privada"),
+            politica::Outcome::Falhou,
+            now,
+        );
+        let summary = policy.outcome_summary_7d(now, "America/Sao_Paulo");
+
+        let json_out =
+            politica::export_outcome_summary_7d(&summary, politica::OutcomeExportFormat::Json)
+                .expect("json export");
+        assert!(json_out.content.contains("\"executou\": 1"));
+        assert!(json_out.content.contains("\"rotina\""));
+        assert!(!json_out.content.contains("Assunto confidencial"));
+        assert!(!json_out.content.contains("rotina-privada"));
+
+        let csv_out =
+            politica::export_outcome_summary_7d(&summary, politica::OutcomeExportFormat::Csv)
+                .expect("csv export");
+        assert!(csv_out.content.contains("alert_type"));
+        assert!(csv_out.content.contains(",rotina,"));
+        assert!(!csv_out.content.contains("Assunto confidencial"));
+        assert!(!csv_out.content.contains("rotina-privada"));
     }
 }

@@ -234,3 +234,113 @@ test("Ajustes -> Ilha chama proativoOutcomeSummary7d, exibe totais e categorias 
     "listener proativo-changed deve ser removido em runPageCleanups",
   );
 });
+
+test("Ajustes -> Ilha exibe novos contadores/Rotinas e exporta resumo de 7 dias em JSON e CSV sem PII", async () => {
+  const summary = {
+    fromDay: "2026-12-14",
+    toDay: "2026-12-20",
+    totals: {
+      mostrou: 4,
+      clicou: 0,
+      executou: 3,
+      abriu: 2,
+      repreparou: 1,
+      falhou: 1,
+      dispensou: 0,
+      adiou: 0,
+      pulou: 0,
+      calou: 0,
+    },
+    byType: {
+      rotina: {
+        mostrou: 0,
+        clicou: 0,
+        executou: 2,
+        abriu: 0,
+        repreparou: 0,
+        falhou: 1,
+        dispensou: 0,
+        adiou: 0,
+        pulou: 0,
+        calou: 0,
+      },
+      mail: {
+        mostrou: 4,
+        clicou: 0,
+        executou: 1,
+        abriu: 2,
+        repreparou: 1,
+        falhou: 0,
+        dispensou: 0,
+        adiou: 0,
+        pulou: 0,
+        calou: 0,
+      },
+    },
+  };
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "plugin:event|listen") {
+      return originalInvoke(cmd, args);
+    }
+    calls.push([cmd, args]);
+    if (cmd === "proativo_regras") return [];
+    if (cmd === "proativo_outcome_summary_7d") return summary;
+    if (cmd === "proativo_export_outcome_summary_7d") {
+      return {
+        format: args.format,
+        filename: `lumen-proativo-7d-2026-12-14-a-2026-12-20.${args.format}`,
+        content:
+          args.format === "json"
+            ? JSON.stringify(summary)
+            : "from_day,to_day,alert_type,mostrou,clicou,executou,abriu,repreparou,falhou,dispensou,adiou,pulou,calou\n2026-12-14,2026-12-20,rotina,0,0,2,0,0,1,0,0,0,0\n",
+      };
+    }
+    return null;
+  };
+
+  const section = generalSection();
+  await flush();
+
+  const summaryBox = section
+    .find(".proativo-summary")
+    .find((el) => el.getAttribute("data-proativo-summary") === "7d");
+  assert.ok(summaryBox);
+  assert.match(summaryBox.textContent, /3 executados/);
+  assert.match(summaryBox.textContent, /2 abertos/);
+  assert.match(summaryBox.textContent, /1 repreparado/);
+  assert.match(summaryBox.textContent, /1 falha/);
+
+  const rotinaRow = summaryBox
+    .find(".proativo-summary-item")
+    .find((el) => el.getAttribute("data-alert-type") === "rotina");
+  assert.ok(rotinaRow, "categoria Rotinas deve aparecer no resumo");
+  assert.match(rotinaRow.textContent, /Rotinas/);
+
+  const exportJsonBtn = summaryBox
+    .find("button")
+    .find((b) => b.textContent === "Exportar JSON");
+  const exportCsvBtn = summaryBox
+    .find("button")
+    .find((b) => b.textContent === "Exportar CSV");
+  assert.ok(exportJsonBtn, "botão Exportar JSON deve existir");
+  assert.ok(exportCsvBtn, "botão Exportar CSV deve existir");
+
+  exportJsonBtn.fire("click");
+  await flush();
+  assert.deepEqual(sent("proativo_export_outcome_summary_7d"), [
+    { format: "json" },
+  ]);
+  assert.match(summaryBox.textContent, /exportado em JSON/);
+
+  const exportCsvBtnAfter = summaryBox
+    .find("button")
+    .find((b) => b.textContent === "Exportar CSV");
+  exportCsvBtnAfter.fire("click");
+  await flush();
+  assert.deepEqual(sent("proativo_export_outcome_summary_7d"), [
+    { format: "json" },
+    { format: "csv" },
+  ]);
+  assert.match(summaryBox.textContent, /exportado em CSV/);
+});

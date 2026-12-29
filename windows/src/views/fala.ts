@@ -163,7 +163,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
           errorSlot.show(msg, { force: true });
           return;
         }
-        Falas.registrarResultado("clicou");
+        Falas.registrarResultado("executou");
         dispatchPreparedActionRoute(result.nextRoute, {
           kanban: () => actions.openPainelAt("whatsapp"),
           tasks: () => actions.openPainelAt("dia"),
@@ -181,7 +181,9 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       });
       return;
     }
-    Falas.registrarResultado("clicou");
+    const isPassiveOpen =
+      acao === "verDia" || acao === "abrirChat" || acao === "verAgenda";
+    Falas.registrarResultado(isPassiveOpen ? "abriu" : "clicou");
     if (acao === "verDia") return actions.openPainelAt("dia");
     if (acao === "abrirChat") return actions.setView("prompt");
     if (acao === "perguntarLumen") {

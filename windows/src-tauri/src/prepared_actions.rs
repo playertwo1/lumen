@@ -1670,8 +1670,14 @@ impl PreparedActionStore {
             }
             (view, target)
         };
-        if outcome == CardState::Confirmed {
-            self.policy.record(&target, Outcome::Clicou, now_ms);
+        match outcome {
+            CardState::Confirmed => {
+                self.policy.record(&target, Outcome::Executou, now_ms);
+            }
+            CardState::Failed => {
+                self.policy.record(&target, Outcome::Falhou, now_ms);
+            }
+            _ => {}
         }
         Ok(view)
     }
@@ -2029,7 +2035,7 @@ impl PreparedActionStore {
 
     /// Atualiza um cartão de e-mail (`OpenMailDraft` ou `FollowUpDraft` vinculado a e-mail) com o
     /// novo rascunho preparado, renovando validade de 24 h, emitindo um novo token de uso único no
-    /// estado `Awaiting` e registrando `Outcome::Clicou`.
+    /// estado `Awaiting` e registrando `Outcome::Repreparou`.
     pub fn apply_reprepared_mail_draft(
         &self,
         id: &str,
@@ -2091,7 +2097,7 @@ impl PreparedActionStore {
             }
             (view, target)
         };
-        self.policy.record(&target, Outcome::Clicou, now_ms);
+        self.policy.record(&target, Outcome::Repreparou, now_ms);
         Ok(view)
     }
 
@@ -2342,7 +2348,7 @@ impl PreparedActionStore {
 
         self.record_expired_outcomes(&expired, now_ms);
         let (view, saved, target, was_edited) = result?;
-        self.policy.record(&target, Outcome::Clicou, now_ms);
+        self.policy.record(&target, Outcome::Executou, now_ms);
         Ok((view, saved, was_edited))
     }
 
@@ -3796,7 +3802,7 @@ mod tests {
         let p = policy.lock().unwrap();
         assert_eq!(p.entries.len(), 4);
         assert_eq!(p.entries[0].alert_type, AlertType::Mail);
-        assert_eq!(p.entries[0].outcome, Outcome::Clicou);
+        assert_eq!(p.entries[0].outcome, Outcome::Executou);
         assert_eq!(
             p.entries[0].target_hash.as_deref(),
             Some(hash_id("tg", "mail-1111222233334444").as_str())
@@ -3807,10 +3813,10 @@ mod tests {
         assert_eq!(p.entries[1].target_hash.as_deref(), Some(chat_hex));
 
         assert_eq!(p.entries[2].alert_type, AlertType::Mail);
-        assert_eq!(p.entries[2].outcome, Outcome::Clicou);
+        assert_eq!(p.entries[2].outcome, Outcome::Repreparou);
 
         assert_eq!(p.entries[3].alert_type, AlertType::Instrucao);
-        assert_eq!(p.entries[3].outcome, Outcome::Clicou);
+        assert_eq!(p.entries[3].outcome, Outcome::Executou);
         assert_eq!(
             p.entries[3].target_hash.as_deref(),
             Some(hash_id("tg", "check:inst-1:abc").as_str())
@@ -4582,12 +4588,12 @@ mod tests {
     }
 
     #[test]
-    fn finish_execution_records_clicou_only_for_confirmed_and_never_for_failed() {
+    fn finish_execution_records_executou_for_confirmed_and_falhou_for_failed() {
         let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
         let store = PreparedActionStore::with_test_policy(None, policy.clone());
         let t0 = 1_700_000_000_000;
 
-        // 1) Execução com falha: fecha como Failed e não grava Outcome::Clicou na política.
+        // 1) Execução com falha: fecha como Failed e grava Outcome::Falhou (nunca Executou/Clicou).
         let failed_view = store
             .propose(sample_spec("check:falha:1", Some(DRAFT_TTL_MS)), t0)
             .expect("propose failed");
@@ -4605,12 +4611,17 @@ mod tests {
             )
             .expect("finish failed");
         assert_eq!(closed_failed.state, CardState::Failed);
-        assert!(
-            policy.lock().unwrap().entries.is_empty(),
-            "execução com falha não deve registrar Outcome::Clicou"
-        );
+        {
+            let p = policy.lock().unwrap();
+            assert_eq!(p.entries.len(), 1);
+            assert_eq!(
+                p.entries[0].outcome,
+                Outcome::Falhou,
+                "execução com falha deve registrar Outcome::Falhou"
+            );
+        }
 
-        // 2) Execução confirmada: fecha como Confirmed e grava exatamente um Outcome::Clicou.
+        // 2) Execução confirmada: fecha como Confirmed e grava Outcome::Executou.
         let ok_view = store
             .propose(sample_spec("check:sucesso:2", Some(DRAFT_TTL_MS)), t0 + 30)
             .expect("propose confirmed");
@@ -4629,8 +4640,9 @@ mod tests {
             .expect("finish confirmed");
         assert_eq!(closed_ok.state, CardState::Confirmed);
         let p = policy.lock().unwrap();
-        assert_eq!(p.entries.len(), 1);
-        assert_eq!(p.entries[0].outcome, Outcome::Clicou);
+        assert_eq!(p.entries.len(), 2);
+        assert_eq!(p.entries[0].outcome, Outcome::Falhou);
+        assert_eq!(p.entries[1].outcome, Outcome::Executou);
     }
 
     #[test]
@@ -4757,8 +4769,14 @@ mod tests {
         {
             let p = policy.lock().unwrap();
             assert!(
-                p.entries.iter().all(|e| e.outcome != Outcome::Clicou),
-                "CardState::Failed não deve registrar Outcome::Clicou"
+                p.entries
+                    .iter()
+                    .all(|e| !matches!(e.outcome, Outcome::Clicou | Outcome::Executou)),
+                "CardState::Failed não deve registrar Outcome::Clicou nem Outcome::Executou"
+            );
+            assert!(
+                p.entries.iter().any(|e| e.outcome == Outcome::Falhou),
+                "CardState::Failed deve registrar Outcome::Falhou"
             );
             assert!(
                 p.rules.iter().any(|r| r.kind == politica::RuleKind::Backoff

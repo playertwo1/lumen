@@ -933,7 +933,17 @@ export const Bridge = {
   /** Registra um resultado opaco (nunca texto livre) no registro local do Rust. */
   proativoRegistrar: (
     alertType: string,
-    outcome: "mostrou" | "clicou" | "dispensou" | "pulou" | "calou" | "adiou",
+    outcome:
+      | "mostrou"
+      | "clicou"
+      | "executou"
+      | "abriu"
+      | "repreparou"
+      | "falhou"
+      | "dispensou"
+      | "pulou"
+      | "calou"
+      | "adiou",
     targetHash?: string | null,
     snoozeMs?: number | null,
   ) =>
@@ -976,6 +986,10 @@ export const Bridge = {
       totals: {
         mostrou: number;
         clicou: number;
+        executou?: number;
+        abriu?: number;
+        repreparou?: number;
+        falhou?: number;
         dispensou: number;
         adiou: number;
         pulou: number;
@@ -986,6 +1000,10 @@ export const Bridge = {
         {
           mostrou: number;
           clicou: number;
+          executou?: number;
+          abriu?: number;
+          repreparou?: number;
+          falhou?: number;
           dispensou: number;
           adiou: number;
           pulou: number;
@@ -993,6 +1011,13 @@ export const Bridge = {
         }
       >;
     }>("proativo_outcome_summary_7d"),
+  /** Exporta o resumo local dos últimos 7 dias em JSON ou CSV (somente Hub, sem PII e sem rede). */
+  proativoExportOutcomeSummary7d: (format: "json" | "csv") =>
+    call<{
+      format: "json" | "csv";
+      filename: string;
+      content: string;
+    }>("proativo_export_outcome_summary_7d", { format }),
   /** Apaga uma regra ativa em Ajustes e devolve a lista atualizada. */
   proativoApagarRegra: (id: string) =>
     call<
