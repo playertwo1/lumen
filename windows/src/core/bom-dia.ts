@@ -533,6 +533,7 @@ class FalasController {
           waiting: dia.waiting,
           waitingOther: dia.waitingOther,
           promises: dia.promises,
+          mailCards: dia.mailCards,
           mails: dia.mails,
           notes: dia.notes,
           semLeitura: dia.semLeitura,
@@ -730,6 +731,7 @@ class FalasController {
           waiting: dia.waiting,
           waitingOther: dia.waitingOther,
           promises: dia.promises,
+          mailCards: dia.mailCards,
           mails: dia.mails,
           notes: dia.notes,
           semLeitura: dia.semLeitura,
@@ -772,6 +774,7 @@ class FalasController {
       VigiaBridge.pautaDoDia().catch(() => null),
     ]);
     const cards = board.ok ? board.value : null;
+    const openMailCards = cards ? mailCards(cards) : null;
     const mail = State.integrations[MAIL_ID]?.data as
       | Partial<MailCardData>
       | undefined;
@@ -811,7 +814,8 @@ class FalasController {
               (c) => c.kind === "promessa" && c.column !== "feito",
             )
           : null),
-      mails: mail ? unreadMails(mail, mailCards(cards)) : null,
+      mailCards: openMailCards,
+      mails: mail ? unreadMails(mail, openMailCards ?? []) : null,
       notes: notesList ? (notesList.notes ?? []) : null,
       memoriaNotas: pautaRes?.ok ? (pautaRes.value?.memoriaNotas ?? []) : null,
       preparedAction: topBriefing?.decisionToken
