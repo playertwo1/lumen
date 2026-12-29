@@ -4,7 +4,11 @@
 
 import "./hub.css";
 import { h, clear, describeControl, scrollableRegion } from "../views/dom";
-import { createModalHost, setSubtreeActive } from "../views/a11y";
+import {
+  createModalHost,
+  isBlockedByOpenOverlay,
+  setSubtreeActive,
+} from "../views/a11y";
 import {
   announce,
   ensureLiveRegions,
@@ -681,15 +685,157 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     navigation: NavigationScope | null;
   }
 
+  interface PrefsToastReturnFocus {
+    el: HTMLElement | null;
+    focusKey: string | null;
+  }
+
+  interface ClearPrefsToastOptions {
+    restoreFocus?: boolean;
+    preserveTrigger?: boolean;
+  }
+
   let latestFailedPref: FailedPrefSave | null = null;
   let retryingFailedPref = false;
+  let prefsToastReturnFocus: PrefsToastReturnFocus | null = null;
 
-  const clearPrefsToast = () => {
-    latestFailedPref = null;
-    prefsToast.clear();
+  const isElementConnected = (el: HTMLElement): boolean => {
+    if (typeof el.isConnected === "boolean") return el.isConnected;
+    return Boolean(
+      typeof document !== "undefined" &&
+        document.body &&
+        document.body.contains(el),
+    );
   };
 
-  async function resyncActivePage(): Promise<void> {
+  const isElementHiddenOrInert = (el: HTMLElement): boolean => {
+    let cur: HTMLElement | null = el;
+    while (cur) {
+      if (
+        cur.hidden ||
+        cur.getAttribute("hidden") !== null ||
+        cur.getAttribute("aria-hidden") === "true" ||
+        (cur as { inert?: boolean }).inert ||
+        cur.getAttribute("inert") !== null ||
+        cur.style?.display === "none" ||
+        cur.style?.visibility === "hidden"
+      ) {
+        return true;
+      }
+      cur = cur.parentElement;
+    }
+    return false;
+  };
+
+  const isRestorableFocusTarget = (
+    el: HTMLElement | null | undefined,
+  ): el is HTMLElement => {
+    if (!el || (typeof document !== "undefined" && el === document.body)) {
+      return false;
+    }
+    if (prefsToast.el.contains(el)) return false;
+    if (!isElementConnected(el)) return false;
+    if (
+      Boolean((el as HTMLButtonElement).disabled) ||
+      el.getAttribute("disabled") !== null
+    ) {
+      return false;
+    }
+    if (isElementHiddenOrInert(el)) return false;
+    return typeof el.focus === "function";
+  };
+
+  const isFocusInsidePrefsToast = (): boolean => {
+    const activeEl =
+      typeof document !== "undefined"
+        ? (document.activeElement as HTMLElement | null)
+        : null;
+    return Boolean(activeEl && prefsToast.el.contains(activeEl));
+  };
+
+  const capturePrefsToastTrigger = (): void => {
+    if (prefsToastReturnFocus) return;
+    const activeEl =
+      typeof document !== "undefined"
+        ? (document.activeElement as HTMLElement | null)
+        : null;
+    if (
+      !activeEl ||
+      activeEl === document.body ||
+      prefsToast.el.contains(activeEl)
+    ) {
+      return;
+    }
+    prefsToastReturnFocus = {
+      el: activeEl,
+      focusKey: activeEl.getAttribute("data-focus-key"),
+    };
+  };
+
+  const findHeadingFocusTarget = (): HTMLElement | null => {
+    const headings = scroll.querySelectorAll("h1");
+    for (const heading of Array.from(headings)) {
+      const el = heading as HTMLElement;
+      if (isRestorableFocusTarget(el)) return el;
+    }
+    return null;
+  };
+
+  const resolvePrefsToastFocusTarget = (
+    trigger: PrefsToastReturnFocus | null,
+  ): HTMLElement => {
+    if (isRestorableFocusTarget(trigger?.el)) {
+      return trigger.el;
+    }
+    if (trigger?.focusKey) {
+      const byKey = scroll.querySelector(
+        `[data-focus-key="${trigger.focusKey}"]`,
+      ) as HTMLElement | null;
+      if (isRestorableFocusTarget(byKey)) {
+        return byKey;
+      }
+    }
+    const heading = findHeadingFocusTarget();
+    if (heading) {
+      return heading;
+    }
+    return mainPanel;
+  };
+
+  const restorePrefsToastFocus = (
+    trigger: PrefsToastReturnFocus | null,
+  ): void => {
+    focusElement(resolvePrefsToastFocusTarget(trigger));
+  };
+
+  const clearPrefsToast = (options: ClearPrefsToastOptions = {}) => {
+    const activeEl =
+      typeof document !== "undefined"
+        ? (document.activeElement as HTMLElement | null)
+        : null;
+    const activeInsideToast = Boolean(
+      activeEl && prefsToast.el.contains(activeEl),
+    );
+    const triggerToRestore = prefsToastReturnFocus;
+    latestFailedPref = null;
+    prefsToast.clear();
+    prefsToast.el.setAttribute("hidden", "");
+    scroll.classList.remove("has-prefs-toast");
+    if (!options.preserveTrigger) {
+      prefsToastReturnFocus = null;
+    }
+    const shouldRestore =
+      options.restoreFocus !== false &&
+      (activeInsideToast ||
+        (options.restoreFocus === true && !isRestorableFocusTarget(activeEl)));
+    if (shouldRestore) {
+      restorePrefsToastFocus(triggerToRestore);
+    }
+  };
+
+  async function resyncActivePage(
+    fallbackFocusKey?: string | null,
+  ): Promise<void> {
     if (!hasMountedPage) return;
     const savedScrollTop = scroll.scrollTop ?? 0;
     const activeEl =
@@ -697,22 +843,26 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         ? (document.activeElement as HTMLElement | null)
         : null;
     const focusKey =
-      activeEl && scroll.contains(activeEl)
+      (activeEl && scroll.contains(activeEl)
         ? activeEl.getAttribute("data-focus-key")
-        : null;
+        : null) ??
+      fallbackFocusKey ??
+      null;
     await show(current, undefined, { preserveToast: true });
     scroll.scrollTop = savedScrollTop;
     if (focusKey) {
       const target = scroll.querySelector(
         `[data-focus-key="${focusKey}"]`,
       ) as HTMLElement | null;
-      if (target) focusElement(target);
+      if (isRestorableFocusTarget(target)) focusElement(target);
     }
   }
 
   async function retryFailedPref(): Promise<void> {
     const entry = latestFailedPref;
     if (!entry || retryingFailedPref) return;
+    const savedTrigger = prefsToastReturnFocus;
+    const hadFocusInToast = isFocusInsidePrefsToast();
     retryingFailedPref = true;
     try {
       const ok = await sharedCtx.setPrefs(entry.change, {
@@ -720,14 +870,26 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         silentToast: false,
       });
       if (ok) {
+        const stillOnOrigin =
+          !entry.navigation || entry.navigation === activeNavigation;
         if (entry.navigation && entry.navigation === activeNavigation) {
           if (entry.options?.onRetrySuccess) {
             entry.options.onRetrySuccess();
           } else {
-            await resyncActivePage();
+            await resyncActivePage(savedTrigger?.focusKey ?? null);
           }
         } else if (!entry.navigation) {
-          await resyncActivePage();
+          await resyncActivePage(savedTrigger?.focusKey ?? null);
+        }
+        prefsToastReturnFocus = null;
+        if (stillOnOrigin) {
+          const activeAfter =
+            typeof document !== "undefined"
+              ? (document.activeElement as HTMLElement | null)
+              : null;
+          if (hadFocusInToast || !isRestorableFocusTarget(activeAfter)) {
+            restorePrefsToastFocus(savedTrigger);
+          }
         }
       }
     } finally {
@@ -741,6 +903,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     options: SetPrefsOptions | undefined,
     navigation: NavigationScope | null,
   ): void {
+    capturePrefsToastTrigger();
     latestFailedPref = { change, options, navigation };
     const retryBtn = button(
       "Tentar novamente",
@@ -758,7 +921,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         "aria-label": t("Close"),
         title: t("Close"),
         "data-prefs-dismiss": "true",
-        onclick: () => clearPrefsToast(),
+        onclick: () => clearPrefsToast({ restoreFocus: true }),
       },
       icon("x"),
     );
@@ -776,6 +939,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         actions,
       ],
     });
+    prefsToast.el.removeAttribute("hidden");
+    scroll.classList.add("has-prefs-toast");
   }
 
   const sharedCtx: Omit<HubContext, "onLeave" | "addCleanup" | "onMount"> = {
@@ -796,7 +961,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     },
     setPrefs: async (change, setOpts) => {
       const originNavigation = activeNavigation;
-      clearPrefsToast();
+      clearPrefsToast({ restoreFocus: false, preserveTrigger: true });
       const prevPrefs = status.prefs;
       const next = { ...prevPrefs };
       change(next);
@@ -804,7 +969,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       drawStatus();
       try {
         await FlowBridge.setPrefs(next);
-        clearPrefsToast();
+        clearPrefsToast({
+          restoreFocus: false,
+          preserveTrigger: retryingFailedPref,
+        });
         return true;
       } catch {
         status = { ...status, prefs: prevPrefs };
@@ -819,10 +987,14 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
               setOpts,
               originNavigation,
             );
+          } else {
+            prefsToastReturnFocus = null;
           }
           if (!setOpts?.handledRollback) {
             void resyncActivePage();
           }
+        } else {
+          prefsToastReturnFocus = null;
         }
         return false;
       }
@@ -1053,7 +1225,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   ) {
     const def = ALL.find((p) => p.id === page) ?? FLOW_PAGES[0];
     if (!options.preserveToast && def.id !== current) {
-      clearPrefsToast();
+      clearPrefsToast({ restoreFocus: false });
     }
     if (hasMountedPage) {
       pageScrollTop.set(current, scroll.scrollTop ?? 0);
@@ -1526,6 +1698,20 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   });
 
   const onWindowKeyDown = (e: KeyboardEvent) => {
+    if (e.key === "Escape" && !prefsToast.el.hidden) {
+      if (
+        e.defaultPrevented ||
+        drawerOpen ||
+        palette?.isOpen() ||
+        isBlockedByOpenOverlay(prefsToast.el)
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      clearPrefsToast({ restoreFocus: true });
+      return;
+    }
     if (
       (e.ctrlKey || e.metaKey) &&
       !e.altKey &&

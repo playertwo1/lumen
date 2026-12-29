@@ -626,9 +626,15 @@ button.hub-icon:focus-visible,
 }
 
 .hub-scroll {
+  --hub-prefs-toast-clearance: 96px;
   flex: 1 1 auto;
   overflow-y: auto;
   padding: 24px 28px 28px;
+}
+
+.hub-scroll.has-prefs-toast {
+  padding-bottom: var(--hub-prefs-toast-clearance);
+  scroll-padding-bottom: var(--hub-prefs-toast-clearance);
 }
 
 .hub-page {
@@ -7753,6 +7759,10 @@ button.hub-icon.tasks-cal-close {
   .hub-scroll {
     padding: 18px 18px 22px;
   }
+  .hub-scroll.has-prefs-toast {
+    padding-bottom: var(--hub-prefs-toast-clearance);
+    scroll-padding-bottom: var(--hub-prefs-toast-clearance);
+  }
 }
 
 /* ── Compact narrow-viewport top bar & off-canvas navigation drawer (<= 720px) ── */
@@ -7847,7 +7857,13 @@ button.hub-icon.tasks-cal-close {
   }
 
   .hub-scroll {
+    --hub-prefs-toast-clearance: 120px;
     padding: 12px 12px 20px;
+  }
+
+  .hub-scroll.has-prefs-toast {
+    padding-bottom: var(--hub-prefs-toast-clearance);
+    scroll-padding-bottom: var(--hub-prefs-toast-clearance);
   }
 
   .hub-drawer-scrim {
