@@ -136,6 +136,52 @@ pub struct Entrada {
     pub vigia: Option<String>,
 }
 
+/// Autorização prévia escopada a um passo específico de uma rotina aprovada.
+/// Só pode ser construída via `Rotina::pre_auth_para_passo` quando `rotina.aprovada()` é
+/// verdadeiro (a `aprovacao` gravada bate com o SHA-256 canônico atual `rotina.impressao()`).
+/// Nunca autoriza `RiskLevel::High` e nunca grava `alwaysAllow` global.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RoutinePreAuth {
+    routine_id: String,
+    approved_impressao: String,
+    step_index: usize,
+    tool_id: String,
+}
+
+impl RoutinePreAuth {
+    #[allow(dead_code)]
+    pub fn routine_id(&self) -> &str {
+        &self.routine_id
+    }
+
+    #[allow(dead_code)]
+    pub fn approved_impressao(&self) -> &str {
+        &self.approved_impressao
+    }
+
+    #[allow(dead_code)]
+    pub fn step_index(&self) -> usize {
+        self.step_index
+    }
+
+    #[allow(dead_code)]
+    pub fn tool_id(&self) -> &str {
+        &self.tool_id
+    }
+
+    /// Confere se a autorização prévia tem rotina, impressão SHA-256 canônica (64 hex) e
+    /// ferramenta exatamente correspondentes.
+    pub fn matches_tool(&self, tool_id: &str) -> bool {
+        !self.routine_id.trim().is_empty()
+            && self.approved_impressao.len() == 64
+            && self
+                .approved_impressao
+                .bytes()
+                .all(|b| b.is_ascii_hexdigit())
+            && self.tool_id == tool_id
+    }
+}
+
 impl Rotina {
     /// SHA-256 do conteúdo em forma canônica: é isto que o dono aprova.
     pub fn impressao(&self) -> String {
@@ -144,6 +190,22 @@ impl Rotina {
 
     pub fn aprovada(&self) -> bool {
         self.aprovacao.as_deref() == Some(self.impressao().as_str())
+    }
+
+    /// Constrói uma autorização prévia escopada para o passo `step_index` apenas quando
+    /// `self.aprovada()` é verdadeiro. Qualquer mudança em nome, passos, argumentos, horário ou
+    /// vigia altera `self.impressao()`, invalida `self.aprovada()` e devolve `None`.
+    pub fn pre_auth_para_passo(&self, step_index: usize) -> Option<RoutinePreAuth> {
+        if !self.aprovada() {
+            return None;
+        }
+        let passo = self.passos.get(step_index)?;
+        Some(RoutinePreAuth {
+            routine_id: self.id.clone(),
+            approved_impressao: self.impressao(),
+            step_index,
+            tool_id: passo.ferramenta.clone(),
+        })
     }
 
     /// Devolve o checkpoint pendente apenas se a rotina continuar aprovada com a mesma impressão,
@@ -1540,5 +1602,77 @@ mod tests {
         assert!(!sem_pasta.exists());
         assert_eq!(guardados(&dir, "rotinas.json.ilegivel-").len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn routine_pre_auth_binds_to_approved_impressao_and_invalidates_on_any_edit() {
+        let mut r = Rotina {
+            id: "rt-preauth".into(),
+            nome: "Diária".into(),
+            passos: vec![
+                Passo {
+                    ferramenta: "t_baixo".into(),
+                    argumentos: json!({ "etiqueta": "p1" }),
+                },
+                Passo {
+                    ferramenta: "t_medio".into(),
+                    argumentos: json!({ "etiqueta": "p2" }),
+                },
+            ],
+            horario: Some(Horario {
+                hora: 9,
+                minuto: 0,
+                ..Horario::default()
+            }),
+            vigia: None,
+            aprovacao: None,
+            aprovada_em_ms: None,
+            ultimo_dia: None,
+            ultima: None,
+            pendente: None,
+        };
+
+        // Sem aprovação: nenhuma pré-autorização é emitida.
+        assert!(r.pre_auth_para_passo(1).is_none());
+
+        // Aprovada: emite RoutinePreAuth escopado ao passo exato e à impressão SHA-256.
+        let imp = r.impressao();
+        r.aprovacao = Some(imp.clone());
+        let grant = r.pre_auth_para_passo(1).expect("grant válido");
+        assert_eq!(grant.routine_id(), "rt-preauth");
+        assert_eq!(grant.approved_impressao(), imp);
+        assert_eq!(grant.step_index(), 1);
+        assert_eq!(grant.tool_id(), "t_medio");
+        assert!(grant.matches_tool("t_medio"));
+        assert!(!grant.matches_tool("t_baixo"));
+        assert!(r.pre_auth_para_passo(99).is_none());
+
+        // Qualquer edição (nome, passo, argumento, horário ou vigia) muda impressao() e invalida.
+        let mut edit_nome = r.clone();
+        edit_nome.nome = "Diária editada".into();
+        assert!(edit_nome.pre_auth_para_passo(1).is_none());
+
+        let mut edit_arg = r.clone();
+        edit_arg.passos[1].argumentos = json!({ "etiqueta": "p2-mod" });
+        assert!(edit_arg.pre_auth_para_passo(1).is_none());
+
+        let mut edit_passo = r.clone();
+        edit_passo.passos.push(Passo {
+            ferramenta: "t_baixo".into(),
+            argumentos: json!({ "etiqueta": "p3" }),
+        });
+        assert!(edit_passo.pre_auth_para_passo(1).is_none());
+
+        let mut edit_horario = r.clone();
+        edit_horario.horario = Some(Horario {
+            hora: 10,
+            minuto: 30,
+            ..Horario::default()
+        });
+        assert!(edit_horario.pre_auth_para_passo(1).is_none());
+
+        let mut edit_vigia = r.clone();
+        edit_vigia.vigia = Some("ci".into());
+        assert!(edit_vigia.pre_auth_para_passo(1).is_none());
     }
 }

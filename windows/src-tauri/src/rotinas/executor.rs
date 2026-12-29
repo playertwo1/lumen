@@ -570,6 +570,11 @@ async fn executar_com_modo(
                     .await
             }
             ModoExecucao::Desacompanhada => {
+                let pre_auth = if rotina.aprovada() {
+                    rotina.pre_auth_para_passo(i)
+                } else {
+                    None
+                };
                 match runtime
                     .invoke_tool_unattended(
                         &passo.ferramenta,
@@ -577,6 +582,7 @@ async fn executar_com_modo(
                         tool_ctx,
                         cancel_rx.clone(),
                         Some(&observer),
+                        pre_auth.as_ref(),
                     )
                     .await
                 {
@@ -650,6 +656,36 @@ async fn executar_com_modo(
         passos,
         resumos,
         pendente,
+    }
+}
+
+/// Registra na `PolicyState` o resultado de uma execução de rotina (conclusão, parada em
+/// checkpoint `AguardandoAprovacao` ou falha/interrupção), usando alvo opaco derivado apenas do
+/// `routine_id` (nunca nome, argumentos ou saída).
+pub fn registrar_resultado_na_politica(
+    policy: &mut crate::proativo::politica::PolicyState,
+    routine_id: &str,
+    fim: &Fim,
+    now_ms: i64,
+) {
+    use crate::proativo::politica::{AlertType, Outcome};
+    let alvo = format!("rotina:{routine_id}");
+    match fim {
+        Fim::Concluida => {
+            policy.record_outcome_only(AlertType::Resumo, Some(&alvo), Outcome::Clicou, now_ms);
+        }
+        Fim::AguardandoAprovacao(_) => {
+            policy.record_outcome_only(AlertType::Resumo, Some(&alvo), Outcome::Adiou, now_ms);
+        }
+        Fim::Falhou(_)
+        | Fim::Prazo
+        | Fim::Iguais
+        | Fim::Teto
+        | Fim::NaoRodou
+        | Fim::Cancelada
+        | Fim::Pausada => {
+            policy.record_outcome_only(AlertType::Resumo, Some(&alvo), Outcome::Pulou, now_ms);
+        }
     }
 }
 
@@ -1164,14 +1200,15 @@ mod tests {
     }
 
     #[test]
-    fn unattended_run_executes_low_step_and_stages_unapproved_medium_step() {
+    fn unattended_run_executes_approved_medium_step_without_always_allow_and_halts_on_high() {
         let (dir, rt) = runtime("desac-medio");
         let r = aprovada(
             "desac-medio",
             vec![
                 passo("t_baixo", "dm-1"),
                 passo("t_medio", "dm-2"),
-                passo("t_baixo", "dm-3"),
+                passo("t_alto", "dm-3"),
+                passo("t_baixo", "dm-4"),
             ],
         );
         let sink = MemoryRunStateSink::default();
@@ -1187,20 +1224,87 @@ mod tests {
                 &registro(),
                 PRAZO_TURNO,
             ));
-        assert_eq!(relato.fim, Fim::AguardandoAprovacao(2));
+        // Passo médio roda sem `alwaysAllow` global graças ao `RoutinePreAuth` da impressão aprovada;
+        // passo alto sempre para em `AguardandoAprovacao` ("Nada enviado sozinho").
+        assert_eq!(relato.fim, Fim::AguardandoAprovacao(3));
         assert_eq!(relato.codigo(), "aguardando_aprovacao");
-        assert_eq!(relato.passo_que_parou(), Some(2));
+        assert_eq!(relato.passo_que_parou(), Some(3));
         assert_eq!(relato.passos[0].1, Estado::Feito);
-        assert_eq!(relato.passos[1].1, Estado::AguardandoAprovacao);
-        assert_eq!(relato.passos[2].1, Estado::NaoRodou);
-        assert_eq!(rodou("dm-"), vec!["t_baixo:dm-1"]);
+        assert_eq!(relato.passos[1].1, Estado::Feito);
+        assert_eq!(relato.passos[2].1, Estado::AguardandoAprovacao);
+        assert_eq!(relato.passos[3].1, Estado::NaoRodou);
+        assert_eq!(rodou("dm-"), vec!["t_baixo:dm-1", "t_medio:dm-2"]);
+        assert!(
+            rt.permissions().status().always_allow.is_empty(),
+            "RoutinePreAuth nunca pode gravar alwaysAllow global"
+        );
         let pendente = relato.pendente.as_ref().expect("passo pendente");
-        assert_eq!(pendente.indice, 1);
-        assert_eq!(pendente.ferramenta, "t_medio");
-        assert_eq!(pendente.risco, RiskLevel::Medium);
+        assert_eq!(pendente.indice, 2);
+        assert_eq!(pendente.ferramenta, "t_alto");
+        assert_eq!(pendente.risco, RiskLevel::High);
         assert_eq!(pendente.passos_restantes, vec!["t_baixo".to_string()]);
         assert!(relato.texto("desac-medio").contains("Esperando você"));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn editing_step_or_argument_invalidates_impressao_and_blocks_unattended_run() {
+        let (dir, rt) = runtime("desac-editada");
+        let mut r = aprovada(
+            "desac-editada",
+            vec![passo("t_baixo", "de-1"), passo("t_medio", "de-2")],
+        );
+        // Alterar argumento de um passo muda `impressao()`, invalida `aprovada()` e bloqueia execução.
+        r.passos[1].argumentos = json!({ "etiqueta": "de-2-alterado" });
+        assert!(!r.aprovada());
+        assert!(r.pre_auth_para_passo(1).is_none());
+
+        let sink = MemoryRunStateSink::default();
+        let relato = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(executar_desacompanhada(
+                &rt,
+                &ToolContext::new(),
+                &sink,
+                &r,
+                &registro(),
+                PRAZO_TURNO,
+            ));
+        assert_eq!(relato.fim, Fim::NaoRodou);
+        assert!(rodou("de-").is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn registrar_resultado_na_politica_records_completion_stall_and_failure() {
+        use crate::proativo::politica::{AlertType, Outcome, PolicyState};
+
+        let mut policy = PolicyState::default();
+        let t0 = 1_800_000_000_000;
+
+        registrar_resultado_na_politica(&mut policy, "rt-1", &Fim::Concluida, t0);
+        registrar_resultado_na_politica(
+            &mut policy,
+            "rt-1",
+            &Fim::AguardandoAprovacao(2),
+            t0 + 1_000,
+        );
+        registrar_resultado_na_politica(&mut policy, "rt-1", &Fim::Falhou(2), t0 + 2_000);
+
+        assert_eq!(policy.entries.len(), 2);
+        assert_eq!(policy.entries[0].alert_type, AlertType::Resumo);
+        assert_eq!(policy.entries[0].outcome, Outcome::Clicou);
+        assert!(policy.entries[0]
+            .target_hash
+            .as_deref()
+            .is_some_and(|h| h.starts_with("tg-")));
+        assert_eq!(policy.entries[1].alert_type, AlertType::Resumo);
+        assert_eq!(policy.entries[1].outcome, Outcome::Adiou);
+        assert_eq!(policy.skip_counts.get(&AlertType::Resumo).copied(), Some(1));
+        // Não cria regra de snooze global para outros resumos.
+        assert!(policy.rules.is_empty());
     }
 
     #[test]
@@ -1383,9 +1487,9 @@ mod tests {
             "retomar",
             vec![
                 passo("t_baixo", "ret-1"),
-                passo("t_medio", "ret-2"),
+                passo("t_alto", "ret-2"),
                 passo("t_baixo", "ret-3"),
-                passo("t_medio", "ret-4"),
+                passo("t_alto", "ret-4"),
             ],
         );
         let sink = MemoryRunStateSink::default();
@@ -1394,7 +1498,7 @@ mod tests {
             .build()
             .unwrap();
 
-        // Retoma a partir do índice 2 (passo 3): roda passo 3 (`t_baixo`) e para no passo 4 (`t_medio`).
+        // Retoma a partir do índice 2 (passo 3): roda passo 3 (`t_baixo`) e para no passo 4 (`t_alto`).
         let relato = tokio_rt.block_on(retomar_desacompanhada(
             &rt,
             &ToolContext::new(),
@@ -1414,7 +1518,7 @@ mod tests {
         assert_eq!(rodou("ret-"), vec!["t_baixo:ret-3"]);
         let pend = relato.pendente.expect("segundo passo pendente");
         assert_eq!(pend.indice, 3);
-        assert_eq!(pend.ferramenta, "t_medio");
+        assert_eq!(pend.ferramenta, "t_alto");
         assert!(pend.passos_restantes.is_empty());
 
         // Retomar após o último passo (índice 4) conclui imediatamente preservando resumos.

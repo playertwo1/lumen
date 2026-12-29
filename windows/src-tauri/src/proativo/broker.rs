@@ -3337,6 +3337,29 @@ async fn tentar_entregar_rotina(
     }
 }
 
+/// Registra na `PolicyState` o resultado da tentativa de entrega de um aviso de rotina
+/// (resumo ou falha), usando alvo opaco derivado apenas do tipo e do nome (nunca texto livre).
+pub fn record_routine_notice_outcome(
+    policy: &mut PolicyState,
+    routine_name: &str,
+    is_failure: bool,
+    delivered: bool,
+    now_ms: i64,
+) {
+    let kind = if is_failure { "falha" } else { "resumo" };
+    let target = if routine_name.trim().is_empty() {
+        format!("rotina:lote:{kind}")
+    } else {
+        format!("rotina:{kind}:{}", routine_name.trim())
+    };
+    let outcome = if delivered {
+        Outcome::Mostrou
+    } else {
+        Outcome::Pulou
+    };
+    policy.record_outcome_only(AlertType::Resumo, Some(&target), outcome, now_ms);
+}
+
 /// Entrega um aviso efêmero de rotina (resumo ou falha). Se não couber agora, retém em memória com o
 /// texto inteiro (nunca vai ao disco nem a log) e sai no próximo silêncio aberto.
 async fn deliver_routine_text(
@@ -3345,7 +3368,14 @@ async fn deliver_routine_text(
     msg: &str,
     is_failure: bool,
 ) -> bool {
-    if tentar_entregar_rotina(app, routine_name, msg, is_failure, 1).await {
+    let delivered = tentar_entregar_rotina(app, routine_name, msg, is_failure, 1).await;
+    if !crate::proativo::pausa_global_ativa() && !msg.trim().is_empty() {
+        let now_ms = SystemClock.now_ms();
+        politica::with_policy_mut(|policy| {
+            record_routine_notice_outcome(policy, routine_name, is_failure, delivered, now_ms);
+        });
+    }
+    if delivered {
         return true;
     }
     if !crate::proativo::pausa_global_ativa() {
@@ -3397,15 +3427,24 @@ pub(crate) async fn flush_held_routine_notices(app: &AppHandle) -> usize {
     }
     let grupos = grupos_do_lote(lock().take_held_routine_notices());
     let (entregues, voltar) = liberar_grupos(grupos, |grupo| async move {
-        let entregue = match grupo.as_slice() {
-            [um] => tentar_entregar_rotina(app, &um.routine_name, &um.msg, um.is_failure, 1).await,
+        let (nome_alvo, falhou_alvo, entregue) = match grupo.as_slice() {
+            [um] => {
+                let ok =
+                    tentar_entregar_rotina(app, &um.routine_name, &um.msg, um.is_failure, 1).await;
+                (um.routine_name.clone(), um.is_failure, ok)
+            }
             _ => {
                 let falhou_todos = grupo.iter().all(|h| h.is_failure);
                 let texto = montar_lote_de_rotinas(&grupo);
-                tentar_entregar_rotina(app, "", &texto, falhou_todos, grupo.len()).await
+                let ok = tentar_entregar_rotina(app, "", &texto, falhou_todos, grupo.len()).await;
+                (String::new(), falhou_todos, ok)
             }
         };
         if entregue {
+            let now = SystemClock.now_ms();
+            politica::with_policy_mut(|policy| {
+                record_routine_notice_outcome(policy, &nome_alvo, falhou_alvo, true, now);
+            });
             Ok(())
         } else {
             Err(grupo)
@@ -7123,5 +7162,37 @@ mod tests {
             true,
         );
         assert!(matches!(decisao, missao::Decisao::Negar(_)));
+    }
+
+    #[test]
+    fn record_routine_notice_outcome_logs_delivery_and_suppression_with_opaque_targets() {
+        let mut policy = PolicyState::default();
+        let now = 1_800_000_000_000;
+
+        // Entrega de resumo registra `Mostrou` com alvo opaco (nunca o nome em texto puro).
+        record_routine_notice_outcome(&mut policy, "Resumo Matinal", false, true, now);
+        assert_eq!(policy.entries.len(), 1);
+        assert_eq!(policy.entries[0].alert_type, AlertType::Resumo);
+        assert_eq!(policy.entries[0].outcome, Outcome::Mostrou);
+        let target = policy.entries[0]
+            .target_hash
+            .as_deref()
+            .expect("target opaco");
+        assert!(target.starts_with("tg-"));
+        assert!(!target.contains("Resumo Matinal"));
+
+        // Aviso de falha retido/suprimido registra `Pulou` sem criar regra de silêncio global.
+        record_routine_notice_outcome(&mut policy, "Alerta CI", true, false, now + 1_000);
+        assert_eq!(policy.skip_counts.get(&AlertType::Resumo).copied(), Some(1));
+        assert!(policy.rules.is_empty());
+
+        // Lote entregue com nome vazio usa alvo opaco estável de lote.
+        record_routine_notice_outcome(&mut policy, "", false, true, now + 2_000);
+        assert_eq!(policy.entries.len(), 2);
+        assert_eq!(policy.entries[1].outcome, Outcome::Mostrou);
+        assert!(policy.entries[1]
+            .target_hash
+            .as_deref()
+            .is_some_and(|h| h.starts_with("tg-")));
     }
 }

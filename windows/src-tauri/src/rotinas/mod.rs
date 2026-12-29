@@ -38,8 +38,12 @@ use crate::whatsapp::gateway::now_ms;
 
 /// O evento que avisa o Hub de que a lista mudou.
 pub const CHANGED_EVENT: &str = "rotinas-changed";
-/// No máximo tantas propostas do modelo esperam o dono (só em memória).
-pub const MAX_PROPOSTAS: usize = 3;
+/// No máximo tantas propostas do modelo esperam o dono (fila limitada persistida em `propostas.json`).
+pub const MAX_PROPOSTAS: usize = 10;
+/// Arquivo persistido só com propostas pendentes de revisão (nunca aprova nem grava em `rotinas.json`).
+pub const ARQUIVO_PROPOSTAS: &str = "propostas.json";
+/// Prazo de validade de uma proposta pendente sem revisão do dono: 14 dias.
+pub const PROPOSTA_TTL_MS: i64 = 14 * 24 * 3_600_000;
 /// Limite de execuções manuais guardadas para detectar ritmo semanal (D10).
 pub const MAX_EXECUCOES_MANUAIS: usize = 200;
 /// Arquivo persistido só com metadados mínimos (id, semana, dia da semana e hora cheia — zero PII).
@@ -61,14 +65,18 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 static GERACAO: AtomicU64 = AtomicU64::new(0);
 static LOJA: LazyLock<Mutex<Loja>> =
     LazyLock::new(|| Mutex::new(modelo::carregar(&modelo::pasta())));
-static PROPOSTAS: Mutex<Vec<Proposta>> = Mutex::new(Vec::new());
+static PROPOSTAS: LazyLock<Mutex<Vec<Proposta>>> =
+    LazyLock::new(|| Mutex::new(carregar_propostas(&modelo::pasta(), now_ms())));
 static EXECUCOES_MANUAIS: LazyLock<Mutex<Vec<ExecucaoManual>>> =
     LazyLock::new(|| Mutex::new(carregar_execucoes_manuais(&modelo::pasta(), now_ms())));
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Proposta {
     id: String,
     entrada: Entrada,
+    #[serde(default)]
+    criada_em_ms: i64,
 }
 
 fn loja() -> MutexGuard<'static, Loja> {
@@ -77,6 +85,97 @@ fn loja() -> MutexGuard<'static, Loja> {
 
 fn propostas() -> MutexGuard<'static, Vec<Proposta>> {
     PROPOSTAS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn podar_propostas(lista: &mut Vec<Proposta>, now: i64) -> bool {
+    let antes = lista.len();
+    lista.retain(|p| p.criada_em_ms > 0 && now.saturating_sub(p.criada_em_ms) < PROPOSTA_TTL_MS);
+    if lista.len() > MAX_PROPOSTAS {
+        let excesso = lista.len() - MAX_PROPOSTAS;
+        lista.drain(0..excesso);
+    }
+    lista.len() != antes
+}
+
+fn carregar_propostas(dir: &std::path::Path, now: i64) -> Vec<Proposta> {
+    let Ok(bytes) = std::fs::read(dir.join(ARQUIVO_PROPOSTAS)) else {
+        return Vec::new();
+    };
+    let mut lista: Vec<Proposta> = serde_json::from_slice(&bytes).unwrap_or_default();
+    podar_propostas(&mut lista, now);
+    lista
+}
+
+fn salvar_propostas(dir: &std::path::Path, lista: &[Proposta]) -> bool {
+    serde_json::to_vec(lista)
+        .map_err(|e| e.to_string())
+        .and_then(|bytes| crate::tasks::store::write_atomic(&dir.join(ARQUIVO_PROPOSTAS), &bytes))
+        .is_ok()
+}
+
+fn persistir_propostas(lista: &[Proposta]) {
+    if !salvar_propostas(&modelo::pasta(), lista) {
+        crate::log::line("rotinas: não foi possível gravar propostas");
+    }
+}
+
+fn propor_em_lista(lista: &mut Vec<Proposta>, entrada: Entrada, now: i64) -> String {
+    podar_propostas(lista, now);
+    if let Some(existente) = lista
+        .iter_mut()
+        .find(|p| p.entrada.nome.trim().eq_ignore_ascii_case(&entrada.nome))
+    {
+        existente.entrada = entrada;
+        existente.criada_em_ms = now;
+        existente.id.clone()
+    } else {
+        if lista.len() >= MAX_PROPOSTAS {
+            let excesso = lista.len() + 1 - MAX_PROPOSTAS;
+            lista.drain(0..excesso);
+        }
+        let seq = GERACAO.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+        let id =
+            crate::proativo::estado::hash_id("prop", &format!("{}:{}:{}", entrada.nome, now, seq));
+        lista.push(Proposta {
+            id: id.clone(),
+            entrada,
+            criada_em_ms: now,
+        });
+        id
+    }
+}
+
+fn descartar_proposta_em_lista(lista: &mut Vec<Proposta>, id: &str, now: i64) -> bool {
+    podar_propostas(lista, now);
+    let antes = lista.len();
+    lista.retain(|p| p.id != id);
+    lista.len() < antes
+}
+
+fn registrar_descarte_proposta_na_politica(
+    policy: &mut crate::proativo::politica::PolicyState,
+    now_ms: i64,
+) {
+    let target = crate::proativo::politica::target_suggestion_rotina();
+    policy.record(
+        crate::proativo::politica::AlertType::Suggestion,
+        Some(&target),
+        crate::proativo::politica::Outcome::Dispensou,
+        now_ms,
+    );
+}
+
+fn registrar_aprovacao_proposta_na_politica(
+    policy: &mut crate::proativo::politica::PolicyState,
+    now_ms: i64,
+) {
+    let target = crate::proativo::politica::target_suggestion_rotina();
+    policy.record(
+        crate::proativo::politica::AlertType::Suggestion,
+        Some(&target),
+        crate::proativo::politica::Outcome::Clicou,
+        now_ms,
+    );
 }
 
 fn execucoes_manuais() -> MutexGuard<'static, Vec<ExecucaoManual>> {
@@ -274,11 +373,13 @@ pub fn propor_tool() -> ToolDefinition {
     }
 }
 
-/// Guarda uma proposta de rotina só em memória em `PROPOSTAS` (nunca grava em disco nem aprova),
-/// preservando todos os passos, argumentos e horários validados até o clique explícito no Hub.
+/// Guarda uma proposta de rotina pendente em `PROPOSTAS` e persiste em `propostas.json`
+/// (nunca grava em `rotinas.json` nem aprova), preservando todos os passos, argumentos e horários
+/// validados até o clique explícito no Hub ou expiração em 14 dias.
 pub(crate) fn propor_em_memoria(mut entrada: Entrada) -> Result<String, String> {
     entrada.id = None;
     entrada.vigia = None;
+    let agora = now_ms();
     let registro = ToolRegistry::with_default_tools();
     let passos = modelo::validar(
         &entrada.nome,
@@ -286,33 +387,15 @@ pub(crate) fn propor_em_memoria(mut entrada: Entrada) -> Result<String, String> 
         &entrada.horario,
         &entrada.vigia,
         &registro,
-        Some(&modelo::dia_de(now_ms())),
+        Some(&modelo::dia_de(agora)),
     )?;
     entrada.passos = passos;
     entrada.nome = entrada.nome.trim().to_string();
     let id = {
         let mut lista = propostas();
-        if let Some(existente) = lista
-            .iter_mut()
-            .find(|p| p.entrada.nome.trim().eq_ignore_ascii_case(&entrada.nome))
-        {
-            existente.entrada = entrada;
-            existente.id.clone()
-        } else {
-            if lista.len() >= MAX_PROPOSTAS {
-                lista.remove(0);
-            }
-            let seq = GERACAO.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
-            let id = crate::proativo::estado::hash_id(
-                "prop",
-                &format!("{}:{}:{}", entrada.nome, now_ms(), seq),
-            );
-            lista.push(Proposta {
-                id: id.clone(),
-                entrada,
-            });
-            id
-        }
+        let id = propor_em_lista(&mut lista, entrada, agora);
+        persistir_propostas(&lista);
+        id
     };
     avisar_hub();
     Ok(id)
@@ -503,24 +586,30 @@ async fn montar_view(runtime: &MochiRuntime, settings: Option<&crate::settings::
             ultima: r.ultima.clone(),
         })
         .collect();
-    let propostas = propostas()
-        .iter()
-        .map(|p| PropostaView {
-            id: p.id.clone(),
-            nome: p.entrada.nome.clone(),
-            passos: passos_view(&p.entrada.passos, registro),
-            horario: p.entrada.horario.clone(),
-            erro: modelo::validar(
-                &p.entrada.nome,
-                &p.entrada.passos,
-                &p.entrada.horario,
-                &None,
-                registro,
-                None,
-            )
-            .err(),
-        })
-        .collect();
+    let propostas = {
+        let mut lista = propostas();
+        if podar_propostas(&mut lista, now_ms()) {
+            persistir_propostas(&lista);
+        }
+        lista
+            .iter()
+            .map(|p| PropostaView {
+                id: p.id.clone(),
+                nome: p.entrada.nome.clone(),
+                passos: passos_view(&p.entrada.passos, registro),
+                horario: p.entrada.horario.clone(),
+                erro: modelo::validar(
+                    &p.entrada.nome,
+                    &p.entrada.passos,
+                    &p.entrada.horario,
+                    &None,
+                    registro,
+                    None,
+                )
+                .err(),
+            })
+            .collect()
+    };
     View {
         rotinas,
         propostas,
@@ -660,14 +749,20 @@ pub async fn rotinas_proposta_aprovar(
     id: String,
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
-    let proposta = propostas()
-        .iter()
-        .find(|p| p.id == id)
-        .cloned()
-        .ok_or_else(|| "A proposta não existe mais.".to_string())?;
+    let agora = now_ms();
+    let proposta = {
+        let mut lista = propostas();
+        if podar_propostas(&mut lista, agora) {
+            persistir_propostas(&lista);
+        }
+        lista
+            .iter()
+            .find(|p| p.id == id)
+            .cloned()
+            .ok_or_else(|| "A proposta não existe mais.".to_string())?
+    };
     {
         let mut l = loja();
-        let agora = now_ms();
         let salvo = l.salvar(proposta.entrada.clone(), &runtime.registry, agora)?;
         let impressao = l.achar(&salvo).map(|r| r.impressao()).unwrap_or_default();
         if let Err(erro) = l.aprovar(&salvo, &impressao, &runtime.registry, agora) {
@@ -676,7 +771,14 @@ pub async fn rotinas_proposta_aprovar(
         }
         persistir(&l);
     }
-    propostas().retain(|p| p.id != id);
+    {
+        let mut lista = propostas();
+        lista.retain(|p| p.id != id);
+        persistir_propostas(&lista);
+    }
+    crate::proativo::politica::with_policy_mut(|p| {
+        registrar_aprovacao_proposta_na_politica(p, agora);
+    });
     rearmar(&app);
     let settings = settings_de(&window);
     Ok(montar_view(&runtime, settings.as_ref()).await)
@@ -689,7 +791,18 @@ pub async fn rotinas_proposta_descartar(
     id: String,
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
-    propostas().retain(|p| p.id != id);
+    let agora = now_ms();
+    let removida = {
+        let mut lista = propostas();
+        let removida = descartar_proposta_em_lista(&mut lista, &id, agora);
+        persistir_propostas(&lista);
+        removida
+    };
+    if removida {
+        crate::proativo::politica::with_policy_mut(|p| {
+            registrar_descarte_proposta_na_politica(p, agora);
+        });
+    }
     let settings = settings_de(&window);
     Ok(montar_view(&runtime, settings.as_ref()).await)
 }
@@ -1682,6 +1795,9 @@ pub async fn rodar_rotina_desacompanhada(
     ) {
         crate::prepared_actions::emit_changed(app);
     }
+    crate::proativo::politica::with_policy_mut(|p| {
+        executor::registrar_resultado_na_politica(p, id, &relato.fim, now_ms());
+    });
     crate::log::line(frase_de_log(relato.codigo()));
     avisar_hub();
     (rotina.nome, relato)
@@ -2087,6 +2203,11 @@ mod tests {
             "passos": [{ "ferramenta": crate::tasks::ferramentas::BUSCAR_ID, "argumentos": { "quando": "atrasadas" } }]
         });
         assert_eq!(guardar_proposta(assistente).unwrap()["ok"], json!(true));
+        {
+            let mut lista = propostas();
+            lista.retain(|p| !p.entrada.nome.starts_with("x-teste"));
+            persistir_propostas(&lista);
+        }
         crate::proativo::proposta_hub::limpar_por_prefixo("x-teste");
     }
 
@@ -2148,15 +2269,25 @@ mod tests {
 
     #[test]
     fn at_most_three_proposals_wait_for_the_owner() {
-        for i in 0..5 {
+        for i in 0..(MAX_PROPOSTAS + 2) {
             let r = json!({ "nome": format!("x-teste-max-{i}"), "passos": [{ "ferramenta": "ping", "argumentos": {} }] });
             guardar_proposta(r).unwrap();
         }
+        let n_propostas = propostas()
+            .iter()
+            .filter(|p| p.entrada.nome.starts_with("x-teste-max-"))
+            .count();
+        assert!(n_propostas <= MAX_PROPOSTAS);
         let n = crate::proativo::proposta_hub::listar_no_app()
             .iter()
             .filter(|p| p.simulacao.gatilho.starts_with("x-teste-max-"))
             .count();
         assert!(n <= MAX_PROPOSTAS);
+        {
+            let mut lista = propostas();
+            lista.retain(|p| !p.entrada.nome.starts_with("x-teste"));
+            persistir_propostas(&lista);
+        }
         crate::proativo::proposta_hub::limpar_por_prefixo("x-teste");
     }
 
@@ -2744,7 +2875,7 @@ mod tests {
                             argumentos: json!({ "etiqueta": "m3-1" }),
                         },
                         Passo {
-                            ferramenta: "t_medio".into(),
+                            ferramenta: "t_alto".into(),
                             argumentos: json!({ "etiqueta": "m3-2" }),
                         },
                         Passo {
@@ -2752,11 +2883,7 @@ mod tests {
                             argumentos: json!({ "etiqueta": "m3-3" }),
                         },
                     ],
-                    horario: Some(Horario {
-                        hora: 8,
-                        minuto: 0,
-                        ..Horario::default()
-                    }),
+                    horario: None,
                     vigia: None,
                 },
                 &reg,
@@ -2804,7 +2931,7 @@ mod tests {
         );
 
         let (rotina_snap, cp) =
-            validar_e_extrair_checkpoint(false, l.achar(&id), &imp, 1, "t_medio", &dia, t0 + 5_000)
+            validar_e_extrair_checkpoint(false, l.achar(&id), &imp, 1, "t_alto", &dia, t0 + 5_000)
                 .expect("checkpoint válido");
         let execucao = tokio_rt.block_on(executar_passo_e_retomar_com_runtime(
             &rt,
@@ -2821,7 +2948,7 @@ mod tests {
         assert!(res.novo_cartao.is_none());
         assert_eq!(
             modelo::testes::rodou("m3-"),
-            vec!["t_baixo:m3-1", "t_medio:m3-2", "t_baixo:m3-3"]
+            vec!["t_baixo:m3-1", "t_alto:m3-2", "t_baixo:m3-3"]
         );
 
         let r = l.achar(&id).unwrap();
@@ -2848,7 +2975,7 @@ mod tests {
                             argumentos: json!({ "etiqueta": "m4-1" }),
                         },
                         Passo {
-                            ferramenta: "t_medio".into(),
+                            ferramenta: "t_alto".into(),
                             argumentos: json!({ "etiqueta": "m4-2" }),
                         },
                         Passo {
@@ -2856,12 +2983,12 @@ mod tests {
                             argumentos: json!({ "etiqueta": "m4-3" }),
                         },
                         Passo {
-                            ferramenta: "t_medio".into(),
+                            ferramenta: "t_alto".into(),
                             argumentos: json!({ "etiqueta": "m4-4" }),
                         },
                     ],
                     horario: None,
-                    vigia: Some("ci".into()),
+                    vigia: None,
                 },
                 &reg,
                 t0,
@@ -2902,7 +3029,7 @@ mod tests {
             l.achar(&id),
             &imp,
             1,
-            "t_medio",
+            "t_alto",
             &escopo,
             t0 + 1_000,
         )
@@ -2934,7 +3061,7 @@ mod tests {
         );
         assert_eq!(
             modelo::testes::rodou("m4-"),
-            vec!["t_baixo:m4-1", "t_medio:m4-2", "t_baixo:m4-3"]
+            vec!["t_baixo:m4-1", "t_alto:m4-2", "t_baixo:m4-3"]
         );
 
         // Confirma passo 4: conclui rotina e limpa checkpoint.
@@ -2943,7 +3070,7 @@ mod tests {
             l.achar(&id),
             &imp,
             3,
-            "t_medio",
+            "t_alto",
             &escopo,
             t0 + 3_000,
         )
@@ -2972,12 +3099,7 @@ mod tests {
         );
         assert_eq!(
             modelo::testes::rodou("m4-"),
-            vec![
-                "t_baixo:m4-1",
-                "t_medio:m4-2",
-                "t_baixo:m4-3",
-                "t_medio:m4-4"
-            ]
+            vec!["t_baixo:m4-1", "t_alto:m4-2", "t_baixo:m4-3", "t_alto:m4-4"]
         );
         let _ = std::fs::remove_dir_all(dir);
     }
@@ -3114,7 +3236,7 @@ mod tests {
                     nome: "Falha".into(),
                     passos: vec![
                         Passo {
-                            ferramenta: "t_medio".into(),
+                            ferramenta: "t_alto".into(),
                             argumentos: json!({ "etiqueta": "rf-1" }),
                         },
                         Passo {
@@ -3158,7 +3280,7 @@ mod tests {
         .unwrap();
 
         let (snap, cp) =
-            validar_e_extrair_checkpoint(false, l.achar(&id), &imp, 0, "t_medio", &dia, t0 + 1_000)
+            validar_e_extrair_checkpoint(false, l.achar(&id), &imp, 0, "t_alto", &dia, t0 + 1_000)
                 .unwrap();
         let exec = tokio_rt.block_on(executar_passo_e_retomar_com_runtime(
             &rt,
@@ -4049,5 +4171,93 @@ mod tests {
             t0 + 2_000
         ));
         assert!(l.achar(&id).unwrap().pendente.is_none());
+    }
+
+    #[test]
+    fn proposals_persist_atomically_survive_restart_cap_and_expire_without_auto_approving() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-propostas-persist-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let t0 = 1_800_000_000_000_i64;
+        let mut lista = Vec::new();
+        for i in 0..(MAX_PROPOSTAS + 3) {
+            let entrada = Entrada {
+                id: None,
+                nome: format!("Proposta {i}"),
+                passos: vec![Passo {
+                    ferramenta: "ping".into(),
+                    argumentos: json!({}),
+                }],
+                horario: None,
+                vigia: None,
+            };
+            propor_em_lista(&mut lista, entrada, t0 + (i as i64) * 1_000);
+        }
+        // Fila limitada a MAX_PROPOSTAS (10) com descarte FIFO dos mais antigos.
+        assert_eq!(lista.len(), MAX_PROPOSTAS);
+        assert_eq!(lista[0].entrada.nome, "Proposta 3");
+        assert_eq!(
+            lista.last().unwrap().entrada.nome,
+            format!("Proposta {}", MAX_PROPOSTAS + 2)
+        );
+
+        // Persiste atomically em `propostas.json` e recarrega após reinício simulado.
+        assert!(salvar_propostas(&dir, &lista));
+        assert!(dir.join(ARQUIVO_PROPOSTAS).exists());
+        // Nunca cria ou altera `rotinas.json` nem auto-aprova nenhuma rotina.
+        assert!(modelo::carregar(&dir).rotinas.is_empty());
+
+        let recarregadas = carregar_propostas(&dir, t0 + 60_000);
+        assert_eq!(recarregadas, lista);
+
+        // Após 14 dias (`PROPOSTA_TTL_MS`), propostas sem revisão expiram no recarregamento.
+        let expiradas = carregar_propostas(&dir, t0 + PROPOSTA_TTL_MS + 60_000);
+        assert!(expiradas.is_empty());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn proposal_dismissal_records_policy_state_and_triggers_backoff_after_threshold() {
+        use crate::proativo::politica::{
+            target_suggestion_rotina, AlertType, Outcome, PolicyState, RuleKind, BACKOFF_THRESHOLD,
+        };
+
+        let mut policy = PolicyState::default();
+        let t0 = 1_800_000_000_000_i64;
+        let target = target_suggestion_rotina();
+
+        for i in 0..BACKOFF_THRESHOLD {
+            registrar_descarte_proposta_na_politica(&mut policy, t0 + (i as i64) * 1_000);
+        }
+
+        assert_eq!(policy.entries.len(), BACKOFF_THRESHOLD);
+        assert!(policy.entries.iter().all(|e| {
+            e.alert_type == AlertType::Suggestion
+                && e.outcome == Outcome::Dispensou
+                && e.target_hash.as_deref() == Some(target.as_str())
+        }));
+        assert!(
+            policy
+                .rules
+                .iter()
+                .any(|r| r.kind == RuleKind::Backoff && r.alert_type == Some(AlertType::Suggestion)),
+            "dispensas repetidas de proposta devem ativar recuo automático em PolicyState"
+        );
+
+        // Aprovar uma proposta registra `Clicou` e limpa o recuo.
+        registrar_aprovacao_proposta_na_politica(&mut policy, t0 + 10_000);
+        assert!(!policy
+            .rules
+            .iter()
+            .any(|r| r.kind == RuleKind::Backoff && r.alert_type == Some(AlertType::Suggestion)));
     }
 }

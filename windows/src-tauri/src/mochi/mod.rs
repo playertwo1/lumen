@@ -243,6 +243,42 @@ impl ApprovalRequester for NoLivePromptRequester {
     }
 }
 
+/// Solicitante escopado para passos `RiskLevel::Medium` pré-autorizados pela impressão SHA-256
+/// aprovada de uma rotina. Nunca autoriza `RiskLevel::High`, nunca grava `alwaysAllow` global
+/// e só vale uma única vez para a ferramenta exata do passo.
+struct RoutinePreAuthRequester {
+    pre_auth: crate::rotinas::modelo::RoutinePreAuth,
+    used: AtomicBool,
+}
+
+impl RoutinePreAuthRequester {
+    fn new(pre_auth: crate::rotinas::modelo::RoutinePreAuth) -> Self {
+        Self {
+            pre_auth,
+            used: AtomicBool::new(false),
+        }
+    }
+}
+
+impl ApprovalRequester for RoutinePreAuthRequester {
+    fn request<'a>(
+        &'a self,
+        prompt: permissions::ApprovalPromptRequest,
+    ) -> permissions::ApprovalFuture<'a> {
+        // Garantia dupla ("Nada enviado sozinho"): RiskLevel::High nunca passa por RoutinePreAuth.
+        let allowed = !self.used.swap(true, Ordering::SeqCst)
+            && prompt.risk == RiskLevel::Medium
+            && self.pre_auth.matches_tool(&prompt.tool_id);
+        Box::pin(async move {
+            if allowed {
+                permissions::UserApprovalReply::AllowOnce
+            } else {
+                permissions::UserApprovalReply::NoResponse
+            }
+        })
+    }
+}
+
 struct PreparedToolCall {
     tool: Arc<ToolDefinition>,
     dry_run_summary: String,
@@ -1222,7 +1258,9 @@ impl MochiRuntime {
     /// Executa a ferramenta em modo desacompanhado (rotina agendada ou por vigia):
     /// - ferramentas `Ready` (risco baixo ou `alwaysAllow`) executam via `authorize_with_guard`
     ///   com solicitante sem pipe;
-    /// - ferramentas que exigem confirmação explícita (`Medium` sem `alwaysAllow` ou `High`)
+    /// - ferramentas `RiskLevel::Medium` podem executar com `RoutinePreAuth` escopado à impressão
+    ///   SHA-256 aprovada da rotina (sem gravar `alwaysAllow` global);
+    /// - ferramentas `RiskLevel::High` ou `Medium` sem `alwaysAllow`/`RoutinePreAuth` válido
     ///   devolvem `UnattendedToolOutcome::NeedsApproval` imediatamente, sem bloquear em `crate::pipe`.
     pub(crate) async fn invoke_tool_unattended(
         &self,
@@ -1231,6 +1269,7 @@ impl MochiRuntime {
         tool_ctx: &ToolContext,
         cancel_rx: watch::Receiver<bool>,
         observer: Option<&dyn RunProgressObserver>,
+        pre_auth: Option<&crate::rotinas::modelo::RoutinePreAuth>,
     ) -> Result<UnattendedToolOutcome, ToolError> {
         let arguments = self.normalizar_argumentos(tool_id, arguments, tool_ctx);
         let prepared = self
@@ -1240,10 +1279,32 @@ impl MochiRuntime {
         let dry_run_summary = prepared.dry_run_summary.clone();
         match self.permissions.preflight(prepared.tool.id, risk) {
             Ok(PreflightDecision::NeedsApproval { .. }) => {
-                Ok(UnattendedToolOutcome::NeedsApproval {
-                    risk,
-                    dry_run_summary,
-                })
+                // "Nada enviado sozinho": RiskLevel::High nunca é autorizado por RoutinePreAuth.
+                let valid_grant = pre_auth.filter(|grant| {
+                    risk == RiskLevel::Medium && grant.matches_tool(prepared.tool.id)
+                });
+                let Some(grant) = valid_grant else {
+                    return Ok(UnattendedToolOutcome::NeedsApproval {
+                        risk,
+                        dry_run_summary,
+                    });
+                };
+                let requester = RoutinePreAuthRequester::new(grant.clone());
+                match self
+                    .authorize_and_execute_prepared(
+                        prepared, arguments, tool_ctx, &requester, cancel_rx, observer,
+                    )
+                    .await
+                {
+                    Ok(outcome) => Ok(UnattendedToolOutcome::Executed(outcome)),
+                    Err(ToolError::PermissionDenied(_)) if self.permissions.status().healthy => {
+                        Ok(UnattendedToolOutcome::NeedsApproval {
+                            risk,
+                            dry_run_summary,
+                        })
+                    }
+                    Err(err) => Err(err),
+                }
             }
             Ok(PreflightDecision::Ready) => {
                 let requester = NoLivePromptRequester::new();
@@ -3234,5 +3295,220 @@ mod tests {
 
         crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
         assert!(runtime.is_paused(&ctx));
+    }
+
+    #[test]
+    fn invoke_tool_unattended_honors_routine_pre_auth_for_medium_without_always_allow_and_blocks_high(
+    ) {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-mochi-preauth-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap_or_default()
+                .as_nanos()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let perm_path = dir.join(permissions::PERMISSIONS_FILE_NAME);
+        std::fs::write(&perm_path, "{\"version\":1,\"alwaysAllow\":[]}\n").unwrap();
+
+        let mut reg = ToolRegistry::new();
+        reg.register_and_enable(ToolDefinition {
+            id: "t_medio_preauth",
+            description: "Ferramenta média de teste",
+            input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
+            risk: RiskLevel::Medium,
+            timeout: Duration::from_secs(2),
+            check_availability: |_| Availability::Available,
+            dry_run: |_| Ok("executar médio".into()),
+            execute: |_, _| Box::pin(async { Ok(json!({"ok": true})) }),
+            verify: |_, _| Ok(()),
+            audit_summary: |_, _| "médio ok".into(),
+        })
+        .unwrap();
+        reg.register_and_enable(ToolDefinition {
+            id: "t_alto_preauth",
+            description: "Ferramenta alta de teste",
+            input_schema: json!({"type":"object","properties":{},"additionalProperties":false}),
+            risk: RiskLevel::High,
+            timeout: Duration::from_secs(2),
+            check_availability: |_| Availability::Available,
+            dry_run: |_| Ok("executar alto".into()),
+            execute: |_, _| Box::pin(async { Ok(json!({"ok": true})) }),
+            verify: |_, _| Ok(()),
+            audit_summary: |_, _| "alto ok".into(),
+        })
+        .unwrap();
+
+        let perms = Arc::new(PermissionEngine::load_from(&perm_path));
+        let runtime = MochiRuntime::new_with_parts(
+            Arc::new(reg),
+            perms.clone(),
+            Arc::new(AuditLog::new_in_memory()),
+        );
+        let ctx = ToolContext::new();
+        let (_tx, cancel_rx) = watch::channel(false);
+
+        let mut rotina = crate::rotinas::modelo::Rotina {
+            id: "rt-mochi-preauth".into(),
+            nome: "PreAuth".into(),
+            passos: vec![
+                crate::rotinas::modelo::Passo {
+                    ferramenta: "t_medio_preauth".into(),
+                    argumentos: json!({}),
+                },
+                crate::rotinas::modelo::Passo {
+                    ferramenta: "t_alto_preauth".into(),
+                    argumentos: json!({}),
+                },
+            ],
+            horario: None,
+            vigia: None,
+            aprovacao: None,
+            aprovada_em_ms: None,
+            ultimo_dia: None,
+            ultima: None,
+            pendente: None,
+        };
+        rotina.aprovacao = Some(rotina.impressao());
+        let grant_medium = rotina.pre_auth_para_passo(0).expect("grant médio");
+        let grant_high = rotina.pre_auth_para_passo(1).expect("grant alto");
+
+        let tokio_rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        tokio_rt.block_on(async {
+            // Sem grant: Medium pede aprovação.
+            let sem_grant = runtime
+                .invoke_tool_unattended(
+                    "t_medio_preauth",
+                    json!({}),
+                    &ctx,
+                    cancel_rx.clone(),
+                    None,
+                    None,
+                )
+                .await
+                .unwrap();
+            assert!(matches!(
+                sem_grant,
+                UnattendedToolOutcome::NeedsApproval {
+                    risk: RiskLevel::Medium,
+                    ..
+                }
+            ));
+
+            // Com grant de outra ferramenta: Medium pede aprovação.
+            let errado = runtime
+                .invoke_tool_unattended(
+                    "t_medio_preauth",
+                    json!({}),
+                    &ctx,
+                    cancel_rx.clone(),
+                    None,
+                    Some(&grant_high),
+                )
+                .await
+                .unwrap();
+            assert!(matches!(
+                errado,
+                UnattendedToolOutcome::NeedsApproval {
+                    risk: RiskLevel::Medium,
+                    ..
+                }
+            ));
+
+            // Com grant válido: Medium executa e NÃO grava alwaysAllow global.
+            let executado = runtime
+                .invoke_tool_unattended(
+                    "t_medio_preauth",
+                    json!({}),
+                    &ctx,
+                    cancel_rx.clone(),
+                    None,
+                    Some(&grant_medium),
+                )
+                .await
+                .unwrap();
+            match executado {
+                UnattendedToolOutcome::Executed(out) => {
+                    assert_eq!(out.risk, RiskLevel::Medium);
+                    assert_eq!(out.decision, PermissionDecision::AllowedOnce);
+                }
+                other => panic!("esperava Executed, obteve {other:?}"),
+            }
+            assert!(
+                perms.status().always_allow.is_empty(),
+                "RoutinePreAuth nunca pode mutar alwaysAllow global"
+            );
+
+            // RiskLevel::High NUNCA passa por RoutinePreAuth ("Nada enviado sozinho").
+            let alto = runtime
+                .invoke_tool_unattended(
+                    "t_alto_preauth",
+                    json!({}),
+                    &ctx,
+                    cancel_rx,
+                    None,
+                    Some(&grant_high),
+                )
+                .await
+                .unwrap();
+            assert!(matches!(
+                alto,
+                UnattendedToolOutcome::NeedsApproval {
+                    risk: RiskLevel::High,
+                    ..
+                }
+            ));
+        });
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn guard_routine_pre_auth_never_bypasses_high_risk_needs_approval() {
+        let src = include_str!("mod.rs").replace("\r\n", "\n");
+        let prod = src
+            .split("#[cfg(test)]\nmod tests {")
+            .next()
+            .expect("seção de produção de mochi/mod.rs");
+
+        // `invoke_tool_unattended` exige explicitamente `risk == RiskLevel::Medium` antes de usar RoutinePreAuth.
+        let fn_start = prod
+            .find("pub(crate) async fn invoke_tool_unattended(")
+            .expect("invoke_tool_unattended presente");
+        let fn_rest = &prod[fn_start..];
+        let fn_end = fn_rest
+            .find("\n    /// Executa a ferramenta usando `TauriApprovalRequester`")
+            .unwrap_or(fn_rest.len());
+        let fn_body = &fn_rest[..fn_end];
+        assert!(
+            fn_body.contains("risk == RiskLevel::Medium"),
+            "invoke_tool_unattended deve restringir RoutinePreAuth exclusivamente a RiskLevel::Medium"
+        );
+        assert!(
+            !fn_body.contains("RiskLevel::High =>"),
+            "invoke_tool_unattended não pode autorizar RiskLevel::High"
+        );
+
+        // `RoutinePreAuthRequester` também exige `prompt.risk == RiskLevel::Medium` e nunca usa `AllowAlways`.
+        let req_start = prod
+            .find("impl ApprovalRequester for RoutinePreAuthRequester")
+            .expect("RoutinePreAuthRequester presente");
+        let req_rest = &prod[req_start..];
+        let req_end = req_rest.find("\nstruct ").unwrap_or(req_rest.len());
+        let req_body = &req_rest[..req_end];
+        assert!(
+            req_body.contains("prompt.risk == RiskLevel::Medium"),
+            "RoutinePreAuthRequester deve validar prompt.risk == RiskLevel::Medium"
+        );
+        assert!(
+            !req_body.contains("AllowAlways"),
+            "RoutinePreAuthRequester nunca pode retornar AllowAlways"
+        );
     }
 }
