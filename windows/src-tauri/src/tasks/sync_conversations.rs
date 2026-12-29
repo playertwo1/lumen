@@ -111,6 +111,10 @@ impl ConversationTurnSyncStore {
         }
     }
 
+    pub fn reload_from_disk(&mut self) {
+        *self = Self::load_at(&self.dir);
+    }
+
     fn persist(&self) -> Result<(), String> {
         persist_json_state(&self.dir, CONVERSATIONS_SYNC_FILENAME, &self.state)
     }
@@ -148,7 +152,6 @@ impl ConversationTurnSyncStore {
         Ok(true)
     }
 
-    #[allow(dead_code)]
     pub fn list_for_character(&self, character_id: &str) -> Vec<SyncedConversationTurn> {
         let mut out: Vec<_> = self
             .state
@@ -189,6 +192,10 @@ impl EntityHandler for ConversationTurnSyncHandler {
 
     fn on_room_changed(&self, room: &str) -> Result<(), String> {
         self.store.lock().unwrap().on_room_changed(room)
+    }
+
+    fn reload_from_disk(&self) {
+        self.store.lock().unwrap().reload_from_disk();
     }
 }
 
