@@ -2459,9 +2459,9 @@ Notas: sem leitura";
 
     #[test]
     fn falas_static_guard_no_tools_strict_json_no_timers_and_no_raw_text_logs() {
-        let code = include_str!("falas.rs")
-            .split("\n#[cfg(test)]\nmod tests")
-            .next()
+        let src = include_str!("falas.rs").replace("\r\n", "\n");
+        let (code, _) = src
+            .split_once("\n#[cfg(test)]\nmod tests")
             .expect("trecho de produção");
         // Nenhuma definição ou execução de ferramenta, nem downgrade de RiskLevel.
         for banned in [
