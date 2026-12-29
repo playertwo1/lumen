@@ -792,6 +792,9 @@ fn solicitar_confirmacao_passo_com(
     agora_ms: i64,
     entrega_inicial: Entrega,
 ) -> (String, Option<(Canal, ConfirmacaoPassoEvento)>) {
+    if m.pausada || m.cancelada {
+        return (String::new(), None);
+    }
     let motivo = motivo_do_passo(motivo, passo);
     let imp = missao::impressao(m);
     let versao = u64::from(m.versao);
@@ -927,15 +930,20 @@ pub(crate) fn consumir_confirmacao_passo(
     consumir_confirmacao_passo_em(&mut broker, missao_id, passo_id, impressao_atual)
 }
 
+fn limpar_confirmacoes_missao_em(state: &mut BrokerState, missao_id: &str) {
+    state
+        .passos_confirmados
+        .retain(|(id, _, _)| id != missao_id);
+    state
+        .confirmacoes_de_passo
+        .retain(|_, conf| conf.missao_id != missao_id);
+    state.passos_sem_canal.remove(missao_id);
+}
+
 /// Remove confirmações pendentes ou já concedidas de uma missão (ex.: ao pausar ou cancelar).
 pub(crate) fn limpar_confirmacoes_missao(missao_id: &str) {
     let mut broker = lock();
-    broker
-        .passos_confirmados
-        .retain(|(id, _, _)| id != missao_id);
-    broker
-        .confirmacoes_de_passo
-        .retain(|_, conf| conf.missao_id != missao_id);
+    limpar_confirmacoes_missao_em(&mut broker, missao_id);
 }
 
 /// Registra no núcleo um aviso de aprovação de missão entregue por `canal` e guarda o vínculo com a
@@ -1328,11 +1336,12 @@ pub(crate) struct RespostaDoCanal<'a> {
     pub agora_ms: i64,
 }
 
-/// Aplica a resposta do dono a um aviso de missão. Confere, nesta ordem: o aviso existe e pertence a
-/// uma missão; a versão do pedido e a da missão batem; o aviso não venceu; o canal pode responder e
-/// aprovar (`canais::aceitar_resposta`). Só a primeira resposta válida vale; as seguintes são ignoradas.
-/// Aprovar passa por `missao::aprovar` com a impressão vista, e só a missão do aviso muda. Recusar não
-/// altera a missão. Devolve a decisão e a foto a gravar, se a missão mudou.
+/// Aplica a resposta do dono a um aviso de missão ou confirmação de passo. Confere, nesta ordem: o
+/// aviso existe e pertence a uma missão; a versão do pedido e a da missão batem; o aviso não venceu;
+/// o canal pode responder e aprovar (`canais::aceitar_resposta`). Só a primeira resposta válida vale;
+/// as seguintes são ignoradas. Aprovar passa por `missao::aprovar` com a impressão vista, e só a
+/// missão do aviso muda. Recusar aviso de missão não altera a missão; recusar confirmação de passo
+/// pausa a missão e limpa pedidos abertos dela. Devolve a decisão e a foto a gravar, se a missão mudou.
 pub(crate) fn aplicar_resposta(
     state: &mut BrokerState,
     missoes: &mut Missoes,
@@ -1393,12 +1402,21 @@ pub(crate) fn aplicar_resposta(
         };
         let aceite =
             canais::aceitar_resposta(&mut state.canais, &resposta, &aviso, perm, pedido.agora_ms);
-        if aceite == Aceite::Efeito && pedido.decisao == Decisao::Aprovar {
-            state.passos_confirmados.insert((
-                conf.missao_id,
-                conf.passo_id,
-                conf.impressao_esperada,
-            ));
+        if aceite == Aceite::Efeito {
+            match pedido.decisao {
+                Decisao::Aprovar => {
+                    state.passos_confirmados.insert((
+                        conf.missao_id,
+                        conf.passo_id,
+                        conf.impressao_esperada,
+                    ));
+                }
+                Decisao::Recusar => {
+                    limpar_confirmacoes_missao_em(state, &conf.missao_id);
+                    let foto = missoes.pausar(&conf.missao_id).ok().flatten();
+                    return (aceite, foto);
+                }
+            }
         }
         return (aceite, None);
     }
@@ -7123,5 +7141,209 @@ mod tests {
             true,
         );
         assert!(matches!(decisao, missao::Decisao::Negar(_)));
+    }
+
+    #[test]
+    fn recusar_passo_pausa_missao_limpa_pendencias_e_bloqueia_novo_aviso_ate_retomar() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-broker-recusa-passo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(dir.clone());
+        let mut reg_a = registro_sintetico("ms-rec-a", 1);
+        let imp_a = missao::impressao(&reg_a.missao);
+        missao::aprovar(&mut reg_a.missao, &imp_a).unwrap();
+        let mut reg_b = registro_sintetico("ms-rec-b", 1);
+        let imp_b = missao::impressao(&reg_b.missao);
+        missao::aprovar(&mut reg_b.missao, &imp_b).unwrap();
+        missoes.adicionar(reg_a);
+        missoes.adicionar(reg_b);
+
+        let perm = permissoes::PADRAO.permissoes();
+        let sit = canais::Situacao::default();
+        let avail = tudo_disponivel();
+
+        let m_a = missoes.registros()[0].missao.clone();
+        let m_b = missoes.registros()[1].missao.clone();
+        let (oc_a, desp_a) = solicitar_confirmacao_passo_com(
+            &mut state,
+            &m_a,
+            &m_a.passos[0],
+            "Confirmar passo A",
+            false,
+            &sit,
+            &perm,
+            avail,
+            1_000,
+            Entrega::Ok,
+        );
+        assert!(desp_a.is_some());
+        let (oc_b, desp_b) = solicitar_confirmacao_passo_com(
+            &mut state,
+            &m_b,
+            &m_b.passos[0],
+            "Confirmar passo B",
+            false,
+            &sit,
+            &perm,
+            avail,
+            1_000,
+            Entrega::Ok,
+        );
+        assert!(desp_b.is_some());
+        state.passos_sem_canal.insert("ms-rec-a".into());
+        state.passos_sem_canal.insert("ms-rec-b".into());
+        state
+            .passos_confirmados
+            .insert(("ms-rec-a".into(), "p0".into(), imp_a.clone()));
+
+        // Recusa pelo Hub pausa a missão, devolve foto persistível e limpa apenas ms-rec-a.
+        let (aceite, foto) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(Canal::Hub, &oc_a, 1, Decisao::Recusar, None, 2_000),
+            &perm,
+        );
+        assert_eq!(aceite, Aceite::Efeito);
+        let foto = foto.expect("recusar passo deve devolver FotoMissoes com pausa");
+        assert!(missoes.registros()[0].missao.pausada);
+        assert!(!missoes.registros()[1].missao.pausada);
+        assert!(foto.gravar());
+
+        // A pausa persiste no disco após recarga.
+        let recarregadas = Missoes::carregar(dir.clone());
+        assert!(
+            recarregadas
+                .registros()
+                .iter()
+                .find(|r| r.missao.id == "ms-rec-a")
+                .unwrap()
+                .missao
+                .pausada
+        );
+
+        // Pendências e fila sem canal de ms-rec-a foram limpas; ms-rec-b segue intacta.
+        assert!(!state.confirmacoes_de_passo.contains_key(&oc_a));
+        assert!(state.confirmacoes_de_passo.contains_key(&oc_b));
+        assert!(!state.passos_sem_canal.contains("ms-rec-a"));
+        assert!(state.passos_sem_canal.contains("ms-rec-b"));
+        assert!(!state
+            .passos_confirmados
+            .iter()
+            .any(|(id, _, _)| id == "ms-rec-a"));
+
+        // Novo pedido de confirmação para a missão pausada não despacha nada.
+        let m_a_pausada = missoes.registros()[0].missao.clone();
+        let (novo_oc, novo_desp) = solicitar_confirmacao_passo_com(
+            &mut state,
+            &m_a_pausada,
+            &m_a_pausada.passos[0],
+            "Confirmar passo A",
+            false,
+            &sit,
+            &perm,
+            avail,
+            3_000,
+            Entrega::Ok,
+        );
+        assert!(novo_oc.is_empty());
+        assert!(novo_desp.is_none());
+        assert!(!state.passos_sem_canal.contains("ms-rec-a"));
+
+        // Retomar explicitamente volta a permitir confirmação normal do passo.
+        let foto_retomar = missoes
+            .retomar("ms-rec-a")
+            .expect("retomar missão aprovada");
+        assert!(foto_retomar.is_some());
+        let m_a_retomada = missoes.registros()[0].missao.clone();
+        assert!(!m_a_retomada.pausada);
+        let (oc_pos_retomar, desp_pos_retomar) = solicitar_confirmacao_passo_com(
+            &mut state,
+            &m_a_retomada,
+            &m_a_retomada.passos[0],
+            "Confirmar passo A",
+            false,
+            &sit,
+            &perm,
+            avail,
+            4_000,
+            Entrega::Ok,
+        );
+        assert!(!oc_pos_retomar.is_empty());
+        assert!(desp_pos_retomar.is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recusar_passo_pelo_chat_proprio_pausa_e_persiste_sem_permitir_aprovacao() {
+        let dir =
+            std::env::temp_dir().join(format!("lumen-broker-recusa-chat-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(dir.clone());
+        let mut reg = registro_sintetico("ms-chat-step", 1);
+        let imp = missao::impressao(&reg.missao);
+        missao::aprovar(&mut reg.missao, &imp).unwrap();
+        missoes.adicionar(reg);
+
+        let perm = permissoes::PADRAO.permissoes();
+        let fora = canais::Situacao {
+            fora_do_pc: true,
+            ..canais::Situacao::default()
+        };
+        let m = missoes.registros()[0].missao.clone();
+        let (oc, desp) = solicitar_confirmacao_passo_com(
+            &mut state,
+            &m,
+            &m.passos[0],
+            "Confirmar passo no celular",
+            false,
+            &fora,
+            &perm,
+            tudo_disponivel(),
+            1_000,
+            Entrega::Ok,
+        );
+        assert_eq!(desp.unwrap().0, Canal::WhatsAppProprio);
+        state.passos_sem_canal.insert("ms-chat-step".into());
+
+        // Chat próprio continua nunca podendo aprovar o passo.
+        let (tent_aprovar, foto_aprovar) = aplicar_resposta(
+            &mut state,
+            &mut missoes,
+            &pedido_de(
+                Canal::WhatsAppProprio,
+                &oc,
+                1,
+                Decisao::Aprovar,
+                Some(&imp),
+                1_500,
+            ),
+            &perm,
+        );
+        assert!(matches!(tent_aprovar, Aceite::EncaminharAoPc(_)));
+        assert!(foto_aprovar.is_none());
+        assert!(!missoes.registros()[0].missao.pausada);
+
+        // Recusar pelo chat próprio pausa a missão, limpa pendências e persiste no disco.
+        let (aceite, foto) =
+            recusar_pelo_chat_proprio_em(&mut state, &mut missoes, &oc, 1, &perm, 2_000);
+        assert_eq!(aceite, Aceite::Efeito);
+        let foto = foto.expect("recusar passo pelo chat próprio deve devolver foto");
+        assert!(missoes.registros()[0].missao.pausada);
+        assert!(foto.gravar());
+        assert!(state.confirmacoes_de_passo.is_empty());
+        assert!(state.passos_sem_canal.is_empty());
+        assert!(passos_abertos_em(&state, &missoes, false, 3_000).is_empty());
+
+        let recarregadas = Missoes::carregar(dir.clone());
+        assert!(recarregadas.registros()[0].missao.pausada);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -487,6 +487,12 @@ pub async fn executar_missao_com(
             return ResultadoMissao::Parada("Missão removida durante a execução.".into());
         };
         let m = &registro.missao;
+        if m.cancelada {
+            return ResultadoMissao::Parada("A missão foi cancelada.".into());
+        }
+        if m.pausada {
+            return ResultadoMissao::Parada("A missão está pausada.".into());
+        }
         let chave = chave_ocorrencia(m, passo, ctx.janela_atual.as_ref());
         let imp_atual = missao::impressao(m);
 
@@ -802,6 +808,28 @@ fn disparar_missao_com_janela(app: &AppHandle, missao_id: &str, janela: Option<T
     });
 }
 
+fn missoes_elegiveis_na_transicao(
+    missoes: &missao::Missoes,
+    transicao: &TransicaoJanela,
+) -> Vec<String> {
+    missoes
+        .registros()
+        .iter()
+        .filter(|r| {
+            let m = &r.missao;
+            m.modo == Modo::SomenteNaSessao
+                && !m.cancelada
+                && !m.pausada
+                && missao::aprovada(m)
+                && (m.fontes.is_empty()
+                    || m.fontes
+                        .iter()
+                        .any(|f| f.eq_ignore_ascii_case(&transicao.app)))
+        })
+        .map(|r| r.missao.id.clone())
+        .collect()
+}
+
 /// Chamado por `observacao_vigia` quando uma janela autorizada muda durante `Estado::Ativa`.
 /// Aciona missões `Modo::SomenteNaSessao` aprovadas e não pausadas que aceitam esse app.
 pub fn ao_transicionar_janela(app: &AppHandle, transicao: TransicaoJanela) {
@@ -810,22 +838,7 @@ pub fn ao_transicionar_janela(app: &AppHandle, transicao: TransicaoJanela) {
     }
     let elegiveis: Vec<String> = {
         let missoes = missao::trancar();
-        missoes
-            .registros()
-            .iter()
-            .filter(|r| {
-                let m = &r.missao;
-                m.modo == Modo::SomenteNaSessao
-                    && !m.cancelada
-                    && !m.pausada
-                    && missao::aprovada(m)
-                    && (m.fontes.is_empty()
-                        || m.fontes
-                            .iter()
-                            .any(|f| f.eq_ignore_ascii_case(&transicao.app)))
-            })
-            .map(|r| r.missao.id.clone())
-            .collect()
+        missoes_elegiveis_na_transicao(&missoes, &transicao)
     };
     for id in elegiveis {
         disparar_missao_com_janela(app, &id, Some(transicao.clone()));
@@ -1682,5 +1695,119 @@ mod tests {
         )
         .unwrap_err();
         assert_eq!(err, "A pauta não está mais disponível.");
+    }
+
+    #[test]
+    fn recusar_passo_pausa_missao_e_transicao_de_janela_nao_repede_ate_retomar() {
+        let arm = ArmazenamentoMemoria::com(missao_leitura_e_escrita());
+        let portao = PortaoMemoria::novo();
+        let perm = PermissoesFixas {
+            permitidas: vec!["pagina_ler".into(), "editor_inserir".into()],
+        };
+        let exec = ExecutorFake::com(vec![ResultadoPasso::Confirmado, ResultadoPasso::Confirmado]);
+        let ctx = ctx_sessao_ativa();
+        let transicao = ctx.janela_atual.clone().unwrap();
+
+        // Antes da recusa, a missão é elegível na transição de janela.
+        assert_eq!(
+            missoes_elegiveis_na_transicao(&arm.missoes.lock().unwrap(), &transicao),
+            vec!["ms-coord-1".to_string()]
+        );
+
+        // p1 (leitura) roda; p2 (escrita) pede confirmação.
+        let r1 = run_async(executar_missao_com(
+            "ms-coord-1",
+            &ctx,
+            &arm,
+            &perm,
+            &portao,
+            &exec,
+            &ReconciliadorPadrao,
+        ));
+        let ResultadoMissao::AguardandoConfirmacao {
+            passo_id,
+            ocorrencia_id,
+            ..
+        } = r1
+        else {
+            panic!("esperava AguardandoConfirmacao, veio {r1:?}");
+        };
+        assert_eq!(passo_id, "p2");
+
+        // Dono recusa o passo: pausa a missão e limpa confirmações abertas.
+        let perm_canal = Permissoes {
+            canais_autorizados: vec![Canal::Hub, Canal::Ilha],
+            aprovacao_habilitada: vec![Canal::Hub, Canal::Ilha],
+            ..Permissoes::default()
+        };
+        let (aceite, foto) = aplicar_resposta(
+            &mut portao.broker.lock().unwrap(),
+            &mut arm.missoes.lock().unwrap(),
+            &RespostaDoCanal {
+                canal: Canal::Ilha,
+                ocorrencia_id: &ocorrencia_id,
+                versao_pedido: 1,
+                decisao: DecisaoCanal::Recusar,
+                impressao_vista: None,
+                agora_ms: 11_000,
+            },
+            &perm_canal,
+        );
+        assert_eq!(aceite, crate::proativo::canais::Aceite::Efeito);
+        assert!(foto.is_some());
+        assert!(arm.carregar("ms-coord-1").unwrap().missao.pausada);
+        assert!(portao
+            .broker
+            .lock()
+            .unwrap()
+            .confirmacoes_de_passo
+            .is_empty());
+
+        // Próxima transição de janela pula a missão pausada e não dispara novo pedido.
+        assert!(
+            missoes_elegiveis_na_transicao(&arm.missoes.lock().unwrap(), &transicao).is_empty()
+        );
+
+        let r_pausada = run_async(executar_missao_com(
+            "ms-coord-1",
+            &ctx,
+            &arm,
+            &perm,
+            &portao,
+            &exec,
+            &ReconciliadorPadrao,
+        ));
+        assert!(matches!(r_pausada, ResultadoMissao::Parada(_)));
+        assert!(portao
+            .broker
+            .lock()
+            .unwrap()
+            .confirmacoes_de_passo
+            .is_empty());
+
+        // Retomar explicitamente devolve elegibilidade na transição e permite novo pedido de passo.
+        arm.missoes
+            .lock()
+            .unwrap()
+            .retomar("ms-coord-1")
+            .expect("retomar missão aprovada");
+        assert_eq!(
+            missoes_elegiveis_na_transicao(&arm.missoes.lock().unwrap(), &transicao),
+            vec!["ms-coord-1".to_string()]
+        );
+
+        let r_retomada = run_async(executar_missao_com(
+            "ms-coord-1",
+            &ctx,
+            &arm,
+            &perm,
+            &portao,
+            &exec,
+            &ReconciliadorPadrao,
+        ));
+        assert!(matches!(
+            r_retomada,
+            ResultadoMissao::AguardandoConfirmacao { passo_id, .. } if passo_id == "p2"
+        ));
     }
 }
