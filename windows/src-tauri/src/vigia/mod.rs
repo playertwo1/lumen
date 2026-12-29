@@ -1428,7 +1428,8 @@ fn vigia_para_aviso<'a>(
     alvo_opaco: Option<&str>,
 ) -> Option<&'a Vigia> {
     vigias.iter().find(|v| {
-        v.kind == Kind::Radar
+        v.enabled
+            && v.kind == Kind::Radar
             && estado::parse_radar_target(&v.target)
                 .ok()
                 .is_some_and(|(id, _)| id == interest_id)
@@ -4272,7 +4273,7 @@ pub fn vigia_update(
     if let Some(ref radar_target) = maybe_radar_target {
         validate_radar_target(radar_target)?;
     }
-    {
+    let purge_radar_queue = {
         let mut rt = runtime();
         let Runtime {
             state,
@@ -4303,6 +4304,10 @@ pub fn vigia_update(
             pr_novos.remove(&id);
             persist(state);
         }
+        changed && maybe_radar_target.is_some()
+    };
+    if purge_radar_queue {
+        purgar_fila_radar_do_vigia(&id);
     }
     agendador::ensure(&app);
     let _ = app.emit("vigia-changed", ());
@@ -4570,7 +4575,8 @@ pub fn vigia_set_enabled(
     enabled: bool,
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
-    change(&app, |state, _| {
+    let mut should_purge_radar = false;
+    let view = change(&app, |state, _| {
         let v = state.vigia_mut(&id).ok_or("vigia não encontrado")?;
         v.enabled = enabled;
         if enabled {
@@ -4578,9 +4584,15 @@ pub fn vigia_set_enabled(
             v.off_by_failures = false;
             v.next_ms = 0;
             v.backoff_until_ms = 0;
+        } else if v.kind == Kind::Radar {
+            should_purge_radar = true;
         }
         Ok(())
-    })
+    })?;
+    if should_purge_radar {
+        purgar_fila_radar_do_vigia(&id);
+    }
+    Ok(view)
 }
 
 #[tauri::command]
@@ -4600,6 +4612,20 @@ pub fn vigia_set_interval(
         v.next_ms = 0;
         Ok(())
     })
+}
+
+fn purgar_fila_radar_do_vigia_em(radar: &mut interesses::Radar, id: &str) -> bool {
+    let alvo = crate::proativo::politica::opaque_target(Some(id));
+    let antes = radar.estado.fila.len();
+    radar
+        .estado
+        .fila
+        .retain(|a| a.alvo_opaco.is_none() || a.alvo_opaco != alvo);
+    radar.estado.fila.len() != antes
+}
+
+fn purgar_fila_radar_do_vigia(id: &str) {
+    interesses::com_radar_mut(|radar| ((), purgar_fila_radar_do_vigia_em(radar, id)));
 }
 
 #[tauri::command]
@@ -4623,15 +4649,7 @@ pub fn vigia_remove(window: WebviewWindow, app: AppHandle, id: String) -> Result
     rt.radar_changes.remove(&id);
     rt.radar_last_text.remove(&id);
     drop(rt);
-    let alvo = crate::proativo::politica::opaque_target(Some(&id));
-    interesses::com_radar_mut(|radar| {
-        let antes = radar.estado.fila.len();
-        radar
-            .estado
-            .fila
-            .retain(|a| a.alvo_opaco.is_none() || a.alvo_opaco != alvo);
-        ((), radar.estado.fila.len() != antes)
-    });
+    purgar_fila_radar_do_vigia(&id);
     Ok(current_view())
 }
 
@@ -8390,5 +8408,421 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         ));
         esquecer_pr_novos(&mut rt, &[pr_pend], &plan.retained_alert_whos);
         assert!(rt.pr_novos.is_empty());
+    }
+
+    #[test]
+    fn radar_desabilitado_purga_fila_e_nao_emite_no_dreno() {
+        use crate::agenda::plano::QUIET;
+        use crate::vigia::interesses::Radar;
+        use crate::web::radar::Perfil;
+
+        let ler_ok = Decisao::Ler {
+            perfil: Perfil::Pessoal,
+        };
+        let t0 = crate::tasks::model::utc_ms_from_local(2026, 12, 15, 10, 0, ZONE);
+        let silencio = Modos {
+            silencio_inicio_min: Some(9 * 60),
+            silencio_fim_min: Some(18 * 60),
+            ..Modos::default()
+        };
+
+        let mut radar = Radar::default();
+        let interest_id = radar.adicionar_do_dono("Lançamento do Parser", t0).unwrap();
+
+        let make_vigia = |id: &str, url: &str| Vigia {
+            id: id.into(),
+            kind: Kind::Radar,
+            target: estado::format_radar_target(&interest_id, url).unwrap(),
+            interval_min: 30,
+            enabled: true,
+            ..Vigia::default()
+        };
+
+        let mut state = State::default();
+        state
+            .vigias
+            .push(make_vigia("vg-r1", "https://a.exemplo.test/release"));
+        state
+            .vigias
+            .push(make_vigia("vg-r2", "https://b.exemplo.test/blog"));
+
+        // Semente inicial.
+        let mut doser = Doser::default();
+        let mut g_init = Gathered::default();
+        for v in &state.vigias {
+            let (rr, _, _, _) = processar_leitura_radar_com_trecho(
+                v,
+                &ler_ok,
+                &Leitura::Ok("Versão 1.0".into()),
+                None,
+                &[],
+                &mut radar,
+                &Modos::default(),
+                Contexto::Normal,
+                t0,
+                ZONE,
+            );
+            g_init.readings.insert(v.id.clone(), Reading::Radar(rr));
+        }
+        motor::tick(
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: t0,
+                zone: ZONE,
+                quiet: QUIET,
+            },
+            &g_init,
+        );
+
+        // Mudança retida em silêncio nos dois vigias.
+        let t1 = t0 + 30 * estado::MIN_MS;
+        for (idx, txt) in ["Versão 2.0 no release", "Versão 2.0 no blog"]
+            .into_iter()
+            .enumerate()
+        {
+            let (rr, _, changed, _) = processar_leitura_radar_com_trecho(
+                &state.vigias[idx],
+                &ler_ok,
+                &Leitura::Ok(txt.into()),
+                Some("Versão 1.0"),
+                &[],
+                &mut radar,
+                &silencio,
+                Contexto::Normal,
+                t1,
+                ZONE,
+            );
+            assert!(changed);
+            assert!(matches!(rr, RadarReading::Comparado { mudou: true, .. }));
+        }
+        assert_eq!(radar.estado.fila.len(), 2);
+
+        // 1) Purga explícita ao desabilitar `vg-r1` remove só o aviso dele e preserva `vg-r2` e legados (`alvo_opaco: None`).
+        let mut aviso_legado = radar.estado.fila[0].clone();
+        aviso_legado.id = "aviso-legado-1".into();
+        aviso_legado.alvo_opaco = None;
+        radar.estado.fila.push(aviso_legado);
+        assert!(purgar_fila_radar_do_vigia_em(&mut radar, "vg-r1"));
+        assert_eq!(radar.estado.fila.len(), 2);
+        let alvo_r1 = crate::proativo::politica::opaque_target(Some("vg-r1"));
+        assert!(radar.estado.fila.iter().all(|a| a.alvo_opaco != alvo_r1));
+        assert!(radar.estado.fila.iter().any(|a| a.alvo_opaco.is_none()));
+
+        // 2) Mesmo se um aviso de `vg-r1` ainda estiver na fila quando `vg-r1` está desabilitado,
+        // `vigia_para_aviso` e `drenar_radar_para_saida` descartam sem emitir.
+        let t2 = t1 + 30 * estado::MIN_MS;
+        let (_, _, changed, _) = processar_leitura_radar_com_trecho(
+            &state.vigias[0],
+            &ler_ok,
+            &Leitura::Ok("Versão 3.0 no release".into()),
+            Some("Versão 2.0 no release"),
+            &[],
+            &mut radar,
+            &silencio,
+            Contexto::Normal,
+            t2,
+            ZONE,
+        );
+        assert!(changed);
+        state.vigias[0].enabled = false;
+        assert!(vigia_para_aviso(&state.vigias, &interest_id, alvo_r1.as_deref()).is_none());
+
+        // O aviso legado (`alvo_opaco: None`) continua associado ao outro vigia habilitado (`vg-r2`).
+        assert_eq!(
+            vigia_para_aviso(&state.vigias, &interest_id, None).map(|v| v.id.as_str()),
+            Some("vg-r2")
+        );
+
+        let mut out = Out::default();
+        assert!(drenar_radar_para_saida(
+            &mut radar,
+            &state.vigias,
+            &mut doser,
+            &Modos::default(),
+            Contexto::Normal,
+            t2 + 60_000,
+            ZONE,
+            QUIET,
+            &mut out,
+        ));
+        assert!(
+            out.released.iter().all(|p| p.who != "vg-r1"),
+            "vigia desabilitado não pode emitir aviso retido"
+        );
+        assert!(
+            out.released.iter().any(|p| p.who == "vg-r2"),
+            "vigia habilitado no mesmo interesse continua emitindo"
+        );
+        assert!(radar.estado.fila.is_empty());
+
+        // 3) Quando todos os vigias do interesse estão desabilitados, aviso legado também é descartado.
+        let t3 = t2 + 3 * 3_600_000;
+        let (_, _, _, _) = processar_leitura_radar_com_trecho(
+            &state.vigias[1],
+            &ler_ok,
+            &Leitura::Ok("Versão 4.0 no blog".into()),
+            Some("Versão 2.0 no blog"),
+            &[],
+            &mut radar,
+            &silencio,
+            Contexto::Normal,
+            t3,
+            ZONE,
+        );
+        assert_eq!(radar.estado.fila.len(), 1);
+        radar.estado.fila[0].alvo_opaco = None;
+        state.vigias[1].enabled = false;
+
+        let mut out_todos_desligados = Out::default();
+        assert!(drenar_radar_para_saida(
+            &mut radar,
+            &state.vigias,
+            &mut doser,
+            &Modos::default(),
+            Contexto::Normal,
+            t3 + 60_000,
+            ZONE,
+            QUIET,
+            &mut out_todos_desligados,
+        ));
+        assert!(out_todos_desligados.released.is_empty());
+        assert!(radar.estado.fila.is_empty());
+    }
+
+    #[test]
+    fn radar_edicao_url_ou_trecho_purga_fila_e_evita_alerta_fantasma_sem_trecho() {
+        use crate::agenda::plano::QUIET;
+        use crate::vigia::interesses::Radar;
+        use crate::web::radar::Perfil;
+
+        let ler_ok = Decisao::Ler {
+            perfil: Perfil::Pessoal,
+        };
+        let t0 = crate::tasks::model::utc_ms_from_local(2026, 12, 15, 10, 0, ZONE);
+        let silencio = Modos {
+            silencio_inicio_min: Some(9 * 60),
+            silencio_fim_min: Some(18 * 60),
+            ..Modos::default()
+        };
+
+        let mut radar = Radar::default();
+        let interest_id = radar.adicionar_do_dono("Notas de Versão", t0).unwrap();
+        let url_antiga = "https://a.exemplo.test/v1";
+        let url_nova = "https://a.exemplo.test/v2";
+        let url_outro = "https://b.exemplo.test/blog";
+
+        let mut state = State::default();
+        state.vigias.push(Vigia {
+            id: "vg-r1".into(),
+            kind: Kind::Radar,
+            target: estado::format_radar_target(&interest_id, url_antiga).unwrap(),
+            interval_min: 30,
+            enabled: true,
+            ..Vigia::default()
+        });
+        state.vigias.push(Vigia {
+            id: "vg-r2".into(),
+            kind: Kind::Radar,
+            target: estado::format_radar_target(&interest_id, url_outro).unwrap(),
+            interval_min: 30,
+            enabled: true,
+            ..Vigia::default()
+        });
+
+        // Semente inicial.
+        let mut doser = Doser::default();
+        let mut g_init = Gathered::default();
+        for v in &state.vigias {
+            let (rr, _, _, _) = processar_leitura_radar_com_trecho(
+                v,
+                &ler_ok,
+                &Leitura::Ok("Versão 1.0".into()),
+                None,
+                &[],
+                &mut radar,
+                &Modos::default(),
+                Contexto::Normal,
+                t0,
+                ZONE,
+            );
+            g_init.readings.insert(v.id.clone(), Reading::Radar(rr));
+        }
+        motor::tick(
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: t0,
+                zone: ZONE,
+                quiet: QUIET,
+            },
+            &g_init,
+        );
+
+        // Enfileira mudança em silêncio nos dois vigias e guarda metadados em radar_changes.
+        let t1 = t0 + 30 * estado::MIN_MS;
+        let mut radar_changes = HashMap::new();
+        for (idx, (url, txt)) in [
+            (url_antiga, "Versão 2.0 antiga"),
+            (url_outro, "Versão 2.0 no blog"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let (_, _, changed, trecho) = processar_leitura_radar_com_trecho(
+                &state.vigias[idx],
+                &ler_ok,
+                &Leitura::Ok(txt.into()),
+                Some("Versão 1.0"),
+                &[],
+                &mut radar,
+                &silencio,
+                Contexto::Normal,
+                t1,
+                ZONE,
+            );
+            assert!(changed);
+            radar_changes.insert(
+                state.vigias[idx].id.clone(),
+                RadarChangeMeta {
+                    source_url: url.into(),
+                    excerpt: trecho.unwrap_or_default(),
+                    lido_em_ms: t1,
+                },
+            );
+        }
+        assert_eq!(radar.estado.fila.len(), 2);
+
+        // Edita a URL de `vg-r1`: limpa radar_changes e purga a fila do Radar apenas para `vg-r1`.
+        let mut ci = HashMap::new();
+        let novo_target = estado::format_radar_target(&interest_id, url_nova).unwrap();
+        let changed_url = apply_update_with_radar_validator(
+            &mut state,
+            &mut ci,
+            "vg-r1",
+            &novo_target,
+            None,
+            None,
+            None,
+            None,
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(changed_url);
+        radar_changes.remove("vg-r1");
+        assert!(purgar_fila_radar_do_vigia_em(&mut radar, "vg-r1"));
+        assert_eq!(radar.estado.fila.len(), 1);
+
+        // Ao drenar, apenas `vg-r2` é liberado — nenhum alerta fantasma para `url_nova` com excerpt: None.
+        let mut out = Out::default();
+        assert!(drenar_radar_para_saida(
+            &mut radar,
+            &state.vigias,
+            &mut doser,
+            &Modos::default(),
+            Contexto::Normal,
+            t1 + 60_000,
+            ZONE,
+            QUIET,
+            &mut out,
+        ));
+        assert_eq!(out.released.len(), 1);
+        assert_eq!(out.released[0].who, "vg-r2");
+        let mut pr_novos = HashMap::new();
+        let lines = alert_lines_from_parts(
+            &out.released,
+            &state.vigias,
+            &ci,
+            &radar_changes,
+            &mut pr_novos,
+            |id| radar.tema_por_id(id).map(str::to_string),
+        );
+        assert_eq!(lines.len(), 1);
+        match &lines[0] {
+            AlertLine::Radar {
+                source_url,
+                excerpt,
+                ..
+            } => {
+                assert_eq!(source_url.as_deref(), Some(url_outro));
+                assert!(excerpt.is_some());
+            }
+            outra => panic!("esperava AlertLine::Radar só de vg-r2, veio {outra:?}"),
+        }
+
+        // Re-semeia `vg-r1` na nova URL, depois enfileira mudança retida e edita apenas `radar_trecho`.
+        let t2 = t1 + 3 * 3_600_000;
+        let (rr_seed, _, _, _) = processar_leitura_radar_com_trecho(
+            &state.vigias[0],
+            &ler_ok,
+            &Leitura::Ok("Seção A: 1.0".into()),
+            None,
+            &[],
+            &mut radar,
+            &Modos::default(),
+            Contexto::Normal,
+            t2,
+            ZONE,
+        );
+        let mut g_reseed = Gathered::default();
+        g_reseed
+            .readings
+            .insert("vg-r1".into(), Reading::Radar(rr_seed));
+        motor::tick(
+            &mut state,
+            &mut doser,
+            &Env {
+                now_ms: t2,
+                zone: ZONE,
+                quiet: QUIET,
+            },
+            &g_reseed,
+        );
+
+        let t3 = t2 + 30 * estado::MIN_MS;
+        let (_, _, changed, _) = processar_leitura_radar_com_trecho(
+            &state.vigias[0],
+            &ler_ok,
+            &Leitura::Ok("Seção A: 1.0\nSeção B: 2.0".into()),
+            Some("Seção A: 1.0"),
+            &[],
+            &mut radar,
+            &silencio,
+            Contexto::Normal,
+            t3,
+            ZONE,
+        );
+        assert!(changed);
+        assert_eq!(radar.estado.fila.len(), 1);
+
+        let changed_trecho = apply_update_with_radar_validator(
+            &mut state,
+            &mut ci,
+            "vg-r1",
+            &novo_target,
+            None,
+            None,
+            None,
+            Some("Seção B"),
+            |_| Ok(()),
+        )
+        .unwrap();
+        assert!(changed_trecho);
+        assert!(purgar_fila_radar_do_vigia_em(&mut radar, "vg-r1"));
+        assert!(radar.estado.fila.is_empty());
+
+        let mut out_trecho = Out::default();
+        assert!(!drenar_radar_para_saida(
+            &mut radar,
+            &state.vigias,
+            &mut doser,
+            &Modos::default(),
+            Contexto::Normal,
+            t3 + 60_000,
+            ZONE,
+            QUIET,
+            &mut out_trecho,
+        ));
+        assert!(out_trecho.released.is_empty());
     }
 }
