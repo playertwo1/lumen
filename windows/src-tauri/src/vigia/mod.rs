@@ -46,7 +46,7 @@ use self::resumo::{
 };
 use crate::agenda::plano::{day_after, Quiet};
 use crate::proativo::broker::{self, Surface};
-use crate::proativo::dose::{Clock, Doser, SystemClock};
+use crate::proativo::dose::{Clock, Doser, Due, SystemClock};
 use crate::proativo::estado::hash_id;
 use crate::proativo::silencio::{Contexto, Modos};
 use crate::tasks::model::{bucket_for, local_parts_at, TodoBucket, TODO_TIME_ZONE};
@@ -1438,9 +1438,163 @@ fn vigia_para_aviso<'a>(
     })
 }
 
+const DOSE_KEY_PEND: &str = "pend:";
+const DOSE_KEY_RADAR: &str = "radar:";
+
+fn podar_orfaos_radar(radar: &mut interesses::Radar, vigias: &[Vigia]) {
+    let mut fila = std::mem::take(&mut radar.estado.fila);
+    fila.retain(|a| {
+        radar.id_por_assunto(&a.assunto).is_some_and(|interest_id| {
+            vigia_para_aviso(vigias, &interest_id, a.alvo_opaco.as_deref()).is_some()
+        })
+    });
+    radar.estado.fila = fila;
+}
+
+/// Um ciclo periódico completo: avalia os vigias/resumo/compromissos e os avisos elegíveis do
+/// radar, envia ambos num único lote ao `Doser::release` (com chaves em espaços distintos para
+/// evitar colisão) e só reenfileira no radar os avisos que o `Doser` segurou.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn tick_com_radar(
+    state: &mut State,
+    radar: &mut interesses::Radar,
+    doser: &mut Doser,
+    env: &Env,
+    fontes: &dyn Fontes,
+    modos: &Modos,
+    contexto: Contexto,
+) -> (Out, bool) {
+    let prep = motor::prepare_tick(state, env, fontes);
+    let fila_antes = radar.estado.fila.len();
+    let lote_radar = if fila_antes > 0 {
+        podar_orfaos_radar(radar, &state.vigias);
+        if radar.estado.fila.is_empty() {
+            radar::LoteRadar::default()
+        } else {
+            let (_, _, _, hour, min) = local_parts_at(env.now_ms, env.zone);
+            let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
+            crate::proativo::politica::with_policy(|policy| {
+                radar.preparar_lote_com_preferencia(
+                    modos,
+                    contexto,
+                    env.now_ms,
+                    minuto,
+                    |alvo_opaco| {
+                        policy.inferred_preference(
+                            crate::proativo::politica::AlertType::Vigia,
+                            alvo_opaco,
+                            env.now_ms,
+                        )
+                    },
+                )
+            })
+        }
+    } else {
+        radar::LoteRadar::default()
+    };
+
+    let mut combined_due: Vec<Due> = Vec::with_capacity(prep.due().len() + lote_radar.len());
+    for d in prep.due() {
+        combined_due.push(Due {
+            key: format!("{DOSE_KEY_PEND}{}", d.key),
+            kind: d.kind,
+        });
+    }
+    for d in lote_radar.due() {
+        combined_due.push(Due {
+            key: format!("{DOSE_KEY_RADAR}{}", d.key),
+            kind: d.kind,
+        });
+    }
+
+    let release = doser.release(combined_due, env.now_ms, env.zone, env.quiet);
+    let mut pend_go: Vec<&str> = Vec::new();
+    let mut radar_go: Vec<&str> = Vec::new();
+    for d in release.now.iter().chain(release.group.iter()) {
+        if let Some(k) = d.key.strip_prefix(DOSE_KEY_PEND) {
+            pend_go.push(k);
+        } else if let Some(k) = d.key.strip_prefix(DOSE_KEY_RADAR) {
+            radar_go.push(k);
+        }
+    }
+
+    let mut out = motor::finish_tick(state, prep, &pend_go, env.now_ms);
+    let liberados = radar.concluir_lote(lote_radar, &radar_go);
+    for (chave, assunto_id, alvo_opaco) in liberados {
+        let Some(interest_id) = radar.id_por_assunto(&assunto_id) else {
+            continue;
+        };
+        let Some(v) = vigia_para_aviso(&state.vigias, &interest_id, alvo_opaco.as_deref()) else {
+            continue;
+        };
+        out.released.push(Pend {
+            key: chave,
+            what: What::Alert,
+            who: v.id.clone(),
+            at_ms: env.now_ms,
+            start_ms: 0,
+        });
+        out.fired.push((v.id.clone(), Kind::Radar));
+    }
+
+    let radar_changed = radar.estado.fila.len() != fila_antes;
+    (out, radar_changed)
+}
+
+/// Drena diretamente da fila do radar apenas os avisos do vigia `vigia_id` solicitado em uma
+/// checagem manual ("Verificar agora"), contornando o `Doser` (silêncio e agrupamento de 2 h)
+/// como `apply_manual_check` faz para os demais tipos de vigia, sem drenar outros vigias retidos.
+pub(crate) fn drenar_radar_manual_para_saida(
+    radar: &mut interesses::Radar,
+    vigias: &[Vigia],
+    vigia_id: &str,
+    now_ms: i64,
+    out: &mut Out,
+) -> bool {
+    if radar.estado.fila.is_empty() {
+        return false;
+    }
+    let Some(alvo_vigia) = vigias
+        .iter()
+        .find(|v| v.id == vigia_id && v.kind == Kind::Radar)
+    else {
+        return false;
+    };
+    let Ok((target_interest_id, _)) = estado::parse_radar_target(&alvo_vigia.target) else {
+        return false;
+    };
+    let target_alvo_opaco = crate::proativo::politica::opaque_target(Some(&alvo_vigia.id));
+    let mut restantes = Vec::with_capacity(radar.estado.fila.len());
+    let mut drenou = false;
+    for aviso in std::mem::take(&mut radar.estado.fila) {
+        let pertence = radar
+            .id_por_assunto(&aviso.assunto)
+            .is_some_and(|iid| iid == target_interest_id)
+            && aviso
+                .alvo_opaco
+                .as_deref()
+                .is_none_or(|alvo| target_alvo_opaco.as_deref() == Some(alvo));
+        if pertence {
+            out.released.push(Pend {
+                key: aviso.id,
+                what: What::Alert,
+                who: alvo_vigia.id.clone(),
+                at_ms: now_ms,
+                start_ms: 0,
+            });
+            out.fired.push((alvo_vigia.id.clone(), Kind::Radar));
+            drenou = true;
+        } else {
+            restantes.push(aviso);
+        }
+    }
+    radar.estado.fila = restantes;
+    drenou
+}
+
 /// Drena avisos prontos de `EstadoRadar.fila` usando `vigia::radar::soltar` e injeta os itens
 /// liberados em `out.released` e `out.fired` para entrega pelo `proativo::broker`.
-#[allow(clippy::too_many_arguments)]
+#[allow(dead_code, clippy::too_many_arguments)]
 pub(crate) fn drenar_radar_para_saida(
     radar: &mut interesses::Radar,
     vigias: &[Vigia],
@@ -2170,22 +2324,9 @@ pub(crate) async fn cycle(app: &AppHandle) -> Option<u64> {
             quiet,
         };
         let out = broker::with_doser(|doser| {
-            let mut out = motor::tick(state, doser, &env, &gathered);
             interesses::com_radar_mut(|radar| {
-                let changed = drenar_radar_para_saida(
-                    radar,
-                    &state.vigias,
-                    doser,
-                    &modos,
-                    contexto,
-                    now,
-                    ZONE,
-                    quiet,
-                    &mut out,
-                );
-                ((), changed)
-            });
-            out
+                tick_com_radar(state, radar, doser, &env, &gathered, &modos, contexto)
+            })
         });
         ci.extend(gathered.ci.clone());
         radar_status.extend(gathered.radar_status.clone());
@@ -4518,9 +4659,6 @@ pub async fn vigia_check_now(
             crate::ajudantes::ao_ler_ci(&app, vec![(snapshot.target.clone(), info.clone())]);
         }
     }
-    let quiet = crate::proativo::quiet();
-    let modos = crate::proativo::silencio::modos_no_app();
-    let contexto = crate::proativo::silencio::contexto_atual();
     let out = {
         let mut rt = runtime();
         let Runtime {
@@ -4529,27 +4667,16 @@ pub async fn vigia_check_now(
             radar_status,
             ..
         } = &mut *rt;
-        let (_, mut out) =
+        let (res, mut out) =
             apply_manual_check(state, ci, &id, &snapshot.target, reading, ci_info, now)?;
         if let Some(st) = radar_st {
             radar_status.insert(id.clone(), st);
         }
-        if matches!(snapshot.kind, Kind::Radar) {
-            broker::with_doser(|doser| {
-                interesses::com_radar_mut(|radar| {
-                    let changed = drenar_radar_para_saida(
-                        radar,
-                        &state.vigias,
-                        doser,
-                        &modos,
-                        contexto,
-                        now,
-                        ZONE,
-                        quiet,
-                        &mut out,
-                    );
-                    ((), changed)
-                });
+        if matches!(snapshot.kind, Kind::Radar) && res != Res::Skipped {
+            interesses::com_radar_mut(|radar| {
+                let changed =
+                    drenar_radar_manual_para_saida(radar, &state.vigias, &id, now, &mut out);
+                ((), changed)
             });
         }
         if out.changed {
@@ -8390,5 +8517,321 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         ));
         esquecer_pr_novos(&mut rt, &[pr_pend], &plan.retained_alert_whos);
         assert!(rt.pr_novos.is_empty());
+    }
+
+    #[test]
+    fn tick_com_radar_solta_sugestao_comum_e_radar_no_mesmo_lote_do_doser() {
+        use crate::agenda::plano::QUIET;
+        use crate::proativo::dose::Doser;
+        use crate::vigia::interesses::Radar;
+        use crate::web::radar::Perfil;
+
+        let t0 = crate::tasks::model::utc_ms_from_local(2026, 12, 15, 10, 0, ZONE);
+        let mut radar = Radar::default();
+        let interest_id = radar.adicionar_do_dono("Lançamento do Parser", t0).unwrap();
+        let radar_target =
+            estado::format_radar_target(&interest_id, "https://exemplo.test/notas").unwrap();
+        let mut state = State::default();
+        state.vigias.push(Vigia {
+            id: "vg-ci-1".into(),
+            kind: Kind::Ci,
+            target: "dono/repo".into(),
+            interval_min: 30,
+            enabled: true,
+            ..Vigia::default()
+        });
+        state.vigias.push(Vigia {
+            id: "vg-radar-1".into(),
+            kind: Kind::Radar,
+            target: radar_target,
+            interval_min: 30,
+            enabled: true,
+            ..Vigia::default()
+        });
+        let modos = Modos::default();
+        let ler_ok = Decisao::Ler {
+            perfil: Perfil::Pessoal,
+        };
+        let mut doser = Doser::default();
+
+        // Ciclo 0: referência inicial silenciosa para CI (verde) e Radar (versão 1.0).
+        let (rr0, _, _, _) = processar_leitura_radar_com_trecho(
+            &state.vigias[1],
+            &ler_ok,
+            &Leitura::Ok("Versão 1.0".into()),
+            None,
+            &[],
+            &mut radar,
+            &modos,
+            Contexto::Normal,
+            t0,
+            ZONE,
+        );
+        let mut g0 = Gathered::default();
+        g0.readings.insert(
+            "vg-ci-1".into(),
+            Reading::Ci(CiInfo {
+                state: CiState::Passed,
+                run_key: "ci-1".into(),
+                sha: "aaa1111".into(),
+                workflow: "CI".into(),
+                ..CiInfo::unknown()
+            }),
+        );
+        g0.readings.insert("vg-radar-1".into(), Reading::Radar(rr0));
+        let (out0, changed0) = tick_com_radar(
+            &mut state,
+            &mut radar,
+            &mut doser,
+            &Env {
+                now_ms: t0,
+                zone: ZONE,
+                quiet: QUIET,
+            },
+            &g0,
+            &modos,
+            Contexto::Normal,
+        );
+        assert!(out0.released.is_empty());
+        assert!(!changed0);
+
+        // Ciclo 1 (+30 min): CI falha (DoseKind::Suggestion) E Radar muda (DoseKind::Suggestion).
+        // Ambos precisam sair juntos no mesmo lote único do Doser.
+        let t1 = t0 + 30 * estado::MIN_MS;
+        let (rr1, _, changed_read, _) = processar_leitura_radar_com_trecho(
+            &state.vigias[1],
+            &ler_ok,
+            &Leitura::Ok("Versão 2.0".into()),
+            Some("Versão 1.0"),
+            &[],
+            &mut radar,
+            &modos,
+            Contexto::Normal,
+            t1,
+            ZONE,
+        );
+        assert!(changed_read);
+        assert_eq!(radar.estado.fila.len(), 1);
+        let mut g1 = Gathered::default();
+        g1.readings.insert(
+            "vg-ci-1".into(),
+            Reading::Ci(CiInfo {
+                state: CiState::Failed,
+                run_key: "ci-2".into(),
+                sha: "bbb2222".into(),
+                workflow: "CI".into(),
+                ..CiInfo::unknown()
+            }),
+        );
+        g1.readings.insert("vg-radar-1".into(), Reading::Radar(rr1));
+        let (out1, changed1) = tick_com_radar(
+            &mut state,
+            &mut radar,
+            &mut doser,
+            &Env {
+                now_ms: t1,
+                zone: ZONE,
+                quiet: QUIET,
+            },
+            &g1,
+            &modos,
+            Contexto::Normal,
+        );
+        assert!(changed1, "fila do radar foi drenada");
+        assert!(radar.estado.fila.is_empty());
+        let whos: BTreeSet<&str> = out1.released.iter().map(|p| p.who.as_str()).collect();
+        assert_eq!(
+            whos,
+            BTreeSet::from(["vg-ci-1", "vg-radar-1"]),
+            "sugestão padrão e aviso do radar devem sair juntos no mesmo tick"
+        );
+        assert!(out1.fired.contains(&("vg-ci-1".into(), Kind::Ci)));
+        assert!(out1.fired.contains(&("vg-radar-1".into(), Kind::Radar)));
+
+        // Ciclo 2 (+30 min após t1): dentro da janela de 2 h do Doser, nova mudança do radar fica
+        // retida na fila até vencer o agrupamento de 2 h.
+        let t2 = t1 + 30 * estado::MIN_MS;
+        let (rr2, _, _, _) = processar_leitura_radar_com_trecho(
+            &state.vigias[1],
+            &ler_ok,
+            &Leitura::Ok("Versão 3.0".into()),
+            Some("Versão 2.0"),
+            &[],
+            &mut radar,
+            &modos,
+            Contexto::Normal,
+            t2,
+            ZONE,
+        );
+        let mut g2 = Gathered::default();
+        g2.readings.insert("vg-radar-1".into(), Reading::Radar(rr2));
+        let (out2, changed2) = tick_com_radar(
+            &mut state,
+            &mut radar,
+            &mut doser,
+            &Env {
+                now_ms: t2,
+                zone: ZONE,
+                quiet: QUIET,
+            },
+            &g2,
+            &modos,
+            Contexto::Normal,
+        );
+        assert!(out2.released.is_empty(), "cooldown de 2 h segue ativo");
+        assert!(!changed2);
+        assert_eq!(radar.estado.fila.len(), 1);
+    }
+
+    #[test]
+    fn checagem_manual_radar_contorna_doser_no_silencio_e_cooldown_sem_drenar_outros_vigias() {
+        use crate::agenda::plano::QUIET;
+        use crate::proativo::dose::{Doser, Due, Kind as DoseKind};
+        use crate::vigia::interesses::Radar;
+        use crate::web::radar::Perfil;
+
+        // 23:00 (horário de silêncio 22h-7h) + Doser em cooldown ativo.
+        let t_silencio = crate::tasks::model::utc_ms_from_local(2026, 12, 15, 23, 0, ZONE);
+        let t_cooldown = crate::tasks::model::utc_ms_from_local(2026, 12, 15, 10, 30, ZONE);
+        let mut radar = Radar::default();
+        let interest_a = radar
+            .adicionar_do_dono("Lançamento do Parser", t_cooldown)
+            .unwrap();
+        let interest_b = radar
+            .adicionar_do_dono("Agenda do Congresso", t_cooldown)
+            .unwrap();
+        let mut state = State::default();
+        state.vigias.push(Vigia {
+            id: "vg-r1".into(),
+            kind: Kind::Radar,
+            target: estado::format_radar_target(&interest_a, "https://a.exemplo.test/notas")
+                .unwrap(),
+            interval_min: 30,
+            enabled: true,
+            ..Vigia::default()
+        });
+        state.vigias.push(Vigia {
+            id: "vg-r2".into(),
+            kind: Kind::Radar,
+            target: estado::format_radar_target(&interest_a, "https://b.exemplo.test/notas")
+                .unwrap(),
+            interval_min: 30,
+            enabled: true,
+            ..Vigia::default()
+        });
+        state.vigias.push(Vigia {
+            id: "vg-r3".into(),
+            kind: Kind::Radar,
+            target: estado::format_radar_target(&interest_b, "https://c.exemplo.test/agenda")
+                .unwrap(),
+            interval_min: 30,
+            enabled: true,
+            ..Vigia::default()
+        });
+        let modos_silencio = Modos {
+            silencio_inicio_min: Some(22 * 60),
+            silencio_fim_min: Some(7 * 60),
+            ..Modos::default()
+        };
+        let ler_ok = Decisao::Ler {
+            perfil: Perfil::Pessoal,
+        };
+
+        // Referências iniciais para os 3 vigias.
+        for idx in 0..3 {
+            let (rr, _, _, _) = processar_leitura_radar_com_trecho(
+                &state.vigias[idx],
+                &ler_ok,
+                &Leitura::Ok(format!("Base {idx}")),
+                None,
+                &[],
+                &mut radar,
+                &Modos::default(),
+                Contexto::Normal,
+                t_cooldown - 30 * estado::MIN_MS,
+                ZONE,
+            );
+            let mut ci = HashMap::new();
+            let target = state.vigias[idx].target.clone();
+            let id = state.vigias[idx].id.clone();
+            apply_manual_check(
+                &mut state,
+                &mut ci,
+                &id,
+                &target,
+                Reading::Radar(rr),
+                None,
+                t_cooldown - 30 * estado::MIN_MS,
+            )
+            .unwrap();
+        }
+
+        // Os 3 vigias detectam mudança durante silêncio (23:00): entram em `radar.estado.fila`.
+        for idx in 0..3 {
+            let (rr, _, _, _) = processar_leitura_radar_com_trecho(
+                &state.vigias[idx],
+                &ler_ok,
+                &Leitura::Ok(format!("Nova versão {idx}")),
+                Some(&format!("Base {idx}")),
+                &[],
+                &mut radar,
+                &modos_silencio,
+                Contexto::Normal,
+                t_silencio,
+                ZONE,
+            );
+            assert!(matches!(rr, RadarReading::Comparado { mudou: true, .. }));
+        }
+        assert_eq!(radar.estado.fila.len(), 3);
+
+        // Checagem manual em `vg-r1` durante horário de silêncio: entrega só `vg-r1` e mantém
+        // `vg-r2` (mesmo interesse) e `vg-r3` (outro interesse) retidos na fila.
+        let mut out_sil = Out::default();
+        assert!(drenar_radar_manual_para_saida(
+            &mut radar,
+            &state.vigias,
+            "vg-r1",
+            t_silencio,
+            &mut out_sil,
+        ));
+        assert_eq!(out_sil.released.len(), 1);
+        assert_eq!(out_sil.released[0].what, What::Alert);
+        assert_eq!(out_sil.released[0].who, "vg-r1");
+        assert_eq!(out_sil.fired, vec![("vg-r1".into(), Kind::Radar)]);
+        assert_eq!(radar.estado.fila.len(), 2);
+
+        // Doser com cooldown ativo às 10:00 -> às 10:30 ainda seguraria qualquer sugestão.
+        let mut doser = Doser::default();
+        let t_grupo = crate::tasks::model::utc_ms_from_local(2026, 12, 15, 10, 0, ZONE);
+        let rel = doser.release(
+            vec![Due {
+                key: "other".into(),
+                kind: DoseKind::Suggestion,
+            }],
+            t_grupo,
+            ZONE,
+            QUIET,
+        );
+        assert_eq!(rel.group.len(), 1);
+
+        // Checagem manual em `vg-r2` durante cooldown ativo do Doser: contorna o Doser, entrega
+        // apenas `vg-r2` e mantém `vg-r3` na fila.
+        let mut out_cd = Out::default();
+        assert!(drenar_radar_manual_para_saida(
+            &mut radar,
+            &state.vigias,
+            "vg-r2",
+            t_cooldown,
+            &mut out_cd,
+        ));
+        assert_eq!(out_cd.released.len(), 1);
+        assert_eq!(out_cd.released[0].what, What::Alert);
+        assert_eq!(out_cd.released[0].who, "vg-r2");
+        assert_eq!(out_cd.fired, vec![("vg-r2".into(), Kind::Radar)]);
+        assert_eq!(radar.estado.fila.len(), 1);
+        assert_eq!(
+            radar.estado.fila[0].alvo_opaco,
+            crate::proativo::politica::opaque_target(Some("vg-r3"))
+        );
     }
 }

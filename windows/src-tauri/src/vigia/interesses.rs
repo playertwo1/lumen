@@ -31,8 +31,10 @@ use crate::proativo::estado::hash_id;
 use crate::proativo::silencio::{id_do_assunto, Aviso, Contexto, Modos, Prioridade};
 use crate::text_fold::fold_pt_trimmed;
 use crate::vigia::radar::{
-    avaliar as avaliar_radar, soltar_com_preferencia as soltar_radar_com_preferencia, Ambiente,
-    Desfecho, EstadoRadar, Interesse, Motivo, Mudanca, MAX_VISTAS,
+    avaliar as avaliar_radar, finalizar_lote as finalizar_lote_radar,
+    preparar_lote_com_preferencia as preparar_lote_radar_com_preferencia,
+    soltar_com_preferencia as soltar_radar_com_preferencia, Ambiente, Desfecho, EstadoRadar,
+    Interesse, LoteRadar, Motivo, Mudanca, MAX_VISTAS,
 };
 use crate::web::radar::{ClasseFonte, Resultado};
 
@@ -406,6 +408,48 @@ impl Radar {
                     .find(|(id, _, _)| *id == chave)
                     .map(|(_, assunto, alvo)| (chave, assunto.clone(), alvo.clone()))
             })
+            .collect()
+    }
+
+    /// Reavalia o silêncio da fila do radar e separa os avisos elegíveis (`Veredito::Entregar`)
+    /// para compor o mesmo lote de `Doser::release` do ciclo periódico do vigia.
+    pub fn preparar_lote_com_preferencia<F>(
+        &mut self,
+        modos: &Modos,
+        contexto: Contexto,
+        agora_ms: i64,
+        minuto_do_dia: u32,
+        preferencia_para_alvo: F,
+    ) -> LoteRadar
+    where
+        F: FnMut(Option<&str>) -> Option<bool>,
+    {
+        if self.estado.fila.is_empty() {
+            return LoteRadar::default();
+        }
+        let interesses: Vec<Interesse> =
+            self.registros.iter().map(|r| r.interesse.clone()).collect();
+        let amb = Ambiente {
+            interesses: &interesses,
+            modos,
+            contexto,
+            agora_ms,
+            minuto_do_dia,
+            preferencia_inferida_permite: None,
+        };
+        preparar_lote_radar_com_preferencia(&mut self.estado, &amb, preferencia_para_alvo)
+    }
+
+    /// Conclui o lote preparado após `Doser::release`, reenfileirando os avisos segurados e
+    /// devolvendo `(id, assunto, alvo_opaco)` dos avisos efetivamente soltos.
+    pub fn concluir_lote(
+        &mut self,
+        lote: LoteRadar,
+        soltos: &[&str],
+    ) -> Vec<(String, String, Option<String>)> {
+        finalizar_lote_radar(&mut self.estado, lote, soltos)
+            .into_iter()
+            .map(|a| (a.id, a.assunto, a.alvo_opaco))
             .collect()
     }
 }

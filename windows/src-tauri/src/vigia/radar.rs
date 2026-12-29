@@ -206,6 +206,81 @@ pub fn avaliar(estado: &mut EstadoRadar, m: &Mudanca, amb: &Ambiente) -> Desfech
     }
 }
 
+/// Lote de avisos do radar que já passaram pelo silêncio (`Veredito::Entregar`) e aguardam a
+/// decisão compartilhada do `Doser` no mesmo ciclo do vigia.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LoteRadar {
+    liberados: Vec<Aviso>,
+}
+
+impl LoteRadar {
+    pub fn is_empty(&self) -> bool {
+        self.liberados.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.liberados.len()
+    }
+
+    /// Converte os avisos liberados pelo silêncio em entradas `Due` (`DoseKind::Suggestion`)
+    /// para compor o lote único enviado a `Doser::release`.
+    pub fn due(&self) -> Vec<Due> {
+        self.liberados
+            .iter()
+            .map(|a| Due {
+                key: a.id.clone(),
+                kind: DoseKind::Suggestion,
+            })
+            .collect()
+    }
+}
+
+/// Reavalia o silêncio de cada aviso na fila (`decidir`): descarta `Veredito::Bloquear`, mantém
+/// `Veredito::Segurar` em `estado.fila` e devolve os `Veredito::Entregar` em um [`LoteRadar`]
+/// pronto para ser dosado em conjunto com outros itens do ciclo.
+pub fn preparar_lote_com_preferencia<F>(
+    estado: &mut EstadoRadar,
+    amb: &Ambiente,
+    mut preferencia_para_alvo: F,
+) -> LoteRadar
+where
+    F: FnMut(Option<&str>) -> Option<bool>,
+{
+    let mut liberados: Vec<Aviso> = Vec::new();
+    let mut seguram: Vec<Aviso> = Vec::new();
+    for aviso in std::mem::take(&mut estado.fila) {
+        let preferencia = preferencia_para_alvo(aviso.alvo_opaco.as_deref());
+        match decidir(
+            &aviso,
+            amb.contexto,
+            amb.modos,
+            amb.agora_ms,
+            amb.minuto_do_dia,
+            preferencia,
+        ) {
+            Veredito::Entregar { .. } => liberados.push(aviso),
+            Veredito::Segurar { .. } => seguram.push(aviso),
+            Veredito::Bloquear { .. } => {}
+        }
+    }
+    estado.fila = seguram;
+    LoteRadar { liberados }
+}
+
+/// Conclui um [`LoteRadar`] após `Doser::release`: devolve os avisos cujas chaves foram soltas e
+/// reenfileira em `estado.fila` apenas os itens que o `Doser` segurou.
+pub fn finalizar_lote(estado: &mut EstadoRadar, lote: LoteRadar, soltos: &[&str]) -> Vec<Aviso> {
+    let mut entregues = Vec::new();
+    for aviso in lote.liberados {
+        if soltos.contains(&aviso.id.as_str()) {
+            entregues.push(aviso);
+        } else {
+            estado.fila.push(aviso);
+        }
+    }
+    entregues
+}
+
 /// Um ciclo da entrega. Reavalia o silêncio de cada aviso da fila (pausa e silêncio sempre vencem),
 /// passa o que o silêncio liberou pela dose do proativo e devolve as chaves que saem para o broker.
 /// O que a dose segura continua na fila.
@@ -230,49 +305,27 @@ pub fn soltar_com_preferencia<F>(
     amb: &Ambiente,
     zone: &str,
     quiet: Quiet,
-    mut preferencia_para_alvo: F,
+    preferencia_para_alvo: F,
 ) -> Vec<String>
 where
     F: FnMut(Option<&str>) -> Option<bool>,
 {
-    let mut liberados: Vec<Aviso> = Vec::new();
-    let mut seguram: Vec<Aviso> = Vec::new();
-    for aviso in std::mem::take(&mut estado.fila) {
-        let preferencia = preferencia_para_alvo(aviso.alvo_opaco.as_deref());
-        match decidir(
-            &aviso,
-            amb.contexto,
-            amb.modos,
-            amb.agora_ms,
-            amb.minuto_do_dia,
-            preferencia,
-        ) {
-            Veredito::Entregar { .. } => liberados.push(aviso),
-            Veredito::Segurar { .. } => seguram.push(aviso),
-            Veredito::Bloquear { .. } => {}
-        }
+    let lote = preparar_lote_com_preferencia(estado, amb, preferencia_para_alvo);
+    if lote.is_empty() {
+        return Vec::new();
     }
-    let due: Vec<Due> = liberados
-        .iter()
-        .map(|a| Due {
-            key: a.id.clone(),
-            kind: DoseKind::Suggestion,
-        })
-        .collect();
-    let release = doser.release(due, amb.agora_ms, zone, quiet);
+    let release = doser.release(lote.due(), amb.agora_ms, zone, quiet);
     let saem: Vec<String> = release
         .now
         .into_iter()
         .chain(release.group)
         .map(|d| d.key)
         .collect();
-    estado.fila = seguram;
-    for aviso in liberados {
-        if !saem.contains(&aviso.id) {
-            estado.fila.push(aviso);
-        }
-    }
-    saem
+    let saem_refs: Vec<&str> = saem.iter().map(String::as_str).collect();
+    finalizar_lote(estado, lote, &saem_refs)
+        .into_iter()
+        .map(|a| a.id)
+        .collect()
 }
 
 #[cfg(test)]
@@ -799,5 +852,90 @@ mod tests {
         assert_eq!(saem, vec![chave_a]);
         assert_eq!(estado.fila.len(), 1);
         assert_eq!(estado.fila[0].id, chave_b);
+    }
+
+    #[test]
+    fn preparar_e_finalizar_lote_separam_entregar_segurar_e_reenfileiram_so_retidos_pelo_doser() {
+        let clock = FakeClock::at(2026, 12, 15, 10, 0);
+        let interesses = [Interesse::do_dono(TEMA)];
+        let modos = Modos::default();
+        let r1 = troca("Versão 1.0", "Versão 2.0", &[]);
+        let r2 = troca("Versão 2.0", "Versão 3.0", &[]);
+        let mut estado = EstadoRadar::default();
+
+        let alvo_a = opaque_target(Some("vg-radar-a")).unwrap();
+        let alvo_b = opaque_target(Some("vg-radar-b")).unwrap();
+        let amb_foco = Ambiente {
+            interesses: &interesses,
+            modos: &modos,
+            contexto: Contexto::Foco,
+            agora_ms: clock.now_ms(),
+            minuto_do_dia: MIN_10H,
+            preferencia_inferida_permite: Some(false),
+        };
+        let chave_a = chave_de(&avaliar(
+            &mut estado,
+            &Mudanca {
+                fonte: &alvo_a,
+                classe: ClasseFonte::Autorizada,
+                isolada: false,
+                tema: TEMA,
+                resultado: &r1,
+            },
+            &amb_foco,
+        ));
+        let chave_b = chave_de(&avaliar(
+            &mut estado,
+            &Mudanca {
+                fonte: &alvo_b,
+                classe: ClasseFonte::Autorizada,
+                isolada: false,
+                tema: TEMA,
+                resultado: &r2,
+            },
+            &amb_foco,
+        ));
+        for aviso in &mut estado.fila {
+            aviso.prioridade = Prioridade::Alta;
+        }
+
+        // A é liberado pelo silêncio; B segue retido (`Veredito::Segurar`).
+        let lote = preparar_lote_com_preferencia(&mut estado, &amb_foco, |alvo| match alvo {
+            Some(h) if h == alvo_a => Some(true),
+            Some(h) if h == alvo_b => Some(false),
+            _ => None,
+        });
+        assert_eq!(lote.len(), 1);
+        assert_eq!(lote.due()[0].key, chave_a);
+        assert_eq!(lote.due()[0].kind, DoseKind::Suggestion);
+        assert_eq!(estado.fila.len(), 1);
+        assert_eq!(estado.fila[0].id, chave_b);
+
+        // Se o Doser segurar A (soltos vazio), A volta para a fila junto com B.
+        let entregues_vazio = finalizar_lote(&mut estado, lote, &[]);
+        assert!(entregues_vazio.is_empty());
+        assert_eq!(estado.fila.len(), 2);
+
+        // Quando o Doser solta A, só A sai e B continua retido pelo silêncio.
+        let lote2 = preparar_lote_com_preferencia(&mut estado, &amb_foco, |alvo| match alvo {
+            Some(h) if h == alvo_a => Some(true),
+            Some(h) if h == alvo_b => Some(false),
+            _ => None,
+        });
+        let entregues = finalizar_lote(&mut estado, lote2, &[chave_a.as_str()]);
+        assert_eq!(entregues.len(), 1);
+        assert_eq!(entregues[0].id, chave_a);
+        assert_eq!(estado.fila.len(), 1);
+        assert_eq!(estado.fila[0].id, chave_b);
+
+        // Com pausa global, `preparar_lote_com_preferencia` descarta `Veredito::Bloquear`.
+        let pausado = Modos {
+            pausa_global: true,
+            ..Modos::default()
+        };
+        let amb_pausado = amb(&interesses, &pausado, clock.now_ms(), MIN_10H);
+        let lote_pausado = preparar_lote_com_preferencia(&mut estado, &amb_pausado, |_| None);
+        assert!(lote_pausado.is_empty());
+        assert!(estado.fila.is_empty());
     }
 }

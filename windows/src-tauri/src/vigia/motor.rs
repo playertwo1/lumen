@@ -313,9 +313,25 @@ pub(crate) fn evaluate(v: &mut Vigia, reading: Reading, now_ms: i64) -> (Res, bo
     }
 }
 
-/// Um ciclo: roda o que é devido, enfileira o resumo e o "antes do compromisso" e solta o que a dose
-/// deixa sair agora.
-pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes) -> Out {
+/// Estado intermediário de um ciclo após avaliar vigias, resumo e compromissos, antes da
+/// chamada única a `Doser::release`.
+#[derive(Debug)]
+pub struct TickPrep {
+    before: State,
+    fired: Vec<(String, Kind)>,
+    skipped: Vec<String>,
+    due: Vec<Due>,
+}
+
+impl TickPrep {
+    pub fn due(&self) -> &[Due] {
+        &self.due
+    }
+}
+
+/// Primeira fase do ciclo: roda o que é devido, atualiza `state.pending` e monta os `Due`
+/// prontos para o `Doser`.
+pub fn prepare_tick(state: &mut State, env: &Env, fontes: &dyn Fontes) -> TickPrep {
     let before = state.clone();
     let now = env.now_ms;
     let mut fired: Vec<(String, Kind)> = Vec::new();
@@ -414,20 +430,27 @@ pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes
             }
         })
         .collect();
-    let release = doser.release(due, now, env.zone, env.quiet);
-    let go: Vec<&str> = release
-        .now
-        .iter()
-        .chain(release.group.iter())
-        .map(|d| d.key.as_str())
-        .collect();
+
+    TickPrep {
+        before,
+        fired,
+        skipped,
+        due,
+    }
+}
+
+/// Segunda fase do ciclo: aplica as chaves liberadas pelo `Doser`, drena `state.pending` e
+/// devolve o [`Out`] final.
+pub fn finish_tick(state: &mut State, prep: TickPrep, released_keys: &[&str], now: i64) -> Out {
     let released: Vec<Pend> = state
         .pending
         .iter()
-        .filter(|p| go.contains(&p.key.as_str()))
+        .filter(|p| released_keys.contains(&p.key.as_str()))
         .cloned()
         .collect();
-    state.pending.retain(|p| !go.contains(&p.key.as_str()));
+    state
+        .pending
+        .retain(|p| !released_keys.contains(&p.key.as_str()));
     for p in &released {
         match p.what {
             super::estado::What::Summary => state.note("resumo", now, Res::Sent),
@@ -439,10 +462,24 @@ pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes
 
     Out {
         released,
-        fired,
-        skipped,
-        changed: *state != before,
+        fired: prep.fired,
+        skipped: prep.skipped,
+        changed: *state != prep.before,
     }
+}
+
+/// Um ciclo: roda o que é devido, enfileira o resumo e o "antes do compromisso" e solta o que a dose
+/// deixa sair agora.
+pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes) -> Out {
+    let prep = prepare_tick(state, env, fontes);
+    let release = doser.release(prep.due.clone(), env.now_ms, env.zone, env.quiet);
+    let go: Vec<&str> = release
+        .now
+        .iter()
+        .chain(release.group.iter())
+        .map(|d| d.key.as_str())
+        .collect();
+    finish_tick(state, prep, &go, env.now_ms)
 }
 
 /// Quando o agendador precisa acordar de novo; `None` quando não há nada ligado nem devido (a
