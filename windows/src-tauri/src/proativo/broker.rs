@@ -7201,11 +7201,11 @@ mod tests {
         ));
 
         // Passo pendente criado durante compartilhamento marca privacidade ativa e oculta dados.
-        let passo = passo_sintetico("p-1", Risco::Alto);
+        let m = missoes.registros()[0].missao.clone();
         let (_, desp) = solicitar_confirmacao_passo_com(
             &mut state,
-            &missoes.registros()[0].missao,
-            &passo,
+            &m,
+            &m.passos[0],
             "Motivo sensível",
             true,
             &compartilhando,
@@ -7246,7 +7246,7 @@ mod tests {
         let visiveis = passos_abertos_em(&state, &missoes, false, 6_000);
         assert_eq!(visiveis.len(), 1);
         assert!(!visiveis[0].discreto);
-        assert_eq!(visiveis[0].ferramenta, "editor_inserir");
+        assert_eq!(visiveis[0].ferramenta, "pagina_ler");
         assert_eq!(visiveis[0].motivo, "Motivo sensível");
     }
 }
