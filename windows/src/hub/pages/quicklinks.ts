@@ -18,6 +18,7 @@ import {
   type Quicklink,
   type QuicklinkKind,
 } from "../../core/quicklinks";
+import { redrawPreservingFocus } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import type { HubContext } from "../shell";
 import {
@@ -389,161 +390,165 @@ export async function quicklinksPage(
   const listWrap = h("div", { class: "hub-ql-list" });
 
   function renderList() {
-    clear(listWrap);
-    const filtered = items.filter((ql) => {
-      if (filterKind !== "all" && ql.kind !== filterKind) return false;
-      if (!filterText) return true;
-      const hay = `${ql.name} ${ql.alias ?? ""} ${ql.target}`.toLowerCase();
-      return hay.includes(filterText);
-    });
-
-    if (filtered.length === 0) {
-      listWrap.append(
-        emptyState(
-          items.length === 0
-            ? "Nenhum quicklink salvo"
-            : "Nenhum quicklink encontrado",
-          items.length === 0
-            ? "Crie seu primeiro atalho acima para abrir sites, buscas ou pastas do Windows direto pela paleta (!)."
-            : "Ajuste o filtro acima para ver outros quicklinks salvos.",
-        ),
-      );
-      return;
-    }
-
-    for (const ql of filtered) {
-      const iconWrap = h("div", { class: "hub-ql-row-icon" });
-      iconWrap.append(icon(ql.icon?.trim() || defaultQuicklinkIcon(ql.kind)));
-
-      const titleLine = h(
-        "div",
-        { class: "hub-ql-row-title-line" },
-        h("span", { class: "hub-ql-row-title", text: ql.name }),
-      );
-      if (ql.alias) {
-        titleLine.append(
-          h("span", { class: "hub-palette-alias-badge", text: ql.alias }),
-        );
-      }
-      titleLine.append(
-        h("span", {
-          class: "hub-palette-alias-badge",
-          text: quicklinkKindLabel(ql.kind),
-        }),
-      );
-
-      const targetLine = h("div", {
-        class: "hub-ql-row-target",
-        text: ql.target,
+    redrawPreservingFocus(listWrap, () => {
+      clear(listWrap);
+      const filtered = items.filter((ql) => {
+        if (filterKind !== "all" && ql.kind !== filterKind) return false;
+        if (!filterText) return true;
+        const hay = `${ql.name} ${ql.alias ?? ""} ${ql.target}`.toLowerCase();
+        return hay.includes(filterText);
       });
 
-      const openBtn = button(
-        "Abrir",
-        () => {
-          void (async () => {
-            try {
-              const queryArg = hasQueryPlaceholder(ql.target)
-                ? (sampleInput.value ?? "").trim() || DEFAULT_SAMPLE_QUERY
-                : null;
-              await QuicklinksBridge.open(ql.id, queryArg);
-              statusSlot.show(`Abrindo ${ql.name}.`, { politeness: "polite" });
-            } catch (err) {
-              const msg =
-                err instanceof Error && err.message
-                  ? err.message
-                  : "Não foi possível abrir o quicklink.";
-              statusSlot.show(msg, { politeness: "assertive" });
-            }
-          })();
-        },
-        "subtle",
-        true,
-      );
-      setContextualLabel(openBtn, "Abrir", ql.name);
+      if (filtered.length === 0) {
+        listWrap.append(
+          emptyState(
+            items.length === 0
+              ? "Nenhum quicklink salvo"
+              : "Nenhum quicklink encontrado",
+            items.length === 0
+              ? "Crie seu primeiro atalho acima para abrir sites, buscas ou pastas do Windows direto pela paleta (!)."
+              : "Ajuste o filtro acima para ver outros quicklinks salvos.",
+          ),
+        );
+        return;
+      }
 
-      const copyBtn = button(
-        "Copiar",
-        () => {
-          void (async () => {
-            try {
-              const ok = await FlowBridge.copy(ql.target);
-              if (ok === false) {
+      for (const ql of filtered) {
+        const iconWrap = h("div", { class: "hub-ql-row-icon" });
+        iconWrap.append(icon(ql.icon?.trim() || defaultQuicklinkIcon(ql.kind)));
+
+        const titleLine = h(
+          "div",
+          { class: "hub-ql-row-title-line" },
+          h("span", { class: "hub-ql-row-title", text: ql.name }),
+        );
+        if (ql.alias) {
+          titleLine.append(
+            h("span", { class: "hub-palette-alias-badge", text: ql.alias }),
+          );
+        }
+        titleLine.append(
+          h("span", {
+            class: "hub-palette-alias-badge",
+            text: quicklinkKindLabel(ql.kind),
+          }),
+        );
+
+        const targetLine = h("div", {
+          class: "hub-ql-row-target",
+          text: ql.target,
+        });
+
+        const openBtn = button(
+          "Abrir",
+          () => {
+            void (async () => {
+              try {
+                const queryArg = hasQueryPlaceholder(ql.target)
+                  ? (sampleInput.value ?? "").trim() || DEFAULT_SAMPLE_QUERY
+                  : null;
+                await QuicklinksBridge.open(ql.id, queryArg);
+                statusSlot.show(`Abrindo ${ql.name}.`, {
+                  politeness: "polite",
+                });
+              } catch (err) {
+                const msg =
+                  err instanceof Error && err.message
+                    ? err.message
+                    : "Não foi possível abrir o quicklink.";
+                statusSlot.show(msg, { politeness: "assertive" });
+              }
+            })();
+          },
+          "subtle",
+          true,
+        );
+        setContextualLabel(openBtn, "Abrir", ql.name);
+
+        const copyBtn = button(
+          "Copiar",
+          () => {
+            void (async () => {
+              try {
+                const ok = await FlowBridge.copy(ql.target);
+                if (ok === false) {
+                  statusSlot.show("Não foi possível copiar o destino.", {
+                    politeness: "assertive",
+                  });
+                } else {
+                  statusSlot.show(`Destino de "${ql.name}" copiado.`, {
+                    politeness: "polite",
+                  });
+                }
+              } catch {
                 statusSlot.show("Não foi possível copiar o destino.", {
                   politeness: "assertive",
                 });
-              } else {
-                statusSlot.show(`Destino de "${ql.name}" copiado.`, {
-                  politeness: "polite",
-                });
               }
-            } catch {
-              statusSlot.show("Não foi possível copiar o destino.", {
-                politeness: "assertive",
-              });
-            }
-          })();
-        },
-        "subtle",
-        true,
-      );
-      setContextualLabel(copyBtn, "Copiar destino", ql.name);
+            })();
+          },
+          "subtle",
+          true,
+        );
+        setContextualLabel(copyBtn, "Copiar destino", ql.name);
 
-      const editBtn = button("Editar", () => startEdit(ql), "subtle", true);
-      setContextualLabel(editBtn, "Editar", ql.name);
+        const editBtn = button("Editar", () => startEdit(ql), "subtle", true);
+        setContextualLabel(editBtn, "Editar", ql.name);
 
-      const deleteBtn = button(
-        "Excluir",
-        () => {
-          void (async () => {
-            try {
-              const ok = await QuicklinksBridge.delete(ql.id);
-              if (ok) {
-                items = items.filter((item) => item.id !== ql.id);
-                if (editingId === ql.id) resetForm(false);
-                renderList();
-                notifyQuicklinksChanged();
-                statusSlot.show(`Quicklink "${ql.name}" excluído.`, {
-                  politeness: "polite",
-                });
-              } else {
-                statusSlot.show("Não foi possível excluir o quicklink.", {
-                  politeness: "assertive",
-                });
+        const deleteBtn = button(
+          "Excluir",
+          () => {
+            void (async () => {
+              try {
+                const ok = await QuicklinksBridge.delete(ql.id);
+                if (ok) {
+                  items = items.filter((item) => item.id !== ql.id);
+                  if (editingId === ql.id) resetForm(false);
+                  renderList();
+                  notifyQuicklinksChanged();
+                  statusSlot.show(`Quicklink "${ql.name}" excluído.`, {
+                    politeness: "polite",
+                  });
+                } else {
+                  statusSlot.show("Não foi possível excluir o quicklink.", {
+                    politeness: "assertive",
+                  });
+                }
+              } catch (err) {
+                const msg =
+                  err instanceof Error && err.message
+                    ? err.message
+                    : "Não foi possível excluir o quicklink.";
+                statusSlot.show(msg, { politeness: "assertive" });
               }
-            } catch (err) {
-              const msg =
-                err instanceof Error && err.message
-                  ? err.message
-                  : "Não foi possível excluir o quicklink.";
-              statusSlot.show(msg, { politeness: "assertive" });
-            }
-          })();
-        },
-        "danger",
-        true,
-      );
-      setContextualLabel(deleteBtn, "Excluir", ql.name);
+            })();
+          },
+          "danger",
+          true,
+        );
+        setContextualLabel(deleteBtn, "Excluir", ql.name);
 
-      const row = h(
-        "div",
-        { class: "hub-ql-row", "data-quicklink-id": ql.id },
-        h(
+        const row = h(
           "div",
-          { class: "hub-ql-row-main" },
-          iconWrap,
-          h("div", { class: "hub-ql-row-text" }, titleLine, targetLine),
-        ),
-        h(
-          "div",
-          { class: "hub-ql-row-actions" },
-          openBtn,
-          copyBtn,
-          editBtn,
-          deleteBtn,
-        ),
-      );
-      listWrap.append(row);
-    }
+          { class: "hub-ql-row", "data-quicklink-id": ql.id },
+          h(
+            "div",
+            { class: "hub-ql-row-main" },
+            iconWrap,
+            h("div", { class: "hub-ql-row-text" }, titleLine, targetLine),
+          ),
+          h(
+            "div",
+            { class: "hub-ql-row-actions" },
+            openBtn,
+            copyBtn,
+            editBtn,
+            deleteBtn,
+          ),
+        );
+        listWrap.append(row);
+      }
+    });
   }
 
   const listCard = card(
@@ -564,6 +569,7 @@ export async function quicklinksPage(
     "primary",
   );
 
+  // focus-guard: allow (initial page mount)
   clear(page);
   page.append(
     ctx.hero(

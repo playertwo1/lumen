@@ -12869,7 +12869,7 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
   border-radius: var(--radius-sm);
   border: 1px solid rgba(235, 111, 102, 0.42);
   background: rgba(235, 111, 102, 0.14);
-  color: #ffd6d2;
+  color: var(--hub-danger-text);
   font: 500 12px/1.35 var(--font);
 }
 
@@ -12946,7 +12946,7 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 
 .hub-ql-field-error {
   font: 500 12px/1.35 var(--font);
-  color: #ffb4ab;
+  color: var(--hub-danger-text);
 }
 
 .hub-ql-preview {
