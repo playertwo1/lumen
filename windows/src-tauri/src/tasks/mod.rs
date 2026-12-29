@@ -847,7 +847,8 @@ pub fn synced_memory_entries() -> Vec<sync_memory::SyncedMemoryEntry> {
     let Some((_, mgr)) = app_manager() else {
         return Vec::new();
     };
-    mgr.v11_bundle.memory_store.lock().unwrap().active_entries()
+    let guard = mgr.v11_bundle.memory_store.lock().unwrap();
+    guard.active_entries()
 }
 
 /// J10.3: a tarefa viva com esse id, relida da loja.
@@ -1842,12 +1843,8 @@ pub fn tasks_synced_conversations(
     if trimmed.is_empty() {
         return Ok(Vec::new());
     }
-    Ok(mgr
-        .v11_bundle
-        .conversation_store
-        .lock()
-        .unwrap()
-        .list_for_character(trimmed))
+    let guard = mgr.v11_bundle.conversation_store.lock().unwrap();
+    Ok(guard.list_for_character(trimmed))
 }
 
 #[tauri::command]
