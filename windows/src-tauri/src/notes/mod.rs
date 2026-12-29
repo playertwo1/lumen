@@ -4345,10 +4345,11 @@ pub async fn notes_import_files(
         };
         {
             let mut notes = taker.notes.lock_or_recover();
-            for note in saved_notes.into_iter().rev() {
-                notes.insert(0, note);
+            for note in saved_notes.iter().rev() {
+                notes.insert(0, note.clone());
             }
         }
+        crate::tasks::sync_hook_notes_imported(&app, &saved_notes);
         let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &changed_payload);
 
         if import::should_trigger_import_auto_ai(ai_candidates.len()) {
@@ -6006,6 +6007,90 @@ mod search_tests {
         );
         assert_eq!(tag_hits.len(), 1);
         assert_eq!(tag_hits[0].id, "imp-1");
+    }
+
+    #[test]
+    fn imported_notes_with_recent_and_historical_frontmatter_enqueue_in_sync_batch() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-notes-import-sync-test-{}-{}",
+            std::process::id(),
+            crate::flow::text::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let now_ms = 1_766_000_000_000i64;
+        let now_u64 = now_ms as u64;
+        let recent_parsed = import::parse_markdown_content(
+            std::path::Path::new("reuniao-hoje.md"),
+            "---\ntitle: Reunião de hoje\ndate: 2025-12-17 10:00\n---\n\nResumo recente.",
+            now_u64,
+            "2025-12-17 10:00",
+        )
+        .unwrap();
+        let historical_date_parsed = import::parse_markdown_content(
+            std::path::Path::new("arquivo-2023.md"),
+            "---\ntitle: Arquivo de 2023\ndate: 2023-05-10 09:30\n---\n\nRegistro histórico por date.",
+            now_u64,
+            "2025-12-17 10:00",
+        )
+        .unwrap();
+        let historical_created_parsed = import::parse_markdown_content(
+            std::path::Path::new("arquivo-2022.md"),
+            "---\ntitle: Arquivo de 2022\ncreated: 2022-08-20 15:45\n---\n\nRegistro histórico por created.",
+            now_u64,
+            "2025-12-17 10:00",
+        )
+        .unwrap();
+
+        let recent_note =
+            create_imported_note_record("imp-sync-recent".into(), &recent_parsed, "Eu".into());
+        let historical_date_note = create_imported_note_record(
+            "imp-sync-old-date".into(),
+            &historical_date_parsed,
+            "Eu".into(),
+        );
+        let historical_created_note = create_imported_note_record(
+            "imp-sync-old-created".into(),
+            &historical_created_parsed,
+            "Eu".into(),
+        );
+
+        // Datas históricas do frontmatter são preservadas em `note.start` e estão fora da janela de 30 dias.
+        assert_eq!(historical_date_note.start, historical_date_parsed.start_ms);
+        assert_eq!(
+            historical_created_note.start,
+            historical_created_parsed.start_ms
+        );
+        assert!(!crate::tasks::sync_notes::is_within_initial_window(
+            historical_date_note.start,
+            now_ms
+        ));
+        assert!(!crate::tasks::sync_notes::is_within_initial_window(
+            historical_created_note.start,
+            now_ms
+        ));
+
+        let mut v11 = crate::tasks::sync_v11::SyncV11Store::load_at(dir.clone());
+        let mut note_store = crate::tasks::sync_notes::NoteSyncStore::load_at(dir.clone());
+
+        let batch = vec![recent_note, historical_date_note, historical_created_note];
+        let enqueued = note_store
+            .enqueue_imported_notes(&batch, &mut v11, "dev-pc-01", now_ms)
+            .unwrap();
+        assert_eq!(enqueued, 3);
+        assert!(note_store.is_synced("imp-sync-recent"));
+        assert!(note_store.is_synced("imp-sync-old-date"));
+        assert!(note_store.is_synced("imp-sync-old-created"));
+        assert_eq!(v11.outbox().len(), 3);
+
+        // Deduplicação em lote: reenviar o mesmo lote não cria novas entradas.
+        let duplicate = note_store
+            .enqueue_imported_notes(&batch, &mut v11, "dev-pc-01", now_ms)
+            .unwrap();
+        assert_eq!(duplicate, 0);
+        assert_eq!(v11.outbox().len(), 3);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
