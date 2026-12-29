@@ -1862,3 +1862,23 @@ export const NanobotBridge = {
   approvalDecision: (requestId: string, decision: "allow" | "deny") =>
     callOrThrow<boolean>("approval_decision", { requestId, decision }),
 };
+
+export type {
+  OpenQuicklinkResult,
+  Quicklink,
+  QuicklinkKind,
+  SaveQuicklinkInput,
+} from "./quicklinks";
+
+export const QuicklinksBridge = {
+  list: async (): Promise<import("./quicklinks").Quicklink[]> =>
+    (await call<import("./quicklinks").Quicklink[]>("list_quicklinks")) ?? [],
+  save: (input: import("./quicklinks").SaveQuicklinkInput) =>
+    callOrThrow<import("./quicklinks").Quicklink>("save_quicklink", { input }),
+  delete: (id: string) => callOrThrow<boolean>("delete_quicklink", { id }),
+  open: (id: string, query?: string | null) =>
+    callOrThrow<import("./quicklinks").OpenQuicklinkResult>("open_quicklink", {
+      id,
+      query: query ?? null,
+    }),
+};
