@@ -1160,16 +1160,26 @@ pub(crate) fn aberto_no_app(agora_ms: i64) -> bool {
 
 /// Cópia dos modos atuais, para o broker decidir um lote.
 pub fn modos_no_app() -> Modos {
-    let mut modos = SILENCIO
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .modos()
-        .clone();
-    #[cfg(test)]
-    if let Some(privado) = PRIVADO_NESTE_TESTE.get() {
-        modos.privado = privado;
+    #[cfg(not(test))]
+    {
+        SILENCIO
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .modos()
+            .clone()
     }
-    modos
+    #[cfg(test)]
+    {
+        let mut modos = SILENCIO
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .modos()
+            .clone();
+        if let Some(privado) = PRIVADO_NESTE_TESTE.get() {
+            modos.privado = privado;
+        }
+        modos
+    }
 }
 
 /// Se o instante `now_ms` (no fuso `zone`) cai dentro da janela de silêncio de `modos`.
