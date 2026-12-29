@@ -920,3 +920,73 @@ test("esquecerCriterio: erro devolve o foco ao botão Esquecer seleção e suces
     "sucesso total foca controle focável da seção",
   );
 });
+
+test("fontes de aprendizado: toggle mantém foco durante definirFonte e após redesenho sem native disabled, ignorando clique duplo", async () => {
+  const chamadas = [];
+  let resolveDefinir;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    chamadas.push([cmd, args]);
+    if (cmd === "proativo_memoria") return visao({ itens: [] });
+    if (cmd === "proativo_memoria_fontes") {
+      return [
+        { id: "whatsapp", nome: "WhatsApp", aprendizado: true },
+        { id: "email", nome: "E-mail", aprendizado: true },
+      ];
+    }
+    if (cmd === "proativo_memoria_fonte_definir") {
+      return await new Promise((resolve) => {
+        resolveDefinir = () =>
+          resolve([
+            { id: "whatsapp", nome: "WhatsApp", aprendizado: false },
+            { id: "email", nome: "E-mail", aprendizado: true },
+          ]);
+      });
+    }
+    return undefined;
+  };
+
+  const host = root();
+  document.body.append(host);
+  const secao = memoriaSecao(() => true);
+  host.append(secao.el);
+  await secao.reload();
+  await flush();
+
+  const sw = () =>
+    host.querySelector('[data-focus-key="memoria-fonte-whatsapp"]');
+  sw().focus();
+  sw().fire("click");
+  await flush();
+
+  assert.equal(Boolean(sw().disabled), false);
+  assert.equal(sw().hasAttribute("disabled"), false);
+  assert.equal(sw().getAttribute("aria-busy"), "true");
+  assert.equal(sw().getAttribute("aria-disabled"), "true");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "memoria-fonte-whatsapp",
+    "foco permanece no toggle durante o redesenho ocupado",
+  );
+
+  // Clique duplicado enquanto ocupado é ignorado.
+  sw().fire("click");
+  assert.equal(
+    chamadas.filter((c) => c[0] === "proativo_memoria_fonte_definir").length,
+    1,
+  );
+
+  resolveDefinir();
+  await flush();
+
+  assert.equal(Boolean(sw().disabled), false);
+  assert.equal(sw().hasAttribute("disabled"), false);
+  assert.equal(sw().getAttribute("aria-busy"), null);
+  assert.equal(sw().getAttribute("aria-disabled"), null);
+  assert.equal(sw().getAttribute("aria-checked"), "false");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "memoria-fonte-whatsapp",
+    "foco permanece no toggle após a resposta",
+  );
+});

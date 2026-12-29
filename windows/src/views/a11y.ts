@@ -1064,3 +1064,19 @@ export function statusBadge(opts: StatusBadgeOptions): HTMLSpanElement {
   children.push(srOnly(opts.label));
   return h("span", attrs, ...children);
 }
+
+/**
+ * Marks an interactive button or switch control as busy without setting native
+ * `.disabled`, so keyboard focus remains on the control across synchronous
+ * redraws and screen readers announce the busy/unavailable state
+ * (WCAG 2.2 SC 2.4.3, SC 3.2.2).
+ */
+export function setBusyButtonState(el: HTMLElement, busy: boolean): void {
+  if (busy) {
+    el.setAttribute("aria-busy", "true");
+    el.setAttribute("aria-disabled", "true");
+  } else {
+    el.removeAttribute("aria-busy");
+    el.removeAttribute("aria-disabled");
+  }
+}

@@ -8294,9 +8294,29 @@ button.hub-icon.tasks-cal-close {
   transform: translateX(16px);
 }
 
-.hub-page button.switch:active:not(:disabled),
-.hub-page #settings-root button.switch:active:not(:disabled) {
+.hub-page button.switch:active:not(:disabled):not([aria-disabled="true"]),
+.hub-page #settings-root button.switch:active:not(:disabled):not([aria-disabled="true"]) {
   transform: none;
+}
+
+.hub-page button.switch:disabled,
+.hub-page #settings-root button.switch:disabled {
+  opacity: 0.52;
+  cursor: not-allowed;
+}
+
+.hub-page button.switch[aria-disabled="true"],
+.hub-page #settings-root button.switch[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: progress;
+}
+
+.hub-page button.switch[aria-busy="true"],
+.hub-page #settings-root button.switch[aria-busy="true"],
+.hub-page button.switch[aria-busy="true"]:disabled,
+.hub-page #settings-root button.switch[aria-busy="true"]:disabled {
+  opacity: 0.52;
+  cursor: wait;
 }
 
 @media (prefers-reduced-motion: reduce) {
