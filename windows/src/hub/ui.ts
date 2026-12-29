@@ -327,7 +327,6 @@ export function button(
   }) as HTMLButtonElement;
   el.addEventListener("click", () => {
     if (
-      el.disabled ||
       el.getAttribute("aria-disabled") === "true" ||
       el.getAttribute("aria-busy") === "true"
     ) {
