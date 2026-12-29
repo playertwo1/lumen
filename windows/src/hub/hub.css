@@ -4041,6 +4041,143 @@ button.hub-btn.small.danger.notes-empty-trash-btn {
   background: var(--hub-accent-soft);
 }
 
+.notes-wikilink-field {
+  position: relative;
+  width: 100%;
+}
+
+.notes-wikilink-popover {
+  position: absolute;
+  z-index: 40;
+  min-width: 240px;
+  max-width: 300px;
+  border-radius: 10px;
+  background: var(--hub-card);
+  border: 1px solid var(--hub-line-strong);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.52);
+  overflow: hidden;
+}
+
+.notes-wikilink-popover[hidden] {
+  display: none;
+}
+
+.notes-wikilink-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.notes-wikilink-items {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px;
+}
+
+.notes-wikilink-footer {
+  padding: 6px;
+}
+
+.notes-wikilink-footer.has-divider {
+  border-top: 1px solid var(--hub-line);
+}
+
+.notes-wikilink-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--hub-text);
+  font: 400 13px/1.35 var(--font);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.notes-wikilink-option:hover,
+.notes-wikilink-option:focus-visible,
+.notes-wikilink-option[aria-selected="true"] {
+  background: var(--hub-accent-soft);
+  color: var(--hub-accent);
+}
+
+.notes-wikilink-option-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.notes-wikilink-option-date {
+  flex: 0 0 auto;
+  font: 500 11px/1.2 var(--font);
+  color: var(--hub-muted);
+}
+
+.notes-wikilink-option[aria-selected="true"] .notes-wikilink-option-date {
+  color: var(--hub-accent);
+}
+
+.notes-wikilink-create {
+  color: var(--hub-accent);
+  font-weight: 500;
+}
+
+button.notes-wikilink-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  margin: 0 2px;
+  border-radius: 6px;
+  font: 500 13px/1.35 var(--font);
+  color: var(--hub-accent);
+  vertical-align: baseline;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+button.notes-wikilink-pill.resolved {
+  background: var(--hub-accent-soft);
+  border: 1px solid rgba(233, 154, 61, 0.35);
+}
+
+button.notes-wikilink-pill.resolved:hover {
+  background: rgba(233, 154, 61, 0.24);
+  border-color: var(--hub-accent);
+}
+
+button.notes-wikilink-pill.unresolved {
+  background: rgba(233, 154, 61, 0.06);
+  border: 1px dashed rgba(233, 154, 61, 0.65);
+}
+
+button.notes-wikilink-pill.unresolved:hover {
+  background: var(--hub-accent-soft);
+  border-color: var(--hub-accent);
+}
+
+button.notes-wikilink-pill:focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: 2px;
+}
+
+button.notes-wikilink-pill svg {
+  width: 13px;
+  height: 13px;
+  flex: 0 0 auto;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
 .notes-link-list {
   display: flex;
   flex-direction: column;
