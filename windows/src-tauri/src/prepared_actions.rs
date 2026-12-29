@@ -23,8 +23,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::action_cards::{can_transition, random_hex, tokens_match, CardState};
 use crate::mochi::sanitize::{sanitize_draft_text, sanitize_external_text};
-use crate::proativo::estado::hash_id;
 use crate::proativo::politica::{self, AlertType, Outcome};
+use crate::sealed_store::hash_id;
 
 /// Prazo padrão de validade de um rascunho preparado: 24 horas (J2.5).
 pub const DRAFT_TTL_MS: i64 = 24 * 60 * 60 * 1_000;

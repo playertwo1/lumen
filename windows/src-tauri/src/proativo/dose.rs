@@ -15,18 +15,8 @@ use crate::agenda::plano::{in_quiet, Quiet};
 /// Avisos que não são urgentes saem juntos, no máximo uma vez a cada 2 h.
 pub const GROUP_MS: i64 = 2 * 3_600_000;
 
-/// O relógio. Em produção é o do sistema; nos testes, um falso que anda quando se manda.
-pub trait Clock {
-    fn now_ms(&self) -> i64;
-}
-
-pub struct SystemClock;
-
-impl Clock for SystemClock {
-    fn now_ms(&self) -> i64 {
-        crate::whatsapp::gateway::now_ms()
-    }
-}
+/// O relógio mora em `cotas` (`Clock`, `SystemClock`); aqui fica só o reexport para os avisos.
+pub(crate) use crate::cotas::{Clock, SystemClock};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

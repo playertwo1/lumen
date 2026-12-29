@@ -2,8 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::normalize_utterance;
 use super::routing::{AmbiguityReason, VoiceDestination};
+use crate::text_fold::normalize_utterance;
 
 /// Janela padrão de validade (30 s) para uma pergunta de esclarecimento pendente.
 pub const DEFAULT_CLARIFICATION_TTL_MS: u64 = 30_000;

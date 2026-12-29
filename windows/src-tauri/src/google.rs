@@ -2333,7 +2333,7 @@ pub(crate) fn proxima_reuniao_em_cache(agora_ms: i64) -> Option<(String, i64, bo
         .filter_map(|e| {
             let (start_ms, _) = crate::agenda::fontes::parse_rfc3339(&e.start)?;
             (start_ms >= agora_ms).then(|| {
-                let chave = crate::proativo::estado::hash_id("ev", &format!("google:{}", e.id));
+                let chave = crate::sealed_store::hash_id("ev", &format!("google:{}", e.id));
                 (chave, start_ms, true)
             })
         })
@@ -2351,7 +2351,7 @@ pub(crate) fn reuniao_em_cache_disponivel(chave: &str, agora_ms: i64) -> bool {
     entry.events.iter().filter(|e| !e.all_day).any(|e| {
         crate::agenda::fontes::parse_rfc3339(&e.start).is_some_and(|(start_ms, _)| {
             start_ms >= agora_ms
-                && crate::proativo::estado::hash_id("ev", &format!("google:{}", e.id)) == chave
+                && crate::sealed_store::hash_id("ev", &format!("google:{}", e.id)) == chave
         })
     })
 }

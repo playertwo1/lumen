@@ -88,7 +88,7 @@ pub(crate) fn integration_prepared_action(
         label.trim().to_lowercase(),
         detail.as_deref().unwrap_or("").trim().to_lowercase()
     );
-    let incident_hash = crate::proativo::estado::hash_id("inc", &incident_seed);
+    let incident_hash = crate::sealed_store::hash_id("inc", &incident_seed);
     let name = integration_display_name(update.id);
     Some(crate::prepared_actions::PreparedActionSpec {
         idempotency_key: format!("integration:{}:{incident_hash}", update.id),

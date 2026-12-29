@@ -509,7 +509,7 @@ pub fn para_anexo(app: &AppHandle, id: &str) -> Option<(String, String)> {
 
 /// Busca local e somente leitura nas notas em memória (por título, resumo, pontos ou falas).
 pub fn buscar_titulos_em_notas(notes: &[Note], query: &str, limite: usize) -> Vec<String> {
-    let needle = crate::voice_control::normalize_utterance(query);
+    let needle = crate::text_fold::normalize_utterance(query);
     if needle.is_empty() || limite == 0 {
         return Vec::new();
     }
@@ -518,16 +518,16 @@ pub fn buscar_titulos_em_notas(notes: &[Note], query: &str, limite: usize) -> Ve
     ordenadas
         .into_iter()
         .filter(|n| {
-            crate::voice_control::normalize_utterance(&n.title).contains(&needle)
+            crate::text_fold::normalize_utterance(&n.title).contains(&needle)
                 || n.summary
                     .as_deref()
-                    .is_some_and(|s| crate::voice_control::normalize_utterance(s).contains(&needle))
+                    .is_some_and(|s| crate::text_fold::normalize_utterance(s).contains(&needle))
                 || n.key_points
                     .iter()
-                    .any(|p| crate::voice_control::normalize_utterance(p).contains(&needle))
+                    .any(|p| crate::text_fold::normalize_utterance(p).contains(&needle))
                 || n.lines
                     .iter()
-                    .any(|l| crate::voice_control::normalize_utterance(&l.text).contains(&needle))
+                    .any(|l| crate::text_fold::normalize_utterance(&l.text).contains(&needle))
         })
         .take(limite)
         .map(|n| n.title.clone())

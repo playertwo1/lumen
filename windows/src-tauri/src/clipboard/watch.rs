@@ -14,9 +14,8 @@ use std::sync::OnceLock;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HANDLE, HGLOBAL, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::DataExchange::{
-    AddClipboardFormatListener, CloseClipboard, GetClipboardData, GetClipboardSequenceNumber,
-    IsClipboardFormatAvailable, OpenClipboard, RegisterClipboardFormatW,
-    RemoveClipboardFormatListener,
+    AddClipboardFormatListener, CloseClipboard, GetClipboardData, IsClipboardFormatAvailable,
+    OpenClipboard, RegisterClipboardFormatW, RemoveClipboardFormatListener,
 };
 use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
 use windows::Win32::UI::Shell::{DragQueryFileW, HDROP};
@@ -30,6 +29,7 @@ use crate::platform::hidden_window::{
 
 use super::history::{skip, HistoryMark, Marks, MAX_FILES, MAX_IMAGE_BYTES, MAX_TEXT_CHARS};
 use super::image;
+use crate::flow::clipboard_guard::{is_watch_suppressed, raw_sequence, OWN};
 
 const WM_CLIPBOARDUPDATE: u32 = 0x031D;
 const TIMER_ID: usize = 1;
@@ -54,18 +54,8 @@ pub enum Copied {
 
 static SLOT: WindowSlot = WindowSlot::new();
 static LAST_SEEN: AtomicU32 = AtomicU32::new(0);
-static OWN: AtomicU32 = AtomicU32::new(0);
 static TRIES: AtomicU32 = AtomicU32::new(0);
 static SINK: OnceLock<Box<dyn Fn(Copied) + Send + Sync>> = OnceLock::new();
-
-pub fn sequence() -> u32 {
-    unsafe { GetClipboardSequenceNumber() }
-}
-
-/// What this app just put on the clipboard itself: not recorded as a copy.
-pub fn mark_own() {
-    OWN.store(sequence(), Ordering::Relaxed);
-}
 
 /// Starts listening (once); `sink` gets each new copy, on the listener's thread.
 pub fn start(sink: impl Fn(Copied) + Send + Sync + 'static) {
@@ -100,7 +90,7 @@ fn run() {
                 return Err(());
             }
             // What is on the clipboard now was copied before the history was listening.
-            LAST_SEEN.store(sequence(), Ordering::Relaxed);
+            LAST_SEEN.store(raw_sequence(), Ordering::Relaxed);
             SLOT.publish(hwnd);
             Ok(())
         },
@@ -116,9 +106,9 @@ unsafe extern "system" fn proc(
 ) -> LRESULT {
     match message {
         WM_CLIPBOARDUPDATE => {
-            let seq = sequence();
+            let seq = raw_sequence();
             let own = OWN.load(Ordering::Relaxed);
-            if super::should_skip_watch_event(super::is_watch_suppressed(), seq, own) {
+            if super::should_skip_watch_event(is_watch_suppressed(), seq, own) {
                 LAST_SEEN.store(seq, Ordering::Relaxed);
                 return LRESULT(0);
             }
@@ -149,11 +139,11 @@ enum Read {
 }
 
 fn read_now(hwnd: HWND) {
-    if super::is_watch_suppressed() {
-        LAST_SEEN.store(sequence(), Ordering::Relaxed);
+    if is_watch_suppressed() {
+        LAST_SEEN.store(raw_sequence(), Ordering::Relaxed);
         return;
     }
-    let seq = sequence();
+    let seq = raw_sequence();
     if seq == LAST_SEEN.load(Ordering::Relaxed) {
         return;
     }
@@ -162,14 +152,14 @@ fn read_now(hwnd: HWND) {
         return;
     }
     let retry = |hwnd: HWND| {
-        if super::is_watch_suppressed() {
-            LAST_SEEN.store(sequence(), Ordering::Relaxed);
+        if is_watch_suppressed() {
+            LAST_SEEN.store(raw_sequence(), Ordering::Relaxed);
             return;
         }
         if TRIES.fetch_add(1, Ordering::Relaxed) + 1 < MAX_TRIES {
             unsafe { SetTimer(Some(hwnd), TIMER_ID, RETRY_MS, None) };
         } else {
-            LAST_SEEN.store(sequence(), Ordering::Relaxed);
+            LAST_SEEN.store(raw_sequence(), Ordering::Relaxed);
         }
     };
     match read(hwnd) {
@@ -177,7 +167,7 @@ fn read_now(hwnd: HWND) {
         Read::Skip => LAST_SEEN.store(seq, Ordering::Relaxed),
         Read::Copied(copy) => {
             // A newer copy arrived while this one was read: read again for that one.
-            if sequence() != seq {
+            if raw_sequence() != seq {
                 retry(hwnd);
                 return;
             }

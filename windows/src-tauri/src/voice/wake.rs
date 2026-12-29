@@ -1,21 +1,7 @@
 // The wake phrase: hearing it in what the speech model wrote, and telling
 // speech from silence on the microphone. Nothing here touches the OS.
 
-/// Lower case, accents gone, everything but letters and digits a space.
-pub fn normalize(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars().flat_map(char::to_lowercase) {
-        let base = match crate::text_fold::fold_pt_char(c) {
-            'å' => 'a',
-            'ÿ' | 'ý' => 'y',
-            'ñ' => 'n',
-            c if c.is_alphanumeric() => c,
-            _ => ' ',
-        };
-        out.push(base);
-    }
-    out.split_whitespace().collect::<Vec<_>>().join(" ")
-}
+use crate::text_fold::normalize_wake;
 
 /// How speech recognition may write "OK" (including PT-BR Whisper/Arara forms).
 fn is_ok(word: &str) -> bool {
@@ -116,7 +102,7 @@ fn is_assistant_pair(a: &str, b: &str) -> bool {
 /// The words keep their case and punctuation, as the speech model wrote them.
 pub fn after_wake(text: &str) -> Option<String> {
     let words: Vec<&str> = text.split_whitespace().collect();
-    let norm: Vec<String> = words.iter().map(|w| normalize(w)).collect();
+    let norm: Vec<String> = words.iter().map(|w| normalize_wake(w)).collect();
     // "o.k." and "o k" become two tokens: glue them.
     let mut i = 0;
     while i < norm.len() {
@@ -271,7 +257,7 @@ impl Vad {
 
 /// "fr-FR" for a French answer, else None (the system's language).
 pub fn speech_lang(text: &str) -> Option<&'static str> {
-    let n = normalize(text);
+    let n = normalize_wake(text);
     let words: Vec<&str> = n.split(' ').collect();
     let french = [
         "le", "la", "les", "est", "tu", "vous", "je", "un", "une", "des", "pour", "pas", "c", "et",
@@ -341,7 +327,6 @@ mod tests {
             assert_eq!(after_wake("on a dit coucou à Paul"), None);
             assert_eq!(after_wake("ok let's go"), None);
         }
-        assert_eq!(normalize("Ça VA, Élodie ?"), "ca va elodie");
     }
 
     #[test]

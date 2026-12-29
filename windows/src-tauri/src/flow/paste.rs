@@ -1342,7 +1342,7 @@ struct ActorSystemEnv {
     clipboard: Option<Clipboard>,
     keys: Vec<String>,
     cancelled: Option<CancelCheck>,
-    suppression: Option<crate::clipboard::WatchSuppression>,
+    suppression: Option<crate::flow::clipboard_guard::WatchSuppression>,
 }
 
 impl ActorSystemEnv {
@@ -1374,7 +1374,7 @@ impl ActorSystemEnv {
             })
             .unwrap_or(false);
         if ok {
-            crate::clipboard::mark_own();
+            crate::flow::clipboard_guard::mark_own();
         }
         ok
     }
@@ -1391,7 +1391,7 @@ impl ActorSystemEnv {
             })
             .unwrap_or(false);
         if ok {
-            crate::clipboard::mark_own();
+            crate::flow::clipboard_guard::mark_own();
         }
         ok
     }
@@ -1406,7 +1406,7 @@ impl ActorSystemEnv {
             let guarded = retry_occupied_guarded(
                 || op(c),
                 |ms| std::thread::sleep(Duration::from_millis(ms)),
-                || match (expected_seq, crate::clipboard::sequence()) {
+                || match (expected_seq, crate::flow::clipboard_guard::sequence()) {
                     (Some(expected), Some(now)) => now == expected,
                     _ => true,
                 },
@@ -1422,7 +1422,7 @@ impl ActorSystemEnv {
             return Restore::UserCopyKept;
         }
         if guarded.outcome.result.is_ok() {
-            crate::clipboard::mark_own();
+            crate::flow::clipboard_guard::mark_own();
             Restore::Restored
         } else {
             Restore::NotApplicable
@@ -1451,7 +1451,7 @@ impl ActorBackend for ActorSystemEnv {
 
 impl Env for ActorSystemEnv {
     fn begin_suppress(&mut self) {
-        self.suppression = Some(crate::clipboard::suppress_watch());
+        self.suppression = Some(crate::flow::clipboard_guard::suppress_watch());
     }
     fn end_suppress(&mut self) {
         self.suppression = None;
@@ -1483,7 +1483,7 @@ impl Env for ActorSystemEnv {
         .flatten()
     }
     fn clipboard_sequence(&mut self) -> Option<u32> {
-        crate::clipboard::sequence()
+        crate::flow::clipboard_guard::sequence()
     }
     fn set_text(&mut self, text: &str) -> bool {
         self.set_text_phase("set_text", text)

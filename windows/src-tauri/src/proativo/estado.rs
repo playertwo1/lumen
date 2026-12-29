@@ -131,14 +131,7 @@ pub struct State {
     pub auto_paused: bool,
 }
 
-pub fn hash_id(prefix: &str, seed: &str) -> String {
-    let digest = ring::digest::digest(&ring::digest::SHA256, seed.as_bytes());
-    let hex: String = digest.as_ref()[..8]
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    format!("{prefix}-{hex}")
-}
+pub(crate) use crate::sealed_store::hash_id;
 
 pub fn clamp_hours(hours: i64) -> i64 {
     hours.clamp(MIN_WAIT_H, MAX_WAIT_H)

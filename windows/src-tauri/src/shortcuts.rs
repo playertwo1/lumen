@@ -326,7 +326,7 @@ pub fn dispatch(app: &AppHandle, action: &str) {
             );
         });
     } else if action == "clipboardHistory" {
-        crate::clipboard::remember_target_window();
+        crate::flow::clipboard_guard::remember_target_window();
         let _ = app.emit_to(WINDOW_LABEL, "shortcut", action.to_string());
     } else {
         let _ = app.emit_to(WINDOW_LABEL, "shortcut", action.to_string());

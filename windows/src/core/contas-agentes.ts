@@ -1,6 +1,6 @@
 // Contas dos agentes (AP05d): a parte pura da seção "Contas dos agentes" do Hub. Quem lê a cota, escolhe
 // a conta, guarda a fixada e guarda o que o dono autorizou em cada conta é o Rust
-// (src-tauri/src/proativo/escolha_hub.rs). Aqui só se rotula a tela e se diz qual pedido cada controle
+// (src-tauri/src/cotas/escolha_hub.rs). Aqui só se rotula a tela e se diz qual pedido cada controle
 // manda. Cota desconhecida nunca aparece como cheia nem como zero: `livre: null` vira "cota desconhecida".
 // Custo `null` vira "custo desconhecido". Sem timer: lê quando a página abre e depois de cada troca.
 

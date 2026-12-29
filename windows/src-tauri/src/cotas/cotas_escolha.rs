@@ -21,8 +21,8 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::ajudantes::descoberta::iso_para_ms;
+use crate::cotas::escolha::{Conta, Cota, FonteCota, Janela, Provedor};
 use crate::cotas_openusage::{self, ContaCota, JanelaCota, Resposta};
-use crate::proativo::escolha::{Conta, Cota, FonteCota, Janela, Provedor};
 
 const MINUTO_MS: i64 = 60_000;
 const CINCO_HORAS_MS: i64 = 5 * 60 * MINUTO_MS;
@@ -197,11 +197,11 @@ fn cota_da_conta(conta: &ContaCota, agora_ms: i64) -> Cota {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cotas_openusage::consultar_com;
-    use crate::delegar_contas::{Processo, Saida};
-    use crate::proativo::escolha::{
+    use crate::cotas::escolha::{
         escolher, saldo_confirmado, Escolha, Ledger, Pedido, Reserva, VALIDADE_COTA_MS,
     };
+    use crate::cotas_openusage::consultar_com;
+    use crate::delegar_contas::{Processo, Saida};
     use std::path::Path;
     use std::time::Duration;
 

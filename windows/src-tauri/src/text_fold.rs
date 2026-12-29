@@ -1,5 +1,7 @@
 //! Shared diacritic folding helpers for Portuguese and extended Latin text.
 
+use unicode_normalization::UnicodeNormalization;
+
 /// Folds the 23 core Portuguese and Latin accented lowercase characters to their
 /// plain ASCII base letter. Any other character is returned unchanged.
 pub fn fold_pt_char(c: char) -> char {
@@ -79,9 +81,58 @@ pub fn fold_latin_trimmed(text: &str) -> String {
         .collect()
 }
 
+/// Lower case, accents gone, everything but letters and digits a space.
+pub fn normalize_wake(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars().flat_map(char::to_lowercase) {
+        let base = match fold_pt_char(c) {
+            'å' => 'a',
+            'ÿ' | 'ý' => 'y',
+            'ñ' => 'n',
+            c if c.is_alphanumeric() => c,
+            _ => ' ',
+        };
+        out.push(base);
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+/// Normaliza uma fala para comparação determinística por regras:
+/// remove diacríticos, converte para minúsculas e colapsa pontuação/espaços.
+pub(crate) fn normalize_utterance(raw: &str) -> String {
+    let mut cleaned = String::with_capacity(raw.len());
+    let mut last_was_space = true;
+
+    for ch in raw.nfd() {
+        // Ignora marcas combinantes (acentos) após decomposição NFD.
+        if ('\u{0300}'..='\u{036F}').contains(&ch) {
+            continue;
+        }
+        if ch.is_alphanumeric() {
+            for lower in ch.to_lowercase() {
+                cleaned.push(lower);
+            }
+            last_was_space = false;
+        } else if !last_was_space {
+            cleaned.push(' ');
+            last_was_space = true;
+        }
+    }
+
+    if cleaned.ends_with(' ') {
+        cleaned.pop();
+    }
+    cleaned
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn normalize_wake_lowers_folds_accents_and_keeps_letters_and_digits_only() {
+        assert_eq!(normalize_wake("Ça VA, Élodie ?"), "ca va elodie");
+    }
 
     #[test]
     fn fold_pt_covers_all_23_core_characters() {

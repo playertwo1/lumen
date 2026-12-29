@@ -92,7 +92,7 @@ fn number(words: &[&str]) -> Option<i64> {
 
 /// A frase ouvida → (ferramenta, argumentos). `None` quando não é um comando conhecido.
 pub fn parse(heard: &str) -> Option<(&'static str, Value)> {
-    let norm = wake::normalize(heard);
+    let norm = crate::text_fold::normalize_wake(heard);
     let words: Vec<&str> = norm.split(' ').collect();
     // "birlho" e "brilo": como o modelo às vezes escreve "brilho".
     if let Some(at) = words

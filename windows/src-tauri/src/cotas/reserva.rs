@@ -15,7 +15,7 @@ use crate::i18n::t;
 /// Maior reserva aceita, em % da janela.
 pub const RESERVA_MAXIMA: u32 = 100;
 
-const ARQUIVO_RESERVA: &str = "reserva.json";
+pub(crate) const ARQUIVO_RESERVA: &str = "reserva.json";
 
 /// Configuração de reserva persistida: base configurável e ajuste manual opcional (0 a 100, em % da janela).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,7 +97,7 @@ pub fn salvar_config_em(dir: &Path, config: ConfigReserva) -> Result<(), String>
 
 /// Pasta da reserva: a mesma do resto do pró-ativo.
 pub fn dir() -> PathBuf {
-    super::estado::dir()
+    super::dir()
 }
 
 /// Serializa as gravações do app; leituras não precisam dela.

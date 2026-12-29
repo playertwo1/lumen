@@ -201,7 +201,7 @@ pub fn newsletter_cleanup_spec(
     let sender_count = candidates.len();
     let mut sorted_addrs: Vec<String> = candidates.iter().map(|(_, s)| s.address.clone()).collect();
     sorted_addrs.sort();
-    let key_hash = crate::proativo::estado::hash_id("nl", &sorted_addrs.join(","));
+    let key_hash = crate::sealed_store::hash_id("nl", &sorted_addrs.join(","));
 
     let mut has_one_click = false;
     let mut has_open_link = false;

@@ -22,7 +22,6 @@ use serde::{Deserialize, Serialize};
 use tauri::WebviewWindow;
 
 use super::cotas_escolha::{self, Entrada};
-use super::dose::{Clock, SystemClock};
 use super::escolha::{
     conta_fixa_sem_capacidade, cota_fresca, disponivel_para, escolher_com_reservas_janela,
     escolher_conta_com_reserva, reserva_por_janela, restante_confirmado, saldo_confirmado,
@@ -32,6 +31,7 @@ use super::escolha::{
 };
 use super::fixadas::{self, ConfigConta, Fixadas};
 use super::reserva::{self, ConfigReserva, RESERVA_MAXIMA};
+use super::{Clock, SystemClock};
 use crate::i18n::t;
 
 /// Capacidade que o pedido de referência exige. Sem autorização do dono nenhuma conta a tem, então a
@@ -878,7 +878,7 @@ pub async fn proativo_reserva_definir(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proativo::escolha::{FonteCota, Janela};
+    use crate::cotas::escolha::{FonteCota, Janela};
 
     const MIN: i64 = 60_000;
     const AGORA: i64 = 1_800_000_000_000;
@@ -1562,17 +1562,17 @@ mod tests {
         assert!(ca.reservas[0]
             .fatores
             .iter()
-            .any(|f| f.motivo == crate::proativo::escolha::MOTIVO_RENOVACAO));
+            .any(|f| f.motivo == crate::cotas::escolha::MOTIVO_RENOVACAO));
         assert!(ca.reservas[0]
             .fatores
             .iter()
-            .any(|f| f.motivo == crate::proativo::escolha::MOTIVO_CONFLITO));
+            .any(|f| f.motivo == crate::cotas::escolha::MOTIVO_CONFLITO));
         assert_eq!(ca.reservas[1].janela, "semanal");
         assert_eq!(ca.reservas[1].efetiva, 15);
         assert!(ca.reservas[1]
             .fatores
             .iter()
-            .any(|f| f.motivo == crate::proativo::escolha::MOTIVO_USO_INTENSO));
+            .any(|f| f.motivo == crate::cotas::escolha::MOTIVO_USO_INTENSO));
 
         // Pedido direto encontra conta-a (renova primeiro e margem 12 >= 1).
         assert_eq!(claude.escolha.conta.as_deref(), Some("conta-a"));
@@ -1700,7 +1700,7 @@ mod tests {
         assert_eq!(auto2.reserva_efetiva, Some(15));
         assert!(auto2.fatores.as_ref().is_some_and(|fs| fs
             .iter()
-            .any(|f| f.motivo == crate::proativo::escolha::MOTIVO_USO_INTENSO)));
+            .any(|f| f.motivo == crate::cotas::escolha::MOTIVO_USO_INTENSO)));
         assert!(!auto2.motivo.contains("reserva de 10"), "{}", auto2.motivo);
 
         // PedidoReserva e PedidoSugestao continuam retrocompatíveis sem os campos opcionais.
@@ -1779,6 +1779,6 @@ mod tests {
         assert!(ca_pt.reservas[0]
             .fatores
             .iter()
-            .any(|f| f.motivo == crate::proativo::escolha::MOTIVO_MANUAL));
+            .any(|f| f.motivo == crate::cotas::escolha::MOTIVO_MANUAL));
     }
 }

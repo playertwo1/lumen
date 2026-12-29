@@ -17,13 +17,14 @@ mod watch;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
+use crate::flow::clipboard_guard::{mark_own, suppress_watch};
 #[cfg(test)]
 use history::build_preview;
 use history::{
@@ -33,48 +34,10 @@ use history::{
 /// What starts the sealed file. The same magic as the dictation history: sealed with the user's DPAPI key.
 const SEALED: &[u8] = b"LUMEN-DPAPI-1\n";
 
-/// Active watcher-suppression scopes (ref-counted so overlapping transactions stay suppressed).
-static WATCH_SUPPRESSED: AtomicUsize = AtomicUsize::new(0);
-
-/// Keeps the clipboard watcher from scheduling timers or calling `OpenClipboard`
-/// while Lumen is performing a coordinated clipboard transaction.
-#[must_use = "dropping WatchSuppression immediately re-enables the clipboard watcher"]
-pub struct WatchSuppression {
-    _private: (),
-}
-
-impl Drop for WatchSuppression {
-    fn drop(&mut self) {
-        WATCH_SUPPRESSED.fetch_sub(1, Ordering::SeqCst);
-    }
-}
-
-/// Suppresses the clipboard watcher until the returned guard is dropped.
-pub fn suppress_watch() -> WatchSuppression {
-    WATCH_SUPPRESSED.fetch_add(1, Ordering::SeqCst);
-    WatchSuppression { _private: () }
-}
-
-/// Whether one or more clipboard transactions currently suppress the watcher.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
-pub fn is_watch_suppressed() -> bool {
-    WATCH_SUPPRESSED.load(Ordering::SeqCst) > 0
-}
-
 /// Pure gate used by the watcher before scheduling a settle/retry timer or opening the clipboard.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub(crate) fn should_skip_watch_event(suppressed: bool, seq: u32, own: u32) -> bool {
     suppressed || (seq != 0 && seq == own)
-}
-
-/// Marks the current clipboard sequence number as written by Lumen itself so it is not recorded in history.
-pub fn mark_own() {
-    watch::mark_own();
-}
-
-/// Current OS clipboard sequence number (`GetClipboardSequenceNumber` on Windows).
-pub fn sequence() -> Option<u32> {
-    Some(watch::sequence())
 }
 
 /// How long a deleted item remains recoverable via `clipboard_undo_delete`.
@@ -105,8 +68,6 @@ static SERVICE: Mutex<Option<Service>> = Mutex::new(None);
 static WRITER: Mutex<Option<PersistWorker>> = Mutex::new(None);
 /// Snapshot of normalized excluded app IDs for lock-free-of-SERVICE checks in `watch.rs`.
 static EXCLUDED_APPS: Mutex<Vec<String>> = Mutex::new(Vec::new());
-#[cfg(windows)]
-static TARGET_WINDOW: Mutex<Option<u64>> = Mutex::new(None);
 static PASTE_IN_FLIGHT: AtomicBool = AtomicBool::new(false);
 
 struct PasteGuard;
@@ -123,20 +84,6 @@ impl PasteGuard {
 impl Drop for PasteGuard {
     fn drop(&mut self) {
         PASTE_IN_FLIGHT.store(false, Ordering::SeqCst);
-    }
-}
-
-/// Remembers the current external foreground window before the island activates so `clipboard_paste`
-/// can verify the exact prior target without ever forcing focus.
-pub fn remember_target_window() {
-    #[cfg(windows)]
-    {
-        // `foreground_app()` returns None when the foreground window belongs to this process.
-        if crate::flow::os::foreground_app().is_some() {
-            if let Some(hwnd) = crate::flow::os::foreground_window() {
-                *TARGET_WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = Some(hwnd);
-            }
-        }
     }
 }
 
@@ -1218,7 +1165,7 @@ fn execute_windows_paste(
     }
 }
 
-/// Copies the item with `watch::mark_own()`, restores `WS_EX_NOACTIVATE` on the main thread,
+/// Copies the item with `mark_own()`, restores `WS_EX_NOACTIVATE` on the main thread,
 /// hands focus back to the validated prior external window only when the island still owns
 /// foreground focus, waits off the main thread for modifiers to release, checks UIPI elevation,
 /// and sends one `Ctrl+V` or `Ctrl+Shift+V` keystroke.
@@ -1265,7 +1212,7 @@ pub async fn clipboard_paste(
         let island_hwnd = crate::platform::window_hwnd(&window);
         let shift = shift.unwrap_or(false);
         let outcome = tauri::async_runtime::spawn_blocking(move || {
-            let target = *TARGET_WINDOW.lock().unwrap_or_else(|e| e.into_inner());
+            let target = crate::flow::clipboard_guard::target_window();
             let mut os = WindowsPasteOs;
             execute_windows_paste(target, island_hwnd, shift, &mut os)
         })
@@ -1449,6 +1396,7 @@ mod tests {
     use super::*;
     use base64::Engine;
     use history::StoredText;
+    use std::sync::atomic::AtomicUsize;
 
     fn fake_protect(data: &[u8]) -> Option<Vec<u8>> {
         Some(data.iter().map(|b| b ^ 0x5A).collect())
@@ -1670,22 +1618,6 @@ mod tests {
         assert!(PasteGuard::try_acquire().is_none());
         drop(first);
         assert!(PasteGuard::try_acquire().is_some());
-    }
-
-    #[test]
-    fn watch_suppression_guard_is_scoped_and_ref_counted() {
-        assert!(!is_watch_suppressed());
-        let first = suppress_watch();
-        assert!(is_watch_suppressed());
-        {
-            let second = suppress_watch();
-            assert!(is_watch_suppressed());
-            drop(second);
-        }
-        // Still suppressed until the outer guard drops.
-        assert!(is_watch_suppressed());
-        drop(first);
-        assert!(!is_watch_suppressed());
     }
 
     #[test]

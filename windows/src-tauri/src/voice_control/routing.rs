@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use super::normalize_utterance;
+use crate::text_fold::normalize_utterance;
 
 /// Destino explícito escolhido para a captura de voz (AV8.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

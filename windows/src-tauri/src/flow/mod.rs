@@ -10,6 +10,7 @@
 
 pub mod agente;
 pub mod cleanup;
+pub mod clipboard_guard;
 pub mod hush;
 mod live_preview;
 pub mod logic;

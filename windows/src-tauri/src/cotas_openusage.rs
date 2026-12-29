@@ -355,7 +355,7 @@ impl Drop for GuardaVoo<'_> {
 }
 
 /// Soma os minutos inteiros decorridos desde a captura em cada `JanelaCota.minutos`, sem alterar a
-/// resposta guardada no cache. Mantém a validade de 15 min fiel em `cotas_escolha::converter`.
+/// resposta guardada no cache. Mantém a validade de 15 min fiel em `cotas::cotas_escolha::converter`.
 fn envelhecer(resposta: &Resposta, decorrido: Duration) -> Resposta {
     let minutos_passados = u32::try_from(decorrido.as_secs() / 60).unwrap_or(u32::MAX);
     let mut copia = resposta.clone();

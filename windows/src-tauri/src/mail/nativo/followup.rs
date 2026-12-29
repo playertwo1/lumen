@@ -20,10 +20,10 @@ use crate::mail::cartoes;
 use crate::mail::classify;
 use crate::mail::mailcraft::{DraftRequest, DraftResult};
 use crate::mail::triage::{self, Action, Facts, Settings};
-use crate::proativo::estado::hash_id;
 use crate::proativo::motor::{
     elapsed_followup_days, is_in_followup_window, FOLLOWUP_MAX_WINDOW_DAYS,
 };
+use crate::sealed_store::hash_id;
 use crate::tasks::model::now_utc_ms;
 use crate::whatsapp::kanban::Column;
 

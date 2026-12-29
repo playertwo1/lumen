@@ -37,6 +37,7 @@ mod clipboard;
 mod codex_plan;
 mod computer_use;
 mod config_file;
+mod cotas;
 mod cotas_openusage;
 mod delegar;
 mod delegar_contas;
@@ -426,7 +427,7 @@ fn focus_window(app: AppHandle, focused: bool) {
         return;
     };
     if focused {
-        clipboard::remember_target_window();
+        flow::clipboard_guard::remember_target_window();
     }
     platform::set_activating(&win, focused);
     if focused {
@@ -2164,12 +2165,12 @@ pub fn run() {
             proativo::memoria_hub::proativo_memoria_esquecer_tudo,
             proativo::memoria_hub::proativo_memoria_fontes,
             proativo::memoria_hub::proativo_memoria_fonte_definir,
-            proativo::escolha_hub::proativo_escolha,
-            proativo::escolha_hub::proativo_escolha_fixar,
-            proativo::escolha_hub::proativo_escolha_configurar,
-            proativo::escolha_hub::proativo_conta_sugerida,
-            proativo::escolha_hub::proativo_reserva,
-            proativo::escolha_hub::proativo_reserva_definir,
+            cotas::escolha_hub::proativo_escolha,
+            cotas::escolha_hub::proativo_escolha_fixar,
+            cotas::escolha_hub::proativo_escolha_configurar,
+            cotas::escolha_hub::proativo_conta_sugerida,
+            cotas::escolha_hub::proativo_reserva,
+            cotas::escolha_hub::proativo_reserva_definir,
             vigia::vigia_view,
             vigia::interesses::vigia_interesses,
             vigia::interesses::vigia_interesse_criar,

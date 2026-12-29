@@ -29,33 +29,3 @@ pub use routing::{
     can_trigger_tool, classify_route, resolve_target_window, AmbiguityReason, InternalCommandKind,
     RouteDecision, SpeechUtterance, TargetResolution, VoiceDestination, WindowCandidate,
 };
-
-use unicode_normalization::UnicodeNormalization;
-
-/// Normaliza uma fala para comparação determinística por regras:
-/// remove diacríticos, converte para minúsculas e colapsa pontuação/espaços.
-pub(crate) fn normalize_utterance(raw: &str) -> String {
-    let mut cleaned = String::with_capacity(raw.len());
-    let mut last_was_space = true;
-
-    for ch in raw.nfd() {
-        // Ignora marcas combinantes (acentos) após decomposição NFD.
-        if ('\u{0300}'..='\u{036F}').contains(&ch) {
-            continue;
-        }
-        if ch.is_alphanumeric() {
-            for lower in ch.to_lowercase() {
-                cleaned.push(lower);
-            }
-            last_was_space = false;
-        } else if !last_was_space {
-            cleaned.push(' ');
-            last_was_space = true;
-        }
-    }
-
-    if cleaned.ends_with(' ') {
-        cleaned.pop();
-    }
-    cleaned
-}

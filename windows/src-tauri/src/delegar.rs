@@ -20,16 +20,16 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
-use crate::delegar_contas::{self, Consulta};
-use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
-use crate::mochi::registry::{ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture};
-use crate::proativo::dose::{Clock, SystemClock};
-use crate::proativo::escolha::{
+use crate::cotas::escolha::{
     self, Conta as ContaPolitica, Cota as CotaPolitica, EscolhaConta, FonteCota, Janela,
     ParametrosReserva, Perfil, Provedor, LIMITE_RENOVACAO_PROXIMA_MS,
 };
-use crate::proativo::fixadas::{self, Fixadas};
-use crate::proativo::reserva::{self, ConfigReserva};
+use crate::cotas::fixadas::{self, Fixadas};
+use crate::cotas::reserva::{self, ConfigReserva};
+use crate::cotas::{Clock, SystemClock};
+use crate::delegar_contas::{self, Consulta};
+use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
+use crate::mochi::registry::{ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture};
 
 pub const ID: &str = "delegar_codigo";
 /// Só o chat do Lumen dá esta capacidade (não o MCP dos agentes, nem as rotinas): um CLI aberto

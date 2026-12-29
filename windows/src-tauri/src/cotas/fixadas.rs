@@ -8,7 +8,7 @@
 // texto de conversa ou caminho. O núcleo (`escolha.rs`) recebe a configuração no lugar dos padrões fixos do
 // adaptador (`cotas_escolha.rs`).
 //
-// Persistência num único arquivo (`escolha.json`) na pasta do pró-ativo (`estado::dir()`), gravado por
+// Persistência num único arquivo (`escolha.json`) na pasta de `cotas::dir()`, gravado por
 // `tasks::store::write_atomic`, no padrão de `silencio.rs`. Arquivo ausente, corrompido ou de formato errado
 // vira o padrão inteiro (nada fixado, nada autorizado). Conta que sumiu da leitura não é apagada: a
 // configuração fica no arquivo e a tela a marca. Falha de gravação não muda o estado em memória e não derruba
@@ -22,7 +22,7 @@ use serde::{Deserialize, Serialize};
 
 use super::escolha::CAPACIDADES_CONHECIDAS;
 
-const ARQUIVO_FIXADAS: &str = "escolha.json";
+pub(crate) const ARQUIVO_FIXADAS: &str = "escolha.json";
 
 /// O que o dono autorizou para uma conta. O padrão (tudo vazio e falso) não autoriza nada.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -98,7 +98,7 @@ impl Fixadas {
 
 /// Pasta da preferência: a mesma do resto do pró-ativo.
 pub fn dir() -> PathBuf {
-    super::estado::dir()
+    super::dir()
 }
 
 /// Grava por um temporário e uma troca. Só o que `ArquivoFixadas` declara vai ao arquivo.

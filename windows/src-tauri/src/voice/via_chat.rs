@@ -23,11 +23,11 @@ use tauri::{AppHandle, Manager};
 
 use super::{brain, show, VoiceView};
 use crate::mochi::{approval_bridge::TauriApprovalRequester, host, MochiRuntime};
+use crate::text_fold::normalize_utterance;
 use crate::voice_control::{
     can_trigger_tool, classify_route, evaluate_voice_stop, merge_clarification_utterance,
-    normalize_utterance, ConversationSession, InternalCommandKind, PendingClarification,
-    RouteDecision, SpeechUtterance, StopAction, TurnStatus, VoiceDestination, VoiceStopInput,
-    DEFAULT_CLARIFICATION_TTL_MS,
+    ConversationSession, InternalCommandKind, PendingClarification, RouteDecision, SpeechUtterance,
+    StopAction, TurnStatus, VoiceDestination, VoiceStopInput, DEFAULT_CLARIFICATION_TTL_MS,
 };
 
 /// Um pedido falado maior que isto é cortado: ninguém dita um parágrafo para o chat.

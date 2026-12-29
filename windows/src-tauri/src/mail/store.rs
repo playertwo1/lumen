@@ -173,10 +173,7 @@ impl Store {
             return false;
         }
         let rule = super::triage::Rule {
-            id: format!(
-                "auto-archive-{}",
-                crate::proativo::estado::hash_id("nl", &addr)
-            ),
+            id: format!("auto-archive-{}", crate::sealed_store::hash_id("nl", &addr)),
             name: format!("Auto-arquivar {addr}"),
             enabled: true,
             conditions: vec![super::triage::Condition {

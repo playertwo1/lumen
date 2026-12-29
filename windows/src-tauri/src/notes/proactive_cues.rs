@@ -4,7 +4,7 @@
 
 use tauri::AppHandle;
 
-use crate::proativo::estado::hash_id;
+use crate::sealed_store::hash_id;
 use crate::sync_ext::LockExt;
 use crate::text_fold::fold_pt;
 
