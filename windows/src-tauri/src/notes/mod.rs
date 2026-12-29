@@ -4579,9 +4579,7 @@ pub async fn notes_import_files(
     let mut imported: Vec<import::ImportedNoteInfo> = Vec::with_capacity(prepared.len());
     let mut ai_candidates: Vec<(String, usize)> = Vec::new();
 
-    for ((note, _, _), (file_name, body_chars)) in
-        prepared.into_iter().zip(prepared_meta.into_iter())
-    {
+    for ((note, _, _), (file_name, body_chars)) in prepared.into_iter().zip(prepared_meta) {
         let id = note.id.clone();
         match taker.save(&note) {
             Ok(()) => {

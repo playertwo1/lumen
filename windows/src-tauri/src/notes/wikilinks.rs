@@ -121,7 +121,7 @@ pub fn rewrite_wikilinks(text: &str, old_title: &str, new_title: &str) -> (Strin
             Some(alias) => format!("[[{trimmed_new}|{alias}]]"),
             None => format!("[[{trimmed_new}]]"),
         };
-        if &text[token.raw_start..token.raw_end] == replacement {
+        if text[token.raw_start..token.raw_end] == replacement {
             continue;
         }
         result.push_str(&text[cursor..token.raw_start]);
