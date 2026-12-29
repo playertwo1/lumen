@@ -9,11 +9,11 @@ import {
   resetBannerDedupe,
 } from "../../core/live-region";
 import {
-  createModalHost,
   getFocusable,
   preserveFocusAroundRedraw,
   redrawPreservingFocus,
 } from "../../views/a11y";
+import { createResponsiveInspectorModal } from "../responsive-inspector-modal";
 import { clear, h, scrollableRegion } from "../../views/dom";
 import type { AskResult } from "../../core/ask";
 import { onEvent } from "../../core/bridge";
@@ -270,75 +270,15 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     setButtonBusy(del, busy, busy);
   };
 
-  const getInertTargets = (): HTMLElement[] => {
-    const targets: HTMLElement[] = [mainCol, pageHero];
-    let current: HTMLElement | null = page;
-    while (current?.parentElement) {
-      const parent: HTMLElement = current.parentElement;
-      for (const child of Array.from(parent.children)) {
-        if (child !== current && !child.hasAttribute("data-live-region")) {
-          targets.push(child as HTMLElement);
-        }
-      }
-      if (typeof document !== "undefined" && parent === document.body) break;
-      current = parent;
-    }
-    return targets;
-  };
-
-  const inspectorModalHost = createModalHost({
+  const inspectorModal = createResponsiveInspectorModal({
     container: inspectorBox,
-    role: "dialog",
+    pageRoot: page,
+    baseInertTargets: [mainCol, pageHero],
     label: t("Routine inspector"),
-    semanticsWhileActive: true,
-    getInertTargets,
+    isOpen: () => Boolean(activeCancelRequest),
+    getInitialFocus: () => activeInitialFocus?.() ?? null,
     onEscape: () => activeEscapeHandler?.(),
   });
-
-  const narrowQuery =
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(max-width: 980px)")
-      : null;
-  let isNarrow = Boolean(narrowQuery?.matches);
-
-  const isInsideInspector = (el: HTMLElement | null): boolean =>
-    Boolean(el && inspectorBox.contains(el));
-
-  function syncInspectorModal(focusField: boolean) {
-    const open = !inspectorBox.hidden && Boolean(activeCancelRequest);
-    const firstField = open ? (activeInitialFocus?.() ?? null) : null;
-
-    if (open && isNarrow) {
-      if (!inspectorModalHost.isActive()) {
-        const activeEl =
-          typeof document !== "undefined"
-            ? (document.activeElement as HTMLElement | null)
-            : null;
-        const initialFocus = focusField
-          ? firstField
-          : isInsideInspector(activeEl)
-            ? activeEl
-            : firstField;
-        inspectorModalHost.activate({ initialFocus });
-      } else if (focusField) {
-        firstField?.focus();
-      }
-      return;
-    }
-
-    if (inspectorModalHost.isActive()) {
-      inspectorModalHost.deactivate({ restoreFocus: false });
-    }
-    if (open && focusField) {
-      firstField?.focus();
-    }
-  }
-
-  const onNarrowChange = (e: MediaQueryListEvent) => {
-    isNarrow = Boolean(e.matches);
-    syncInspectorModal(false);
-  };
-  narrowQuery?.addEventListener?.("change", onNarrowChange);
 
   inspectorBackdrop.addEventListener("click", () => {
     activeCancelRequest?.();
@@ -565,7 +505,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         activeEscapeHandler = null;
         activeInitialFocus = null;
         editingRoutineId = null;
-        inspectorModalHost.deactivate({ restoreFocus: false });
+        inspectorModal.deactivate({ restoreFocus: false });
         builderScope.close(false);
         propostas.setRotinaProposals([]);
         // focus-guard: allow (initial load error state)
@@ -1035,7 +975,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     activeCancelRequest = null;
     activeEscapeHandler = null;
     activeInitialFocus = null;
-    inspectorModalHost.deactivate({ restoreFocus: false });
+    inspectorModal.deactivate({ restoreFocus: false });
     builderScope.close(false);
     // focus-guard: allow (inline editor mount focuses first field via builderScope)
     clear(inspectorBox);
@@ -1086,7 +1026,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       inspectorBackdrop.hidden = true;
       workspace.classList.remove("has-inspector");
       syncEditingCard();
-      inspectorModalHost.deactivate({ restoreFocus: false });
+      inspectorModal.deactivate({ restoreFocus: false });
       builderScope.close(restoreFocus);
     };
     flushBuilderDraft = () => {
@@ -1735,7 +1675,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           inspectorBox.hidden = true;
           inspectorBackdrop.hidden = true;
           workspace.classList.remove("has-inspector");
-          inspectorModalHost.deactivate({ restoreFocus: false });
+          inspectorModal.deactivate({ restoreFocus: false });
           show(res);
           syncEditingCard();
           if (isNew && Array.isArray(res.value?.rotinas)) {
@@ -1811,10 +1751,10 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         null,
       initialFocus: getInitialFocus,
       autoFocus: !restored,
-      shouldHandleEscape: () => !inspectorModalHost.isActive(),
+      shouldHandleEscape: () => !inspectorModal.isActive(),
       onEscape: handleEscape,
     });
-    syncInspectorModal(!restored);
+    inspectorModal.sync(!restored);
   }
 
   function draw() {
@@ -2129,8 +2069,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   );
   ctx.onLeave = () => {
     left = true;
-    narrowQuery?.removeEventListener?.("change", onNarrowChange);
-    inspectorModalHost.deactivate({ restoreFocus: false });
+    inspectorModal.dispose();
     builderScope.close(false);
     flushBuilderDraft?.();
     flushBuilderDraft = null;
