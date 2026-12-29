@@ -719,6 +719,10 @@ fn apply_change(
     )
 }
 
+const TRASH_LOCKED_ERR: &str =
+    "Esta nota está na Lixeira. Restaure antes de editar, vincular ou comentar.";
+const TRASH_LINK_TARGET_ERR: &str = "Não é possível vincular uma nota que está na Lixeira.";
+
 /// Como `apply_change`, mas valida e pode abortar antes de tocar no disco.
 fn apply_change_checked(
     notes: &mut [Note],
@@ -726,10 +730,22 @@ fn apply_change_checked(
     f: impl FnOnce(&mut Note) -> Result<(), String>,
     save: impl FnOnce(&Note) -> Result<(), String>,
 ) -> Result<Note, String> {
-    let slot = notes
-        .iter_mut()
-        .find(|n| n.id == id)
-        .ok_or_else(|| "Nota não encontrada.".to_string())?;
+    apply_change_checked_with_trash(notes, &[], id, f, save)
+}
+
+/// Como `apply_change_checked`, mas devolve erro específico quando a nota está na Lixeira.
+fn apply_change_checked_with_trash(
+    notes: &mut [Note],
+    trashed: &[Note],
+    id: &str,
+    f: impl FnOnce(&mut Note) -> Result<(), String>,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
+    let slot = match notes.iter_mut().find(|n| n.id == id) {
+        Some(slot) => slot,
+        None if trashed.iter().any(|n| n.id == id) => return Err(TRASH_LOCKED_ERR.to_string()),
+        None => return Err("Nota não encontrada.".to_string()),
+    };
     let mut draft = slot.clone();
     f(&mut draft)?;
     save(&draft)?;
@@ -786,6 +802,10 @@ impl NoteTaker {
         })
     }
 
+    fn is_trashed(&self, id: &str) -> bool {
+        self.trashed.lock_or_recover().iter().any(|n| n.id == id)
+    }
+
     fn try_change_checked(
         &self,
         app: &AppHandle,
@@ -794,7 +814,8 @@ impl NoteTaker {
     ) -> Result<Note, String> {
         let updated = {
             let mut notes = self.notes.lock_or_recover();
-            apply_change_checked(&mut notes, id, f, |n| self.save(n))?
+            let trashed = self.trashed.lock_or_recover();
+            apply_change_checked_with_trash(&mut notes, &trashed, id, f, |n| self.save(n))?
         };
         if updated.status == Status::Ready {
             crate::tasks::sync_hook_note_upsert(app, &updated);
@@ -3153,6 +3174,9 @@ pub fn notes_rename(
 ) -> Result<(), String> {
     let title = title.trim().to_string();
     if title.is_empty() {
+        if taker.is_trashed(&id) {
+            return Err(TRASH_LOCKED_ERR.to_string());
+        }
         return Ok(());
     }
     taker
@@ -3171,25 +3195,39 @@ pub fn notes_rename_speaker(
     id: String,
     speaker: String,
     name: String,
-) {
+) -> Result<(), String> {
     let name = name.trim().to_string();
     if name.is_empty() {
-        return;
-    }
-    taker.change(&app, &id, |n| {
-        if let Some(s) = n.speakers.iter_mut().find(|s| s.id == speaker) {
-            s.name = name;
+        if taker.is_trashed(&id) {
+            return Err(TRASH_LOCKED_ERR.to_string());
         }
-    });
+        return Ok(());
+    }
+    taker
+        .try_change(&app, &id, |n| {
+            if let Some(s) = n.speakers.iter_mut().find(|s| s.id == speaker) {
+                s.name = name;
+            }
+        })
+        .map(|_| ())
+        .map_err(|e| format!("Não foi possível renomear o participante ({e})."))
 }
 
 #[tauri::command]
-pub fn notes_toggle_todo(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, todo: String) {
-    taker.change(&app, &id, |n| {
-        if let Some(t) = n.todos.iter_mut().find(|t| t.id == todo) {
-            t.done = !t.done;
-        }
-    });
+pub fn notes_toggle_todo(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    todo: String,
+) -> Result<(), String> {
+    taker
+        .try_change(&app, &id, |n| {
+            if let Some(t) = n.todos.iter_mut().find(|t| t.id == todo) {
+                t.done = !t.done;
+            }
+        })
+        .map(|_| ())
+        .map_err(|e| format!("Não foi possível atualizar a ação ({e})."))
 }
 
 /// Um resumo regerado troca os ids dos itens: o item com o mesmo texto (sem acento nem caixa)
@@ -3212,10 +3250,21 @@ fn virar_tarefa(
     todo_id: &str,
     create: impl FnOnce(String) -> Result<String, String>,
 ) -> Result<Note, String> {
-    let note = notes
-        .iter_mut()
-        .find(|n| n.id == id)
-        .ok_or("Nota não encontrada.")?;
+    virar_tarefa_with_trash(notes, &[], id, todo_id, create)
+}
+
+fn virar_tarefa_with_trash(
+    notes: &mut [Note],
+    trashed: &[Note],
+    id: &str,
+    todo_id: &str,
+    create: impl FnOnce(String) -> Result<String, String>,
+) -> Result<Note, String> {
+    let note = match notes.iter_mut().find(|n| n.id == id) {
+        Some(note) => note,
+        None if trashed.iter().any(|n| n.id == id) => return Err(TRASH_LOCKED_ERR.to_string()),
+        None => return Err("Nota não encontrada.".to_string()),
+    };
     let item = note
         .todos
         .iter_mut()
@@ -3277,7 +3326,8 @@ pub fn notes_virar_tarefa(
     // Segura o lock das notas durante a criação: dois cliques seguidos não criam duas tarefas.
     let note = {
         let mut notes = taker.notes.lock_or_recover();
-        virar_tarefa(&mut notes, &id, &todo, |text| {
+        let trashed = taker.trashed.lock_or_recover();
+        virar_tarefa_with_trash(&mut notes, &trashed, &id, &todo, |text| {
             crate::tasks::create_plain(&app, text).map(|item| item.id)
         })?
     };
@@ -3314,6 +3364,18 @@ fn note_to_task(
     create: impl FnOnce(String) -> Result<String, String>,
     save: impl FnOnce(&Note) -> Result<(), String>,
 ) -> Result<Note, String> {
+    note_to_task_with_trash(notes, &[], id, title, find_existing, create, save)
+}
+
+fn note_to_task_with_trash(
+    notes: &mut [Note],
+    trashed: &[Note],
+    id: &str,
+    title: &str,
+    find_existing: impl FnOnce() -> Option<String>,
+    create: impl FnOnce(String) -> Result<String, String>,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
     let title = title.trim();
     if title.is_empty() {
         return Err("Dê um título para a tarefa.".into());
@@ -3321,10 +3383,11 @@ fn note_to_task(
     if title.chars().count() > 200 {
         return Err("O título da tarefa passa de 200 caracteres.".into());
     }
-    let slot = notes
-        .iter_mut()
-        .find(|n| n.id == id)
-        .ok_or_else(|| "Nota não encontrada.".to_string())?;
+    let slot = match notes.iter_mut().find(|n| n.id == id) {
+        Some(slot) => slot,
+        None if trashed.iter().any(|n| n.id == id) => return Err(TRASH_LOCKED_ERR.to_string()),
+        None => return Err("Nota não encontrada.".to_string()),
+    };
     if matches!(slot.status, Status::Recording | Status::Processing) {
         return Err("Espere a nota terminar de ser gravada e transcrita.".into());
     }
@@ -3356,8 +3419,10 @@ pub fn notes_to_task(
         // Ordem de locks: `notes` -> `tasks.local`. O módulo de tarefas nunca toca em `notes`
         // (nem os eventos que ele emite têm ouvinte em Rust), então não há inversão nem reentrada.
         let mut notes = taker.notes.lock_or_recover();
-        note_to_task(
+        let trashed = taker.trashed.lock_or_recover();
+        note_to_task_with_trash(
             &mut notes,
+            &trashed,
             &id,
             &title,
             || crate::tasks::find_by_source(&app, &id, NOTE_TASK_ITEM),
@@ -3381,6 +3446,16 @@ fn apply_link_note(
     target_id: &str,
     save: impl FnOnce(&Note) -> Result<(), String>,
 ) -> Result<Note, String> {
+    apply_link_note_with_trash(notes, &[], source_id, target_id, save)
+}
+
+fn apply_link_note_with_trash(
+    notes: &mut [Note],
+    trashed: &[Note],
+    source_id: &str,
+    target_id: &str,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
     let source_id = source_id.trim();
     let target_id = target_id.trim();
     if source_id.is_empty() || target_id.is_empty() {
@@ -3389,11 +3464,21 @@ fn apply_link_note(
     if source_id == target_id {
         return Err("Não é possível vincular uma nota a ela mesma.".into());
     }
+    if !notes.iter().any(|n| n.id == source_id) {
+        if trashed.iter().any(|n| n.id == source_id) {
+            return Err(TRASH_LOCKED_ERR.to_string());
+        }
+        return Err("Nota não encontrada.".into());
+    }
     if !notes.iter().any(|n| n.id == target_id) {
+        if trashed.iter().any(|n| n.id == target_id) {
+            return Err(TRASH_LINK_TARGET_ERR.to_string());
+        }
         return Err("Nota de destino não encontrada.".into());
     }
-    apply_change_checked(
+    apply_change_checked_with_trash(
         notes,
+        trashed,
         source_id,
         |n| {
             if !n.linked_note_ids.iter().any(|id| id == target_id) {
@@ -3411,13 +3496,24 @@ fn apply_unlink_note(
     target_id: &str,
     save: impl FnOnce(&Note) -> Result<(), String>,
 ) -> Result<Note, String> {
+    apply_unlink_note_with_trash(notes, &[], source_id, target_id, save)
+}
+
+fn apply_unlink_note_with_trash(
+    notes: &mut [Note],
+    trashed: &[Note],
+    source_id: &str,
+    target_id: &str,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
     let source_id = source_id.trim();
     let target_id = target_id.trim();
     if source_id.is_empty() || target_id.is_empty() {
         return Err("Informe as notas de origem e destino.".into());
     }
-    apply_change_checked(
+    apply_change_checked_with_trash(
         notes,
+        trashed,
         source_id,
         |n| {
             n.linked_note_ids.retain(|id| id != target_id);
@@ -3436,7 +3532,10 @@ pub fn notes_link(
 ) -> Result<Note, String> {
     let updated = {
         let mut notes = taker.notes.lock_or_recover();
-        apply_link_note(&mut notes, &source_id, &target_id, |n| taker.save(n))?
+        let trashed = taker.trashed.lock_or_recover();
+        apply_link_note_with_trash(&mut notes, &trashed, &source_id, &target_id, |n| {
+            taker.save(n)
+        })?
     };
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated.id);
     let trimmed_target = target_id.trim();
@@ -3455,7 +3554,10 @@ pub fn notes_unlink(
 ) -> Result<Note, String> {
     let updated = {
         let mut notes = taker.notes.lock_or_recover();
-        apply_unlink_note(&mut notes, &source_id, &target_id, |n| taker.save(n))?
+        let trashed = taker.trashed.lock_or_recover();
+        apply_unlink_note_with_trash(&mut notes, &trashed, &source_id, &target_id, |n| {
+            taker.save(n)
+        })?
     };
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated.id);
     let trimmed_target = target_id.trim();
@@ -4039,11 +4141,9 @@ pub fn notes_add_comment(
         created_at: now_ms(),
     };
     let comment_for_sync = comment.clone();
-    let updated = taker
-        .change(&app, &id, |n| {
-            n.comments.push(comment);
-        })
-        .ok_or_else(|| "Nota não encontrada.".to_string())?;
+    let updated = taker.try_change(&app, &id, |n| {
+        n.comments.push(comment);
+    })?;
     crate::tasks::sync_hook_comment_created(&app, &id, &comment_for_sync);
 
     let bg_app = app.clone();
@@ -4108,7 +4208,14 @@ pub fn notes_delete_comment(
 }
 
 #[tauri::command]
-pub fn notes_generate_comments(app: AppHandle, id: String) -> Result<(), String> {
+pub fn notes_generate_comments(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+) -> Result<(), String> {
+    if taker.is_trashed(&id) {
+        return Err(TRASH_LOCKED_ERR.to_string());
+    }
     if personas::load_personas().into_iter().all(|p| !p.enabled) {
         return Err("Importe ou ative ao menos uma persona para comentar.".into());
     }
@@ -7036,6 +7143,90 @@ mod trash_tests {
 
         drop(aberto);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn trashed_note_mutations_return_trash_locked_error_without_modifying_note() {
+        let mut active = vec![sample_note("n-active", "Ativa", Status::Ready)];
+        let mut trashed_note = sample_note("n-trash", "Na lixeira", Status::Ready);
+        trashed_note.deleted_at = Some(1_750_000_000_000);
+        trashed_note.todos.push(Todo {
+            id: "t1".into(),
+            text: "Ação".into(),
+            owner: None,
+            due: None,
+            done: false,
+            task_id: None,
+        });
+        let trashed = vec![trashed_note];
+
+        // 1) apply_change_checked_with_trash rejects trashed IDs with TRASH_LOCKED_ERR.
+        let mut saved = false;
+        let err = apply_change_checked_with_trash(
+            &mut active,
+            &trashed,
+            "n-trash",
+            |n| {
+                n.title = "Mutado".into();
+                Ok(())
+            },
+            |_| {
+                saved = true;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, TRASH_LOCKED_ERR);
+        assert!(!saved);
+
+        // Missing IDs still return generic not-found error.
+        let err_missing = apply_change_checked_with_trash(
+            &mut active,
+            &trashed,
+            "n-missing",
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(err_missing, "Nota não encontrada.");
+
+        // 2) Linking from a trashed note returns TRASH_LOCKED_ERR.
+        let err_link_src =
+            apply_link_note_with_trash(&mut active, &trashed, "n-trash", "n-active", |_| Ok(()))
+                .unwrap_err();
+        assert_eq!(err_link_src, TRASH_LOCKED_ERR);
+
+        // 3) Linking to a trashed note returns TRASH_LINK_TARGET_ERR.
+        let err_link_dst =
+            apply_link_note_with_trash(&mut active, &trashed, "n-active", "n-trash", |_| Ok(()))
+                .unwrap_err();
+        assert_eq!(err_link_dst, TRASH_LINK_TARGET_ERR);
+        assert!(active[0].linked_note_ids.is_empty());
+
+        // 4) Unlinking from a trashed note returns TRASH_LOCKED_ERR.
+        let err_unlink =
+            apply_unlink_note_with_trash(&mut active, &trashed, "n-trash", "n-active", |_| Ok(()))
+                .unwrap_err();
+        assert_eq!(err_unlink, TRASH_LOCKED_ERR);
+
+        // 5) virar_tarefa_with_trash and note_to_task_with_trash reject trashed notes.
+        let err_todo_task = virar_tarefa_with_trash(&mut active, &trashed, "n-trash", "t1", |_| {
+            Ok("task-1".into())
+        })
+        .unwrap_err();
+        assert_eq!(err_todo_task, TRASH_LOCKED_ERR);
+
+        let err_note_task = note_to_task_with_trash(
+            &mut active,
+            &trashed,
+            "n-trash",
+            "Nova tarefa",
+            || None,
+            |_| Ok("task-2".into()),
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(err_note_task, TRASH_LOCKED_ERR);
     }
 }
 

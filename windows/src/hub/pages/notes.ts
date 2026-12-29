@@ -1414,7 +1414,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     if (!noteId) return;
     selected = noteId;
     showPersonas = false;
-    if (view === "archived") view = "all";
+    if (view !== "all") view = "all";
     replyToId = null;
     commentError = "";
     resetInlineEditors();
@@ -1440,9 +1440,10 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       importSummary = result;
       if (result.imported.length > 0) {
         const firstId = result.imported[0].id;
-        if (view === "archived") view = "all";
+        if (view !== "all") view = "all";
         showPersonas = false;
         selected = firstId;
+        persistState();
         await reloadAll();
         if (left) return;
         selected = firstId;
@@ -2959,7 +2960,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     redrawPreservingFocus(detail, renderPersonasManagerContent);
   }
 
-  function renderComments(note: Note): HTMLElement {
+  function renderComments(note: Note, isTrashed = false): HTMLElement {
     const section = h("div", { class: "hub-card notes-comments-sheet" });
     const comments = note.comments ?? [];
     const busy = state.working.includes(note.id);
@@ -2972,43 +2973,45 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         class: "notes-comments-title",
         text: `Comentários das personas (${comments.length})`,
       }),
-      h(
-        "div",
-        { class: "notes-comments-actions" },
-        button(
-          busy ? "Gerando…" : "Gerar comentários",
-          async () => {
-            commentError = "";
-            try {
-              await FlowBridge.generateNoteComments(note.id);
-              await reloadNote(note.id);
-            } catch (err) {
-              commentError = userErrorText(
-                err,
-                "Não foi possível gerar os comentários desta nota.",
-                { context: "hub.notes.generateComments" },
-              );
-              drawDetail();
-            }
-          },
-          "",
-          true,
-        ),
-        button(
-          "Gerenciar personas",
-          () => {
-            showPersonas = true;
-            drawList();
-            drawDetail();
-          },
-          "",
-          true,
-        ),
-      ),
+      isTrashed
+        ? null
+        : h(
+            "div",
+            { class: "notes-comments-actions" },
+            button(
+              busy ? "Gerando…" : "Gerar comentários",
+              async () => {
+                commentError = "";
+                try {
+                  await FlowBridge.generateNoteComments(note.id);
+                  await reloadNote(note.id);
+                } catch (err) {
+                  commentError = userErrorText(
+                    err,
+                    "Não foi possível gerar os comentários desta nota.",
+                    { context: "hub.notes.generateComments" },
+                  );
+                  drawDetail();
+                }
+              },
+              "",
+              true,
+            ),
+            button(
+              "Gerenciar personas",
+              () => {
+                showPersonas = true;
+                drawList();
+                drawDetail();
+              },
+              "",
+              true,
+            ),
+          ),
     );
     section.append(header);
 
-    if (commentError) {
+    if (!isTrashed && commentError) {
       section.append(
         alertBanner({
           class: "hub-warn",
@@ -3019,8 +3022,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
 
     if (comments.length === 0) {
-      const hint =
-        activeCount === 0
+      const hint = isTrashed
+        ? "Nenhum comentário nesta nota."
+        : activeCount === 0
           ? "Importe e ative uma persona para receber comentários automáticos nas suas notas."
           : "Nenhum comentário ainda. Clique em Gerar comentários ou mencione @persona abaixo.";
       section.append(h("div", { class: "hub-note", text: hint }));
@@ -3036,27 +3040,32 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             ? pageAccent()
             : (persona?.color ?? pageAccent());
         const parent = c.replyToId ? byId.get(c.replyToId) : undefined;
-        const deleteSlot = h("div", { class: "hub-confirm-slot" });
-        const deleteBtn = iconButton("trash", "Apagar comentário", () => {
-          commentDeleteConfirm.open({
-            message: "Apagar este comentário aqui e no celular?",
-            trigger: deleteBtn,
-            host: deleteSlot,
-            onConfirm: async () => {
-              commentError = "";
-              try {
-                await FlowBridge.deleteNoteComment(note.id, c.id);
-              } catch (err) {
-                commentError = userErrorText(
-                  err,
-                  "Não foi possível apagar o comentário.",
-                  { context: "hub.notes.commentDelete" },
-                );
-                drawDetail();
-              }
-            },
+        let deleteSlot: HTMLElement | null = null;
+        let deleteBtn: HTMLElement | null = null;
+        if (!isTrashed) {
+          deleteSlot = h("div", { class: "hub-confirm-slot" });
+          const btn = iconButton("trash", "Apagar comentário", () => {
+            commentDeleteConfirm.open({
+              message: "Apagar este comentário aqui e no celular?",
+              trigger: btn,
+              host: deleteSlot as HTMLElement,
+              onConfirm: async () => {
+                commentError = "";
+                try {
+                  await FlowBridge.deleteNoteComment(note.id, c.id);
+                } catch (err) {
+                  commentError = userErrorText(
+                    err,
+                    "Não foi possível apagar o comentário.",
+                    { context: "hub.notes.commentDelete" },
+                  );
+                  drawDetail();
+                }
+              },
+            });
           });
-        });
+          deleteBtn = btn;
+        }
         thread.append(
           h(
             "div",
@@ -3084,7 +3093,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
                     })
                   : null,
               ),
-              c.authorKind !== "user"
+              !isTrashed && c.authorKind !== "user"
                 ? button(
                     "Responder",
                     () => {
@@ -3104,6 +3113,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       }
       section.append(thread);
     }
+
+    if (isTrashed) return section;
 
     const replyTarget = replyToId
       ? comments.find((c) => c.id === replyToId)
@@ -3579,7 +3590,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       confirm.append(
         statusBanner({
           class: "hub-note notes-trash-notice",
-          text: "Esta nota está na Lixeira e será excluída permanentemente após 30 dias.",
+          text: "Esta nota está na Lixeira. Restaure para editar, vincular ou comentar. Será excluída permanentemente após 30 dias.",
           dedupeKey: `notes:trash:${note.id}`,
         }),
       );
@@ -3668,45 +3679,37 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           const noteTitle = note.title?.trim() || t("(no title)");
           const noteId = note.id;
           const prevView = view;
-          noteDeleteConfirm.open({
-            message: t("Delete note “{name}” and its comments?", {
-              name: noteTitle,
+          deleteNoteBtn.disabled = true;
+          reportActionError(
+            FlowBridge.deleteNote(noteId).then(() => {
+              const deletedAt = Date.now();
+              const existingFull = fullNotes.get(noteId);
+              if (existingFull) {
+                const trashedCopy = { ...existingFull, deletedAt };
+                mergeNoteIntoState(noteId, trashedCopy);
+                patchRelationsForChangedNote(noteId, trashedCopy);
+              } else {
+                const idx = state.notes.findIndex((n) => n.id === noteId);
+                if (idx !== -1) {
+                  state.notes[idx] = { ...state.notes[idx], deletedAt };
+                }
+              }
+              noteUndo = { id: noteId, title: noteTitle, prevView };
+              if (selected === noteId && view !== "trash") {
+                const remaining = notesForView(state.notes, view);
+                selected = remaining[0]?.id ?? null;
+              }
+              drawList();
+              drawDetail();
+              if (
+                selected &&
+                !(fullNotes.has(selected) && noteRelations.has(selected))
+              ) {
+                void loadSelectedNote(selected);
+              }
             }),
-            trigger: deleteNoteBtn,
-            host: deleteConfirmSlot,
-            onConfirm: () => {
-              reportActionError(
-                FlowBridge.deleteNote(noteId).then(() => {
-                  const deletedAt = Date.now();
-                  const existingFull = fullNotes.get(noteId);
-                  if (existingFull) {
-                    const trashedCopy = { ...existingFull, deletedAt };
-                    mergeNoteIntoState(noteId, trashedCopy);
-                    patchRelationsForChangedNote(noteId, trashedCopy);
-                  } else {
-                    const idx = state.notes.findIndex((n) => n.id === noteId);
-                    if (idx !== -1) {
-                      state.notes[idx] = { ...state.notes[idx], deletedAt };
-                    }
-                  }
-                  noteUndo = { id: noteId, title: noteTitle, prevView };
-                  if (selected === noteId && view !== "trash") {
-                    const remaining = notesForView(state.notes, view);
-                    selected = remaining[0]?.id ?? null;
-                  }
-                  drawList();
-                  drawDetail();
-                  if (
-                    selected &&
-                    !(fullNotes.has(selected) && noteRelations.has(selected))
-                  ) {
-                    void loadSelectedNote(selected);
-                  }
-                }),
-              );
-            },
-          });
-        });
+          );
+        }) as HTMLButtonElement;
         tools.append(deleteNoteBtn);
       }
       tools.append(copied.el);
@@ -3823,6 +3826,21 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     if (note.speakers.length) {
       const people = h("div", { class: "hub-speakers" });
       for (const s of note.speakers) {
+        if (isTrashed) {
+          people.append(
+            h(
+              "span",
+              { class: "hub-speaker hub-speaker-readonly" },
+              h("span", {
+                class: "av",
+                style: `background:${speakerColor(s.color)}`,
+                text: s.name.slice(0, 1).toUpperCase(),
+              }),
+              h("span", { text: s.name }),
+            ),
+          );
+          continue;
+        }
         const chip = h(
           "button",
           { type: "button", class: "hub-speaker", title: t("Who is it?") },
@@ -3841,7 +3859,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           }) as HTMLInputElement;
           input.value = s.name;
           const done = () =>
-            void FlowBridge.renameSpeaker(note.id, s.id, input.value);
+            reportActionError(
+              FlowBridge.renameSpeaker(note.id, s.id, input.value),
+            );
           input.addEventListener("keydown", (e) => {
             if (e.key === "Enter") done();
             if (e.key === "Escape") drawDetail();
@@ -3922,30 +3942,36 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           dedupeKey: `notes:failed:${note.id}`,
         }),
       );
-      docSheet.append(
-        button(t("Retry"), () => void FlowBridge.retryNote(note.id)),
-      );
+      if (!isTrashed) {
+        docSheet.append(
+          button(t("Retry"), () => void FlowBridge.retryNote(note.id)),
+        );
+      }
       return;
     }
     if (note.lines.length === 0) {
       docSheet.append(
         emptyState(
           "Nenhuma fala foi captada nesta gravação.",
-          "Confira o microfone selecionado ou tente gravar novamente.",
-          [
-            button(
-              t("Retry"),
-              () => void FlowBridge.retryNote(note.id),
-              "primary",
-              true,
-            ),
-            button(
-              "Ajustes de voz",
-              () => ctx.navigate("flowsettings"),
-              "",
-              true,
-            ),
-          ],
+          isTrashed
+            ? "Restaure esta nota para tentar processar novamente."
+            : "Confira o microfone selecionado ou tente gravar novamente.",
+          isTrashed
+            ? []
+            : [
+                button(
+                  t("Retry"),
+                  () => void FlowBridge.retryNote(note.id),
+                  "primary",
+                  true,
+                ),
+                button(
+                  "Ajustes de voz",
+                  () => ctx.navigate("flowsettings"),
+                  "",
+                  true,
+                ),
+              ],
         ),
       );
       return;
@@ -3964,12 +3990,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     );
     docSheet.append(h("div", { class: "notes-doc-tabs" }, tabs));
     if (tab === "summary") {
-      docSheet.append(summary(note));
+      docSheet.append(summary(note, isTrashed));
     } else {
-      docSheet.append(transcript(note, ""));
+      docSheet.append(transcript(note, "", isTrashed));
     }
-    docSheet.append(renderConnections(note));
-    detail.append(renderComments(note));
+    docSheet.append(renderConnections(note, isTrashed));
+    detail.append(renderComments(note, isTrashed));
   }
 
   function drawDetail() {
@@ -4097,7 +4123,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
-  function renderConnections(note: Note): HTMLElement {
+  function renderConnections(note: Note, isTrashed = false): HTMLElement {
     const rel = noteRelations.get(note.id);
     const linkedNotes: NoteLinkRef[] = rel?.linkedNotes ?? [];
     const backlinks: NoteLinkRef[] = rel?.backlinks ?? [];
@@ -4119,27 +4145,30 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     // Left column: Relacionadas (outgoing)
     const outgoingCol = h("div", { class: "notes-connections-col" });
-    const trigger = disclosureButton({
-      expanded: linkPickerOpen,
-      controls: null,
-      attrs: {
-        class: "hub-btn notes-link-trigger",
-        "data-focus-key": "notes-link-trigger",
-      },
-      children: [icon("link"), h("span", { text: "Vincular nota" })],
-    });
-    trigger.disabled = linkBusy;
-    trigger.addEventListener("click", () => {
-      linkPickerOpen = !linkPickerOpen;
-      if (!linkPickerOpen) linkPickerQuery = "";
-      drawDetail();
-      if (linkPickerOpen) {
-        const searchEl = detail.querySelector(
-          ".notes-link-search",
-        ) as HTMLInputElement | null;
-        searchEl?.focus?.();
-      }
-    });
+    let trigger: HTMLButtonElement | null = null;
+    if (!isTrashed) {
+      trigger = disclosureButton({
+        expanded: linkPickerOpen,
+        controls: null,
+        attrs: {
+          class: "hub-btn notes-link-trigger",
+          "data-focus-key": "notes-link-trigger",
+        },
+        children: [icon("link"), h("span", { text: "Vincular nota" })],
+      });
+      trigger.disabled = linkBusy;
+      trigger.addEventListener("click", () => {
+        linkPickerOpen = !linkPickerOpen;
+        if (!linkPickerOpen) linkPickerQuery = "";
+        drawDetail();
+        if (linkPickerOpen) {
+          const searchEl = detail.querySelector(
+            ".notes-link-search",
+          ) as HTMLInputElement | null;
+          searchEl?.focus?.();
+        }
+      });
+    }
 
     outgoingCol.append(
       h(
@@ -4153,13 +4182,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       ),
     );
 
-    if (linkPickerOpen) {
+    if (!isTrashed && linkPickerOpen && trigger) {
+      const pickerTrigger = trigger;
       const picker = h("div", {
         class: "notes-link-picker",
         role: "region",
         "aria-label": "Vincular nota",
       });
-      setExpanded(trigger, true, {
+      setExpanded(pickerTrigger, true, {
         controls: picker,
         controlsIdPrefix: "notes-link-picker",
       });
@@ -4191,7 +4221,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       const getMatches = () => {
         const words = foldSearch(linkPickerQuery).split(/\s+/).filter(Boolean);
         return state.notes.filter((candidate) => {
-          if (candidate.id === note.id || linkedIds.has(candidate.id)) {
+          if (
+            candidate.deletedAt != null ||
+            candidate.id === note.id ||
+            linkedIds.has(candidate.id)
+          ) {
             return false;
           }
           if (words.length === 0) return true;
@@ -4206,7 +4240,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
       const closePicker = (restoreFocus: boolean) => {
         listbox.destroy();
-        setExpanded(trigger, false, { controls: null });
+        setExpanded(pickerTrigger, false, { controls: null });
         linkPickerOpen = false;
         linkPickerQuery = "";
         drawDetail();
@@ -4383,20 +4417,22 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           row.append(openBtn);
         }
 
-        const unlinkLabel = ref.missing
-          ? "Desvincular nota removida"
-          : `Desvincular ${ref.title?.trim() || "nota"}`;
-        const unlinkBtn = h("button", {
-          type: "button",
-          class: "hub-icon notes-unlink-btn",
-          "data-focus-key": `notes-unlink-${ref.id}`,
-          title: "Desvincular",
-          "aria-label": unlinkLabel,
-          onclick: () => void runUnlinkNote(note.id, ref.id),
-        }) as HTMLButtonElement;
-        unlinkBtn.disabled = linkBusy;
-        unlinkBtn.append(icon("linkOff"));
-        row.append(unlinkBtn);
+        if (!isTrashed) {
+          const unlinkLabel = ref.missing
+            ? "Desvincular nota removida"
+            : `Desvincular ${ref.title?.trim() || "nota"}`;
+          const unlinkBtn = h("button", {
+            type: "button",
+            class: "hub-icon notes-unlink-btn",
+            "data-focus-key": `notes-unlink-${ref.id}`,
+            title: "Desvincular",
+            "aria-label": unlinkLabel,
+            onclick: () => void runUnlinkNote(note.id, ref.id),
+          }) as HTMLButtonElement;
+          unlinkBtn.disabled = linkBusy;
+          unlinkBtn.append(icon("linkOff"));
+          row.append(unlinkBtn);
+        }
         outgoingList.append(row);
       }
     }
@@ -4906,7 +4942,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     return wrap;
   }
 
-  function summary(note: Note): HTMLElement {
+  function summary(note: Note, isTrashed = false): HTMLElement {
     const el = h("div", { class: "notes-summary" });
     const busy = state.working.includes(note.id);
     const hasStructured =
@@ -4914,7 +4950,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       note.keyPoints.length > 0 ||
       note.todos.length > 0;
 
-    if (inlineEditError) {
+    if (!isTrashed && inlineEditError) {
       el.append(
         alertBanner({
           class: "hub-warn",
@@ -4924,13 +4960,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
     }
 
-    // ── Resumo paragraph (inline editable) ──────────────────────────────────
+    // ── Resumo paragraph (inline editable when active, read-only when trashed) ──
     const summaryBlock = h(
       "div",
       { class: "notes-section-block" },
       h("h2", { class: "hub-label", text: "Resumo" }),
     );
-    if (editingSummaryNoteId === note.id) {
+    if (!isTrashed && editingSummaryNoteId === note.id) {
       const textarea = h("textarea", {
         class: "notes-inline-textarea",
         rows: "4",
@@ -4989,474 +5025,534 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       const displayText =
         note.summary ||
         (!hasStructured ? note.lines.map((l) => l.text).join("\n") : "");
-      const prose = displayText
-        ? h("p", {
-            class: "notes-summary-prose",
-            text: displayText,
-            title: "Clique para editar o resumo",
-          })
-        : h("div", {
-            class: "hub-note",
-            text: busy
-              ? "Gerando resumo…"
-              : "Ainda sem resumo automático. Clique para escrever ou gere com um modelo abaixo.",
-          });
-      prose.addEventListener("click", openSummaryEditor);
-      const editBtn = iconButton("pencil", "Editar resumo", openSummaryEditor);
-      editBtn.classList.add("notes-row-edit-btn");
-      summaryBlock.append(
-        h("div", { class: "notes-summary-view" }, prose, editBtn),
-      );
+      if (isTrashed) {
+        const prose = displayText
+          ? h("p", {
+              class: "notes-summary-prose notes-readonly-prose",
+              text: displayText,
+            })
+          : h("div", {
+              class: "hub-note",
+              text: "Sem resumo disponível.",
+            });
+        summaryBlock.append(h("div", { class: "notes-summary-view" }, prose));
+      } else {
+        const prose = displayText
+          ? h("p", {
+              class: "notes-summary-prose",
+              text: displayText,
+              title: "Clique para editar o resumo",
+            })
+          : h("div", {
+              class: "hub-note",
+              text: busy
+                ? "Gerando resumo…"
+                : "Ainda sem resumo automático. Clique para escrever ou gere com um modelo abaixo.",
+            });
+        prose.addEventListener("click", openSummaryEditor);
+        const editBtn = iconButton(
+          "pencil",
+          "Editar resumo",
+          openSummaryEditor,
+        );
+        editBtn.classList.add("notes-row-edit-btn");
+        summaryBlock.append(
+          h("div", { class: "notes-summary-view" }, prose, editBtn),
+        );
+      }
     }
     el.append(summaryBlock);
 
-    // ── Pontos principais (inline editable + add/remove) ───────────────────
-    const pointsBlock = h(
-      "div",
-      { class: "notes-section-block" },
-      h("h2", { class: "hub-label", text: "Pontos principais" }),
-    );
-    if (note.keyPoints.length > 0) {
-      const ul = h("ul", { class: "notes-points" });
-      note.keyPoints.forEach((p, idx) => {
-        if (
-          editingPoint &&
-          editingPoint.noteId === note.id &&
-          editingPoint.index === idx
-        ) {
-          const input = h("input", {
-            class: "hub-input notes-point-input",
-            type: "text",
-            "aria-label": "Editar ponto principal",
-          }) as HTMLInputElement;
-          input.value = editingPoint.draft;
-          input.addEventListener("input", () => {
-            if (editingPoint) editingPoint.draft = input.value;
-          });
-          const commitPoint = () => {
-            const next = [...note.keyPoints];
-            const val = (editingPoint?.draft ?? "").trim();
-            if (val) next[idx] = val;
-            else next.splice(idx, 1);
-            void runInlineEdit(
-              () => FlowBridge.updateNoteKeyPoints(note.id, next),
-              () => {
-                editingPoint = null;
-              },
-            );
-          };
-          const removePoint = () => {
-            const next = note.keyPoints.filter((_, i) => i !== idx);
-            void runInlineEdit(
-              () => FlowBridge.updateNoteKeyPoints(note.id, next),
-              () => {
-                editingPoint = null;
-              },
-            );
-          };
-          const cancelPoint = () => {
-            editingPoint = null;
-            inlineEditError = "";
-            drawDetail();
-          };
-          input.addEventListener("keydown", (e) => {
-            if (e.key === "Enter") {
-              e.preventDefault();
-              commitPoint();
-            } else if (e.key === "Escape") {
-              e.preventDefault();
-              cancelPoint();
-            }
-          });
-          ul.append(
-            h(
-              "li",
-              { class: "notes-point-row editing" },
-              input,
-              h(
-                "div",
-                { class: "notes-inline-actions" },
-                button("Remover", removePoint, "danger", true),
-                button("Cancelar", cancelPoint, "", true),
-                button("Salvar", commitPoint, "primary", true),
-              ),
-            ),
-          );
-          queueMicrotask(() => input.focus?.());
-        } else {
-          const openPoint = () => {
-            editingPoint = { noteId: note.id, index: idx, draft: p };
-            inlineEditError = "";
-            drawDetail();
-          };
-          const textEl = h("span", {
-            class: "notes-point-text",
-            text: p,
-            title: "Clique para editar",
-          });
-          textEl.addEventListener("click", openPoint);
-          const editBtn = iconButton("pencil", "Editar ponto", openPoint);
-          editBtn.classList.add("notes-row-edit-btn");
-          ul.append(
-            h(
-              "li",
-              { class: "notes-point-row" },
-              h("span", { class: "notes-point-dot" }),
-              textEl,
-              editBtn,
-            ),
-          );
-        }
-      });
-      pointsBlock.append(ul);
-    }
-    if (addingPointNoteId === note.id) {
-      const addInput = h("input", {
-        class: "hub-input notes-point-input",
-        type: "text",
-        placeholder: "Escreva um ponto principal…",
-        "aria-label": "Novo ponto principal",
-      }) as HTMLInputElement;
-      addInput.value = newPointDraft;
-      addInput.addEventListener("input", () => {
-        newPointDraft = addInput.value;
-      });
-      const commitNewPoint = () => {
-        const val = newPointDraft.trim();
-        if (!val) {
-          addingPointNoteId = null;
-          drawDetail();
-          return;
-        }
-        void runInlineEdit(
-          () =>
-            FlowBridge.updateNoteKeyPoints(note.id, [...note.keyPoints, val]),
-          () => {
-            addingPointNoteId = null;
-            newPointDraft = "";
-          },
-        );
-      };
-      const cancelNewPoint = () => {
-        addingPointNoteId = null;
-        newPointDraft = "";
-        drawDetail();
-      };
-      addInput.addEventListener("keydown", (e) => {
-        if (e.key === "Enter") {
-          e.preventDefault();
-          commitNewPoint();
-        } else if (e.key === "Escape") {
-          e.preventDefault();
-          cancelNewPoint();
-        }
-      });
-      pointsBlock.append(
-        h(
-          "div",
-          { class: "notes-inline-editor compact" },
-          addInput,
-          h(
-            "div",
-            { class: "notes-inline-actions" },
-            button("Cancelar", cancelNewPoint, "", true),
-            button("Adicionar", commitNewPoint, "primary", true),
-          ),
-        ),
+    // ── Pontos principais (inline editable + add/remove when active) ───────
+    if (!isTrashed || note.keyPoints.length > 0) {
+      const pointsBlock = h(
+        "div",
+        { class: "notes-section-block" },
+        h("h2", { class: "hub-label", text: "Pontos principais" }),
       );
-      queueMicrotask(() => addInput.focus?.());
-    } else {
-      const addPointBtn = h("button", {
-        type: "button",
-        class: "notes-inline-add-btn",
-        text: "+ Adicionar ponto",
-        onclick: () => {
-          addingPointNoteId = note.id;
-          newPointDraft = "";
-          inlineEditError = "";
-          drawDetail();
-        },
-      });
-      pointsBlock.append(addPointBtn);
-    }
-    el.append(pointsBlock);
-
-    // ── Ações / To-do (inline edit, add, delete, Virar tarefa) ─────────────
-    const todosBlock = h(
-      "div",
-      { class: "notes-section-block" },
-      h("h2", { class: "hub-label", text: "Ações / To-do" }),
-    );
-    if (note.todos.length > 0) {
-      const todosWrap = h("div", { class: "notes-todos" });
-      for (const todo of note.todos) {
-        if (
-          editingTodo &&
-          editingTodo.noteId === note.id &&
-          editingTodo.todoId === todo.id
-        ) {
-          const textInput = h("input", {
-            class: "hub-input",
-            type: "text",
-            placeholder: "Descrição da ação",
-            "aria-label": "Editar texto da ação",
-          }) as HTMLInputElement;
-          textInput.value = editingTodo.text;
-          textInput.addEventListener("input", () => {
-            if (editingTodo) editingTodo.text = textInput.value;
-          });
-          const ownerInput = h("input", {
-            class: "hub-input notes-todo-meta-input",
-            type: "text",
-            placeholder: "Responsável",
-            "aria-label": "Responsável da ação",
-          }) as HTMLInputElement;
-          ownerInput.value = editingTodo.owner;
-          ownerInput.addEventListener("input", () => {
-            if (editingTodo) editingTodo.owner = ownerInput.value;
-          });
-          const dueInput = h("input", {
-            class: "hub-input notes-todo-meta-input",
-            type: "text",
-            placeholder: "Prazo",
-            "aria-label": "Prazo da ação",
-          }) as HTMLInputElement;
-          dueInput.value = editingTodo.due;
-          dueInput.addEventListener("input", () => {
-            if (editingTodo) editingTodo.due = dueInput.value;
-          });
-
-          const commitTodo = () => {
-            if (!editingTodo) return;
-            const { text, owner, due } = editingTodo;
-            void runInlineEdit(
-              () =>
-                FlowBridge.updateNoteTodo(
-                  note.id,
-                  todo.id,
-                  text,
-                  owner || null,
-                  due || null,
-                ),
-              () => {
-                editingTodo = null;
-              },
-            );
-          };
-          const removeTodo = () => {
-            void runInlineEdit(
-              () => FlowBridge.deleteNoteTodo(note.id, todo.id),
-              () => {
-                editingTodo = null;
-              },
-            );
-          };
-          const cancelTodo = () => {
-            editingTodo = null;
-            inlineEditError = "";
-            drawDetail();
-          };
-          for (const inp of [textInput, ownerInput, dueInput]) {
-            inp.addEventListener("keydown", (e) => {
+      if (note.keyPoints.length > 0) {
+        const ul = h("ul", { class: "notes-points" });
+        note.keyPoints.forEach((p, idx) => {
+          if (
+            !isTrashed &&
+            editingPoint &&
+            editingPoint.noteId === note.id &&
+            editingPoint.index === idx
+          ) {
+            const input = h("input", {
+              class: "hub-input notes-point-input",
+              type: "text",
+              "aria-label": "Editar ponto principal",
+            }) as HTMLInputElement;
+            input.value = editingPoint.draft;
+            input.addEventListener("input", () => {
+              if (editingPoint) editingPoint.draft = input.value;
+            });
+            const commitPoint = () => {
+              const next = [...note.keyPoints];
+              const val = (editingPoint?.draft ?? "").trim();
+              if (val) next[idx] = val;
+              else next.splice(idx, 1);
+              void runInlineEdit(
+                () => FlowBridge.updateNoteKeyPoints(note.id, next),
+                () => {
+                  editingPoint = null;
+                },
+              );
+            };
+            const removePoint = () => {
+              const next = note.keyPoints.filter((_, i) => i !== idx);
+              void runInlineEdit(
+                () => FlowBridge.updateNoteKeyPoints(note.id, next),
+                () => {
+                  editingPoint = null;
+                },
+              );
+            };
+            const cancelPoint = () => {
+              editingPoint = null;
+              inlineEditError = "";
+              drawDetail();
+            };
+            input.addEventListener("keydown", (e) => {
               if (e.key === "Enter") {
                 e.preventDefault();
-                commitTodo();
+                commitPoint();
               } else if (e.key === "Escape") {
                 e.preventDefault();
-                cancelTodo();
+                cancelPoint();
               }
             });
-          }
-          todosWrap.append(
-            h(
-              "div",
-              { class: "notes-inline-editor compact" },
-              textInput,
-              h("div", { class: "notes-todo-meta-row" }, ownerInput, dueInput),
+            ul.append(
               h(
-                "div",
-                { class: "notes-inline-actions" },
-                button("Excluir", removeTodo, "danger", true),
-                button("Cancelar", cancelTodo, "", true),
-                button("Salvar", commitTodo, "primary", true),
+                "li",
+                { class: "notes-point-row editing" },
+                input,
+                h(
+                  "div",
+                  { class: "notes-inline-actions" },
+                  button("Remover", removePoint, "danger", true),
+                  button("Cancelar", cancelPoint, "", true),
+                  button("Salvar", commitPoint, "primary", true),
+                ),
               ),
-            ),
-          );
-          queueMicrotask(() => textInput.focus?.());
-        } else {
-          const box = h("input", {
-            type: "checkbox",
-            "aria-label": `Concluir ${todo.text}`,
-          }) as HTMLInputElement;
-          box.checked = todo.done;
-          box.addEventListener(
-            "change",
-            () => void FlowBridge.toggleTodo(note.id, todo.id),
-          );
-          const openTodo = () => {
-            editingTodo = {
-              noteId: note.id,
-              todoId: todo.id,
-              text: todo.text,
-              owner: todo.owner ?? "",
-              due: todo.due ?? "",
+            );
+            queueMicrotask(() => input.focus?.());
+          } else if (isTrashed) {
+            ul.append(
+              h(
+                "li",
+                { class: "notes-point-row" },
+                h("span", { class: "notes-point-dot" }),
+                h("span", { class: "notes-point-text", text: p }),
+              ),
+            );
+          } else {
+            const openPoint = () => {
+              editingPoint = { noteId: note.id, index: idx, draft: p };
+              inlineEditError = "";
+              drawDetail();
             };
-            inlineEditError = "";
-            drawDetail();
-          };
-          const extra = [todo.owner, todo.due].filter(Boolean).join(" · ");
-          const linked = Boolean(todo.taskId);
-          const virar = button(
-            linked ? "Virou tarefa" : "Virar tarefa",
-            () => convertTodo(note.id, todo.id),
-            "",
-            true,
-          );
-          virar.classList.add("notes-todo-task");
-          virar.disabled = linked;
-          const editBtn = iconButton("pencil", "Editar ação", openTodo);
-          editBtn.classList.add("notes-row-edit-btn");
-          const bodySpan = h(
-            "span",
-            {
-              class: "notes-todo-body",
-              title: "Clique para editar a ação",
-            },
-            h("span", {
-              class: todo.done ? "notes-todo-text done" : "notes-todo-text",
-              text: todo.text,
-            }),
-            extra ? h("div", { class: "who", text: extra }) : null,
-          );
-          bodySpan.addEventListener("click", openTodo);
-          todosWrap.append(
-            h(
-              "div",
-              { class: "hub-todo notes-todo-row" },
-              box,
-              bodySpan,
-              editBtn,
-              virar,
-            ),
-          );
-        }
-      }
-      todosBlock.append(todosWrap);
-      if (todoTaskError)
-        todosBlock.append(
-          alertBanner({
-            class: "hub-warn",
-            text: todoTaskError,
-            dedupeKey: `notes:todo-error:${note.id}`,
-          }),
-        );
-    }
-
-    if (addingTodoNoteId === note.id) {
-      const textInput = h("input", {
-        class: "hub-input",
-        type: "text",
-        placeholder: "Nova ação…",
-        "aria-label": "Texto da nova ação",
-      }) as HTMLInputElement;
-      textInput.value = newTodoText;
-      textInput.addEventListener("input", () => {
-        newTodoText = textInput.value;
-      });
-      const ownerInput = h("input", {
-        class: "hub-input notes-todo-meta-input",
-        type: "text",
-        placeholder: "Responsável (opcional)",
-        "aria-label": "Responsável da nova ação",
-      }) as HTMLInputElement;
-      ownerInput.value = newTodoOwner;
-      ownerInput.addEventListener("input", () => {
-        newTodoOwner = ownerInput.value;
-      });
-      const dueInput = h("input", {
-        class: "hub-input notes-todo-meta-input",
-        type: "text",
-        placeholder: "Prazo (opcional)",
-        "aria-label": "Prazo da nova ação",
-      }) as HTMLInputElement;
-      dueInput.value = newTodoDue;
-      dueInput.addEventListener("input", () => {
-        newTodoDue = dueInput.value;
-      });
-      const commitNewTodo = () => {
-        const text = newTodoText.trim();
-        if (!text) {
-          addingTodoNoteId = null;
-          drawDetail();
-          return;
-        }
-        void runInlineEdit(
-          () =>
-            FlowBridge.addNoteTodo(
-              note.id,
-              text,
-              newTodoOwner.trim() || null,
-              newTodoDue.trim() || null,
-            ),
-          () => {
-            addingTodoNoteId = null;
-            newTodoText = "";
-            newTodoOwner = "";
-            newTodoDue = "";
-          },
-        );
-      };
-      const cancelNewTodo = () => {
-        addingTodoNoteId = null;
-        newTodoText = "";
-        newTodoOwner = "";
-        newTodoDue = "";
-        drawDetail();
-      };
-      for (const inp of [textInput, ownerInput, dueInput]) {
-        inp.addEventListener("keydown", (e) => {
-          if (e.key === "Enter") {
-            e.preventDefault();
-            commitNewTodo();
-          } else if (e.key === "Escape") {
-            e.preventDefault();
-            cancelNewTodo();
+            const textEl = h("span", {
+              class: "notes-point-text",
+              text: p,
+              title: "Clique para editar",
+            });
+            textEl.addEventListener("click", openPoint);
+            const editBtn = iconButton("pencil", "Editar ponto", openPoint);
+            editBtn.classList.add("notes-row-edit-btn");
+            ul.append(
+              h(
+                "li",
+                { class: "notes-point-row" },
+                h("span", { class: "notes-point-dot" }),
+                textEl,
+                editBtn,
+              ),
+            );
           }
         });
+        pointsBlock.append(ul);
       }
-      todosBlock.append(
-        h(
-          "div",
-          { class: "notes-inline-editor compact" },
-          textInput,
-          h("div", { class: "notes-todo-meta-row" }, ownerInput, dueInput),
+      if (!isTrashed && addingPointNoteId === note.id) {
+        const addInput = h("input", {
+          class: "hub-input notes-point-input",
+          type: "text",
+          placeholder: "Escreva um ponto principal…",
+          "aria-label": "Novo ponto principal",
+        }) as HTMLInputElement;
+        addInput.value = newPointDraft;
+        addInput.addEventListener("input", () => {
+          newPointDraft = addInput.value;
+        });
+        const commitNewPoint = () => {
+          const val = newPointDraft.trim();
+          if (!val) {
+            addingPointNoteId = null;
+            drawDetail();
+            return;
+          }
+          void runInlineEdit(
+            () =>
+              FlowBridge.updateNoteKeyPoints(note.id, [...note.keyPoints, val]),
+            () => {
+              addingPointNoteId = null;
+              newPointDraft = "";
+            },
+          );
+        };
+        const cancelNewPoint = () => {
+          addingPointNoteId = null;
+          newPointDraft = "";
+          drawDetail();
+        };
+        addInput.addEventListener("keydown", (e) => {
+          if (e.key === "Enter") {
+            e.preventDefault();
+            commitNewPoint();
+          } else if (e.key === "Escape") {
+            e.preventDefault();
+            cancelNewPoint();
+          }
+        });
+        pointsBlock.append(
           h(
             "div",
-            { class: "notes-inline-actions" },
-            button("Cancelar", cancelNewTodo, "", true),
-            button("Adicionar", commitNewTodo, "primary", true),
+            { class: "notes-inline-editor compact" },
+            addInput,
+            h(
+              "div",
+              { class: "notes-inline-actions" },
+              button("Cancelar", cancelNewPoint, "", true),
+              button("Adicionar", commitNewPoint, "primary", true),
+            ),
           ),
-        ),
-      );
-      queueMicrotask(() => textInput.focus?.());
-    } else {
-      todosBlock.append(
-        h("button", {
+        );
+        queueMicrotask(() => addInput.focus?.());
+      } else if (!isTrashed) {
+        const addPointBtn = h("button", {
           type: "button",
           class: "notes-inline-add-btn",
-          text: "+ Adicionar ação",
+          text: "+ Adicionar ponto",
           onclick: () => {
-            addingTodoNoteId = note.id;
-            newTodoText = "";
-            newTodoOwner = "";
-            newTodoDue = "";
+            addingPointNoteId = note.id;
+            newPointDraft = "";
             inlineEditError = "";
             drawDetail();
           },
-        }),
-      );
+        });
+        pointsBlock.append(addPointBtn);
+      }
+      el.append(pointsBlock);
     }
-    el.append(todosBlock);
+
+    // ── Ações / To-do (inline edit, add, delete, Virar tarefa when active) ──
+    if (!isTrashed || note.todos.length > 0) {
+      const todosBlock = h(
+        "div",
+        { class: "notes-section-block" },
+        h("h2", { class: "hub-label", text: "Ações / To-do" }),
+      );
+      if (note.todos.length > 0) {
+        const todosWrap = h("div", { class: "notes-todos" });
+        for (const todo of note.todos) {
+          if (
+            !isTrashed &&
+            editingTodo &&
+            editingTodo.noteId === note.id &&
+            editingTodo.todoId === todo.id
+          ) {
+            const textInput = h("input", {
+              class: "hub-input",
+              type: "text",
+              placeholder: "Descrição da ação",
+              "aria-label": "Editar texto da ação",
+            }) as HTMLInputElement;
+            textInput.value = editingTodo.text;
+            textInput.addEventListener("input", () => {
+              if (editingTodo) editingTodo.text = textInput.value;
+            });
+            const ownerInput = h("input", {
+              class: "hub-input notes-todo-meta-input",
+              type: "text",
+              placeholder: "Responsável",
+              "aria-label": "Responsável da ação",
+            }) as HTMLInputElement;
+            ownerInput.value = editingTodo.owner;
+            ownerInput.addEventListener("input", () => {
+              if (editingTodo) editingTodo.owner = ownerInput.value;
+            });
+            const dueInput = h("input", {
+              class: "hub-input notes-todo-meta-input",
+              type: "text",
+              placeholder: "Prazo",
+              "aria-label": "Prazo da ação",
+            }) as HTMLInputElement;
+            dueInput.value = editingTodo.due;
+            dueInput.addEventListener("input", () => {
+              if (editingTodo) editingTodo.due = dueInput.value;
+            });
+
+            const commitTodo = () => {
+              if (!editingTodo) return;
+              const { text, owner, due } = editingTodo;
+              void runInlineEdit(
+                () =>
+                  FlowBridge.updateNoteTodo(
+                    note.id,
+                    todo.id,
+                    text,
+                    owner || null,
+                    due || null,
+                  ),
+                () => {
+                  editingTodo = null;
+                },
+              );
+            };
+            const removeTodo = () => {
+              void runInlineEdit(
+                () => FlowBridge.deleteNoteTodo(note.id, todo.id),
+                () => {
+                  editingTodo = null;
+                },
+              );
+            };
+            const cancelTodo = () => {
+              editingTodo = null;
+              inlineEditError = "";
+              drawDetail();
+            };
+            for (const inp of [textInput, ownerInput, dueInput]) {
+              inp.addEventListener("keydown", (e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  commitTodo();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  cancelTodo();
+                }
+              });
+            }
+            todosWrap.append(
+              h(
+                "div",
+                { class: "notes-inline-editor compact" },
+                textInput,
+                h(
+                  "div",
+                  { class: "notes-todo-meta-row" },
+                  ownerInput,
+                  dueInput,
+                ),
+                h(
+                  "div",
+                  { class: "notes-inline-actions" },
+                  button("Excluir", removeTodo, "danger", true),
+                  button("Cancelar", cancelTodo, "", true),
+                  button("Salvar", commitTodo, "primary", true),
+                ),
+              ),
+            );
+            queueMicrotask(() => textInput.focus?.());
+          } else if (isTrashed) {
+            const extra = [todo.owner, todo.due].filter(Boolean).join(" · ");
+            const bodySpan = h(
+              "span",
+              { class: "notes-todo-body" },
+              h("span", {
+                class: todo.done ? "notes-todo-text done" : "notes-todo-text",
+                text: todo.text,
+              }),
+              extra ? h("div", { class: "who", text: extra }) : null,
+            );
+            todosWrap.append(
+              h(
+                "div",
+                { class: "hub-todo notes-todo-row notes-todo-row-readonly" },
+                h("span", {
+                  class: todo.done
+                    ? "notes-todo-readonly-dot done"
+                    : "notes-todo-readonly-dot",
+                  "aria-hidden": "true",
+                }),
+                bodySpan,
+              ),
+            );
+          } else {
+            const box = h("input", {
+              type: "checkbox",
+              "aria-label": `Concluir ${todo.text}`,
+            }) as HTMLInputElement;
+            box.checked = todo.done;
+            box.addEventListener("change", () =>
+              reportActionError(FlowBridge.toggleTodo(note.id, todo.id)),
+            );
+            const openTodo = () => {
+              editingTodo = {
+                noteId: note.id,
+                todoId: todo.id,
+                text: todo.text,
+                owner: todo.owner ?? "",
+                due: todo.due ?? "",
+              };
+              inlineEditError = "";
+              drawDetail();
+            };
+            const extra = [todo.owner, todo.due].filter(Boolean).join(" · ");
+            const linked = Boolean(todo.taskId);
+            const virar = button(
+              linked ? "Virou tarefa" : "Virar tarefa",
+              () => convertTodo(note.id, todo.id),
+              "",
+              true,
+            );
+            virar.classList.add("notes-todo-task");
+            virar.disabled = linked;
+            const editBtn = iconButton("pencil", "Editar ação", openTodo);
+            editBtn.classList.add("notes-row-edit-btn");
+            const bodySpan = h(
+              "span",
+              {
+                class: "notes-todo-body",
+                title: "Clique para editar a ação",
+              },
+              h("span", {
+                class: todo.done ? "notes-todo-text done" : "notes-todo-text",
+                text: todo.text,
+              }),
+              extra ? h("div", { class: "who", text: extra }) : null,
+            );
+            bodySpan.addEventListener("click", openTodo);
+            todosWrap.append(
+              h(
+                "div",
+                { class: "hub-todo notes-todo-row" },
+                box,
+                bodySpan,
+                editBtn,
+                virar,
+              ),
+            );
+          }
+        }
+        todosBlock.append(todosWrap);
+        if (!isTrashed && todoTaskError)
+          todosBlock.append(
+            alertBanner({
+              class: "hub-warn",
+              text: todoTaskError,
+              dedupeKey: `notes:todo-error:${note.id}`,
+            }),
+          );
+      }
+
+      if (!isTrashed && addingTodoNoteId === note.id) {
+        const textInput = h("input", {
+          class: "hub-input",
+          type: "text",
+          placeholder: "Nova ação…",
+          "aria-label": "Texto da nova ação",
+        }) as HTMLInputElement;
+        textInput.value = newTodoText;
+        textInput.addEventListener("input", () => {
+          newTodoText = textInput.value;
+        });
+        const ownerInput = h("input", {
+          class: "hub-input notes-todo-meta-input",
+          type: "text",
+          placeholder: "Responsável (opcional)",
+          "aria-label": "Responsável da nova ação",
+        }) as HTMLInputElement;
+        ownerInput.value = newTodoOwner;
+        ownerInput.addEventListener("input", () => {
+          newTodoOwner = ownerInput.value;
+        });
+        const dueInput = h("input", {
+          class: "hub-input notes-todo-meta-input",
+          type: "text",
+          placeholder: "Prazo (opcional)",
+          "aria-label": "Prazo da nova ação",
+        }) as HTMLInputElement;
+        dueInput.value = newTodoDue;
+        dueInput.addEventListener("input", () => {
+          newTodoDue = dueInput.value;
+        });
+        const commitNewTodo = () => {
+          const text = newTodoText.trim();
+          if (!text) {
+            addingTodoNoteId = null;
+            drawDetail();
+            return;
+          }
+          void runInlineEdit(
+            () =>
+              FlowBridge.addNoteTodo(
+                note.id,
+                text,
+                newTodoOwner.trim() || null,
+                newTodoDue.trim() || null,
+              ),
+            () => {
+              addingTodoNoteId = null;
+              newTodoText = "";
+              newTodoOwner = "";
+              newTodoDue = "";
+            },
+          );
+        };
+        const cancelNewTodo = () => {
+          addingTodoNoteId = null;
+          newTodoText = "";
+          newTodoOwner = "";
+          newTodoDue = "";
+          drawDetail();
+        };
+        for (const inp of [textInput, ownerInput, dueInput]) {
+          inp.addEventListener("keydown", (e) => {
+            if (e.key === "Enter") {
+              e.preventDefault();
+              commitNewTodo();
+            } else if (e.key === "Escape") {
+              e.preventDefault();
+              cancelNewTodo();
+            }
+          });
+        }
+        todosBlock.append(
+          h(
+            "div",
+            { class: "notes-inline-editor compact" },
+            textInput,
+            h("div", { class: "notes-todo-meta-row" }, ownerInput, dueInput),
+            h(
+              "div",
+              { class: "notes-inline-actions" },
+              button("Cancelar", cancelNewTodo, "", true),
+              button("Adicionar", commitNewTodo, "primary", true),
+            ),
+          ),
+        );
+        queueMicrotask(() => textInput.focus?.());
+      } else if (!isTrashed) {
+        todosBlock.append(
+          h("button", {
+            type: "button",
+            class: "notes-inline-add-btn",
+            text: "+ Adicionar ação",
+            onclick: () => {
+              addingTodoNoteId = note.id;
+              newTodoText = "";
+              newTodoOwner = "";
+              newTodoDue = "";
+              inlineEditError = "";
+              drawDetail();
+            },
+          }),
+        );
+      }
+      el.append(todosBlock);
+    }
 
     if (note.error) {
       el.append(
@@ -5467,7 +5563,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         }),
       );
     }
-    el.append(buildSummaryFooter(note, busy, !hasStructured));
+    if (!isTrashed) {
+      el.append(buildSummaryFooter(note, busy, !hasStructured));
+    }
     return el;
   }
 
@@ -5588,7 +5686,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
-  function buildLineEntry(note: Note, line: NoteLine): LiveLineEntry {
+  function buildLineEntry(
+    note: Note,
+    line: NoteLine,
+    readOnly = false,
+  ): LiveLineEntry {
     const sp = resolveSpeaker(note, line.speaker);
     const tsEl = h("span", { class: "ts", text: clock(line.start) });
     const whoEl = h("div", {
@@ -5596,8 +5698,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       style: `color:${sp.color}`,
       text: sp.name,
     });
+    const editable = !readOnly && note.status !== "recording";
     const isEditing =
-      note.status !== "recording" &&
+      editable &&
       editingLine?.noteId === note.id &&
       editingLine.lineId === line.id;
     let saidEl: HTMLElement;
@@ -5650,12 +5753,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       queueMicrotask(() => textarea.focus?.());
     } else {
       saidEl = h("div", {
-        class:
-          note.status !== "recording" ? "said notes-line-editable" : "said",
+        class: editable ? "said notes-line-editable" : "said",
         text: line.text,
-        title: note.status !== "recording" ? "Clique para editar o trecho" : "",
+        title: editable ? "Clique para editar o trecho" : "",
       });
-      if (note.status !== "recording" && line.id) {
+      if (editable && line.id) {
         const openLineEditor = () => {
           editingLine = { noteId: note.id, lineId: line.id, draft: line.text };
           inlineEditError = "";
@@ -5713,6 +5815,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   function buildTranscript(
     note: Note,
     empty: string,
+    readOnly = false,
   ): {
     el: HTMLElement;
     emptyEl: HTMLElement | null;
@@ -5729,17 +5832,23 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       [];
     note.lines.forEach((line, i) => {
       const key = lineKey(line, i);
-      const entry = buildLineEntry(note, line);
+      const entry = buildLineEntry(note, line, readOnly);
       lineNodes.set(key, entry);
       detectEntries.push({ key, line, slot: entry.slot });
       el.append(entry.el);
     });
-    markEventLines(note, detectEntries);
+    if (!readOnly) {
+      markEventLines(note, detectEntries);
+    }
     return { el, emptyEl, lineNodes };
   }
 
-  function transcript(note: Note, empty: string): HTMLElement {
-    return buildTranscript(note, empty).el;
+  function transcript(
+    note: Note,
+    empty: string,
+    readOnly = false,
+  ): HTMLElement {
+    return buildTranscript(note, empty, readOnly).el;
   }
 
   function patchLiveTranscript(note: Note): boolean {
