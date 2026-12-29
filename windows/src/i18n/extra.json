@@ -18932,8 +18932,26 @@
     "Lumen needs your decision": {
       "pt-BR": "Lumen precisa da sua decisão"
     },
-    "Open Routines in the Hub to review.": {
-      "pt-BR": "Abra Rotinas no Hub para revisar."
+    "Details stay hidden while screen sharing. Open Routines in the Hub to review once sharing ends.": {
+      "pt-BR": "Os detalhes ficam ocultos durante o compartilhamento de tela. Abra Rotinas no Hub para revisar quando o compartilhamento terminar."
+    },
+    "Hidden while screen sharing": {
+      "pt-BR": "Oculto durante compartilhamento de tela"
+    },
+    "Details and Approve are hidden while screen sharing or screen lock is active. This card refreshes automatically when sharing ends.": {
+      "pt-BR": "Os detalhes e Aprovar ficam ocultos enquanto o compartilhamento ou bloqueio de tela estiver ativo. Este cartão atualiza automaticamente quando terminar."
+    },
+    "Waiting for screen sharing to end. You can check again now or reject this step.": {
+      "pt-BR": "Aguardando o fim do compartilhamento de tela. Você pode verificar novamente agora ou recusar este passo."
+    },
+    "Screen sharing or screen lock is still active. Details remain hidden.": {
+      "pt-BR": "O compartilhamento ou bloqueio de tela continua ativo. Os detalhes permanecem ocultos."
+    },
+    "Confirmation details are now available.": {
+      "pt-BR": "Os detalhes da confirmação já estão disponíveis."
+    },
+    "Could not check pending confirmations right now.": {
+      "pt-BR": "Não foi possível verificar as confirmações pendentes agora."
     }
   }
 }

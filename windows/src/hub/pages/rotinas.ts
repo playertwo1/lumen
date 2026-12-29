@@ -150,7 +150,9 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   const listBox = anchor("rotinas.list", h("div", { class: "av-list" }));
   const confirmacoesPendentes: ConfirmacaoPassoNormalizada[] = [];
   const confirmacoesEmEnvio = new Set<string>();
+  const confirmacoesVerificando = new Set<string>();
   const confirmacoesMensagens = new Map<string, string>();
+  const confirmacoesStatusDiscreto = new Map<string, string>();
   let missoesCarregadas = false;
   let syncConfirmacoesComMissoes:
     | ((fichasAtualizadas: readonly FichaMissao[]) => void)
@@ -1901,6 +1903,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
         );
         for (const item of confirmacoesPendentes) {
           const busy = confirmacoesEmEnvio.has(item.ocorrenciaId);
+          const checking = confirmacoesVerificando.has(item.ocorrenciaId);
           const isMissao = item.tipo === "missao";
           const isDiscreto = item.discreto;
           const titulo = isDiscreto
@@ -1919,24 +1922,6 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
               "data-risco": item.riscoAlto ? "alto" : "medio",
             },
           });
-          const riscoNota = h("div", {
-            class:
-              item.riscoAlto && !isDiscreto ? "hub-note ac-error" : "hub-note",
-            text: isDiscreto
-              ? t("Needs your confirmation before running")
-              : isMissao
-                ? item.riscoAlto
-                  ? riscoPassoLabel(true)
-                  : t("Waiting for your approval")
-                : riscoPassoLabel(item.riscoAlto),
-          });
-          const motivoNota =
-            !isDiscreto && !isMissao
-              ? h("div", {
-                  class: "hub-note",
-                  text: item.motivo || nomeFerramenta(item.ferramenta),
-                })
-              : null;
           const erroCard = confirmacoesMensagens.get(item.ocorrenciaId);
           const erroNota = erroCard
             ? alertBanner({
@@ -1946,7 +1931,27 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
               })
             : null;
           const botoes: HTMLButtonElement[] = [];
-          if (!isDiscreto) {
+          if (isDiscreto) {
+            const recheckBtn = contextualButton(
+              t("Check again"),
+              titulo,
+              () => void reverConfirmacaoDiscreta(item),
+              "",
+              true,
+            );
+            recheckBtn.classList.add("rotinas-confirm-recheck");
+            recheckBtn.replaceChildren(
+              icon("refresh"),
+              h("span", { text: t("Check again") }),
+            );
+            recheckBtn.setAttribute(
+              "data-focus-key",
+              `missao-confirmacao-${item.ocorrenciaId}-recheck`,
+            );
+            // Keep focusable while checking so redrawPreservingFocus stays on Check again.
+            setButtonBusy(recheckBtn, busy, busy || checking);
+            botoes.push(recheckBtn);
+          } else {
             const aprovarBtn = contextualButton(
               t("Approve"),
               titulo,
@@ -1974,10 +1979,66 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
           );
           setButtonBusy(recusarBtn, busy, busy);
           botoes.push(recusarBtn);
-          card.append(heading, riscoNota);
-          if (motivoNota) card.append(motivoNota);
-          if (erroNota) card.append(erroNota);
-          card.append(h("div", { class: "av-actions" }, ...botoes));
+          if (isDiscreto) {
+            const badge = h(
+              "span",
+              { class: "rotinas-privacy-badge" },
+              icon("lock"),
+              h("span", { text: t("Hidden while screen sharing") }),
+            );
+            const headRow = h(
+              "div",
+              { class: "rotinas-confirm-head" },
+              heading,
+              badge,
+            );
+            const privacyNotice = h(
+              "div",
+              { class: "rotinas-privacy-notice" },
+              icon("eyeOff"),
+              h("p", {
+                text: t(
+                  "Details and Approve are hidden while screen sharing or screen lock is active. This card refreshes automatically when sharing ends.",
+                ),
+              }),
+            );
+            const statusNota = h("div", {
+              class: "hub-note",
+              text:
+                confirmacoesStatusDiscreto.get(item.ocorrenciaId) ??
+                t(
+                  "Waiting for screen sharing to end. You can check again now or reject this step.",
+                ),
+            });
+            card.append(headRow, privacyNotice, statusNota);
+            if (erroNota) card.append(erroNota);
+            card.append(
+              h(
+                "div",
+                { class: "av-actions rotinas-confirm-actions" },
+                ...botoes,
+              ),
+            );
+          } else {
+            const riscoNota = h("div", {
+              class: item.riscoAlto ? "hub-note ac-error" : "hub-note",
+              text: isMissao
+                ? item.riscoAlto
+                  ? riscoPassoLabel(true)
+                  : t("Waiting for your approval")
+                : riscoPassoLabel(item.riscoAlto),
+            });
+            const motivoNota = !isMissao
+              ? h("div", {
+                  class: "hub-note",
+                  text: item.motivo || nomeFerramenta(item.ferramenta),
+                })
+              : null;
+            card.append(heading, riscoNota);
+            if (motivoNota) card.append(motivoNota);
+            if (erroNota) card.append(erroNota);
+            card.append(h("div", { class: "av-actions" }, ...botoes));
+          }
           confirmacaoBox.append(card);
         }
       },
@@ -2000,6 +2061,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       if (removeMissaoDuplicada || removePassoInativo) {
         confirmacoesPendentes.splice(i, 1);
         confirmacoesMensagens.delete(c.ocorrenciaId);
+        confirmacoesStatusDiscreto.delete(c.ocorrenciaId);
         mudou = true;
       }
     }
@@ -2054,6 +2116,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     );
     if (idx >= 0) confirmacoesPendentes.splice(idx, 1);
     confirmacoesMensagens.delete(item.ocorrenciaId);
+    confirmacoesStatusDiscreto.delete(item.ocorrenciaId);
     drawConfirmacoes();
     if (resultado === "ignorada") {
       if (mensagem) {
@@ -2075,9 +2138,13 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     return RotinasBridge.view().then(show);
   };
   /** O Rust diz quais passos ainda esperam: entra o que faltava, sai o respondido em outro lugar. */
-  async function lerConfirmacoes() {
+  async function lerConfirmacoes(): Promise<
+    { ok: true } | { ok: false; error: string | null }
+  > {
     const res = await MissoesBridge.confirmacoes();
-    if (left || !res.ok || !Array.isArray(res.value)) return;
+    if (left) return { ok: false, error: null };
+    if (!res.ok) return { ok: false, error: res.error };
+    if (!Array.isArray(res.value)) return { ok: false, error: null };
     const abertas = res.value
       .filter(confirmacaoPassoValida)
       .map(normalizarConfirmacaoProativo);
@@ -2093,8 +2160,76 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
       ...ficam,
       ...abertas,
     );
+    for (const id of [...confirmacoesStatusDiscreto.keys()]) {
+      const atual = confirmacoesPendentes.find((c) => c.ocorrenciaId === id);
+      if (!atual?.discreto) {
+        confirmacoesStatusDiscreto.delete(id);
+      }
+    }
     drawConfirmacoes();
+    return { ok: true };
   }
+  async function reverConfirmacaoDiscreta(item: ConfirmacaoPassoNormalizada) {
+    if (left || confirmacoesVerificando.has(item.ocorrenciaId)) return;
+    confirmacoesVerificando.add(item.ocorrenciaId);
+    confirmacoesMensagens.delete(item.ocorrenciaId);
+    drawConfirmacoes();
+    let resultado: { ok: true } | { ok: false; error: string | null };
+    try {
+      resultado = await lerConfirmacoes();
+    } finally {
+      confirmacoesVerificando.delete(item.ocorrenciaId);
+    }
+    if (left) return;
+    if (!resultado.ok) {
+      const erro =
+        resultado.error ||
+        t("Could not check pending confirmations right now.");
+      confirmacoesMensagens.set(item.ocorrenciaId, erro);
+      drawConfirmacoes();
+      message.show(erro, { force: true });
+      return;
+    }
+    const atual = confirmacoesPendentes.find(
+      (c) => c.ocorrenciaId === item.ocorrenciaId,
+    );
+    if (atual?.discreto) {
+      const aviso = t(
+        "Screen sharing or screen lock is still active. Details remain hidden.",
+      );
+      confirmacoesStatusDiscreto.set(item.ocorrenciaId, aviso);
+      drawConfirmacoes();
+      report.show(aviso, { politeness: "polite", force: true });
+      return;
+    }
+    confirmacoesStatusDiscreto.delete(item.ocorrenciaId);
+    drawConfirmacoes();
+    if (atual && !atual.discreto) {
+      report.show(t("Confirmation details are now available."), {
+        politeness: "polite",
+        force: true,
+      });
+    }
+  }
+  const hasDiscreteConfirmacoes = () =>
+    confirmacoesPendentes.some((c) => c.discreto);
+  const refreshDiscreteConfirmacoes = () => {
+    if (left || !hasDiscreteConfirmacoes()) return;
+    const hasDiscreteMissao = confirmacoesPendentes.some(
+      (c) => c.discreto && c.tipo === "missao",
+    );
+    void lerConfirmacoes();
+    if (hasDiscreteMissao) void missoes.reload();
+  };
+  const onWindowFocus = () => {
+    refreshDiscreteConfirmacoes();
+  };
+  const onVisibilityChange = () => {
+    if (document.visibilityState !== "visible") return;
+    refreshDiscreteConfirmacoes();
+  };
+  window.addEventListener?.("focus", onWindowFocus);
+  document.addEventListener?.("visibilitychange", onVisibilityChange);
   const unlisten = await onEvent("rotinas-changed", () => {
     void reload();
     void propostas.reload();
@@ -2104,6 +2239,17 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     void missoes.reload();
     void lerConfirmacoes();
   });
+  const unlistenConfirmacoesRefresh = await onEvent(
+    "proativo-confirmacoes-refresh",
+    () => {
+      if (left) return;
+      const hasDiscreteMissao = confirmacoesPendentes.some(
+        (c) => c.discreto && c.tipo === "missao",
+      );
+      void lerConfirmacoes();
+      if (hasDiscreteMissao) void missoes.reload();
+    },
+  );
   const unlistenConfirmacao = await onEvent<ConfirmacaoPassoEvento>(
     "proativo-missao-confirmacao",
     (payload) => {
@@ -2130,6 +2276,8 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
   ctx.onLeave = () => {
     left = true;
     narrowQuery?.removeEventListener?.("change", onNarrowChange);
+    window.removeEventListener?.("focus", onWindowFocus);
+    document.removeEventListener?.("visibilitychange", onVisibilityChange);
     inspectorModalHost.deactivate({ restoreFocus: false });
     builderScope.close(false);
     flushBuilderDraft?.();
@@ -2139,6 +2287,7 @@ export async function rotinasPage(page: HTMLElement, ctx: HubContext) {
     activeInitialFocus = null;
     unlisten();
     unlistenMissoes();
+    unlistenConfirmacoesRefresh();
     unlistenConfirmacao();
   };
   await Promise.all([

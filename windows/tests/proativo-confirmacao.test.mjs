@@ -632,7 +632,10 @@ test("ilha: cartão discreto mostra só texto genérico, Ver detalhes e Fechar; 
 
   assert.equal(State.view, "approval");
   assert.match(host.textContent, /Lumen precisa da sua decisão/);
-  assert.match(host.textContent, /Abra Rotinas no Hub para revisar\./);
+  assert.match(
+    host.textContent,
+    /Os detalhes ficam ocultos durante o compartilhamento de tela\. Abra Rotinas no Hub para revisar quando o compartilhamento terminar\./,
+  );
   assert.doesNotMatch(host.textContent, /Objetivo privado/);
   assert.doesNotMatch(host.textContent, /ferramenta_privada/);
   assert.doesNotMatch(host.textContent, /ms-secreta-99/);
@@ -817,4 +820,211 @@ test("ilha: cartão some quando o prazo vence, sem aprovar nem responder", async
   );
 
   unlisten();
+});
+
+test("Hub Rotinas: cartão discreto explica bloqueio de privacidade, preserva foco em Verificar novamente e destrava em proativo-confirmacoes-refresh / focus / visibilitychange", async () => {
+  const windowListeners = new Map();
+  const docListeners = new Map();
+  const origWinAdd = window.addEventListener;
+  const origWinRemove = window.removeEventListener;
+  const origDocAdd = document.addEventListener;
+  const origDocRemove = document.removeEventListener;
+  const origVis = document.visibilityState;
+
+  window.addEventListener = (type, fn) => {
+    const list = windowListeners.get(type) ?? [];
+    list.push(fn);
+    windowListeners.set(type, list);
+  };
+  window.removeEventListener = (type, fn) => {
+    const list = windowListeners.get(type) ?? [];
+    windowListeners.set(
+      type,
+      list.filter((entry) => entry !== fn),
+    );
+  };
+  document.addEventListener = (type, fn) => {
+    const list = docListeners.get(type) ?? [];
+    list.push(fn);
+    docListeners.set(type, list);
+  };
+  document.removeEventListener = (type, fn) => {
+    const list = docListeners.get(type) ?? [];
+    docListeners.set(
+      type,
+      list.filter((entry) => entry !== fn),
+    );
+  };
+
+  let confirmacoesAtual = [
+    EVENTO_CONFIRMACAO({
+      ocorrenciaId: "cnl-disc-hub-1",
+      ferramenta: "",
+      motivo: "",
+      tipo: "passo",
+      discreto: true,
+      riscoAlto: true,
+    }),
+  ];
+  let confirmacoesCalls = 0;
+
+  setupListenerInvoke(async (cmd) => {
+    if (cmd === "rotinas_view") return ROTINAS_VIEW();
+    if (cmd === "proativo_propostas") return [];
+    if (cmd === "proativo_missoes") return [FICHA_MISSAO()];
+    if (cmd === "proativo_confirmacoes") {
+      confirmacoesCalls += 1;
+      return confirmacoesAtual;
+    }
+    return null;
+  });
+
+  const page = root();
+  const ctx = makeCtx();
+  try {
+    await rotinasPage(page, ctx);
+    await flush();
+
+    // 1) Cartão discreto exibe selo de privacidade, aviso explicativo, Verificar novamente e Recusar; sem Aprovar.
+    assert.equal(confirmacoesCalls, 1);
+    assert.match(page.textContent, /Aguardando confirmação/);
+    assert.match(page.textContent, /Oculto durante compartilhamento de tela/);
+    assert.match(
+      page.textContent,
+      /Os detalhes e Aprovar ficam ocultos enquanto o compartilhamento ou bloqueio de tela estiver ativo\./,
+    );
+    const recheckBtn = page
+      .find("button")
+      .find(
+        (b) =>
+          b.getAttribute("data-focus-key") ===
+          "missao-confirmacao-cnl-disc-hub-1-recheck",
+      );
+    const rejectBtn = page
+      .find("button")
+      .find(
+        (b) =>
+          b.getAttribute("data-focus-key") ===
+          "missao-confirmacao-cnl-disc-hub-1-reject",
+      );
+    const approveBtn = page
+      .find("button")
+      .find(
+        (b) =>
+          b.getAttribute("data-focus-key") ===
+          "missao-confirmacao-cnl-disc-hub-1-approve",
+      );
+    assert.ok(recheckBtn, "botão Verificar novamente presente");
+    assert.ok(rejectBtn, "botão Recusar presente");
+    assert.equal(
+      approveBtn,
+      undefined,
+      "botão Aprovar oculto enquanto discreto",
+    );
+
+    // 2) Clicar Verificar novamente enquanto ainda discreto reconsulta, preserva foco e mostra aviso educado.
+    recheckBtn.focus();
+    recheckBtn.fire("click");
+    await flush();
+    assert.equal(confirmacoesCalls, 2);
+    assert.equal(
+      document.activeElement?.getAttribute?.("data-focus-key"),
+      "missao-confirmacao-cnl-disc-hub-1-recheck",
+      "foco preservado em Verificar novamente",
+    );
+    assert.match(
+      page.textContent,
+      /O compartilhamento ou bloqueio de tela continua ativo\. Os detalhes permanecem ocultos\./,
+    );
+    assert.equal(
+      page
+        .find("button")
+        .find(
+          (b) =>
+            b.getAttribute("data-focus-key") ===
+            "missao-confirmacao-cnl-disc-hub-1-approve",
+        ),
+      undefined,
+      "Aprovar segue oculto",
+    );
+
+    // 3) Foco na janela e visibilitychange=visible reconsultam enquanto há cartão discreto.
+    for (const fn of windowListeners.get("focus") ?? []) fn();
+    await flush();
+    assert.equal(confirmacoesCalls, 3);
+
+    document.visibilityState = "hidden";
+    for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+    await flush();
+    assert.equal(
+      confirmacoesCalls,
+      3,
+      "visibilitychange=hidden não reconsulta",
+    );
+
+    document.visibilityState = "visible";
+    for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+    await flush();
+    assert.equal(confirmacoesCalls, 4);
+
+    // 4) Evento `proativo-confirmacoes-refresh` destrava o cartão no lugar com ferramenta, motivo, risco e Aprovar.
+    confirmacoesAtual = [
+      EVENTO_CONFIRMACAO({
+        ocorrenciaId: "cnl-disc-hub-1",
+        ferramenta: "editor_inserir",
+        motivo: "Inserir rascunho sintético no documento",
+        tipo: "passo",
+        discreto: false,
+        riscoAlto: true,
+      }),
+    ];
+    emitEvent("proativo-confirmacoes-refresh", null);
+    await flush();
+    assert.equal(confirmacoesCalls, 5);
+    assert.match(page.textContent, /editor_inserir/);
+    assert.match(page.textContent, /Inserir rascunho sintético no documento/);
+    assert.match(page.textContent, /Risco alto: pede um clique toda vez/);
+    assert.ok(
+      page
+        .find("button")
+        .find(
+          (b) =>
+            b.getAttribute("data-focus-key") ===
+            "missao-confirmacao-cnl-disc-hub-1-approve",
+        ),
+      "Aprovar aparece após destravar",
+    );
+    assert.equal(
+      page
+        .find("button")
+        .find(
+          (b) =>
+            b.getAttribute("data-focus-key") ===
+            "missao-confirmacao-cnl-disc-hub-1-recheck",
+        ),
+      undefined,
+      "Verificar novamente some após destravar",
+    );
+
+    // 5) Sem cartão discreto, focus/visibilitychange não fazem novas consultas.
+    for (const fn of windowListeners.get("focus") ?? []) fn();
+    for (const fn of docListeners.get("visibilitychange") ?? []) fn();
+    await flush();
+    assert.equal(confirmacoesCalls, 5);
+
+    // 6) Sair da página remove todos os ouvintes adicionados.
+    ctx.onLeave?.();
+    assert.equal(
+      (listeners.get("proativo-confirmacoes-refresh") ?? []).length,
+      0,
+    );
+    assert.equal((windowListeners.get("focus") ?? []).length, 0);
+    assert.equal((docListeners.get("visibilitychange") ?? []).length, 0);
+  } finally {
+    window.addEventListener = origWinAdd;
+    window.removeEventListener = origWinRemove;
+    document.addEventListener = origDocAdd;
+    document.removeEventListener = origDocRemove;
+    document.visibilityState = origVis;
+  }
 });

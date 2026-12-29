@@ -1604,7 +1604,13 @@ mod tests {
             "See details",
             "Mission awaiting approval",
             "Lumen needs your decision",
-            "Open Routines in the Hub to review.",
+            "Details stay hidden while screen sharing. Open Routines in the Hub to review once sharing ends.",
+            "Hidden while screen sharing",
+            "Details and Approve are hidden while screen sharing or screen lock is active. This card refreshes automatically when sharing ends.",
+            "Waiting for screen sharing to end. You can check again now or reject this step.",
+            "Screen sharing or screen lock is still active. Details remain hidden.",
+            "Confirmation details are now available.",
+            "Could not check pending confirmations right now.",
         ];
         for (key, entry) in strings {
             if PT_BR_ONLY.contains(&key.as_str()) {

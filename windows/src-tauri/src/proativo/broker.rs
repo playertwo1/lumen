@@ -240,6 +240,10 @@ pub struct BrokerState {
     /// Avisos de rotina retidos em memória durante silêncio do sistema ou do app (nunca persistidos).
     #[serde(skip)]
     pub held_routine_notices: Vec<HeldRoutineNotice>,
+    /// Último estado observado de privacidade de tela (compartilhamento ou bloqueio).
+    /// Só em memória; usado para avisar o Hub quando a tela volta a ficar privada.
+    #[serde(skip)]
+    pub privacidade_tela_ativa: bool,
     /// Último dia (`aaaa-mm-dd`) em que o resumo/bom-dia já foi entregue.
     pub briefing_day: String,
     /// Chaves opacas (`ev-…`) de compromissos já avisados (vigia 30 min ou ilha 10 min).
@@ -543,6 +547,42 @@ fn registrar_app(app: &AppHandle) {
     let _ = APP.set(app.clone());
 }
 
+/// Evento emitido ao Hub quando o compartilhamento ou bloqueio de tela termina enquanto há
+/// confirmações pendentes, para que a página Rotinas releia detalhes e o botão Aprovar.
+pub(crate) const EVENTO_CONFIRMACOES_REFRESH: &str = "proativo-confirmacoes-refresh";
+
+fn privacidade_tela_ativa(situacao: &canais::Situacao) -> bool {
+    situacao.compartilhando_tela || situacao.tela_bloqueada
+}
+
+/// Atualiza o estado observado de privacidade de tela e informa se houve transição de ativo →
+/// inativo enquanto ainda existem confirmações pendentes.
+fn registrar_transicao_privacidade_em(
+    state: &mut BrokerState,
+    missoes: &Missoes,
+    situacao: &canais::Situacao,
+    agora_ms: i64,
+) -> bool {
+    let ativa_agora = privacidade_tela_ativa(situacao);
+    let estava_ativa = state.privacidade_tela_ativa;
+    state.privacidade_tela_ativa = ativa_agora;
+    estava_ativa && !ativa_agora && !pendencias_em(state, Some(missoes), None, agora_ms).is_empty()
+}
+
+/// Emite `proativo-confirmacoes-refresh` ao Hub quando o compartilhamento ou bloqueio de tela
+/// termina com confirmações pendentes (sempre fora das travas).
+fn notificar_fim_privacidade_tela(app: &AppHandle, situacao: &canais::Situacao, agora_ms: i64) {
+    registrar_app(app);
+    let emitir = {
+        let mut broker = lock();
+        let missoes = missao::trancar();
+        registrar_transicao_privacidade_em(&mut broker, &missoes, situacao, agora_ms)
+    };
+    if emitir {
+        let _ = app.emit_to(crate::HUB_LABEL, EVENTO_CONFIRMACOES_REFRESH, ());
+    }
+}
+
 /// Notifica Hub e ilha que o estado das missões mudou (sempre chamar fora de travas). A ilha recebe
 /// os ids que ainda esperam o dono: só os cartões fora dessa lista saem da tela.
 pub(crate) fn emitir_missoes_changed(app: &AppHandle) {
@@ -841,7 +881,10 @@ fn solicitar_confirmacao_passo_com(
         state.passos_sem_canal.insert(m.id.clone());
         return (String::new(), None);
     };
-    let discreto = situacao.compartilhando_tela || situacao.tela_bloqueada;
+    let discreto = privacidade_tela_ativa(situacao);
+    if discreto {
+        state.privacidade_tela_ativa = true;
+    }
     let payload = ConfirmacaoPassoEvento {
         ocorrencia_id: ocorrencia_id.clone(),
         missao_id: m.id.clone(),
@@ -981,7 +1024,10 @@ fn avisar_aprovacoes_com(
     entrega_inicial: Entrega,
 ) -> Vec<(Canal, ConfirmacaoPassoEvento)> {
     let mut novos = Vec::new();
-    let discreto = situacao.compartilhando_tela || situacao.tela_bloqueada;
+    let discreto = privacidade_tela_ativa(situacao);
+    if discreto {
+        state.privacidade_tela_ativa = true;
+    }
     for registro in missoes.registros() {
         let m = &registro.missao;
         if m.cancelada || missao::aprovada(m) {
@@ -1097,6 +1143,7 @@ pub(crate) fn avisar_pendentes_no_app(app: Option<&AppHandle>) {
     let agora = SystemClock.now_ms();
     let avail = availability(app);
     let situacao = situacao_atual(agora);
+    notificar_fim_privacidade_tela(app, &situacao, agora);
     let perm = permissoes_com_hub_visivel(app);
     let despachos = {
         let mut broker = lock();
@@ -1119,7 +1166,9 @@ pub(crate) fn avisar_pendentes_no_app(app: Option<&AppHandle>) {
 /// Fim de cada ciclo do pró-ativo (sem timer próprio): reavisa o que não teve canal. Um passo que
 /// ficou sem canal volta pelo coordenador, que pede a decisão de novo sem repetir passo já feito.
 pub(crate) fn tentar_pendentes(app: &AppHandle) {
-    let situacao = situacao_atual(SystemClock.now_ms());
+    let agora_ms = SystemClock.now_ms();
+    let situacao = situacao_atual(agora_ms);
+    notificar_fim_privacidade_tela(app, &situacao, agora_ms);
     if situacao.pausa_global || situacao.concentracao_absoluta {
         return;
     }
@@ -1260,14 +1309,11 @@ pub fn proativo_confirmacoes(window: WebviewWindow) -> Result<Vec<ConfirmacaoPas
     crate::window_guard::only_hub(&window)?;
     let agora_ms = SystemClock.now_ms();
     let situacao = situacao_atual(agora_ms);
-    let broker = lock();
+    let discreto = privacidade_tela_ativa(&situacao);
+    let mut broker = lock();
+    broker.privacidade_tela_ativa = discreto;
     let missoes = missao::trancar();
-    Ok(passos_abertos_em(
-        &broker,
-        &missoes,
-        situacao.compartilhando_tela || situacao.tela_bloqueada,
-        agora_ms,
-    ))
+    Ok(passos_abertos_em(&broker, &missoes, discreto, agora_ms))
 }
 
 fn recusar_pelo_chat_proprio_em(
@@ -2789,6 +2835,7 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
     let caladas = current_caladas(app);
     let avail = availability(app);
     let situacao = situacao_atual(now_ms);
+    notificar_fim_privacidade_tela(app, &situacao, now_ms);
     let portao = portao_proativo(out, now_ms);
     let (liberados_urgentes, liberados_outros) = contar_liberados_proativo(&portao.liberados);
     let plan = plan_proativo_com_situacao(
@@ -7123,5 +7170,83 @@ mod tests {
             true,
         );
         assert!(matches!(decisao, missao::Decisao::Negar(_)));
+    }
+
+    #[test]
+    fn transicao_privacidade_tela_avisa_refresh_so_quando_encerra_com_pendencias() {
+        let mut state = BrokerState::default();
+        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-priv-refresh"));
+        missoes.adicionar(registro_sintetico("ms-priv", 1));
+        let perm = permissoes::PADRAO.permissoes();
+        let avail = tudo_disponivel();
+        let compartilhando = canais::Situacao {
+            compartilhando_tela: true,
+            ..canais::Situacao::default()
+        };
+        let bloqueada = canais::Situacao {
+            tela_bloqueada: true,
+            ..canais::Situacao::default()
+        };
+        let livre = canais::Situacao::default();
+
+        // Sem pendências: encerrar compartilhamento não dispara refresh.
+        assert!(!registrar_transicao_privacidade_em(
+            &mut state,
+            &missoes,
+            &compartilhando,
+            1_000,
+        ));
+        assert!(!registrar_transicao_privacidade_em(
+            &mut state, &missoes, &livre, 2_000,
+        ));
+
+        // Passo pendente criado durante compartilhamento marca privacidade ativa e oculta dados.
+        let passo = passo_sintetico("p-1", Risco::Alto);
+        let (_, desp) = solicitar_confirmacao_passo_com(
+            &mut state,
+            &missoes.registros()[0].missao,
+            &passo,
+            "Motivo sensível",
+            true,
+            &compartilhando,
+            &perm,
+            avail,
+            3_000,
+            Entrega::Ok,
+        );
+        assert!(desp.is_some());
+        assert!(state.privacidade_tela_ativa);
+        let ocultas = passos_abertos_em(&state, &missoes, true, 3_500);
+        assert_eq!(ocultas.len(), 1);
+        assert!(ocultas[0].discreto);
+        assert_eq!(ocultas[0].ferramenta, "");
+        assert_eq!(ocultas[0].motivo, "");
+
+        // Enquanto continua compartilhando ou bloqueada: não dispara refresh.
+        assert!(!registrar_transicao_privacidade_em(
+            &mut state,
+            &missoes,
+            &compartilhando,
+            4_000,
+        ));
+        assert!(!registrar_transicao_privacidade_em(
+            &mut state, &missoes, &bloqueada, 4_500,
+        ));
+
+        // Ao sair do compartilhamento/bloqueio com pendência aberta: dispara refresh uma vez.
+        assert!(registrar_transicao_privacidade_em(
+            &mut state, &missoes, &livre, 5_000,
+        ));
+        assert!(!state.privacidade_tela_ativa);
+        assert!(!registrar_transicao_privacidade_em(
+            &mut state, &missoes, &livre, 5_500,
+        ));
+
+        // Após encerrar, passos_abertos_em com discreto=false revela ferramenta e motivo.
+        let visiveis = passos_abertos_em(&state, &missoes, false, 6_000);
+        assert_eq!(visiveis.len(), 1);
+        assert!(!visiveis[0].discreto);
+        assert_eq!(visiveis[0].ferramenta, "editor_inserir");
+        assert_eq!(visiveis[0].motivo, "Motivo sensível");
     }
 }

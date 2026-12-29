@@ -1660,7 +1660,9 @@ function buildApproval(
             ),
           );
           const titulo = t("Lumen needs your decision");
-          const descricao = t("Open Routines in the Hub to review.");
+          const descricao = t(
+            "Details stay hidden while screen sharing. Open Routines in the Hub to review once sharing ends.",
+          );
           missionTitle.textContent = titulo;
           missionDesc.textContent = descricao;
           const msg = `${titulo}. ${descricao}`;
