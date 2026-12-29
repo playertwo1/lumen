@@ -254,6 +254,7 @@ pub fn show_aviso_with_targets(
 }
 
 /// Aviso genérico que abre uma página específica do Hub (ex.: `"vigia"` para resumo e vigias).
+#[allow(dead_code)]
 pub fn show_aviso_page(
     toasts: &PermissionToasts,
     title: String,

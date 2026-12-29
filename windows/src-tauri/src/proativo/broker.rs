@@ -2274,6 +2274,7 @@ pub fn record_vigia_delivered(policy: &mut PolicyState, plan: &VigiaPlan, now_ms
 }
 
 /// Tipo de interação vinda do chat próprio (WhatsApp SelfChat) para realimentar `PolicyState`.
+#[allow(dead_code)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SelfChatReplyOutcome {
     Engaged,

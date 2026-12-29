@@ -49,7 +49,7 @@ pub enum Kind {
 
 impl Kind {
     /// Só a conversa esperando passa na hora.
-    pub fn urgent(self) -> bool {
+    pub const fn urgent(self) -> bool {
         matches!(self, Kind::Waiting)
     }
 }
@@ -67,7 +67,7 @@ impl CadenceRule {
     pub const fn default_for(kind: Kind) -> Self {
         Self {
             group_interval_ms: GROUP_MS,
-            allow_urgent: matches!(kind, Kind::Waiting),
+            allow_urgent: kind.urgent(),
         }
     }
 }
@@ -138,11 +138,13 @@ impl Doser {
 
     /// Decide o que sai agora, aplicando urgência e agrupamento padrão de 2 h sem janela de
     /// silêncio própria: o silêncio agora vive somente em `silencio::Silencio` (aplicado no `broker`).
+    #[allow(dead_code)]
     pub fn release_without_quiet(&mut self, due: Vec<Due>, now_ms: i64) -> Release {
         self.release_without_quiet_with_cadence(due, now_ms, |d| CadenceRule::default_for(d.kind))
     }
 
     /// Decide o que sai agora aplicando silêncio e cadência adaptativa.
+    #[allow(dead_code)]
     pub fn release_with_cadence(
         &mut self,
         due: Vec<Due>,
@@ -164,6 +166,7 @@ impl Doser {
     }
 
     /// Decide o que sai agora. Dentro do silêncio nada sai (tudo fica em `held`). O grupo sai inteiro de uma vez.
+    #[allow(dead_code)]
     pub fn release(&mut self, due: Vec<Due>, now_ms: i64, zone: &str, quiet: Quiet) -> Release {
         self.release_with_cadence(due, now_ms, zone, quiet, |d| {
             CadenceRule::default_for(d.kind)
