@@ -1160,11 +1160,16 @@ pub(crate) fn aberto_no_app(agora_ms: i64) -> bool {
 
 /// Cópia dos modos atuais, para o broker decidir um lote.
 pub fn modos_no_app() -> Modos {
-    SILENCIO
+    let mut modos = SILENCIO
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .modos()
-        .clone()
+        .clone();
+    #[cfg(test)]
+    if let Some(privado) = PRIVADO_NESTE_TESTE.get() {
+        modos.privado = privado;
+    }
+    modos
 }
 
 /// Se o instante `now_ms` (no fuso `zone`) cai dentro da janela de silêncio de `modos`.
@@ -1649,6 +1654,37 @@ pub fn proativo_silencio_definir(
     // A ilha e o Hub leem de novo ao ouvir isto: a concentração que um mudou aparece no outro.
     let _ = window.emit("proativo-silencio-changed", ());
     Ok(estado_no_app(agora))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Sobrescrita local à thread para testes de modo privado sem corrida entre testes paralelos.
+    static PRIVADO_NESTE_TESTE: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) struct PrivadoTestGuard {
+    prev: Option<bool>,
+}
+
+#[cfg(test)]
+impl PrivadoTestGuard {
+    pub(crate) fn set(&mut self, privado: bool) {
+        PRIVADO_NESTE_TESTE.set(Some(privado));
+    }
+}
+
+#[cfg(test)]
+impl Drop for PrivadoTestGuard {
+    fn drop(&mut self) {
+        PRIVADO_NESTE_TESTE.set(self.prev);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn privado_test_guard(privado: bool) -> PrivadoTestGuard {
+    let prev = PRIVADO_NESTE_TESTE.replace(Some(privado));
+    PrivadoTestGuard { prev }
 }
 
 #[cfg(test)]

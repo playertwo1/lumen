@@ -1082,8 +1082,12 @@ fn montar_bloco_recall(
 
 /// Lê as memórias ativas do app (via cache invalidado por `geracao_do_app()`), seleciona dentro do
 /// orçamento fixo e devolve o bloco `<memoria_pessoal>` pronto para prompts e cartões.
+/// Em modo privado, devolve `None` imediatamente sem ler o cache nem abrir `memoria.lumen`.
 /// Sem arquivo `memoria.lumen` e sem cofre aberto, devolve `None` sem criar chave no Credential Manager.
 pub fn bloco_para_consulta(consulta: &str) -> Option<String> {
+    if silencio::modos_no_app().privado {
+        return None;
+    }
     let agora = agora_ms();
     let geracao = geracao_do_app();
     let (ativas, fontes_desligadas) = {
@@ -1648,6 +1652,39 @@ pub fn lembrar_tool() -> ToolDefinition {
         execute: lembrar_executar,
         verify: lembrar_verificar,
         audit_summary: lembrar_auditoria,
+    }
+}
+
+#[cfg(test)]
+pub(crate) struct RecallCacheTestGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    anterior: CacheRecall,
+}
+
+#[cfg(test)]
+impl Drop for RecallCacheTestGuard {
+    fn drop(&mut self) {
+        let mut cache = RECALL_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        *cache = std::mem::take(&mut self.anterior);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn recall_cache_test_guard(itens: Vec<Memoria>) -> RecallCacheTestGuard {
+    static LOCK: LazyLock<Mutex<()>> = LazyLock::new(|| Mutex::new(()));
+    let lock = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+    let geracao = geracao_do_app();
+    let mut cache = RECALL_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+    let anterior = std::mem::take(&mut *cache);
+    *cache = CacheRecall {
+        geracao: Some(geracao),
+        itens,
+        fontes_sem_aprendizado: Some(BTreeMap::new()),
+    };
+    drop(cache);
+    RecallCacheTestGuard {
+        _lock: lock,
+        anterior,
     }
 }
 
@@ -3230,5 +3267,61 @@ mod tests {
         assert!(depois.contains("Estilo do resumo"));
         assert!(depois.contains("Canal preferido"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bloco_para_consulta_em_modo_privado_retorna_none_sem_tocar_cache_ou_cofre() {
+        let _cache_guard = recall_cache_test_guard(Vec::new());
+        {
+            let mut cache = RECALL_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+            *cache = CacheRecall::default();
+        }
+        let _privado = silencio::privado_test_guard(true);
+
+        assert!(bloco_para_consulta("Carla Mendes orçamento").is_none());
+        let cache = RECALL_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(
+            cache.geracao.is_none(),
+            "em modo privado, bloco_para_consulta não deve preencher RECALL_CACHE nem abrir o cofre"
+        );
+    }
+
+    #[test]
+    fn bloco_para_consulta_suprime_em_modo_privado_e_retoma_ao_desligar() {
+        let item = Memoria {
+            id: "mem-priv-1".into(),
+            fonte: "hub".into(),
+            categoria: "contato".into(),
+            sujeito: "Carla Mendes".into(),
+            valor: "prefere mensagens objetivas".into(),
+            origem: Origem::Declarado,
+            duracao: Duracao::Temporaria,
+            criada_ms: AGORA,
+            valida_ate_ms: None,
+            certeza: 100,
+            sensivel: false,
+            ambigua: false,
+            confirmada: true,
+            correcao_explicita: false,
+            dias_distintos: 1,
+        };
+        let _cache_guard = recall_cache_test_guard(vec![item]);
+        let mut privado = silencio::privado_test_guard(false);
+
+        let antes = bloco_para_consulta("Carla Mendes").expect("bloco fora do modo privado");
+        assert!(antes.contains("<memoria_pessoal>"));
+        assert!(antes.contains("Carla Mendes: prefere mensagens objetivas"));
+
+        privado.set(true);
+        assert!(
+            bloco_para_consulta("Carla Mendes").is_none(),
+            "em modo privado deve retornar None"
+        );
+
+        privado.set(false);
+        let depois = bloco_para_consulta("Carla Mendes")
+            .expect("ao desligar o modo privado deve voltar a retornar memórias sem reiniciar");
+        assert!(depois.contains("<memoria_pessoal>"));
+        assert!(depois.contains("Carla Mendes: prefere mensagens objetivas"));
     }
 }
