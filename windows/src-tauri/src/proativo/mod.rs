@@ -526,6 +526,8 @@ fn claim_housekeeping_slot(slot: &AtomicI64, now_ms: i64, min_interval_ms: i64) 
 
 fn is_whatsapp_routine_suggestion_key(key: &str) -> bool {
     !key.starts_with("sug:agenda:")
+        && !key.starts_with("sug:conflito:")
+        && !key.starts_with("sug:derrapando:")
         && !key.starts_with("sug:rot-mail:")
         && !key.starts_with("sug:rot-task:")
         && !key.starts_with("sug:rot-manual:")
@@ -562,6 +564,24 @@ fn collect_task_samples() -> Vec<sugestao::TaskSample> {
         .collect()
 }
 
+fn collect_slipping_task_signals() -> Vec<motor::SlippingTaskSignal> {
+    crate::tasks::all_open_and_done()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|item| {
+            !item.done
+                && item.deleted_at.is_none()
+                && item.recurrence.is_none()
+                && item.rollover_count >= motor::SLIPPING_TASK_MIN_ROLLOVERS
+        })
+        .map(|item| motor::SlippingTaskSignal {
+            task_id: item.id,
+            rollover_count: item.rollover_count,
+            due_date: item.due_date,
+        })
+        .collect()
+}
+
 fn collect_manual_runs() -> Vec<sugestao::ManualRun> {
     crate::rotinas::execucoes_manuais_em_memoria()
         .into_iter()
@@ -593,6 +613,7 @@ fn tick_in_runtime(
     } else {
         Vec::new()
     };
+    let slipping_tasks = collect_slipping_task_signals();
     let mut rt = runtime();
     let env = Env {
         now_ms: now,
@@ -603,6 +624,8 @@ fn tick_in_runtime(
         email_snapshot: mail_snapshot.as_ref(),
         tasks: &task_samples,
         manual_runs: &manual_runs,
+        calendar_conflicts: &[],
+        slipping_tasks: &slipping_tasks,
     };
     let out = broker::with_doser(|doser| match store {
         Some(store) => motor::tick(store, &mut rt.state, doser, &env),
@@ -3157,6 +3180,8 @@ mod tests {
             email_snapshot: None,
             tasks: &[],
             manual_runs: &[],
+            calendar_conflicts: &[],
+            slipping_tasks: &[],
         };
         let out = motor::tick_with_policy(&store, &mut state, &mut doser, &env, |_, _, _| false);
         let view = build_view(&store, &state, &out.held, now, Status::Ok);
@@ -3210,6 +3235,8 @@ mod tests {
                 email_snapshot: None,
                 tasks: &[],
                 manual_runs: &[],
+                calendar_conflicts: &[],
+                slipping_tasks: &[],
             },
             |_, _, _| false,
         );
@@ -3237,6 +3264,8 @@ mod tests {
                 email_snapshot: None,
                 tasks: &[],
                 manual_runs: &[],
+                calendar_conflicts: &[],
+                slipping_tasks: &[],
             },
             |_, _, _| false,
         );
@@ -3262,6 +3291,8 @@ mod tests {
                 email_snapshot: None,
                 tasks: &[],
                 manual_runs: &[],
+                calendar_conflicts: &[],
+                slipping_tasks: &[],
             },
             |_, _, _| false,
         );
@@ -3475,6 +3506,8 @@ mod tests {
             email_snapshot: None,
             tasks: &[],
             manual_runs: &[],
+            calendar_conflicts: &[],
+            slipping_tasks: &[],
         };
         let first = motor::tick_with_policy_state(&store, &mut state, &mut doser, &env, &policy);
         assert_eq!(first.group.len(), 1);
@@ -3875,6 +3908,8 @@ mod tests {
             email_snapshot: None,
             tasks: &[],
             manual_runs: &[],
+            calendar_conflicts: &[],
+            slipping_tasks: &[],
         };
         let out = motor::tick_with_policy(&store, &mut state, &mut doser, &env, |at, tg, ms| {
             policy.is_blocked(at, tg, ms)

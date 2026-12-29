@@ -26,10 +26,12 @@ import {
   textoParaFalar,
   agoraEmPalavras,
   falaDaInstrucao,
+  falaBalancoSemanal,
   instrucoesDevidas,
   retratoDoDia,
   depoisDaTentativa,
   ESPERAS_INSTRUCAO_MIN,
+  MAX_BRIEFING_ACTIONS,
 } from "../src/core/falas.ts";
 
 const MIN = 60_000;
@@ -1222,4 +1224,156 @@ test("retratoDoDia inclui promessas em aberto, conversas aguardando retorno e se
   assert.ok(!limitado.includes("Promessa 11"));
   assert.ok(limitado.includes("Contato 10"));
   assert.ok(!limitado.includes("Contato 11"));
+});
+
+test("retratoDoDia inclui conflitos explícitos, tarefas adiadas (>=3x), memória pessoal e balanço semanal", () => {
+  const r = retratoDoDia({
+    now: NOW,
+    events: [ev("a", "Alinhamento", 90, 60), ev("b", "Revisão", 120, 60)],
+    tasks: [
+      task("1", "2026-12-10", { text: "Revisar minuta", rollover_count: 4 }),
+      task("2", "2026-12-10", { text: "Tarefa normal", rollover_count: 1 }),
+    ],
+    waiting: [],
+    mails: [],
+    calendarConflicts: [
+      {
+        inicioMs: NOW.getTime() + 120 * MIN,
+        fimMs: NOW.getTime() + 150 * MIN,
+        primeiro: ev("a", "Alinhamento", 90, 60),
+        segundo: ev("b", "Revisão", 120, 60),
+      },
+    ],
+    memoriaNotas: [
+      "Prefere reuniões de manhã",
+      "Cliente sintético prioriza resposta por e-mail",
+    ],
+    balancoSemanal: {
+      completedCount: 9,
+      slippingCount: 3,
+      agingPromisesCount: 1,
+      overloadedDays: 2,
+    },
+  });
+
+  assert.ok(
+    r.includes("Tarefas adiadas: Revisar minuta (adiada 4x)"),
+    "deve incluir tarefas adiadas derivadas de rollover_count >= 3",
+  );
+  assert.ok(!r.includes("Tarefa normal (adiada"));
+  assert.ok(
+    r.includes("Conflitos de agenda: 10:30-11:00 Alinhamento x Revisão"),
+    "deve incluir conflitos explícitos de agenda",
+  );
+  assert.ok(
+    r.includes(
+      "Memória pessoal: Prefere reuniões de manhã; Cliente sintético prioriza resposta por e-mail",
+    ),
+    "deve incluir itens de memória pessoal",
+  );
+  assert.ok(
+    r.includes("Balanço da semana:") && r.includes("9 concluídas"),
+    "deve incluir sinais de balanço semanal",
+  );
+});
+
+test("bomDia, fecharDia e falaBalancoSemanal aplicam síntese com até 4 ações preparadas e caem no determinístico sem síntese", () => {
+  const acao = (n) => ({
+    id: `pa-${n}`,
+    decisionToken: `tok-${n}`,
+    actionKind: n === 3 ? "create_task_proposal" : "open_mail_draft",
+    actionLabel: `Ação ${n}`,
+    title: `Título ${n}`,
+    context: `Contexto ${n}`,
+    draftPreview: `Prévia ${n}`,
+  });
+
+  // 5 ações + 1 duplicada + 1 inválida -> normaliza para no máximo MAX_BRIEFING_ACTIONS (4).
+  const sintese = {
+    destaques: [
+      "Conflito às 10:30 entre Alinhamento e Revisão.",
+      "Revisar minuta já foi adiada 4 vezes.",
+      "Lia aguarda retorno do orçamento.",
+      "Quarto destaque válido.",
+      "Quinto destaque deve ser ignorado.",
+    ],
+    acoes: [
+      acao(1),
+      acao(2),
+      acao(1),
+      { id: "pa-invalida", decisionToken: "" },
+      acao(3),
+      acao(4),
+      acao(5),
+    ],
+  };
+
+  const manha = bomDia({
+    ...base,
+    tasks: [task("1", "2026-12-10")],
+    sintese,
+  });
+  assert.ok(manha);
+  assert.equal(manha.lines.length, 4);
+  assert.equal(
+    manha.lines[0],
+    "Conflito às 10:30 entre Alinhamento e Revisão.",
+  );
+  assert.equal(manha.preparedActions?.length, MAX_BRIEFING_ACTIONS);
+  assert.deepEqual(
+    manha.preparedActions?.map((a) => a.id),
+    ["pa-1", "pa-2", "pa-3", "pa-4"],
+  );
+  assert.equal(manha.actionId, "pa-1");
+  assert.equal(manha.decisionToken, "tok-1");
+  assert.equal(manha.actions[0], "confirmarAcao");
+
+  const noite = fecharDia([task("1", "2026-12-10")], NOW, {
+    sintese: {
+      destaques: ["Faltou concluir Revisar minuta antes de encerrar."],
+      acoes: [acao(1), acao(2)],
+    },
+  });
+  assert.ok(noite);
+  assert.deepEqual(noite.lines, [
+    "Faltou concluir Revisar minuta antes de encerrar.",
+  ]);
+  assert.equal(noite.preparedActions?.length, 2);
+  assert.equal(noite.actions[0], "confirmarAcao");
+
+  const semana = falaBalancoSemanal({
+    completedCount: 7,
+    slippingTasks: [{ id: "s1" }, { id: "s2" }],
+    agingPromises: [{ id: "p1" }],
+    overloadedDays: 1,
+    hasSignals: true,
+    sintese: {
+      destaques: [
+        "Semana produtiva com 7 tarefas fechadas.",
+        "Ainda há 1 promessa em aberto para segunda.",
+      ],
+      acoes: [acao(1)],
+    },
+  });
+  assert.ok(semana);
+  assert.equal(semana.kind, "balancoSemanal");
+  assert.deepEqual(semana.lines, [
+    "Semana produtiva com 7 tarefas fechadas.",
+    "Ainda há 1 promessa em aberto para segunda.",
+  ]);
+  assert.equal(semana.preparedActions?.length, 1);
+  assert.equal(semana.actions[0], "confirmarAcao");
+
+  // Sem síntese (null ou vazia) -> fallback determinístico idêntico ao comportamento base.
+  const semanaFallback = falaBalancoSemanal({
+    completedCount: 7,
+    slippingTasks: [{ id: "s1" }, { id: "s2" }],
+    agingPromises: [],
+    overloadedDays: 0,
+    hasSignals: true,
+    sintese: null,
+  });
+  assert.ok(semanaFallback);
+  assert.equal(semanaFallback.preparedActions, undefined);
+  assert.ok(semanaFallback.lines[0].includes("7 tarefas concluídas"));
 });

@@ -24,6 +24,8 @@ export function buildFalaView(actions: ViewActions): ViewHost {
   };
   const titleEl = h("h3", { class: "title one-line" });
   const linesEl = h("div", { class: "fala-lines" });
+  const preparedListEl = h("div", { class: "fala-prepared-list" });
+  preparedListEl.hidden = true;
   const errorSlot = liveBannerSlot({
     politeness: "assertive",
     class: "fala-line fala-line-longa fala-error",
@@ -38,6 +40,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       { class: "task-island-body fala-body" },
       titleEl,
       linesEl,
+      preparedListEl,
       errorSlot.el,
       actionsEl,
       snoozeEl,
@@ -206,6 +209,84 @@ export function buildFalaView(actions: ViewActions): ViewHost {
 
   let confirming = false;
 
+  function runPreparedConfirm(
+    actionId: string | undefined,
+    confirmBtn: HTMLButtonElement | null,
+  ) {
+    if (confirming) return;
+    const version = Falas.version;
+    confirming = true;
+    if (confirmBtn) {
+      confirmBtn.disabled = true;
+      confirmBtn.setAttribute("aria-busy", "true");
+    }
+    errorSlot.clear();
+    errorSlot.el.title = "";
+    void Falas.confirmarAcao(actionId).then((result) => {
+      if (Falas.version !== version) return;
+      confirming = false;
+      if (!result.ok) {
+        if (confirmBtn) {
+          confirmBtn.disabled = false;
+          confirmBtn.removeAttribute("aria-busy");
+        }
+        const msg =
+          result.error?.trim() || "Não foi possível confirmar a ação agora.";
+        errorSlot.el.title = msg;
+        errorSlot.show(msg, { force: true });
+        return;
+      }
+      Falas.registrarResultado("clicou");
+      dispatchPreparedActionRoute(result.nextRoute, {
+        kanban: () => actions.openPainelAt("whatsapp"),
+        tasks: () => actions.openPainelAt("dia"),
+        agenda: () => actions.setView("agenda"),
+        vigia: () => {
+          actions.openSettingsWindow("vigia");
+          actions.collapse();
+        },
+        integrations: () => {
+          actions.openSettingsWindow("integrations");
+          actions.collapse();
+        },
+        fallback: () => actions.collapse(),
+      });
+    });
+  }
+
+  function runPreparedDismiss(
+    actionId: string,
+    dismissBtn: HTMLButtonElement | null,
+  ) {
+    if (confirming) return;
+    const version = Falas.version;
+    confirming = true;
+    if (dismissBtn) {
+      dismissBtn.disabled = true;
+      dismissBtn.setAttribute("aria-busy", "true");
+    }
+    errorSlot.clear();
+    errorSlot.el.title = "";
+    void Falas.dispensarAcao(actionId).then((result) => {
+      if (Falas.version !== version && result.ok) {
+        confirming = false;
+        sync();
+        return;
+      }
+      confirming = false;
+      if (!result.ok) {
+        if (dismissBtn) {
+          dismissBtn.disabled = false;
+          dismissBtn.removeAttribute("aria-busy");
+        }
+        const msg =
+          result.error?.trim() || "Não foi possível dispensar a ação agora.";
+        errorSlot.el.title = msg;
+        errorSlot.show(msg, { force: true });
+      }
+    });
+  }
+
   function sync() {
     const fala = Falas.current;
     // Redesenha só quando a fala muda: refazer os botões entre o aperto e o soltar perde o clique.
@@ -224,6 +305,8 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       body,
       () => {
         clear(linesEl);
+        clear(preparedListEl);
+        preparedListEl.hidden = true;
         clear(actionsEl);
         errorSlot.clear();
         errorSlot.el.title = "";
@@ -237,9 +320,54 @@ export function buildFalaView(actions: ViewActions): ViewHost {
             : "fala-line";
         for (const line of fala?.lines ?? [])
           linesEl.append(h("div", { class: cls, text: line, title: line }));
+        const multiPrepared =
+          fala?.preparedActions && fala.preparedActions.length > 1
+            ? fala.preparedActions
+            : [];
+        if (multiPrepared.length > 1) {
+          preparedListEl.hidden = false;
+          multiPrepared.forEach((item, idx) => {
+            const label =
+              item.title?.trim() ||
+              item.actionLabel?.trim() ||
+              `Ação ${idx + 1}`;
+            const confirmText =
+              item.actionLabel?.trim() || ROTULO_ACAO.confirmarAcao;
+            const confirmBtn = h("button", {
+              type: "button",
+              class: idx === 0 ? "btn primary" : "btn secondary",
+              "data-focus-key": `fala:prepared:confirm:${item.id}`,
+              text: confirmText,
+            }) as HTMLButtonElement;
+            confirmBtn.onclick = () => runPreparedConfirm(item.id, confirmBtn);
+            const dismissBtn = h("button", {
+              type: "button",
+              class: "btn secondary",
+              "data-focus-key": `fala:prepared:dismiss:${item.id}`,
+              text: "Dispensar",
+            }) as HTMLButtonElement;
+            dismissBtn.onclick = () => runPreparedDismiss(item.id, dismissBtn);
+            preparedListEl.append(
+              h(
+                "div",
+                { class: "fala-prepared-row", "data-action-id": item.id },
+                h("span", {
+                  class: "fala-line fala-prepared-title",
+                  text: label,
+                  title: label,
+                }),
+                h("div", { class: "actions" }, confirmBtn, dismissBtn),
+              ),
+            );
+          });
+        }
         let firstBtn: HTMLButtonElement | null = null;
         let sameKeyBtn: HTMLButtonElement | null = null;
-        (fala?.actions ?? []).forEach((acao, i) => {
+        const visibleActions =
+          multiPrepared.length > 1
+            ? (fala?.actions ?? []).filter((a) => a !== "confirmarAcao")
+            : (fala?.actions ?? []);
+        visibleActions.forEach((acao, i) => {
           const label =
             acao === "confirmarAcao" && fala?.confirmLabel
               ? fala.confirmLabel
@@ -249,7 +377,10 @@ export function buildFalaView(actions: ViewActions): ViewHost {
             acao === "depois" && Boolean(fala && isFalaSilenciavel(fala.kind));
           const button = h("button", {
             type: "button",
-            class: i === 0 ? "btn primary" : "btn secondary",
+            class:
+              multiPrepared.length <= 1 && i === 0
+                ? "btn primary"
+                : "btn secondary",
             "data-focus-key": focusKey,
             ...(canSnooze ? { "aria-expanded": "false" } : {}),
             text: label,

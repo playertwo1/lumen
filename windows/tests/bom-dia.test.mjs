@@ -1050,3 +1050,247 @@ test("checkAdiadas mantém entrada e para a varredura quando host.alert devolve 
     Falas.current = null;
   }
 });
+
+test("checkBomDia, checkFecharDia e checkBalancoSemanal sintetizam destaques com até 4 ações preparadas", async () => {
+  const prevInvoke = internals.invoke;
+  const briefingCalls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_em_silencio") return false;
+    if (cmd === "proativo_pode_avisar") {
+      return { allowed: true, resumeNotice: false, muted: false };
+    }
+    if (cmd === "avisos_quiet_state" || cmd === "quiet_state") {
+      return { locked: false, busy: null };
+    }
+    if (cmd === "tasks_state") {
+      return {
+        items: [
+          { ...tarefa("1", DAY), text: "Revisar minuta", rollover_count: 4 },
+        ],
+      };
+    }
+    if (cmd === "painel_board") {
+      return {
+        cards: [
+          {
+            id: "pr-1",
+            kind: "promessa",
+            title: "Enviar contrato",
+            column: "precisa",
+          },
+        ],
+      };
+    }
+    if (cmd === "notes_list") return { notes: [] };
+    if (cmd === "vigia_pauta_do_dia") {
+      return {
+        itens: [],
+        indisponiveis: [],
+        memoriaNotas: ["Prefere resolver pendências pela manhã"],
+      };
+    }
+    if (cmd === "prepared_actions_list") return [];
+    if (cmd === "falas_briefing_sintetizar") {
+      briefingCalls.push(args);
+      return {
+        fim: "avisou",
+        destaques: [
+          `Síntese ${args.modo}: Revisar minuta foi adiada 4 vezes.`,
+          "Promessa Enviar contrato segue em aberto.",
+        ],
+        acoes: [
+          {
+            id: `pa-${args.modo}-1`,
+            decisionToken: `tok-${args.modo}-1`,
+            kind: "open_mail_draft",
+            actionLabel: "Cobrar",
+            title: "Cobrar contrato",
+            context: "Sem retorno.",
+            draftPreview: "Oi, conseguiu ver o contrato?",
+          },
+          {
+            id: `pa-${args.modo}-2`,
+            decisionToken: `tok-${args.modo}-2`,
+            kind: "create_task_proposal",
+            actionLabel: "Criar tarefa",
+            title: "Revisar minuta",
+            context: "Adiada 4 vezes.",
+            draftPreview: null,
+          },
+        ],
+      };
+    }
+    return prevInvoke(cmd, args);
+  };
+
+  try {
+    await Falas.checkBomDia(host, at(9));
+    mock.timers.tick(1500);
+    assert.equal(Falas.current?.kind, "bomDia");
+    assert.equal(
+      Falas.current?.lines[0],
+      "Síntese morning: Revisar minuta foi adiada 4 vezes.",
+    );
+    assert.equal(Falas.current?.preparedActions?.length, 2);
+    assert.ok(
+      briefingCalls.some(
+        (c) =>
+          c.modo === "morning" &&
+          String(c.contexto).includes(
+            "Tarefas adiadas: Revisar minuta (adiada 4x)",
+          ) &&
+          String(c.contexto).includes(
+            "Memória pessoal: Prefere resolver pendências pela manhã",
+          ),
+      ),
+    );
+
+    Falas.aoSair();
+    Falas.current = null;
+    State.settings.falaFecharDia = true;
+    State.settings.falaFecharDiaHora = 18;
+    await Falas.checkFecharDia(host, at(19));
+    mock.timers.tick(1500);
+    assert.equal(Falas.current?.kind, "fecharDia");
+    assert.equal(
+      Falas.current?.lines[0],
+      "Síntese evening: Revisar minuta foi adiada 4 vezes.",
+    );
+    assert.equal(Falas.current?.preparedActions?.length, 2);
+
+    Falas.aoSair();
+    Falas.current = null;
+    State.settings.falaBalancoSemanal = true;
+    // Sexta, 11 de dezembro de 2026 às 19:00.
+    const sexta = new Date(2026, 11, 11, 19, 0);
+    await Falas.checkBalancoSemanal(host, sexta);
+    mock.timers.tick(1500);
+    assert.equal(Falas.current?.kind, "balancoSemanal");
+    assert.equal(
+      Falas.current?.lines[0],
+      "Síntese weekly: Revisar minuta foi adiada 4 vezes.",
+    );
+    assert.ok(
+      briefingCalls.some(
+        (c) =>
+          c.modo === "weekly" &&
+          String(c.contexto).includes("Balanço da semana:"),
+      ),
+    );
+  } finally {
+    internals.invoke = prevInvoke;
+  }
+});
+
+test("checkBomDia faz fallback determinístico limpo quando falas_briefing_sintetizar retorna sem_cota ou falha", async () => {
+  const prevInvoke = internals.invoke;
+  for (const resposta of [
+    { fim: "sem_cota", destaques: [], acoes: [] },
+    { fim: "sem_novidade", destaques: [], acoes: [] },
+    new Error("offline"),
+  ]) {
+    store.clear();
+    shown = [];
+    Falas.aoSair();
+    internals.invoke = async (cmd, args) => {
+      if (cmd === "proativo_em_silencio") return false;
+      if (cmd === "tasks_state") return { items: [tarefa("1", DAY)] };
+      if (cmd === "painel_board") return { cards: [] };
+      if (cmd === "notes_list") return { notes: [] };
+      if (cmd === "vigia_pauta_do_dia")
+        return { itens: [], indisponiveis: [], memoriaNotas: [] };
+      if (cmd === "prepared_actions_list") return [];
+      if (cmd === "falas_briefing_sintetizar") {
+        if (resposta instanceof Error) throw resposta;
+        return resposta;
+      }
+      return prevInvoke(cmd, args);
+    };
+
+    await Falas.checkBomDia(host, at(9));
+    mock.timers.tick(1500);
+    assert.equal(Falas.current?.kind, "bomDia");
+    assert.deepEqual(Falas.current?.lines, ["1 tarefa para hoje."]);
+  }
+  internals.invoke = prevInvoke;
+});
+
+test("confirmarAcao(actionId) e dispensarAcao(actionId) operam ações individuais em briefing multi-ação", async () => {
+  const prevInvoke = internals.invoke;
+  const executed = [];
+  const dismissed = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "prepared_actions_execute") {
+      executed.push(args);
+      return { ok: true, message: "Rascunho aberto." };
+    }
+    if (cmd === "prepared_actions_dismiss") {
+      dismissed.push(args);
+      return { id: args.id, state: "dismissed" };
+    }
+    return prevInvoke(cmd, args);
+  };
+
+  try {
+    Falas.current = {
+      kind: "bomDia",
+      title: "Bom dia!",
+      lines: ["Duas ações preparadas para hoje."],
+      actions: ["confirmarAcao", "perguntarLumen", "verDia", "depois"],
+      actionId: "pa-1",
+      decisionToken: "tok-1",
+      actionKind: "open_mail_draft",
+      confirmLabel: "Abrir rascunho",
+      preparedActions: [
+        {
+          id: "pa-1",
+          decisionToken: "tok-1",
+          actionKind: "open_mail_draft",
+          actionLabel: "Abrir rascunho",
+          title: "Cobrar cliente",
+        },
+        {
+          id: "pa-2",
+          decisionToken: "tok-2",
+          actionKind: "create_task_proposal",
+          actionLabel: "Criar tarefa",
+          title: "Revisar contrato",
+        },
+        {
+          id: "pa-3",
+          decisionToken: "tok-3",
+          actionKind: "open_whatsapp_draft",
+          actionLabel: "Responder",
+          title: "Responder Lia",
+        },
+      ],
+    };
+
+    // Confirmar proposta de tarefa específica abre tasks sem executar IPC de gravação.
+    const taskRes = await Falas.confirmarAcao("pa-2");
+    assert.deepEqual(taskRes, { ok: true, nextRoute: "tasks" });
+    assert.equal(executed.length, 0);
+
+    // Dispensar a primeira ação remove-a e promove a próxima ação principal.
+    const dismissRes = await Falas.dispensarAcao("pa-1");
+    assert.equal(dismissRes.ok, true);
+    assert.deepEqual(dismissed, [{ id: "pa-1", token: "tok-1" }]);
+    assert.deepEqual(
+      Falas.current?.preparedActions?.map((a) => a.id),
+      ["pa-2", "pa-3"],
+    );
+    assert.equal(Falas.current?.actionId, "pa-2");
+
+    // Confirmar a terceira ação envia o id e token exatos dela.
+    const execRes = await Falas.confirmarAcao("pa-3");
+    assert.equal(execRes.ok, true);
+    assert.deepEqual(executed, [{ id: "pa-3", token: "tok-3" }]);
+    assert.deepEqual(
+      Falas.current?.preparedActions?.map((a) => a.id),
+      ["pa-2"],
+    );
+  } finally {
+    internals.invoke = prevInvoke;
+    Falas.current = null;
+  }
+});
