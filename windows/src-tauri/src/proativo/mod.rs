@@ -5050,7 +5050,8 @@ mod tests {
 
     #[test]
     fn outcome_summary_export_command_is_hub_guarded_and_produces_zero_pii_json_and_csv() {
-        let src = include_str!("mod.rs").split("#[cfg(test)]").next().unwrap();
+        let raw_src = include_str!("mod.rs").replace("\r\n", "\n");
+        let src = raw_src.split("\nmod tests {").next().unwrap_or(&raw_src);
         let export_fn = src
             .split("pub fn proativo_export_outcome_summary_7d(")
             .nth(1)

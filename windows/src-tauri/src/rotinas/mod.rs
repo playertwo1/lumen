@@ -1586,21 +1586,6 @@ fn resultado_politica_rotina(fim: &executor::Fim) -> crate::proativo::politica::
     }
 }
 
-#[cfg(test)]
-fn registrar_resultado_politica_rotina_em(
-    policy: &mut crate::proativo::politica::PolicyState,
-    routine_id: &str,
-    fim: &executor::Fim,
-    agora_ms: i64,
-) {
-    policy.record_outcome_only(
-        crate::proativo::politica::AlertType::Rotina,
-        Some(routine_id),
-        resultado_politica_rotina(fim),
-        agora_ms,
-    );
-}
-
 fn registrar_resultado_politica_rotina(routine_id: &str, fim: &executor::Fim) {
     crate::proativo::politica::record_outcome_only_now(
         crate::proativo::politica::AlertType::Rotina,
@@ -4094,6 +4079,20 @@ mod tests {
             t0 + 2_000
         ));
         assert!(l.achar(&id).unwrap().pendente.is_none());
+    }
+
+    fn registrar_resultado_politica_rotina_em(
+        policy: &mut crate::proativo::politica::PolicyState,
+        routine_id: &str,
+        fim: &executor::Fim,
+        agora_ms: i64,
+    ) {
+        policy.record_outcome_only(
+            crate::proativo::politica::AlertType::Rotina,
+            Some(routine_id),
+            resultado_politica_rotina(fim),
+            agora_ms,
+        );
     }
 
     #[test]
