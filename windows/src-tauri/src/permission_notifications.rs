@@ -9,7 +9,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter};
 use windows::core::{implement, w, IUnknown, Interface, Ref, BOOL, GUID, HSTRING, PCWSTR};
 use windows::Data::Xml::Dom::XmlDocument;
-use windows::Foundation::{DateTime, IReference, PropertyValue};
+use windows::Foundation::{DateTime, IReference, PropertyValue, TypedEventHandler};
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
 use windows::Win32::Storage::EnhancedStorage::{
     PKEY_AppUserModel_ID, PKEY_AppUserModel_ToastActivatorCLSID,
@@ -30,7 +30,12 @@ use windows::Win32::UI::Shell::{
     IShellLinkW, PropertiesSystem::IPropertyStore, SetCurrentProcessExplicitAppUserModelID,
     ShellLink,
 };
-use windows::UI::Notifications::{ToastNotification, ToastNotificationManager, ToastNotifier};
+use windows::UI::Notifications::{
+    ToastDismissalReason, ToastDismissedEventArgs, ToastNotification, ToastNotificationManager,
+    ToastNotifier,
+};
+
+use crate::proativo::politica::{AlertType, Outcome};
 
 // Keep these IDs stable so Windows retains the user's toast permission.
 const AUMID: &str = "fr.louisraille.coucou";
@@ -85,6 +90,7 @@ struct PlanAlertEntry {
 #[derive(Clone)]
 struct AvisoEntry {
     page: &'static str,
+    policy_targets: Vec<(AlertType, Option<String>)>,
     expires_at: Instant,
 }
 
@@ -93,6 +99,10 @@ enum Command {
         title: String,
         body: String,
         page: &'static str,
+        policy_targets: Vec<(AlertType, Option<String>)>,
+    },
+    DismissAviso {
+        token: String,
     },
     Show {
         request_id: String,
@@ -227,8 +237,20 @@ pub fn show_plan_alert(
 
 /// J6.6: o aviso pró-ativo do Lumen. O texto é sempre genérico (nunca nome nem texto de conversa);
 /// o clique abre a página "Avisos" do Hub. Um aviso novo troca o anterior na Central de Ações.
+#[allow(dead_code)]
 pub fn show_aviso(toasts: &PermissionToasts, title: String, body: String) -> bool {
-    show_aviso_page(toasts, title, body, "avisos")
+    show_aviso_page_with_targets(toasts, title, body, "avisos", Vec::new())
+}
+
+/// Variante de `show_aviso` que associa alvos opacos de `PolicyState` para registrar cliques e
+/// dispensas do Toast no registro local.
+pub fn show_aviso_with_targets(
+    toasts: &PermissionToasts,
+    title: String,
+    body: String,
+    policy_targets: Vec<(AlertType, Option<String>)>,
+) -> bool {
+    show_aviso_page_with_targets(toasts, title, body, "avisos", policy_targets)
 }
 
 /// Aviso genérico que abre uma página específica do Hub (ex.: `"vigia"` para resumo e vigias).
@@ -238,12 +260,29 @@ pub fn show_aviso_page(
     body: String,
     page: &'static str,
 ) -> bool {
+    show_aviso_page_with_targets(toasts, title, body, page, Vec::new())
+}
+
+/// Aviso genérico que abre uma página específica do Hub e associa alvos opacos de `PolicyState`
+/// para registrar cliques (`Clicou`) e dispensas pelo usuário (`Dispensou`).
+pub fn show_aviso_page_with_targets(
+    toasts: &PermissionToasts,
+    title: String,
+    body: String,
+    page: &'static str,
+    policy_targets: Vec<(AlertType, Option<String>)>,
+) -> bool {
     if !toasts.is_available() || title.trim().is_empty() || body.trim().is_empty() {
         return false;
     }
     toasts
         .tx
-        .send(Command::ShowAviso { title, body, page })
+        .send(Command::ShowAviso {
+            title,
+            body,
+            page,
+            policy_targets,
+        })
         .is_ok()
 }
 
@@ -276,6 +315,7 @@ fn run(
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     let _apartment = Apartment;
     register_identity()?;
+    let dismiss_tx = tx.clone();
     let registration = Registration::new(tx)?;
     let notifier = ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(AUMID))?;
     available.store(true, Ordering::Relaxed);
@@ -286,15 +326,35 @@ fn run(
 
     let stopped = loop {
         match rx.recv_timeout(Duration::from_secs(1)) {
-            Ok(Command::ShowAviso { title, body, page }) => {
+            Ok(Command::ShowAviso {
+                title,
+                body,
+                page,
+                policy_targets,
+            }) => {
                 let stale: Vec<_> = active_avisos.keys().cloned().collect();
                 for token in stale {
                     remove_aviso_toast(&mut active_avisos, &token);
                 }
-                if let Err(err) =
-                    show_aviso_toast(&notifier, &mut active_avisos, &title, &body, page)
-                {
+                if let Err(err) = show_aviso_toast(
+                    &notifier,
+                    &dismiss_tx,
+                    &mut active_avisos,
+                    &title,
+                    &body,
+                    page,
+                    policy_targets,
+                ) {
                     crate::log::line(format!("aviso toast could not be shown: {err}"));
+                }
+            }
+            Ok(Command::DismissAviso { token }) => {
+                if let Some(entry) = take_aviso_entry(&mut active_avisos, &token, Instant::now()) {
+                    remove_aviso_history(&token);
+                    crate::proativo::broker::record_toast_outcome(
+                        &entry.policy_targets,
+                        Outcome::Dispensou,
+                    );
                 }
             }
             Ok(Command::Show {
@@ -618,10 +678,12 @@ fn build_aviso_toast_xml(token: &str, title: &str, body: &str) -> String {
 
 fn show_aviso_toast(
     notifier: &ToastNotifier,
+    dismiss_tx: &Sender<Command>,
     active_avisos: &mut HashMap<String, AvisoEntry>,
     title: &str,
     body: &str,
     page: &'static str,
+    policy_targets: Vec<(AlertType, Option<String>)>,
 ) -> windows::core::Result<()> {
     let token = format!(
         "{:08x}{:08x}",
@@ -645,11 +707,29 @@ fn show_aviso_toast(
     };
     toast
         .SetExpirationTime(&PropertyValue::CreateDateTime(date)?.cast::<IReference<DateTime>>()?)?;
+    let dismiss_token = token.clone();
+    let dismiss_sender = dismiss_tx.clone();
+    let _ = toast.Dismissed(&TypedEventHandler::<
+        ToastNotification,
+        ToastDismissedEventArgs,
+    >::new(
+        move |_, args: Ref<'_, ToastDismissedEventArgs>| {
+            if let Some(args) = args.as_ref() {
+                if matches!(args.Reason(), Ok(ToastDismissalReason::UserCanceled)) {
+                    let _ = dismiss_sender.send(Command::DismissAviso {
+                        token: dismiss_token.clone(),
+                    });
+                }
+            }
+            Ok(())
+        },
+    ));
     notifier.Show(&toast)?;
     active_avisos.insert(
         token,
         AvisoEntry {
             page,
+            policy_targets,
             expires_at: Instant::now() + AVISO_TOAST_LIFETIME,
         },
     );
@@ -671,16 +751,24 @@ fn remove_aviso_history(token: &str) {
     }
 }
 
-/// O clique no toast de aviso vale uma vez, só com o token do toast atual e dentro da validade.
+/// O clique ou dispensa no toast de aviso vale uma vez, só com o token atual e dentro da validade.
+fn take_aviso_entry(
+    active_avisos: &mut HashMap<String, AvisoEntry>,
+    token: &str,
+    now: Instant,
+) -> Option<AvisoEntry> {
+    active_avisos
+        .remove(token)
+        .filter(|entry| entry.expires_at > now)
+}
+
+#[cfg(test)]
 fn take_aviso(
     active_avisos: &mut HashMap<String, AvisoEntry>,
     token: &str,
     now: Instant,
 ) -> Option<&'static str> {
-    active_avisos
-        .remove(token)
-        .filter(|entry| entry.expires_at > now)
-        .map(|entry| entry.page)
+    take_aviso_entry(active_avisos, token, now).map(|entry| entry.page)
 }
 
 fn activate(
@@ -693,10 +781,11 @@ fn activate(
     args: &str,
 ) {
     if let Some(token) = parse_aviso_activation(app_id, args) {
-        let page = take_aviso(active_avisos, token, Instant::now());
+        let entry = take_aviso_entry(active_avisos, token, Instant::now());
         remove_aviso_history(token);
-        if let Some(page) = page {
-            crate::show_hub(app, Some(page));
+        if let Some(entry) = entry {
+            crate::proativo::broker::record_toast_outcome(&entry.policy_targets, Outcome::Clicou);
+            crate::show_hub(app, Some(entry.page));
         }
         return;
     }
@@ -1316,6 +1405,7 @@ mod tests {
                 "abcdef120000000b".to_owned(),
                 AvisoEntry {
                     page: "vigia",
+                    policy_targets: Vec::new(),
                     expires_at: now + Duration::from_secs(60),
                 },
             ),
@@ -1323,6 +1413,7 @@ mod tests {
                 "abcdef120000000c".to_owned(),
                 AvisoEntry {
                     page: "avisos",
+                    policy_targets: Vec::new(),
                     expires_at: now,
                 },
             ),

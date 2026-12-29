@@ -161,6 +161,10 @@ pub enum PendingDeliveryKind {
         plan: VigiaPlan,
         now_ms: i64,
     },
+    Routine {
+        target_hash: Option<String>,
+        now_ms: i64,
+    },
 }
 
 /// Registro em memória de um aviso emitido para a ilha enquanto aguarda confirmação.
@@ -1808,6 +1812,18 @@ pub fn resolve_island_ack_com_situacao(
                 record_vigia_delivered(policy, &plan, now_ms);
                 (changed, FallbackAction::None)
             }
+            PendingDeliveryKind::Routine {
+                target_hash,
+                now_ms,
+            } => {
+                policy.record(
+                    AlertType::Rotina,
+                    target_hash.as_deref(),
+                    Outcome::Mostrou,
+                    now_ms,
+                );
+                (false, FallbackAction::None)
+            }
         },
         IslandAckOutcome::Muted => (false, FallbackAction::None),
         IslandAckOutcome::Suppressed => match pending.kind {
@@ -1819,13 +1835,18 @@ pub fn resolve_island_ack_com_situacao(
                 let mut fallback_avail = avail;
                 fallback_avail.toast_available &= plan.allow_toast;
                 match pick_proativo_fallback(fallback_avail, situacao, true) {
-                    Some(Surface::SelfChat) => (
-                        false,
-                        FallbackAction::ProativoSelfChat {
-                            waiting: plan.waiting,
-                            others: plan.others,
-                        },
-                    ),
+                    Some(Surface::SelfChat) => {
+                        for (alert_type, target) in &mostrou_items {
+                            policy.record_passive_shown(*alert_type, target.as_deref(), now_ms);
+                        }
+                        (
+                            false,
+                            FallbackAction::ProativoSelfChat {
+                                waiting: plan.waiting,
+                                others: plan.others,
+                            },
+                        )
+                    }
                     Some(Surface::Toast) => (
                         false,
                         FallbackAction::ProativoToast {
@@ -1860,6 +1881,7 @@ pub fn resolve_island_ack_com_situacao(
                     _ => (false, FallbackAction::None),
                 }
             }
+            PendingDeliveryKind::Routine { .. } => (false, FallbackAction::None),
         },
     }
 }
@@ -2048,11 +2070,11 @@ pub fn plan_vigia_com_situacao(
     }
 
     let after_blocked = is_muted(caladas, "compromisso", now_ms)
-        || policy.is_blocked(AlertType::FollowUp, None, now_ms);
+        || policy.is_blocked(AlertType::Depois, None, now_ms);
     let mut afters: Vec<Pend> = Vec::new();
     for e in released.iter().filter(|e| e.item.what == What::After) {
         if after_blocked {
-            skipped.push((AlertType::FollowUp, None));
+            skipped.push((AlertType::Depois, None));
         } else {
             if e.canais.contains(&silencio::Canal::Toast) {
                 allow_toast = true;
@@ -2211,24 +2233,107 @@ pub fn record_vigia_skipped(policy: &mut PolicyState, plan: &VigiaPlan, now_ms: 
     }
 }
 
-/// Registra `Outcome::Mostrou` na política somente após entrega em superfície desktop interativa
-/// (`Island` ou `Toast`). Entregas em `SelfChat` ou planos vazios não entram na pausa automática.
-pub fn record_vigia_delivered(policy: &mut PolicyState, plan: &VigiaPlan, now_ms: i64) {
-    if plan.is_empty() || !plan.surface.is_some_and(Surface::is_interactive_desktop) {
-        return;
-    }
+/// Coleta os alvos opacos de `PolicyState` contidos em um `VigiaPlan`.
+pub fn vigia_policy_targets(plan: &VigiaPlan) -> Vec<(AlertType, Option<String>)> {
+    let mut items = Vec::new();
     if plan.deliver_summary {
-        policy.record(AlertType::Resumo, None, Outcome::Mostrou, now_ms);
+        items.push((AlertType::Resumo, None));
     }
     for p in &plan.alert_items {
-        policy.record(AlertType::Vigia, Some(&p.who), Outcome::Mostrou, now_ms);
+        items.push((AlertType::Vigia, Some(p.who.clone())));
     }
     for _ in &plan.befores {
-        policy.record(AlertType::Antes, None, Outcome::Mostrou, now_ms);
+        items.push((AlertType::Antes, None));
     }
     for _ in &plan.afters {
-        policy.record(AlertType::FollowUp, None, Outcome::Mostrou, now_ms);
+        items.push((AlertType::Depois, None));
     }
+    items
+}
+
+/// Registra entregas do `vigia` na política: superfícies desktop interativas (`Island` ou `Toast`)
+/// gravam `Outcome::Mostrou` em `entries`; entregas passivas em `SelfChat` gravam via
+/// `record_passive_shown` (rollups + contador passivo, sem disparar `AutoPause` desktop).
+pub fn record_vigia_delivered(policy: &mut PolicyState, plan: &VigiaPlan, now_ms: i64) {
+    let Some(surface) = plan.surface else {
+        return;
+    };
+    if plan.is_empty() {
+        return;
+    }
+    let items = vigia_policy_targets(plan);
+    if surface.is_interactive_desktop() {
+        for (alert_type, target) in &items {
+            policy.record(*alert_type, target.as_deref(), Outcome::Mostrou, now_ms);
+        }
+    } else {
+        for (alert_type, target) in &items {
+            policy.record_passive_shown(*alert_type, target.as_deref(), now_ms);
+        }
+    }
+}
+
+/// Tipo de interação vinda do chat próprio (WhatsApp SelfChat) para realimentar `PolicyState`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelfChatReplyOutcome {
+    Engaged,
+    Dismissed,
+    Snoozed,
+}
+
+/// Registra resultado de clique ou dispensa de um Toast Windows no `PolicyState` informado (puro).
+pub fn record_toast_outcome_in(
+    policy: &mut PolicyState,
+    targets: &[(AlertType, Option<String>)],
+    outcome: Outcome,
+    now_ms: i64,
+) {
+    for (alert_type, target) in targets {
+        policy.record(*alert_type, target.as_deref(), outcome, now_ms);
+    }
+}
+
+/// Registra clique ou dispensa de um Toast Windows na política global.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) fn record_toast_outcome(targets: &[(AlertType, Option<String>)], outcome: Outcome) {
+    if targets.is_empty() {
+        return;
+    }
+    let now_ms = SystemClock.now_ms();
+    politica::with_policy_mut(|policy| record_toast_outcome_in(policy, targets, outcome, now_ms));
+}
+
+/// Registra interação do dono no chat próprio (WhatsApp SelfChat) no `PolicyState` informado (puro).
+pub fn record_self_chat_reply_in(
+    policy: &mut PolicyState,
+    alert_type: AlertType,
+    target_hash: Option<&str>,
+    reply: SelfChatReplyOutcome,
+    now_ms: i64,
+) {
+    match reply {
+        SelfChatReplyOutcome::Engaged => {
+            policy.record(alert_type, target_hash, Outcome::Clicou, now_ms);
+        }
+        SelfChatReplyOutcome::Dismissed => {
+            policy.record(alert_type, target_hash, Outcome::Dispensou, now_ms);
+        }
+        SelfChatReplyOutcome::Snoozed => {
+            policy.record_snooze(alert_type, target_hash, politica::DEFAULT_SNOOZE_MS, now_ms);
+        }
+    }
+}
+
+/// Registra interação do dono no chat próprio na política global.
+pub(crate) fn record_self_chat_reply(
+    alert_type: AlertType,
+    target_hash: Option<&str>,
+    reply: SelfChatReplyOutcome,
+) {
+    let now_ms = SystemClock.now_ms();
+    politica::with_policy_mut(|policy| {
+        record_self_chat_reply_in(policy, alert_type, target_hash, reply, now_ms)
+    });
 }
 
 // ── Persistência (só data e hashes opacos) ────────────────────────────────────
@@ -2321,31 +2426,74 @@ fn emit_island(app: &AppHandle, notice: IslandNotice) -> bool {
         .is_ok()
 }
 
-fn emit_toast(app: &AppHandle, title: String, msg: String) -> bool {
+#[cfg(windows)]
+fn emit_toast_with_targets(
+    app: &AppHandle,
+    title: String,
+    msg: String,
+    policy_targets: Vec<(AlertType, Option<String>)>,
+) -> bool {
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
-        crate::permission_notifications::show_aviso(&toasts, title, msg);
-        true
+        crate::permission_notifications::show_aviso_with_targets(
+            &toasts,
+            title,
+            msg,
+            policy_targets,
+        )
     } else {
         false
     }
 }
 
+#[cfg(windows)]
 fn emit_toast_page(app: &AppHandle, title: String, msg: String, page: &'static str) -> bool {
+    emit_toast_page_with_targets(app, title, msg, page, Vec::new())
+}
+
+#[cfg(windows)]
+fn emit_toast_page_with_targets(
+    app: &AppHandle,
+    title: String,
+    msg: String,
+    page: &'static str,
+    policy_targets: Vec<(AlertType, Option<String>)>,
+) -> bool {
     if let Some(toasts) = app.try_state::<crate::permission_notifications::PermissionToasts>() {
-        crate::permission_notifications::show_aviso_page(&toasts, title, msg, page);
-        true
+        crate::permission_notifications::show_aviso_page_with_targets(
+            &toasts,
+            title,
+            msg,
+            page,
+            policy_targets,
+        )
     } else {
         false
     }
 }
 
 #[cfg(not(windows))]
-fn emit_toast(_app: &AppHandle, _title: String, _msg: String) -> bool {
+fn emit_toast_with_targets(
+    _app: &AppHandle,
+    _title: String,
+    _msg: String,
+    _policy_targets: Vec<(AlertType, Option<String>)>,
+) -> bool {
     false
 }
 
 #[cfg(not(windows))]
 fn emit_toast_page(_app: &AppHandle, _title: String, _msg: String, _page: &'static str) -> bool {
+    false
+}
+
+#[cfg(not(windows))]
+fn emit_toast_page_with_targets(
+    _app: &AppHandle,
+    _title: String,
+    _msg: String,
+    _page: &'static str,
+    _policy_targets: Vec<(AlertType, Option<String>)>,
+) -> bool {
     false
 }
 
@@ -2356,6 +2504,17 @@ fn record_proativo_mostrou_items(items: &[(AlertType, Option<String>)], now_ms: 
     politica::with_policy_mut(|policy| {
         for (alert_type, target) in items {
             policy.record(*alert_type, target.as_deref(), Outcome::Mostrou, now_ms);
+        }
+    });
+}
+
+fn record_proativo_passive_mostrou_items(items: &[(AlertType, Option<String>)], now_ms: i64) {
+    if items.is_empty() {
+        return;
+    }
+    politica::with_policy_mut(|policy| {
+        for (alert_type, target) in items {
+            policy.record_passive_shown(*alert_type, target.as_deref(), now_ms);
         }
     });
 }
@@ -2410,7 +2569,7 @@ fn execute_fallback_action(
                 return false;
             }
             let (title, msg) = super::toast_text(waiting, others);
-            let ok = emit_toast(app, title, msg);
+            let ok = emit_toast_with_targets(app, title, msg, mostrou_items.clone());
             if let Some(oc) = ocorrencia {
                 registrar_fallback_com(
                     &mut lock(),
@@ -2437,7 +2596,8 @@ fn execute_fallback_action(
                 plan.befores.len(),
                 plan.afters.len(),
             );
-            let entregue = emit_toast_page(app, title, msg, "vigia");
+            let entregue =
+                emit_toast_page_with_targets(app, title, msg, "vigia", vigia_policy_targets(&plan));
             if let Some(oc) = ocorrencia {
                 registrar_fallback_com(
                     &mut lock(),
@@ -2733,7 +2893,7 @@ fn triar_portao_vigia(
                 What::Summary => (AlertType::Resumo, None),
                 What::Alert | What::Disabled => (AlertType::Vigia, Some(p.who.as_str())),
                 What::Before => (AlertType::Antes, None),
-                What::After => (AlertType::FollowUp, None),
+                What::After => (AlertType::Depois, None),
             };
             policy.inferred_preference(alert_type, target, now_ms)
         },
@@ -2845,7 +3005,9 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
         }
         Some(Surface::SelfChat) => {
             crate::chat_proprio::notify_avisos(plan.waiting, plan.others);
-            // `notify_avisos` não devolve confirmação: a entrega fica incerta no núcleo.
+            // `notify_avisos` não devolve confirmação: a entrega fica incerta no núcleo e entra
+            // como passiva na política (rollups + contador passivo, sem disparar AutoPause desktop).
+            record_proativo_passive_mostrou_items(&mostrou_items, now_ms);
             registrar_entrega_com(
                 &mut lock(),
                 Canal::WhatsAppProprio,
@@ -2856,7 +3018,7 @@ pub(crate) fn deliver_proativo(app: &AppHandle, out: &Released, now_ms: i64) -> 
         }
         Some(Surface::Toast) => {
             let (title, msg) = super::toast_text(plan.waiting, plan.others);
-            let ok = emit_toast(app, title, msg);
+            let ok = emit_toast_with_targets(app, title, msg, mostrou_items.clone());
             registrar_entrega_com(
                 &mut lock(),
                 Canal::Windows,
@@ -2997,7 +3159,8 @@ fn execute_vigia_desktop(app: &AppHandle, plan: &VigiaPlan, now_ms: i64) -> bool
                 plan.befores.len(),
                 plan.afters.len(),
             );
-            let delivered = emit_toast_page(app, title, msg, "vigia");
+            let delivered =
+                emit_toast_page_with_targets(app, title, msg, "vigia", vigia_policy_targets(plan));
             registrar_entrega_com(
                 &mut lock(),
                 Canal::Windows,
@@ -3121,7 +3284,7 @@ pub(crate) async fn execute_vigia(
                 plan.befores.len(),
                 plan.afters.len(),
             );
-            if emit_toast_page(app, title, msg, "vigia") {
+            if emit_toast_page_with_targets(app, title, msg, "vigia", vigia_policy_targets(plan)) {
                 summary_delivered = plan.deliver_summary;
                 delivered_meetings = plan.befores.iter().map(|p| p.who.clone()).collect();
                 any_delivered = true;
@@ -3277,19 +3440,84 @@ where
     (entregues, voltar)
 }
 
-/// Tenta entregar um aviso de rotina agora, sem reter nada. Com silêncio em vigor só o chat próprio
-/// entra: se ele falhar, o aviso fica de fora (nunca toast nem ilha durante o silêncio).
+/// Decisão da política local (`AlertType::Rotina`) antes de entregar um aviso de rotina.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RoutinePolicyDecision {
+    Allow,
+    Snoozed,
+    Suppressed,
+}
+
+/// Avalia silêncio, recuo, pausa automática e adiamento em `PolicyState` para `AlertType::Rotina`.
+/// Registra `Outcome::Pulou` sempre que a entrega for bloqueada pela política.
+pub fn evaluate_routine_delivery(
+    policy: &mut PolicyState,
+    routine_name: &str,
+    now_ms: i64,
+    zone: &str,
+) -> RoutinePolicyDecision {
+    let target = (!routine_name.trim().is_empty()).then_some(routine_name.trim());
+    let decision = policy.check_delivery(AlertType::Rotina, target, now_ms, zone);
+    if decision.allowed {
+        RoutinePolicyDecision::Allow
+    } else {
+        policy.record(AlertType::Rotina, target, Outcome::Pulou, now_ms);
+        if decision.muted {
+            RoutinePolicyDecision::Suppressed
+        } else {
+            RoutinePolicyDecision::Snoozed
+        }
+    }
+}
+
+/// Registra entrega confirmada de rotina em `PolicyState`: `Outcome::Mostrou` em superfícies
+/// desktop interativas (`Island` ou `Toast`) e `record_passive_shown` em `SelfChat`.
+pub fn record_routine_delivered(
+    policy: &mut PolicyState,
+    routine_name: &str,
+    surface: Surface,
+    now_ms: i64,
+) {
+    let target = (!routine_name.trim().is_empty()).then_some(routine_name.trim());
+    if surface.is_interactive_desktop() {
+        policy.record(AlertType::Rotina, target, Outcome::Mostrou, now_ms);
+    } else {
+        policy.record_passive_shown(AlertType::Rotina, target, now_ms);
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum RoutineAttempt {
+    Delivered,
+    Deferred,
+    Suppressed,
+}
+
+/// Tenta entregar um aviso de rotina agora, sem reter nada. Respeita `PolicyState` (`AlertType::Rotina`),
+/// registra `Outcome::Mostrou`/`Outcome::Pulou` (e passivo no `SelfChat`), e com silêncio em vigor
+/// só permite o chat próprio (nunca toast nem ilha durante o silêncio).
 async fn tentar_entregar_rotina(
     app: &AppHandle,
     routine_name: &str,
     msg: &str,
     is_failure: bool,
     quantidade: usize,
-) -> bool {
+) -> RoutineAttempt {
     if crate::proativo::pausa_global_ativa() || msg.trim().is_empty() {
-        return false;
+        return RoutineAttempt::Deferred;
     }
     let now_ms = SystemClock.now_ms();
+    let policy_decision = politica::with_policy_mut(|policy| {
+        evaluate_routine_delivery(policy, routine_name, now_ms, ZONE)
+    });
+    match policy_decision {
+        RoutinePolicyDecision::Suppressed => return RoutineAttempt::Suppressed,
+        RoutinePolicyDecision::Snoozed => return RoutineAttempt::Deferred,
+        RoutinePolicyDecision::Allow => {}
+    }
+
+    let routine_target = (!routine_name.trim().is_empty()).then(|| routine_name.trim().to_string());
+    let toast_targets = vec![(AlertType::Rotina, routine_target.clone())];
     let aberto = silencio::aberto_no_app(now_ms);
     let avail = availability(app);
     let situacao = situacao_atual(now_ms);
@@ -3299,54 +3527,74 @@ async fn tentar_entregar_rotina(
         && !situacao.fora_do_pc
         && !(contem_dado_pessoal && (situacao.compartilhando_tela || situacao.tela_bloqueada));
     let ilha = || {
-        emit_island(
+        let delivery_id = lock().register_pending_island(PendingDeliveryKind::Routine {
+            target_hash: routine_target.clone(),
+            now_ms,
+        });
+        let mut notice = build_routine_island_notice(routine_name, is_failure, quantidade);
+        notice.delivery_id = Some(delivery_id.clone());
+        if emit_island(app, notice) {
+            true
+        } else {
+            confirm_island_delivery(app, &delivery_id, IslandAckOutcome::Suppressed);
+            false
+        }
+    };
+    let toast = || {
+        let ok = emit_toast_page_with_targets(
             app,
-            build_routine_island_notice(routine_name, is_failure, quantidade),
-        )
+            crate::i18n::t("Lumen notice"),
+            msg.to_string(),
+            "rotinas",
+            toast_targets.clone(),
+        );
+        if ok {
+            politica::with_policy_mut(|policy| {
+                record_routine_delivered(policy, routine_name, Surface::Toast, now_ms);
+            });
+        }
+        ok
     };
     let escolhida = pick_routine_surface(avail, &situacao, contem_dado_pessoal);
-    match superficie_de_rotina(aberto, escolhida) {
+    let delivered = match superficie_de_rotina(aberto, escolhida) {
         Some(Surface::SelfChat) => {
             if crate::chat_proprio::notify_text(msg).await {
-                return true;
+                politica::with_policy_mut(|policy| {
+                    record_routine_delivered(policy, routine_name, Surface::SelfChat, now_ms);
+                });
+                return RoutineAttempt::Delivered;
             }
             // Com silêncio em vigor, o chat próprio é a única superfície: se falhou, não há fallback.
             if !aberto {
-                return false;
+                return RoutineAttempt::Deferred;
             }
-            (desktop_permitido
-                && avail.toast_available
-                && emit_toast_page(
-                    app,
-                    crate::i18n::t("Lumen notice"),
-                    msg.to_string(),
-                    "rotinas",
-                ))
+            (desktop_permitido && avail.toast_available && toast())
                 || (desktop_permitido && avail.island_available && ilha())
         }
-        Some(Surface::Toast) => {
-            emit_toast_page(
-                app,
-                crate::i18n::t("Lumen notice"),
-                msg.to_string(),
-                "rotinas",
-            ) || (desktop_permitido && avail.island_available && ilha())
-        }
+        Some(Surface::Toast) => toast() || (desktop_permitido && avail.island_available && ilha()),
         Some(Surface::Island) => ilha(),
         None => false,
+    };
+    if delivered {
+        RoutineAttempt::Delivered
+    } else {
+        RoutineAttempt::Deferred
     }
 }
 
 /// Entrega um aviso efêmero de rotina (resumo ou falha). Se não couber agora, retém em memória com o
-/// texto inteiro (nunca vai ao disco nem a log) e sai no próximo silêncio aberto.
+/// texto inteiro (nunca vai ao disco nem a log) e sai no próximo silêncio aberto. Avisos suprimidos
+/// pela política (`Mute`, `Backoff`, `AutoPause`) são descartados sem reter.
 async fn deliver_routine_text(
     app: &AppHandle,
     routine_name: &str,
     msg: &str,
     is_failure: bool,
 ) -> bool {
-    if tentar_entregar_rotina(app, routine_name, msg, is_failure, 1).await {
-        return true;
+    match tentar_entregar_rotina(app, routine_name, msg, is_failure, 1).await {
+        RoutineAttempt::Delivered => return true,
+        RoutineAttempt::Suppressed => return false,
+        RoutineAttempt::Deferred => {}
     }
     if !crate::proativo::pausa_global_ativa() {
         lock().hold_routine_notice(HeldRoutineNotice {
@@ -3397,7 +3645,7 @@ pub(crate) async fn flush_held_routine_notices(app: &AppHandle) -> usize {
     }
     let grupos = grupos_do_lote(lock().take_held_routine_notices());
     let (entregues, voltar) = liberar_grupos(grupos, |grupo| async move {
-        let entregue = match grupo.as_slice() {
+        let attempt = match grupo.as_slice() {
             [um] => tentar_entregar_rotina(app, &um.routine_name, &um.msg, um.is_failure, 1).await,
             _ => {
                 let falhou_todos = grupo.iter().all(|h| h.is_failure);
@@ -3405,10 +3653,11 @@ pub(crate) async fn flush_held_routine_notices(app: &AppHandle) -> usize {
                 tentar_entregar_rotina(app, "", &texto, falhou_todos, grupo.len()).await
             }
         };
-        if entregue {
-            Ok(())
-        } else {
-            Err(grupo)
+        match attempt {
+            RoutineAttempt::Delivered => Ok(()),
+            // Suprimido pela política: não volta para a fila de retidos.
+            RoutineAttempt::Suppressed => Err(Vec::new()),
+            RoutineAttempt::Deferred => Err(grupo),
         }
     })
     .await;
@@ -6120,7 +6369,7 @@ mod tests {
         muted.insert("compromisso".to_string(), now + 3_600_000);
         let skipped = plan_vigia(&broker, &policy, &[p], &muted, now, ZONE, avail);
         assert!(skipped.is_empty());
-        assert_eq!(skipped.skipped, vec![(AlertType::FollowUp, None)]);
+        assert_eq!(skipped.skipped, vec![(AlertType::Depois, None)]);
     }
 
     #[test]
@@ -7123,5 +7372,218 @@ mod tests {
             true,
         );
         assert!(matches!(decisao, missao::Decisao::Negar(_)));
+    }
+
+    #[test]
+    fn what_after_gates_and_logs_under_alert_type_depois_independently_of_follow_up() {
+        let now = FakeClock::at(2026, 12, 12, 15, 0).now_ms();
+        let p = pend("p-ev-1", What::After, "ev-after-1", now, now - 60_000);
+        let broker = BrokerState::default();
+        let empty = BTreeMap::new();
+        let avail = SurfaceAvailability {
+            island_available: true,
+            toast_available: true,
+            self_chat_enabled: false,
+            os_quiet: false,
+        };
+
+        // Silenciar `FollowUp` NÃO bloqueia pós-reunião (`What::After`).
+        let mut policy_followup_muted = PolicyState::default();
+        policy_followup_muted.record(AlertType::FollowUp, None, Outcome::Calou, now);
+        let plan_allowed = plan_vigia(
+            &broker,
+            &policy_followup_muted,
+            std::slice::from_ref(&p),
+            &empty,
+            now,
+            TZ,
+            avail,
+        );
+        assert_eq!(plan_allowed.afters.len(), 1);
+        assert!(plan_allowed.skipped.is_empty());
+
+        // Entregar `What::After` registra `AlertType::Depois`, nunca `AlertType::FollowUp`.
+        record_vigia_delivered(&mut policy_followup_muted, &plan_allowed, now);
+        assert!(policy_followup_muted
+            .entries
+            .iter()
+            .any(|e| e.alert_type == AlertType::Depois && e.outcome == Outcome::Mostrou));
+        assert!(!policy_followup_muted
+            .entries
+            .iter()
+            .any(|e| e.alert_type == AlertType::FollowUp && e.outcome == Outcome::Mostrou));
+
+        // Silenciar `Depois` bloqueia `What::After` e mantém `FollowUp` livre.
+        let mut policy_depois_muted = PolicyState::default();
+        policy_depois_muted.record(AlertType::Depois, None, Outcome::Calou, now);
+        let plan_blocked = plan_vigia(&broker, &policy_depois_muted, &[p], &empty, now, TZ, avail);
+        assert!(plan_blocked.is_empty());
+        assert_eq!(plan_blocked.skipped, vec![(AlertType::Depois, None)]);
+        assert!(!policy_depois_muted.is_blocked(AlertType::FollowUp, None, now));
+    }
+
+    #[test]
+    fn routine_delivery_honors_policy_mutes_backoff_auto_pause_and_logs_outcomes() {
+        let clock = FakeClock::at(2026, 12, 12, 10, 0);
+        let now = clock.now_ms();
+        let mut policy = PolicyState::default();
+
+        // Liberado inicialmente.
+        assert_eq!(
+            evaluate_routine_delivery(&mut policy, "Resumo Matinal", now, TZ),
+            RoutinePolicyDecision::Allow
+        );
+
+        // Entrega desktop registra Mostrou em entries com alvo opaco.
+        record_routine_delivered(&mut policy, "Resumo Matinal", Surface::Toast, now);
+        assert_eq!(policy.entries.len(), 1);
+        assert_eq!(policy.entries[0].alert_type, AlertType::Rotina);
+        assert_eq!(policy.entries[0].outcome, Outcome::Mostrou);
+        assert_ne!(
+            policy.entries[0].target_hash.as_deref(),
+            Some("Resumo Matinal")
+        );
+
+        // Entrega SelfChat registra passivo (rollups + passive_shown_counts), sem entries.
+        record_routine_delivered(
+            &mut policy,
+            "Resumo Matinal",
+            Surface::SelfChat,
+            now + 1_000,
+        );
+        assert_eq!(policy.entries.len(), 1);
+        assert_eq!(
+            policy.passive_shown_counts.get(&AlertType::Rotina),
+            Some(&1)
+        );
+
+        // Mute por rotina bloqueia só essa rotina e registra Outcome::Pulou.
+        policy.record(
+            AlertType::Rotina,
+            Some("Resumo Matinal"),
+            Outcome::Calou,
+            now + 2_000,
+        );
+        assert_eq!(
+            evaluate_routine_delivery(&mut policy, "Resumo Matinal", now + 3_000, TZ),
+            RoutinePolicyDecision::Suppressed
+        );
+        assert_eq!(policy.skip_counts.get(&AlertType::Rotina), Some(&1));
+        assert_eq!(
+            evaluate_routine_delivery(&mut policy, "Outra Rotina", now + 3_000, TZ),
+            RoutinePolicyDecision::Allow
+        );
+
+        // Backoff após 3 dispensas bloqueia toda categoria AlertType::Rotina.
+        let mut backoff_policy = PolicyState::default();
+        for i in 0..politica::BACKOFF_THRESHOLD {
+            backoff_policy.record(
+                AlertType::Rotina,
+                None,
+                Outcome::Dispensou,
+                now + i as i64 * 1_000,
+            );
+        }
+        assert_eq!(
+            evaluate_routine_delivery(&mut backoff_policy, "Qualquer", now + 5_000, TZ),
+            RoutinePolicyDecision::Suppressed
+        );
+        assert_eq!(backoff_policy.skip_counts.get(&AlertType::Rotina), Some(&1));
+
+        // AutoPause global bloqueia rotinas.
+        let mut ap_policy = PolicyState::default();
+        for d in 0..politica::AUTO_PAUSE_DAYS {
+            ap_policy.record(
+                AlertType::BomDia,
+                None,
+                Outcome::Mostrou,
+                now + d as i64 * politica::DAY_MS,
+            );
+        }
+        assert_eq!(
+            evaluate_routine_delivery(
+                &mut ap_policy,
+                "Resumo",
+                now + politica::AUTO_PAUSE_DAYS as i64 * politica::DAY_MS,
+                TZ,
+            ),
+            RoutinePolicyDecision::Suppressed
+        );
+        assert!(ap_policy.is_auto_paused(now + politica::AUTO_PAUSE_DAYS as i64 * politica::DAY_MS));
+    }
+
+    #[test]
+    fn cross_surface_toast_and_self_chat_feedback_updates_policy_without_false_auto_pause() {
+        let clock = FakeClock::at(2026, 12, 1, 9, 0);
+        let mut policy = PolicyState::default();
+        let broker = BrokerState::default();
+        let empty = BTreeMap::new();
+        let self_chat_avail = SurfaceAvailability {
+            island_available: false,
+            toast_available: true,
+            self_chat_enabled: true,
+            os_quiet: false,
+        };
+
+        // 6 dias seguidos de entrega via SelfChat registram passive_shown e rollups sem disparar AutoPause.
+        for _ in 0..6 {
+            let now = clock.now_ms();
+            let plan = plan_vigia(
+                &broker,
+                &policy,
+                &[pend("s1", What::Summary, "resumo", now, 0)],
+                &empty,
+                now,
+                TZ,
+                self_chat_avail,
+            );
+            assert_eq!(plan.surface, Some(Surface::SelfChat));
+            record_vigia_delivered(&mut policy, &plan, now);
+            assert!(!policy.evaluate_auto_pause(now, TZ));
+            clock.advance_min(24 * 60);
+        }
+        assert_eq!(
+            policy.passive_shown_counts.get(&AlertType::Resumo),
+            Some(&6)
+        );
+        assert!(!policy.is_auto_paused(clock.now_ms()));
+
+        // Toast click e dismissal gravam Clicou e Dispensou no mesmo PolicyState.
+        let t = clock.now_ms();
+        let targets = vec![(AlertType::Rotina, Some("rotina-diaria".to_string()))];
+        record_toast_outcome_in(&mut policy, &targets, Outcome::Clicou, t);
+        record_toast_outcome_in(&mut policy, &targets, Outcome::Dispensou, t + 1_000);
+        assert!(policy
+            .entries
+            .iter()
+            .any(|e| e.alert_type == AlertType::Rotina && e.outcome == Outcome::Clicou));
+        assert!(policy
+            .entries
+            .iter()
+            .any(|e| e.alert_type == AlertType::Rotina && e.outcome == Outcome::Dispensou));
+
+        // Respostas no SelfChat (engajamento, dispensa e adiamento) atualizam o mesmo ledger.
+        record_self_chat_reply_in(
+            &mut policy,
+            AlertType::Waiting,
+            None,
+            SelfChatReplyOutcome::Engaged,
+            t + 2_000,
+        );
+        record_self_chat_reply_in(
+            &mut policy,
+            AlertType::Rotina,
+            Some("rotina-diaria"),
+            SelfChatReplyOutcome::Snoozed,
+            t + 3_000,
+        );
+        assert!(policy
+            .entries
+            .iter()
+            .any(|e| e.alert_type == AlertType::Waiting && e.outcome == Outcome::Clicou));
+        assert_eq!(
+            policy.block_kind(AlertType::Rotina, Some("rotina-diaria"), t + 4_000),
+            politica::BlockKind::Snoozed
+        );
     }
 }

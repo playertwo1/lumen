@@ -10,7 +10,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use super::dose::{Clock, Kind, SystemClock};
+use super::dose::{CadenceRule, Clock, Kind, SystemClock, GROUP_MS};
 use super::estado::{self, hash_id};
 use super::motor::day_string;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
@@ -43,6 +43,20 @@ pub const AUTO_PAUSE_RULE_ID: &str = "auto-pause";
 pub const INFERRED_ALLOW_THRESHOLD: i64 = 30;
 /// Limiar negativo de utilidade local para sinalizar preferência contrária à interrupção.
 pub const INFERRED_DENY_THRESHOLD: i64 = -20;
+/// Intervalo mínimo de agrupamento adaptativo para categorias com alta utilidade: 1 hora.
+pub const MIN_CADENCE_MS: i64 = 3_600_000;
+/// Intervalo máximo de agrupamento adaptativo antes de supressão/recuo: 12 horas.
+pub const MAX_CADENCE_MS: i64 = 12 * 3_600_000;
+/// Pontuação de utilidade local necessária para encurtar a cadência para `MIN_CADENCE_MS`.
+pub const HIGH_UTILITY_CADENCE_THRESHOLD: i64 = 60;
+/// Dispensas seguidas sem clique que rebaixam `Waiting` de imediato para entrega agrupada.
+pub const URGENCY_DEMOTE_DISMISSALS: usize = 2;
+/// Utilidade negativa na janela de 7 dias que rebaixa `Waiting` para entrega agrupada.
+pub const URGENCY_DEMOTE_SCORE: i64 = -40;
+/// Adiamentos recentes no mesmo alvo que rebaixam `Waiting` para entrega agrupada.
+pub const URGENCY_DEMOTE_TARGET_SNOOZES: usize = 2;
+/// Adiamentos recentes na categoria inteira que rebaixam `Waiting` para entrega agrupada.
+pub const URGENCY_DEMOTE_CATEGORY_SNOOZES: usize = 3;
 
 /// Alvo opaco (SHA-256) para silêncio de sugestões de agenda.
 pub fn target_suggestion_agenda() -> String {
@@ -79,6 +93,7 @@ pub enum AlertType {
     Mail,
     Integracao,
     BalancoSemanal,
+    Rotina,
 }
 
 impl AlertType {
@@ -101,6 +116,7 @@ impl AlertType {
         AlertType::Mail,
         AlertType::Integracao,
         AlertType::BalancoSemanal,
+        AlertType::Rotina,
     ];
 
     pub fn from_kind(kind: Kind) -> Option<Self> {
@@ -133,6 +149,7 @@ impl AlertType {
             AlertType::Mail => "mail",
             AlertType::Integracao => "integracao",
             AlertType::BalancoSemanal => "balancoSemanal",
+            AlertType::Rotina => "rotina",
         }
     }
 
@@ -155,6 +172,7 @@ impl AlertType {
             "mail" => Some(AlertType::Mail),
             "integracao" => Some(AlertType::Integracao),
             "balancoSemanal" => Some(AlertType::BalancoSemanal),
+            "rotina" => Some(AlertType::Rotina),
             _ => None,
         }
     }
@@ -178,6 +196,7 @@ impl AlertType {
             AlertType::Mail => "E-mails",
             AlertType::Integracao => "Integrações",
             AlertType::BalancoSemanal => "Balanço da semana",
+            AlertType::Rotina => "Rotinas",
         }
     }
 }
@@ -320,6 +339,10 @@ pub struct PolicyState {
     pub entries: Vec<OutcomeEntry>,
     /// Contadores separados de `Outcome::Pulou` por tipo de alerta (sem texto livre).
     pub skip_counts: BTreeMap<AlertType, u64>,
+    /// Contadores separados de entregas em superfície passiva (WhatsApp SelfChat) por tipo de
+    /// alerta (sem texto livre). Entram em `daily_rollups` como `Mostrou`, mas nunca disparam
+    /// a pausa automática desktop (`AutoPause`).
+    pub passive_shown_counts: BTreeMap<AlertType, u64>,
     /// Consolidação diária local por data (`YYYY-MM-DD`) e `AlertType`, retendo os últimos 14 dias.
     pub daily_rollups: BTreeMap<String, BTreeMap<AlertType, OutcomeCounts>>,
     pub rules: Vec<Rule>,
@@ -679,6 +702,21 @@ impl PolicyState {
         }
     }
 
+    /// Registra uma entrega em superfície passiva (ex.: WhatsApp SelfChat): contabiliza `Mostrou`
+    /// nos rollups diários e em `passive_shown_counts` sem entrar em `entries`, evitando disparar
+    /// `AutoPause` desktop em resumos não lidos no celular.
+    pub fn record_passive_shown(
+        &mut self,
+        alert_type: AlertType,
+        _target_hash: Option<&str>,
+        now_ms: i64,
+    ) {
+        self.prune_expired(now_ms);
+        self.record_daily_rollup(alert_type, Outcome::Mostrou, now_ms);
+        let count = self.passive_shown_counts.entry(alert_type).or_insert(0);
+        *count = count.saturating_add(1);
+    }
+
     /// Registra `Outcome::Adiou` e agenda um adiamento local limitado (`RuleKind::Snooze`).
     pub fn record_snooze(
         &mut self,
@@ -767,6 +805,7 @@ impl PolicyState {
                             | AlertType::Integracao
                             | AlertType::Promise
                             | AlertType::Suggestion
+                            | AlertType::Rotina
                     )
                 }) {
                     let id = format!("mute:{}:{tg}", alert_type.key());
@@ -846,6 +885,87 @@ impl PolicyState {
         let legacy_useful = self.legacy_useful_count.min(100) as i64;
         let legacy_not_useful = self.legacy_not_useful_count.min(100) as i64;
         score.saturating_add((legacy_useful - legacy_not_useful) * 2)
+    }
+
+    /// Calcula de forma pura e determinística a cadência adaptativa (intervalo de agrupamento e
+    /// elegibilidade de saída imediata) para uma categoria/alvo a partir da utilidade na janela de
+    /// 7 dias, dispensas consecutivas e adiamentos recentes.
+    pub fn cadence_for(
+        &self,
+        alert_type: AlertType,
+        target_hash: Option<&str>,
+        now_ms: i64,
+    ) -> CadenceRule {
+        let score = self.utility_score(alert_type, target_hash, now_ms);
+        let dismiss_streak = self.consecutive_dismissals(alert_type);
+        let target = opaque_target(target_hash);
+        let cutoff_ms = now_ms.saturating_sub(UTILITY_WINDOW_MS);
+
+        let mut category_snoozes = 0usize;
+        let mut target_snoozes = 0usize;
+        for entry in &self.entries {
+            if entry.alert_type != alert_type
+                || entry.at_ms < cutoff_ms
+                || entry.outcome != Outcome::Adiou
+            {
+                continue;
+            }
+            category_snoozes += 1;
+            if let (Some(expected), Some(actual)) = (&target, &entry.target_hash) {
+                if expected == actual {
+                    target_snoozes += 1;
+                }
+            }
+        }
+
+        let group_interval_ms = if score >= HIGH_UTILITY_CADENCE_THRESHOLD
+            && dismiss_streak == 0
+            && category_snoozes == 0
+        {
+            MIN_CADENCE_MS
+        } else {
+            let mut steps = dismiss_streak as i64;
+            if score <= -60 {
+                steps = steps.max(2);
+            } else if score <= INFERRED_DENY_THRESHOLD {
+                steps = steps.max(1);
+            }
+            let snooze_count = if target.is_some() {
+                target_snoozes
+            } else {
+                category_snoozes
+            };
+            let snooze_steps = if snooze_count >= 4 {
+                2
+            } else if snooze_count >= 2 {
+                1
+            } else {
+                0
+            };
+            steps = steps.saturating_add(snooze_steps);
+            GROUP_MS
+                .saturating_mul(1 + steps)
+                .clamp(MIN_CADENCE_MS, MAX_CADENCE_MS)
+        };
+
+        let allow_urgent = if alert_type != AlertType::Waiting {
+            false
+        } else {
+            let snooze_demoted = if target.is_some() {
+                target_snoozes >= URGENCY_DEMOTE_TARGET_SNOOZES
+                    || category_snoozes >= URGENCY_DEMOTE_CATEGORY_SNOOZES
+            } else {
+                category_snoozes >= URGENCY_DEMOTE_TARGET_SNOOZES
+            };
+            dismiss_streak < URGENCY_DEMOTE_DISMISSALS
+                && score > URGENCY_DEMOTE_SCORE
+                && !snooze_demoted
+        };
+
+        CadenceRule {
+            group_interval_ms,
+            allow_urgent,
+        }
     }
 
     /// Agrega os últimos 7 dias locais de `daily_rollups` por `AlertType` (zero PII).
@@ -1876,5 +1996,116 @@ mod tests {
         let d3 = s.check_delivery(AlertType::Instrucao, Some("inst-x"), now + 3_000, ZONE);
         assert!(d3.allowed);
         assert!(!d3.muted);
+    }
+
+    #[test]
+    fn rotina_alert_type_round_trips_and_supports_scoped_and_category_mutes() {
+        let now = 1_800_000_000_000_i64;
+        assert_eq!(AlertType::Rotina.key(), "rotina");
+        assert_eq!(AlertType::from_key("rotina"), Some(AlertType::Rotina));
+        assert_eq!(AlertType::Rotina.label_pt(), "Rotinas");
+        let json = serde_json::to_string(&AlertType::Rotina).unwrap();
+        assert_eq!(json, "\"rotina\"");
+        let parsed: AlertType = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed, AlertType::Rotina);
+
+        let mut s = PolicyState::default();
+        s.record(AlertType::Rotina, Some("rotina-a"), Outcome::Calou, now);
+        assert!(s.is_blocked(AlertType::Rotina, Some("rotina-a"), now + 1_000));
+        assert!(!s.is_blocked(AlertType::Rotina, Some("rotina-b"), now + 1_000));
+
+        s.record(AlertType::Rotina, None, Outcome::Calou, now + 2_000);
+        assert!(s.is_blocked(AlertType::Rotina, Some("rotina-b"), now + 3_000));
+    }
+
+    #[test]
+    fn cadence_for_scales_intervals_and_demotes_waiting_before_backoff() {
+        let clock = FakeClock::at(2026, 12, 12, 9, 0);
+        let mut s = PolicyState::default();
+
+        // Neutro: 2 h padrão; só Waiting é urgente.
+        assert_eq!(
+            s.cadence_for(AlertType::Waiting, Some("chat-a"), clock.now_ms()),
+            CadenceRule {
+                group_interval_ms: GROUP_MS,
+                allow_urgent: true,
+            }
+        );
+        assert_eq!(
+            s.cadence_for(AlertType::Promise, None, clock.now_ms()),
+            CadenceRule {
+                group_interval_ms: GROUP_MS,
+                allow_urgent: false,
+            }
+        );
+
+        // Alta utilidade (2 cliques) encurta para 1 h.
+        s.record(AlertType::Promise, None, Outcome::Clicou, clock.now_ms());
+        s.record(AlertType::Promise, None, Outcome::Clicou, clock.now_ms());
+        assert_eq!(
+            s.cadence_for(AlertType::Promise, None, clock.now_ms()),
+            CadenceRule {
+                group_interval_ms: MIN_CADENCE_MS,
+                allow_urgent: false,
+            }
+        );
+
+        // 2 dispensas em Waiting rebaixam urgência e expandem cadência antes do recuo (threshold 3).
+        s.record(AlertType::Waiting, None, Outcome::Dispensou, clock.now_ms());
+        let after_one = s.cadence_for(AlertType::Waiting, None, clock.now_ms());
+        assert_eq!(after_one.group_interval_ms, 2 * GROUP_MS);
+        assert!(after_one.allow_urgent);
+
+        s.record(AlertType::Waiting, None, Outcome::Dispensou, clock.now_ms());
+        let after_two = s.cadence_for(AlertType::Waiting, None, clock.now_ms());
+        assert_eq!(after_two.group_interval_ms, 3 * GROUP_MS);
+        assert!(!after_two.allow_urgent);
+        assert!(!s.is_blocked(AlertType::Waiting, None, clock.now_ms()));
+
+        // Clique restaura urgência imediatamente.
+        s.record(AlertType::Waiting, None, Outcome::Clicou, clock.now_ms());
+        assert!(
+            s.cadence_for(AlertType::Waiting, None, clock.now_ms())
+                .allow_urgent
+        );
+
+        // 2 adiamentos no mesmo alvo também rebaixam Waiting e ampliam intervalo.
+        s.record_snooze(
+            AlertType::Waiting,
+            Some("chat-snooze"),
+            DEFAULT_SNOOZE_MS,
+            clock.now_ms(),
+        );
+        s.record_snooze(
+            AlertType::Waiting,
+            Some("chat-snooze"),
+            DEFAULT_SNOOZE_MS,
+            clock.now_ms() + 1_000,
+        );
+        let snoozed_cadence = s.cadence_for(
+            AlertType::Waiting,
+            Some("chat-snooze"),
+            clock.now_ms() + 2_000,
+        );
+        assert!(!snoozed_cadence.allow_urgent);
+        assert!(snoozed_cadence.group_interval_ms > GROUP_MS);
+    }
+
+    #[test]
+    fn passive_shown_updates_rollups_and_counts_without_triggering_desktop_auto_pause() {
+        let clock = FakeClock::at(2026, 12, 1, 9, 0);
+        let mut s = PolicyState::default();
+
+        for _day in 0..7 {
+            s.record_passive_shown(AlertType::Resumo, None, clock.now_ms());
+            assert!(!s.evaluate_auto_pause(clock.now_ms(), TZ));
+            clock.advance_min(24 * 60);
+        }
+
+        assert!(s.entries.is_empty());
+        assert!(!s.is_auto_paused(clock.now_ms()));
+        assert_eq!(s.passive_shown_counts.get(&AlertType::Resumo), Some(&7));
+        let summary = s.outcome_summary_7d(clock.now_ms() - DAY_MS, TZ);
+        assert_eq!(summary.totals.mostrou, 7);
     }
 }

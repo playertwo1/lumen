@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use super::dose::{Doser, Due, Kind};
+use super::dose::{CadenceRule, Doser, Due, Kind};
 use super::estado::{hash_id, AState, Aviso, PState, Promise, PromiseChannel, State};
 use super::politica;
 use super::promessa::{self, When};
@@ -1230,6 +1230,13 @@ fn tick_with_policy_state_opt(
             let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
             policy.utility_score(alert_type, target, env.now_ms)
         },
+        |p| {
+            let Some(alert_type) = politica::AlertType::from_kind(p.due.kind) else {
+                return CadenceRule::default_for(p.due.kind);
+            };
+            let target = (!p.chat_id.is_empty()).then_some(p.chat_id.as_str());
+            policy.cadence_for(alert_type, target, env.now_ms)
+        },
     )
 }
 
@@ -1259,6 +1266,7 @@ pub fn tick_with_policy(
             }
         },
         |_| 0,
+        |p| CadenceRule::default_for(p.due.kind),
     )
 }
 
@@ -1269,6 +1277,7 @@ fn tick_core(
     env: &Env,
     mut classify_block: impl FnMut(&Pending, i64) -> politica::BlockKind,
     mut score_of: impl FnMut(&Pending) -> i64,
+    mut cadence_of: impl FnMut(&Pending) -> CadenceRule,
 ) -> Released {
     let before = state.clone();
     let mut out = Released::default();
@@ -1352,9 +1361,19 @@ fn tick_core(
             .then_with(|| a.due.key.cmp(&b.due.key))
     });
 
-    let release = doser.release_without_quiet(
+    let cadences: HashMap<String, CadenceRule> = allowed
+        .iter()
+        .map(|(p, _)| (p.due.key.clone(), cadence_of(p)))
+        .collect();
+    let release = doser.release_without_quiet_with_cadence(
         allowed.iter().map(|(p, _)| p.due.clone()).collect(),
         env.now_ms,
+        |due| {
+            cadences
+                .get(&due.key)
+                .copied()
+                .unwrap_or_else(|| CadenceRule::default_for(due.kind))
+        },
     );
     for (list, urgent) in [(&release.now, true), (&release.group, false)] {
         for due in list {
@@ -3391,5 +3410,63 @@ mod tests {
             AState::Dismissed
         );
         assert!(!rig.state.has_key("sug:agenda:ev-new"));
+    }
+
+    #[test]
+    fn tick_with_policy_state_demotes_repeatedly_dismissed_waiting_and_expands_cadence() {
+        let mut rig = Rig::new(FakeClock::at(2026, 12, 8, 9, 0));
+        let t0 = rig.clock.now_ms();
+        rig.store.upsert(
+            A,
+            "Ana Sintetica",
+            vec![msg("a1", false, "Pode ver isso?", t0)],
+        );
+        rig.clock.advance_min(240); // 13:00 — Waiting devido
+
+        // Duas dispensas consecutivas em Waiting rebaixam urgência (antes do backoff em 3) e
+        // expandem a janela de grupo para 6 h.
+        let mut policy = politica::PolicyState::default();
+        policy.record(
+            politica::AlertType::Waiting,
+            None,
+            politica::Outcome::Dispensou,
+            rig.clock.now_ms(),
+        );
+        policy.record(
+            politica::AlertType::Waiting,
+            None,
+            politica::Outcome::Dispensou,
+            rig.clock.now_ms() + 1_000,
+        );
+
+        // Primeiro ciclo (13:00): sai em `group`, nunca em `urgent`.
+        let first = rig.tick_with_policy_state(None, &policy);
+        assert!(
+            first.urgent.is_empty(),
+            "Waiting rebaixado deve sair em grupo, não imediato"
+        );
+        assert_eq!(first.group.len(), 1);
+        assert_eq!(first.group[0].kind, Kind::Waiting);
+
+        // Nova conversa B vence 2 h depois (15:00): com janela expandida de 6 h fica retida em `held`.
+        let b_sent = rig.clock.now_ms() - 2 * HOUR_MS;
+        rig.store.upsert(
+            B,
+            "Bruno Sintetico",
+            vec![msg("b1", false, "Consegue olhar hoje?", b_sent)],
+        );
+        rig.clock.advance_min(120); // 15:00 (+2 h do último grupo)
+        let held = rig.tick_with_policy_state(None, &policy);
+        assert!(held.urgent.is_empty());
+        assert!(held.group.is_empty());
+        assert_eq!(held.held.len(), 1);
+        assert_eq!(held.held[0].kind, Kind::Waiting);
+
+        // Mais 4 h (19:00 = +6 h do último grupo): janela adaptativa abre e libera B no grupo.
+        rig.clock.advance_min(240);
+        let released = rig.tick_with_policy_state(None, &policy);
+        assert!(released.urgent.is_empty());
+        assert_eq!(released.group.len(), 1);
+        assert_eq!(released.group[0].kind, Kind::Waiting);
     }
 }

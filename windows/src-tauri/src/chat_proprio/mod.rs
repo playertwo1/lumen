@@ -469,11 +469,21 @@ async fn run_actions(actions: Vec<Action>) {
                 }
             }
             Action::Waiting => {
+                crate::proativo::broker::record_self_chat_reply(
+                    crate::proativo::politica::AlertType::Waiting,
+                    None,
+                    crate::proativo::broker::SelfChatReplyOutcome::Engaged,
+                );
                 let text = pessoal::with_store(|store| waiting_text(store, now_ms()))
                     .unwrap_or_else(|| "A cópia das conversas não está aberta.".into());
                 send(&text).await;
             }
             Action::Summarize(name) => {
+                crate::proativo::broker::record_self_chat_reply(
+                    crate::proativo::politica::AlertType::Waiting,
+                    None,
+                    crate::proativo::broker::SelfChatReplyOutcome::Engaged,
+                );
                 let text = pessoal::with_store(|store| summary_text(store, &name))
                     .unwrap_or_else(|| "A cópia das conversas não está aberta.".into());
                 send(&text).await;
@@ -481,6 +491,11 @@ async fn run_actions(actions: Vec<Action>) {
             // Uma rotina pode esperar cliques por minutos: roda à parte, sem parar a leitura do chat.
             Action::RunRoutine(name) => match APP.get().cloned() {
                 Some(app) => {
+                    crate::proativo::broker::record_self_chat_reply(
+                        crate::proativo::politica::AlertType::Rotina,
+                        Some(&name),
+                        crate::proativo::broker::SelfChatReplyOutcome::Engaged,
+                    );
                     tauri::async_runtime::spawn(async move {
                         if is_paused() {
                             return;

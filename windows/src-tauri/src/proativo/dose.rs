@@ -8,6 +8,8 @@
 // O que é devido é recalculado a cada ciclo pelo `motor`; aqui só se decide o que sai agora. Este
 // arquivo não escreve em log e não guarda texto de ninguém.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::agenda::plano::{in_quiet, Quiet};
@@ -28,7 +30,7 @@ impl Clock for SystemClock {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kind {
     /// Conversa esperando resposta além do limite (J6.1).
@@ -52,6 +54,24 @@ impl Kind {
     }
 }
 
+/// Regra de cadência determinística para um aviso, fornecida por `PolicyState`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CadenceRule {
+    /// Intervalo mínimo entre grupos para a categoria deste item (padrão: `GROUP_MS`).
+    pub group_interval_ms: i64,
+    /// Se `true`, o item sai imediatamente em `Release::now`; se `false`, vai para o grupo.
+    pub allow_urgent: bool,
+}
+
+impl CadenceRule {
+    pub const fn default_for(kind: Kind) -> Self {
+        Self {
+            group_interval_ms: GROUP_MS,
+            allow_urgent: matches!(kind, Kind::Waiting),
+        }
+    }
+}
+
 /// Algo devido agora, com a chave que o torna único (nunca texto de conversa).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Due {
@@ -70,34 +90,67 @@ pub struct Release {
 #[derive(Debug, Default)]
 pub struct Doser {
     last_group_ms: Option<i64>,
+    last_group_by_kind: BTreeMap<Kind, i64>,
 }
 
 impl Doser {
-    /// Decide o que sai agora, aplicando urgência e agrupamento de 2 h sem janela de silêncio
-    /// própria: o silêncio agora vive somente em `silencio::Silencio` (aplicado no `broker`).
-    pub fn release_without_quiet(&mut self, due: Vec<Due>, now_ms: i64) -> Release {
+    /// Decide o que sai agora usando intervalos e urgência adaptativos por categoria/item, sem
+    /// janela de silêncio própria (o silêncio vive em `silencio::Silencio`, aplicado no `broker`).
+    pub fn release_without_quiet_with_cadence(
+        &mut self,
+        due: Vec<Due>,
+        now_ms: i64,
+        mut cadence_of: impl FnMut(&Due) -> CadenceRule,
+    ) -> Release {
         let mut out = Release::default();
         if due.is_empty() {
             return out;
         }
-        let (urgent, rest): (Vec<Due>, Vec<Due>) = due.into_iter().partition(|d| d.kind.urgent());
-        out.now = urgent;
-        let open = self
-            .last_group_ms
-            .is_none_or(|last| now_ms.saturating_sub(last) >= GROUP_MS);
-        if !rest.is_empty() {
+        let mut released_kinds: Vec<Kind> = Vec::new();
+        for item in due {
+            let rule = cadence_of(&item);
+            if rule.allow_urgent {
+                out.now.push(item);
+                continue;
+            }
+            let interval_ms = rule.group_interval_ms.max(0);
+            let last = self
+                .last_group_by_kind
+                .get(&item.kind)
+                .copied()
+                .or(self.last_group_ms);
+            let open = last.is_none_or(|prev| now_ms.saturating_sub(prev) >= interval_ms);
             if open {
-                self.last_group_ms = Some(now_ms);
-                out.group = rest;
+                released_kinds.push(item.kind);
+                out.group.push(item);
             } else {
-                out.held = rest;
+                out.held.push(item);
+            }
+        }
+        if !released_kinds.is_empty() {
+            self.last_group_ms = Some(now_ms);
+            for kind in released_kinds {
+                self.last_group_by_kind.insert(kind, now_ms);
             }
         }
         out
     }
 
-    /// Decide o que sai agora. Dentro do silêncio nada sai (tudo fica em `held`). O grupo sai inteiro de uma vez.
-    pub fn release(&mut self, due: Vec<Due>, now_ms: i64, zone: &str, quiet: Quiet) -> Release {
+    /// Decide o que sai agora, aplicando urgência e agrupamento padrão de 2 h sem janela de
+    /// silêncio própria: o silêncio agora vive somente em `silencio::Silencio` (aplicado no `broker`).
+    pub fn release_without_quiet(&mut self, due: Vec<Due>, now_ms: i64) -> Release {
+        self.release_without_quiet_with_cadence(due, now_ms, |d| CadenceRule::default_for(d.kind))
+    }
+
+    /// Decide o que sai agora aplicando silêncio e cadência adaptativa.
+    pub fn release_with_cadence(
+        &mut self,
+        due: Vec<Due>,
+        now_ms: i64,
+        zone: &str,
+        quiet: Quiet,
+        cadence_of: impl FnMut(&Due) -> CadenceRule,
+    ) -> Release {
         if due.is_empty() {
             return Release::default();
         }
@@ -107,7 +160,14 @@ impl Doser {
                 ..Release::default()
             };
         }
-        self.release_without_quiet(due, now_ms)
+        self.release_without_quiet_with_cadence(due, now_ms, cadence_of)
+    }
+
+    /// Decide o que sai agora. Dentro do silêncio nada sai (tudo fica em `held`). O grupo sai inteiro de uma vez.
+    pub fn release(&mut self, due: Vec<Due>, now_ms: i64, zone: &str, quiet: Quiet) -> Release {
+        self.release_with_cadence(due, now_ms, zone, quiet, |d| {
+            CadenceRule::default_for(d.kind)
+        })
     }
 }
 
@@ -346,5 +406,81 @@ pub mod tests {
         assert_eq!(cooldown.held.len(), 2);
         assert_eq!(cooldown.held[0].key, "p2");
         assert_eq!(cooldown.held[1].key, "s2");
+    }
+
+    #[test]
+    fn adaptive_cadence_expands_per_kind_interval_and_demotes_waiting() {
+        let clock = FakeClock::at(2026, 12, 8, 9, 0);
+        let mut doser = Doser::default();
+
+        // Promise tem janela expandida (6 h), Suggestion mantém 2 h, Waiting foi rebaixado para grupo (4 h).
+        let cadence = |d: &Due| match d.kind {
+            Kind::Promise => CadenceRule {
+                group_interval_ms: 6 * 3_600_000,
+                allow_urgent: false,
+            },
+            Kind::Waiting => CadenceRule {
+                group_interval_ms: 4 * 3_600_000,
+                allow_urgent: false,
+            },
+            other => CadenceRule::default_for(other),
+        };
+
+        // 9h00: primeiro ciclo libera todos no grupo (inclusive Waiting rebaixado — nunca em `now`).
+        let first = doser.release_without_quiet_with_cadence(
+            vec![
+                due("w1", Kind::Waiting),
+                due("p1", Kind::Promise),
+                due("s1", Kind::Suggestion),
+                due("s2", Kind::Suggestion),
+            ],
+            clock.now_ms(),
+            cadence,
+        );
+        assert!(first.now.is_empty(), "Waiting rebaixado não sai em now");
+        assert_eq!(first.group.len(), 4);
+        assert!(first.held.is_empty());
+
+        // 11h00 (+2 h): só Suggestion atingiu sua janela de 2 h; Waiting (4 h) e Promise (6 h) ficam retidos.
+        clock.advance_min(120);
+        let at_2h = doser.release_without_quiet_with_cadence(
+            vec![
+                due("w2", Kind::Waiting),
+                due("p2", Kind::Promise),
+                due("s3", Kind::Suggestion),
+            ],
+            clock.now_ms(),
+            cadence,
+        );
+        assert!(at_2h.now.is_empty());
+        assert_eq!(at_2h.group.len(), 1);
+        assert_eq!(at_2h.group[0].key, "s3");
+        assert_eq!(at_2h.held.len(), 2);
+
+        // 13h00 (+4 h): Waiting atingiu 4 h e sai junto com Suggestion; Promise (6 h) segue retido.
+        clock.advance_min(120);
+        let at_4h = doser.release_without_quiet_with_cadence(
+            vec![
+                due("w2", Kind::Waiting),
+                due("p2", Kind::Promise),
+                due("s4", Kind::Suggestion),
+            ],
+            clock.now_ms(),
+            cadence,
+        );
+        assert!(at_4h.now.is_empty());
+        assert_eq!(at_4h.group.len(), 2);
+        assert_eq!(at_4h.held.len(), 1);
+        assert_eq!(at_4h.held[0].key, "p2");
+
+        // 15h00 (+6 h): Promise finalmente atinge 6 h e sai no grupo.
+        clock.advance_min(120);
+        let at_6h = doser.release_without_quiet_with_cadence(
+            vec![due("p2", Kind::Promise)],
+            clock.now_ms(),
+            cadence,
+        );
+        assert_eq!(at_6h.group.len(), 1);
+        assert_eq!(at_6h.group[0].key, "p2");
     }
 }
