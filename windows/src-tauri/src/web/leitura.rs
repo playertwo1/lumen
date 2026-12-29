@@ -401,18 +401,17 @@ where
     }
 }
 
-/// Leitura de produção para o radar: usa a configuração atual de navegação web, perfil pessoal para
-/// domínios da lista do dono (com `Vez::pegar()`) e leitor HTTP isolado para sites públicos ou
-/// desconhecidos.
-pub fn ler_para_radar(
+/// Leitura de produção para o radar usando uma configuração de navegação web já carregada,
+/// evitando reler `navegacao-web.json` a cada vigia do ciclo.
+pub fn ler_para_radar_com_config(
     url: &str,
     trecho: Option<&str>,
-    bloqueios: &[String],
+    cfg: &autorizacao::Config,
 ) -> (super::radar::Decisao, super::radar::Leitura) {
-    let cfg = autorizacao::carregar_de(&autorizacao::arquivo());
     // Desliga `todos_sites` no perfil pessoal do radar para redirecionamento fora da lista parar antes do snapshot.
     let mut cfg_pessoal = cfg.clone();
     cfg_pessoal.todos_sites = false;
+    let bloqueios = cfg_pessoal.bloqueios.as_slice();
     ler_para_radar_com(
         url,
         trecho,
@@ -439,6 +438,19 @@ pub fn ler_para_radar(
         },
         super::isolado::ler,
     )
+}
+
+/// Leitura de produção para o radar: usa a configuração atual de navegação web, perfil pessoal para
+/// domínios da lista do dono (com `Vez::pegar()`) e leitor HTTP isolado para sites públicos ou
+/// desconhecidos.
+pub fn ler_para_radar(
+    url: &str,
+    trecho: Option<&str>,
+    bloqueios: &[String],
+) -> (super::radar::Decisao, super::radar::Leitura) {
+    let mut cfg = autorizacao::carregar_de(&autorizacao::arquivo());
+    cfg.bloqueios = bloqueios.to_vec();
+    ler_para_radar_com_config(url, trecho, &cfg)
 }
 
 /// O resultado da leitura a partir do snapshot bruto: o texto limpo (sem `@e`, escapado, limitado), a fonte e
@@ -1444,5 +1456,33 @@ mod tests {
         )
         .unwrap();
         assert_eq!(r_radar["completo"], false);
+    }
+
+    #[test]
+    fn ler_para_radar_com_config_usa_config_precarregada_sem_reler_disco() {
+        use super::super::radar::{Decisao, Leitura};
+
+        let desligado = autorizacao::Config {
+            ligado: false,
+            dominios: vec!["exemplo.com".into()],
+            todos_sites: true,
+            ..autorizacao::Config::default()
+        };
+        let (dec_off, leit_off) =
+            ler_para_radar_com_config("https://exemplo.com/", None, &desligado);
+        assert!(matches!(dec_off, Decisao::Adiar { .. }));
+        assert_eq!(leit_off, Leitura::AcessoNegado);
+
+        let bloqueado = autorizacao::Config {
+            ligado: true,
+            dominios: vec!["exemplo.com".into()],
+            todos_sites: true,
+            bloqueios: vec!["bloqueado.example".into()],
+            ..autorizacao::Config::default()
+        };
+        let (dec_blk, leit_blk) =
+            ler_para_radar_com_config("https://bloqueado.example/feed", None, &bloqueado);
+        assert!(matches!(dec_blk, Decisao::Bloquear { .. }));
+        assert_eq!(leit_blk, Leitura::ForaDoEscopo);
     }
 }

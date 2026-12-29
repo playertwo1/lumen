@@ -1506,30 +1506,71 @@ pub(crate) fn drenar_radar_para_saida(
     radar.estado.fila.len() != antes
 }
 
+fn radar_usa_perfil_pessoal(v: &Vigia, web_cfg: &crate::web::autorizacao::Config) -> bool {
+    if !web_cfg.ligado {
+        return false;
+    }
+    let Ok((_, url)) = estado::parse_radar_target(&v.target) else {
+        return false;
+    };
+    let (classe, na_lista) = crate::web::radar::classificar_para_config(&url, web_cfg);
+    matches!(
+        crate::web::radar::decidir_acesso(&url, classe, na_lista, &web_cfg.bloqueios, true, &[]),
+        Decisao::Ler {
+            perfil: crate::web::radar::Perfil::Pessoal
+        }
+    )
+}
+
 async fn read_radar(v: &Vigia, now: i64) -> (Reading, String) {
+    if estado::parse_radar_target(&v.target).is_err() {
+        return (
+            Reading::Radar(RadarReading::Preservada),
+            "Alvo do radar inválido".into(),
+        );
+    }
+    let web_cfg = tokio::task::spawn_blocking(|| {
+        crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo())
+    })
+    .await
+    .unwrap_or_default();
+    read_radar_com_config(v, now, &web_cfg).await
+}
+
+async fn read_radar_com_config(
+    v: &Vigia,
+    now: i64,
+    web_cfg: &crate::web::autorizacao::Config,
+) -> (Reading, String) {
     let Ok((_, url)) = estado::parse_radar_target(&v.target) else {
         return (
             Reading::Radar(RadarReading::Preservada),
             "Alvo do radar inválido".into(),
         );
     };
-    let web_cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
-    let bloqueios = web_cfg.bloqueios;
-    let ignorar = web_cfg.radar_ignorar;
-    let url_for_read = url.clone();
-    let trecho_for_read = v.radar_trecho.clone();
-    let read_res = tokio::task::spawn_blocking(move || {
-        crate::web::leitura::ler_para_radar(&url_for_read, trecho_for_read.as_deref(), &bloqueios)
-    })
-    .await;
-    let (decisao, leitura) = match read_res {
-        Ok(pair) => pair,
-        Err(_) => (
-            Decisao::Ler {
-                perfil: crate::web::radar::Perfil::Pessoal,
-            },
-            Leitura::Falha,
-        ),
+    let (decisao, leitura) = if !web_cfg.ligado {
+        crate::web::leitura::ler_para_radar_com_config(&url, v.radar_trecho.as_deref(), web_cfg)
+    } else {
+        let url_for_read = url.clone();
+        let trecho_for_read = v.radar_trecho.clone();
+        let cfg_for_read = web_cfg.clone();
+        let read_res = tokio::task::spawn_blocking(move || {
+            crate::web::leitura::ler_para_radar_com_config(
+                &url_for_read,
+                trecho_for_read.as_deref(),
+                &cfg_for_read,
+            )
+        })
+        .await;
+        match read_res {
+            Ok(pair) => pair,
+            Err(_) => (
+                Decisao::Ler {
+                    perfil: crate::web::radar::Perfil::Pessoal,
+                },
+                Leitura::Falha,
+            ),
+        }
     };
     let modos = crate::proativo::silencio::modos_no_app();
     let contexto = crate::proativo::silencio::contexto_atual();
@@ -1540,7 +1581,7 @@ async fn read_radar(v: &Vigia, now: i64) -> (Reading, String) {
             &decisao,
             &leitura,
             anterior_texto.as_deref(),
-            &ignorar,
+            &web_cfg.radar_ignorar,
             radar,
             &modos,
             contexto,
@@ -1819,6 +1860,8 @@ async fn gather_with_radar<
     Fsync,
     Fci,
     CiFut,
+    FradarCfg,
+    RadarCfgFut,
     Fradar,
     RadarFut,
     Fquota,
@@ -1830,6 +1873,7 @@ async fn gather_with_radar<
     ci_concurrency: usize,
     read_sync: Fsync,
     read_ci: Fci,
+    load_radar_cfg: FradarCfg,
     read_radar_fn: Fradar,
     read_quota_pcts: Fquota,
     read_events: Fevents,
@@ -1838,7 +1882,9 @@ where
     Fsync: Fn(&Vigia) -> Reading,
     Fci: Fn(String) -> CiFut,
     CiFut: std::future::Future<Output = CiInfo>,
-    Fradar: Fn(Vigia) -> RadarFut,
+    FradarCfg: FnOnce() -> RadarCfgFut,
+    RadarCfgFut: std::future::Future<Output = crate::web::autorizacao::Config>,
+    Fradar: Fn(Vigia, std::sync::Arc<crate::web::autorizacao::Config>) -> RadarFut,
     RadarFut: std::future::Future<Output = (Reading, String)>,
     Fquota: FnOnce() -> QuotaFut,
     QuotaFut: std::future::Future<Output = Option<(Option<f64>, Option<f64>)>>,
@@ -1885,15 +1931,52 @@ where
             .collect();
         join_all_local(futs).await
     };
-    // Leituras de radar rodam em sequência (uma aba por vez, sem disputa pela trava `Vez`).
+    // Fontes públicas/isoladas do radar rodam em paralelo com semáforo; perfil pessoal continua
+    // em sequência (uma aba por vez, sem disputa pela trava `Vez`).
     let radar_fut = async {
-        let mut results = Vec::with_capacity(radar_vigias.len());
-        for v in radar_vigias {
-            let id = v.id.clone();
-            let (reading, status) = read_radar_fn(v).await;
-            results.push((id, reading, status));
+        if radar_vigias.is_empty() {
+            return Vec::new();
         }
-        results
+        let web_cfg = std::sync::Arc::new(load_radar_cfg().await);
+        let mut personal_vigias = Vec::new();
+        let mut isolated_vigias = Vec::new();
+        for v in radar_vigias {
+            if radar_usa_perfil_pessoal(&v, &web_cfg) {
+                personal_vigias.push(v);
+            } else {
+                isolated_vigias.push(v);
+            }
+        }
+        let radar_sem = tokio::sync::Semaphore::new(ci_concurrency.max(1));
+        let isolated_fut = async {
+            let futs: Vec<_> = isolated_vigias
+                .into_iter()
+                .map(|v| {
+                    let sem = &radar_sem;
+                    let read_radar_fn = &read_radar_fn;
+                    let web_cfg = std::sync::Arc::clone(&web_cfg);
+                    let id = v.id.clone();
+                    async move {
+                        let _permit = sem.acquire().await.ok();
+                        let (reading, status) = read_radar_fn(v, web_cfg).await;
+                        (id, reading, status)
+                    }
+                })
+                .collect();
+            join_all_local(futs).await
+        };
+        let personal_fut = async {
+            let mut results = Vec::with_capacity(personal_vigias.len());
+            for v in personal_vigias {
+                let id = v.id.clone();
+                let (reading, status) = read_radar_fn(v, std::sync::Arc::clone(&web_cfg)).await;
+                results.push((id, reading, status));
+            }
+            results
+        };
+        let (mut isolated_results, personal_results) = tokio::join!(isolated_fut, personal_fut);
+        isolated_results.extend(personal_results);
+        isolated_results
     };
     let quota_fut = async {
         if quota_ids.is_empty() {
@@ -1942,10 +2025,12 @@ type PrReadOutput = (
 );
 
 #[allow(clippy::too_many_arguments)]
-async fn gather_with_pr<
+async fn gather_with_pr_com_radar_config<
     Fsync,
     Fci,
     CiFut,
+    FradarCfg,
+    RadarCfgFut,
     Fradar,
     RadarFut,
     Fquota,
@@ -1961,6 +2046,7 @@ async fn gather_with_pr<
     ci_concurrency: usize,
     read_sync: Fsync,
     read_ci: Fci,
+    load_radar_cfg: FradarCfg,
     read_radar_fn: Fradar,
     read_quota_pcts: Fquota,
     read_events: Fevents,
@@ -1971,7 +2057,9 @@ where
     Fsync: Fn(&Vigia) -> Reading,
     Fci: Fn(String) -> CiFut,
     CiFut: std::future::Future<Output = CiInfo>,
-    Fradar: Fn(Vigia) -> RadarFut,
+    FradarCfg: FnOnce() -> RadarCfgFut,
+    RadarCfgFut: std::future::Future<Output = crate::web::autorizacao::Config>,
+    Fradar: Fn(Vigia, std::sync::Arc<crate::web::autorizacao::Config>) -> RadarFut,
     RadarFut: std::future::Future<Output = (Reading, String)>,
     Fquota: FnOnce() -> QuotaFut,
     QuotaFut: std::future::Future<Output = Option<(Option<f64>, Option<f64>)>>,
@@ -1995,6 +2083,7 @@ where
         ci_concurrency,
         read_sync,
         read_ci,
+        load_radar_cfg,
         read_radar_fn,
         read_quota_pcts,
         read_events,
@@ -2047,7 +2136,7 @@ where
 }
 
 async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
-    let mut gathered = gather_with_pr(
+    let mut gathered = gather_with_pr_com_radar_config(
         plan,
         CI_CONCURRENCY,
         |v| match v.kind {
@@ -2058,7 +2147,14 @@ async fn gather(app: &AppHandle, plan: &motor::Plan, now: i64) -> Gathered {
             Kind::Ci | Kind::Quota | Kind::Radar | Kind::PrStatus => Reading::Failed,
         },
         |repo| async move { ci::latest(&repo).await },
-        |v| async move { read_radar(&v, now).await },
+        || async {
+            tokio::task::spawn_blocking(|| {
+                crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo())
+            })
+            .await
+            .unwrap_or_default()
+        },
+        |v, web_cfg| async move { read_radar_com_config(&v, now, &web_cfg).await },
         || quota_pcts(app),
         || refresh_events(app, now),
         crate::github_conta::token_leitura_resultado_async,
@@ -4721,9 +4817,66 @@ mod tests {
             ci_concurrency,
             read_sync,
             read_ci,
-            |_| async { (Reading::Radar(RadarReading::Falha), String::new()) },
+            || async { crate::web::autorizacao::Config::default() },
+            |_, _| async { (Reading::Radar(RadarReading::Falha), String::new()) },
             read_quota_pcts,
             read_events,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn gather_with_pr<
+        Fsync,
+        Fci,
+        CiFut,
+        Fradar,
+        RadarFut,
+        Fquota,
+        QuotaFut,
+        Fevents,
+        EventsFut,
+        Ftoken,
+        TokenFut,
+        Fpr,
+        PrFut,
+    >(
+        plan: &motor::Plan,
+        ci_concurrency: usize,
+        read_sync: Fsync,
+        read_ci: Fci,
+        read_radar_fn: Fradar,
+        read_quota_pcts: Fquota,
+        read_events: Fevents,
+        resolve_pr_token: Ftoken,
+        read_pr: Fpr,
+    ) -> Gathered
+    where
+        Fsync: Fn(&Vigia) -> Reading,
+        Fci: Fn(String) -> CiFut,
+        CiFut: std::future::Future<Output = CiInfo>,
+        Fradar: Fn(Vigia) -> RadarFut,
+        RadarFut: std::future::Future<Output = (Reading, String)>,
+        Fquota: FnOnce() -> QuotaFut,
+        QuotaFut: std::future::Future<Output = Option<(Option<f64>, Option<f64>)>>,
+        Fevents: FnOnce() -> EventsFut,
+        EventsFut: std::future::Future<Output = Vec<Evento>>,
+        Ftoken: FnOnce() -> TokenFut,
+        TokenFut: std::future::Future<Output = Result<Option<String>, String>>,
+        Fpr: Fn(String, String) -> PrFut,
+        PrFut: std::future::Future<Output = PrReadOutput>,
+    {
+        gather_with_pr_com_radar_config(
+            plan,
+            ci_concurrency,
+            read_sync,
+            read_ci,
+            || async { crate::web::autorizacao::Config::default() },
+            move |v, _| read_radar_fn(v),
+            read_quota_pcts,
+            read_events,
+            resolve_pr_token,
+            read_pr,
         )
         .await
     }
@@ -7369,6 +7522,268 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             );
             assert_eq!(gathered.readings.len(), 9);
         });
+    }
+
+    #[test]
+    fn gather_with_radar_bounds_eight_isolated_watchers_with_semaphore_and_loads_config_once() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, Instant};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let mut plan = motor::Plan {
+                read: Vec::new(),
+                events: false,
+            };
+            for i in 1..=8 {
+                plan.read.push(Vigia {
+                    id: format!("vg-rad-iso-{i}"),
+                    kind: Kind::Radar,
+                    target: estado::format_radar_target(
+                        "int-publico",
+                        &format!("https://docs.example.test/item-{i}"),
+                    )
+                    .unwrap(),
+                    enabled: true,
+                    ..Vigia::default()
+                });
+            }
+
+            let delay = Duration::from_millis(150);
+            let active = AtomicUsize::new(0);
+            let peak = AtomicUsize::new(0);
+            let config_loads = AtomicUsize::new(0);
+            let start = Instant::now();
+
+            let gathered = gather_with_radar(
+                &plan,
+                CI_CONCURRENCY,
+                |_| Reading::Failed,
+                |_| async { CiInfo::unknown() },
+                || {
+                    config_loads.fetch_add(1, Ordering::SeqCst);
+                    async {
+                        crate::web::autorizacao::Config {
+                            ligado: true,
+                            dominios: vec!["pessoal.example.test".into()],
+                            ..crate::web::autorizacao::Config::default()
+                        }
+                    }
+                },
+                |_v, cfg| {
+                    let active = &active;
+                    let peak = &peak;
+                    async move {
+                        assert!(cfg.ligado);
+                        let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(cur, Ordering::SeqCst);
+                        tokio::time::sleep(delay).await;
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        (Reading::Radar(RadarReading::Preservada), "ok".into())
+                    }
+                },
+                || async { None },
+                || async { Vec::new() },
+            )
+            .await;
+
+            let elapsed = start.elapsed();
+            assert_eq!(peak.load(Ordering::SeqCst), CI_CONCURRENCY);
+            assert_eq!(config_loads.load(Ordering::SeqCst), 1);
+            // 8 vigias isolados com atraso de 150 ms e concorrência 4 levam ~300 ms (sequencial seria ~1200 ms).
+            assert!(
+                elapsed < Duration::from_millis(550),
+                "esperava 2 rodadas concorrentes (~300 ms), levou {elapsed:?}"
+            );
+            assert_eq!(gathered.readings.len(), 8);
+            assert_eq!(gathered.radar_status.len(), 8);
+        });
+    }
+
+    #[test]
+    fn gather_with_radar_serializes_personal_watchers_while_running_isolated_concurrently() {
+        use std::sync::atomic::AtomicUsize;
+        use std::time::{Duration, Instant};
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let mut plan = motor::Plan {
+                read: Vec::new(),
+                events: false,
+            };
+            for i in 1..=3 {
+                plan.read.push(Vigia {
+                    id: format!("vg-rad-pessoal-{i}"),
+                    kind: Kind::Radar,
+                    target: estado::format_radar_target(
+                        "int-pessoal",
+                        &format!("https://pessoal.example.test/area-{i}"),
+                    )
+                    .unwrap(),
+                    enabled: true,
+                    ..Vigia::default()
+                });
+            }
+            for i in 1..=4 {
+                plan.read.push(Vigia {
+                    id: format!("vg-rad-iso-{i}"),
+                    kind: Kind::Radar,
+                    target: estado::format_radar_target(
+                        "int-publico",
+                        &format!("https://docs.example.test/doc-{i}"),
+                    )
+                    .unwrap(),
+                    enabled: true,
+                    ..Vigia::default()
+                });
+            }
+
+            let delay = Duration::from_millis(100);
+            let personal_active = AtomicUsize::new(0);
+            let personal_peak = AtomicUsize::new(0);
+            let isolated_active = AtomicUsize::new(0);
+            let isolated_peak = AtomicUsize::new(0);
+            let config_loads = AtomicUsize::new(0);
+            let start = Instant::now();
+
+            let gathered = gather_with_radar(
+                &plan,
+                CI_CONCURRENCY,
+                |_| Reading::Failed,
+                |_| async { CiInfo::unknown() },
+                || {
+                    config_loads.fetch_add(1, Ordering::SeqCst);
+                    async {
+                        crate::web::autorizacao::Config {
+                            ligado: true,
+                            dominios: vec!["pessoal.example.test".into()],
+                            ..crate::web::autorizacao::Config::default()
+                        }
+                    }
+                },
+                |v, _cfg| {
+                    let is_personal = v.id.starts_with("vg-rad-pessoal-");
+                    let active = if is_personal {
+                        &personal_active
+                    } else {
+                        &isolated_active
+                    };
+                    let peak = if is_personal {
+                        &personal_peak
+                    } else {
+                        &isolated_peak
+                    };
+                    async move {
+                        let cur = active.fetch_add(1, Ordering::SeqCst) + 1;
+                        peak.fetch_max(cur, Ordering::SeqCst);
+                        tokio::time::sleep(delay).await;
+                        active.fetch_sub(1, Ordering::SeqCst);
+                        (Reading::Radar(RadarReading::Preservada), "ok".into())
+                    }
+                },
+                || async { None },
+                || async { Vec::new() },
+            )
+            .await;
+
+            let elapsed = start.elapsed();
+            assert_eq!(personal_peak.load(Ordering::SeqCst), 1);
+            assert_eq!(isolated_peak.load(Ordering::SeqCst), CI_CONCURRENCY);
+            assert_eq!(config_loads.load(Ordering::SeqCst), 1);
+            // 3 pessoais sequenciais (300 ms) sobrepõem 4 isolados em paralelo (100 ms): ~300 ms (tudo sequencial seria ~700 ms).
+            assert!(
+                elapsed < Duration::from_millis(500),
+                "esperava pessoais sequenciais sobrepostos aos isolados (~300 ms), levou {elapsed:?}"
+            );
+            assert_eq!(gathered.readings.len(), 7);
+        });
+    }
+
+    #[test]
+    fn gather_with_radar_skips_config_load_when_no_radar_vigias() {
+        use std::sync::atomic::AtomicUsize;
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let plan = motor::Plan {
+                read: vec![Vigia {
+                    id: "vg-msg".into(),
+                    kind: Kind::Message,
+                    target: "chat-1".into(),
+                    enabled: true,
+                    ..Vigia::default()
+                }],
+                events: false,
+            };
+            let config_loads = AtomicUsize::new(0);
+            let gathered = gather_with_radar(
+                &plan,
+                CI_CONCURRENCY,
+                |_| Reading::Keys(vec!["m-1".into()]),
+                |_| async { CiInfo::unknown() },
+                || {
+                    config_loads.fetch_add(1, Ordering::SeqCst);
+                    async { crate::web::autorizacao::Config::default() }
+                },
+                |_, _| async { (Reading::Radar(RadarReading::Preservada), "ok".into()) },
+                || async { None },
+                || async { Vec::new() },
+            )
+            .await;
+
+            assert_eq!(config_loads.load(Ordering::SeqCst), 0);
+            assert!(gathered.readings.contains_key("vg-msg"));
+        });
+    }
+
+    #[test]
+    fn radar_usa_perfil_pessoal_classifies_edge_cases() {
+        let mk = |target: &str| Vigia {
+            id: "vg-r".into(),
+            kind: Kind::Radar,
+            target: target.into(),
+            enabled: true,
+            ..Vigia::default()
+        };
+        let personal_target =
+            estado::format_radar_target("int-a", "https://pessoal.example.test/painel").unwrap();
+        let public_target =
+            estado::format_radar_target("int-b", "https://docs.example.test/guia").unwrap();
+        let blocked_target =
+            estado::format_radar_target("int-c", "https://bloqueado.example.test/x").unwrap();
+
+        let cfg_on = crate::web::autorizacao::Config {
+            ligado: true,
+            dominios: vec![
+                "pessoal.example.test".into(),
+                "bloqueado.example.test".into(),
+            ],
+            todos_sites: true,
+            bloqueios: vec!["bloqueado.example.test".into()],
+            ..crate::web::autorizacao::Config::default()
+        };
+        assert!(radar_usa_perfil_pessoal(&mk(&personal_target), &cfg_on));
+        assert!(!radar_usa_perfil_pessoal(&mk(&public_target), &cfg_on));
+        assert!(!radar_usa_perfil_pessoal(&mk(&blocked_target), &cfg_on));
+        assert!(!radar_usa_perfil_pessoal(&mk("alvo-invalido"), &cfg_on));
+
+        let cfg_off = crate::web::autorizacao::Config {
+            ligado: false,
+            ..cfg_on
+        };
+        assert!(!radar_usa_perfil_pessoal(&mk(&personal_target), &cfg_off));
     }
 
     #[test]
