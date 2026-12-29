@@ -8767,9 +8767,9 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         }
 
         // Os 3 vigias detectam mudança durante silêncio (23:00): entram em `radar.estado.fila`.
-        for idx in 0..3 {
+        for (idx, vigia) in state.vigias.iter().enumerate().take(3) {
             let (rr, _, _, _) = processar_leitura_radar_com_trecho(
-                &state.vigias[idx],
+                vigia,
                 &ler_ok,
                 &Leitura::Ok(format!("Nova versão {idx}")),
                 Some(&format!("Base {idx}")),

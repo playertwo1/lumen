@@ -13,7 +13,7 @@
 use super::ci::{CiInfo, CiState};
 use super::estado::{Kind, Pend, RadarRef, Res, State, Vigia, MAX_FAILURES, MIN_MS, QUOTA_LOW_PCT};
 use crate::agenda::plano::{day_after, Quiet};
-use crate::proativo::dose::{Doser, Due, Kind as DoseKind};
+use crate::proativo::dose::{Due, Kind as DoseKind};
 use crate::proativo::motor::day_string;
 use crate::tasks::model::{local_parts_at, utc_ms_from_local};
 
@@ -468,20 +468,6 @@ pub fn finish_tick(state: &mut State, prep: TickPrep, released_keys: &[&str], no
     }
 }
 
-/// Um ciclo: roda o que é devido, enfileira o resumo e o "antes do compromisso" e solta o que a dose
-/// deixa sair agora.
-pub fn tick(state: &mut State, doser: &mut Doser, env: &Env, fontes: &dyn Fontes) -> Out {
-    let prep = prepare_tick(state, env, fontes);
-    let release = doser.release(prep.due.clone(), env.now_ms, env.zone, env.quiet);
-    let go: Vec<&str> = release
-        .now
-        .iter()
-        .chain(release.group.iter())
-        .map(|d| d.key.as_str())
-        .collect();
-    finish_tick(state, prep, &go, env.now_ms)
-}
-
 /// Quando o agendador precisa acordar de novo; `None` quando não há nada ligado nem devido (a
 /// tarefa então termina e não sobra timer nenhum).
 pub fn next_wake_ms(state: &State, now_ms: i64, zone: &str) -> Option<i64> {
@@ -518,12 +504,32 @@ pub fn next_wake_ms(state: &State, now_ms: i64, zone: &str) -> Option<i64> {
     wake
 }
 
+/// Um ciclo: roda o que é devido, enfileira o resumo e o "antes do compromisso" e solta o que a dose
+/// deixa sair agora.
+#[cfg(test)]
+pub fn tick(
+    state: &mut State,
+    doser: &mut crate::proativo::dose::Doser,
+    env: &Env,
+    fontes: &dyn Fontes,
+) -> Out {
+    let prep = prepare_tick(state, env, fontes);
+    let release = doser.release(prep.due.clone(), env.now_ms, env.zone, env.quiet);
+    let go: Vec<&str> = release
+        .now
+        .iter()
+        .chain(release.group.iter())
+        .map(|d| d.key.as_str())
+        .collect();
+    finish_tick(state, prep, &go, env.now_ms)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::agenda::plano::QUIET;
     use crate::proativo::dose::tests::{FakeClock, ZONE};
-    use crate::proativo::dose::Clock;
+    use crate::proativo::dose::{Clock, Doser};
     use crate::vigia::estado::What;
     use std::cell::RefCell;
     use std::collections::{HashMap, HashSet};
