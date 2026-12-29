@@ -2258,6 +2258,7 @@ pub fn run() {
             flow::flow_cancel_import,
             flow::flow_running_apps,
             flow::flow_copy,
+            flow::flow_expand_snippet,
             flow::flow_paste_again,
             flow::flow_check_cancel_key,
             flow::flow_mic_test_start,

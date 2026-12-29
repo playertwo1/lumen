@@ -29,17 +29,18 @@ use windows::Win32::UI::Accessibility::{
     UIA_TabItemControlTypeId, UIA_TextPatternId, UIA_ToolBarControlTypeId, UIA_CONTROLTYPE_ID,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetAsyncKeyState, GetKeyboardLayout, MapVirtualKeyExW, MapVirtualKeyW, SendInput, ToUnicodeEx,
-    HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY,
-    KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_CONTROL, VK_MENU,
+    GetAsyncKeyState, GetKeyState, GetKeyboardLayout, MapVirtualKeyExW, MapVirtualKeyW, SendInput,
+    ToUnicodeEx, HKL, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS,
+    KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP, MAPVK_VK_TO_VSC, VIRTUAL_KEY, VK_BACK, VK_CAPITAL,
+    VK_CONTROL, VK_MENU, VK_SHIFT,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, DispatchMessageW, EnumWindows, GetForegroundWindow, GetGUIThreadInfo,
     GetMessageW, GetWindowTextLengthW, GetWindowThreadProcessId, IsWindowVisible, PeekMessageW,
     PostThreadMessageW, SetWindowsHookExW, TranslateMessage, UnhookWindowsHookEx, GUITHREADINFO,
     GUI_INMENUMODE, GUI_POPUPMENUMODE, GUI_SYSTEMMENUMODE, KBDLLHOOKSTRUCT, LLKHF_INJECTED, MSG,
-    PM_NOREMOVE, WH_KEYBOARD_LL, WM_KEYDOWN, WM_KEYUP, WM_QUIT, WM_SYSKEYDOWN, WM_SYSKEYUP,
-    WM_USER,
+    PM_NOREMOVE, WH_KEYBOARD_LL, WH_MOUSE_LL, WM_KEYDOWN, WM_KEYUP, WM_LBUTTONDOWN, WM_MBUTTONDOWN,
+    WM_QUIT, WM_RBUTTONDOWN, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_USER,
 };
 
 use super::logic::{
@@ -176,6 +177,23 @@ static BOTAO_ESC: Slot = Slot {
     cancel_vk: AtomicU32::new(VK_ESCAPE),
 };
 
+/// Evento leve e sem bloqueio encaminhado dos ganchos globais ao worker de auto-expansão.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RawExpansionEvent {
+    Key {
+        vk: u32,
+        scan: u32,
+        shift: bool,
+        ctrl: bool,
+        alt: bool,
+        win: bool,
+        caps: bool,
+    },
+    MouseClick,
+}
+
+static EXPANDER_SINK: Mutex<Option<SyncSender<RawExpansionEvent>>> = Mutex::new(None);
+
 struct SharedHook {
     refs: usize,
     thread_id: u32,
@@ -292,6 +310,51 @@ fn foreground_layout_has_altgr() -> bool {
     has_altgr
 }
 
+/// Retorna se o layout de teclado da janela em foco possui mapeamento AltGr.
+pub fn is_foreground_layout_altgr() -> bool {
+    foreground_layout_has_altgr()
+}
+
+/// Traduz um toque de tecla para texto usando o layout de teclado da janela em foco
+/// sem alterar o estado de dead keys do kernel (flag `0x4`).
+pub fn translate_key_to_text(
+    vk: u32,
+    scan: u32,
+    shift: bool,
+    caps: bool,
+    altgr: bool,
+) -> Option<String> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    let tid = if hwnd.0.is_null() {
+        0
+    } else {
+        unsafe { GetWindowThreadProcessId(hwnd, None) }
+    };
+    let hkl = unsafe { GetKeyboardLayout(tid) };
+    if hkl.0.is_null() {
+        return None;
+    }
+    let mut state = [0u8; 256];
+    if shift {
+        state[VK_SHIFT.0 as usize] = 0x80;
+    }
+    if caps {
+        state[VK_CAPITAL.0 as usize] = 0x01;
+    }
+    if altgr {
+        state[VK_CONTROL.0 as usize] = 0x80;
+        state[VK_MENU.0 as usize] = 0x80;
+    }
+    let mut buf = [0u16; 8];
+    let n = unsafe { ToUnicodeEx(vk, scan, &state, &mut buf, 0x4, Some(hkl)) };
+    if n <= 0 {
+        return None;
+    }
+    let text = String::from_utf16_lossy(&buf[..(n as usize).min(buf.len())]);
+    let clean: String = text.chars().filter(|c| !c.is_control()).collect();
+    (!clean.is_empty()).then_some(clean)
+}
+
 /// Returns the menu key in `vks` that needs masking on press, if any.
 /// `VK_LMENU`, `VK_LWIN`, and `VK_RWIN` always need masking; `VK_RMENU` only
 /// needs masking when it is not acting as AltGr (neither paired with
@@ -362,6 +425,42 @@ unsafe extern "system" fn shared_hook(code: i32, wparam: WPARAM, lparam: LPARAM)
                 // never gets it, or it would act on it too. Hardware modifier releases
                 // are never swallowed.
                 return LRESULT(1);
+            }
+            if down {
+                if let Ok(guard) = EXPANDER_SINK.try_lock() {
+                    if let Some(tx) = guard.as_ref() {
+                        let shift = is_vk_down(VK_LSHIFT) || is_vk_down(VK_RSHIFT);
+                        let ctrl = is_vk_down(VK_LCONTROL) || is_vk_down(VK_RCONTROL);
+                        let alt = is_vk_down(VK_LMENU) || is_vk_down(VK_RMENU);
+                        let win = is_vk_down(VK_LWIN) || is_vk_down(VK_RWIN);
+                        let caps = (GetKeyState(VK_CAPITAL.0 as i32) as u16) & 0x0001 != 0;
+                        let _ = tx.try_send(RawExpansionEvent::Key {
+                            vk: info.vkCode,
+                            scan: info.scanCode,
+                            shift,
+                            ctrl,
+                            alt,
+                            win,
+                            caps,
+                        });
+                    }
+                }
+            }
+        }
+    }
+    CallNextHookEx(None, code, wparam, lparam)
+}
+
+unsafe extern "system" fn shared_mouse_hook(code: i32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if code >= 0
+        && matches!(
+            wparam.0 as u32,
+            WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN
+        )
+    {
+        if let Ok(guard) = EXPANDER_SINK.try_lock() {
+            if let Some(tx) = guard.as_ref() {
+                let _ = tx.try_send(RawExpansionEvent::MouseClick);
             }
         }
     }
@@ -475,6 +574,85 @@ fn mask_menu(menu_vk: u32) {
     }
 }
 
+fn acquire_shared_hook() -> Result<(), String> {
+    let mut hook = SHARED_HOOK.lock().unwrap();
+    if hook.refs == 0 {
+        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<u32, String>>();
+        let thread = std::thread::Builder::new()
+            .name("coucou-flow-keys".into())
+            .spawn(move || unsafe {
+                let module = GetModuleHandleW(None).ok();
+                let handle = match SetWindowsHookExW(
+                    WH_KEYBOARD_LL,
+                    Some(shared_hook),
+                    module.map(Into::into),
+                    0,
+                ) {
+                    Ok(h) => h,
+                    Err(err) => {
+                        let _ = ready_tx.send(Err(err.to_string()));
+                        return;
+                    }
+                };
+                let mouse_handle = SetWindowsHookExW(
+                    WH_MOUSE_LL,
+                    Some(shared_mouse_hook),
+                    module.map(Into::into),
+                    0,
+                )
+                .ok();
+                // Force the thread's message queue to exist before signalling ready,
+                // so PostThreadMessageW(WM_QUIT) cannot race with startup.
+                let mut msg = MSG::default();
+                let _ = PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
+                let _ = ready_tx.send(Ok(GetCurrentThreadId()));
+                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
+                    let _ = TranslateMessage(&msg);
+                    DispatchMessageW(&msg);
+                }
+                if let Some(mh) = mouse_handle {
+                    let _ = UnhookWindowsHookEx(mh);
+                }
+                let _ = UnhookWindowsHookEx(handle);
+            })
+            .map_err(|e| e.to_string())?;
+        match ready_rx.recv_timeout(Duration::from_secs(3)) {
+            Ok(Ok(thread_id)) => {
+                hook.thread_id = thread_id;
+                hook.thread = Some(thread);
+            }
+            Ok(Err(err)) => return Err(err),
+            Err(_) => return Err("the keyboard hook did not start".into()),
+        }
+    }
+    hook.refs += 1;
+    Ok(())
+}
+
+fn release_shared_hook() {
+    let to_stop = {
+        let mut hook = SHARED_HOOK.lock().unwrap();
+        hook.refs = hook.refs.saturating_sub(1);
+        if hook.refs == 0 {
+            let tid = hook.thread_id;
+            hook.thread_id = 0;
+            Some((tid, hook.thread.take()))
+        } else {
+            None
+        }
+    };
+    if let Some((thread_id, thread)) = to_stop {
+        if thread_id != 0 {
+            unsafe {
+                let _ = PostThreadMessageW(thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
+            }
+        }
+        if let Some(t) = thread {
+            let _ = t.join();
+        }
+    }
+}
+
 /// Registration for one slot on the shared keyboard hook; unregisters on drop.
 pub struct KeyListener {
     slot: &'static Slot,
@@ -484,28 +662,28 @@ impl Drop for KeyListener {
     fn drop(&mut self) {
         *self.slot.sink.lock().unwrap() = None;
         *self.slot.watch.lock().unwrap() = None;
-        let to_stop = {
-            let mut hook = SHARED_HOOK.lock().unwrap();
-            hook.refs = hook.refs.saturating_sub(1);
-            if hook.refs == 0 {
-                let tid = hook.thread_id;
-                hook.thread_id = 0;
-                Some((tid, hook.thread.take()))
-            } else {
-                None
-            }
-        };
-        if let Some((thread_id, thread)) = to_stop {
-            if thread_id != 0 {
-                unsafe {
-                    let _ = PostThreadMessageW(thread_id, WM_QUIT, WPARAM(0), LPARAM(0));
-                }
-            }
-            if let Some(t) = thread {
-                let _ = t.join();
-            }
-        }
+        release_shared_hook();
     }
+}
+
+/// Registration for the background keyboard snippet expansion listener; unregisters on drop.
+pub struct ExpansionListener;
+
+impl Drop for ExpansionListener {
+    fn drop(&mut self) {
+        *EXPANDER_SINK.lock().unwrap() = None;
+        release_shared_hook();
+    }
+}
+
+/// Attaches the keyboard snippet expander to the shared `WH_KEYBOARD_LL` (and `WH_MOUSE_LL`) hook.
+pub fn listen_expansion(tx: SyncSender<RawExpansionEvent>) -> Result<ExpansionListener, String> {
+    *EXPANDER_SINK.lock().unwrap() = Some(tx);
+    if let Err(err) = acquire_shared_hook() {
+        *EXPANDER_SINK.lock().unwrap() = None;
+        return Err(err);
+    }
+    Ok(ExpansionListener)
 }
 
 /// Watches the keys `codes` (KeyboardEvent.code names), held together to dictate.
@@ -572,61 +750,11 @@ fn registrar(
     });
     *slot.sink.lock().unwrap() = Some(tx);
 
-    let mut hook = SHARED_HOOK.lock().unwrap();
-    if hook.refs == 0 {
-        let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<u32, String>>();
-        let thread = match std::thread::Builder::new()
-            .name("coucou-flow-keys".into())
-            .spawn(move || unsafe {
-                let module = GetModuleHandleW(None).ok();
-                let handle = match SetWindowsHookExW(
-                    WH_KEYBOARD_LL,
-                    Some(shared_hook),
-                    module.map(Into::into),
-                    0,
-                ) {
-                    Ok(h) => h,
-                    Err(err) => {
-                        let _ = ready_tx.send(Err(err.to_string()));
-                        return;
-                    }
-                };
-                // Force the thread's message queue to exist before signalling ready,
-                // so PostThreadMessageW(WM_QUIT) cannot race with startup.
-                let mut msg = MSG::default();
-                let _ = PeekMessageW(&mut msg, None, WM_USER, WM_USER, PM_NOREMOVE);
-                let _ = ready_tx.send(Ok(GetCurrentThreadId()));
-                while GetMessageW(&mut msg, None, 0, 0).0 > 0 {
-                    let _ = TranslateMessage(&msg);
-                    DispatchMessageW(&msg);
-                }
-                let _ = UnhookWindowsHookEx(handle);
-            }) {
-            Ok(t) => t,
-            Err(e) => {
-                *slot.sink.lock().unwrap() = None;
-                *slot.watch.lock().unwrap() = None;
-                return Err(e.to_string());
-            }
-        };
-        match ready_rx.recv_timeout(Duration::from_secs(3)) {
-            Ok(Ok(thread_id)) => {
-                hook.thread_id = thread_id;
-                hook.thread = Some(thread);
-            }
-            Ok(Err(err)) => {
-                *slot.sink.lock().unwrap() = None;
-                *slot.watch.lock().unwrap() = None;
-                return Err(err);
-            }
-            Err(_) => {
-                *slot.sink.lock().unwrap() = None;
-                *slot.watch.lock().unwrap() = None;
-                return Err("the keyboard hook did not start".into());
-            }
-        }
+    if let Err(err) = acquire_shared_hook() {
+        *slot.sink.lock().unwrap() = None;
+        *slot.watch.lock().unwrap() = None;
+        return Err(err);
     }
-    hook.refs += 1;
     Ok(KeyListener { slot })
 }
 
@@ -722,6 +850,19 @@ pub fn send_left(count: usize) -> Result<(), String> {
     for _ in 0..count {
         inputs.push(key_input(VK_LEFT, false));
         inputs.push(key_input(VK_LEFT, true));
+    }
+    send_inputs(&inputs)
+}
+
+/// Apaga `count` caracteres no app em foco enviando `VK_BACK` sintéticos.
+pub fn send_backspaces(count: usize) -> Result<(), String> {
+    if count == 0 {
+        return Ok(());
+    }
+    let mut inputs = Vec::with_capacity(count * 2);
+    for _ in 0..count {
+        inputs.push(key_input(VK_BACK.0, false));
+        inputs.push(key_input(VK_BACK.0, true));
     }
     send_inputs(&inputs)
 }

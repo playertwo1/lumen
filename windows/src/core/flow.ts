@@ -89,6 +89,10 @@ export interface FlowPrefs {
   keepDictatedCopied?: boolean;
   /** Automatic selection-aware Command Mode on the Flow hotkey. */
   commandMode?: boolean;
+  /** Global toggle for system-wide keyboard snippet auto-expansion. */
+  autoExpandSnippets?: boolean;
+  /** Process IDs or names where keyboard snippet auto-expansion is paused. */
+  excludedExpansionApps?: string[];
   /** The pill's command buttons, by id and in order; null shows them all. */
   commandButtons: string[] | null;
   /** The dictation model. */
@@ -174,6 +178,16 @@ export interface Snippet {
   trigger: string;
   text: string;
   mode?: SnippetMode;
+  /** Optional keyboard keyword for system-wide auto-expansion (e.g. "!sig"). */
+  keyword?: string | null;
+  /** When true, typing `keyword` in any desktop app expands the snippet inline. */
+  autoExpand?: boolean;
+}
+
+export interface ExpandedSnippetResult {
+  text: string;
+  cursorBack: number;
+  delivery: "pasted" | "copied" | "failed";
 }
 
 export interface AppStyle {
@@ -722,6 +736,8 @@ export const FlowBridge = {
   cancelImport: () => callOrThrow<void>("flow_cancel_import"),
   runningApps: () => call<{ id: string; name: string }[]>("flow_running_apps"),
   copy: (text: string) => call<boolean>("flow_copy", { text }),
+  expandSnippet: (text: string, paste = true) =>
+    call<ExpandedSnippetResult>("flow_expand_snippet", { text, paste }),
   pasteAgain: () => call<void>("flow_paste_again"),
   /** The message to show when this cancel key clashes with another shortcut; null when it is fine. */
   checkCancelKey: (code: string) =>

@@ -228,6 +228,35 @@ pub struct Prefs {
     /// Automatic selection-aware Command Mode: when text is selected in the foreground app,
     /// speaking an edit command transforms and replaces the selection in place.
     pub command_mode: bool,
+    /// Global toggle for system-wide keyboard snippet auto-expansion.
+    pub auto_expand_snippets: bool,
+    /// App process IDs or names where keyboard snippet auto-expansion is paused.
+    pub excluded_expansion_apps: Vec<String>,
+}
+
+/// Returns `true` when the foreground app matches any entry in `excluded` (case-insensitive,
+/// ignoring optional `.exe` suffix).
+pub fn is_app_excluded_for_expansion(
+    app_id: Option<&str>,
+    app_name: Option<&str>,
+    excluded: &[String],
+) -> bool {
+    if excluded.is_empty() {
+        return false;
+    }
+    let norm = |s: &str| {
+        let t = s.trim().to_ascii_lowercase();
+        t.strip_suffix(".exe").unwrap_or(&t).to_string()
+    };
+    let id_norm = app_id.map(norm);
+    let name_norm = app_name.map(norm);
+    excluded.iter().any(|entry| {
+        let e = norm(entry);
+        if e.is_empty() {
+            return false;
+        }
+        id_norm.as_deref() == Some(e.as_str()) || name_norm.as_deref() == Some(e.as_str())
+    })
 }
 
 impl Default for Prefs {
@@ -261,6 +290,8 @@ impl Default for Prefs {
             cancel_key: super::logic::DEFAULT_CANCEL_KEY.into(),
             keep_dictated_copied: false,
             command_mode: true,
+            auto_expand_snippets: true,
+            excluded_expansion_apps: Vec::new(),
         }
     }
 }
@@ -1193,12 +1224,16 @@ mod tests {
                 trigger: "prompt revisão".into(),
                 text: "Linha 1\n\nLinha ã ç".into(),
                 mode: SnippetMode::Exact,
+                keyword: None,
+                auto_expand: false,
             },
             Snippet {
                 id: "b".into(),
                 trigger: "assinatura".into(),
                 text: "Louis".into(),
                 mode: SnippetMode::Inside,
+                keyword: None,
+                auto_expand: false,
             },
         ];
         store.set_snippets(good.clone()).unwrap();
@@ -1211,6 +1246,8 @@ mod tests {
                 trigger: "Prompt, revisão!".into(),
                 text: "x".into(),
                 mode: SnippetMode::Exact,
+                keyword: None,
+                auto_expand: false,
             },
         ];
         let err = store.set_snippets(bad).unwrap_err();
@@ -1225,7 +1262,9 @@ mod tests {
                 id: "d".into(),
                 trigger: " ".into(),
                 text: "x".into(),
-                mode: SnippetMode::Inside
+                mode: SnippetMode::Inside,
+                keyword: None,
+                auto_expand: false,
             }])
             .is_err());
         assert_eq!(store.snippets, good);
@@ -1244,6 +1283,8 @@ mod tests {
             trigger: "signature".into(),
             text: "Hello world".into(),
             mode: Default::default(),
+            keyword: None,
+            auto_expand: false,
         }];
         store.set_snippets(snippets.clone()).unwrap();
         assert_eq!(Store::load_from(path.clone()).snippets, snippets);
@@ -1315,7 +1356,9 @@ mod tests {
                 id: "one".into(),
                 trigger: "unsaved".into(),
                 text: "unsaved".into(),
-                mode: Default::default()
+                mode: Default::default(),
+                keyword: None,
+                auto_expand: false,
             }])
             .is_err());
         assert!(store.set_styles(default_app_styles()).is_err());

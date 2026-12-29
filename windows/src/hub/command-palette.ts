@@ -287,11 +287,36 @@ export function createCommandPalette(
       });
     } else if (item.kind === "snippet") {
       actions.push({
-        id: "copy-snippet",
-        label: t("Copy snippet to clipboard"),
-        icon: "copy",
+        id: "paste-snippet",
+        label: "Colar trecho expandido",
+        icon: "bolt",
         shortcut: "Enter",
         run: () => executeItem(item),
+      });
+      actions.push({
+        id: "copy-snippet",
+        label: "Copiar texto expandido",
+        icon: "copy",
+        run: async () => {
+          close();
+          opts.index.recordRecent(item);
+          const text = item.snippetText ?? "";
+          try {
+            const res = await FlowBridge.expandSnippet(text, false);
+            if (!res || res.delivery === "failed") {
+              announce(t("Could not copy snippet"), {
+                politeness: "assertive",
+              });
+            } else {
+              announce(t("Snippet copied to clipboard"), {
+                politeness: "polite",
+              });
+            }
+          } catch {
+            announce(t("Could not copy snippet"), { politeness: "assertive" });
+          }
+          opts.index.invalidate();
+        },
       });
       actions.push({
         id: "edit-in-snippets",
@@ -706,9 +731,18 @@ export function createCommandPalette(
     if (item.kind === "snippet") {
       const text = item.snippetText ?? "";
       try {
-        const ok = await FlowBridge.copy(text);
-        if (ok === false) {
-          announce(t("Could not copy snippet"), { politeness: "assertive" });
+        const res = await FlowBridge.expandSnippet(text, true);
+        if (!res || res.delivery === "failed") {
+          const ok = await FlowBridge.copy(res?.text ?? text);
+          if (ok === false) {
+            announce(t("Could not copy snippet"), { politeness: "assertive" });
+          } else {
+            announce(t("Snippet copied to clipboard"), {
+              politeness: "polite",
+            });
+          }
+        } else if (res.delivery === "pasted") {
+          announce("Trecho expandido e colado", { politeness: "polite" });
         } else {
           announce(t("Snippet copied to clipboard"), { politeness: "polite" });
         }

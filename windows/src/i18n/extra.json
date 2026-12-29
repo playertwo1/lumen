@@ -13304,8 +13304,20 @@
     "Dictation disabled": {
       "pt-BR": "Ditado desativado"
     },
-    "Copy snippet to clipboard": {
-      "pt-BR": "Copiar trecho para a área de transferência"
+    "Paste expanded snippet": {
+      "zh-Hans": "粘贴展开的片段",
+      "hi": "विस्तारित स्निपेट पेस्ट करें",
+      "es": "Pegar fragmento expandido",
+      "ar": "لصق المقتطف الموسّع",
+      "fr": "Coller l'extrait développé",
+      "bn": "প্রসারিত স্নিপেট পেস্ট করুন",
+      "pt-BR": "Colar trecho expandido",
+      "ru": "Вставить развёрнутый фрагмент",
+      "id": "Tempel cuplikan yang diperluas",
+      "de": "Erweitertes Snippet einfügen",
+      "tr": "Genişletilmiş parçacığı yapıştır",
+      "ko": "확장된 스니펫 붙여넣기",
+      "ja": "展開されたスニペットを貼り付け"
     },
     "Snippet copied to clipboard": {
       "pt-BR": "Trecho copiado para a área de transferência"
