@@ -2,9 +2,10 @@
 // escopo `gmail.modify`.
 //
 // `gmail.modify` também permitiria enviar, então a trava é aqui: `chamada_permitida` só deixa sair
-// listar, ler, mudar os rótulos UNREAD/STARRED/INBOX/SPAM, Lixeira (e tirar da Lixeira) e criar
-// rascunho. `messages/send`, `drafts/send`, DELETE (apagar de vez), `batchDelete`, `import`,
-// `insert` e `settings` nunca são montados nem passam.
+// listar, ler, mudar os rótulos UNREAD/STARRED/INBOX/SPAM, Lixeira (e tirar da Lixeira), criar
+// rascunho e, para o aviso de e-mail novo, ler o perfil e o histórico (só GET). `messages/send`,
+// `drafts/send`, DELETE (apagar de vez), `batchDelete`, `import`, `insert`, `watch` e `settings`
+// nunca são montados nem passam.
 
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -26,6 +27,8 @@ pub(crate) const ERRO_401: &str =
 const TIMEOUT: Duration = Duration::from_secs(20);
 const MAX_RESPOSTA: usize = 16 * 1024 * 1024;
 const ROTULOS_PERMITIDOS: &[&str] = &["UNREAD", "STARRED", "INBOX", "SPAM"];
+/// Começo da mensagem de erro de um 404 (`executar_em` escreve `Gmail API (404 Not Found): …`).
+const PREFIXO_404: &str = "Gmail API (404 ";
 
 fn seg(id: &str) -> String {
     // Ids do Gmail são hexadecimais; qualquer outra coisa é escapada.
@@ -168,6 +171,25 @@ pub fn contagem_entrada() -> Chamada {
     get("/users/me/labels/INBOX".into())
 }
 
+/// O `historyId` atual da conta (para começar a acompanhar a caixa sem anunciar nada antigo).
+pub fn perfil() -> Chamada {
+    get("/users/me/profile".into())
+}
+
+/// Mudanças da caixa desde `desde` (um `historyId`): só mensagens que chegaram na Entrada.
+/// Só dígitos entram na consulta. Um `historyId` velho responde 404.
+pub fn historico(desde: &str) -> Chamada {
+    let desde: String = desde.chars().filter(char::is_ascii_digit).collect();
+    get(format!(
+        "/users/me/history?startHistoryId={desde}&historyTypes=messageAdded&labelId=INBOX&maxResults=100"
+    ))
+}
+
+/// `true` quando o erro de `executar_em` é um 404 (no Gmail, um `historyId` que já expirou).
+pub(crate) fn e_erro_404(erro: &str) -> bool {
+    erro.starts_with(PREFIXO_404)
+}
+
 pub fn rotulos(id: &str, por: &[&str], tirar: &[&str]) -> Chamada {
     post(
         format!("/users/me/messages/{}/modify", seg(id)),
@@ -200,6 +222,8 @@ pub fn chamada_permitida(c: &Chamada) -> Result<(), String> {
         ("GET", ["users", "me", "messages", id]) => !id.is_empty(),
         ("GET", ["users", "me", "threads", id]) => !id.is_empty(),
         ("GET", ["users", "me", "labels", "INBOX"]) => true,
+        ("GET", ["users", "me", "profile"]) => true,
+        ("GET", ["users", "me", "history"]) => true,
         ("POST", ["users", "me", "messages", _, "modify"]) => {
             c.corpo.as_ref().is_some_and(rotulos_seguros)
         }
@@ -784,6 +808,47 @@ mod tests {
             })),
             vec!["t1", "t2"]
         );
+    }
+
+    #[test]
+    fn perfil_e_historico_so_leitura() {
+        let p = perfil();
+        assert_eq!(p.caminho, "/users/me/profile");
+        assert!(chamada_permitida(&p).is_ok());
+        let h = historico("12345");
+        assert_eq!(
+            h.caminho,
+            "/users/me/history?startHistoryId=12345&historyTypes=messageAdded&labelId=INBOX&maxResults=100"
+        );
+        assert!(chamada_permitida(&h).is_ok());
+        // Só dígitos no historyId: nada de caractere estranho na consulta.
+        assert!(historico("1&x=2")
+            .caminho
+            .contains("startHistoryId=12&historyTypes"));
+        for m in [Method::POST, Method::DELETE, Method::PUT] {
+            for caminho in ["/users/me/profile", "/users/me/history", "/users/me/watch"] {
+                let c = Chamada {
+                    metodo: m.clone(),
+                    caminho: caminho.into(),
+                    corpo: None,
+                    texto_puro: false,
+                };
+                assert!(
+                    chamada_permitida(&c).is_err(),
+                    "{m} {caminho} deveria ser recusado"
+                );
+            }
+        }
+        let watch = get("/users/me/watch".into());
+        assert!(chamada_permitida(&watch).is_err());
+    }
+
+    #[test]
+    fn erro_404_reconhecido_sem_mudar_a_mensagem() {
+        assert!(e_erro_404("Gmail API (404 Not Found): {}"));
+        assert!(!e_erro_404("Gmail API (500 Internal Server Error): x"));
+        assert!(!e_erro_404("O Google negou o Gmail (403 Forbidden)."));
+        assert!(!e_erro_404(ERRO_401));
     }
 
     #[test]

@@ -143,8 +143,8 @@ test("framePlan: só os laços dos personagens andam compassados e param com a t
   };
   const plan = framePlan(base);
   assert.equal(plan.kind, "pace");
-  // O sono acaba antes do segundo quadro de 60 Hz: cerca de 30 por segundo.
-  assert.ok(plan.ms > 1000 / 60 && plan.ms < 2000 / 60, `${plan.ms} ms`);
+  // O sono cai entre o segundo e o terceiro quadro de 60 Hz: cerca de 20 a 24 por segundo.
+  assert.ok(plan.ms > 2000 / 60 && plan.ms < 3000 / 60, `${plan.ms} ms`);
   assert.deepEqual(framePlan({ ...base, locked: true }), { kind: "stop" });
   // Geometria, vista ou ponteiro na ilha: a taxa da tela, bloqueada ou não.
   for (const locked of [false, true])

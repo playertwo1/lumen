@@ -12,6 +12,7 @@
 pub mod followup;
 pub mod gmail;
 pub mod graph;
+pub mod novidades;
 pub mod oauth;
 
 use std::collections::{HashMap, HashSet};

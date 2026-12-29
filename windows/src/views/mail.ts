@@ -72,6 +72,7 @@ function data(): MailCardData {
     mode: d.mode ?? "control",
     unread: d.unread ?? 0,
     messages: Array.isArray(d.messages) ? d.messages : [],
+    novas: Array.isArray(d.novas) ? d.novas : [],
     shown: d.shown ?? 12,
     maxShown: d.maxShown ?? 60,
     error: d.error ?? null,
@@ -292,7 +293,22 @@ export function buildMailCard(host: MailCardHost): MailCard {
     showOverlay("triage", box);
   }
 
-  const displayed = (): MailMessage[] => results ?? data().messages;
+  /** Novas do Gmail que a lista ainda não mostra; só na lista normal (sem busca, filtro Todos ou Não lidas). */
+  const novasNaLista = (d: MailCardData): MailMessage[] =>
+    results !== null || (filter !== "all" && filter !== "unread")
+      ? []
+      : (d.novas ?? []).filter(
+          (n) =>
+            !d.messages.some(
+              (m) =>
+                m.entryId === n.entryId ||
+                (m.address === n.address && m.subject === n.subject),
+            ),
+        );
+  const displayed = (): MailMessage[] => [
+    ...novasNaLista(data()),
+    ...(results ?? data().messages),
+  ];
 
   async function runSearch() {
     const q = field.value.trim();
@@ -489,6 +505,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
       d.shown,
       Math.floor(Date.now() / 60_000),
       ...list.map((m) => `${messageId(m)}|${m.unread}|${m.flagged}`),
+      ...(d.novas ?? []).map((m) => `novo:${messageId(m)}|${m.unread}`),
     ].join("~");
     if (key === listKey) return;
     listKey = key;
@@ -930,6 +947,8 @@ export function buildMailCard(host: MailCardHost): MailCard {
           }),
         );
       } else if (!d.running && d.backend === "mailcraft") {
+        // O aviso de e-mail novo do Gmail fica acima, mesmo com o MailCraft fechado.
+        for (const m of novasNaLista(d)) listBody.append(row(m));
         // A instrução de linha de comando não vai para a tela: o botão já faz isso.
         const why =
           d.error && !d.error.includes("--control")

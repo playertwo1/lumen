@@ -1,11 +1,17 @@
 # Changelog
 
-## Windows 0.9.9 — em preparação *(Lumen; validação real pendente)*
+## Windows 0.9.9 — 28 de dezembro de 2026 *(Lumen; validação real pendente)*
 
 Lista em [windows-v0.9.9-notes.md](docs/arquivadas/releases/windows-v0.9.9-notes.md).
 
 - **Radar:** leitura isolada de sites públicos, acompanhamento de trecho e comparação entre fontes.
 - **Memória:** o dono escolhe de quais fontes o Lumen aprende e esquece por pessoa, assunto ou período.
+- **E-mail:** aviso na ilha de e-mail novo no Gmail, mesmo com o MailCraft fechado.
+- **Anotações:** Lixeira de 30 dias, com Desfazer e Ctrl+Z.
+- **Ilha:** animações contínuas mais leves.
+- **Celular:** conversas e memórias chegam do app do celular (sync v1.1).
+- **Pró-ativo:** rotinas e missões com texto legível, e falha na janela não se repete no mesmo dia.
+- **Tarefas, painel e radar:** correções de limpeza de data e horário, foco e respostas atrasadas, e botão do aviso do radar.
 
 ## Windows 0.9.8 — 28 de dezembro de 2026 *(Lumen; validação real pendente)*
 

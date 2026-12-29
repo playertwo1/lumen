@@ -185,3 +185,97 @@ test("sweating, flushed and puffed up, he still draws, and the extras add to the
   assert.ok(b.counts.fill > a.counts.fill, "tint and drops");
   assert.ok(b.counts.stroke >= a.counts.stroke + 3, "three heat waves");
 });
+
+/** Records the points of every move and curve, so two draws can be compared. */
+function curveRecorder() {
+  const points = [];
+  const ctx = {
+    save() {},
+    restore() {},
+    beginPath() {},
+    stroke() {},
+    moveTo(x, y) {
+      points.push(["M", x, y]);
+    },
+    quadraticCurveTo(cx, cy, x, y) {
+      points.push(["Q", cx, cy, x, y]);
+    },
+  };
+  return { ctx, points };
+}
+
+test("mild heat settles: he stays flushed and waving, and the frame loop rests", () => {
+  const engine = new BotEngine();
+  engine.moodTarget = { ...CALM, hot: 0.4 };
+  engine.update(1 / 60);
+  assert.equal(engine.busy, true, "busy while the heat eases in");
+  run(engine, 1);
+  assert.equal(engine.busy, true, "still easing after a second");
+  run(engine, 6);
+  assert.equal(engine.busy, false, "settled: no frames needed");
+  assert.ok(Math.abs(engine.moodHot - 0.4) < 0.002, `${engine.moodHot}`);
+  assert.equal(engine.vitalAnim, "high_temp");
+  assert.equal(engine.idleAnimationPending, true, "idle actions still come");
+  assert.ok(Number.isFinite(engine.nextIdleActionIn()));
+});
+
+test("mild heat draws the same three lines at any time; strong heat keeps waving", () => {
+  const mild = new BotEngine();
+  mild.moodTarget = { ...CALM, hot: 0.4 };
+  run(mild, 6);
+  const a = curveRecorder();
+  mild.elapsed = 5;
+  mild.drawCompactVitalOverlay(a.ctx, 60, 60, 120, "high_temp");
+  const b = curveRecorder();
+  mild.elapsed = 9.37;
+  mild.drawCompactVitalOverlay(b.ctx, 60, 60, 120, "high_temp");
+  assert.ok(a.points.length > 0, "the three lines are drawn");
+  assert.deepEqual(b.points, a.points);
+
+  const strong = new BotEngine();
+  strong.moodTarget = { ...CALM, hot: 1 };
+  run(strong, 6);
+  const c = curveRecorder();
+  strong.elapsed = 5;
+  strong.drawCompactVitalOverlay(c.ctx, 60, 60, 120, "high_temp");
+  const d = curveRecorder();
+  strong.elapsed = 9.37;
+  strong.drawCompactVitalOverlay(d.ctx, 60, 60, 120, "high_temp");
+  assert.notDeepEqual(d.points, c.points);
+});
+
+test("strong heat keeps the frame loop going", () => {
+  const engine = new BotEngine();
+  engine.moodTarget = { ...CALM, hot: 1 };
+  run(engine, 6);
+  assert.equal(engine.busy, true);
+});
+
+test("mild heat with a busy processor keeps the frame loop going", () => {
+  const engine = new BotEngine();
+  engine.moodTarget = { ...CALM, hot: 0.4, busy: 1 };
+  run(engine, 6);
+  assert.equal(engine.busy, true);
+});
+
+test("mild heat while working keeps the frame loop going", () => {
+  const engine = new BotEngine();
+  engine.setState("working");
+  engine.moodTarget = { ...CALM, hot: 0.4 };
+  run(engine, 6);
+  assert.equal(engine.busy, true);
+});
+
+test("back to calm from mild heat: the frame loop runs while it eases out, then rests", () => {
+  const engine = new BotEngine();
+  engine.moodTarget = { ...CALM, hot: 0.4 };
+  run(engine, 6);
+  assert.equal(engine.busy, false);
+  engine.moodTarget = CALM;
+  engine.update(1 / 60);
+  assert.equal(engine.busy, true, "the flush is still fading out");
+  run(engine, 6);
+  assert.equal(engine.busy, false);
+  assert.equal(engine.moodHot, 0);
+  assert.equal(engine.vitalAnim, "none");
+});

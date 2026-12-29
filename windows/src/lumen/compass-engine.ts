@@ -579,6 +579,10 @@ const MOOD_ACTIVE_STATES: ReadonlySet<BotStateName> = new Set([
   "finished",
 ]);
 const CALM_STATES: ReadonlySet<BotStateName> = new Set(["idle", "finished"]);
+/** Up to this heat the flush and the three lines stand still; above it the heat keeps moving. */
+const MILD_HEAT_MAX = 0.5;
+/** easeLevel only lands exactly on 0, so a level counts as settled within this of its target. */
+const MOOD_SETTLED = 0.002;
 
 /** Moves `value` toward `target` by `k`, landing exactly once it is within a hair so the frame loop can rest. */
 function easeToward(value: number, target: number, k: number) {
@@ -1123,17 +1127,27 @@ export class CompassEngine {
   }
   get busy() {
     if (isMascotStaticMotion()) return false;
+    const target = this.moodTarget;
+    // Mild warmth that has settled is a still look, not motion: it must not keep frames going.
+    // While it still eases towards its target it counts, so the flush fades in and out fully.
+    const steadyWarm =
+      target.hot > 0 &&
+      target.hot <= MILD_HEAT_MAX &&
+      isCalm({ ...target, hot: 0 }) &&
+      Math.abs(this.moodHot - target.hot) < MOOD_SETTLED;
     const moodActive =
       !this.isMini &&
-      (!isCalm(this.moodTarget) ||
+      ((!isCalm(target) && !steadyWarm) ||
         this.moodDrops.length > 0 ||
         this.moodBusy +
-          this.moodHot +
+          (steadyWarm ? 0 : this.moodHot) +
           this.moodFull +
           this.moodDisk +
           this.moodTired >
           0.01 ||
-        (this.vitalAnim !== "none" && this.vitalAnim !== "working") ||
+        (this.vitalAnim !== "none" &&
+          this.vitalAnim !== "working" &&
+          !(steadyWarm && this.vitalAnim === "high_temp")) ||
         !this.moodHop.landed);
     const springMoving =
       !CALM_STATES.has(this.state) &&
@@ -2603,8 +2617,10 @@ export class CompassEngine {
       ctx.strokeStyle = "rgba(255,140,77,0.85)";
       ctx.lineWidth = Math.max(1.1, drawSize * 0.05);
       ctx.lineCap = "round";
+      // Mild heat holds the waves still (a fixed phase), so the loop can rest; strong heat keeps waving.
+      const wave = this.moodTarget.hot <= MILD_HEAT_MAX ? 0 : this.elapsed * 4;
       for (let i = -1; i <= 1; i++) {
-        const phase = this.elapsed * 4 + i * 1.4;
+        const phase = wave + i * 1.4;
         const wx = cx + i * r * 0.36;
         const wy = cy - r * 0.88;
         ctx.beginPath();

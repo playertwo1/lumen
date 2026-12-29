@@ -739,6 +739,7 @@ pub struct ArchiveResult {
 fn forget(r: &mut super::Runtime, messages: &[super::Message]) {
     let gone: Vec<String> = messages.iter().map(super::Message::id).collect();
     r.last.retain(|m| !gone.contains(&m.id()));
+    r.novas.retain(|m| !gone.contains(&m.id()));
     let before = r.classified.len();
     r.classified.retain(|c| !gone.contains(&c.message.id()));
     if r.classified.len() != before {

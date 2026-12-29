@@ -26,6 +26,11 @@ registerHooks({
 });
 
 const wait = (ms = 65) => new Promise((resolve) => setTimeout(resolve, ms));
+// Espera a condição, não um tempo fixo: com a máquina ocupada os timers atrasam.
+const waitFor = async (ok, max = 3000) => {
+  const end = Date.now() + max;
+  while (!ok() && Date.now() < end) await wait(20);
+};
 
 let docA;
 beforeEach(() => {
@@ -658,7 +663,10 @@ test("Hub mounts live regions at boot, renders native button .hub-status, announ
   // Empty search result announces politely after debounce (use # scope to omit contextual new-task row)
   searchInput.value = "#zzzz-nonexistent-task-xyz";
   searchInput.fire("input");
-  await wait(350);
+  await waitFor(() => {
+    const el = docA.body.querySelector(".hub-palette-empty");
+    return el && polite.textContent === el.textContent;
+  });
   const emptyEl = docA.body.querySelector(".hub-palette-empty");
   assert.ok(emptyEl);
   assert.equal(emptyEl.getAttribute("role"), "status");
@@ -668,7 +676,7 @@ test("Hub mounts live regions at boot, renders native button .hub-status, announ
   // Matching search result announces result count politely after debounce
   searchInput.value = "Claude";
   searchInput.fire("input");
-  await wait(350);
+  await waitFor(() => /\d+ results? found/.test(polite.textContent));
   assert.match(polite.textContent, /\d+ results? found/);
   searchInput.fire("keydown", { key: "Escape" });
 });
@@ -1401,7 +1409,7 @@ test("Hub climaPage announces async forecast completion and city search outcomes
     input.focus();
     input.value = "Curitiba";
     input.fire("input");
-    await wait(480);
+    await waitFor(() => /cidades encontradas/.test(regions.polite.textContent));
     assert.equal(regions.polite.textContent, "2 cidades encontradas.");
     assert.equal(docA.activeElement, input);
 
@@ -1409,7 +1417,7 @@ test("Hub climaPage announces async forecast completion and city search outcomes
     searchResults = [];
     input.value = "Xyzzy";
     input.fire("input");
-    await wait(480);
+    await waitFor(() => /Nenhuma cidade/.test(regions.polite.textContent));
     assert.match(regions.polite.textContent, /Nenhuma cidade encontrada/);
     assert.equal(docA.activeElement, input);
   } finally {
@@ -1520,7 +1528,10 @@ test("Hub ajudantesPage links missing-folder error to Local copy select and anno
     assert.ok(emptyChipBanner);
     assert.equal(emptyChipBanner.getAttribute("role"), "status");
     assert.equal(emptyChipBanner.getAttribute("aria-live"), "off");
-    await wait(480);
+    await waitFor(
+      () =>
+        regions.polite.textContent === "Nenhum repositório seu com esse nome.",
+    );
     assert.equal(
       regions.polite.textContent,
       "Nenhum repositório seu com esse nome.",
