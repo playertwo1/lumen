@@ -249,10 +249,12 @@ impl ExpansionBuffer {
         self.buf.clear();
     }
 
+    #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.buf.is_empty()
     }
 
+    #[cfg(test)]
     pub fn as_str(&self) -> &str {
         &self.buf
     }
