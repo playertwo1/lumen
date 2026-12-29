@@ -724,6 +724,7 @@ const TRASH_LOCKED_ERR: &str =
 const TRASH_LINK_TARGET_ERR: &str = "Não é possível vincular uma nota que está na Lixeira.";
 
 /// Como `apply_change`, mas valida e pode abortar antes de tocar no disco.
+#[cfg(test)]
 fn apply_change_checked(
     notes: &mut [Note],
     id: &str,
@@ -3244,6 +3245,7 @@ pub fn carry_task_links(old: &[Todo], mut new: Vec<Todo>) -> Vec<Todo> {
 }
 
 /// "Virar tarefa": cria uma tarefa por item, no máximo. Um item que já tem `task_id` só devolve a nota.
+#[cfg(test)]
 fn virar_tarefa(
     notes: &mut [Note],
     id: &str,
@@ -3356,6 +3358,7 @@ pub fn notes_set_review(
 /// Cria uma tarefa por nota, no máximo. Se a nota já tem `task_id` só devolve a nota;
 /// se uma tarefa com origem nesta nota já existe (falha entre criar e gravar), adota
 /// essa em vez de criar outra. A nota só sai de Revisar depois de gravada com o vínculo.
+#[cfg(test)]
 fn note_to_task(
     notes: &mut [Note],
     id: &str,
@@ -3440,6 +3443,7 @@ pub fn notes_to_task(
 /// `item_id` da origem das tarefas criadas a partir da nota inteira.
 const NOTE_TASK_ITEM: &str = "note";
 
+#[cfg(test)]
 fn apply_link_note(
     notes: &mut [Note],
     source_id: &str,
@@ -3490,6 +3494,7 @@ fn apply_link_note_with_trash(
     )
 }
 
+#[cfg(test)]
 fn apply_unlink_note(
     notes: &mut [Note],
     source_id: &str,
