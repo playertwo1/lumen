@@ -180,11 +180,11 @@ test("SettingsSearch - SETTINGS_ENTRIES integrity and completeness", () => {
   }
 });
 
-test("SettingsSearch - PAGE_SEARCH_META covers all 32 PageIds with zero raw dotted keys or Mac-only strings", () => {
+test("SettingsSearch - PAGE_SEARCH_META covers all 33 PageIds with zero raw dotted keys or Mac-only strings", () => {
   const allIds = ALL_PAGES.map((p) => p.id).sort();
   const metaIds = Object.keys(PAGE_SEARCH_META).sort();
   assert.deepEqual(metaIds, allIds, "PAGE_SEARCH_META must cover every PageId");
-  assert.equal(allIds.length, 32, "Hub defines 32 pages");
+  assert.equal(allIds.length, 33, "Hub defines 33 pages");
 
   const forbiddenMacStrings = [
     "Launch at Mac startup",
@@ -391,13 +391,13 @@ test("SettingsSearch - pilot filtering hides unavailable pages and includes Wind
   const windowsEntries = buildSettingsEntries("windows");
   assert.ok(windowsEntries.some((e) => e.id === "general.vitals"));
 
-  // Windows without pilot hides actionCards, with pilot includes all 31 pages.
-  assert.equal(winNoPilot.size, 30);
+  // Windows without pilot hides actionCards, with pilot includes all 32 pages.
+  assert.equal(winNoPilot.size, 31);
   assert.ok(!winNoPilot.has("actionCards"));
   const winPilot = new Set(
     visibleSearchPages("windows", true).map((p) => p.id),
   );
-  assert.equal(winPilot.size, 31);
+  assert.equal(winPilot.size, 32);
   assert.ok(winPilot.has("actionCards"));
 });
 
@@ -1207,10 +1207,11 @@ test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, ar
     );
 
     const tabs = mount.querySelectorAll('[role="tab"]');
-    assert.equal(tabs.length, 6);
+    assert.equal(tabs.length, 7);
     assert.equal(tabs[0].id, "hub-palette-tab-all");
     assert.equal(tabs[1].id, "hub-palette-tab-actions");
     assert.equal(tabs[5].id, "hub-palette-tab-clipboard");
+    assert.equal(tabs[6].id, "hub-palette-tab-quicklinks");
     for (const tab of tabs) {
       assert.equal(tab.getAttribute("aria-controls"), "hub-palette-panel");
     }
@@ -1226,12 +1227,12 @@ test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, ar
     assert.equal(tabs[1].getAttribute("tabindex"), "0");
     assert.equal(tabs[1].getAttribute("aria-selected"), "true");
 
-    // End jumps to the last tab ("clipboard"); Home jumps back to "all".
+    // End jumps to the last tab ("quicklinks"); Home jumps back to "all".
     tabs[1].fire("keydown", { key: "End" });
-    assert.equal(tabs[5].getAttribute("tabindex"), "0");
-    assert.equal(tabs[5].getAttribute("aria-selected"), "true");
+    assert.equal(tabs[6].getAttribute("tabindex"), "0");
+    assert.equal(tabs[6].getAttribute("aria-selected"), "true");
 
-    tabs[5].fire("keydown", { key: "Home" });
+    tabs[6].fire("keydown", { key: "Home" });
     assert.equal(tabs[0].getAttribute("tabindex"), "0");
     assert.equal(tabs[0].getAttribute("aria-selected"), "true");
 

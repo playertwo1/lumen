@@ -834,6 +834,10 @@ export const THEMES: Record<string, Theme> = {
       2: { state: "thinking", roams: false },
     }),
   },
+  quicklinks: {
+    color: "#E99A3D",
+    cast: hexCast(),
+  },
 };
 
 /** The band itself: title, line, actions, and the Mochis. */

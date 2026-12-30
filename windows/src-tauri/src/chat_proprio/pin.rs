@@ -227,8 +227,18 @@ pub mod tests {
         let a = hash("4821", FAST).unwrap();
         let b = hash("4821", FAST).unwrap();
         assert_ne!(a, b, "sal diferente");
-        assert!(!a.contains("4821"));
-        assert!(a.starts_with("v1:1000:"));
+        // O registro só tem versão, iterações, sal e hash. Procurar "4821" no texto falharia por
+        // acaso (~1 em 700), porque o sal e o hash são 96 dígitos hexadecimais aleatórios.
+        let parts: Vec<&str> = a.split(':').collect();
+        assert_eq!(parts.len(), 4);
+        assert_eq!(parts[..2], ["v1", "1000"]);
+        let salt = unhex(parts[2]).expect("sal em hexadecimal");
+        let hashed = unhex(parts[3]).expect("hash em hexadecimal");
+        assert_eq!((salt.len(), hashed.len()), (SALT_LEN, OUT_LEN));
+        let mut expected = [0u8; OUT_LEN];
+        let iterations = NonZeroU32::new(FAST).unwrap();
+        pbkdf2::derive(ALGO, iterations, &salt, b"4821", &mut expected);
+        assert_eq!(hashed, expected, "só o PBKDF2 do PIN é guardado");
         assert!(verify(&a, "4821") && verify(&b, "4821"));
         assert!(!verify(&a, "4822"));
         assert!(!verify("lixo", "4821") && !verify("v1:0:aa:bb", "4821") && !verify(&a, "48 1"));

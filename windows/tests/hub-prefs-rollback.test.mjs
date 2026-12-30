@@ -11,8 +11,47 @@ const dom = installFakeDom();
 const { root } = dom;
 document.addEventListener = () => {};
 document.removeEventListener ??= () => {};
-window.addEventListener ??= () => {};
-window.removeEventListener ??= () => {};
+const windowListeners = new Map();
+window.addEventListener = (type, fn) => {
+  const list = windowListeners.get(type) ?? [];
+  if (!list.includes(fn)) list.push(fn);
+  windowListeners.set(type, list);
+};
+window.removeEventListener = (type, fn) => {
+  const list = windowListeners.get(type);
+  if (!list) return;
+  windowListeners.set(
+    type,
+    list.filter((entry) => entry !== fn),
+  );
+};
+function dispatchWindowKeyDown(key, init = {}) {
+  let stopped = false;
+  const event = {
+    type: "keydown",
+    key,
+    ctrlKey: false,
+    metaKey: false,
+    altKey: false,
+    shiftKey: false,
+    defaultPrevented: false,
+    preventDefault() {
+      this.defaultPrevented = true;
+    },
+    stopPropagation() {
+      stopped = true;
+    },
+    stopImmediatePropagation() {
+      stopped = true;
+    },
+    ...init,
+  };
+  for (const fn of [...(windowListeners.get("keydown") ?? [])]) {
+    fn(event);
+    if (stopped) break;
+  }
+  return event;
+}
 document.documentElement = { lang: "pt-BR", dataset: {} };
 document.visibilityState = "hidden";
 globalThis.window.__TAURI_INTERNALS__ = internals;
@@ -153,6 +192,7 @@ process.on("unhandledRejection", onUnhandled);
 
 beforeEach(() => {
   unhandledRejections = [];
+  windowListeners.clear();
   resetCalls();
   internals.invoke = originalInvoke;
   setLanguage("pt-BR");
@@ -242,14 +282,25 @@ test("shell.ts setPrefs rolls back, coalesces failures, shows crimson error toas
   assert.equal(enabledToggle.getAttribute("aria-checked"), "true");
   assert.equal(hidePillToggle.getAttribute("aria-checked"), "false");
 
-  // Rapid consecutive failures: first enabledToggle, then hidePillToggle
+  // Rapid consecutive failures: first enabledToggle, then hidePillToggle.
+  // Focusing enabledToggle first verifies that coalesced failures preserve the first trigger.
+  enabledToggle.focus();
   enabledToggle.fire("click");
   await flush();
   assert.equal(enabledToggle.getAttribute("aria-checked"), "true");
 
+  hidePillToggle.focus();
   hidePillToggle.fire("click");
   await flush();
   assert.equal(hidePillToggle.getAttribute("aria-checked"), "false");
+
+  const scrollEl = hubRoot.querySelector(".hub-scroll");
+  assert.ok(scrollEl);
+  assert.equal(
+    scrollEl.classList.contains("has-prefs-toast"),
+    true,
+    "scroll container reserves bottom clearance while toast is visible",
+  );
 
   const toast = hubRoot.querySelector(".hub-prefs-toast");
   assert.ok(toast, "floating prefs error toast is mounted in shell");
@@ -262,14 +313,27 @@ test("shell.ts setPrefs rolls back, coalesces failures, shows crimson error toas
     "never leaks raw IPC errors",
   );
 
-  // Retry succeeds -> replays latest failed mutator (hidePill = true) and clears toast
+  // Retry succeeds -> replays latest failed mutator (hidePill = true), clears toast,
+  // removes .has-prefs-toast, and restores focus to the first trigger (enabledToggle).
   shouldFail = false;
   const retryBtn = toast.querySelector('[data-prefs-retry="true"]');
   assert.ok(retryBtn);
+  retryBtn.focus();
+  assert.equal(document.activeElement, retryBtn);
   retryBtn.fire("click");
   await flush();
 
   assert.equal(toast.hidden, true, "toast clears after successful retry");
+  assert.equal(
+    scrollEl.classList.contains("has-prefs-toast"),
+    false,
+    "scroll clearance class is removed after successful retry",
+  );
+  assert.equal(
+    document.activeElement,
+    enabledToggle,
+    "focus restores to the original trigger after retry success",
+  );
   assert.equal(savedSnapshots.length, 1);
   assert.equal(savedSnapshots[0].hidePill, true);
   assert.equal(
@@ -278,16 +342,337 @@ test("shell.ts setPrefs rolls back, coalesces failures, shows crimson error toas
     "control syncs to retried saved value",
   );
 
-  // Trigger another failure and test dismiss button
+  // Trigger another failure and test dismiss button focus restoration
   shouldFail = true;
+  hidePillToggle.focus();
   hidePillToggle.fire("click");
   await flush();
   assert.equal(toast.hidden, false);
+  assert.equal(scrollEl.classList.contains("has-prefs-toast"), true);
   const dismissBtn = toast.querySelector('[data-prefs-dismiss="true"]');
   assert.ok(dismissBtn);
+  dismissBtn.focus();
+  assert.equal(document.activeElement, dismissBtn);
   dismissBtn.fire("click");
   await flush();
   assert.equal(toast.hidden, true, "dismiss button hides toast");
+  assert.equal(
+    scrollEl.classList.contains("has-prefs-toast"),
+    false,
+    "scroll clearance class is removed after dismiss",
+  );
+  assert.equal(
+    document.activeElement,
+    hidePillToggle,
+    "dismiss button restores focus to the triggering control",
+  );
+
+  assert.deepEqual(unhandledRejections, []);
+  hubRoot.remove();
+});
+
+test("shell.ts prefs toast supports Escape dismissal, keeps trigger across failed retries, and restores [data-focus-key] after resync", async () => {
+  const status = makeStatus({ enabled: true, hidePill: false });
+  let shouldFail = true;
+  stubHubIpc(status, {
+    flow_set_prefs: async ({ prefs }) => {
+      if (shouldFail) throw new Error("DISK_BUSY");
+      status.prefs = { ...prefs };
+    },
+  });
+
+  const hubRoot = root();
+  document.body.append(hubRoot);
+  const hub = await startHub(hubRoot, {
+    version: "test",
+    flowPages: {
+      flowsettings: (c, ctx) => {
+        c.append(h("h1", { text: "Ajustes" }));
+        const btn = h("button", {
+          type: "button",
+          "data-focus-key": "custom-toggle",
+          text: "Alternar",
+          onclick: () => {
+            void ctx.setPrefs(
+              (p) => {
+                p.hidePill = !p.hidePill;
+              },
+              { handledRollback: true },
+            );
+          },
+        });
+        c.append(btn);
+      },
+      kanban: (c) => c.append(h("h1", { text: "Kanban" })),
+    },
+    renderNotch: async () => {},
+  });
+  hub.navigate("flowsettings");
+  await flush();
+
+  const scrollEl = hubRoot.querySelector(".hub-scroll");
+  const toast = hubRoot.querySelector(".hub-prefs-toast");
+  const triggerBtn = hubRoot.querySelector('[data-focus-key="custom-toggle"]');
+  assert.ok(scrollEl && toast && triggerBtn);
+
+  // Trigger failure -> toast opens
+  triggerBtn.focus();
+  triggerBtn.fire("click");
+  await flush();
+  assert.equal(toast.hidden, false);
+  assert.equal(scrollEl.classList.contains("has-prefs-toast"), true);
+
+  // Retry fails again -> trigger must be preserved across failed retry
+  const firstRetryBtn = toast.querySelector('[data-prefs-retry="true"]');
+  assert.ok(firstRetryBtn);
+  firstRetryBtn.focus();
+  firstRetryBtn.fire("click");
+  await flush();
+  assert.equal(toast.hidden, false, "toast stays open after failed retry");
+  assert.equal(scrollEl.classList.contains("has-prefs-toast"), true);
+
+  // Retry succeeds -> resyncActivePage re-renders page, replacing triggerBtn with a new node
+  // sharing data-focus-key="custom-toggle"; focus must land on the new node.
+  shouldFail = false;
+  const secondRetryBtn = toast.querySelector('[data-prefs-retry="true"]');
+  assert.ok(secondRetryBtn);
+  secondRetryBtn.focus();
+  secondRetryBtn.fire("click");
+  await flush();
+  assert.equal(toast.hidden, true);
+  assert.equal(scrollEl.classList.contains("has-prefs-toast"), false);
+  const rerenderedBtn = hubRoot.querySelector(
+    '[data-focus-key="custom-toggle"]',
+  );
+  assert.ok(rerenderedBtn);
+  assert.notEqual(rerenderedBtn, triggerBtn);
+  assert.equal(
+    document.activeElement,
+    rerenderedBtn,
+    "retry success restores focus via [data-focus-key] after resyncActivePage",
+  );
+
+  // Trigger another failure and dismiss via Escape while focus is inside the toast
+  shouldFail = true;
+  rerenderedBtn.focus();
+  rerenderedBtn.fire("click");
+  await flush();
+  assert.equal(toast.hidden, false);
+  const dismissBtn = toast.querySelector('[data-prefs-dismiss="true"]');
+  dismissBtn.focus();
+  const escEvent = dispatchWindowKeyDown("Escape");
+  await flush();
+  assert.equal(escEvent.defaultPrevented, true);
+  assert.equal(toast.hidden, true, "Escape dismisses visible prefs toast");
+  assert.equal(scrollEl.classList.contains("has-prefs-toast"), false);
+  assert.equal(
+    document.activeElement,
+    rerenderedBtn,
+    "Escape restores focus to the trigger when focus was inside the toast",
+  );
+
+  assert.deepEqual(unhandledRejections, []);
+  hubRoot.remove();
+});
+
+test("shell.ts prefs toast falls back to active page h1 or mainPanel when trigger is unmounted or disabled", async () => {
+  const status = makeStatus({ enabled: true });
+  stubHubIpc(status, {
+    flow_set_prefs: async () => {
+      throw new Error("SAVE_ERR");
+    },
+  });
+
+  const hubRoot = root();
+  document.body.append(hubRoot);
+  const hub = await startHub(hubRoot, {
+    version: "test",
+    flowPages: {
+      flowsettings: (c, ctx) => {
+        c.append(h("h1", { text: "Configurações" }));
+        c.append(
+          h("button", {
+            type: "button",
+            class: "ephemeral-btn",
+            text: "Salvar",
+            onclick: () => {
+              void ctx.setPrefs(
+                (p) => {
+                  p.enabled = !p.enabled;
+                },
+                { handledRollback: true },
+              );
+            },
+          }),
+        );
+      },
+      kanban: (c, ctx) => {
+        c.append(
+          h("button", {
+            type: "button",
+            class: "headless-btn",
+            text: "Sem título",
+            onclick: () => {
+              void ctx.setPrefs(
+                (p) => {
+                  p.enabled = !p.enabled;
+                },
+                { handledRollback: true },
+              );
+            },
+          }),
+        );
+      },
+    },
+    renderNotch: async () => {},
+  });
+  hub.navigate("flowsettings");
+  await flush();
+
+  const toast = hubRoot.querySelector(".hub-prefs-toast");
+  const mainPanel = hubRoot.querySelector("#hub-main");
+  const btn = hubRoot.querySelector(".ephemeral-btn");
+  const heading = hubRoot
+    .querySelector(".hub-scroll")
+    .querySelectorAll("h1")[0];
+  assert.ok(toast && mainPanel && btn && heading);
+
+  // Unmount trigger before dismissing -> falls back to active page h1
+  btn.focus();
+  btn.fire("click");
+  await flush();
+  assert.equal(toast.hidden, false);
+  btn.remove();
+  const dismissBtn = toast.querySelector('[data-prefs-dismiss="true"]');
+  dismissBtn.focus();
+  dismissBtn.fire("click");
+  await flush();
+  assert.equal(toast.hidden, true);
+  assert.equal(
+    document.activeElement,
+    heading,
+    "falls back to active page h1 when trigger is unmounted",
+  );
+  assert.equal(heading.getAttribute("tabindex"), "-1");
+
+  // Page without h1 and disabled trigger -> falls back to mainPanel
+  hub.navigate("kanban");
+  await flush();
+  const headlessBtn = hubRoot.querySelector(".headless-btn");
+  assert.ok(headlessBtn);
+  headlessBtn.focus();
+  headlessBtn.fire("click");
+  await flush();
+  assert.equal(toast.hidden, false);
+  headlessBtn.setAttribute("disabled", "");
+  const escEvent = dispatchWindowKeyDown("Escape");
+  await flush();
+  assert.equal(escEvent.defaultPrevented, true);
+  assert.equal(toast.hidden, true);
+  assert.equal(
+    document.activeElement,
+    mainPanel,
+    "falls back to mainPanel when trigger is disabled and no h1 exists",
+  );
+
+  assert.deepEqual(unhandledRejections, []);
+  hubRoot.remove();
+});
+
+test("shell.ts prefs toast Escape defers to open Command Palette or [aria-modal='true'] overlays and skips focus restore on navigation", async () => {
+  const status = makeStatus({ enabled: true });
+  stubHubIpc(status, {
+    flow_set_prefs: async () => {
+      throw new Error("SAVE_ERR");
+    },
+  });
+
+  const hubRoot = root();
+  document.body.append(hubRoot);
+  const hub = await startHub(hubRoot, {
+    version: "test",
+    flowPages: {
+      flowsettings: flowSettingsPage,
+      kanban: (c) => c.append(h("h1", { text: "Kanban" })),
+    },
+    renderNotch: async () => {},
+  });
+  hub.navigate("flowsettings");
+  await flush();
+
+  const scrollEl = hubRoot.querySelector(".hub-scroll");
+  const toast = hubRoot.querySelector(".hub-prefs-toast");
+  const enabledToggle = hubRoot.querySelector(
+    '[data-focus-key="flow-keys-enabled"]',
+  );
+  assert.ok(scrollEl && toast && enabledToggle);
+
+  enabledToggle.focus();
+  enabledToggle.fire("click");
+  await flush();
+  assert.equal(toast.hidden, false);
+  assert.equal(scrollEl.classList.contains("has-prefs-toast"), true);
+
+  // 1) Open an [aria-modal="true"] overlay -> Escape must defer and leave toast visible
+  const modal = h("div", {
+    role: "dialog",
+    "aria-modal": "true",
+    text: "Modal",
+  });
+  document.body.append(modal);
+  const blockedByModal = dispatchWindowKeyDown("Escape");
+  assert.equal(blockedByModal.defaultPrevented, false);
+  assert.equal(
+    toast.hidden,
+    false,
+    "toast stays visible while an aria-modal overlay is open",
+  );
+  assert.equal(scrollEl.classList.contains("has-prefs-toast"), true);
+  modal.remove();
+
+  // 2) Open Command Palette via Ctrl+K -> Escape must defer to palette
+  dispatchWindowKeyDown("k", { ctrlKey: true });
+  await settle();
+  const paletteScrim = document.body.querySelector(".hub-palette-scrim");
+  assert.ok(paletteScrim, "command palette opened");
+  const blockedByPalette = dispatchWindowKeyDown("Escape");
+  assert.equal(blockedByPalette.defaultPrevented, false);
+  assert.equal(
+    toast.hidden,
+    false,
+    "toast stays visible while Command Palette is open",
+  );
+  // Close palette by clicking scrim, then Escape dismisses toast
+  paletteScrim.fire("click");
+  await flush();
+  const dismissBtn = toast.querySelector('[data-prefs-dismiss="true"]');
+  dismissBtn.focus();
+  const escAfterOverlays = dispatchWindowKeyDown("Escape");
+  assert.equal(escAfterOverlays.defaultPrevented, true);
+  assert.equal(
+    toast.hidden,
+    true,
+    "next Escape after overlays close dismisses toast",
+  );
+  assert.equal(scrollEl.classList.contains("has-prefs-toast"), false);
+  assert.equal(document.activeElement, enabledToggle);
+
+  // 3) Navigating away clears toast and .has-prefs-toast without restoring focus to old trigger
+  enabledToggle.focus();
+  enabledToggle.fire("click");
+  await flush();
+  assert.equal(toast.hidden, false);
+  const navBtn = toast.querySelector('[data-prefs-dismiss="true"]');
+  navBtn.focus();
+  hub.navigate("kanban");
+  await flush();
+  assert.equal(toast.hidden, true);
+  assert.equal(scrollEl.classList.contains("has-prefs-toast"), false);
+  assert.notEqual(
+    document.activeElement,
+    enabledToggle,
+    "page navigation clears toast without restoring focus to previous page trigger",
+  );
 
   assert.deepEqual(unhandledRejections, []);
   hubRoot.remove();
