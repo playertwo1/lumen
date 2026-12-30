@@ -46,6 +46,14 @@ import type { HubContext } from "../shell";
 import { createDraftRecoveryStrip, hubDrafts } from "../drafts";
 import { glowCard } from "../hero";
 import {
+  applyWikilinkCompletion,
+  detectWikilinkTrigger,
+  measureTextareaCaret,
+  normalizeWikilinkKey,
+  parseWikilinkSegments,
+  type WikilinkTrigger,
+} from "../wikilinks";
+import {
   button,
   contextualButton,
   createInlineConfirmScope,
@@ -470,7 +478,21 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   };
 
   const applyUpdatedNote = (updated: Note) => {
+    const prevLinked = fullNotes.get(updated.id)?.linkedNoteIds ?? [];
+    const nextLinked = updated.linkedNoteIds ?? [];
+    const linksChanged =
+      prevLinked.length !== nextLinked.length ||
+      prevLinked.some((id, idx) => nextLinked[idx] !== id);
     mergeNoteIntoState(updated.id, updated);
+    if (linksChanged) {
+      noteRelations.delete(updated.id);
+      for (const targetId of new Set([...prevLinked, ...nextLinked])) {
+        noteRelations.delete(targetId);
+      }
+      if (!left && selected === updated.id) {
+        void loadSelectedNote(updated.id);
+      }
+    }
     if (!left) {
       drawList(false, [updated.id]);
       drawDetail();
@@ -1334,7 +1356,17 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
+  const quickTextField = h("div", { class: "notes-wikilink-field" }, quickText);
+  const quickWikilinkAc = attachWikilinkAutocomplete({
+    textarea: quickText,
+    host: quickTextField,
+    onValueChange: () => {
+      onQuickInput();
+    },
+  });
+
   quickText.addEventListener("keydown", (e) => {
+    if (quickWikilinkAc.handleKeydown(e)) return;
     if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
       e.preventDefault();
       void saveQuickIdea();
@@ -1536,7 +1568,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     ),
     draftStripEl,
     quickTitle,
-    quickText,
+    quickTextField,
     saveBtn,
   );
 
@@ -4086,6 +4118,414 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       .replace(/\.$/, "");
   }
 
+  let wikilinkCreateBusy = false;
+
+  function findNoteByWikilinkTarget(target: string): NoteSummary | null {
+    const key = normalizeWikilinkKey(target);
+    if (!key) return null;
+    for (const candidate of state.notes) {
+      if (candidate.deletedAt != null) continue;
+      if (normalizeWikilinkKey(candidate.title || "") === key) {
+        return candidate;
+      }
+    }
+    return null;
+  }
+
+  async function openOrCreateWikilinkNote(
+    sourceNoteId: string,
+    targetTitle: string,
+  ): Promise<void> {
+    const cleanTitle = targetTitle.trim();
+    if (!cleanTitle) return;
+    const existing = findNoteByWikilinkTarget(cleanTitle);
+    if (existing) {
+      openLinkedNote(existing.id);
+      return;
+    }
+    if (wikilinkCreateBusy) return;
+    wikilinkCreateBusy = true;
+    actionError = "";
+    try {
+      const created = await FlowBridge.createTextNote(cleanTitle, cleanTitle);
+      if (left || !created?.id) return;
+      mergeNoteIntoState(created.id, created);
+      if (sourceNoteId && sourceNoteId !== created.id) {
+        try {
+          const updatedSource = await FlowBridge.linkNote(
+            sourceNoteId,
+            created.id,
+          );
+          if (!left) {
+            mergeNoteIntoState(sourceNoteId, updatedSource);
+            noteRelations.delete(sourceNoteId);
+            noteRelations.delete(created.id);
+          }
+        } catch {
+          // A nota foi criada; se o vínculo automático falhar, ainda abrimos a nota.
+        }
+      }
+      openLinkedNote(created.id);
+      announce(`Nota "${created.title}" criada e vinculada.`, {
+        politeness: "polite",
+      });
+    } catch (err) {
+      if (!left) {
+        actionError = userErrorText(
+          err,
+          "Não foi possível criar a nota vinculada.",
+          { context: "hub.notes.wikilinkCreate" },
+        );
+        drawDetail();
+      }
+    } finally {
+      wikilinkCreateBusy = false;
+    }
+  }
+
+  function renderTextWithWikilinks(
+    text: string,
+    currentNote: Note,
+  ): (Node | string)[] {
+    const segments = parseWikilinkSegments(text);
+    if (!segments.some((s) => s.kind === "wikilink")) {
+      return [text];
+    }
+    return segments.map((seg) => {
+      if (seg.kind === "text") return seg.text;
+      const resolved = findNoteByWikilinkTarget(seg.target);
+      const label = seg.alias ?? seg.target;
+      const pill = h(
+        "button",
+        {
+          type: "button",
+          class: resolved
+            ? "notes-wikilink-pill resolved"
+            : "notes-wikilink-pill unresolved",
+          "data-wikilink-target": seg.target,
+          "data-wikilink-resolved": resolved ? "true" : "false",
+          "aria-label": resolved
+            ? `Abrir nota ${resolved.title || seg.target}`
+            : `Criar e abrir nota ${seg.target}`,
+          title: resolved
+            ? `Abrir "${resolved.title || seg.target}"`
+            : `Criar nota "${seg.target}"`,
+        },
+        ...(resolved
+          ? [icon("link"), h("span", { text: label })]
+          : [h("span", { text: label })]),
+      ) as HTMLButtonElement;
+      pill.addEventListener("click", (e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (resolved) {
+          openLinkedNote(resolved.id);
+        } else {
+          void openOrCreateWikilinkNote(currentNote.id, seg.target);
+        }
+      });
+      return pill;
+    });
+  }
+
+  interface WikilinkAutocompleteHandle {
+    handleKeydown: (e: KeyboardEvent) => boolean;
+    close: () => void;
+    destroy: () => void;
+  }
+
+  function attachWikilinkAutocomplete(opts: {
+    textarea: HTMLTextAreaElement;
+    host: HTMLElement;
+    excludeNoteId?: string | null;
+    onValueChange: (nextValue: string) => void;
+  }): WikilinkAutocompleteHandle {
+    const { textarea, host, excludeNoteId = null, onValueChange } = opts;
+    const popover = h("div", {
+      class: "notes-wikilink-popover",
+    });
+    popover.hidden = true;
+    popover.setAttribute("hidden", "");
+
+    const listEl = h("div", {
+      class: "notes-wikilink-list",
+    });
+    popover.append(listEl);
+    host.append(popover);
+
+    const listbox = wireListbox({
+      listbox: listEl,
+      input: textarea,
+      label: "Sugestões de notas",
+      expanded: false,
+      autocomplete: "list",
+      optionIdPrefix: "notes-wikilink-opt",
+    });
+
+    type AcAction =
+      | { kind: "existing"; note: NoteSummary }
+      | { kind: "create"; title: string };
+
+    let open = false;
+    let currentTrigger: WikilinkTrigger | null = null;
+    let activeIdx = 0;
+    let optionButtons: HTMLButtonElement[] = [];
+    let optionActions: AcAction[] = [];
+
+    const close = () => {
+      if (!open) return;
+      open = false;
+      currentTrigger = null;
+      activeIdx = 0;
+      optionButtons = [];
+      optionActions = [];
+      popover.hidden = true;
+      popover.setAttribute("hidden", "");
+      listbox.setExpanded(false);
+      listbox.setActiveOption(null);
+    };
+
+    const selectAction = (action: AcAction) => {
+      if (!currentTrigger) return;
+      const title =
+        action.kind === "existing"
+          ? action.note.title?.trim() || t("(no title)")
+          : action.title;
+      const completed = applyWikilinkCompletion(
+        textarea.value,
+        currentTrigger,
+        title,
+      );
+      textarea.value = completed.value;
+      if (typeof textarea.setSelectionRange === "function") {
+        textarea.setSelectionRange(completed.caret, completed.caret);
+      } else {
+        textarea.selectionStart = completed.caret;
+        textarea.selectionEnd = completed.caret;
+      }
+      onValueChange(completed.value);
+      close();
+      textarea.focus?.();
+
+      if (action.kind === "create" && !findNoteByWikilinkTarget(title)) {
+        void FlowBridge.createTextNote(title, title)
+          .then((created) => {
+            if (!left && created?.id) {
+              mergeNoteIntoState(created.id, created);
+              drawList(false, [created.id]);
+            }
+          })
+          .catch(() => {
+            // Mantém [[title]] no texto; ao salvar, o pill pontilhado permite criar depois.
+          });
+      }
+    };
+
+    const refresh = () => {
+      const caret =
+        typeof textarea.selectionStart === "number"
+          ? textarea.selectionStart
+          : textarea.value.length;
+      const trigger = detectWikilinkTrigger(textarea.value, caret);
+      if (!trigger) {
+        close();
+        return;
+      }
+      currentTrigger = trigger;
+      const rawQuery = trigger.query.trim();
+      const words = foldSearch(rawQuery).split(/\s+/).filter(Boolean);
+      const foldedExact = normalizeWikilinkKey(rawQuery);
+
+      const matches = state.notes
+        .filter((candidate) => {
+          if (candidate.deletedAt != null) return false;
+          if (excludeNoteId && candidate.id === excludeNoteId) return false;
+          if (words.length === 0) return true;
+          const foldedTitle = foldSearch(candidate.title || "");
+          return words.every((w) => foldedTitle.includes(w));
+        })
+        .slice(0, 6);
+
+      const hasExactMatch =
+        foldedExact.length > 0 &&
+        state.notes.some(
+          (n) =>
+            n.deletedAt == null &&
+            normalizeWikilinkKey(n.title || "") === foldedExact,
+        );
+      const showCreate = rawQuery.length > 0 && !hasExactMatch;
+
+      if (matches.length === 0 && !showCreate) {
+        close();
+        return;
+      }
+
+      listEl.replaceChildren();
+      optionButtons = [];
+      optionActions = [];
+
+      const itemsWrap = h("div", { class: "notes-wikilink-items" });
+      for (const candidate of matches) {
+        const idx = optionButtons.length;
+        const dateText = formatShortLinkDate(
+          candidate.startLocal ?? "",
+          candidate.start,
+        );
+        const opt = h(
+          "button",
+          {
+            type: "button",
+            role: "option",
+            tabindex: "-1",
+            class: "notes-wikilink-option",
+            "data-wikilink-option-id": candidate.id,
+          },
+          h("span", {
+            class: "notes-wikilink-option-title",
+            text: candidate.title?.trim() || t("(no title)"),
+          }),
+          dateText
+            ? h("span", {
+                class: "notes-wikilink-option-date",
+                text: dateText,
+              })
+            : "",
+        ) as HTMLButtonElement;
+        const action: AcAction = { kind: "existing", note: candidate };
+        opt.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+        });
+        opt.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          selectAction(action);
+        });
+        opt.addEventListener("mouseenter", () => {
+          activeIdx = idx;
+          listbox.setActiveOption(opt);
+        });
+        optionButtons.push(opt);
+        optionActions.push(action);
+        itemsWrap.append(opt);
+      }
+      if (matches.length > 0) {
+        listEl.append(itemsWrap);
+      }
+
+      if (showCreate) {
+        const idx = optionButtons.length;
+        const createOpt = h(
+          "button",
+          {
+            type: "button",
+            role: "option",
+            tabindex: "-1",
+            class: "notes-wikilink-option notes-wikilink-create",
+            "data-wikilink-create": rawQuery,
+          },
+          h("span", { text: `+ Criar nota "${rawQuery}"` }),
+        ) as HTMLButtonElement;
+        const action: AcAction = { kind: "create", title: rawQuery };
+        createOpt.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+        });
+        createOpt.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          selectAction(action);
+        });
+        createOpt.addEventListener("mouseenter", () => {
+          activeIdx = idx;
+          listbox.setActiveOption(createOpt);
+        });
+        optionButtons.push(createOpt);
+        optionActions.push(action);
+        listEl.append(
+          h(
+            "div",
+            {
+              class:
+                matches.length > 0
+                  ? "notes-wikilink-footer has-divider"
+                  : "notes-wikilink-footer",
+            },
+            createOpt,
+          ),
+        );
+      }
+
+      const coords = measureTextareaCaret(textarea, caret);
+      popover.style.top = `${Math.max(24, coords.top)}px`;
+      popover.style.left = `${Math.max(0, Math.min(coords.left, 260))}px`;
+
+      open = true;
+      popover.hidden = false;
+      popover.removeAttribute("hidden");
+      activeIdx = 0;
+      listbox.setExpanded(true);
+      listbox.syncOptions(0);
+    };
+
+    const onInput = () => refresh();
+    const onClick = () => refresh();
+    const onKeyup = (e: KeyboardEvent) => {
+      if (
+        e.key === "ArrowLeft" ||
+        e.key === "ArrowRight" ||
+        e.key === "Home" ||
+        e.key === "End"
+      ) {
+        refresh();
+      }
+    };
+
+    textarea.addEventListener("input", onInput);
+    textarea.addEventListener("click", onClick);
+    textarea.addEventListener("keyup", onKeyup);
+
+    const handleKeydown = (e: KeyboardEvent): boolean => {
+      if (!open || optionButtons.length === 0) return false;
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        activeIdx = (activeIdx + 1) % optionButtons.length;
+        listbox.setActiveOption(optionButtons[activeIdx]);
+        return true;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        activeIdx =
+          (activeIdx - 1 + optionButtons.length) % optionButtons.length;
+        listbox.setActiveOption(optionButtons[activeIdx]);
+        return true;
+      }
+      if (e.key === "Enter" && !e.ctrlKey && !e.metaKey) {
+        const chosen = optionActions[activeIdx];
+        if (chosen) {
+          e.preventDefault();
+          selectAction(chosen);
+          return true;
+        }
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        close();
+        return true;
+      }
+      return false;
+    };
+
+    const destroy = () => {
+      close();
+      listbox.destroy();
+      textarea.removeEventListener?.("input", onInput);
+      textarea.removeEventListener?.("click", onClick);
+      textarea.removeEventListener?.("keyup", onKeyup);
+      popover.remove?.();
+    };
+
+    return { handleKeydown, close, destroy };
+  }
+
   function openLinkedNote(targetId: string): void {
     selected = targetId;
     showPersonas = false;
@@ -5016,10 +5456,24 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         "aria-label": "Editar resumo",
       }) as HTMLTextAreaElement;
       textarea.value = summaryDraft;
+      const textareaField = h(
+        "div",
+        { class: "notes-wikilink-field" },
+        textarea,
+      );
+      const summaryWikilinkAc = attachWikilinkAutocomplete({
+        textarea,
+        host: textareaField,
+        excludeNoteId: note.id,
+        onValueChange: (val) => {
+          summaryDraft = val;
+        },
+      });
       textarea.addEventListener("input", () => {
         summaryDraft = textarea.value;
       });
-      const commitSummary = () =>
+      const commitSummary = () => {
+        summaryWikilinkAc.close();
         void runInlineEdit(
           () => FlowBridge.updateNoteSummary(note.id, summaryDraft),
           () => {
@@ -5027,13 +5481,16 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             summaryDraft = "";
           },
         );
+      };
       const cancelSummary = () => {
+        summaryWikilinkAc.close();
         editingSummaryNoteId = null;
         summaryDraft = "";
         inlineEditError = "";
         drawDetail();
       };
       textarea.addEventListener("keydown", (e) => {
+        if (summaryWikilinkAc.handleKeydown(e)) return;
         if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
           e.preventDefault();
           commitSummary();
@@ -5046,7 +5503,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         h(
           "div",
           { class: "notes-inline-editor" },
-          textarea,
+          textareaField,
           h(
             "div",
             { class: "notes-inline-actions" },
@@ -5069,11 +5526,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         note.summary ||
         (!hasStructured ? note.lines.map((l) => l.text).join("\n") : "");
       const prose = displayText
-        ? h("p", {
-            class: "notes-summary-prose",
-            text: displayText,
-            title: "Clique para editar o resumo",
-          })
+        ? h(
+            "p",
+            {
+              class: "notes-summary-prose",
+              title: "Clique para editar o resumo",
+            },
+            ...renderTextWithWikilinks(displayText, note),
+          )
         : h("div", {
             class: "hub-note",
             text: busy
@@ -5168,11 +5628,14 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             inlineEditError = "";
             drawDetail();
           };
-          const textEl = h("span", {
-            class: "notes-point-text",
-            text: p,
-            title: "Clique para editar",
-          });
+          const textEl = h(
+            "span",
+            {
+              class: "notes-point-text",
+              title: "Clique para editar",
+            },
+            ...renderTextWithWikilinks(p, note),
+          );
           textEl.addEventListener("click", openPoint);
           const editBtn = iconButton("pencil", "Editar ponto", openPoint);
           editBtn.classList.add("notes-row-edit-btn");
@@ -5688,10 +6151,24 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         "aria-label": "Editar trecho da transcrição",
       }) as HTMLTextAreaElement;
       textarea.value = editingLine.draft;
+      const lineTextareaField = h(
+        "div",
+        { class: "notes-wikilink-field" },
+        textarea,
+      );
+      const lineWikilinkAc = attachWikilinkAutocomplete({
+        textarea,
+        host: lineTextareaField,
+        excludeNoteId: note.id,
+        onValueChange: (val) => {
+          if (editingLine) editingLine.draft = val;
+        },
+      });
       textarea.addEventListener("input", () => {
         if (editingLine) editingLine.draft = textarea.value;
       });
       const commitLine = () => {
+        lineWikilinkAc.close();
         if (!editingLine) return;
         const nextText = editingLine.draft;
         void runInlineEdit(
@@ -5702,11 +6179,13 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         );
       };
       const cancelLine = () => {
+        lineWikilinkAc.close();
         editingLine = null;
         inlineEditError = "";
         drawDetail();
       };
       textarea.addEventListener("keydown", (e) => {
+        if (lineWikilinkAc.handleKeydown(e)) return;
         if (e.key === "Enter" && !e.shiftKey) {
           e.preventDefault();
           commitLine();
@@ -5718,7 +6197,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       saidEl = h(
         "div",
         { class: "notes-inline-editor compact" },
-        textarea,
+        lineTextareaField,
         h(
           "div",
           { class: "notes-inline-actions" },
@@ -5728,12 +6207,16 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       );
       queueMicrotask(() => textarea.focus?.());
     } else {
-      saidEl = h("div", {
-        class:
-          note.status !== "recording" ? "said notes-line-editable" : "said",
-        text: line.text,
-        title: note.status !== "recording" ? "Clique para editar o trecho" : "",
-      });
+      saidEl = h(
+        "div",
+        {
+          class:
+            note.status !== "recording" ? "said notes-line-editable" : "said",
+          title:
+            note.status !== "recording" ? "Clique para editar o trecho" : "",
+        },
+        ...renderTextWithWikilinks(line.text, note),
+      );
       if (note.status !== "recording" && line.id) {
         const openLineEditor = () => {
           editingLine = { noteId: note.id, lineId: line.id, draft: line.text };
@@ -5994,6 +6477,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     olderNotesConfirm.close(false);
     commentDeleteConfirm.close(false);
     document.removeEventListener?.("keydown", onDocumentKeydown);
+    quickWikilinkAc.destroy();
     const quickDraft = getQuickDraft();
     if (quickDraft) {
       hubDrafts.save(NOTES_QUICK_DRAFT_KEY, quickDraft);
