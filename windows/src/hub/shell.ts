@@ -124,6 +124,7 @@ export type PageId =
   | "ajudantes"
   | "computador"
   | "navegacaoWeb"
+  | "quicklinks"
   | "onboarding";
 
 interface PageDef {
@@ -148,6 +149,7 @@ export const FLOW_PAGES: PageDef[] = [
   { id: "styles", icon: "text", title: () => t("Styles") },
   { id: "flowsettings", icon: "sliders", title: () => t("Dictation settings") },
   { id: "personagens", icon: "sparkle", title: () => "Personagens" },
+  { id: "quicklinks", icon: "link", title: () => "Quicklinks" },
 ];
 
 export const NOTCH_PAGES: PageDef[] = [
@@ -276,7 +278,14 @@ export const SIDEBAR_GROUPS: {
   {
     id: "automation",
     title: () => t("Automation"),
-    pages: ["rotinas", "vigia", "ajudantes", "computador", "navegacaoWeb"],
+    pages: [
+      "rotinas",
+      "vigia",
+      "ajudantes",
+      "computador",
+      "navegacaoWeb",
+      "quicklinks",
+    ],
   },
   {
     id: "connections",
@@ -376,6 +385,8 @@ export interface HubNavigationTarget {
   proposalId?: string;
   expandSetup?: boolean;
   focusTestBox?: boolean;
+  quicklinkId?: string;
+  quicklinkMode?: "create" | "edit";
 }
 
 /** Options for `HubContext.setPrefs`. */
@@ -1724,7 +1735,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       togglePalette();
     }
   };
+  const onQuicklinksChanged = () => {
+    palette?.invalidate();
+  };
   window.addEventListener("keydown", onWindowKeyDown);
+  window.addEventListener("lumen:quicklinks-changed", onQuicklinksChanged);
   activeHubPaletteCleanup = () => {
     paletteDisposed = true;
     palette?.destroy();
@@ -1732,6 +1747,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     palettePending = null;
     if (typeof window.removeEventListener === "function") {
       window.removeEventListener("keydown", onWindowKeyDown);
+      window.removeEventListener(
+        "lumen:quicklinks-changed",
+        onQuicklinksChanged,
+      );
     }
   };
 
