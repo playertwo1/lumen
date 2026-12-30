@@ -1,7 +1,11 @@
 // Anotador: captura de ideias e pensamentos por voz (microfone) ou texto rápido,
 // com resumo pelo provedor ativo e comentários das personas configuradas.
 
-import { redrawPreservingFocus, wireListbox } from "../../views/a11y";
+import {
+  isBlockedByOpenOverlay,
+  redrawPreservingFocus,
+  wireListbox,
+} from "../../views/a11y";
 import {
   disclosureButton,
   h,
@@ -1621,6 +1625,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         onConfirm: () => {
           void reportActionError(
             FlowBridge.emptyNoteTrash().then(() => {
+              if (left) return;
+              const shouldRestore = shouldRestoreTrashFocus(trashUtilityEl);
               state.notes = state.notes.filter((n) => n.deletedAt == null);
               for (const [id, cached] of fullNotes.entries()) {
                 if (cached.deletedAt != null) fullNotes.delete(id);
@@ -1629,6 +1635,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
               if (view === "trash") selected = null;
               drawList();
               drawDetail();
+              restoreFocusAfterTrashAction(shouldRestore);
+              announce("Lixeira esvaziada.", { politeness: "polite" });
             }),
           );
         },
@@ -3195,6 +3203,50 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     target?.focus?.();
   }
 
+  function isConnectedToPageOrBody(el: Element): boolean {
+    let cur: Node | null = el;
+    while (cur) {
+      if (cur === page || cur === document.body) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
+
+  function shouldRestoreTrashFocus(container: HTMLElement): boolean {
+    if (typeof document === "undefined") return false;
+    const active = document.activeElement;
+    if (!active || active === document.body) return true;
+    if (container.contains(active)) return true;
+    return !isConnectedToPageOrBody(active);
+  }
+
+  function restoreFocusAfterTrashAction(shouldRestore: boolean): void {
+    if (left || !shouldRestore) return;
+    if (selected) {
+      focusDetailHeading();
+      return;
+    }
+    const emptyStateBtn =
+      (itemsWrap.querySelector(".hub-btn") as HTMLElement | null) ??
+      (itemsWrap.querySelectorAll("button")[0] as HTMLElement | undefined) ??
+      null;
+    if (emptyStateBtn && typeof emptyStateBtn.focus === "function") {
+      emptyStateBtn.focus();
+      return;
+    }
+    if (filterControlsMounted) {
+      const tabTarget =
+        (view === "trash" ? viewButtons[3] : viewButtons[1]) ??
+        viewButtons[3] ??
+        viewButtons[1];
+      if (tabTarget && typeof tabTarget.focus === "function") {
+        tabTarget.focus();
+        return;
+      }
+    }
+    quickText.focus?.();
+  }
+
   function focusLinkTriggerOrHeading(): void {
     const trigger = detail.querySelector(
       '[data-focus-key="notes-link-trigger"]',
@@ -3241,7 +3293,11 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
         selected &&
         !(fullNotes.has(selected) && noteRelations.has(selected))
       ) {
-        void loadSelectedNote(selected);
+        void loadSelectedNote(selected).finally(() => {
+          if (!left) announce("Nota restaurada.", { politeness: "polite" });
+        });
+      } else {
+        announce("Nota restaurada.", { politeness: "polite" });
       }
     } catch (err) {
       if (left) return;
@@ -3553,19 +3609,42 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             onConfirm: () => {
               reportActionError(
                 FlowBridge.purgeNote(noteId).then(() => {
+                  if (left) return;
+                  const shouldRestore = shouldRestoreTrashFocus(detail);
                   if (noteUndo?.id === noteId) noteUndo = null;
                   mergeNoteIntoState(noteId, null);
                   if (selected === noteId) {
                     const remaining = notesForView(state.notes, view);
                     selected = remaining[0]?.id ?? null;
                   }
+                  const nextSelected = selected;
                   drawList();
                   drawDetail();
+                  restoreFocusAfterTrashAction(shouldRestore);
                   if (
-                    selected &&
-                    !(fullNotes.has(selected) && noteRelations.has(selected))
+                    nextSelected &&
+                    !(
+                      fullNotes.has(nextSelected) &&
+                      noteRelations.has(nextSelected)
+                    )
                   ) {
-                    void loadSelectedNote(selected);
+                    void loadSelectedNote(nextSelected).finally(() => {
+                      if (left) return;
+                      if (
+                        shouldRestore &&
+                        selected === nextSelected &&
+                        shouldRestoreTrashFocus(detail)
+                      ) {
+                        focusDetailHeading();
+                      }
+                      announce("Nota excluída permanentemente.", {
+                        politeness: "polite",
+                      });
+                    });
+                  } else {
+                    announce("Nota excluída permanentemente.", {
+                      politeness: "polite",
+                    });
                   }
                 }),
               );
@@ -5879,6 +5958,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
   });
   const onDocumentKeydown = (e: KeyboardEvent) => {
     if (e.defaultPrevented || !noteUndo || undoBusy) return;
+    if (isBlockedByOpenOverlay(page)) return;
     const activeEl =
       typeof document !== "undefined" ? document.activeElement : null;
     if (isEditableFocusTarget(e.target) || isEditableFocusTarget(activeEl)) {
