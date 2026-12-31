@@ -3416,7 +3416,7 @@ mod tests {
         assert!(seeded[0].is_primary_companion);
         assert_eq!(
             seeded[0].avatar.as_deref(),
-            Some("asset://characters/socio_tecnico.png")
+            Some("asset://characters/socio_tecnico.webp")
         );
         assert!(seeded[0].first_message.is_some());
         assert!(seeded[0].post_history_instructions.is_some());

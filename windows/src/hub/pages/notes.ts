@@ -150,12 +150,18 @@ export function resolvePersonaAvatar(avatar?: string | null): string | null {
   const value = avatar?.trim();
   if (!value) return null;
   if (value.startsWith("asset://characters/")) {
-    const file = value.slice("asset://characters/".length);
+    const file = value
+      .slice("asset://characters/".length)
+      .replace(/\.png$/i, ".webp");
     return file ? `/characters/${file}` : null;
   }
   if (
-    (value.startsWith("/characters/") &&
-      value.length > "/characters/".length) ||
+    value.startsWith("/characters/") &&
+    value.length > "/characters/".length
+  ) {
+    return value.replace(/\.png$/i, ".webp");
+  }
+  if (
     value.startsWith("https://") ||
     value.startsWith("http://") ||
     value.startsWith("data:image/")

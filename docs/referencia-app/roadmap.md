@@ -1,6 +1,6 @@
 # Lumen reduzido: roadmap em fatias
 
-**Data:** 2026-12-28 · **Estado:** aprovado pelo dono em 2026-12-28; F0 a F4 concluídas, F5 pronta para iniciar.
+**Data:** 2026-12-28 · **Estado:** aprovado pelo dono em 2026-12-28; F0 a F5 concluídas, F6 pronta para iniciar.
 
 As telas de referência estão em `imagens/`, as animações em `animacoes/`, e o `index.html` abre tudo navegável. São direção visual com dados inventados, não código do app.
 

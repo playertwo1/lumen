@@ -49,8 +49,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../target/release/coucou-hook.exe": "coucou-hook.exe",
-      "../target/release/lumen-firefox-host.exe": "lumen-firefox-host.exe"
+      "../target/release/coucou-hook.exe": "coucou-hook.exe"
     },
     "copyright": "© Louis Raille",
     "category": "DeveloperTool",

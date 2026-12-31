@@ -61,12 +61,8 @@ cpal = "0.18"
 # (mail/pdf.rs), as the Mac does with PDFKit; Windows has no PDF library of its own. MIT, pure
 # Rust, default features (clock, rayon) off.
 lopdf = { version = "0.46", default-features = false }
-# The clipboard history shows a small preview of each copied picture and turns a Windows bitmap into a PNG
-# (clipboard/image.rs). Already in the tree through tauri; MIT/Apache-2.0.
-png = "0.17"
-
 # The settings backup (backup.rs) and WhatsApp GOWA installer (whatsapp/archive.rs) use .zip: reading and writing
-# with the DEFLATE that flate2 (already in the tree through lopdf and png) provides. Default features off:
+# with the DEFLATE that flate2 (already in the tree through lopdf) provides. Default features off:
 # no encryption, bzip2, zstd, xz or lzma (zopfli comes with `deflate`). MIT.
 zip = { version = "2", default-features = false, features = ["deflate"] }
 

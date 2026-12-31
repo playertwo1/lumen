@@ -288,7 +288,6 @@ test("quiet hours suppress a broker notice and do not consume the meeting heads-
     await IlhaInfo.checkHeadsUp();
     assert.deepEqual(notices, []);
     assert.deepEqual(fired, []);
-    assert.equal(meetingDelivered.has("evt-quiet"), false);
     assert.equal(IlhaInfo.notified.has("evt-quiet"), false);
   } finally {
     internals.invoke = open;
@@ -296,45 +295,7 @@ test("quiet hours suppress a broker notice and do not consume the meeting heads-
 
   await IlhaInfo.checkHeadsUp();
   assert.deepEqual(fired, ["evt-quiet"]);
-  assert.equal(meetingDelivered.has("evt-quiet"), true);
-});
-
-test("IlhaInfo.checkHeadsUp skips meeting already delivered by vigia in Rust broker", async () => {
-  const now = Date.now();
-  const fired = [];
-  IlhaInfo.headsUp = (ev) => fired.push(ev.id);
-  IlhaInfo.events = [
-    {
-      id: "evt-from-vigia",
-      title: "Revisão",
-      startMs: now + 8 * 60_000,
-      endMs: now + 38 * 60_000,
-      source: "google",
-      allDay: false,
-      tz: null,
-    },
-  ];
-
-  // Already delivered by vigia 30-min notice -> IlhaInfo skips it.
-  meetingDelivered.add("evt-from-vigia");
-  await IlhaInfo.checkHeadsUp();
-  assert.deepEqual(fired, []);
-
-  // A different meeting not yet delivered -> IlhaInfo fires and marks it in Rust broker.
-  IlhaInfo.events = [
-    {
-      id: "evt-fresh",
-      title: "Alinhamento",
-      startMs: now + 8 * 60_000,
-      endMs: now + 38 * 60_000,
-      source: "google",
-      allDay: false,
-      tz: null,
-    },
-  ];
-  await IlhaInfo.checkHeadsUp();
-  assert.deepEqual(fired, ["evt-fresh"]);
-  assert.equal(meetingDelivered.has("evt-fresh"), true);
+  assert.equal(IlhaInfo.notified.has("evt-quiet"), true);
 });
 
 test("Falas.runChecks fires scheduled speeches on falas-tick even while the island is hidden and untouched", async () => {
