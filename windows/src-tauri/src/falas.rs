@@ -137,6 +137,7 @@ const PREFIXOS_RETRATO: &[&str] = &[
     "conversas:",
     "promessas em aberto:",
     "promessas:",
+    "e-mails no quadro:",
     "e-mails nao lidos:",
     "e-mails:",
     "notas para revisar:",
@@ -437,15 +438,28 @@ pub fn ler_resposta_com_acao(raw: &str) -> LeituraComAcao {
     }
 }
 
+const NATIVE_MAIL_ID_PREFIX: &str = "em-";
+
+fn is_canonical_hex16(id: &str) -> bool {
+    id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 fn is_canonical_mail_card_id(id: &str) -> bool {
     id.strip_prefix(crate::mail::cartoes::ID_PREFIX)
-        .is_some_and(|hex| {
-            hex.len() == 16 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
-        })
+        .is_some_and(is_canonical_hex16)
+}
+
+fn is_canonical_native_mail_id(id: &str) -> bool {
+    id.strip_prefix(NATIVE_MAIL_ID_PREFIX)
+        .is_some_and(is_canonical_hex16)
+}
+
+fn is_canonical_mail_target_id(id: &str) -> bool {
+    is_canonical_mail_card_id(id) || is_canonical_native_mail_id(id)
 }
 
 fn is_canonical_whatsapp_card_id(id: &str) -> bool {
-    id.len() == 16 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    is_canonical_hex16(id)
 }
 
 fn norm_fold_pt(s: &str) -> String {
@@ -470,12 +484,72 @@ fn norm_mail_subject(s: &str) -> String {
     folded
 }
 
-/// Resolve o `mail-<16-hex>` canônico para `AcaoProposta::RascunhoEmail` contra os cartões
-/// elegíveis da conta pessoal (`mail::cartoes::eligible`), por ID exato ou por correspondência
-/// única de remetente + assunto normalizados com `text_fold::fold_pt`.
+fn native_sender_matches(name: &str, address: &str, target_sender: &str) -> bool {
+    let folded_name = norm_fold_pt(name);
+    let folded_addr = norm_fold_pt(address);
+    let folded_display = norm_fold_pt(&crate::mail::nativo::followup::display_recipient(
+        name, address,
+    ));
+    (!folded_name.is_empty() && folded_name == target_sender)
+        || (!folded_addr.is_empty() && folded_addr == target_sender)
+        || (!folded_display.is_empty() && folded_display == target_sender)
+}
+
+fn resolve_native_mail_thread_id(
+    native: &crate::mail::nativo::followup::PersonalMailSnapshot,
+    target_sender: &str,
+    target_subject: &str,
+) -> Option<String> {
+    let mut matched: Option<String> = None;
+    let mut consider = |id: &str, name: &str, address: &str, subject: &str| -> bool {
+        if !is_canonical_native_mail_id(id) {
+            return true;
+        }
+        if !native_sender_matches(name, address, target_sender)
+            || norm_mail_subject(subject) != target_subject
+        {
+            return true;
+        }
+        match matched.as_deref() {
+            Some(existing) if existing == id => true,
+            Some(_) => false,
+            None => {
+                matched = Some(id.to_string());
+                true
+            }
+        }
+    };
+    for followup in &native.followups {
+        if !consider(
+            &followup.id_opaco,
+            &followup.recipient_name,
+            &followup.recipient_address,
+            &followup.subject,
+        ) {
+            return None;
+        }
+    }
+    for sent in &native.sent {
+        if !consider(
+            &sent.thread_opaque_id,
+            &sent.recipient_name,
+            &sent.recipient_address,
+            &sent.subject,
+        ) {
+            return None;
+        }
+    }
+    matched
+}
+
+/// Resolve o identificador canônico (`mail-<16-hex>` de cartão elegível ou `em-<16-hex>` de
+/// conversa nativa pessoal) para `AcaoProposta::RascunhoEmail`, preferindo cartões elegíveis
+/// da conta pessoal (`mail::cartoes::eligible`) e recorrendo a correspondência única no snapshot
+/// de e-mail pessoal nativo (`PersonalMailSnapshot`).
 pub fn resolve_mail_card_id_in(
     items: &[crate::mail::classify::Item],
     km: &crate::mail::store::KanbanMail,
+    native: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
     destino: &str,
     assunto: &str,
 ) -> Option<String> {
@@ -493,6 +567,15 @@ pub fn resolve_mail_card_id_in(
             return None;
         }
         return Some(crate::mail::cartoes::card_id(&first.message));
+    }
+    if is_canonical_native_mail_id(trimmed_destino) {
+        let snap = native?;
+        let exists = snap.followups.iter().any(|f| f.id_opaco == trimmed_destino)
+            || snap
+                .sent
+                .iter()
+                .any(|m| m.thread_opaque_id == trimmed_destino);
+        return exists.then(|| trimmed_destino.to_string());
     }
 
     let target_sender = norm_fold_pt(trimmed_destino);
@@ -517,7 +600,11 @@ pub fn resolve_mail_card_id_in(
         }
         matched = Some(id);
     }
-    matched
+    if matched.is_some() {
+        return matched;
+    }
+
+    native.and_then(|snap| resolve_native_mail_thread_id(snap, &target_sender, &target_subject))
 }
 
 /// Resolve o `kanban::card_id` canônico (16 hex) para `AcaoProposta::RascunhoWhatsapp` contra as
@@ -587,9 +674,12 @@ fn resolve_acao_target(acao: &AcaoProposta) -> Option<String> {
         }
         AcaoProposta::RascunhoEmail {
             destino, assunto, ..
-        } => crate::mail::quadro::with_classified(|items, km| {
-            resolve_mail_card_id_in(items, km, destino, assunto)
-        }),
+        } => {
+            let native = crate::mail::nativo::followup::cached_snapshot();
+            crate::mail::quadro::with_classified(|items, km| {
+                resolve_mail_card_id_in(items, km, native.as_ref(), destino, assunto)
+            })
+        }
     }
 }
 
@@ -659,7 +749,7 @@ pub fn spec_from_acao(
             assunto,
             rascunho,
         } => {
-            let mail_card_id = resolved_id.filter(|id| is_canonical_mail_card_id(id))?;
+            let mail_card_id = resolved_id.filter(|id| is_canonical_mail_target_id(id))?;
             Some(PreparedActionSpec {
                 idempotency_key: key,
                 source: ActionSource::ScheduledCheck,
@@ -915,6 +1005,19 @@ pub fn escolher_motor(engines: Engines) -> Result<Engine, SemMotor> {
 
 // ── O comando ─────────────────────────────────────────────────────────────────
 
+fn preparar_contexto_e_memoria_checagem(
+    instrucao: &str,
+    contexto: &str,
+) -> (Option<String>, String) {
+    let consulta_memoria = consulta_memoria_checagem(instrucao, contexto);
+    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
+    let contexto_para_resumo = match memoria.as_deref() {
+        Some(bloco) => format!("{contexto}\n{bloco}"),
+        None => contexto.to_string(),
+    };
+    (memoria, contexto_para_resumo)
+}
+
 /// Roda a instrução `id` com o retrato que a ilha montou. `dia` é o dia local (`aaaa-mm-dd`) e `agora`,
 /// a hora em palavras ("quinta, 10/12, 08:00").
 #[tauri::command]
@@ -956,13 +1059,9 @@ pub async fn falas_instrucao_rodar(
     let Some(instrucao) = instrucao else {
         return Resultado::fim("desligada");
     };
-    let consulta_memoria = consulta_memoria_checagem(&instrucao.texto, &contexto);
-    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
     // Retrato vazio ou igual ao da última chamada que respondeu: nada novo, sem chamar nem contar (L-MB1).
-    let contexto_para_resumo = match memoria.as_deref() {
-        Some(bloco) => format!("{contexto}\n{bloco}"),
-        None => contexto.clone(),
-    };
+    let (memoria, contexto_para_resumo) =
+        preparar_contexto_e_memoria_checagem(&instrucao.texto, &contexto);
     let r = resumo(&instrucao.texto, &contexto_para_resumo);
     if let Some(fim) = pular_antes_do_modelo(&uso, &instrucao.id, &r, &contexto) {
         return Resultado::fim(fim);
@@ -1555,6 +1654,55 @@ mod tests {
     }
 
     #[test]
+    fn checagem_agendada_suprime_memoria_pessoal_em_modo_privado_e_retoma_ao_desligar() {
+        use crate::proativo::memoria::{Duracao, Memoria, Origem};
+
+        let item = Memoria {
+            id: "falas-priv-1".into(),
+            fonte: "hub".into(),
+            categoria: "contato".into(),
+            sujeito: "Carla Mendes".into(),
+            valor: "avisar apenas urgências de prazo".into(),
+            origem: Origem::Declarado,
+            duracao: Duracao::Temporaria,
+            criada_ms: 1_800_000_000_000,
+            valida_ate_ms: None,
+            certeza: 100,
+            sensivel: false,
+            ambigua: false,
+            confirmada: true,
+            correcao_explicita: false,
+            dias_distintos: 1,
+        };
+        let _cache = crate::proativo::memoria_hub::recall_cache_test_guard(vec![item]);
+        let mut privado = crate::proativo::silencio::privado_test_guard(false);
+
+        let instrucao = "Me avise se Carla Mendes responder.";
+        let contexto = "Conversas esperando resposta: Carla Mendes (Aguardando retorno)";
+
+        let (mem_antes, ctx_antes) = preparar_contexto_e_memoria_checagem(instrucao, contexto);
+        assert!(mem_antes.is_some());
+        assert!(ctx_antes.contains("<memoria_pessoal>"));
+        let prompt_antes =
+            user_prompt_com_memoria(instrucao, contexto, "09:00", mem_antes.as_deref());
+        assert!(prompt_antes.contains("<memoria_pessoal>"));
+        assert!(prompt_antes.contains("avisar apenas urgências de prazo"));
+
+        privado.set(true);
+        let (mem_privado, ctx_privado) = preparar_contexto_e_memoria_checagem(instrucao, contexto);
+        assert!(mem_privado.is_none());
+        assert_eq!(ctx_privado, contexto);
+        let prompt_privado =
+            user_prompt_com_memoria(instrucao, contexto, "09:00", mem_privado.as_deref());
+        assert!(!prompt_privado.contains("<memoria_pessoal>"));
+        assert!(!prompt_privado.contains("avisar apenas urgências de prazo"));
+
+        privado.set(false);
+        let (mem_depois, _) = preparar_contexto_e_memoria_checagem(instrucao, contexto);
+        assert!(mem_depois.is_some());
+    }
+
+    #[test]
     fn consulta_memoria_checagem_recalls_contact_from_retrato_and_keeps_dedup_deterministic() {
         use crate::proativo::memoria::{Duracao, Memoria, Origem};
         use crate::proativo::memoria_hub::{
@@ -1787,40 +1935,50 @@ Notas: sem leitura";
 
         // 1) Correspondência única por remetente e assunto normalizados (acentos, caixa e prefixo Re:).
         assert_eq!(
-            resolve_mail_card_id_in(&items, &km, "  banco acao ", "Re: fatura disponivel"),
+            resolve_mail_card_id_in(&items, &km, None, "  banco acao ", "Re: fatura disponivel"),
             Some(expected_id.clone())
         );
 
         // 2) Correspondência única por endereço de e-mail e assunto.
         assert_eq!(
-            resolve_mail_card_id_in(&items, &km, "BANCO@sintetico.test", "Fatura disponível"),
+            resolve_mail_card_id_in(
+                &items,
+                &km,
+                None,
+                "BANCO@sintetico.test",
+                "Fatura disponível"
+            ),
             Some(expected_id.clone())
         );
 
         // 3) Correspondência por ID canônico mail-<16-hex> exato.
         assert_eq!(
-            resolve_mail_card_id_in(&items, &km, &expected_id, "Qualquer assunto"),
+            resolve_mail_card_id_in(&items, &km, None, &expected_id, "Qualquer assunto"),
             Some(expected_id.clone())
         );
 
         // 4) Cartão de conta não pessoal nunca resolve (nem por texto, nem por ID exato).
         assert_eq!(
-            resolve_mail_card_id_in(&items, &km, "Equipe Trabalho", "Relatório Mensal"),
+            resolve_mail_card_id_in(&items, &km, None, "Equipe Trabalho", "Relatório Mensal"),
             None
         );
-        assert_eq!(resolve_mail_card_id_in(&items, &km, &work_id, ""), None);
+        assert_eq!(
+            resolve_mail_card_id_in(&items, &km, None, &work_id, ""),
+            None
+        );
 
         // 5) Categoria fora de ACTION_CATEGORIES (promocao) é ignorada.
         assert_eq!(
-            resolve_mail_card_id_in(&items, &km, "Loja Sintetica", "Oferta do dia"),
+            resolve_mail_card_id_in(&items, &km, None, "Loja Sintetica", "Oferta do dia"),
             None
         );
 
-        // 6) Sem conta pessoal configurada, nada resolve.
+        // 6) Sem conta pessoal configurada, nada resolve no quadro.
         assert_eq!(
             resolve_mail_card_id_in(
                 &items,
                 &KanbanMail::default(),
+                None,
                 "Banco Ação",
                 "Fatura Disponível"
             ),
@@ -1829,7 +1987,7 @@ Notas: sem leitura";
 
         // 7) Remetente/assunto ausentes retornam None.
         assert_eq!(
-            resolve_mail_card_id_in(&items, &km, "Desconhecido", "Fatura Disponível"),
+            resolve_mail_card_id_in(&items, &km, None, "Desconhecido", "Fatura Disponível"),
             None
         );
 
@@ -1838,7 +1996,13 @@ Notas: sem leitura";
         dup_personal.message.entry_id = "99".into();
         let ambiguous_items = vec![personal_item, dup_personal];
         assert_eq!(
-            resolve_mail_card_id_in(&ambiguous_items, &km, "Banco Ação", "Fatura Disponível"),
+            resolve_mail_card_id_in(
+                &ambiguous_items,
+                &km,
+                None,
+                "Banco Ação",
+                "Fatura Disponível"
+            ),
             None
         );
 
@@ -1875,6 +2039,213 @@ Notas: sem leitura";
             store.mail_card_id(&view.id, t0 + DRAFT_TTL_MS + 1),
             Ok(expected_id)
         );
+    }
+
+    #[test]
+    fn rascunho_email_resolves_native_thread_prefers_board_and_rejects_ambiguous() {
+        use crate::mail::cartoes;
+        use crate::mail::nativo::followup::{
+            thread_opaque_id, EmailFollowUp, PersonalMailSnapshot, SentEmailPreview,
+        };
+        use crate::mail::nativo::Provedor;
+        use crate::mail::store::KanbanMail;
+        use crate::prepared_actions::{PreparedActionStore, PreparedPayload, DRAFT_TTL_MS};
+
+        let mut board_item = cartoes::testing::item(
+            10,
+            "pessoal@sintetico.test",
+            "importante",
+            "manter",
+            "Pedido de confirmação",
+        );
+        board_item.message.sender_name = "Ana Silva".into();
+        board_item.message.address = "ana@sintetico.test".into();
+        board_item.message.subject = "Proposta Comercial".into();
+        let board_id = cartoes::card_id(&board_item.message);
+
+        let km = KanbanMail {
+            personal: Some("pessoal@sintetico.test".into()),
+            ..KanbanMail::default()
+        };
+        let items = vec![board_item.clone()];
+
+        let native_ana_id = thread_opaque_id("0123456789abcdef", "thread-ana");
+        let native_clara_id = thread_opaque_id("0123456789abcdef", "thread-clara");
+        let native_dup_1 = thread_opaque_id("0123456789abcdef", "thread-dup-1");
+        let native_dup_2 = thread_opaque_id("0123456789abcdef", "thread-dup-2");
+        assert!(is_canonical_native_mail_id(&native_ana_id));
+        assert!(is_canonical_native_mail_id(&native_clara_id));
+
+        let native = PersonalMailSnapshot {
+            followups: vec![
+                EmailFollowUp {
+                    id_opaco: native_ana_id.clone(),
+                    entry_id: "gm:0123456789abcdef:m1".into(),
+                    conta_id: "0123456789abcdef".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Ana Silva".into(),
+                    recipient_address: "ana@sintetico.test".into(),
+                    subject: "Proposta Comercial".into(),
+                    sent_ms: 1_700_000_000_000,
+                    elapsed_days: 2,
+                },
+                EmailFollowUp {
+                    id_opaco: native_clara_id.clone(),
+                    entry_id: "gm:0123456789abcdef:m2".into(),
+                    conta_id: "0123456789abcdef".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Clara Mendes".into(),
+                    recipient_address: "clara@sintetico.test".into(),
+                    subject: "Alinhamento Semanal".into(),
+                    sent_ms: 1_700_000_001_000,
+                    elapsed_days: 1,
+                },
+            ],
+            sent: vec![
+                // Mesma conversa de Clara presente também em `sent`: não é ambígua.
+                SentEmailPreview {
+                    thread_opaque_id: native_clara_id.clone(),
+                    msg_opaque_id: "em-0000000000000001".into(),
+                    entry_id: "gm:0123456789abcdef:m2".into(),
+                    conta_id: "0123456789abcdef".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Clara Mendes".into(),
+                    recipient_address: "clara@sintetico.test".into(),
+                    subject: "Re: Alinhamento Semanal".into(),
+                    preview: "Combinado.".into(),
+                    sent_ms: 1_700_000_001_000,
+                    has_attachment: false,
+                },
+                // Duas conversas nativas distintas com mesmo remetente e assunto -> ambíguo.
+                SentEmailPreview {
+                    thread_opaque_id: native_dup_1,
+                    msg_opaque_id: "em-0000000000000002".into(),
+                    entry_id: "gm:0123456789abcdef:m3".into(),
+                    conta_id: "0123456789abcdef".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Diego Souza".into(),
+                    recipient_address: "diego@sintetico.test".into(),
+                    subject: "Contrato".into(),
+                    preview: "Primeiro envio.".into(),
+                    sent_ms: 1_700_000_002_000,
+                    has_attachment: false,
+                },
+                SentEmailPreview {
+                    thread_opaque_id: native_dup_2,
+                    msg_opaque_id: "em-0000000000000003".into(),
+                    entry_id: "gm:0123456789abcdef:m4".into(),
+                    conta_id: "0123456789abcdef".into(),
+                    provedor: Provedor::Gmail,
+                    recipient_name: "Diego Souza".into(),
+                    recipient_address: "diego@sintetico.test".into(),
+                    subject: "Re: Contrato".into(),
+                    preview: "Segundo envio.".into(),
+                    sent_ms: 1_700_000_003_000,
+                    has_attachment: false,
+                },
+            ],
+        };
+
+        // 1) Quando existe cartão elegível no quadro e também conversa nativa, prefere o cartão `mail-<16-hex>`.
+        assert_eq!(
+            resolve_mail_card_id_in(
+                &items,
+                &km,
+                Some(&native),
+                "Ana Silva",
+                "Proposta Comercial"
+            ),
+            Some(board_id)
+        );
+
+        // 2) E-mail pessoal nativo sem cartão no quadro resolve para `em-<16-hex>` (mesmo estando em followups e sent).
+        assert_eq!(
+            resolve_mail_card_id_in(
+                &items,
+                &km,
+                Some(&native),
+                "  clara mendes ",
+                "Re: alinhamento semanal"
+            ),
+            Some(native_clara_id.clone())
+        );
+
+        // 3) Correspondência por ID canônico nativo `em-<16-hex>` exato.
+        assert_eq!(
+            resolve_mail_card_id_in(&items, &km, Some(&native), &native_clara_id, ""),
+            Some(native_clara_id.clone())
+        );
+
+        // 4) ID canônico nativo inexistente no snapshot nunca é fabricado.
+        assert_eq!(
+            resolve_mail_card_id_in(&items, &km, Some(&native), "em-deadbeefdeadbeef", "Assunto"),
+            None
+        );
+
+        // 5) Ambiguidade no snapshot nativo (duas threads distintas) retorna None.
+        assert_eq!(
+            resolve_mail_card_id_in(&items, &km, Some(&native), "Diego Souza", "Contrato"),
+            None
+        );
+
+        // 6) Ambiguidade no quadro nunca faz fallback para o snapshot nativo.
+        let mut dup_board = board_item.clone();
+        dup_board.message.entry_id = "99".into();
+        let ambiguous_board = vec![board_item, dup_board];
+        assert_eq!(
+            resolve_mail_card_id_in(
+                &ambiguous_board,
+                &km,
+                Some(&native),
+                "Ana Silva",
+                "Proposta Comercial"
+            ),
+            None
+        );
+
+        // 7) spec_from_acao aceita `em-<16-hex>` canônico e rejeita formatos inválidos.
+        let acao = AcaoProposta::RascunhoEmail {
+            destino: "Clara Mendes".into(),
+            assunto: "Alinhamento Semanal".into(),
+            rascunho: "Oi Clara, confirmo o horário.".into(),
+        };
+        assert!(spec_from_acao("i1", "Clara escreveu", &acao, "h1", Some("em-short")).is_none());
+        assert!(spec_from_acao(
+            "i1",
+            "Clara escreveu",
+            &acao,
+            "h1",
+            Some("em-ABCDEF0123456789")
+        )
+        .is_none());
+        let spec = spec_from_acao("i1", "Clara escreveu", &acao, "h1", Some(&native_clara_id))
+            .expect("deve gerar spec com em-<16-hex> canônico");
+        match &spec.payload {
+            PreparedPayload::OpenMailDraft { mail_card_id, .. } => {
+                assert_eq!(mail_card_id, &native_clara_id);
+            }
+            other => panic!("payload inesperado: {other:?}"),
+        }
+
+        // Compatível com PreparedActionStore (mail_card_id preservado para abrir_rascunho_thread).
+        let store = PreparedActionStore::new();
+        let t0 = 1_700_000_000_000;
+        let view = store.propose(spec, t0).expect("propose native email check");
+        assert_eq!(
+            store.mail_card_id(&view.id, t0 + DRAFT_TTL_MS + 1),
+            Ok(native_clara_id)
+        );
+    }
+
+    #[test]
+    fn retrato_sem_itens_reconhece_emails_no_quadro() {
+        let vazio = "Agenda de hoje: nada\nE-mails no quadro: nenhum\nE-mails não lidos: nenhum";
+        assert!(retrato_sem_itens(vazio));
+        let sem_leitura = "E-mails no quadro: sem leitura\nE-mails: sem leitura";
+        assert!(retrato_sem_itens(sem_leitura));
+        let com_cartao =
+            "E-mails no quadro: Banco Ação: Fatura Disponível\nE-mails não lidos: nenhum";
+        assert!(!retrato_sem_itens(com_cartao));
     }
 
     #[test]
