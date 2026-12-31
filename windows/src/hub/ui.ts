@@ -320,12 +320,21 @@ export function button(
   kind: "" | "primary" | "danger" | "subtle" = "",
   small = false,
 ): HTMLButtonElement {
-  return h("button", {
+  const el = h("button", {
     type: "button",
     class: ["hub-btn", kind, small ? "small" : ""].filter(Boolean).join(" "),
     text,
-    onclick,
   }) as HTMLButtonElement;
+  el.addEventListener("click", () => {
+    if (
+      el.getAttribute("aria-disabled") === "true" ||
+      el.getAttribute("aria-busy") === "true"
+    ) {
+      return;
+    }
+    onclick();
+  });
+  return el;
 }
 
 export type AsyncActionControl =
@@ -881,7 +890,8 @@ export function toggle(
   el.addEventListener("click", () => {
     if (
       (el as HTMLButtonElement).disabled ||
-      el.getAttribute("aria-disabled") === "true"
+      el.getAttribute("aria-disabled") === "true" ||
+      el.getAttribute("aria-busy") === "true"
     ) {
       return;
     }

@@ -808,27 +808,43 @@ test("checagem manual chama vigia_check_now, desabilita o botão em voo e recupe
       .find("button")
       .find((b) => b.textContent === "Verificar agora");
 
+  checkBtn().focus();
   checkBtn().fire("click");
   await flush();
-  assert.equal(checkBtn().disabled, true);
+  assert.equal(Boolean(checkBtn().disabled), false);
+  assert.equal(checkBtn().getAttribute("aria-disabled"), "true");
   assert.equal(checkBtn().getAttribute("aria-busy"), "true");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "vigia-v1-check",
+  );
   // Segundo clique enquanto em voo não dispara outra chamada.
   checkBtn().fire("click");
   assert.equal(calls.filter((c) => c[0] === "vigia_check_now").length, 1);
 
   resolveCheck();
   await flush();
-  assert.equal(checkBtn().disabled, false);
+  assert.equal(Boolean(checkBtn().disabled), false);
+  assert.equal(checkBtn().getAttribute("aria-disabled"), null);
+  assert.equal(checkBtn().getAttribute("aria-busy"), null);
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "vigia-v1-check",
+  );
   assert.match(page.textContent, /Conferido: nada de novo/);
 
   // Erro na checagem reabilita o botão e exibe o erro.
   shouldFail = true;
   checkBtn().fire("click");
   await flush();
-  assert.equal(checkBtn().disabled, true);
+  assert.equal(Boolean(checkBtn().disabled), false);
+  assert.equal(checkBtn().getAttribute("aria-disabled"), "true");
+  assert.equal(checkBtn().getAttribute("aria-busy"), "true");
   resolveCheck();
   await flush();
-  assert.equal(checkBtn().disabled, false);
+  assert.equal(Boolean(checkBtn().disabled), false);
+  assert.equal(checkBtn().getAttribute("aria-disabled"), null);
+  assert.equal(checkBtn().getAttribute("aria-busy"), null);
   assert.match(page.find(".ac-error")[0].textContent, /integrações pausadas/);
 
   internals.invoke = originalInvoke;
@@ -1763,16 +1779,27 @@ test("saveEdit, add e ações do radar bloqueiam envio duplo e ignoram respostas
     editInput.fire("input");
 
     const saveBtn = () => byFocusKey(page, "vigia-v1-edit-save");
+    saveBtn().focus();
     saveBtn().fire("click");
     saveBtn().fire("click");
     assert.equal(calls.filter((c) => c[0] === "vigia_update").length, 1);
-    assert.equal(saveBtn().disabled, true);
+    assert.equal(Boolean(saveBtn().disabled), false);
+    assert.equal(saveBtn().getAttribute("aria-disabled"), "true");
     assert.equal(saveBtn().getAttribute("aria-busy"), "true");
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-v1-edit-save",
+    );
 
     rejectUpdate("Falha ao atualizar vigia");
     await flush();
-    assert.equal(saveBtn().disabled, false);
+    assert.equal(Boolean(saveBtn().disabled), false);
+    assert.equal(saveBtn().getAttribute("aria-disabled"), null);
     assert.equal(saveBtn().getAttribute("aria-busy"), null);
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-v1-edit-save",
+    );
     assert.match(
       page.find(".ac-error")[0].textContent,
       /Falha ao atualizar vigia/,
@@ -1788,16 +1815,27 @@ test("saveEdit, add e ações do radar bloqueiam envio duplo e ignoram respostas
     targetInput.fire("input");
 
     const addBtn = () => byFocusKey(page, "vigia-add-submit");
+    addBtn().focus();
     addBtn().fire("click");
     addBtn().fire("click");
     assert.equal(calls.filter((c) => c[0] === "vigia_add").length, 1);
-    assert.equal(addBtn().disabled, true);
+    assert.equal(Boolean(addBtn().disabled), false);
+    assert.equal(addBtn().getAttribute("aria-disabled"), "true");
     assert.equal(addBtn().getAttribute("aria-busy"), "true");
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-add-submit",
+    );
 
     rejectAdd("Falha ao criar vigia");
     await flush();
-    assert.equal(addBtn().disabled, false);
+    assert.equal(Boolean(addBtn().disabled), false);
+    assert.equal(addBtn().getAttribute("aria-disabled"), null);
     assert.equal(addBtn().getAttribute("aria-busy"), null);
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-add-submit",
+    );
     assert.match(page.find(".ac-error")[0].textContent, /Falha ao criar vigia/);
 
     // 3. Dispara saveEdit, add e ação do radar, sai da página e foca elemento externo.
@@ -3467,13 +3505,23 @@ test("radar: Ver amostra chama vigia_radar_amostra, ocupa botão, mostra texto s
     trechoInput.value = "Preço";
     trechoInput.fire("input");
 
+    byRadarFocusKey(page, "vigia-add-radar-sample").focus();
     byRadarFocusKey(page, "vigia-add-radar-sample").fire("click");
     await flush();
 
     const sampleBtn = byRadarFocusKey(page, "vigia-add-radar-sample");
-    assert.equal(sampleBtn.disabled, true);
+    assert.equal(Boolean(sampleBtn.disabled), false);
+    assert.equal(sampleBtn.getAttribute("aria-disabled"), "true");
     assert.equal(sampleBtn.getAttribute("aria-busy"), "true");
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-add-radar-sample",
+    );
     assert.match(page.textContent, /Lendo amostra…/);
+
+    // Clique repetido enquanto ocupado é ignorado.
+    sampleBtn.fire("click");
+    assert.equal(calls.filter((c) => c[0] === "vigia_radar_amostra").length, 1);
 
     resolveAmostra();
     await flush();
@@ -3485,9 +3533,13 @@ test("radar: Ver amostra chama vigia_radar_amostra, ocupa botão, mostra texto s
         { url: "https://exemplo.test/pagina", trecho: "Preço" },
       ],
     );
+    const settledSampleBtn = byRadarFocusKey(page, "vigia-add-radar-sample");
+    assert.equal(Boolean(settledSampleBtn.disabled), false);
+    assert.equal(settledSampleBtn.getAttribute("aria-disabled"), null);
+    assert.equal(settledSampleBtn.getAttribute("aria-busy"), null);
     assert.equal(
-      byRadarFocusKey(page, "vigia-add-radar-sample").disabled,
-      false,
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-add-radar-sample",
     );
     assert.match(page.textContent, /Lido sem a sua conta/);
     assert.match(
@@ -3552,8 +3604,8 @@ test("radar: resposta atrasada de vigia_radar_amostra para URL antiga é descart
     await flush();
 
     assert.equal(
-      byRadarFocusKey(page, "vigia-add-radar-sample").disabled,
-      false,
+      byRadarFocusKey(page, "vigia-add-radar-sample").getAttribute("aria-busy"),
+      null,
     );
 
     resolveAntiga();
@@ -3656,8 +3708,8 @@ test("radar: mudar Trecho da página invalida leitura em curso e limpa amostra a
     addTrechoEmVoo.fire("input");
     await flush();
     assert.equal(
-      byRadarFocusKey(page, "vigia-add-radar-sample").disabled,
-      false,
+      byRadarFocusKey(page, "vigia-add-radar-sample").getAttribute("aria-busy"),
+      null,
     );
     resolveAmostra();
     await flush();
@@ -3697,12 +3749,137 @@ test("radar: mudar Trecho da página invalida leitura em curso e limpa amostra a
     editTrechoEmVoo.fire("input");
     await flush();
     assert.equal(
-      byRadarFocusKey(page, "vigia-v-rad-1-edit-radar-sample").disabled,
-      false,
+      byRadarFocusKey(page, "vigia-v-rad-1-edit-radar-sample").getAttribute(
+        "aria-busy",
+      ),
+      null,
     );
     resolveAmostra();
     await flush();
     assert.doesNotMatch(page.textContent, /AMOSTRA ATRASADA EDICAO/);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test("radar: Ver amostra não isolada anuncia role=status ao concluir, reanuncia após reset e preserva foco na edição", async () => {
+  const originalInvoke = internals.invoke;
+  const calls = [];
+  let resolveAmostra;
+  let fetchCount = 0;
+  const current = view({
+    vigias: [
+      watcher({
+        id: "v-rad-status",
+        kind: "radar",
+        target: "https://exemplo.test/pagina",
+        targetId: "int-1|https://exemplo.test/pagina",
+        radarTrecho: "Preço",
+        ci: null,
+      }),
+    ],
+  });
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    calls.push([cmd, args]);
+    if (cmd === "vigia_interesses") {
+      return {
+        ativos: [
+          {
+            id: "int-1",
+            tema: "Preços",
+            fonte: "dono",
+            estado: "ativo",
+            desdeMs: 1,
+          },
+        ],
+        sugeridos: [],
+      };
+    }
+    if (cmd === "vigia_radar_amostra") {
+      fetchCount += 1;
+      return await new Promise((resolve) => {
+        resolveAmostra = () =>
+          resolve({
+            amostra: `Texto público da página #${fetchCount}`,
+            isolado: false,
+            motivo: null,
+          });
+      });
+    }
+    return current;
+  };
+
+  try {
+    const page = root();
+    await vigiaPage(page, makeCtx());
+    await flush();
+
+    byRadarFocusKey(page, "vigia-v-rad-status-edit").fire("click");
+    await flush();
+
+    const editSampleBtn = () =>
+      byRadarFocusKey(page, "vigia-v-rad-status-edit-radar-sample");
+
+    // Primeira leitura: mantém foco no botão durante busy e após concluir.
+    editSampleBtn().focus();
+    editSampleBtn().fire("click");
+    await flush();
+    assert.equal(Boolean(editSampleBtn().disabled), false);
+    assert.equal(editSampleBtn().getAttribute("aria-busy"), "true");
+    assert.equal(editSampleBtn().getAttribute("aria-disabled"), "true");
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-v-rad-status-edit-radar-sample",
+    );
+    // Clique reentrante ignorado enquanto ocupado.
+    editSampleBtn().fire("click");
+    assert.equal(calls.filter((c) => c[0] === "vigia_radar_amostra").length, 1);
+
+    resolveAmostra();
+    await flush();
+    assert.equal(Boolean(editSampleBtn().disabled), false);
+    assert.equal(editSampleBtn().getAttribute("aria-busy"), null);
+    assert.equal(editSampleBtn().getAttribute("aria-disabled"), null);
+    assert.equal(
+      document.activeElement?.getAttribute("data-focus-key"),
+      "vigia-v-rad-status-edit-radar-sample",
+    );
+
+    const statusEls1 = page
+      .find(".vg-radar-sample")[0]
+      .find("div")
+      .filter((n) => n.getAttribute("role") === "status");
+    assert.equal(statusEls1.length, 1);
+    assert.match(statusEls1[0].textContent, /Amostra carregada\./);
+    assert.match(page.textContent, /Texto público da página #1/);
+
+    // Segunda leitura: dedupeKey :ready foi resetada em runRadarSample(), anunciando novamente.
+    const politeRegion = document.body.querySelector(
+      '[data-live-region="polite"]',
+    );
+    assert.ok(politeRegion);
+    politeRegion.textContent = "";
+
+    editSampleBtn().fire("click");
+    await flush();
+    resolveAmostra();
+    await flush();
+    await new Promise((r) => setTimeout(r, 80));
+
+    const statusEls2 = page
+      .find(".vg-radar-sample")[0]
+      .find("div")
+      .filter((n) => n.getAttribute("role") === "status");
+    assert.equal(statusEls2.length, 1);
+    assert.match(statusEls2[0].textContent, /Amostra carregada\./);
+    assert.match(page.textContent, /Texto público da página #2/);
+    assert.match(
+      politeRegion.textContent,
+      /Amostra carregada\./,
+      "nova leitura reanuncia conclusão após resetBannerDedupe",
+    );
   } finally {
     internals.invoke = originalInvoke;
   }

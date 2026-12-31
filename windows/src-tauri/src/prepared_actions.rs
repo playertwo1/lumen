@@ -2456,10 +2456,24 @@ pub fn emit_changed(app: &AppHandle) {
 /// Sincroniza ações preparadas derivadas sob demanda (e-mails, promessas, conversas esperando,
 /// cobranças, propostas da Agenda e vigias) sem disparar chamadas ao modelo nem timers em segundo plano.
 fn sync_live_sources(now: i64) {
-    for spec in crate::mail::quadro::prepared_action_specs(now) {
+    let email_specs = crate::mail::quadro::prepared_action_specs(now);
+    let active_email_reply_keys: std::collections::HashSet<String> = email_specs
+        .iter()
+        .filter(|s| s.idempotency_key.starts_with("email:reply:"))
+        .map(|s| s.idempotency_key.clone())
+        .collect();
+    global_store().reconcile_live_prefix("email:reply:", &active_email_reply_keys);
+    for spec in email_specs {
         let _ = global_store().propose(spec, now);
     }
-    for spec in crate::proativo::prepared_promise_specs(now) {
+    let promise_specs = crate::proativo::prepared_promise_specs(now);
+    let active_promise_keys: std::collections::HashSet<String> = promise_specs
+        .iter()
+        .filter(|s| s.idempotency_key.starts_with("promise:"))
+        .map(|s| s.idempotency_key.clone())
+        .collect();
+    global_store().reconcile_live_prefix("promise:", &active_promise_keys);
+    for spec in promise_specs {
         let _ = global_store().propose(spec, now);
     }
     let waiting_specs = crate::proativo::prepared_waiting_specs(now);
@@ -6566,5 +6580,338 @@ mod tests {
         assert!(requires_active_followup(&email_open));
         assert!(requires_active_followup(&briefing_followup));
         assert!(!requires_active_followup(&promise_open));
+    }
+
+    #[test]
+    fn reconcile_email_reply_removes_stale_awaiting_and_preserves_newsletter_and_terminal() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+
+        let make_email_reply = |id: &str, ttl_ms: Option<i64>| PreparedActionSpec {
+            idempotency_key: format!("email:reply:{id}"),
+            source: ActionSource::Email,
+            kind: PreparedActionKind::OpenMailDraft,
+            title: format!("E-mail de Ana ({id})"),
+            context: "Assunto sintético".to_string(),
+            action_label: "Abrir rascunho".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms,
+            payload: PreparedPayload::OpenMailDraft {
+                mail_card_id: id.to_string(),
+                sender: "Ana Sintética".to_string(),
+                subject: "Assunto sintético".to_string(),
+                draft: Some("Olá, confirmo o recebimento.".to_string()),
+            },
+            policy_target: None,
+        };
+
+        let stale_reply = store
+            .propose(make_email_reply("mail-stale", None), now)
+            .expect("stale email reply");
+        let active_reply = store
+            .propose(make_email_reply("mail-active", Some(DRAFT_TTL_MS)), now + 1)
+            .expect("active email reply");
+        let confirmed_reply = store
+            .propose(
+                make_email_reply("mail-confirmed", Some(DRAFT_TTL_MS)),
+                now + 2,
+            )
+            .expect("confirmed email reply");
+        let denied_reply = store
+            .propose(make_email_reply("mail-denied", Some(DRAFT_TTL_MS)), now + 3)
+            .expect("denied email reply");
+        let expired_reply = store
+            .propose(make_email_reply("mail-expired", Some(100)), now + 4)
+            .expect("expired email reply");
+
+        let newsletter = store
+            .propose(
+                PreparedActionSpec {
+                    idempotency_key: "email:newsletter:nl-sintetico-1".to_string(),
+                    source: ActionSource::Email,
+                    kind: PreparedActionKind::NewsletterCleanup,
+                    title: "Limpar newsletter de Boletim".to_string(),
+                    context: "Boletim · Regra local".to_string(),
+                    action_label: "Limpar newsletters".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::NewsletterCleanup {
+                        addresses: vec!["boletim@sintetico.test".to_string()],
+                        sender_count: 1,
+                        capability_summary: "Regra local de auto-arquivamento (desfazível)"
+                            .to_string(),
+                        top_senders: vec!["Boletim".to_string()],
+                    },
+                    policy_target: None,
+                },
+                now + 5,
+            )
+            .expect("newsletter card");
+
+        let confirmed_token = confirmed_reply
+            .decision_token
+            .clone()
+            .expect("confirmed token");
+        store
+            .claim_for_execution(&confirmed_reply.id, &confirmed_token, now + 10)
+            .expect("claim confirmed reply");
+        store
+            .finish_execution(
+                &confirmed_reply.id,
+                CardState::Confirmed,
+                "Rascunho aberto.".to_string(),
+                None,
+                now + 11,
+            )
+            .expect("finish confirmed reply");
+
+        let denied_token = denied_reply.decision_token.clone().expect("denied token");
+        store
+            .dismiss(&denied_reply.id, &denied_token, now + 12)
+            .expect("dismiss reply");
+
+        // Avança o relógio para expirar `expired_reply` antes de reconciliar.
+        let listed_before = store.list(now + 200);
+        assert!(listed_before
+            .iter()
+            .any(|c| c.id == expired_reply.id && c.state == CardState::Expired));
+
+        let active_keys: std::collections::HashSet<String> =
+            ["email:reply:mail-active".to_string()]
+                .into_iter()
+                .collect();
+        store.reconcile_live_prefix("email:reply:", &active_keys);
+
+        let remaining = store.list(now + 210);
+        assert!(
+            !remaining.iter().any(|c| c.id == stale_reply.id),
+            "cartão Awaiting obsoleto de email:reply: deve ser removido"
+        );
+        assert!(
+            remaining
+                .iter()
+                .any(|c| c.id == active_reply.id && c.state == CardState::Awaiting),
+            "cartão ativo de email:reply: deve permanecer"
+        );
+        assert!(
+            remaining
+                .iter()
+                .any(|c| c.id == newsletter.id && c.state == CardState::Awaiting),
+            "cartão email:newsletter:* deve permanecer intacto"
+        );
+        assert!(
+            remaining
+                .iter()
+                .any(|c| c.id == confirmed_reply.id && c.state == CardState::Confirmed),
+            "histórico Confirmed deve permanecer"
+        );
+        assert!(
+            store
+                .lock()
+                .items
+                .get(&denied_reply.id)
+                .is_some_and(|rec| rec.view.state == CardState::Denied),
+            "histórico Denied deve permanecer no store"
+        );
+        assert!(
+            remaining
+                .iter()
+                .any(|c| c.id == expired_reply.id && c.state == CardState::Expired),
+            "histórico Expired deve permanecer"
+        );
+    }
+
+    #[test]
+    fn reconcile_promise_prefix_removes_stale_task_reply_and_mail_reply_and_preserves_active_and_terminal(
+    ) {
+        use crate::proativo::estado::{PState, Promise, PromiseChannel};
+        use crate::proativo::motor::promise_prepared_actions_with_subject;
+
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+
+        let wa_stale = Promise {
+            id: "pr-wa-stale".into(),
+            chat_id: "wa-chat-1".into(),
+            msg_id: "wa-msg-1".into(),
+            channel: PromiseChannel::Whatsapp,
+            date: Some("2026-12-20".into()),
+            why: None,
+            state: PState::Open,
+            at_ms: now - 10_000,
+        };
+        let mail_stale = Promise {
+            id: "pr-mail-stale".into(),
+            chat_id: "em-thread-1".into(),
+            msg_id: "em-msg-1".into(),
+            channel: PromiseChannel::Email,
+            date: None,
+            why: Some("data a confirmar".into()),
+            state: PState::Reminded,
+            at_ms: now - 9_000,
+        };
+        let active_promise = Promise {
+            id: "pr-wa-active".into(),
+            chat_id: "wa-chat-2".into(),
+            msg_id: "wa-msg-2".into(),
+            channel: PromiseChannel::Whatsapp,
+            date: Some("2026-12-21".into()),
+            why: None,
+            state: PState::Open,
+            at_ms: now - 8_000,
+        };
+        let terminal_promise = Promise {
+            id: "pr-wa-terminal".into(),
+            chat_id: "wa-chat-3".into(),
+            msg_id: "wa-msg-3".into(),
+            channel: PromiseChannel::Whatsapp,
+            date: None,
+            why: None,
+            state: PState::Open,
+            at_ms: now - 7_000,
+        };
+
+        let mut stale_ids = Vec::new();
+        for spec in promise_prepared_actions_with_subject(
+            &wa_stale,
+            "Ana Sintética",
+            "",
+            "Envio o arquivo hoje.",
+        ) {
+            stale_ids.push(store.propose(spec, now).expect("wa stale").id);
+        }
+        for spec in promise_prepared_actions_with_subject(
+            &mail_stale,
+            "Bruno Sintético",
+            "Proposta comercial",
+            "Mando a revisão por e-mail.",
+        ) {
+            stale_ids.push(store.propose(spec, now + 1).expect("mail stale").id);
+        }
+        assert_eq!(stale_ids.len(), 4);
+
+        let active_specs = promise_prepared_actions_with_subject(
+            &active_promise,
+            "Carla Sintética",
+            "",
+            "Confirmo amanhã cedo.",
+        );
+        let active_keys: std::collections::HashSet<String> = active_specs
+            .iter()
+            .map(|s| s.idempotency_key.clone())
+            .collect();
+        let mut active_ids = Vec::new();
+        for spec in active_specs {
+            active_ids.push(store.propose(spec, now + 2).expect("active promise").id);
+        }
+
+        let terminal_views: Vec<PreparedActionView> = promise_prepared_actions_with_subject(
+            &terminal_promise,
+            "Diego Sintético",
+            "",
+            "Te retorno depois.",
+        )
+        .into_iter()
+        .map(|spec| store.propose(spec, now + 3).expect("terminal promise"))
+        .collect();
+        let dismissed_task = &terminal_views[0];
+        let confirmed_reply = &terminal_views[1];
+        store
+            .dismiss(
+                &dismissed_task.id,
+                dismissed_task
+                    .decision_token
+                    .as_deref()
+                    .expect("task token"),
+                now + 10,
+            )
+            .expect("dismiss task");
+        store
+            .claim_for_execution(
+                &confirmed_reply.id,
+                confirmed_reply
+                    .decision_token
+                    .as_deref()
+                    .expect("reply token"),
+                now + 11,
+            )
+            .expect("claim reply");
+        store
+            .finish_execution(
+                &confirmed_reply.id,
+                CardState::Confirmed,
+                "Rascunho preparado.".to_string(),
+                None,
+                now + 12,
+            )
+            .expect("confirm reply");
+
+        store.reconcile_live_prefix("promise:", &active_keys);
+
+        let remaining = store.list(now + 20);
+        for stale_id in &stale_ids {
+            assert!(
+                !remaining.iter().any(|c| &c.id == stale_id),
+                "cartão Awaiting obsoleto {stale_id} de promise:* deve ser removido"
+            );
+        }
+        for active_id in &active_ids {
+            assert!(
+                remaining
+                    .iter()
+                    .any(|c| &c.id == active_id && c.state == CardState::Awaiting),
+                "cartão ativo {active_id} de promise:* deve permanecer"
+            );
+        }
+        assert!(
+            store
+                .lock()
+                .items
+                .get(&dismissed_task.id)
+                .is_some_and(|rec| rec.view.state == CardState::Denied),
+            "cartão Denied de promise:task: deve permanecer no histórico do store"
+        );
+        assert!(
+            remaining
+                .iter()
+                .any(|c| c.id == confirmed_reply.id && c.state == CardState::Confirmed),
+            "cartão Confirmed de promise:reply: deve permanecer no histórico"
+        );
+    }
+
+    #[test]
+    fn sync_live_sources_reconciles_email_reply_and_promise_before_propose() {
+        let codigo = include_str!("prepared_actions.rs");
+        let prod = codigo.split("mod tests {").next().unwrap_or(codigo);
+        let sync_fn = prod
+            .split("fn sync_live_sources(now: i64) {")
+            .nth(1)
+            .expect("sync_live_sources presente");
+        let body = sync_fn
+            .split("pub struct ExecuteOutcome")
+            .next()
+            .unwrap_or(sync_fn);
+
+        let email_reconcile = body
+            .find("reconcile_live_prefix(\"email:reply:\"")
+            .expect("sync_live_sources deve reconciliar email:reply:");
+        let email_propose = body
+            .find("for spec in email_specs")
+            .expect("sync_live_sources deve propor email_specs");
+        assert!(
+            email_reconcile < email_propose,
+            "reconciliação de email:reply: deve ocorrer antes de propor email_specs"
+        );
+
+        let promise_reconcile = body
+            .find("reconcile_live_prefix(\"promise:\"")
+            .expect("sync_live_sources deve reconciliar promise:");
+        let promise_propose = body
+            .find("for spec in promise_specs")
+            .expect("sync_live_sources deve propor promise_specs");
+        assert!(
+            promise_reconcile < promise_propose,
+            "reconciliação de promise: deve ocorrer antes de propor promise_specs"
+        );
     }
 }
