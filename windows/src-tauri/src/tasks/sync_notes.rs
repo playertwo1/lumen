@@ -44,12 +44,6 @@ pub struct NoteSyncQueueOutcome {
     pub skipped_too_large: usize,
 }
 
-enum EnqueueInMemoryOutcome {
-    Unchanged,
-    RecordedError,
-    Enqueued,
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct NotesSyncFileState {
     #[serde(default = "default_schema_version")]
@@ -123,6 +117,13 @@ pub fn is_within_initial_window(start_ms: u64, now_ms: i64) -> bool {
     now_ms.saturating_sub(start) <= INITIAL_WINDOW_MS
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EnqueueNoteResult {
+    Enqueued,
+    Unchanged,
+    ErrorRecorded { too_large: bool },
+}
+
 pub struct NoteSyncStore {
     sync_dir: PathBuf,
     state: NotesSyncFileState,
@@ -193,12 +194,12 @@ impl NoteSyncStore {
         v11: &mut SyncV11Store,
         device_id: &str,
         now_ms: i64,
-    ) -> Result<EnqueueInMemoryOutcome, String> {
+    ) -> Result<EnqueueNoteResult, String> {
         let payload_hash = match note_payload_hash(note) {
             Ok(h) => h,
             Err(err) => {
-                self.state.last_error = Some(err.to_string());
-                return Ok(EnqueueInMemoryOutcome::RecordedError);
+                self.state.last_error = Some(err);
+                return Ok(EnqueueNoteResult::ErrorRecorded { too_large: false });
             }
         };
         if self.state.synced_note_ids.contains(&note.id)
@@ -209,7 +210,7 @@ impl NoteSyncStore {
                 .map(String::as_str)
                 == Some(payload_hash.as_str())
         {
-            return Ok(EnqueueInMemoryOutcome::Unchanged);
+            return Ok(EnqueueNoteResult::Unchanged);
         }
         let base_version = self.state.versions.get(&note.id).copied().unwrap_or(0);
         let new_version = base_version.saturating_add(1);
@@ -217,7 +218,7 @@ impl NoteSyncStore {
             Ok(w) => w,
             Err(err) => {
                 self.state.last_error = Some(err.to_string());
-                return Ok(EnqueueInMemoryOutcome::RecordedError);
+                return Ok(EnqueueNoteResult::ErrorRecorded { too_large: false });
             }
         };
         let payload = serde_json::to_value(&wire).map_err(|e| e.to_string())?;
@@ -238,11 +239,11 @@ impl NoteSyncStore {
             Ok(list) => list,
             Err(ContractError::Part(_)) => {
                 self.state.last_error = Some(ERROR_NOTE_TOO_LARGE.to_string());
-                return Ok(EnqueueInMemoryOutcome::RecordedError);
+                return Ok(EnqueueNoteResult::ErrorRecorded { too_large: true });
             }
             Err(err) => {
                 self.state.last_error = Some(err.to_string());
-                return Ok(EnqueueInMemoryOutcome::RecordedError);
+                return Ok(EnqueueNoteResult::ErrorRecorded { too_large: false });
             }
         };
         v11.enqueue_entity_envelopes_in_memory(envelopes, now_ms);
@@ -251,31 +252,10 @@ impl NoteSyncStore {
         self.state
             .last_payload_hashes
             .insert(note.id.clone(), payload_hash);
-        Ok(EnqueueInMemoryOutcome::Enqueued)
+        Ok(EnqueueNoteResult::Enqueued)
     }
 
-    fn enqueue_note_inner(
-        &mut self,
-        note: &Note,
-        v11: &mut SyncV11Store,
-        device_id: &str,
-        now_ms: i64,
-    ) -> Result<bool, String> {
-        match self.enqueue_note_in_memory(note, v11, device_id, now_ms)? {
-            EnqueueInMemoryOutcome::Unchanged => Ok(false),
-            EnqueueInMemoryOutcome::RecordedError => {
-                self.persist()?;
-                Ok(false)
-            }
-            EnqueueInMemoryOutcome::Enqueued => {
-                v11.persist()?;
-                self.persist()?;
-                Ok(true)
-            }
-        }
-    }
-
-    fn enqueue_tombstone_envelope(
+    fn enqueue_tombstone_envelope_in_memory(
         &self,
         tomb: &NoteTombstone,
         v11: &mut SyncV11Store,
@@ -304,22 +284,23 @@ impl NoteSyncStore {
             payload,
             chunk: None,
         };
-        v11.enqueue_entity_envelopes(vec![envelope], now_ms)
+        v11.enqueue_entity_envelopes_in_memory(vec![envelope], now_ms);
+        Ok(())
     }
 
-    /// Envio inicial (§9.6 / D-097):
-    /// - Envia notas `ready` (incluindo arquivadas) com `start` nos últimos 30 dias
-    ///   (ou já em `synced_note_ids`).
-    /// - Envia tombstones guardados.
-    pub fn queue_initial_sync(
+    /// Versão em memória de `queue_initial_sync`: retorna `(outcome, v11_dirty, self_dirty)`.
+    /// O chamador deve persistir `v11` antes de `self` ao fim do lote.
+    pub(crate) fn queue_initial_sync_in_memory(
         &mut self,
         notes: &[Note],
         v11: &mut SyncV11Store,
         device_id: &str,
         now_ms: i64,
-    ) -> Result<NoteSyncQueueOutcome, String> {
-        self.prune_old_tombstones(now_ms);
+    ) -> Result<(NoteSyncQueueOutcome, bool, bool), String> {
+        let pruned = self.prune_old_tombstones(now_ms);
         let mut outcome = NoteSyncQueueOutcome::default();
+        let mut v11_dirty = false;
+        let mut self_dirty = pruned > 0;
         for note in notes {
             if note.status != Status::Ready || self.is_deleted(&note.id) {
                 continue;
@@ -327,22 +308,105 @@ impl NoteSyncStore {
             if !is_within_initial_window(note.start, now_ms) && !self.is_synced(&note.id) {
                 continue;
             }
-            let prev_error = self.state.last_error.clone();
-            if self.enqueue_note_inner(note, v11, device_id, now_ms)? {
-                outcome.enqueued_notes += 1;
-            } else if self.state.last_error.as_deref() == Some(ERROR_NOTE_TOO_LARGE)
-                && self.state.last_error != prev_error
-            {
-                outcome.skipped_too_large += 1;
+            match self.enqueue_note_in_memory(note, v11, device_id, now_ms)? {
+                EnqueueNoteResult::Enqueued => {
+                    outcome.enqueued_notes += 1;
+                    v11_dirty = true;
+                    self_dirty = true;
+                }
+                EnqueueNoteResult::ErrorRecorded { too_large } => {
+                    self_dirty = true;
+                    if too_large {
+                        outcome.skipped_too_large += 1;
+                    }
+                }
+                EnqueueNoteResult::Unchanged => {}
             }
         }
         let tombs: Vec<NoteTombstone> = self.state.tombstones.values().cloned().collect();
         for tomb in &tombs {
-            self.enqueue_tombstone_envelope(tomb, v11, device_id, now_ms)?;
+            self.enqueue_tombstone_envelope_in_memory(tomb, v11, device_id, now_ms)?;
             outcome.enqueued_tombstones += 1;
+            v11_dirty = true;
         }
-        self.persist()?;
+        Ok((outcome, v11_dirty, self_dirty))
+    }
+
+    /// Envio inicial (§9.6 / D-097):
+    /// - Envia notas `ready` (incluindo arquivadas) com `start` nos últimos 30 dias
+    ///   (ou já em `synced_note_ids`).
+    /// - Envia tombstones guardados.
+    #[allow(dead_code)]
+    pub fn queue_initial_sync(
+        &mut self,
+        notes: &[Note],
+        v11: &mut SyncV11Store,
+        device_id: &str,
+        now_ms: i64,
+    ) -> Result<NoteSyncQueueOutcome, String> {
+        let (outcome, v11_dirty, self_dirty) =
+            self.queue_initial_sync_in_memory(notes, v11, device_id, now_ms)?;
+        if v11_dirty {
+            v11.persist()?;
+        }
+        if self_dirty {
+            self.persist()?;
+        }
         Ok(outcome)
+    }
+
+    /// Versão em memória para enfileirar em lote notas `ready` ainda não sincronizadas dentro da
+    /// janela inicial de 30 dias. Retorna `(enqueued, v11_dirty, self_dirty)`.
+    pub(crate) fn enqueue_unsynced_window_notes_in_memory(
+        &mut self,
+        notes: &[Note],
+        v11: &mut SyncV11Store,
+        device_id: &str,
+        now_ms: i64,
+    ) -> Result<(usize, bool, bool), String> {
+        let mut enqueued = 0usize;
+        let mut self_dirty = false;
+        for note in notes {
+            if note.status != Status::Ready
+                || self.is_deleted(&note.id)
+                || self.is_synced(&note.id)
+                || !is_within_initial_window(note.start, now_ms)
+            {
+                continue;
+            }
+            match self.enqueue_note_in_memory(note, v11, device_id, now_ms)? {
+                EnqueueNoteResult::Enqueued => {
+                    enqueued += 1;
+                    self_dirty = true;
+                }
+                EnqueueNoteResult::ErrorRecorded { .. } => {
+                    self_dirty = true;
+                }
+                EnqueueNoteResult::Unchanged => {}
+            }
+        }
+        Ok((enqueued, enqueued > 0, self_dirty))
+    }
+
+    /// Enfileira em lote notas `ready` ainda não sincronizadas dentro da janela inicial de 30 dias
+    /// (ciclo normal sem troca de sala), persistindo `v11` e depois `self` uma única vez.
+    #[allow(dead_code)]
+    pub fn enqueue_unsynced_window_notes(
+        &mut self,
+        notes: &[Note],
+        v11: &mut SyncV11Store,
+        device_id: &str,
+        now_ms: i64,
+    ) -> Result<usize, String> {
+        let (enqueued, v11_dirty, self_dirty) =
+            self.enqueue_unsynced_window_notes_in_memory(notes, v11, device_id, now_ms)?;
+        if v11_dirty {
+            v11.persist()?;
+        }
+        if self_dirty {
+            self.persist()?;
+        }
+        Ok(enqueued)
     }
 
     /// Enfileira criação ou edição de uma nota (§9.6 / D-097):
@@ -363,7 +427,48 @@ impl NoteSyncStore {
         if !self.is_synced(&note.id) && !is_within_initial_window(note.start, now_ms) {
             return Ok(false);
         }
-        self.enqueue_note_inner(note, v11, device_id, now_ms)
+        match self.enqueue_note_in_memory(note, v11, device_id, now_ms)? {
+            EnqueueNoteResult::Enqueued => {
+                v11.persist()?;
+                self.persist()?;
+                Ok(true)
+            }
+            EnqueueNoteResult::ErrorRecorded { .. } => {
+                self.persist()?;
+                Ok(false)
+            }
+            EnqueueNoteResult::Unchanged => Ok(false),
+        }
+    }
+
+    /// Versão em memória de `enqueue_older_notes`: retorna `(enqueued, v11_dirty, self_dirty)`.
+    /// O chamador deve persistir `v11` antes de `self` ao fim do lote.
+    pub(crate) fn enqueue_older_notes_in_memory(
+        &mut self,
+        notes: &[Note],
+        v11: &mut SyncV11Store,
+        device_id: &str,
+        now_ms: i64,
+    ) -> Result<(usize, bool, bool), String> {
+        let mut enqueued = 0usize;
+        let mut self_dirty = false;
+        for note in notes {
+            if note.status != Status::Ready || self.is_deleted(&note.id) || self.is_synced(&note.id)
+            {
+                continue;
+            }
+            match self.enqueue_note_in_memory(note, v11, device_id, now_ms)? {
+                EnqueueNoteResult::Enqueued => {
+                    enqueued += 1;
+                    self_dirty = true;
+                }
+                EnqueueNoteResult::ErrorRecorded { .. } => {
+                    self_dirty = true;
+                }
+                EnqueueNoteResult::Unchanged => {}
+            }
+        }
+        Ok((enqueued, enqueued > 0, self_dirty))
     }
 
     /// Enfileira em lote notas `ready` recém-importadas (inclusive com data de frontmatter
@@ -383,11 +488,11 @@ impl NoteSyncStore {
                 continue;
             }
             match self.enqueue_note_in_memory(note, v11, device_id, now_ms)? {
-                EnqueueInMemoryOutcome::Unchanged => {}
-                EnqueueInMemoryOutcome::RecordedError => {
+                EnqueueNoteResult::Unchanged => {}
+                EnqueueNoteResult::ErrorRecorded { .. } => {
                     note_store_dirty = true;
                 }
-                EnqueueInMemoryOutcome::Enqueued => {
+                EnqueueNoteResult::Enqueued => {
                     enqueued += 1;
                     note_store_dirty = true;
                 }
@@ -404,6 +509,7 @@ impl NoteSyncStore {
 
     /// Botão de enviar anteriores (D-097): envia notas `ready` que ainda não estão em
     /// `synced_note_ids` (sem tombstone).
+    #[allow(dead_code)]
     pub fn enqueue_older_notes(
         &mut self,
         notes: &[Note],
@@ -411,15 +517,13 @@ impl NoteSyncStore {
         device_id: &str,
         now_ms: i64,
     ) -> Result<usize, String> {
-        let mut enqueued = 0usize;
-        for note in notes {
-            if note.status != Status::Ready || self.is_deleted(&note.id) || self.is_synced(&note.id)
-            {
-                continue;
-            }
-            if self.enqueue_note_inner(note, v11, device_id, now_ms)? {
-                enqueued += 1;
-            }
+        let (enqueued, v11_dirty, self_dirty) =
+            self.enqueue_older_notes_in_memory(notes, v11, device_id, now_ms)?;
+        if v11_dirty {
+            v11.persist()?;
+        }
+        if self_dirty {
+            self.persist()?;
         }
         Ok(enqueued)
     }
@@ -453,7 +557,8 @@ impl NoteSyncStore {
             .tombstones
             .insert(note_id.to_string(), tomb.clone());
         if was_synced {
-            self.enqueue_tombstone_envelope(&tomb, v11, device_id, now_ms)?;
+            self.enqueue_tombstone_envelope_in_memory(&tomb, v11, device_id, now_ms)?;
+            v11.persist()?;
         } else if removed {
             v11.persist()?;
         }
@@ -792,6 +897,8 @@ mod tests {
         });
         v11.persist().unwrap();
 
+        let mut ts_no_chunks = TaskStore::load_at(dir.clone());
+        let mut sync_no_chunks = SyncStore::load_at(dir.clone());
         let _ = run_sync_cycle_v11(
             &target,
             &creds,
@@ -799,12 +906,7 @@ mod tests {
             &config,
             &registry,
             now_ms,
-            |op| {
-                let mut ts = TaskStore::load_at(dir.clone());
-                let mut sync = SyncStore::load_at(dir.clone());
-                let mut v11_local = SyncV11Store::load_at(dir.clone());
-                op(&mut ts, &mut sync, &mut v11_local)
-            },
+            |op| op(&mut ts_no_chunks, &mut sync_no_chunks, &mut v11),
         )
         .unwrap();
         // Só o peer_info local deve ter saído; as partes da nota ficaram na outbox.
@@ -835,6 +937,8 @@ mod tests {
         });
         v11_upd.persist().unwrap();
 
+        let mut ts_chunks = TaskStore::load_at(dir.clone());
+        let mut sync_chunks = SyncStore::load_at(dir.clone());
         let outcome = run_sync_cycle_v11(
             &target,
             &creds,
@@ -842,12 +946,7 @@ mod tests {
             &config,
             &registry,
             now_ms + 1_000,
-            |op| {
-                let mut ts = TaskStore::load_at(dir.clone());
-                let mut sync = SyncStore::load_at(dir.clone());
-                let mut v11_local = SyncV11Store::load_at(dir.clone());
-                op(&mut ts, &mut sync, &mut v11_local)
-            },
+            |op| op(&mut ts_chunks, &mut sync_chunks, &mut v11_upd),
         )
         .unwrap();
         assert_eq!(outcome.v11_sent, 2);
@@ -1085,6 +1184,163 @@ mod tests {
         };
         assert!(!phone.apply(&late_upsert));
         assert!(!phone.notes.contains_key("note-trash-flow"));
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn batched_note_sync_matches_per_item_state_and_persists_once_per_store() {
+        let dir_batch = temp_dir("batch-parity");
+        let dir_single = temp_dir("single-parity");
+        let now_ms = 1_766_000_000_000i64;
+        let recent_ms = (now_ms - 2 * 86_400 * 1000) as u64;
+        let old_ms = (now_ms - 60 * 86_400 * 1000) as u64;
+
+        let mut notes: Vec<Note> = (0..50)
+            .map(|i| {
+                make_note(
+                    &format!("note-b-{i:02}"),
+                    &format!("Nota {i}"),
+                    recent_ms + i as u64 * 1_000,
+                    Status::Ready,
+                    Review::Kept,
+                    &format!("Conteudo sintetico da nota {i}"),
+                )
+            })
+            .collect();
+        // Inclui uma nota gigante (> 64 partes) para garantir persistência de `last_error` no lote.
+        let huge_body = "x".repeat(MAX_PART_BYTES * 66);
+        notes.push(make_note(
+            "note-b-huge",
+            "Grande demais",
+            recent_ms,
+            Status::Ready,
+            Review::Kept,
+            &huge_body,
+        ));
+
+        let mut v11_batch = SyncV11Store::load_at(dir_batch.clone());
+        let mut ns_batch = NoteSyncStore::load_at(dir_batch.clone());
+        let (outcome, stats) = super::super::sync_store_common::measure_persists(|| {
+            ns_batch
+                .queue_initial_sync(&notes, &mut v11_batch, "dev-pc-01", now_ms)
+                .unwrap()
+        });
+        assert_eq!(outcome.enqueued_notes, 50);
+        assert_eq!(outcome.skipped_too_large, 1);
+        assert_eq!(
+            stats.writes_for(super::super::sync_v11::V11_SYNC_FILENAME),
+            1
+        );
+        assert_eq!(stats.writes_for(NOTES_SYNC_FILENAME), 1);
+        assert_eq!(stats.total_writes, 2);
+
+        // Compara com enfileiramento item a item.
+        let mut v11_single = SyncV11Store::load_at(dir_single.clone());
+        let mut ns_single = NoteSyncStore::load_at(dir_single.clone());
+        for note in &notes {
+            let _ = ns_single
+                .enqueue_note_upsert(note, &mut v11_single, "dev-pc-01", now_ms)
+                .unwrap();
+        }
+
+        let reloaded_batch = NoteSyncStore::load_at(dir_batch.clone());
+        let reloaded_single = NoteSyncStore::load_at(dir_single.clone());
+        assert_eq!(
+            reloaded_batch.state.versions,
+            reloaded_single.state.versions
+        );
+        assert_eq!(
+            reloaded_batch.state.synced_note_ids,
+            reloaded_single.state.synced_note_ids
+        );
+        assert_eq!(
+            reloaded_batch.state.last_payload_hashes,
+            reloaded_single.state.last_payload_hashes
+        );
+        assert_eq!(reloaded_batch.last_error(), Some(ERROR_NOTE_TOO_LARGE));
+        assert_eq!(reloaded_batch.last_error(), reloaded_single.last_error());
+
+        let v11_reloaded_batch = SyncV11Store::load_at(dir_batch.clone());
+        let v11_reloaded_single = SyncV11Store::load_at(dir_single.clone());
+        assert_eq!(v11_reloaded_batch.outbox().len(), 50);
+        assert_eq!(
+            v11_reloaded_batch.outbox().len(),
+            v11_reloaded_single.outbox().len()
+        );
+
+        // Testa também `enqueue_older_notes` em lote: no máximo 2 gravações (v11 + notes).
+        let older_notes: Vec<Note> = (0..20)
+            .map(|i| {
+                make_note(
+                    &format!("note-old-{i:02}"),
+                    &format!("Antiga {i}"),
+                    old_ms + i as u64 * 1_000,
+                    Status::Ready,
+                    Review::Kept,
+                    &format!("Conteudo antigo {i}"),
+                )
+            })
+            .collect();
+        let (older_count, older_stats) = super::super::sync_store_common::measure_persists(|| {
+            ns_batch
+                .enqueue_older_notes(&older_notes, &mut v11_batch, "dev-pc-01", now_ms + 1_000)
+                .unwrap()
+        });
+        assert_eq!(older_count, 20);
+        assert_eq!(older_stats.total_writes, 2);
+
+        let _ = fs::remove_dir_all(&dir_batch);
+        let _ = fs::remove_dir_all(&dir_single);
+    }
+
+    #[test]
+    fn crash_between_v11_persist_and_note_store_persist_recovers_idempotently() {
+        let dir = temp_dir("crash-between-stores");
+        let now_ms = 1_766_000_000_000i64;
+        let recent_ms = (now_ms - 86_400 * 1000) as u64;
+        let notes: Vec<Note> = (0..10)
+            .map(|i| {
+                make_note(
+                    &format!("note-crash-{i:02}"),
+                    &format!("Nota crash {i}"),
+                    recent_ms + i as u64 * 1_000,
+                    Status::Ready,
+                    Review::Kept,
+                    &format!("Corpo {i}"),
+                )
+            })
+            .collect();
+
+        // Simula queda exatamente após `v11.persist()` e antes de `note_store.persist()`.
+        {
+            let mut v11 = SyncV11Store::load_at(dir.clone());
+            let mut ns = NoteSyncStore::load_at(dir.clone());
+            let (outcome, v11_dirty, _notes_dirty) = ns
+                .queue_initial_sync_in_memory(&notes, &mut v11, "dev-pc-01", now_ms)
+                .unwrap();
+            assert_eq!(outcome.enqueued_notes, 10);
+            assert!(v11_dirty);
+            v11.persist().unwrap();
+            // Intencionalmente NÃO chama `ns.persist()`.
+        }
+
+        // Reinício após queda: `v11` tem os 10 envelopes; `ns` ainda não tem `synced_note_ids`.
+        let mut v11_reloaded = SyncV11Store::load_at(dir.clone());
+        let mut ns_reloaded = NoteSyncStore::load_at(dir.clone());
+        assert_eq!(v11_reloaded.outbox().len(), 10);
+        assert!(!ns_reloaded.is_synced("note-crash-00"));
+
+        // Novo ciclo reenfileira idempotentemente (substituindo por `(entity_type, entity_id)`),
+        // sem duplicar entradas na outbox.
+        let outcome2 = ns_reloaded
+            .queue_initial_sync(&notes, &mut v11_reloaded, "dev-pc-01", now_ms + 1_000)
+            .unwrap();
+        assert_eq!(outcome2.enqueued_notes, 10);
+        assert_eq!(v11_reloaded.outbox().len(), 10);
+        for i in 0..10 {
+            assert!(ns_reloaded.is_synced(&format!("note-crash-{i:02}")));
+        }
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -48,7 +48,64 @@ pub(super) fn persist_json_state<T: Serialize>(
     state: &T,
 ) -> Result<(), String> {
     let bytes = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
-    write_atomic(&dir.join(filename), &bytes)
+    let res = write_atomic(&dir.join(filename), &bytes);
+    #[cfg(test)]
+    if res.is_ok() {
+        record_test_persist(filename, bytes.len());
+    }
+    res
+}
+
+#[cfg(test)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub(super) struct PersistStats {
+    pub total_writes: usize,
+    pub total_bytes: usize,
+    pub by_filename: BTreeMap<String, usize>,
+}
+
+#[cfg(test)]
+impl PersistStats {
+    pub(super) fn writes_for(&self, filename: &str) -> usize {
+        self.by_filename.get(filename).copied().unwrap_or(0)
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    static TEST_PERSIST_RECORDER: std::cell::RefCell<Option<PersistStats>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+fn record_test_persist(filename: &str, bytes_len: usize) {
+    TEST_PERSIST_RECORDER.with(|slot| {
+        if let Some(stats) = slot.borrow_mut().as_mut() {
+            stats.total_writes += 1;
+            stats.total_bytes += bytes_len;
+            *stats.by_filename.entry(filename.to_string()).or_insert(0) += 1;
+        }
+    });
+}
+
+#[cfg(test)]
+pub(super) fn measure_persists<R>(f: impl FnOnce() -> R) -> (R, PersistStats) {
+    let prev =
+        TEST_PERSIST_RECORDER.with(|slot| slot.borrow_mut().replace(PersistStats::default()));
+    let result = f();
+    let stats = TEST_PERSIST_RECORDER.with(|slot| {
+        let current = slot.borrow_mut().take().unwrap_or_default();
+        if let Some(mut parent) = prev {
+            parent.total_writes += current.total_writes;
+            parent.total_bytes += current.total_bytes;
+            for (k, v) in &current.by_filename {
+                *parent.by_filename.entry(k.clone()).or_insert(0) += *v;
+            }
+            *slot.borrow_mut() = Some(parent);
+        }
+        current
+    });
+    (result, stats)
 }
 
 /// Retorna `true` se `timestamp` (RFC-3339) estiver dentro da janela `retention_ms`
