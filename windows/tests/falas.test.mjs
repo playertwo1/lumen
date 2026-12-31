@@ -1377,3 +1377,72 @@ test("bomDia, fecharDia e falaBalancoSemanal aplicam síntese com até 4 ações
   assert.equal(semanaFallback.preparedActions, undefined);
   assert.ok(semanaFallback.lines[0].includes("7 tarefas concluídas"));
 });
+
+test("retratoDoDia inclui e-mails abertos no quadro junto dos não lidos com limites e sem leitura", () => {
+  const emailCard = (id, sender, subject, summary = null) => ({
+    id,
+    kind: "email",
+    column: "precisa",
+    title: sender,
+    group: false,
+    summary,
+    draft: null,
+    receipt: null,
+    lastTs: 1_000,
+    status: "ready",
+    moveToken: "tok",
+    mail: { sender, subject },
+  });
+
+  const cheio = retratoDoDia({
+    now: NOW,
+    events: [],
+    tasks: [],
+    waiting: [],
+    mailCards: [
+      emailCard("mail-1", "Banco Ação", "Fatura Disponível", "Vence amanhã"),
+      emailCard("mail-2", "Clara Mendes", "Alinhamento"),
+    ],
+    mails: [{ senderName: "Diego Souza", subject: "Novo documento" }],
+  });
+  assert.ok(
+    cheio.includes(
+      "E-mails no quadro: Banco Ação: Fatura Disponível (Vence amanhã); Clara Mendes: Alinhamento",
+    ),
+  );
+  assert.ok(cheio.includes("E-mails não lidos: Diego Souza: Novo documento"));
+
+  const vazio = retratoDoDia({
+    now: NOW,
+    events: [],
+    tasks: [],
+    waiting: [],
+    mailCards: [],
+    mails: [],
+  });
+  assert.ok(vazio.includes("E-mails no quadro: nenhum"));
+
+  const semQuadro = retratoDoDia({
+    now: NOW,
+    events: [],
+    tasks: [],
+    waiting: null,
+    mailCards: null,
+    mails: [],
+  });
+  assert.ok(semQuadro.includes("E-mails no quadro: sem leitura"));
+
+  const muitos = Array.from({ length: 12 }, (_, idx) =>
+    emailCard(`mail-${idx}`, `Remetente ${idx + 1}`, `Assunto ${idx + 1}`),
+  );
+  const limitado = retratoDoDia({
+    now: NOW,
+    events: [],
+    tasks: [],
+    waiting: [],
+    mailCards: muitos,
+    mails: [],
+  });
+  assert.ok(limitado.includes("Remetente 10: Assunto 10"));
+  assert.ok(!limitado.includes("Remetente 11"));
+});

@@ -494,3 +494,277 @@ test("só notas na Lixeira: a aba Todas abre sem detalhe e não mostra a nota ex
   assert.doesNotMatch(page.textContent, /Alinhamento semanal Q3/);
   assert.doesNotMatch(page.textContent, /Esta nota está na Lixeira/);
 });
+
+const waitLiveRegion = (ms = 70) =>
+  new Promise((resolve) => setTimeout(resolve, ms));
+
+test("Lixeira restaura foco após excluir permanentemente e após esvaziar lixeira", async (t) => {
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const now = Date.now();
+  const notes = [
+    mk("t1", "kept", {
+      title: "Alinhamento semanal Q3",
+      origin: "meeting",
+      deletedAt: now - 10_000,
+    }),
+    mk("t2", "kept", {
+      title: "Rascunho arquitetura sync",
+      origin: "text",
+      deletedAt: now - 2 * 86_400_000,
+    }),
+  ];
+  const { page, btn } = await openPage(t, notes, {
+    notes_purge: () => undefined,
+    notes_empty_trash: () => 1,
+  });
+
+  btn("Lixeira (2)").fire("click");
+  await flush();
+
+  // 1) Excluir permanentemente com itens restantes foca o título da próxima nota.
+  btn("Excluir permanentemente").fire("click");
+  document.activeElement = document.body;
+  page
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Excluir permanentemente")
+    .fire("click");
+  await flush();
+
+  const nextHeading = page.querySelector(".notes-doc-title");
+  assert.ok(nextHeading, "próxima nota renderiza .notes-doc-title");
+  assert.equal(nextHeading.textContent, "Rascunho arquitetura sync");
+  assert.equal(
+    document.activeElement,
+    nextHeading,
+    "foco vai para o título da próxima nota na Lixeira",
+  );
+
+  // 2) Esvaziar lixeira com todas as notas removidas (viewSwitchEl desmontado)
+  //    foca o botão CTA "Ver todas as notas" dentro de "Lixeira vazia".
+  btn("Esvaziar lixeira").fire("click");
+  document.activeElement = document.body;
+  page
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Esvaziar lixeira")
+    .fire("click");
+  await flush();
+
+  const emptyCta = btn("Ver todas as notas");
+  assert.ok(emptyCta, "botão CTA Ver todas as notas existe em Lixeira vazia");
+  assert.equal(
+    document.activeElement,
+    emptyCta,
+    "foco vai para o CTA de Lixeira vazia quando a lixeira fica vazia",
+  );
+});
+
+test("excluir última nota na Lixeira foca Lixeira vazia e não rouba foco se usuário mudou de controle durante invoke", async (t) => {
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const now = Date.now();
+  let resolvePurge = null;
+  const notes = [
+    mk("t1", "kept", {
+      title: "Nota única na lixeira",
+      origin: "text",
+      deletedAt: now - 10_000,
+    }),
+    mk("a1", "kept", {
+      title: "Nota ativa",
+      origin: "text",
+    }),
+  ];
+  const { page, btn } = await openPage(t, notes, {
+    notes_purge: () =>
+      new Promise((resolve) => {
+        resolvePurge = resolve;
+      }),
+  });
+
+  btn("Lixeira (1)").fire("click");
+  await flush();
+
+  // Simula usuário movendo foco para o campo de nota rápida enquanto notes_purge está pendente.
+  btn("Excluir permanentemente").fire("click");
+  page
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Excluir permanentemente")
+    .fire("click");
+  const quickText = page.find("textarea")[0];
+  assert.ok(quickText, "campo de texto rápido existe");
+  quickText.focus();
+  resolvePurge?.();
+  await flush();
+
+  assert.equal(
+    document.activeElement,
+    quickText,
+    "não rouba o foco se o usuário focou outro controle enquanto o invoke estava em andamento",
+  );
+
+  // Agora valida exclusão permanente da última nota com foco perdido em document.body.
+  const { page: page2, btn: btn2 } = await openPage(
+    t,
+    [
+      mk("t2", "kept", {
+        title: "Última nota na lixeira",
+        origin: "text",
+        deletedAt: now - 5_000,
+      }),
+    ],
+    {
+      notes_purge: () => undefined,
+    },
+  );
+  btn2("Lixeira (1)").fire("click");
+  await flush();
+  btn2("Excluir permanentemente").fire("click");
+  document.activeElement = document.body;
+  page2
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Excluir permanentemente")
+    .fire("click");
+  await flush();
+
+  assert.equal(
+    document.activeElement,
+    btn2("Ver todas as notas"),
+    "foco vai para o CTA de Lixeira vazia ao purgar a última nota",
+  );
+});
+
+test("Ctrl+Z global é bloqueado quando há overlay [aria-modal=true] ou dialog[open] aberto", async (t) => {
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const note = mk("n1", "kept", { title: "Nota com desfazer" });
+  const { page, seen } = await openPage(t, [note], {
+    notes_delete: () => undefined,
+    notes_restore: ({ id }) => ({ ...note, id, deletedAt: null }),
+  });
+
+  const deleteBtn = page
+    .find("button")
+    .find((b) => b.getAttribute("aria-label") === "Apagar");
+  deleteBtn.fire("click");
+  page
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Confirmar exclusão")
+    .fire("click");
+  await flush();
+  assert.equal(seen.length, 1);
+
+  // 1) Modal [aria-modal="true"] (como Command Palette) bloqueia Ctrl+Z.
+  const modal = document.createElement("div");
+  modal.setAttribute("aria-modal", "true");
+  document.body.append(modal);
+  t.after(() => modal.remove());
+
+  document.activeElement = document.body;
+  dispatchDocKeydown({ ctrlKey: true, key: "z" });
+  await flush();
+  assert.equal(
+    seen.filter(([c]) => c === "notes_restore").length,
+    0,
+    "Ctrl+Z não restaura nota com modal [aria-modal=true] aberto",
+  );
+  modal.remove();
+
+  // 2) <dialog open> também bloqueia Ctrl+Z.
+  const dialog = document.createElement("dialog");
+  dialog.setAttribute("open", "");
+  document.body.append(dialog);
+  t.after(() => dialog.remove());
+
+  document.activeElement = document.body;
+  dispatchDocKeydown({ ctrlKey: true, key: "z" });
+  await flush();
+  assert.equal(
+    seen.filter(([c]) => c === "notes_restore").length,
+    0,
+    "Ctrl+Z não restaura nota com dialog[open] aberto",
+  );
+  dialog.remove();
+
+  // 3) Sem overlay aberto, Ctrl+Z volta a restaurar normalmente.
+  document.activeElement = document.body;
+  dispatchDocKeydown({ ctrlKey: true, key: "z" });
+  await flush();
+  assert.equal(
+    seen.filter(([c]) => c === "notes_restore").length,
+    1,
+    "Ctrl+Z restaura nota após fechar os overlays",
+  );
+});
+
+test("restaurar, excluir permanentemente e esvaziar lixeira anunciam resultados na região polite", async (t) => {
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  const now = Date.now();
+  const notes = [
+    mk("t1", "kept", {
+      title: "Nota para restaurar",
+      origin: "text",
+      deletedAt: now - 10_000,
+    }),
+    mk("t2", "kept", {
+      title: "Nota para purgar",
+      origin: "text",
+      deletedAt: now - 20_000,
+    }),
+    mk("t3", "kept", {
+      title: "Nota para esvaziar",
+      origin: "text",
+      deletedAt: now - 30_000,
+    }),
+  ];
+  const { page, btn } = await openPage(t, notes, {
+    notes_restore: ({ id }) => ({
+      ...notes.find((n) => n.id === id),
+      deletedAt: null,
+    }),
+    notes_purge: () => undefined,
+    notes_empty_trash: () => 1,
+  });
+
+  btn("Lixeira (3)").fire("click");
+  await flush();
+
+  // 1) Restaurar anuncia na live region polite.
+  btn("Restaurar").fire("click");
+  await flush();
+  await waitLiveRegion();
+  const politeRegion = document.body.querySelector(
+    '[data-live-region="polite"]',
+  );
+  assert.ok(politeRegion, "live region polite está montada");
+  assert.equal(politeRegion.getAttribute("role"), "status");
+  assert.equal(politeRegion.textContent, "Nota restaurada.");
+
+  // 2) Excluir permanentemente anuncia na live region polite.
+  btn("Excluir permanentemente").fire("click");
+  page
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Excluir permanentemente")
+    .fire("click");
+  await flush();
+  await waitLiveRegion();
+  assert.equal(politeRegion.textContent, "Nota excluída permanentemente.");
+
+  // 3) Esvaziar lixeira anuncia na live region polite.
+  btn("Esvaziar lixeira").fire("click");
+  page
+    .find(".hub-confirm-banner")[0]
+    .find("button")
+    .find((b) => b.textContent === "Esvaziar lixeira")
+    .fire("click");
+  await flush();
+  await waitLiveRegion();
+  assert.equal(politeRegion.textContent, "Lixeira esvaziada.");
+});

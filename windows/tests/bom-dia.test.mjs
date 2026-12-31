@@ -1294,3 +1294,152 @@ test("confirmarAcao(actionId) e dispensarAcao(actionId) operam ações individua
     Falas.current = null;
   }
 });
+
+test("checkInstrucoes e reidratarAdiada incluem cartões de e-mail abertos e e-mails não lidos restantes no retratoDoDia", async () => {
+  const prevInvoke = internals.invoke;
+  const prevMailIntegration = State.integrations.integration_mail;
+  const captured = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_pode_avisar") {
+      return { allowed: true, resumeNotice: false };
+    }
+    if (cmd === "proativo_em_silencio" || cmd === "proativo_silencio_ativo") {
+      return false;
+    }
+    if (cmd === "avisos_quiet_state" || cmd === "quiet_state") {
+      return { locked: false, busy: null };
+    }
+    if (cmd === "tasks_state") return { items: [] };
+    if (cmd === "painel_board") {
+      return {
+        cards: [
+          {
+            id: "mail-1111222233334444",
+            kind: "email",
+            title: "Banco Ação",
+            summary: "Boleto vence amanhã",
+            column: "precisa",
+            mail: { sender: "Banco Ação", subject: "Fatura Disponível" },
+          },
+          {
+            id: "mail-5555666677778888",
+            kind: "email",
+            title: "Arquivo Antigo",
+            summary: "Já resolvido",
+            column: "feito",
+            mail: { sender: "Arquivo Antigo", subject: "Encerrado" },
+          },
+        ],
+      };
+    }
+    if (cmd === "notes_list") return { notes: [] };
+    if (cmd === "prepared_actions_list") return [];
+    if (cmd === "vigia_pauta_do_dia") {
+      return { itens: [], indisponiveis: [], memoriaNotas: [] };
+    }
+    if (cmd === "falas_instrucao_rodar") {
+      captured.push(String(args?.contexto ?? ""));
+      return { fim: "avisou", texto: "Há um e-mail importante." };
+    }
+    return prevInvoke(cmd, args);
+  };
+  try {
+    State.integrations.integration_mail = {
+      data: {
+        messages: [
+          {
+            senderName: "Banco Ação",
+            address: "banco@sintetico.test",
+            subject: "Fatura Disponível",
+            unread: true,
+            date: 2_000,
+          },
+          {
+            senderName: "Clara Mendes",
+            address: "clara@sintetico.test",
+            subject: "Proposta Atualizada",
+            unread: true,
+            date: 1_500,
+          },
+        ],
+      },
+    };
+    const testHost = { alert: () => true };
+    State.settings.falaInstrucoes = [
+      {
+        id: "inst-mail-1",
+        texto: "Avisar sobre e-mails importantes",
+        hora: 9,
+        minuto: 0,
+        diasUteis: false,
+        ligada: true,
+      },
+    ];
+    State.settings.falaCaladas = {};
+
+    // 1) Caminho principal: checkInstrucoes
+    await Falas.checkInstrucoes(testHost, new Date(2026, 11, 20, 9, 5, 0));
+    assert.equal(captured.length, 1);
+    assert.ok(
+      captured[0].includes(
+        "E-mails no quadro: Banco Ação: Fatura Disponível (Boleto vence amanhã)",
+      ),
+      "checkInstrucoes deve incluir cartão de e-mail aberto no retratoDoDia",
+    );
+    assert.ok(
+      !captured[0].includes("Arquivo Antigo"),
+      "cartão de e-mail na coluna feito não deve entrar no retratoDoDia",
+    );
+    assert.ok(
+      captured[0].includes(
+        "E-mails não lidos: Clara Mendes: Proposta Atualizada",
+      ),
+      "checkInstrucoes deve manter e-mails não lidos sem cartão no quadro",
+    );
+    assert.ok(
+      !captured[0]
+        .split("\n")
+        .find((l) => l.startsWith("E-mails não lidos:"))
+        ?.includes("Banco Ação"),
+      "e-mail já no quadro não deve duplicar na linha de e-mails não lidos",
+    );
+
+    // 2) Caminho re-hidratado: reidratarAdiada via checkAdiadas
+    Falas.aoSair();
+    localStorage.setItem(
+      "lumen.falas.adiadas",
+      JSON.stringify([
+        {
+          kind: "instrucao",
+          targetHash: "inst-mail-1",
+          untilMs: new Date(2026, 11, 20, 10, 0, 0).getTime(),
+          day: "2026-12-20",
+        },
+      ]),
+    );
+    await Falas.checkAdiadas(testHost, new Date(2026, 11, 20, 10, 5, 0));
+    assert.equal(captured.length, 2);
+    assert.ok(
+      captured[1].includes(
+        "E-mails no quadro: Banco Ação: Fatura Disponível (Boleto vence amanhã)",
+      ),
+      "reidratarAdiada deve incluir cartão de e-mail aberto no retratoDoDia",
+    );
+    assert.ok(
+      captured[1].includes(
+        "E-mails não lidos: Clara Mendes: Proposta Atualizada",
+      ),
+      "reidratarAdiada deve manter e-mails não lidos restantes",
+    );
+  } finally {
+    internals.invoke = prevInvoke;
+    if (prevMailIntegration === undefined) {
+      delete State.integrations.integration_mail;
+    } else {
+      State.integrations.integration_mail = prevMailIntegration;
+    }
+    State.settings.falaInstrucoes = [];
+    localStorage.removeItem("lumen.falas.adiadas");
+    Falas.current = null;
+  }
+});
