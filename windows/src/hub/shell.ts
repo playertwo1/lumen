@@ -115,9 +115,6 @@ export type PageId =
   | "kanban"
   | "agenda"
   | "avisos"
-  | "vigia"
-  | "rotinas"
-  | "ajudantes"
   | "onboarding";
 
 interface PageDef {
@@ -213,9 +210,6 @@ export const ASSISTANT_PAGES: PageDef[] = [
   { id: "kanban", icon: "columns", title: () => t("Conversation board") },
   { id: "agenda", icon: "calendar", title: () => t("Agenda") },
   { id: "avisos", icon: "bell", title: () => t("Notices") },
-  { id: "vigia", icon: "eye", title: () => t("Summary and watchers") },
-  { id: "rotinas", icon: "clock", title: () => t("Routines") },
-  { id: "ajudantes", icon: "branch", title: () => t("Repository helpers") },
 ];
 
 /** Dedicated first-run onboarding guide (routed on clean profiles and reopenable anytime). */
@@ -264,11 +258,6 @@ export const SIDEBAR_GROUPS: {
       "insights",
       "flowsettings",
     ],
-  },
-  {
-    id: "automation",
-    title: () => t("Automation"),
-    pages: ["rotinas", "vigia", "ajudantes"],
   },
   {
     id: "connections",

@@ -20,7 +20,7 @@ use super::MochiRuntime;
 
 /// Inventário esperado do registro padrão, conferido com o código da M2, da M5 a M11 e do Orbit.
 /// `bloquear_tela` só aparece no Windows (ver `disponivel` em `mochi/tools/power.rs`).
-const TABELA: [(&str, RiskLevel); 23] = [
+const TABELA: [(&str, RiskLevel); 22] = [
     ("ping", RiskLevel::Low),
     ("janelas", RiskLevel::Low),
     ("audio", RiskLevel::Low),
@@ -37,7 +37,6 @@ const TABELA: [(&str, RiskLevel); 23] = [
     ("orbit_concluir_pendencia", RiskLevel::Medium),
     ("orbit_remarcar_pendencia", RiskLevel::Medium),
     ("perguntar_ao_dono", RiskLevel::Low),
-    ("propor_rotina", RiskLevel::Low),
     ("tarefas_buscar", RiskLevel::Low),
     ("tarefas_propor", RiskLevel::Low),
     ("tarefas_concluir", RiskLevel::Medium),

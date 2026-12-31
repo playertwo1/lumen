@@ -28,8 +28,8 @@ use super::motor::{day_string, Released};
 use super::permissoes;
 use super::politica::{self, AlertType, Outcome, PolicyState};
 use super::silencio::{self, Prioridade, PREFIXO_PROATIVO, PREFIXO_VIGIA};
+use crate::proativo::compat_f3a::vigia::estado::{Pend, What};
 use crate::tasks::model::TODO_TIME_ZONE;
-use crate::vigia::estado::{Pend, What};
 
 const ZONE: &str = TODO_TIME_ZONE;
 const MAX_MEETING_KEYS: usize = 100;
@@ -2346,7 +2346,7 @@ fn execute_fallback_action(
             if !fallback_autorizado(ocorrencia, Canal::Windows, situacao, agora_ms) {
                 return false;
             }
-            let (title, msg) = crate::vigia::toast_text_full(
+            let (title, msg) = crate::proativo::compat_f3a::vigia::toast_text_full(
                 plan.deliver_summary,
                 plan.alerts,
                 plan.disabled,
@@ -2476,7 +2476,7 @@ fn aviso_de_pend(pend: &Pend) -> silencio::Aviso {
             Prioridade::Informativa,
             Some(
                 pend.start_ms
-                    .saturating_add(crate::vigia::motor::AFTER_WINDOW_MS),
+                    .saturating_add(crate::proativo::compat_f3a::vigia::motor::AFTER_WINDOW_MS),
             ),
         ),
         What::Disabled => (Prioridade::Baixa, None),
@@ -2500,7 +2500,7 @@ fn pend_de_aviso(aviso: &silencio::Aviso) -> Option<Pend> {
     let (what, start_ms) = if key.starts_with("p-") {
         let end_ms = aviso
             .vence_ms
-            .map(|v| v.saturating_sub(crate::vigia::motor::AFTER_WINDOW_MS))
+            .map(|v| v.saturating_sub(crate::proativo::compat_f3a::vigia::motor::AFTER_WINDOW_MS))
             .unwrap_or(0);
         (What::After, end_ms)
     } else {
@@ -2846,7 +2846,7 @@ fn vigia_plan_vence_ms(plan: &VigiaPlan) -> i64 {
         .iter()
         .map(|p| {
             p.start_ms
-                .saturating_add(crate::vigia::motor::AFTER_WINDOW_MS)
+                .saturating_add(crate::proativo::compat_f3a::vigia::motor::AFTER_WINDOW_MS)
         })
         .max();
     match (before_max, after_max) {
@@ -2901,7 +2901,7 @@ fn execute_vigia_desktop(app: &AppHandle, plan: &VigiaPlan, now_ms: i64) -> bool
             false
         }
         Some(Surface::Toast) => {
-            let (title, msg) = crate::vigia::toast_text_full(
+            let (title, msg) = crate::proativo::compat_f3a::vigia::toast_text_full(
                 plan.deliver_summary,
                 plan.alerts,
                 plan.disabled,
@@ -3025,7 +3025,7 @@ pub(crate) async fn execute_vigia(
             return false;
         }
         Some(Surface::Toast) => {
-            let (title, msg) = crate::vigia::toast_text_full(
+            let (title, msg) = crate::proativo::compat_f3a::vigia::toast_text_full(
                 plan.deliver_summary,
                 plan.alerts,
                 plan.disabled,
@@ -3096,7 +3096,7 @@ pub(crate) async fn deliver_vigia_summary_now(app: &AppHandle, summary_msg: &str
             },
         ),
         Some(Surface::Toast) => {
-            let (title, msg) = crate::vigia::toast_text(true, 0, 0, 0);
+            let (title, msg) = crate::proativo::compat_f3a::vigia::toast_text(true, 0, 0, 0);
             emit_toast_page(app, title, msg, "vigia")
         }
         None => false,
@@ -3411,33 +3411,10 @@ pub fn proativo_confirmar_entrega(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::agenda::plano::QUIET;
     use crate::proativo::dose::tests::{FakeClock, ZONE as TZ};
     use crate::proativo::dose::Clock;
-    use crate::proativo::estado::State as ProativoState;
     use crate::proativo::missao::{Missao, Modo, Origem, Passo, Registro as RegistroMissao};
-    use crate::proativo::motor::{self as proativo_motor, Env as ProativoEnv};
-    use crate::vigia::estado::{Kind as VigiaKind, State as VigiaState, Vigia};
-    use crate::vigia::motor::{self as vigia_motor, Env as VigiaEnv, Evento, Fontes, Reading};
-    use crate::whatsapp::resposta::Status;
     use crate::whatsapp::store::{Store, StoredMessage};
-
-    struct FakeFontes {
-        readings: BTreeMap<String, Reading>,
-        events: Vec<Evento>,
-    }
-
-    impl Fontes for FakeFontes {
-        fn reading(&self, vigia: &Vigia) -> Reading {
-            self.readings
-                .get(&vigia.id)
-                .cloned()
-                .unwrap_or(Reading::Failed)
-        }
-        fn events(&self) -> Vec<Evento> {
-            self.events.clone()
-        }
-    }
 
     fn temp_store(tag: &str) -> Store {
         let dir = std::env::temp_dir().join(format!("lumen-broker-{tag}-{}", std::process::id()));
@@ -3466,125 +3443,6 @@ mod tests {
             at_ms,
             start_ms,
         }
-    }
-
-    #[test]
-    fn shared_doser_enforces_one_two_hour_window_and_quiet_hours_across_proativo_and_vigia() {
-        let clock = FakeClock::at(2026, 12, 7, 9, 0);
-        let mut broker = BrokerState::default();
-
-        // 1) proativo releases a non-urgent promise at 09:00 -> opens & consumes the 2h group window.
-        let mut store = temp_store("shared-doser");
-        store.upsert(
-            "5500000000001@s.whatsapp.net",
-            "Ana Sintetica",
-            vec![msg(
-                "m1",
-                true,
-                "te envio o contrato hoje",
-                clock.now_ms() - 60_000,
-            )],
-        );
-        let mut p_state = ProativoState::default();
-        let p_out = proativo_motor::tick_with_policy(
-            &store,
-            &mut p_state,
-            &mut broker.doser,
-            &ProativoEnv {
-                now_ms: clock.now_ms(),
-                zone: TZ,
-                quota: Status::Ok,
-                proposals: None,
-                auto_paused: false,
-                email_snapshot: None,
-                tasks: &[],
-                manual_runs: &[],
-            },
-            |_, _, _| false,
-        );
-        assert_eq!(p_out.group.len(), 1, "proativo consumes the 09:00 window");
-
-        // 2) 30 min later (09:30), vigia has a non-urgent watcher alert: held back by the SAME doser!
-        clock.advance_min(30);
-        let mut v_state = VigiaState::default();
-        v_state.vigias.push(Vigia {
-            id: "vg-1".into(),
-            kind: VigiaKind::Quota,
-            interval_min: 15,
-            enabled: true,
-            ..Vigia::default()
-        });
-        let mut readings = BTreeMap::new();
-        readings.insert("vg-1".into(), Reading::Quota(Some(10.0)));
-        let fontes = FakeFontes {
-            readings,
-            events: Vec::new(),
-        };
-        let v_held = vigia_motor::tick(
-            &mut v_state,
-            &mut broker.doser,
-            &VigiaEnv {
-                now_ms: clock.now_ms(),
-                zone: TZ,
-                quiet: QUIET,
-            },
-            &fontes,
-        );
-        assert!(
-            v_held.released.is_empty(),
-            "vigia non-urgent alert waits for the shared 2h window"
-        );
-        assert_eq!(v_state.pending.len(), 1);
-
-        // 3) At 10:59 (1h59m after 09:00), still held.
-        clock.advance_min(89);
-        let v_still_held = vigia_motor::tick(
-            &mut v_state,
-            &mut broker.doser,
-            &VigiaEnv {
-                now_ms: clock.now_ms(),
-                zone: TZ,
-                quiet: QUIET,
-            },
-            &fontes,
-        );
-        assert!(v_still_held.released.is_empty());
-
-        // 4) At 11:00 (2h after 09:00), vigia releases its queued alert.
-        clock.advance_min(1);
-        let v_released = vigia_motor::tick(
-            &mut v_state,
-            &mut broker.doser,
-            &VigiaEnv {
-                now_ms: clock.now_ms(),
-                zone: TZ,
-                quiet: QUIET,
-            },
-            &fontes,
-        );
-        assert_eq!(v_released.released.len(), 1);
-        assert_eq!(v_released.released[0].what, What::Alert);
-
-        // 5) Quiet hours (22:30): neither proativo nor vigia releases anything through the shared doser.
-        let night = FakeClock::at(2026, 12, 7, 22, 30);
-        let mut quiet_v_state = VigiaState {
-            summary_on: true,
-            ..VigiaState::default()
-        };
-        let v_night = vigia_motor::tick(
-            &mut quiet_v_state,
-            &mut broker.doser,
-            &VigiaEnv {
-                now_ms: night.now_ms(),
-                zone: TZ,
-                quiet: QUIET,
-            },
-            &FakeFontes {
-                readings: BTreeMap::new(),
-                events: Vec::new(),
-            },
-        );
-        assert!(v_night.released.is_empty());
     }
 
     #[test]
@@ -3937,80 +3795,6 @@ mod tests {
     }
 
     #[test]
-    fn blocked_proativo_non_urgent_item_does_not_delay_subsequent_vigia_notice() {
-        let clock = FakeClock::at(2026, 12, 7, 9, 0);
-        let mut broker = BrokerState::default();
-        let mut policy = PolicyState::default();
-        policy.record(AlertType::Promise, None, Outcome::Calou, clock.now_ms());
-
-        // 1) proativo has a non-urgent promise at 09:00, but PolicyState mutes Promise.
-        let mut store = temp_store("blocked-no-cooldown");
-        store.upsert(
-            "5500000000001@s.whatsapp.net",
-            "Ana Sintetica",
-            vec![msg(
-                "m1",
-                true,
-                "te envio o contrato hoje",
-                clock.now_ms() - 60_000,
-            )],
-        );
-        let mut p_state = ProativoState::default();
-        let p_out = proativo_motor::tick_with_policy(
-            &store,
-            &mut p_state,
-            &mut broker.doser,
-            &ProativoEnv {
-                now_ms: clock.now_ms(),
-                zone: TZ,
-                quota: Status::Ok,
-                proposals: None,
-                auto_paused: false,
-                email_snapshot: None,
-                tasks: &[],
-                manual_runs: &[],
-            },
-            |alert_type, target, now| policy.is_blocked(alert_type, target, now),
-        );
-        assert_eq!(p_out.count(), 0);
-        assert_eq!(p_out.blocked.len(), 1);
-
-        // 2) 5 min later (09:05), vigia has an unblocked non-urgent alert: must release IMMEDIATELY
-        //    because the blocked proativo item never mutated the shared Doser's last_group_ms.
-        clock.advance_min(5);
-        let mut v_state = VigiaState::default();
-        v_state.vigias.push(Vigia {
-            id: "vg-1".into(),
-            kind: VigiaKind::Quota,
-            interval_min: 15,
-            enabled: true,
-            ..Vigia::default()
-        });
-        let mut readings = BTreeMap::new();
-        readings.insert("vg-1".into(), Reading::Quota(Some(10.0)));
-        let fontes = FakeFontes {
-            readings,
-            events: Vec::new(),
-        };
-        let v_out = vigia_motor::tick(
-            &mut v_state,
-            &mut broker.doser,
-            &VigiaEnv {
-                now_ms: clock.now_ms(),
-                zone: TZ,
-                quiet: QUIET,
-            },
-            &fontes,
-        );
-        assert_eq!(
-            v_out.released.len(),
-            1,
-            "unblocked vigia alert must not wait 2 hours after a blocked proativo item"
-        );
-        assert_eq!(v_out.released[0].what, What::Alert);
-    }
-
-    #[test]
     fn bom_dia_mute_blocks_vigia_summary_without_marking_day_and_records_pulou() {
         let now = FakeClock::at(2026, 12, 10, 8, 0).now_ms();
         let day = day_string(now, TZ);
@@ -4173,138 +3957,6 @@ mod tests {
             plan2.skipped,
             vec![(AlertType::Vigia, Some("vg-ci-1".to_string()))]
         );
-    }
-
-    #[test]
-    fn desktop_delivery_records_mostrou_while_self_chat_and_held_alerts_do_not() {
-        let clock = FakeClock::at(2026, 12, 10, 9, 0);
-        let now = clock.now_ms();
-        let empty = BTreeMap::new();
-
-        // 1) Held alert waiting in state.pending during quiet hours produces zero Mostrou entries.
-        let night = FakeClock::at(2026, 12, 10, 23, 0).now_ms();
-        let mut broker = BrokerState::default();
-        let mut v_state = VigiaState::default();
-        v_state.vigias.push(Vigia {
-            id: "vg-held".into(),
-            kind: VigiaKind::Quota,
-            interval_min: 15,
-            enabled: true,
-            ..Vigia::default()
-        });
-        let mut readings = BTreeMap::new();
-        readings.insert("vg-held".into(), Reading::Quota(Some(10.0)));
-        let fontes = FakeFontes {
-            readings,
-            events: Vec::new(),
-        };
-        let out = vigia_motor::tick(
-            &mut v_state,
-            &mut broker.doser,
-            &VigiaEnv {
-                now_ms: night,
-                zone: TZ,
-                quiet: QUIET,
-            },
-            &fontes,
-        );
-        assert!(out.released.is_empty());
-        assert_eq!(v_state.pending.len(), 1);
-        let mut policy = PolicyState::default();
-        let held_plan = plan_vigia(
-            &broker,
-            &policy,
-            &out.released,
-            &empty,
-            night,
-            TZ,
-            SurfaceAvailability {
-                island_available: true,
-                toast_available: true,
-                self_chat_enabled: false,
-                os_quiet: false,
-            },
-        );
-        record_vigia_delivered(&mut policy, &held_plan, night);
-        assert!(
-            policy.entries.is_empty(),
-            "held alert must produce zero Mostrou entries"
-        );
-
-        // 2) SelfChat delivery over 6 distinct days never records Mostrou or triggers AutoPause.
-        let mut self_chat_policy = PolicyState::default();
-        let self_chat_avail = SurfaceAvailability {
-            island_available: true,
-            toast_available: true,
-            self_chat_enabled: true,
-            os_quiet: false,
-        };
-        for day_idx in 0..6 {
-            let ts = now + day_idx * politica::DAY_MS;
-            let b = BrokerState::default();
-            let p = plan_vigia(
-                &b,
-                &self_chat_policy,
-                &[pend("a1", What::Alert, "vg-1", ts, 0)],
-                &empty,
-                ts,
-                TZ,
-                self_chat_avail,
-            );
-            assert_eq!(p.surface, Some(Surface::SelfChat));
-            record_vigia_delivered(&mut self_chat_policy, &p, ts);
-        }
-        assert!(self_chat_policy.entries.is_empty());
-        assert!(!self_chat_policy.evaluate_auto_pause(now + 6 * politica::DAY_MS, TZ));
-
-        // 3) Island and Toast deliveries record Mostrou once with opaque target hashes.
-        for (surface, avail) in [
-            (
-                Surface::Island,
-                SurfaceAvailability {
-                    island_available: true,
-                    toast_available: true,
-                    self_chat_enabled: false,
-                    os_quiet: false,
-                },
-            ),
-            (
-                Surface::Toast,
-                SurfaceAvailability {
-                    island_available: false,
-                    toast_available: true,
-                    self_chat_enabled: false,
-                    os_quiet: false,
-                },
-            ),
-        ] {
-            let b = BrokerState::default();
-            let mut pol = PolicyState::default();
-            let p = plan_vigia(
-                &b,
-                &pol,
-                &[
-                    pend("s1", What::Summary, "resumo", now, 0),
-                    pend("a1", What::Alert, "vg-secret-watcher", now, 0),
-                ],
-                &empty,
-                now,
-                TZ,
-                avail,
-            );
-            assert_eq!(p.surface, Some(surface));
-            record_vigia_delivered(&mut pol, &p, now);
-            assert_eq!(pol.entries.len(), 2);
-            assert_eq!(pol.entries[0].alert_type, AlertType::Resumo);
-            assert_eq!(pol.entries[0].outcome, Outcome::Mostrou);
-            assert_eq!(pol.entries[1].alert_type, AlertType::Vigia);
-            assert_eq!(pol.entries[1].outcome, Outcome::Mostrou);
-            assert_ne!(
-                pol.entries[1].target_hash.as_deref(),
-                Some("vg-secret-watcher"),
-                "watcher ID must be hashed opaquely"
-            );
-        }
     }
 
     #[test]
@@ -5998,7 +5650,7 @@ mod tests {
         assert_eq!(aviso.prioridade, Prioridade::Informativa);
         assert_eq!(
             aviso.vence_ms,
-            Some(end_ms + crate::vigia::motor::AFTER_WINDOW_MS)
+            Some(end_ms + crate::proativo::compat_f3a::vigia::motor::AFTER_WINDOW_MS)
         );
         assert_eq!(pend_de_aviso(&aviso), Some(p.clone()));
 

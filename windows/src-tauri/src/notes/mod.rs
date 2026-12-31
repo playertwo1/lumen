@@ -1328,10 +1328,8 @@ fn process(app: &AppHandle, id: &str) {
         if engine != SummaryEngine::Off {
             summarize(app, id, None, None);
         }
-        // Libera `working` logo após `summarize()` (ou quando `SummaryEngine::Off` pula o resumo)
-        // e acorda o agendador único do Vigia para avaliar pós-reuniões adiadas imediatamente.
+        // Libera `working` logo após `summarize()` (ou quando `SummaryEngine::Off` pula o resumo).
         drop(working);
-        crate::vigia::agendador::wake(app);
         maybe_generate_auto_comments(app, id, false);
         let title = taker.note(id).map(|n| n.title).unwrap_or_default();
         pill::announce(
@@ -1344,7 +1342,6 @@ fn process(app: &AppHandle, id: &str) {
         );
     } else {
         drop(working);
-        crate::vigia::agendador::wake(app);
     }
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", id);
 }

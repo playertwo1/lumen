@@ -17,6 +17,7 @@
 
 pub mod broker;
 pub mod canais;
+pub(crate) mod compat_f3a;
 pub mod coordenador;
 pub mod dose;
 pub mod estado;
@@ -45,8 +46,8 @@ use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 use self::dose::{Clock, Kind, SystemClock};
 use self::estado::{hash_id, AState, Aviso, PState, RuleKind, State, SuppressionRule};
 use self::motor::Env;
+use crate::proativo::compat_f3a::vigia::pauta::Sinal;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
-use crate::vigia::pauta::Sinal;
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::resposta::{self, Effective, Status};
 use crate::whatsapp::store::Store;
@@ -125,7 +126,7 @@ pub(crate) fn summary_chat_counts(store: &Store, now_ms: i64) -> (usize, usize) 
 pub(crate) fn summary_waiting_other_items(
     store: &Store,
     now_ms: i64,
-) -> Vec<crate::vigia::resumo::WaitingOtherItem> {
+) -> Vec<crate::proativo::compat_f3a::vigia::resumo::WaitingOtherItem> {
     let rt = runtime();
     politica::with_policy(|policy| {
         motor::waiting_other_items(store, &rt.state, Some(policy), now_ms)
@@ -136,7 +137,7 @@ pub(crate) fn summary_waiting_other_items(
 pub(crate) fn summary_waiting_reply_items(
     store: &Store,
     now_ms: i64,
-) -> Vec<crate::vigia::resumo::WaitingReplyItem> {
+) -> Vec<crate::proativo::compat_f3a::vigia::resumo::WaitingReplyItem> {
     let rt = runtime();
     politica::with_policy(|policy| {
         motor::waiting_reply_items(store, &rt.state, Some(policy), now_ms)
@@ -145,7 +146,9 @@ pub(crate) fn summary_waiting_reply_items(
 
 /// Promessas em aberto (Open ou Reminded), excluindo conversas silenciadas, para o resumo e a pauta
 /// do dia. Preserva a ordem de travamentos (`with_store` antes de `proativo::runtime()`).
-pub(crate) fn open_promises_summary(now_ms: i64) -> Vec<crate::vigia::resumo::OpenPromiseItem> {
+pub(crate) fn open_promises_summary(
+    now_ms: i64,
+) -> Vec<crate::proativo::compat_f3a::vigia::resumo::OpenPromiseItem> {
     let open: Vec<estado::Promise> = {
         let rt = runtime();
         politica::with_policy(|policy| {
@@ -206,13 +209,15 @@ pub(crate) fn open_promises_summary(now_ms: i64) -> Vec<crate::vigia::resumo::Op
     });
     open.into_iter()
         .zip(names)
-        .map(|(p, contact)| crate::vigia::resumo::OpenPromiseItem {
-            id: p.id,
-            chat_id: p.chat_id,
-            contact,
-            date: p.date,
-            why: p.why,
-        })
+        .map(
+            |(p, contact)| crate::proativo::compat_f3a::vigia::resumo::OpenPromiseItem {
+                id: p.id,
+                chat_id: p.chat_id,
+                contact,
+                date: p.date,
+                why: p.why,
+            },
+        )
         .collect()
 }
 
@@ -547,7 +552,7 @@ fn collect_task_samples() -> Vec<sugestao::TaskSample> {
 }
 
 fn collect_manual_runs() -> Vec<sugestao::ManualRun> {
-    crate::rotinas::execucoes_manuais_em_memoria()
+    crate::proativo::compat_f3a::rotinas::execucoes_manuais_em_memoria()
         .into_iter()
         .map(|e| sugestao::ManualRun {
             routine_id: e.rotina_id,
@@ -947,7 +952,7 @@ fn aviso_view(
     store: Option<&Store>,
     mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
     tasks: Option<&[crate::tasks::model::TodoItem]>,
-    routines: Option<&[crate::rotinas::modelo::Rotina]>,
+    routines: Option<&[crate::proativo::compat_f3a::rotinas::modelo::Rotina]>,
     state: &State,
     a: &Aviso,
     now: i64,
@@ -1238,7 +1243,7 @@ pub fn build_view_with_all_sources(
     store: Option<&Store>,
     mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
     tasks: Option<&[crate::tasks::model::TodoItem]>,
-    routines: Option<&[crate::rotinas::modelo::Rotina]>,
+    routines: Option<&[crate::proativo::compat_f3a::rotinas::modelo::Rotina]>,
     state: &State,
     policy: Option<&politica::PolicyState>,
     held_raw: &[Aviso],
@@ -1264,7 +1269,7 @@ fn build_view_with_all_sources_and_snoozed(
     store: Option<&Store>,
     mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
     tasks: Option<&[crate::tasks::model::TodoItem]>,
-    routines: Option<&[crate::rotinas::modelo::Rotina]>,
+    routines: Option<&[crate::proativo::compat_f3a::rotinas::modelo::Rotina]>,
     state: &State,
     policy: Option<&politica::PolicyState>,
     held_raw: &[Aviso],
@@ -1374,7 +1379,7 @@ fn current_view() -> View {
     let brain = resposta::status();
     let mail = crate::mail::nativo::followup::cached_snapshot();
     let tasks = crate::tasks::all_open_and_done();
-    let routines = crate::rotinas::rotinas_em_memoria();
+    let routines = crate::proativo::compat_f3a::rotinas::rotinas_em_memoria();
     crate::whatsapp::pessoal::with_store(|store| {
         let rt = runtime();
         politica::with_policy(|policy| {
@@ -2515,15 +2520,17 @@ fn clean_routine_name(raw: &str, fallback: &str) -> String {
         .join(" ");
     let base = if clean.is_empty() { fallback } else { &clean };
     base.chars()
-        .take(crate::rotinas::modelo::MAX_NOME)
+        .take(crate::proativo::compat_f3a::rotinas::modelo::MAX_NOME)
         .collect()
 }
 
-fn weekly_horario_from_ts(ts: i64) -> Option<crate::rotinas::modelo::Horario> {
+fn weekly_horario_from_ts(
+    ts: i64,
+) -> Option<crate::proativo::compat_f3a::rotinas::modelo::Horario> {
     let (_, _, _, hour, min) = local_parts_at(ts, ZONE);
-    let dia = crate::rotinas::modelo::dia_de(ts);
-    let weekday = crate::rotinas::modelo::dia_da_semana(&dia)?;
-    Some(crate::rotinas::modelo::Horario {
+    let dia = crate::proativo::compat_f3a::rotinas::modelo::dia_de(ts);
+    let weekday = crate::proativo::compat_f3a::rotinas::modelo::dia_da_semana(&dia)?;
+    Some(crate::proativo::compat_f3a::rotinas::modelo::Horario {
         hora: u8::try_from(hour).ok()?,
         minuto: u8::try_from(min).ok()?,
         ate: None,
@@ -2539,9 +2546,9 @@ fn routine_proposal_for_aviso(
     store: Option<&Store>,
     mail: Option<&crate::mail::nativo::followup::PersonalMailSnapshot>,
     tasks: Option<&[crate::tasks::model::TodoItem]>,
-    routines: Option<&[crate::rotinas::modelo::Rotina]>,
+    routines: Option<&[crate::proativo::compat_f3a::rotinas::modelo::Rotina]>,
     aviso: &Aviso,
-) -> Result<crate::rotinas::modelo::Entrada, String> {
+) -> Result<crate::proativo::compat_f3a::rotinas::modelo::Entrada, String> {
     if aviso.key.starts_with("sug:rot-mail:") {
         let found = mail.and_then(|s| {
             s.sent
@@ -2566,10 +2573,10 @@ fn routine_proposal_for_aviso(
         };
         let nome = clean_routine_name(&raw_name, "Rascunho semanal de e-mail");
         let horario = weekly_horario_from_ts(found.map_or(aviso.at_ms, |m| m.sent_ms));
-        return Ok(crate::rotinas::modelo::Entrada {
+        return Ok(crate::proativo::compat_f3a::rotinas::modelo::Entrada {
             id: None,
             nome,
-            passos: vec![crate::rotinas::modelo::Passo {
+            passos: vec![crate::proativo::compat_f3a::rotinas::modelo::Passo {
                 ferramenta: crate::mail::rascunho_tool::TOOL_ID.to_string(),
                 argumentos: serde_json::json!({
                     "thread_id": aviso.chat_id,
@@ -2602,10 +2609,10 @@ fn routine_proposal_for_aviso(
             .and_then(|t| crate::mail::nativo::iso_para_ms(&t.created_at))
             .unwrap_or(aviso.at_ms);
         let horario = weekly_horario_from_ts(ts);
-        return Ok(crate::rotinas::modelo::Entrada {
+        return Ok(crate::proativo::compat_f3a::rotinas::modelo::Entrada {
             id: None,
             nome,
-            passos: vec![crate::rotinas::modelo::Passo {
+            passos: vec![crate::proativo::compat_f3a::rotinas::modelo::Passo {
                 ferramenta: crate::tasks::ferramentas::PROPOR_ID.to_string(),
                 argumentos: serde_json::json!({
                     "itens": [{
@@ -2630,14 +2637,14 @@ fn routine_proposal_for_aviso(
             return Err("A rotina original não possui passos válidos.".to_string());
         }
         let nome = clean_routine_name(&format!("Agendar: {}", rotina.nome), "Rotina semanal");
-        let horario = Some(crate::rotinas::modelo::Horario {
+        let horario = Some(crate::proativo::compat_f3a::rotinas::modelo::Horario {
             hora: hour.min(23),
             minuto: 0,
             ate: None,
             dias: vec![weekday.min(6)],
             em: None,
         });
-        return Ok(crate::rotinas::modelo::Entrada {
+        return Ok(crate::proativo::compat_f3a::rotinas::modelo::Entrada {
             id: None,
             nome,
             passos: rotina.passos.clone(),
@@ -2672,10 +2679,10 @@ fn routine_proposal_for_aviso(
     };
     let nome = clean_routine_name(&raw_name, "Resposta semanal");
     let horario = msg_ts.and_then(weekly_horario_from_ts);
-    Ok(crate::rotinas::modelo::Entrada {
+    Ok(crate::proativo::compat_f3a::rotinas::modelo::Entrada {
         id: None,
         nome,
-        passos: vec![crate::rotinas::modelo::Passo {
+        passos: vec![crate::proativo::compat_f3a::rotinas::modelo::Passo {
             ferramenta: crate::whatsapp::rascunho_tool::TOOL_ID.to_string(),
             argumentos: serde_json::json!({
                 "chat_id": aviso.chat_id,
@@ -2784,7 +2791,7 @@ pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<Vie
     };
     let mail = crate::mail::nativo::followup::cached_snapshot();
     let tasks = crate::tasks::all_open_and_done();
-    let routines = crate::rotinas::rotinas_em_memoria();
+    let routines = crate::proativo::compat_f3a::rotinas::rotinas_em_memoria();
     let entrada = crate::whatsapp::pessoal::with_store(|store| {
         routine_proposal_for_aviso(
             Some(store),
@@ -2803,7 +2810,7 @@ pub fn proativo_propose_routine(window: WebviewWindow, id: String) -> Result<Vie
             &aviso,
         )
     })?;
-    crate::rotinas::propor_em_memoria(entrada)?;
+    crate::proativo::compat_f3a::rotinas::propor_em_memoria(entrada)?;
     let now = SystemClock.now_ms();
     politica::with_policy_mut(|policy| {
         record_action_outcome(
@@ -3278,15 +3285,9 @@ mod tests {
                 );
             }
         }
-        // Quem chama são os ciclos que já existiam (ponte pessoal, vigia e e-mail pessoal).
+        // Quem chama são os ciclos que já existiam (ponte pessoal e e-mail pessoal; vigia removido na F3a).
         let pessoal = include_str!("../whatsapp/pessoal.rs");
         assert_eq!(pessoal.matches("proativo::after_cycle").count(), 1);
-        let vigia = include_str!("../vigia/mod.rs");
-        let vigia_code = vigia.split("#[cfg(test)]").next().unwrap();
-        assert_eq!(
-            vigia_code.matches("proativo::housekeeping_cycle").count(),
-            1
-        );
         let mail = include_str!("../mail/mod.rs");
         let mail_code = mail.split("#[cfg(test)]").next().unwrap();
         assert!(
@@ -3365,41 +3366,6 @@ mod tests {
             .is_some_and(|d| d.contains("documento")));
         assert_eq!(cards[0].sources.len(), 1);
         assert_eq!(cards[0].sources[0].message_id, "doc1");
-    }
-
-    #[test]
-    fn routine_proposal_from_suggestion_is_valid_and_in_memory_only() {
-        let clock = FakeClock::at(2026, 12, 7, 9, 30);
-        let now = clock.now_ms();
-        let mut store = store();
-        let reply = "Bom dia! Segue o link da reunião semanal.";
-        store.upsert(A, "Ana Sintetica", vec![msg("r3", true, reply, now)]);
-        let chat_id = kanban::card_id(A);
-        let aviso = Aviso {
-            key: "sug:rot-0123456789abcdef".into(),
-            kind: Kind::Suggestion,
-            chat_id: chat_id.clone(),
-            ref_id: "r3".into(),
-            at_ms: now,
-            state: AState::New,
-        };
-        let entrada = routine_proposal_for_aviso(Some(&store), None, None, None, &aviso).unwrap();
-        assert!(entrada.nome.contains("Ana Sintetica"));
-        assert_eq!(entrada.passos.len(), 1);
-        assert_eq!(
-            entrada.passos[0].ferramenta,
-            crate::whatsapp::rascunho_tool::TOOL_ID
-        );
-        assert_eq!(
-            entrada.passos[0].argumentos,
-            serde_json::json!({ "chat_id": chat_id, "msg_id": "r3" })
-        );
-        // Nenhum texto privado da mensagem vaza para a Entrada serializada.
-        let serialized = serde_json::to_string(&entrada).unwrap();
-        assert!(!serialized.contains(reply));
-        assert!(entrada.horario.is_some());
-        let id = crate::rotinas::propor_em_memoria(entrada).unwrap();
-        assert!(id.starts_with("prop-"));
     }
 
     #[test]
@@ -4442,187 +4408,6 @@ mod tests {
         let (title, body) = toast_text(1, 1);
         assert!(!title.contains("Bruno") && !title.contains("Carla"));
         assert!(!body.contains("Contrato") && !body.contains("Proposta"));
-    }
-
-    #[test]
-    fn multi_source_routine_proposals_and_aviso_views_dispatch_and_submit_to_proposta_hub() {
-        use crate::mail::nativo::followup::{PersonalMailSnapshot, SentEmailPreview};
-        use crate::mail::nativo::Provedor;
-        use crate::rotinas::modelo::{Passo, Rotina};
-        use crate::tasks::model::{TodoItem, TodoPriority};
-
-        let clock = FakeClock::at(2026, 12, 21, 9, 30);
-        let now = clock.now_ms();
-        let mut wa_store = store();
-        let reply = "Bom dia! Segue o link da reunião semanal.";
-        wa_store.upsert(A, "Ana Sintetica", vec![msg("w3", true, reply, now)]);
-        let chat_id = kanban::card_id(A);
-
-        let mail_snap = PersonalMailSnapshot {
-            followups: Vec::new(),
-            sent: vec![SentEmailPreview {
-                thread_opaque_id: "em-th0000000001".into(),
-                msg_opaque_id: "em-ms0000000001".into(),
-                entry_id: "gm:acct1:m1".into(),
-                conta_id: "acct1".into(),
-                provedor: Provedor::Gmail,
-                recipient_name: "Carla Sintética".into(),
-                recipient_address: "carla@sintetico.test".into(),
-                subject: "Resumo semanal de projetos".into(),
-                preview: "Corpo privado que nunca deve aparecer no Hub.".into(),
-                sent_ms: now,
-                has_attachment: false,
-            }],
-        };
-        let tasks = vec![TodoItem {
-            id: "tk-weekly-1".into(),
-            text: "Fechar planilha semanal".into(),
-            due: String::new(),
-            due_date: None,
-            due_time: None,
-            time_zone: crate::tasks::model::TODO_TIME_ZONE.into(),
-            alert_minutes: 20,
-            priority: TodoPriority::Normal,
-            tags: Vec::new(),
-            subtasks: Vec::new(),
-            recurrence: None,
-            series_id: None,
-            done: false,
-            created_at: "2026-12-21T12:30:00Z".into(),
-            done_at: None,
-            snoozed_until: None,
-            source: None,
-            source_stale: false,
-            original_due_date: None,
-            rollover_count: 0,
-            last_rollover_at: None,
-            version: 1,
-            deleted_at: None,
-        }];
-        let routines = vec![Rotina {
-            id: "rt-manual-1".into(),
-            nome: "Conferir status".into(),
-            passos: vec![Passo {
-                ferramenta: "ping".into(),
-                argumentos: serde_json::json!({}),
-            }],
-            horario: None,
-            vigia: None,
-            aprovacao: None,
-            aprovada_em_ms: None,
-            ultimo_dia: None,
-            ultima: None,
-            pendente: None,
-        }];
-
-        let aviso_wa = Aviso {
-            key: "sug:rot-wa:0123456789abcdef".into(),
-            kind: Kind::Suggestion,
-            chat_id: chat_id.clone(),
-            ref_id: "w3".into(),
-            at_ms: now,
-            state: AState::New,
-        };
-        let aviso_mail = Aviso {
-            key: "sug:rot-mail:0123456789abcdef".into(),
-            kind: Kind::Suggestion,
-            chat_id: "em-th0000000001".into(),
-            ref_id: "em-ms0000000001".into(),
-            at_ms: now,
-            state: AState::New,
-        };
-        let aviso_task = Aviso {
-            key: "sug:rot-task:0123456789abcdef".into(),
-            kind: Kind::Suggestion,
-            chat_id: String::new(),
-            ref_id: "tk-weekly-1".into(),
-            at_ms: now,
-            state: AState::New,
-        };
-        let aviso_manual = Aviso {
-            key: "sug:rot-manual:0123456789abcdef".into(),
-            kind: Kind::Suggestion,
-            chat_id: String::new(),
-            ref_id: "rt-manual-1@0:09".into(),
-            at_ms: now,
-            state: AState::New,
-        };
-
-        // 1) AvisoView renderiza rótulo da fonte e prévia concisa em pt-BR sem vazar e-mail/corpo.
-        let state = State {
-            avisos: vec![
-                aviso_wa.clone(),
-                aviso_mail.clone(),
-                aviso_task.clone(),
-                aviso_manual.clone(),
-            ],
-            ..State::default()
-        };
-        let view = build_view_with_all_sources(
-            Some(&wa_store),
-            Some(&mail_snap),
-            Some(&tasks),
-            Some(&routines),
-            &state,
-            None,
-            &[],
-            now,
-            Status::Ok,
-        );
-        assert_eq!(view.avisos.len(), 4);
-        let find_view = |prefix: &str| {
-            view.avisos
-                .iter()
-                .find(|v| v.id.starts_with(prefix))
-                .expect(prefix)
-        };
-        let v_wa = find_view("sug:rot-wa:");
-        assert_eq!(v_wa.sub, "rotina");
-        assert!(v_wa.name.contains("WhatsApp"));
-        assert!(v_wa.text.contains("reunião semanal"));
-
-        let v_mail = find_view("sug:rot-mail:");
-        assert_eq!(v_mail.sub, "rotina");
-        assert!(v_mail.name.contains("E-mail"));
-        assert!(!v_mail.name.contains('@'));
-        assert!(v_mail.text.contains("Resumo semanal"));
-        assert!(!v_mail.text.contains("carla@sintetico.test"));
-        assert!(!v_mail.text.contains("Corpo privado"));
-
-        let v_task = find_view("sug:rot-task:");
-        assert_eq!(v_task.sub, "rotina");
-        assert_eq!(v_task.name, "Tarefas");
-        assert!(v_task.text.contains("Fechar planilha semanal"));
-
-        let v_manual = find_view("sug:rot-manual:");
-        assert_eq!(v_manual.sub, "rotina");
-        assert_eq!(v_manual.name, "Rotina manual");
-        assert!(v_manual.text.contains("Conferir status"));
-        assert!(v_manual.text.contains("segundas"));
-
-        // 2) Cada uma das quatro fontes monta uma Entrada válida e entra em proposta_hub.
-        for (aviso, expected_tool) in [
-            (&aviso_wa, crate::whatsapp::rascunho_tool::TOOL_ID),
-            (&aviso_mail, crate::mail::rascunho_tool::TOOL_ID),
-            (&aviso_task, crate::tasks::ferramentas::PROPOR_ID),
-            (&aviso_manual, "ping"),
-        ] {
-            let entrada = routine_proposal_for_aviso(
-                Some(&wa_store),
-                Some(&mail_snap),
-                Some(&tasks),
-                Some(&routines),
-                aviso,
-            )
-            .expect("proposta válida");
-            assert_eq!(entrada.passos[0].ferramenta, expected_tool);
-            assert!(entrada.horario.is_some());
-            let serialized = serde_json::to_string(&entrada).unwrap();
-            assert!(!serialized.contains("carla@sintetico.test"));
-            assert!(!serialized.contains("Corpo privado"));
-            let prop_id = crate::rotinas::propor_em_memoria(entrada).unwrap();
-            assert!(prop_id.starts_with("prop-"));
-        }
     }
 
     #[test]

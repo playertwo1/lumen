@@ -48,7 +48,6 @@ const {
 } = await import("../src/hub/drafts.ts");
 const { tasksPage } = await import("../src/hub/pages/tasks.ts");
 const { notesPage } = await import("../src/hub/pages/notes.ts");
-const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 
 setLanguage("pt-BR");
@@ -130,7 +129,7 @@ function makeTasksSnapshot(items = [fakeTodo()]) {
   };
 }
 
-function makeRotinasView(overrides = {}) {
+function _makeRotinasView(overrides = {}) {
   return {
     rotinas: [
       {
@@ -575,130 +574,3 @@ test("Hub Notes: persiste quickTitle e quickText entre trocas de página, exibe 
 });
 
 // ── Hub Routines integration tests ────────────────────────────────────────────
-
-test("Hub Routines: persiste rascunho multi-passo ao trocar de página, confirma descarte inline no Cancelar/Escape e salva com Ctrl+Enter", async () => {
-  const baseView = makeRotinasView();
-  let savedPayload = null;
-  internals.invoke = async (cmd, args) => {
-    if (cmd.startsWith("plugin:")) return undefined;
-    if (cmd === "rotinas_view") return baseView;
-    if (cmd === "rotinas_salvar") {
-      savedPayload = args?.entrada ?? args;
-      return baseView;
-    }
-    return undefined;
-  };
-
-  let container = dom.root();
-  let ctx = makeCtx();
-  activeCtx = ctx;
-  await rotinasPage(container, ctx);
-  await flush();
-
-  const findNameInput = () =>
-    container
-      .find("input")
-      .find((i) => i.getAttribute("aria-label") === "Nome da rotina");
-  const findBuilderBody = () => container.find(".av-settings")[1];
-
-  // Abre nova rotina, preenche nome e adiciona um passo.
-  container
-    .find("button")
-    .find((b) => b.textContent === "Nova rotina")
-    .fire("click");
-  const nameInput = findNameInput();
-  assert.ok(nameInput);
-  nameInput.value = "Fim do expediente";
-  nameInput.fire("input");
-
-  container
-    .find("button")
-    .find((b) => b.textContent === "+ Adicionar passo")
-    .fire("click");
-  const pickerCard1 = container
-    .find("button")
-    .find((el) => el.className === "av-card");
-  assert.ok(pickerCard1, "deve listar ferramenta disponível no seletor");
-  pickerCard1.fire("click");
-
-  // Troca de página e volta: reabre o construtor com o passo restaurado e o banner.
-  ctx.onLeave?.();
-  container = dom.root();
-  ctx = makeCtx();
-  activeCtx = ctx;
-  await rotinasPage(container, ctx);
-  await flush();
-
-  const restoredStrip = container.find(".hub-draft-strip")[0];
-  assert.ok(
-    restoredStrip,
-    "deve mostrar banner de rascunho de rotina restaurado",
-  );
-  assert.match(restoredStrip.textContent, /Rascunho de rotina restaurado/);
-  assert.equal(
-    findNameInput().value || findNameInput().getAttribute("value"),
-    "Fim do expediente",
-  );
-  assert.match(container.textContent, /1\./);
-
-  // Cancelar em rotina suja mostra confirmação inline em vez de limpar o formulário.
-  container
-    .find("button")
-    .find((b) => b.textContent === "Cancelar")
-    .fire("click");
-  let confirmStrip = container.find(".hub-draft-confirm")[0];
-  assert.ok(confirmStrip, "deve pedir confirmação inline antes de descartar");
-  assert.match(confirmStrip.textContent, /Descartar rascunho\?/);
-
-  // Clicar em Manter preserva o construtor.
-  confirmStrip
-    .find("button")
-    .find((b) => b.textContent === "Manter")
-    .fire("click");
-  assert.equal(container.find(".hub-draft-confirm").length, 0);
-  assert.ok(findNameInput());
-
-  // Escape também abre confirmação inline; clicar Descartar limpa o formulário e o rascunho.
-  const builderBody = findBuilderBody();
-  assert.ok(builderBody);
-  builderBody.fire("keydown", { key: "Escape", preventDefault() {} });
-  confirmStrip = container.find(".hub-draft-confirm")[0];
-  assert.ok(confirmStrip);
-  confirmStrip
-    .find("button")
-    .find((b) => b.textContent === "Descartar")
-    .fire("click");
-  assert.equal(findNameInput(), undefined);
-  assert.equal(hubDrafts.load("rotinas.builder"), null);
-
-  // Ctrl+Enter salva a rotina e limpa o rascunho local.
-  container
-    .find("button")
-    .find((b) => b.textContent === "Nova rotina")
-    .fire("click");
-  const nameInput2 = findNameInput();
-  nameInput2.value = "Rotina rápida";
-  nameInput2.fire("input");
-  container
-    .find("button")
-    .find((b) => b.textContent === "+ Adicionar passo")
-    .fire("click");
-  const pickerCard2 = container
-    .find("button")
-    .find((el) => el.className === "av-card");
-  assert.ok(pickerCard2);
-  pickerCard2.fire("click");
-  hubDrafts.flush("rotinas.builder");
-  assert.ok(hubDrafts.load("rotinas.builder"));
-
-  const builderBody2 = findBuilderBody();
-  builderBody2.fire("keydown", {
-    key: "Enter",
-    ctrlKey: true,
-    preventDefault() {},
-  });
-  await flush();
-  assert.ok(savedPayload, "Ctrl+Enter deve chamar RotinasBridge.save");
-  assert.equal(savedPayload.nome, "Rotina rápida");
-  assert.equal(hubDrafts.load("rotinas.builder"), null);
-});

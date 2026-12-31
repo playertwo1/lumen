@@ -1,6 +1,7 @@
-// Índice somente leitura de pistas do Anotador para superfícies proativas (avisos antes de
-// compromissos e Pauta do dia). Lê apenas o estado em memória do `NoteTaker`, sem E/S em disco,
-// sem chamadas a modelo e sem temporizadores. Respeita o modo privado (`silencio::modos_no_app`).
+#![allow(dead_code)] // F3a: chamadores viviam em vigia/.
+                     // Índice somente leitura de pistas do Anotador para superfícies proativas (avisos antes de
+                     // compromissos e Pauta do dia). Lê apenas o estado em memória do `NoteTaker`, sem E/S em disco,
+                     // sem chamadas a modelo e sem temporizadores. Respeita o modo privado (`silencio::modos_no_app`).
 
 use tauri::AppHandle;
 

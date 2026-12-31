@@ -5,11 +5,12 @@
 //! O arquivo guarda só `repositório → pasta` (caminhos do computador do dono, na pasta de
 //! configuração do app, nunca no git).
 
+#![allow(dead_code)] // F3a: preservado para repos_config/github_prs/mc_*
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::config::{limpar_repo, MAX_REPOS};
+use crate::repos_config::config::{limpar_repo, MAX_REPOS};
 
 const ARQUIVO: &str = "pastas.json";
 

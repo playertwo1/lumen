@@ -13,7 +13,7 @@ import {
   type KanbanCard,
   type KanbanColumn,
 } from "./kanban";
-import type { Proposta } from "./ajudantes";
+import type { Proposta } from "./aba-github";
 import type { OrbitActionResult, OrbitCard } from "./orbit";
 import type { ClassifiedMail, MailCardData, MailMessage } from "./mail";
 import type { WaConversation, WaIslandView, WaMessage } from "./whatsapp";

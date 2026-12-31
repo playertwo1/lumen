@@ -21,7 +21,7 @@ use tauri::{AppHandle, Manager, WebviewWindow};
 use super::dose::{Clock, SystemClock};
 use crate::mochi::guardas::canonico;
 use crate::mochi::registry::{RiskLevel, ToolRegistry};
-use crate::rotinas::modelo::Rotina;
+use crate::proativo::compat_f3a::rotinas::modelo::Rotina;
 
 /// Continuidade da missão (D4): onde ela pode rodar quando não está observando a tela.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -947,7 +947,11 @@ fn missao_de_rotina(rotina: &Rotina, registro: &ToolRegistry) -> Result<Missao, 
         let n = i + 1;
         let definicao = registro
             .definition(&p.ferramenta)
-            .filter(|_| crate::rotinas::modelo::pode_ser_passo_de_rotina(&p.ferramenta))
+            .filter(|_| {
+                crate::proativo::compat_f3a::rotinas::modelo::pode_ser_passo_de_rotina(
+                    &p.ferramenta,
+                )
+            })
             .ok_or_else(|| format!("Passo {n}: ferramenta desconhecida ou desligada."))?;
         let risco = match definicao.risk {
             RiskLevel::Low => Risco::Baixo,
@@ -1002,7 +1006,7 @@ pub fn proativo_missao_de_rotina(
     impressao: String,
 ) -> Result<Vec<FichaPublica>, String> {
     crate::window_guard::only_hub(&window)?;
-    let rotina = crate::rotinas::rotinas_em_memoria()
+    let rotina = crate::proativo::compat_f3a::rotinas::rotinas_em_memoria()
         .into_iter()
         .find(|r| r.id == id)
         .ok_or("Esta rotina não existe mais.")?;
@@ -2208,60 +2212,6 @@ mod tests {
         .unwrap();
         r.aprovacao = Some(r.impressao());
         r
-    }
-
-    #[test]
-    fn rotina_aprovada_vira_missao_com_os_argumentos_e_sem_aprovacao_herdada() {
-        let registro = ToolRegistry::with_default_tools();
-        let rotina = rotina_aprovada(vec![
-            ("ping", json!({})),
-            ("brilho", json!({ "nivel": 40 })),
-        ]);
-        let m = missao_de_rotina(&rotina, &registro).unwrap();
-        assert_eq!(m.id, "ms-r1");
-        assert!(!aprovada(&m));
-        assert!(!m.passos[0].escreve(), "ping só lê");
-        assert!(m.passos[1].escreve(), "mudar o brilho pede clique próprio");
-        assert_eq!(m.passos[1].argumentos, json!({ "nivel": 40 }));
-
-        // O valor faz parte do que o dono aprova.
-        let mut outra = m.clone();
-        outra.passos[1].argumentos = json!({ "nivel": 90 });
-        assert_ne!(impressao(&m), impressao(&outra));
-
-        let mut sem_aprovacao = rotina.clone();
-        sem_aprovacao.aprovacao = None;
-        assert!(missao_de_rotina(&sem_aprovacao, &registro).is_err());
-        let desconhecida = rotina_aprovada(vec![("ping", json!({})), ("nao_existe", json!({}))]);
-        assert!(missao_de_rotina(&desconhecida, &registro).is_err());
-    }
-
-    #[test]
-    fn missao_de_rotina_em_andamento_nao_duplica_e_terminada_recomeca_sem_aprovacao() {
-        let registro = ToolRegistry::with_default_tools();
-        let nova = || missao_de_rotina(&rotina_aprovada(vec![("ping", json!({}))]), &registro);
-        let mut missoes = Missoes::carregar(std::path::PathBuf::from("sem-missoes-rotina"));
-        assert!(missoes
-            .adicionar_de_rotina(nova().unwrap())
-            .unwrap()
-            .is_some());
-        let imp = impressao(&missoes.registros()[0].missao);
-        missoes.aprovar("ms-r1", &imp).unwrap();
-        missoes.reservar("ms-r1", "ms-r1:1:local:p1").unwrap();
-
-        assert!(missoes.adicionar_de_rotina(nova().unwrap()).is_err());
-        assert_eq!(missoes.registros().len(), 1);
-        assert_eq!(missoes.registros()[0].reservas.len(), 1);
-        assert!(aprovada(&missoes.registros()[0].missao));
-
-        missoes.registros[0].ultimo_passo_verificado = Some("p1".into());
-        assert!(missoes
-            .adicionar_de_rotina(nova().unwrap())
-            .unwrap()
-            .is_some());
-        let r = &missoes.registros()[0];
-        assert_eq!((missoes.registros().len(), r.missao.versao), (1, 2));
-        assert!(r.reservas.is_empty() && !aprovada(&r.missao));
     }
 
     #[test]

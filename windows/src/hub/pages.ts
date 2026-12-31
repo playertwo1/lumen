@@ -82,18 +82,6 @@ export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
     () => import("./pages/avisos"),
     (m) => m.avisosPage,
   ),
-  vigia: lazy(
-    () => import("./pages/vigia"),
-    (m) => m.vigiaPage,
-  ),
-  rotinas: lazy(
-    () => import("./pages/rotinas"),
-    (m) => m.rotinasPage,
-  ),
-  ajudantes: lazy(
-    () => import("./pages/ajudantes"),
-    (m) => m.ajudantesPage,
-  ),
   clima: lazy(
     () => import("./pages/clima"),
     (m) => m.climaPage,

@@ -31,7 +31,6 @@ const {
   isActionExpired,
   isActionPending,
   quotaBadgeText,
-  routineRiskLabel,
   sourceLabel,
 } = await import("../src/core/esperando-voce.ts");
 const { State } = await import("../src/core/state.ts");
@@ -925,117 +924,6 @@ test("modo compacto usa classes .ev-* autocontidas sem .hub-note nem .av-actions
   assert.ok(hubClasses.some((c) => /\bav-card\b/.test(c)));
   assert.ok(hubClasses.some((c) => /\bhub-input\b/.test(c)));
   assert.ok(hubClasses.some((c) => /\bhub-btn\b/.test(c)));
-});
-
-test("cartão routine_step exibe nome da rotina, resumo da ferramenta, indicador de risco e ações de confirmar/dispensar", () => {
-  assert.equal(routineRiskLabel("low"), "Risco baixo");
-  assert.equal(routineRiskLabel("medium"), "Risco médio");
-  assert.equal(routineRiskLabel("high"), "Risco alto");
-
-  const executed = [];
-  const dismissed = [];
-  const mediumCard = makeItem({
-    id: "pa-rt-1",
-    source: "scheduled_check",
-    kind: "routine_step",
-    title: "Revisão matinal — passo 2",
-    context: "tarefas_concluir: Marcar tarefa como concluída",
-    actionLabel: "Confirmar passo",
-    quotaState: "deterministic",
-    expiresAtMs: NOW + 12 * 3_600_000,
-    decisionToken: "tok-rt-1",
-    draftPreview:
-      "Marcar tarefa como concluída\ntarefas_buscar: 1 tarefa(s) (Pagar conta).",
-    routineStep: {
-      routineName: "Revisão matinal",
-      stepNumber: 2,
-      toolId: "tarefas_concluir",
-      risk: "medium",
-      summary: "Marcar tarefa como concluída",
-      resumos: ["tarefas_buscar: 1 tarefa(s) (Pagar conta)."],
-      remainingCount: 1,
-      remainingTools: ["apps"],
-    },
-  });
-  const highCard = makeItem({
-    id: "pa-rt-2",
-    source: "watcher",
-    kind: "routine_step",
-    title: "Envio automático — passo 1",
-    context: "enviar_formulario: Enviar formulário de status",
-    actionLabel: "Confirmar passo",
-    quotaState: "deterministic",
-    expiresAtMs: NOW + 6 * 3_600_000,
-    decisionToken: "tok-rt-2",
-    draftPreview: "Enviar formulário de status",
-    routineStep: {
-      routineName: "Envio automático",
-      stepNumber: 1,
-      toolId: "enviar_formulario",
-      risk: "high",
-      summary: "Enviar formulário de status",
-      remainingCount: 0,
-    },
-  });
-  const expiredCard = makeItem({
-    id: "pa-rt-exp",
-    source: "scheduled_check",
-    kind: "routine_step",
-    title: "Rotina antiga — passo 2",
-    context: "orbit_complete: Concluir compromisso",
-    actionLabel: "Confirmar passo",
-    quotaState: "deterministic",
-    expiresAtMs: NOW - 1_000,
-    decisionToken: null,
-    draftPreview: null,
-    routineStep: {
-      routineName: "Rotina antiga",
-      stepNumber: 2,
-      toolId: "orbit_complete",
-      risk: "medium",
-      summary: "Concluir compromisso",
-      remainingCount: 0,
-    },
-  });
-
-  assert.equal(quotaBadgeText(mediumCard, NOW), "Expira em 12h");
-  assert.equal(quotaBadgeText(expiredCard, NOW), "Expirado (24h)");
-
-  const el = buildEsperandoVoceQueue({
-    items: [mediumCard, highCard, expiredCard],
-    nowMs: NOW,
-    filter: "all",
-    onFilter: () => {},
-    onExecute: (item) => executed.push(item.id),
-    onDismiss: (item) => dismissed.push(item.id),
-    onConfirmTask: async () => {},
-  });
-
-  const allText = el.textContent;
-  assert.ok(allText.includes("Revisão matinal — passo 2"));
-  assert.ok(allText.includes("tarefas_concluir: Marcar tarefa como concluída"));
-  assert.ok(allText.includes("Risco médio"));
-  assert.ok(allText.includes("Risco alto"));
-  assert.ok(
-    allText.includes(
-      "Depois deste, rodam sozinhos em ordem, até o próximo que pedir sua confirmação: Abrir aplicativo.",
-    ),
-  );
-  assert.ok(allText.includes("Confirmação expirada após 24 horas."));
-
-  const confirmBtns = el
-    .find("button")
-    .filter((b) => b.textContent === "Confirmar passo");
-  assert.equal(confirmBtns.length, 2);
-  confirmBtns[0].fire("click");
-  assert.deepEqual(executed, ["pa-rt-1"]);
-
-  const dismissBtns = el
-    .find("button")
-    .filter((b) => b.textContent === "Dispensar");
-  assert.equal(dismissBtns.length, 3);
-  dismissBtns[1].fire("click");
-  assert.deepEqual(dismissed, ["pa-rt-2"]);
 });
 
 test("cartões routine_recovery exibem selo em pt-BR, ação opt-in e expiração sem rodar sozinhos", () => {
@@ -2007,61 +1895,6 @@ test("avisosPage exibe Analisar no chat em cartão do radar e chama open_chat_wi
     openedPrompts[0],
     /Alteração encontrada na página de preços do fornecedor/,
   );
-});
-
-test("Hub Avisos roteia nextRoute vigia via ctx.navigate", async () => {
-  const navigated = [];
-  const liveNow = Date.now();
-  const vigiaCard = makeItem({
-    id: "pa-vigia-1",
-    source: "watcher",
-    kind: "inspect_target",
-    title: "Mudança no monitor",
-    actionLabel: "Ver vigia",
-    decisionToken: "tok-vigia-1",
-    createdAtMs: liveNow - 60_000,
-    expiresAtMs: null,
-  });
-  internals.invoke = async (cmd, args) => {
-    if (cmd.startsWith("plugin:")) return undefined;
-    if (cmd === "proativo_view") {
-      return {
-        avisos: [],
-        held: [],
-        promises: [],
-        chats: [],
-        quietStart: 22,
-        quietEnd: 7,
-        isQuiet: false,
-        autoPaused: false,
-        defaultHours: 4,
-        groupHours: 2,
-        brain: "ok",
-      };
-    }
-    if (cmd === "prepared_actions_list") return [vigiaCard];
-    if (cmd === "prepared_actions_execute") {
-      return {
-        card: { id: args.id, state: "confirmed", decisionToken: null },
-        nextRoute: "vigia",
-      };
-    }
-    return undefined;
-  };
-
-  const page = root();
-  await avisosPage(page, {
-    ...makeCtx(),
-    navigate: (id) => navigated.push(id),
-  });
-  await flush();
-
-  page
-    .find("button")
-    .find((b) => b.textContent === "Ver vigia")
-    .fire("click");
-  await flush();
-  assert.deepEqual(navigated, ["vigia"]);
 });
 
 test("Dynamic Island exibe erro sem recolher e roteia vigia e tasks em buildFalaView", async () => {

@@ -26,6 +26,7 @@ pub const TOOL_ID: &str = "email_preparar_rascunho";
 /// Capacidade presente no `ToolContext` quando há pelo menos uma conta pessoal de e-mail conectada.
 pub const MAIL_CAPABILITY: &str = "mail_nativo";
 
+#[allow(dead_code)]
 const PREVIEW_EXCERPT_CHARS: usize = 100;
 
 fn schema() -> Value {
@@ -91,6 +92,7 @@ fn find_reference<'a>(
 }
 
 /// Resolve uma prévia somente leitura em pt-BR para exibição no Hub (nunca expõe endereço de e-mail).
+#[allow(dead_code)]
 pub fn preview_for_reference(
     snapshot: Option<&PersonalMailSnapshot>,
     thread_id: &str,

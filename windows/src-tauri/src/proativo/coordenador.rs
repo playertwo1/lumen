@@ -36,7 +36,7 @@ use super::observacao_vigia::{self, TransicaoJanela};
 use crate::mochi::guardas::PRAZO_TURNO;
 use crate::mochi::registry::{RiskLevel, ToolError};
 use crate::mochi::MochiRuntime;
-use crate::rotinas::executor::ConfirmedCardApprovalRequester;
+use crate::proativo::compat_f3a::rotinas::executor::ConfirmedCardApprovalRequester;
 
 /// Margem padrão antes de uma reunião para oferecer "Abrir pauta" durante a observação ativa.
 pub const MARGEM_OFERTA_PAUTA_MS: i64 = 10 * 60_000;
@@ -159,12 +159,12 @@ pub fn confirmar_oferta_pauta_com(
 }
 
 fn proxima_reuniao_em_cache(agora_ms: i64) -> Option<(String, i64, bool)> {
-    crate::vigia::proxima_reuniao_em_cache(agora_ms)
+    crate::proativo::compat_f3a::vigia::proxima_reuniao_em_cache(agora_ms)
         .or_else(|| crate::google::proxima_reuniao_em_cache(agora_ms))
 }
 
 fn reuniao_disponivel_em_cache(chave: &str, agora_ms: i64) -> bool {
-    crate::vigia::reuniao_em_cache_disponivel(chave, agora_ms)
+    crate::proativo::compat_f3a::vigia::reuniao_em_cache_disponivel(chave, agora_ms)
         || crate::google::reuniao_em_cache_disponivel(chave, agora_ms)
 }
 
@@ -397,7 +397,7 @@ impl ExecutorDePasso for ExecutorRotinas {
             ConfirmedCardApprovalRequester::new(ferramenta.clone(), risco_do_motor(passo.risco));
         Box::pin(async move {
             let tool_ctx = crate::mochi::host::context(super::pausa_global_ativa()).await;
-            let res = crate::rotinas::executor::executar_passo_unico(
+            let res = crate::proativo::compat_f3a::rotinas::executor::executar_passo_unico(
                 &runtime,
                 &tool_ctx,
                 move |_| Box::new(confirmado),

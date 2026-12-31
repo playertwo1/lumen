@@ -101,8 +101,6 @@ pub fn dispatch_system_wake(app: &AppHandle, slept_ms: i64) {
     crate::whatsapp::on_system_wake();
     crate::orbit::ponte::wake();
     crate::google::wake_scheduler(app);
-    crate::vigia::on_system_wake(app);
-    crate::rotinas::rearmar(app);
     crate::integrations::on_system_wake();
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "system-wake", slept_ms);
 }

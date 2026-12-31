@@ -63,6 +63,7 @@ fn sources(app: &AppHandle) -> Vec<Box<dyn AgendaSource>> {
 }
 
 /// J9: os compromissos entre dois instantes, de todas as fontes conectadas. Só leitura.
+#[allow(dead_code)]
 pub(crate) async fn upcoming_events(app: &AppHandle, from_ms: i64, to_ms: i64) -> Vec<AgendaEvent> {
     let reports = fontes::read_all(sources(app), from_ms, to_ms).await;
     fontes::merge(reports, from_ms, to_ms).events
@@ -70,6 +71,7 @@ pub(crate) async fn upcoming_events(app: &AppHandle, from_ms: i64, to_ms: i64) -
 
 /// Como `upcoming_events`, e também se todas as fontes conectadas responderam (AP01: a pauta não
 /// trata uma fonte fora do ar como agenda vazia).
+#[allow(dead_code)]
 pub(crate) async fn upcoming_events_com_estado(
     app: &AppHandle,
     from_ms: i64,

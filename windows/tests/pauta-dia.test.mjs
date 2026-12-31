@@ -11,7 +11,7 @@ import { beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { flush } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
-import { calls, internals, resetCalls, sent } from "./tauri.mjs";
+import { calls, internals, resetCalls } from "./tauri.mjs";
 import { paneError, paneLoading, paneReady } from "../src/core/async-pane.ts";
 
 beforeEach(resetCalls);
@@ -257,7 +257,7 @@ test("Sem pauta no painel, o bloco não aparece (o Meu dia continua como era)", 
 // ── painel: cada "Abrir" manda o comando certo ──
 
 const mounted = [];
-function mount() {
+function _mount() {
   const painel = buildPainel({
     closePainel() {},
     decide() {},
@@ -268,7 +268,7 @@ function mount() {
   return { painel, page: painel.el };
 }
 
-function fakeRustComPauta(view) {
+function _fakeRustComPauta(view) {
   const original = originalInvoke;
   internals.invoke = async (cmd, args) => {
     if (cmd === "vigia_pauta_do_dia") {
@@ -282,7 +282,7 @@ function fakeRustComPauta(view) {
   };
 }
 
-function cleanup(t) {
+function _cleanup(t) {
   t.after(() => {
     for (const p of mounted.splice(0)) p.setShown(false);
     internals.invoke = originalInvoke;
@@ -290,63 +290,13 @@ function cleanup(t) {
   });
 }
 
-async function abrirNoPainel(page, painel, titulo) {
+async function _abrirNoPainel(page, painel, titulo) {
   const linha = linhaDe(page, titulo);
   assert.ok(linha, `linha "${titulo}" na pauta`);
   linha.find("button")[0].fire("click");
   await flush();
   return painel;
 }
-
-test("Meu dia no painel: 'Abrir' de tarefa vai ao Hub em Tarefas e de compromisso à agenda", async (t) => {
-  cleanup(t);
-  setLanguage("pt-BR");
-  fakeRustComPauta(pautaView);
-  const { painel, page } = mount();
-  painel.setShown(true);
-  painel.select("dia");
-  await flush();
-  assert.ok(pautaPane(page), "a pauta aparece no Meu dia");
-
-  await abrirNoPainel(page, painel, "Enviar orçamento sintético");
-  assert.deepEqual(sent("tasks_open_page"), [{ taskId: "t-1" }]);
-
-  await abrirNoPainel(page, painel, "Revisão sintética");
-  assert.deepEqual(sent("open_settings_window"), [{ page: "agenda" }]);
-});
-
-test("Meu dia no painel: a origem ambígua abre a conversa na aba Conversas e não cria compromisso", async (t) => {
-  cleanup(t);
-  setLanguage("pt-BR");
-  fakeRustComPauta(pautaView);
-  const { painel, page } = mount();
-  painel.setShown(true);
-  painel.select("dia");
-  await flush();
-
-  await abrirNoPainel(page, painel, "Conversa, origem a confirmar");
-  assert.equal(painel.area(), "whatsapp", "leva à aba Conversas");
-  assert.equal(
-    calls.filter(([cmd]) => cmd.startsWith("tasks_") && cmd !== "tasks_state")
-      .length,
-    0,
-    "nenhum comando de tarefa: nada de compromisso criado",
-  );
-  assert.deepEqual(sent("open_settings_window"), []);
-});
-
-test("Meu dia no painel: 'Abrir' de conversa com origem definida também abre a aba Conversas", async (t) => {
-  cleanup(t);
-  setLanguage("pt-BR");
-  fakeRustComPauta(pautaView);
-  const { painel, page } = mount();
-  painel.setShown(true);
-  painel.select("dia");
-  await flush();
-
-  await abrirNoPainel(page, painel, "Conversa");
-  assert.equal(painel.area(), "whatsapp");
-});
 
 test("acaoDaPauta e cobrarDaPauta: roteiam aguardo_resposta de e-mail pessoal e conversa", () => {
   const emailAguardo = item({
@@ -442,71 +392,6 @@ test("Pauta de hoje: linhas aguardo_resposta mostram botão 'Cobrar' em pt-BR pa
     "email:em-0123456789abcdef",
   ]);
 });
-
-test("Meu dia no painel: 'Cobrar' dispara proativo_followup_draft no WhatsApp e vigia_pauta_cobrar_email no e-mail", async (t) => {
-  cleanup(t);
-  setLanguage("pt-BR");
-  const emailAguardo = item({
-    id: "email:em-0123456789abcdef",
-    fonte: "email",
-    papel: "aguardo_resposta",
-    titulo: "Ana Sintética · Proposta revisada (há 4 dias)",
-    venceMs: null,
-    alvo: "em-0123456789abcdef",
-  });
-  const original = originalInvoke;
-  internals.invoke = async (cmd, args) => {
-    if (cmd === "vigia_pauta_do_dia") {
-      calls.push([cmd, args]);
-      return { itens: [ITENS.conversa, emailAguardo], indisponiveis: [] };
-    }
-    if (cmd === "proativo_followup_draft") {
-      calls.push([cmd, args]);
-      return {};
-    }
-    if (cmd === "vigia_pauta_cobrar_email") {
-      calls.push([cmd, args]);
-      return {
-        saved: true,
-        provider: "nativo",
-        note: "Rascunho salvo em Rascunhos de eu@sintetico.test para você revisar. Nada foi enviado.",
-        webUrl: "https://mail.google.com/mail/u/eu%40sintetico.test/#drafts/d1",
-      };
-    }
-    if (cmd === "painel_board") {
-      return { available: true, brain: "ok", cards: [] };
-    }
-    return original(cmd, args);
-  };
-
-  const { painel, page } = mount();
-  painel.setShown(true);
-  painel.select("dia");
-  await flush();
-
-  const btnWaCobrar = linhaDe(page, "Conversa")
-    .find("button")
-    .find((b) => b.getAttribute("data-pauta-cobrar") === "conversa");
-  assert.ok(btnWaCobrar, "botão Cobrar na linha de conversa");
-  btnWaCobrar.fire("click");
-  await flush();
-  assert.deepEqual(sent("proativo_followup_draft"), [{ id: "cartao02" }]);
-
-  const btnEmailCobrar = linhaDe(
-    page,
-    "Ana Sintética · Proposta revisada (há 4 dias)",
-  )
-    .find("button")
-    .find((b) => b.getAttribute("data-pauta-cobrar") === "email");
-  assert.ok(btnEmailCobrar, "botão Cobrar na linha de e-mail");
-  btnEmailCobrar.fire("click");
-  await flush();
-  assert.deepEqual(sent("vigia_pauta_cobrar_email"), [
-    { id: "em-0123456789abcdef" },
-  ]);
-});
-
-// ── CSS do Meu dia: Pauta de hoje acompanha os blocos irmãos sem rolagem aninhada ──
 
 const here = dirname(fileURLToPath(import.meta.url));
 const PAINEL_CSS = readFileSync(join(here, "../src/painel/painel.css"), "utf8");
@@ -631,226 +516,6 @@ test("Meu dia exibe avisos de conflito/sobrecarga e contagem de itens omitidos n
   const omitidos = el.querySelector("[data-pauta-omitidos]");
   assert.ok(omitidos);
   assert.equal(omitidos.textContent, "Mais 4 itens com horário hoje.");
-});
-
-test("Meu dia no painel: loadPauta preserva avisos, omitidosComPrazo e indicadores de sobrecarga", async (t) => {
-  cleanup(t);
-  setLanguage("pt-BR");
-  fakeRustComPauta({
-    itens: [ITENS.tarefa, ITENS.agenda],
-    indisponiveis: ["email"],
-    omitidosComPrazo: 3,
-    avisos: [
-      "Conflito de horário às 10:30–11:00: Alinhamento e Revisão.",
-      "Dia pesado: 4h em reuniões e 5 tarefas hoje.",
-    ],
-    conflitos: 1,
-    blocosColados: 2,
-    minutosReuniao: 240,
-    sobrecarregado: true,
-  });
-  const { painel, page } = mount();
-  painel.setShown(true);
-  painel.select("dia");
-  await flush();
-
-  const pane = pautaPane(page);
-  assert.ok(pane, "a pauta aparece no Meu dia");
-
-  const avisos = pane.querySelectorAll("[data-pauta-aviso]");
-  assert.equal(avisos.length, 2);
-  assert.match(avisos[0].textContent, /Conflito de horário às 10:30–11:00/);
-  assert.match(avisos[1].textContent, /Dia pesado: 4h em reuniões/);
-
-  const omitidos = pane.querySelector("[data-pauta-omitidos]");
-  assert.ok(omitidos);
-  assert.equal(omitidos.textContent, "Mais 3 itens com horário hoje.");
-
-  const semLeitura = pane.querySelectorAll("[data-pauta-sem-leitura]");
-  assert.equal(semLeitura.length, 1);
-});
-
-test("Meu dia no painel: payload parcial ou nulo de vigia_pauta_do_dia renderiza sem erros", async (t) => {
-  cleanup(t);
-  setLanguage("pt-BR");
-  fakeRustComPauta({
-    itens: [ITENS.tarefa],
-    indisponiveis: [],
-  });
-  const { painel, page } = mount();
-  painel.setShown(true);
-  painel.select("dia");
-  await flush();
-
-  const pane = pautaPane(page);
-  assert.ok(pane, "a pauta aparece mesmo sem avisos nem omitidosComPrazo");
-  assert.equal(pane.querySelectorAll("[data-pauta-aviso]").length, 0);
-  assert.equal(pane.querySelector("[data-pauta-omitidos]"), null);
-  assert.ok(linhaDe(page, "Enviar orçamento sintético"));
-
-  // Payload nulo do backend também não quebra o painel.
-  fakeRustComPauta(null);
-  painel.setShown(false);
-  painel.setShown(true);
-  painel.select("dia");
-  await flush();
-
-  const paneNull = pautaPane(page);
-  assert.ok(paneNull, "a pauta continua renderizando com payload nulo");
-  assert.equal(paneNull.querySelectorAll("[data-pauta-aviso]").length, 0);
-  assert.equal(paneNull.querySelector("[data-pauta-omitidos]"), null);
-});
-
-test("Meu dia no painel: 'Abrir' de nota vai ao Anotador e de promessa chama proativo_open_promise", async (t) => {
-  cleanup(t);
-  setLanguage("pt-BR");
-  const notaItem = item({
-    id: "nota:opaque-hash-1",
-    fonte: "nota",
-    papel: "prazo",
-    titulo: "Nota sintética para revisar",
-    venceMs: null,
-    alvo: "opaque-hash-1",
-  });
-  const promessaItem = item({
-    id: "promessa:prom-42",
-    fonte: "promessa",
-    papel: "promessa",
-    titulo: "Ana Sintética · prazo 2026-12-15",
-    venceMs: null,
-    alvo: "prom-42",
-  });
-  fakeRustComPauta({
-    itens: [notaItem, promessaItem],
-    indisponiveis: [],
-  });
-  const { painel, page } = mount();
-  painel.setShown(true);
-  painel.select("dia");
-  await flush();
-
-  const notaBtn = linhaDe(page, "Nota sintética para revisar").find(
-    "button",
-  )[0];
-  assert.equal(notaBtn.textContent.trim(), "Abrir");
-  assert.equal(notaBtn.title, "Abre o Anotador");
-  await abrirNoPainel(page, painel, "Nota sintética para revisar");
-  assert.deepEqual(sent("open_settings_window"), [{ page: "notes" }]);
-
-  const promBtn = linhaDe(page, "Ana Sintética · prazo 2026-12-15").find(
-    "button",
-  )[0];
-  assert.equal(promBtn.textContent.trim(), "Abrir");
-  assert.equal(promBtn.title, "Abre a promessa em Avisos");
-  await abrirNoPainel(page, painel, "Ana Sintética · prazo 2026-12-15");
-  assert.deepEqual(sent("proativo_open_promise"), [{ promiseId: "prom-42" }]);
-  assert.equal(painel.area(), "dia", "não troca para a aba quadro");
-});
-
-test("Meu dia no painel: 'Cobrar' no WhatsApp atualiza o quadro (loadBoard) e mostra flash localizado", async (t) => {
-  cleanup(t);
-  setLanguage("en");
-  let boardLoads = 0;
-  const original = originalInvoke;
-  internals.invoke = async (cmd, args) => {
-    if (cmd === "vigia_pauta_do_dia") {
-      calls.push([cmd, args]);
-      return { itens: [ITENS.conversa], indisponiveis: [] };
-    }
-    if (cmd === "proativo_followup_draft") {
-      calls.push([cmd, args]);
-      return {};
-    }
-    if (cmd === "painel_board") {
-      boardLoads += 1;
-      calls.push([cmd, args]);
-      return { available: true, brain: "ok", cards: [] };
-    }
-    return original(cmd, args);
-  };
-
-  const { painel, page } = mount();
-  painel.setShown(true);
-  painel.select("dia");
-  await flush();
-  const before = boardLoads;
-
-  const btnWaCobrar = linhaDe(page, "Conversa")
-    .find("button")
-    .find((b) => b.getAttribute("data-pauta-cobrar") === "conversa");
-  assert.ok(btnWaCobrar);
-  assert.equal(btnWaCobrar.textContent.trim(), "Follow up");
-  btnWaCobrar.fire("click");
-  await flush();
-
-  assert.deepEqual(sent("proativo_followup_draft"), [{ id: "cartao02" }]);
-  assert.ok(
-    boardLoads > before,
-    "cobrarPautaItem deve recarregar o quadro via painel_board",
-  );
-  assert.ok(
-    page.textContent.includes(
-      "Follow-up draft prepared in the conversation. Nothing was sent.",
-    ),
-    "flash de cobrança do WhatsApp respeita o idioma ativo",
-  );
-});
-
-test("Meu dia no painel: duplo clique em Cobrar bloqueia reentrada e fechar/reabrir descarta resposta tardia", async (t) => {
-  cleanup(t);
-  let resolveFollowup;
-  const original = originalInvoke;
-  internals.invoke = async (cmd, args) => {
-    if (cmd === "vigia_pauta_do_dia") {
-      calls.push([cmd, args]);
-      return { itens: [ITENS.conversa], indisponiveis: [] };
-    }
-    if (cmd === "proativo_followup_draft") {
-      calls.push([cmd, args]);
-      return new Promise((resolve) => {
-        resolveFollowup = resolve;
-      });
-    }
-    if (cmd === "painel_board") {
-      calls.push([cmd, args]);
-      return { available: true, brain: "ok", cards: [] };
-    }
-    return original(cmd, args);
-  };
-
-  const { painel, page } = mount();
-  painel.setShown(true);
-  painel.select("dia");
-  await flush();
-
-  const btn = () =>
-    linhaDe(page, "Conversa")
-      .find("button")
-      .find((b) => b.getAttribute("data-pauta-cobrar") === "conversa");
-
-  btn().fire("click");
-  await flush();
-  assert.equal(btn().disabled, true);
-  assert.equal(btn().getAttribute("aria-busy"), "true");
-
-  // Segundo clique enquanto pendente não dispara segunda chamada
-  btn().fire("click");
-  await flush();
-  assert.equal(sent("proativo_followup_draft").length, 1);
-
-  // Fechar e reabrir o painel invalida a época anterior
-  painel.setShown(false);
-  painel.setShown(true);
-  await flush();
-
-  resolveFollowup({});
-  await flush();
-
-  assert.equal(
-    page.textContent.includes("Rascunho de cobrança"),
-    false,
-    "resposta tardia de sessão anterior não deve exibir flash na nova sessão",
-  );
 });
 
 test("Pauta de hoje: trocar o idioma atualiza rótulos de fonte, dicas, botões e contador de omitidos via t()", (t) => {

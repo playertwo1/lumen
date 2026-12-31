@@ -15,7 +15,7 @@ import {
   proposalItem,
   repoActionsLink,
 } from "./aba-github";
-import type { Proposta } from "./ajudantes";
+import type { Proposta } from "./aba-github";
 import {
   type GitHubPR,
   type GitHubPulse,

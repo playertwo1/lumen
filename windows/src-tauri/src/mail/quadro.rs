@@ -285,6 +285,7 @@ pub fn personal_subjects() -> Vec<(String, String, String, i64)> {
 /// J9.2: os e-mails não lidos da última leitura da caixa que vieram de um remetente (trecho do
 /// endereço, em minúsculas), como ids em hash. Só leitura; a conta pessoal quando ela foi escolhida.
 /// `None` quando a caixa ainda não foi lida (o vigia conta isso como falha de leitura).
+#[allow(dead_code)]
 pub fn unread_from(needle: &str) -> Option<Vec<String>> {
     let r = rt();
     if r.last.is_empty() {
@@ -306,6 +307,7 @@ pub fn unread_from(needle: &str) -> Option<Vec<String>> {
 
 /// Metadados somente leitura da última leitura de e-mail para o teste de 7 dias do vigia (O5).
 /// Devolve apenas ids em hash e timestamps (nunca assunto ou corpo).
+#[allow(dead_code)]
 pub struct MailCacheSnapshot {
     pub matches: Vec<(String, i64)>,
     pub oldest_ms: i64,
@@ -313,6 +315,7 @@ pub struct MailCacheSnapshot {
 
 /// Mesmo filtro de `unread_from`, devolvendo também a data de cada e-mail e o timestamp mais
 /// antigo presente no cache atual do MailCraft. `None` quando a caixa ainda não foi lida.
+#[allow(dead_code)]
 pub fn unread_from_with_dates(needle: &str) -> Option<MailCacheSnapshot> {
     let r = rt();
     if r.last.is_empty() {
@@ -341,6 +344,7 @@ pub fn unread_from_with_dates(needle: &str) -> Option<MailCacheSnapshot> {
 }
 
 /// J9.1: quantos e-mails não lidos há na última leitura (da conta pessoal, se escolhida).
+#[allow(dead_code)]
 pub fn unread_count() -> Option<usize> {
     let r = rt();
     if r.last.is_empty() {

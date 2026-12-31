@@ -24,7 +24,7 @@ import {
 } from "../core/esperando-voce";
 import { Bridge } from "../core/bridge";
 import { alertBanner, fieldErrorSlot, statusBanner } from "../core/live-region";
-import { nomeFerramenta } from "../core/rotinas-construtor";
+const nomeFerramenta = (id: string) => id;
 import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../core/snooze";
 import {
   createInlineEditorScope,

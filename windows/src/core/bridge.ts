@@ -811,9 +811,6 @@ export const Bridge = {
   /** Tray → Pause. Stops the integration pollers, not just the island. */
   setPaused: (paused: boolean) => call<void>("set_paused", { paused }),
 
-  /** Hub → Ajudantes → "Rodar agora": dispara uma rodada imediata dos ajudantes em segundo plano. */
-  ajudantesRodarAgora: () => callOrThrow<void>("ajudantes_rodar_agora"),
-
   // ── Global shortcuts ──────────────────────────────────────────────────────
   /** How each global shortcut went when Rust last registered them. */
   shortcutsStatus: () => call<ShortcutsReport>("shortcuts_status"),

@@ -18,7 +18,6 @@ mod agy_approvals;
 mod agy_plan;
 mod agy_rules;
 mod agy_t3;
-mod ajudantes;
 mod app_profiles;
 mod avisos;
 mod avisos_windows;
@@ -84,10 +83,10 @@ mod phone_link;
 mod pipe;
 mod platform;
 mod prepared_actions;
+#[allow(dead_code)] // F3a: proativo será removido na F3b.
 mod proativo;
 mod recap;
 mod repos_config;
-mod rotinas;
 mod sealed_store;
 mod secrets;
 mod sessao_agente;
@@ -106,7 +105,6 @@ mod transcript;
 mod tray;
 mod update;
 mod uso_agentes;
-mod vigia;
 mod vitals;
 mod voice;
 pub mod voice_control;
@@ -235,7 +233,6 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
     app_profiles::sync(&app, &settings.app_profiles);
     click_hold::sync(&app, settings.click_through_hold);
     whatsapp::sync(&settings.active_integrations);
-    vigia::agendador::ensure(&app);
     if shortcuts_changed {
         shortcuts::apply(&app, &settings.shortcuts);
     }
@@ -284,7 +281,6 @@ pub(crate) fn reload_settings_from_disk(app: &AppHandle) {
     app_profiles::sync(app, &settings.app_profiles);
     click_hold::sync(app, settings.click_through_hold);
     whatsapp::sync(&settings.active_integrations);
-    vigia::agendador::ensure(app);
     if shortcuts_changed {
         shortcuts::apply(app, &settings.shortcuts);
     }
@@ -1818,18 +1814,6 @@ pub fn run() {
             launch::launch_agents,
             launch::launch_session,
             delegar::delegar_projetos_sincronizar,
-            ajudantes::ajudantes_listar,
-            ajudantes::ajudantes_gravar,
-            ajudantes::ajudantes_remover,
-            ajudantes::ajudantes_pastas,
-            ajudantes::ajudantes_associar,
-            ajudantes::ajudantes_escolher_pasta,
-            ajudantes::ajudantes_atividade,
-            ajudantes::ajudantes_propostas,
-            ajudantes::ajudantes_descartar,
-            ajudantes::ajudantes_publicar,
-            ajudantes::ajudantes_abrir_pr,
-            ajudantes::ajudantes_rodar_agora,
             launch::open_codex_session,
             launch::pick_folder,
             launch::drop_into_session,
@@ -2143,34 +2127,6 @@ pub fn run() {
             cotas::escolha_hub::proativo_conta_sugerida,
             cotas::escolha_hub::proativo_reserva,
             cotas::escolha_hub::proativo_reserva_definir,
-            vigia::vigia_view,
-            vigia::interesses::vigia_interesses,
-            vigia::interesses::vigia_interesse_criar,
-            vigia::interesses::vigia_interesse_acao,
-            vigia::vigia_radar_amostra,
-            vigia::vigia_set_summary,
-            vigia::vigia_set_before,
-            vigia::vigia_set_after,
-            vigia::vigia_set_mc_resumo_pausado,
-            vigia::vigia_add,
-            vigia::vigia_update,
-            vigia::vigia_set_enabled,
-            vigia::vigia_set_interval,
-            vigia::vigia_remove,
-            vigia::vigia_check_now,
-            vigia::vigia_test,
-            vigia::vigia_summary_now,
-            vigia::vigia_note_build,
-            vigia::vigia_pauta_do_dia,
-            vigia::vigia_pauta_cobrar_email,
-            rotinas::rotinas_view,
-            rotinas::rotinas_ler_frase,
-            rotinas::rotinas_salvar,
-            rotinas::rotinas_aprovar,
-            rotinas::rotinas_apagar,
-            rotinas::rotinas_proposta_aprovar,
-            rotinas::rotinas_proposta_descartar,
-            rotinas::rotinas_rodar,
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,
@@ -2384,8 +2340,6 @@ pub fn run() {
             proativo::silencio::carregar_na_partida();
             pausa_global::restore_on_startup();
             proativo::missao::carregar_na_partida();
-            // AP02: os interesses do radar (e a fila retida) voltam na partida.
-            vigia::interesses::carregar_na_partida();
             // NW-A.8: com o Firefox escolhido e o host registrado, o canal do Firefox volta sem UI.
             // Uma vez: tira do cofre o que a placa ESP32 (removida) deixou. Fora da abertura, sem atrasá-la.
             std::thread::spawn(secrets::clear_esp32_leftovers_once);
@@ -2449,7 +2403,6 @@ pub fn run() {
             notes::setup(&handle);
             google::setup(&handle);
             mochi::setup(&handle);
-            rotinas::start(&handle);
             delegar::setup(&handle);
             uso_agentes::setup(&handle);
             clipboard::setup(&handle);
@@ -2461,8 +2414,6 @@ pub fn run() {
             phone_link::start_if_enabled(&handle);
             integrations::start(handle.clone());
             mail::start(handle.clone());
-            // Resumo e vigias (J9): o agendador só sobe se o dono deixou algo ligado.
-            vigia::start(&handle);
             // Ponte do Orbit com a placa pelo relay: só trabalha com as quatro chaves salvas.
             orbit::ponte::start();
             spotify::sync(&handle, &loaded.active_integrations);

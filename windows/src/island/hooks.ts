@@ -29,7 +29,6 @@ import { N_, t } from "../i18n/runtime";
 import { Launch } from "../core/launch";
 import { recordAgentWork } from "../mochi/work-streak";
 import { createLocalRunWatcher } from "./local-runs";
-import { VigiaBridge } from "../core/vigia";
 import {
   BLOCKING_TOOLS,
   cleanTitle,
@@ -70,8 +69,6 @@ function recordLocalRun(payload: HookPayload, agentId: string) {
           ? t("Cancelled")
           : t("Unknown");
   State.appendStep(agentId, `${run.label} · ${mark} · ${projectName}`);
-  // J9.9: só o número (0 passou, 1 falhou) vai ao resumo do dia; nada do comando nem da saída.
-  void VigiaBridge.noteBuild(run.status);
   return run.status;
 }
 

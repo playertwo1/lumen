@@ -1,8 +1,8 @@
 //! Configuração dos ajudantes associada a repositórios GitHub.
 //! Mantém o arquivo e as regras de serialização existentes em `ajudantes.json`.
-#[path = "ajudantes/config.rs"]
+#[path = "repos_config_data.rs"]
 pub mod config;
-#[path = "ajudantes/pastas.rs"]
+#[path = "repos_pastas.rs"]
 pub mod pastas;
 
 pub use config::{limpar_repo, RepoConfig};

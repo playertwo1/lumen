@@ -1109,7 +1109,7 @@ test("launch.ts, chat.ts, and hub/hero.ts drop off-palette indigo/purple and THE
       heroKeys.add(match[1]);
     }
   }
-  assert.ok(heroKeys.size >= 18, "expected Hub pages to call ctx.hero()");
+  assert.ok(heroKeys.size >= 15, "expected Hub pages to call ctx.hero()");
 
   const missing = [...heroKeys].filter((k) => !themeKeys.has(k)).sort();
   assert.deepEqual(
@@ -1480,7 +1480,7 @@ test("shared control-border primitive, hover border token, and emptied mail coun
     ],
     [
       cleanHub,
-      /\.hub-page\s+#settings-root\s+button:where\([^\{]*\)\s*\{([^}]*)\}/,
+      /\.hub-page\s+#settings-root\s+button:where\([^{]*\)\s*\{([^}]*)\}/,
       ".hub-page #settings-root button",
     ],
     [
@@ -1534,7 +1534,7 @@ test("shared control-border primitive, hover border token, and emptied mail coun
       "button.hub-btn.tasks-picker-btn:hover",
     ],
     [
-      /\.hub-page\s+#settings-root\s+button:where\([^\{]*\):hover:not\(:disabled\)\s*\{([^}]*)\}/,
+      /\.hub-page\s+#settings-root\s+button:where\([^{]*\):hover:not\(:disabled\)\s*\{([^}]*)\}/,
       ".hub-page #settings-root button:hover",
     ],
   ]) {

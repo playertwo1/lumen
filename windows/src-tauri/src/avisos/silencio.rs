@@ -40,6 +40,7 @@ const MINUTOS_DO_DIA: u32 = 1440;
 
 /// Prefixo do id de cada origem no mesmo arquivo. Assim cada entrega libera só os seus retidos.
 pub const PREFIXO_PROATIVO: &str = "pro:";
+#[allow(dead_code)]
 pub const PREFIXO_VIGIA: &str = "vig:";
 
 /// Teto de avisos retidos. Passando disso, sai o mais antigo.
@@ -555,9 +556,6 @@ pub fn detectar_contexto(
 /// Lê os sinais locais sob demanda (sem timer e sem gravar texto) para classificar o contexto atual.
 pub fn contexto_atual() -> Contexto {
     let os_ocupado = crate::avisos_windows::ocupado();
-    if let Some(leitura) = crate::proativo::observacao_vigia::ultima_leitura() {
-        return detectar_contexto(os_ocupado, Some(&leitura.app), Some(&leitura.titulo));
-    }
     let (programa, _) = crate::flow::os::foreground_target();
     let app = programa.as_ref().map(|(id, _)| id.as_str());
     detectar_contexto(os_ocupado, app, None)
@@ -1145,6 +1143,7 @@ pub fn liberacao_devida_no_app(prefixo: &str, agora_ms: i64) -> bool {
 
 /// Há retidos da origem que o agendador deve acompanhar? Usado para manter o laço do `vigia` vivo
 /// até o retorno, mesmo com o vigia desligado.
+#[allow(dead_code)]
 pub fn tem_retidos_no_app(prefixo: &str) -> bool {
     SILENCIO
         .lock()

@@ -420,7 +420,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                   void reloadEsperando();
                   dispatchPreparedActionRoute(res.value.nextRoute, {
                     kanban: () => ctx.navigate("kanban"),
-                    vigia: () => ctx.navigate("vigia"),
+                    vigia: () => ctx.navigate("avisos"),
                     tasks: () => ctx.navigate("tasks"),
                     agenda: () => {
                       const proposalId =
@@ -1060,7 +1060,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         () =>
           void AvisosBridge.proposeRoutine(a.id).then((res) => {
             show(res);
-            if (res.ok) ctx.navigate("rotinas");
+            if (res.ok) ctx.navigate("avisos");
           }),
         "primary",
         true,

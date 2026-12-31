@@ -94,13 +94,18 @@ const LUMEN_CHAT_OR_ROUTINE_REASON: &str = "só no chat do Lumen ou em rotina ap
 /// Capacidades dedicadas ao contexto de rotinas (separadas das capacidades do chat interativo).
 pub const ROUTINE_CAP_TASKS: &str = "rotina_tarefas";
 pub const ROUTINE_CAP_ORBIT: &str = "rotina_orbit";
+#[allow(dead_code)]
 pub const ROUTINE_CAP_WEB_READ: &str = "rotina_web_leitura";
+#[allow(dead_code)]
 pub const ROUTINE_CAP_WEB_ACTION: &str = "rotina_web_acao";
+#[allow(dead_code)]
 pub const ROUTINE_CAP_DESKTOP_READ: &str = "rotina_tela_leitura";
+#[allow(dead_code)]
 pub const ROUTINE_CAP_DESKTOP_ACTION: &str = "rotina_tela_acao";
 pub const ROUTINE_CAP_DELEGATE: &str = "rotina_delegar_codigo";
 
 /// Conjunto completo de capacidades concedidas ao contexto de rotinas.
+#[allow(dead_code)]
 pub const ROUTINE_CAPABILITIES: [&str; 7] = [
     ROUTINE_CAP_TASKS,
     ROUTINE_CAP_ORBIT,
@@ -138,6 +143,7 @@ impl ToolContext {
 
     /// Concede o conjunto dedicado de capacidades de rotina para ferramentas elegíveis.
     /// Nunca concede capacidades exclusivas do chat interativo (`perguntar`, `previa`, `whatsapp_card_click`).
+    #[allow(dead_code)]
     pub fn with_routine_capabilities(mut self) -> Self {
         for capability in ROUTINE_CAPABILITIES {
             self.capabilities.insert(capability.to_string());
@@ -319,10 +325,6 @@ impl ToolRegistry {
         registry
             .register_and_enable(super::chat_bridge::ask_tool())
             .expect("definição de perguntar ao dono deve ser válida");
-        // J9.5: `propor_rotina`. Risco baixo (só guarda a proposta em memória); só no chat do Lumen.
-        registry
-            .register_and_enable(crate::rotinas::propor_tool())
-            .expect("definição de propor rotina deve ser válida");
         // J10.1 a J10.3: buscar (baixo), propor (baixo, não grava) e concluir (médio) tarefas.
         crate::tasks::ferramentas::register(&mut registry);
         // J11.1: `delegar_codigo`. Risco médio fixo; só no chat do Lumen (capacidade própria).

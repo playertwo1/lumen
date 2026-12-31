@@ -685,6 +685,7 @@ pub(crate) struct SinkProgressObserver<'a> {
 }
 
 impl<'a> SinkProgressObserver<'a> {
+    #[allow(dead_code)]
     pub(crate) fn new(sink: &'a dyn RunStateSink) -> Self {
         Self { sink }
     }
@@ -1780,14 +1781,6 @@ pub async fn chat_send_with_mochi(
 ) -> Result<ChatReply, String> {
     if mail_on == Some(true) {
         return run_mail_turn(app, chat, settings, runtime, query, context).await;
-    }
-
-    // J9.6: "rodar NOME" é a frase fechada que roda uma rotina aprovada, sem passar pelo modelo.
-    // Só vale quando existe uma rotina com esse nome; do contrário o texto segue como conversa.
-    if !has_suspended(crate::whatsapp::gateway::now_ms()) {
-        if let Some(reply) = crate::rotinas::pedido_no_chat(app, runtime, &query).await {
-            return Ok(ChatReply { text: reply });
-        }
     }
 
     // J7.7: com uma tarefa parada numa pergunta ao dono, esta mensagem é a resposta dela. O turno

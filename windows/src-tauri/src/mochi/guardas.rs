@@ -26,6 +26,7 @@ pub const PRAZO_TURNO: Duration = Duration::from_secs(120);
 /// Conserta só o que não muda o sentido: "20", " 20 " e "20%" viram número onde o schema pede
 /// `integer` ou `number`, e os espaços das pontas dos textos saem. Argumento ausente continua
 /// ausente (o schema o recusa) e texto que não é só um número não é mexido.
+#[allow(dead_code)]
 pub fn reparar_argumentos(schema: &Value, args: &Value) -> Value {
     reparar_no(schema, args, false)
 }
@@ -145,6 +146,7 @@ pub enum Parada {
     /// Cinco resultados iguais seguidos.
     Iguais,
     /// Passou do teto de rodadas.
+    #[allow(dead_code)]
     Rodadas,
     /// Acabou o prazo do turno.
     Prazo,
@@ -155,6 +157,7 @@ pub struct Guardas {
     vistos: HashMap<String, String>,
     ultimo: Option<String>,
     iguais: usize,
+    #[allow(dead_code)]
     rodadas: usize,
 }
 
@@ -196,6 +199,7 @@ impl Guardas {
     }
 
     /// Conta uma rodada. `Some(Rodadas)` quando passa do teto.
+    #[allow(dead_code)]
     pub fn nova_rodada(&mut self, teto: usize) -> Option<Parada> {
         self.rodadas += 1;
         (self.rodadas > teto).then_some(Parada::Rodadas)

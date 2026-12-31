@@ -7,12 +7,28 @@
 import { language, t } from "../i18n/runtime";
 import type { InventarioGithub, RepoGithub } from "./github-conta";
 import { matchesSearch } from "./painel";
-import {
-  alvoDaProposta,
-  situacaoDaProposta,
-  tipoDaProposta,
-  type Proposta,
-} from "./ajudantes";
+export interface Proposta {
+  id: string;
+  repo: string;
+  ajudante?: string;
+  tipo?: string;
+  alvo?: string;
+  titulo: string;
+  corpo?: string | null;
+  diff?: string | null;
+  aviso?: string | null;
+  terminou?: boolean;
+  estado: string;
+  criadoMs: number;
+  numero: number;
+  recibo?: { link?: string | null } | null;
+  [key: string]: unknown;
+}
+export const alvoDaProposta = (p: Proposta): string => String(p.alvo ?? "");
+export const situacaoDaProposta = (p: Proposta): string =>
+  String(p.estado ?? "");
+export const tipoDaProposta = (p: Proposta): string =>
+  String(p.tipo ?? p.ajudante ?? "");
 import {
   GH_STRINGS,
   actionsUrl,

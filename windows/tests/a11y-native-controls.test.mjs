@@ -575,7 +575,6 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
     "pn-rows",
     "notes-items",
     "kb-clean-rows",
-    "aj-repo-chips",
   ]) {
     assert.ok(
       scrollableRegionClasses.has(cls),
@@ -589,7 +588,6 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
     { rel: "painel/aba-github.ts", cls: "pn-rows" },
     { rel: "hub/pages/notes.ts", cls: "notes-items" },
     { rel: "hub/pages/kanban.ts", cls: "kb-clean-rows" },
-    { rel: "hub/pages/ajudantes.ts", cls: "aj-repo-chips" },
   ];
   for (const { rel, cls } of perSiteChecked) {
     const src = readFileSync(resolve(srcDir, rel), "utf8");

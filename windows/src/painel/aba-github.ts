@@ -11,7 +11,7 @@ import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import type { IntegrationInfo } from "../core/state";
-import type { Proposta } from "../core/ajudantes";
+import type { Proposta } from "../core/aba-github";
 import {
   CI_COLORS,
   GH_STRINGS,

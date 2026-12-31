@@ -40,6 +40,7 @@ pub enum Input {
     /// "resume a conversa com X"
     Summarize(String),
     /// "rodar NOME" (J9.6): roda a rotina aprovada com esse nome.
+    #[allow(dead_code)]
     Run(String),
     Help,
     /// "não missão" / "nao missao": recusa a decisão de missão pendente no chat próprio.
@@ -161,9 +162,6 @@ pub fn parse(raw: &str) -> Option<Input> {
     }
     if WAITING_PHRASES.contains(&core.as_str()) {
         return Some(Input::Waiting);
-    }
-    if let Some(name) = crate::rotinas::gatilho::parse_pedido(text) {
-        return Some(Input::Run(name));
     }
     for prefix in SUMMARY_PREFIXES {
         if let Some(name) = core.strip_prefix(prefix) {

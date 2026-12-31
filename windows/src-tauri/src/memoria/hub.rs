@@ -1184,6 +1184,7 @@ pub fn prepared_memory_confirmation_specs(agora_ms: i64) -> Vec<PreparedActionSp
     trancar().confirmacoes_pendentes(arquivo_existe, Cofre::abrir_do_app, privado, agora_ms)
 }
 
+#[allow(dead_code)]
 fn filtrar_sujeitos_confirmados(
     ativas: &[Memoria],
     fontes_desligadas: &BTreeMap<String, bool>,
@@ -1205,6 +1206,7 @@ fn filtrar_sujeitos_confirmados(
 /// Sujeitos de memórias confirmadas (não sensíveis) ativas em `agora_ms`, para sugestões locais do radar.
 /// Exclui o que veio apenas de fontes cujo aprendizado está desligado.
 /// Retorna vazio em modo privado ou quando o cofre não está aberto/existente.
+#[allow(dead_code)]
 pub fn sujeitos_confirmados(agora_ms: i64, limit: usize) -> Vec<String> {
     if limit == 0 || silencio::modos_no_app().privado {
         return Vec::new();

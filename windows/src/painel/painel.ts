@@ -58,7 +58,6 @@ import {
   LAST_BALANCO_BUBBLE_KEY,
   semanaDoBalanco,
 } from "../core/balanco-semanal";
-import { VigiaBridge } from "../core/vigia";
 import {
   alternarFavorito,
   FAVORITOS_KEY,
@@ -79,14 +78,11 @@ import {
 } from "../core/github-triagem";
 import type { HistorySession, HistoryState } from "../core/agent-usage";
 import {
-  AjudantesBridge,
   alvoDaProposta,
-  type Proposta,
-  podeAbrirPrRascunho,
-  podePublicar,
   situacaoDaProposta,
   tipoDaProposta,
-} from "../core/ajudantes";
+  type Proposta,
+} from "../core/aba-github";
 import type { AskResult } from "../core/ask";
 import {
   conflictNote,
@@ -804,7 +800,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** A conversa da ligação aberta no painel (marcada como lida, como no cartão da ilha). */
   let waOpened: string | null = null;
   /** O motivo de uma publicação que não saiu, no cartão em que o dono clicou. */
-  let proposalError: { id: string; text: string } | null = null;
+  const proposalError: { id: string; text: string } | null = null;
   let busy = false;
   let shownAt = 0;
   /** Prende a conversa aberta no fim; um por lista desenhada. */
@@ -994,12 +990,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   async function loadProposals() {
     if (!shown || (area !== "github" && area !== "dia")) return;
-    const mine = st;
-    const pr = await AjudantesBridge.propostas();
-    if (!shown || st !== mine) return;
-    st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
-    if (area === "github" || area === "dia")
-      withRows(() => applyRefreshDraw(false));
+    st.proposals = [];
   }
 
   /** Os cartões do Orbit com token (Concluir e Prazo no Quadro); só redesenha se algo mudou. */
@@ -1554,13 +1545,10 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const seq = ++refreshSeq;
     if (activeArea === "dia") {
       const bSeq = ++boardSeq;
-      const [b, pr] = await Promise.all([
-        PainelBridge.board(),
-        AjudantesBridge.propostas(),
-      ]);
+      const b = await PainelBridge.board();
       if (!shown || seq !== refreshSeq) return;
       if (bSeq === boardSeq) applyBoardResult(b);
-      st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
+      st.proposals = [];
     } else if (activeArea === "email") {
       const bSeq = ++boardSeq;
       const [b, ms] = await Promise.all([
@@ -1571,9 +1559,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       if (bSeq === boardSeq) applyBoardResult(b);
       st.mailState = ms.ok ? ms.value : null;
     } else if (activeArea === "github") {
-      const pr = await AjudantesBridge.propostas();
-      if (!shown || seq !== refreshSeq) return;
-      st.proposals = pr.ok && Array.isArray(pr.value) ? pr.value : [];
+      st.proposals = [];
     } else {
       const bSeq = ++boardSeq;
       const b = await PainelBridge.board();
@@ -2417,7 +2403,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }
 
   function currentGithubPending(): number {
-    const ghConn = githubConnection(State.integrations["integration_github"]);
+    const ghConn = githubConnection(State.integrations.integration_github);
     return githubAttentionCount(
       ghConn.kind === "ready" ? ghConn.pulse : null,
       st.proposals,
@@ -4919,7 +4905,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   /** A aba GitHub: os dados que a ilha já lê da integração, e as propostas dos ajudantes (o mesmo cartão de antes). */
   function drawGithub(): HTMLElement {
     return githubTab({
-      info: State.integrations["integration_github"],
+      info: State.integrations.integration_github,
       proposals: st.proposals,
       selected: st.githubSelected,
       select: (key) => {
@@ -6254,7 +6240,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** A chave do que a aba GitHub mostra: muda quando a integração muda (sem timer). */
   function ghKey(): string {
-    const info = State.integrations["integration_github"];
+    const info = State.integrations.integration_github;
     const conn = githubConnection(info);
     const data =
       conn.kind === "ready"
@@ -6312,37 +6298,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         draw();
       };
       const buttons: HTMLElement[] = [];
-      if (podePublicar(p)) {
-        buttons.push(
-          actionButton(t("Publish"), () => {
-            proposalError = null;
-            void AjudantesBridge.publicar(p.id).then((r) => {
-              if (!r.ok) proposalError = { id: p.id, text: r.error };
-              refresh(r);
-              // A lista pode ter mudado por baixo (outro clique ou o Autônomo): relê para o cartão mostrar o recibo.
-              void AjudantesBridge.propostas().then(refresh);
-            });
-          }),
-        );
-      }
-      if (podeAbrirPrRascunho(p)) {
-        // O clique de risco alto vem na ilha, toda vez; este botão só pede a prévia.
-        buttons.push(
-          actionButton(t("Open draft PR"), () => {
-            proposalError = null;
-            void AjudantesBridge.abrirPr(p.id).then((r) => {
-              if (!r.ok) proposalError = { id: p.id, text: r.error };
-              refresh(r);
-              void AjudantesBridge.propostas().then(refresh);
-            });
-          }),
-        );
-      }
-      buttons.push(
-        actionButton(t("Discard"), () => {
-          void AjudantesBridge.descartar(p.id).then(refresh);
-        }),
-      );
+      void refresh;
       out.push(h("div", { class: "pn-actions" }, ...buttons));
     }
     return out;
@@ -7087,15 +7043,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       requestDiaRedraw();
       return;
     }
-    const r = await VigiaBridge.pautaDoDia();
-    if (!shown) return;
-    st.pauta = r.ok
-      ? paneReady({
-          ...r.value,
-          itens: r.value?.itens ?? [],
-          indisponiveis: r.value?.indisponiveis ?? [],
-        })
-      : paneError(r.error);
+    st.pauta = paneReady({ itens: [], indisponiveis: [] });
     requestDiaRedraw();
   }
 
@@ -7166,30 +7114,11 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     draw();
     try {
       if (cobrar.fonte === "conversa") {
-        const r = await VigiaBridge.cobrarConversa(cobrar.cartaoId);
-        if (!guard.isCurrent()) return;
-        if (!r.ok) {
-          setFlash(r.error);
-          return;
-        }
-        setFlash(
-          t("Follow-up draft prepared in the conversation. Nothing was sent."),
-        );
-        void loadBoard();
+        setFlash("Os vigias foram removidos neste Lumen.");
         return;
       }
-      const r = await VigiaBridge.cobrarEmail(cobrar.emailId);
-      if (!guard.isCurrent()) return;
-      if (!r.ok) {
-        setFlash(r.error);
-        return;
-      }
-      setFlash(
-        r.value?.note ||
-          t(
-            "Draft saved in your personal account for you to review. Nothing was sent.",
-          ),
-      );
+      setFlash("Os vigias foram removidos neste Lumen.");
+      return;
     } catch (err) {
       if (!guard.isCurrent()) return;
       setFlash(failureText(err));

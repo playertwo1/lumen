@@ -6,7 +6,6 @@
 import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
 import { FlowBridge } from "./flow";
 import { EsperandoVoceBridge, isActionPending } from "./esperando-voce";
-import { VigiaBridge } from "./vigia";
 import type { RolloverSnapshot, TodoItem } from "./tasks";
 import {
   balancoSemanalDevido,
@@ -764,12 +763,11 @@ class FalasController {
   /** O que as falas leem: agenda, tarefas, quadro, promessas, e-mail, notas, memória e ação preparada; `null` em cada fonte que não respondeu. */
   private async lerDia(now = new Date()) {
     if (!IlhaInfo.loaded) await IlhaInfo.refresh();
-    const [snap, board, notesList, actionsRes, pautaRes] = await Promise.all([
+    const [snap, board, notesList, actionsRes] = await Promise.all([
       TasksBridge.state(),
       PainelBridge.board(),
       FlowBridge.notesList(),
       EsperandoVoceBridge.list(),
-      VigiaBridge.pautaDoDia().catch(() => null),
     ]);
     const cards = board.ok ? board.value : null;
     const mail = State.integrations[MAIL_ID]?.data as
@@ -813,7 +811,7 @@ class FalasController {
           : null),
       mails: mail ? unreadMails(mail, mailCards(cards)) : null,
       notes: notesList ? (notesList.notes ?? []) : null,
-      memoriaNotas: pautaRes?.ok ? (pautaRes.value?.memoriaNotas ?? []) : null,
+      memoriaNotas: null,
       preparedAction: topBriefing?.decisionToken
         ? {
             id: topBriefing.id,

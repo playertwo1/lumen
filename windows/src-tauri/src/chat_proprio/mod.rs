@@ -478,21 +478,10 @@ async fn run_actions(actions: Vec<Action>) {
                     .unwrap_or_else(|| "A cópia das conversas não está aberta.".into());
                 send(&text).await;
             }
-            // Uma rotina pode esperar cliques por minutos: roda à parte, sem parar a leitura do chat.
-            Action::RunRoutine(name) => match APP.get().cloned() {
-                Some(app) => {
-                    tauri::async_runtime::spawn(async move {
-                        if is_paused() {
-                            return;
-                        }
-                        let text = crate::rotinas::pedido_no_chat_proprio(&app, &name).await;
-                        send(&text).await;
-                    });
-                }
-                None => {
-                    send("Não consegui rodar agora. Abra o Lumen no computador.").await;
-                }
-            },
+            // Rotinas foram removidas na F3a; mantém resposta segura caso o variante chegue.
+            Action::RunRoutine(_) => {
+                send("As rotinas não estão mais disponíveis neste Lumen.").await;
+            }
             Action::Resume(answer) => {
                 spawn_turn(answer, true);
             }

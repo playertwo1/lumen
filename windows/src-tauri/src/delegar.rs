@@ -281,6 +281,7 @@ pub struct PoliticaDelegacao {
 
 impl PoliticaDelegacao {
     /// Padrão puro para testes e chamadas sem estado do app: nada fixado, reserva padrão de 10%.
+    #[allow(dead_code)]
     pub fn padrao() -> Self {
         Self {
             fixadas: Fixadas::default(),
@@ -485,6 +486,7 @@ pub fn escolher_com_politica(
 
 /// Escolhe o agente aplicando a política padrão (`RESERVA_BASE_PADRAO` = 10%, recusa cota
 /// desconhecida ou velha). Em produção, `planejar` usa `PoliticaDelegacao::no_app()`.
+#[allow(dead_code)]
 pub fn escolher(
     pref: Preferencia,
     disponiveis: &[LaunchAgent],
@@ -773,6 +775,7 @@ fn cotas() -> (Cota, Cota) {
 }
 
 /// As mesmas cotas que a delegação usa, para os ajudantes escolherem o agente do mesmo jeito (J12.2).
+#[allow(dead_code)]
 pub fn cotas_atuais() -> (Cota, Cota) {
     cotas()
 }

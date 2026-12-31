@@ -67,7 +67,6 @@ const { dictationPage, isDictationReady } = await import(
   "../src/hub/pages/dictation.ts"
 );
 const { dictionaryPage } = await import("../src/hub/pages/words.ts");
-const { ajudantesPage } = await import("../src/hub/pages/ajudantes.ts");
 const { avisosPage } = await import("../src/hub/pages/avisos.ts");
 const { ONBOARDING_MIC_TESTED_KEY } = await import("../src/hub/mic-sandbox.ts");
 
@@ -356,33 +355,6 @@ test("all five Hub pages render actionable emptyState cards instead of plain hub
   assert.ok(addWordEmptyBtn);
   addWordEmptyBtn.fire("click");
   assert.equal(wordFocused, true);
-
-  // 2. Repository helpers (ajudantes.ts)
-  internals.invoke = async (cmd) => {
-    if (cmd === "ajudantes_listar") return [];
-    if (cmd === "ajudantes_pastas") return { pastas: [] };
-    if (cmd === "github_conta_estado") return { conectado: false };
-    return undefined;
-  };
-  const ajudantesEl = root();
-  await ajudantesPage(ajudantesEl, makeCtx());
-  await flush();
-  assert.equal(ajudantesEl.find(".hub-state-empty").length, 1);
-  const repoInput = ajudantesEl
-    .find("input")
-    .find((i) => i.getAttribute("aria-label") === "Repositório (dono/nome)");
-  assert.ok(repoInput);
-  let repoFocused = false;
-  repoInput.focus = () => {
-    repoFocused = true;
-  };
-  const addRepoEmptyBtn = ajudantesEl
-    .find(".hub-state-empty")[0]
-    .find("button")
-    .find((b) => b.textContent === "Adicionar repositório");
-  assert.ok(addRepoEmptyBtn);
-  addRepoEmptyBtn.fire("click");
-  assert.equal(repoFocused, true);
 
   // 5. Notices (avisos.ts)
   internals.invoke = async (cmd) => {

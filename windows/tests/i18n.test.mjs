@@ -1999,10 +1999,6 @@ test("user-facing strings block stale Notch paths and internal jargon", () => {
       blocked: [/\bnotch\b/i, /--control\s+7991/i, /\bMCP\b/],
     },
     {
-      path: "src/hub/pages/vigia.ts",
-      blocked: [/\bin memory\b/i, /\bem memória\b/i, /Every \{count\} min/],
-    },
-    {
       path: "src/hub/pages/kanban.ts",
       blocked: [/\bApproval Gate\b/i, /\bMCP\b/],
     },

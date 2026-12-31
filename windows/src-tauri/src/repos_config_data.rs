@@ -1,16 +1,14 @@
-//! J12.1: a configuração dos ajudantes por repositório (`dono/nome`). Tudo desligado por padrão:
+//! Configuração por repositório (`dono/nome`). Tudo desligado por padrão:
 //! um repositório sem linha no arquivo não tem ajudante nem Autônomo. O arquivo guarda só a escolha
 //! do dono (nomes de repositório e interruptores), nunca token, texto de PR ou de issue.
 //!
-//! Nada aqui roda sozinho: não há laço, timer nem rede. Quem lê esta configuração são os ajudantes
-//! das próximas subfases, só quando alguém os dispara.
+//! Mantém o formato e as regras de serialização existentes em `ajudantes.json`.
 
+#![allow(dead_code)] // F3a: preservado para repos_config/github_prs/mc_*
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-
-use crate::vigia::estado::{clean_target, Kind};
 
 pub const MAX_REPOS: usize = 30;
 const ARQUIVO: &str = "ajudantes.json";
@@ -82,9 +80,26 @@ impl RepoConfig {
     }
 }
 
-/// O nome `dono/repositório` aceito: o mesmo formato do vigia de CI, que vai a argumento de processo.
+/// O nome `dono/repositório` aceito (mesmo formato que vai a argumento de processo).
 pub fn limpar_repo(bruto: &str) -> Result<String, &'static str> {
-    clean_target(Kind::Ci, bruto)
+    let raw = bruto.trim();
+    let mut parts = raw.split('/');
+    let (Some(owner), Some(repo), None) = (parts.next(), parts.next(), parts.next()) else {
+        return Err("repositório inválido");
+    };
+    let part_ok = |p: &str| {
+        (1..=100).contains(&p.len())
+            && !p.starts_with('-')
+            && p != "."
+            && p != ".."
+            && p.bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    if part_ok(owner) && part_ok(repo) {
+        Ok(raw.to_string())
+    } else {
+        Err("repositório inválido")
+    }
 }
 
 fn mesmo_repo(a: &str, b: &str) -> bool {

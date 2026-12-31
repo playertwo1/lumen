@@ -1794,7 +1794,7 @@ test("overlapping async Flow renders run late onLeave immediately without clobbe
         };
         container.append(h("h1", { text: "Notes" }));
       },
-      vigia: (container) => {
+      avisos: (container) => {
         container.append(h("h1", { text: "Vigia" }));
       },
     },
@@ -1821,10 +1821,10 @@ test("overlapping async Flow renders run late onLeave immediately without clobbe
   assert.equal(root.find("H1")[0].textContent, "Notes");
 
   // Leaving notes runs notes's cleanup (and swallows any cleanup error).
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
   assert.deepEqual(events, ["agenda:leave", "notes:leave"]);
-  assert.equal(hub.current(), "vigia");
+  assert.equal(hub.current(), "avisos");
   assert.equal(root.find("H1")[0].textContent, "Vigia");
 });
 
@@ -1845,7 +1845,7 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
           },
         ]),
       ),
-      rotinas: async (container, ctx) => {
+      agenda: async (container, ctx) => {
         ctx.onLeave = () => {
           events.push("rotinas:initial");
         };
@@ -1866,7 +1866,7 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
         };
         container.append(h("h1", { text: "Notes" }));
       },
-      vigia: (container) => {
+      avisos: (container) => {
         container.append(h("h1", { text: "Vigia" }));
       },
     },
@@ -1876,7 +1876,7 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
   // 1. Superseded before chained helper finishes:
   // initial cleanup runs once on switch; late getter returns undefined;
   // late setter runs only the helper cleanup without touching notes.
-  hub.navigate("rotinas");
+  hub.navigate("agenda");
   await settle();
   hub.navigate("notes");
   await settle();
@@ -1888,7 +1888,7 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
   assert.deepEqual(events, ["rotinas:initial", "rotinas:observacao"]);
 
   // Notes cleanup is still intact and runs when leaving notes.
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
   assert.deepEqual(events, [
     "rotinas:initial",
@@ -1900,14 +1900,14 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
   events.length = 0;
   releaseHelper = null;
   staleReadBeforeAssign = "not-checked";
-  hub.navigate("rotinas");
+  hub.navigate("agenda");
   await settle();
   releaseHelper();
   await settle();
   assert.equal(typeof staleReadBeforeAssign, "function");
   assert.deepEqual(events, []);
 
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
   assert.deepEqual(events, ["rotinas:initial", "rotinas:observacao"]);
 });
@@ -1928,7 +1928,7 @@ test("stale renderNotch cleanup runs immediately upon resolution without overwri
           },
         ]),
       ),
-      vigia: (container, ctx) => {
+      avisos: (container, ctx) => {
         ctx.onLeave = () => {
           events.push("vigia:leave");
         };
@@ -1957,16 +1957,16 @@ test("stale renderNotch cleanup runs immediately upon resolution without overwri
   assert.equal(hub.current(), "general");
   assert.ok(releaseNotch, "renderNotch must be awaiting");
 
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
-  assert.equal(hub.current(), "vigia");
+  assert.equal(hub.current(), "avisos");
   assert.deepEqual(events, []);
 
   // Resolving the stale Notch render runs its cleanup immediately and defensively.
   releaseNotch();
   await settle();
   assert.deepEqual(events, ["general:notch-leave"]);
-  assert.equal(hub.current(), "vigia");
+  assert.equal(hub.current(), "avisos");
 
   // Leaving vigia still invokes vigia's own cleanup.
   hub.navigate("notes");
@@ -2010,7 +2010,7 @@ test("failed async render disposes only its own cleanup and never affects a newe
         };
         container.append(h("h1", { text: "Notes" }));
       },
-      vigia: (container) => {
+      avisos: (container) => {
         container.append(h("h1", { text: "Vigia" }));
       },
     },
@@ -2027,7 +2027,7 @@ test("failed async render disposes only its own cleanup and never affects a newe
   );
 
   // Navigating away does not re-run the failed render's cleanup.
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
   assert.deepEqual(events, ["agenda:failed-leave"]);
 
@@ -2046,7 +2046,7 @@ test("failed async render disposes only its own cleanup and never affects a newe
   assert.equal(hub.current(), "notes");
   assert.equal(root.find("H1")[0].textContent, "Notes");
 
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
   assert.deepEqual(events, ["clima:stale-leave", "notes:leave"]);
 });
@@ -2085,7 +2085,7 @@ test("HubContext additive cleanup runs in reverse order, isolates errors, ignore
           events.push(`notes:mount:inRoot=${root.find("H1").includes(marker)}`);
         };
       },
-      vigia: (container) => {
+      avisos: (container) => {
         container.append(h("h1", { text: "Vigia" }));
       },
     },
@@ -2096,7 +2096,7 @@ test("HubContext additive cleanup runs in reverse order, isolates errors, ignore
   await settle();
   assert.deepEqual(events, ["notes:mount:inRoot=true"]);
 
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
   assert.deepEqual(events, [
     "notes:mount:inRoot=true",
@@ -2104,12 +2104,12 @@ test("HubContext additive cleanup runs in reverse order, isolates errors, ignore
     "notes:throwing-leave",
     "notes:first-leave",
   ]);
-  assert.equal(hub.current(), "vigia");
+  assert.equal(hub.current(), "avisos");
 
   // Stale navigate from disposed context must be a safe no-op.
   staleCtx.navigate("notes");
   await settle();
-  assert.equal(hub.current(), "vigia");
+  assert.equal(hub.current(), "avisos");
 
   // Late cleanup registered on disposed context runs immediately.
   staleCtx.addCleanup?.(() => {

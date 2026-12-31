@@ -58,8 +58,6 @@ WORKFLOW_REQUIRED_PATHS: dict[str, tuple[str, ...]] = {
     ".github/workflows/windows-ci.yml": (
         "biome.json",
         "scripts/test-whats-new.py",
-        "scripts/empacotar-firefox.py",
-        "scripts/test-empacotar-firefox.py",
     ),
     ".github/workflows/phone-link.yml": (
         "biome.json",

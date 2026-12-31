@@ -2,7 +2,11 @@
 // por situação, com o link de cada uma e o botão que abre um agente nela. Lê ao abrir a página e no
 // "Atualizar"; sem timer. Título e autor vêm do GitHub e entram só como texto.
 
-import { AjudantesBridge, nomeDaPasta } from "../../core/ajudantes";
+function nomeDaPasta(pasta: string): string {
+  const parts = pasta.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? pasta;
+}
+
 import { Bridge } from "../../core/bridge";
 import { safeGitHubUrl, shortRepo } from "../../core/github";
 import { liveBannerSlot } from "../../core/live-region";
@@ -148,19 +152,9 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     pedido.escolhendo = true;
     desenhar();
     try {
-      const r = await AjudantesBridge.escolherPasta();
-      if (saiu || aberta !== pedido) return;
-      if (r.ok && !r.value) return;
-      const salva = r.ok
-        ? await AjudantesBridge.associar(pedido.pr.repo, r.value)
-        : r;
-      if (saiu || aberta !== pedido) return;
-      if (!salva.ok) {
-        erroForm.show(salva.error, { force: true });
-        return;
-      }
-      erroForm.clear();
-      if (r.ok) pedido.pasta = r.value;
+      erroForm.show("Associação de pasta via Ajudantes foi removida.", {
+        force: true,
+      });
     } finally {
       pedido.escolhendo = false;
       if (!saiu) desenhar();

@@ -80,10 +80,9 @@ const {
   iniciarConfirmacaoProativo,
   limparTimersConfirmacaoProativo,
 } = await import("../src/island/proativo-confirmacao.ts");
-const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
 
 setLanguage("pt-BR");
-const makeCtx = makeCtxFor(root);
+const _makeCtx = makeCtxFor(root);
 const originalInvoke = internals.invoke;
 
 const EVENTO_CONFIRMACAO = (extra = {}) => ({
@@ -98,7 +97,7 @@ const EVENTO_CONFIRMACAO = (extra = {}) => ({
   ...extra,
 });
 
-const ROTINAS_VIEW = () => ({
+const _ROTINAS_VIEW = () => ({
   rotinas: [],
   propostas: [],
   ferramentas: [],
@@ -106,7 +105,7 @@ const ROTINAS_VIEW = () => ({
   maxNome: 40,
 });
 
-const FICHA_MISSAO = (extra = {}) => ({
+const _FICHA_MISSAO = (extra = {}) => ({
   id: "ms-1",
   objetivo: "Missão sintética de acompanhamento",
   resultadoEsperado: "Resumo pronto",
@@ -298,111 +297,6 @@ test("ilha: recusar envia decisao recusar, recolher nunca aprova e resposta recu
   ]);
   assert.equal(State.pendingApproval, null);
   unlisten();
-});
-
-test("Hub Rotinas: exibe confirmação de passo, envia proativo_responder, atualiza missões em proativo-missoes-changed e limpa ao sair", async () => {
-  const calls = [];
-  let progresso = 1;
-  let respostaAtual = { resultado: "efeito", mensagem: "" };
-  setupListenerInvoke(async (cmd, args) => {
-    calls.push([cmd, args]);
-    if (cmd === "rotinas_view") return ROTINAS_VIEW();
-    if (cmd === "proativo_propostas") return [];
-    if (cmd === "proativo_missoes") {
-      return [FICHA_MISSAO({ progressoFeitos: progresso })];
-    }
-    if (cmd === "proativo_responder") return respostaAtual;
-    return null;
-  });
-
-  const page = root();
-  const ctx = makeCtx();
-  await rotinasPage(page, ctx);
-  await flush();
-
-  assert.match(page.textContent, /1 de 2 etapas verificadas/);
-
-  // 1) Evento `proativo-missoes-changed` atualiza a lista sem recarregar a página.
-  progresso = 2;
-  emitEvent("proativo-missoes-changed", null);
-  await flush();
-  assert.match(page.textContent, /2 de 2 etapas verificadas/);
-
-  // 2) Evento `proativo-missao-confirmacao` exibe o cartão com ferramenta, motivo, risco e ações.
-  emitEvent("proativo-missao-confirmacao", EVENTO_CONFIRMACAO());
-  await flush();
-  assert.match(page.textContent, /Confirmações de passo de missão/);
-  assert.match(page.textContent, /editor_inserir/);
-  assert.match(page.textContent, /Inserir rascunho sintético no documento/);
-  assert.match(page.textContent, /Risco alto: pede um clique toda vez/);
-
-  // 3) Clicar Aprovar chama `proativo_responder` com `aprovar` e a impressão exata.
-  const aprovarBtn = page
-    .find("button")
-    .find((b) => b.getAttribute("aria-label") === "Aprovar: editor_inserir");
-  assert.ok(aprovarBtn, "botão Aprovar presente no Hub");
-  aprovarBtn.fire("click");
-  await flush();
-
-  assert.deepEqual(
-    calls.find(([cmd]) => cmd === "proativo_responder"),
-    [
-      "proativo_responder",
-      {
-        ocorrenciaId: "cnl-000000000001",
-        versaoPedido: 2,
-        decisao: "aprovar",
-        impressao: "imp-exata-42",
-      },
-    ],
-  );
-  assert.doesNotMatch(
-    page.textContent,
-    /Confirmações de passo de missão/,
-    "cartão some após resposta",
-  );
-
-  // 4) Clicar Recusar com resposta expirada mostra a mensagem devolvida pelo Rust.
-  respostaAtual = {
-    resultado: "ignorada",
-    mensagem: "Este pedido já expirou.",
-  };
-  emitEvent(
-    "proativo-missao-confirmacao",
-    EVENTO_CONFIRMACAO({
-      ocorrenciaId: "cnl-000000000002",
-      riscoAlto: false,
-      impressao: "imp-exata-99",
-    }),
-  );
-  await flush();
-  assert.match(page.textContent, /Pede sua confirmação antes de rodar/);
-
-  const recusarBtn = page
-    .find("button")
-    .find((b) => b.getAttribute("aria-label") === "Recusar: editor_inserir");
-  assert.ok(recusarBtn, "botão Recusar presente no Hub");
-  recusarBtn.fire("click");
-  await flush();
-
-  assert.deepEqual(
-    calls.filter(([cmd]) => cmd === "proativo_responder").at(-1),
-    [
-      "proativo_responder",
-      {
-        ocorrenciaId: "cnl-000000000002",
-        versaoPedido: 2,
-        decisao: "recusar",
-        impressao: "imp-exata-99",
-      },
-    ],
-  );
-  assert.match(page.textContent, /Este pedido já expirou\./);
-
-  // 5) Sair da página remove todos os ouvintes sem aprovar nada.
-  ctx.onLeave?.();
-  assert.equal((listeners.get("proativo-missoes-changed") ?? []).length, 0);
-  assert.equal((listeners.get("proativo-missao-confirmacao") ?? []).length, 0);
 });
 
 test("confirmacaoPassoValida: aceita evento sem tipo/discreto como passo não discreto e rejeita tipos inválidos", () => {

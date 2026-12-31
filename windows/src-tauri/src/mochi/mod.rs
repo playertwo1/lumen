@@ -206,6 +206,7 @@ pub enum ToolDispatchOutcome {
 /// Resultado da execução desacompanhada (rotinas agendadas e por vigia):
 /// executa imediatamente quando `Ready`, ou devolve `NeedsApproval` sem bloquear no pipe ao vivo.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
 pub(crate) enum UnattendedToolOutcome {
     Executed(ToolExecutionOutcome),
     NeedsApproval {
@@ -217,17 +218,20 @@ pub(crate) enum UnattendedToolOutcome {
 /// Solicitante sem bloqueio para execuções desacompanhadas: nunca fala com `crate::pipe`.
 /// Se `PermissionEngine::authorize_with_guard` ainda precisar de clique (ex.: `alwaysAllow`
 /// revogado entre o `preflight` e a autorização), registra o pedido e devolve `NoResponse`.
+#[allow(dead_code)]
 struct NoLivePromptRequester {
     prompted: AtomicBool,
 }
 
 impl NoLivePromptRequester {
+    #[allow(dead_code)]
     fn new() -> Self {
         Self {
             prompted: AtomicBool::new(false),
         }
     }
 
+    #[allow(dead_code)]
     fn was_prompted(&self) -> bool {
         self.prompted.load(Ordering::SeqCst)
     }
@@ -1213,6 +1217,7 @@ impl MochiRuntime {
     ///   com solicitante sem pipe;
     /// - ferramentas que exigem confirmação explícita (`Medium` sem `alwaysAllow` ou `High`)
     ///   devolvem `UnattendedToolOutcome::NeedsApproval` imediatamente, sem bloquear em `crate::pipe`.
+    #[allow(dead_code)]
     pub(crate) async fn invoke_tool_unattended(
         &self,
         tool_id: &str,

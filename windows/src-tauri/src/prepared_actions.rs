@@ -542,6 +542,7 @@ pub(crate) struct WebLinkConfig {
 }
 
 impl WebLinkConfig {
+    #[allow(dead_code)]
     pub fn na_lista(&self, host: &str) -> bool {
         let host = host.trim().to_ascii_lowercase();
         self.dominios.iter().any(|d| {
@@ -2415,6 +2416,7 @@ impl PreparedActionStore {
 
     /// Remove cartões `RoutineStep` em `Awaiting` cujos checkpoints não estão mais ativos em
     /// `rotinas.json`. Não altera cartões `RoutineRecovery` nem cartões já encerrados.
+    #[allow(dead_code)]
     pub fn reconcile_routine_steps(
         &self,
         active_idempotency_keys: &std::collections::HashSet<String>,
@@ -2654,6 +2656,7 @@ impl PreparedActionStore {
     /// Remove cartões `RoutineStep` em `Awaiting` de uma rotina cujo checkpoint foi limpo ou
     /// substituído por uma execução manual ou desacompanhada. Mantém cartões `RoutineRecovery`
     /// intactos.
+    #[allow(dead_code)]
     pub fn invalidate_routine_step_cards(&self, routine_id: &str) -> usize {
         let mut inner = self.lock();
         let stale_ids: Vec<String> = inner
@@ -2717,6 +2720,7 @@ pub fn register(spec: PreparedActionSpec) -> Option<PreparedActionView> {
 }
 
 /// Invalida cartões pendentes de uma rotina alterada ou apagada.
+#[allow(dead_code)]
 pub fn invalidate_routine_cards(routine_id: &str) -> usize {
     global_store().invalidate_routine_cards(routine_id, now_ms())
 }
@@ -2771,18 +2775,6 @@ fn sync_live_sources(now: i64) {
     for spec in agenda_specs {
         let _ = global_store().propose(spec, now);
     }
-    for spec in crate::vigia::prepared_watcher_specs() {
-        let _ = global_store().propose(spec, now);
-    }
-    let routine_step_specs = crate::rotinas::prepared_routine_step_specs(now);
-    let active_routine_step_keys: std::collections::HashSet<String> = routine_step_specs
-        .iter()
-        .map(|spec| spec.idempotency_key.clone())
-        .collect();
-    global_store().reconcile_routine_steps(&active_routine_step_keys);
-    for spec in routine_step_specs {
-        let _ = global_store().propose(spec, now);
-    }
     let memory_specs = crate::memoria::hub::prepared_memory_confirmation_specs(now);
     let pending_memory_ids: std::collections::HashSet<String> = memory_specs
         .iter()
@@ -2793,9 +2785,6 @@ fn sync_live_sources(now: i64) {
         .collect();
     global_store().reconcile_memory_confirmations(&pending_memory_ids);
     for spec in memory_specs {
-        let _ = global_store().propose(spec, now);
-    }
-    for spec in crate::rotinas::sync_missed_routines_for_queue(now) {
         let _ = global_store().propose(spec, now);
     }
 }
@@ -3055,44 +3044,12 @@ pub async fn prepared_actions_execute(
                 )
             }
         }
-        PreparedPayload::RoutineStep {
-            routine_id,
-            routine_name,
-            approved_fingerprint,
-            step_index,
-            escopo_gatilho,
-            tool_id,
-            arguments,
-            ..
-        } => {
-            crate::rotinas::executar_passo_preparado(
-                &app,
-                routine_id,
-                routine_name,
-                approved_fingerprint,
-                step_index,
-                escopo_gatilho,
-                tool_id,
-                arguments,
-            )
-            .await
-        }
-        PreparedPayload::RoutineRecovery {
-            routine_id,
-            routine_name,
-            approved_fingerprint,
-            reason,
-            ..
-        } => {
-            crate::rotinas::executar_recuperacao_rotina(
-                &app,
-                routine_id,
-                routine_name,
-                approved_fingerprint,
-                reason,
-            )
-            .await
-        }
+        PreparedPayload::RoutineStep { .. } | PreparedPayload::RoutineRecovery { .. } => (
+            CardState::Failed,
+            "As rotinas não estão mais disponíveis neste Lumen.".to_string(),
+            None,
+            None,
+        ),
         PreparedPayload::ConfirmMemory { memory_id, .. } => {
             match crate::memoria::hub::confirmar_no_app(&memory_id) {
                 Ok(_) => (
@@ -3256,9 +3213,8 @@ pub fn prepared_actions_dismiss(
     let effects = global_store()
         .dismiss_with_effects(&id, &token, now)
         .map_err(|e| e.to_string())?;
-    if let Some((routine_id, step_index, escopo_gatilho)) = effects.routine_step {
-        let escopo = (!escopo_gatilho.is_empty()).then_some(escopo_gatilho.as_str());
-        crate::rotinas::dispensar_passo_pendente(&routine_id, step_index, escopo, now);
+    if effects.routine_step.is_some() {
+        // Rotinas removidas na F3a; nada a dispensar em rotinas.json.
     }
     if let Some((proposal_id, proposal_token)) = effects.agenda_proposal {
         let _ = crate::agenda::dismiss_proposal_from_queue(&proposal_id, &proposal_token);
@@ -5508,30 +5464,6 @@ mod tests {
     }
 
     #[test]
-    fn sync_live_sources_reconciles_routine_steps_before_proposing() {
-        let codigo = include_str!("prepared_actions.rs");
-        let prod = codigo.split("mod tests {").next().unwrap_or(codigo);
-        let sync_fn = prod
-            .split("fn sync_live_sources(")
-            .nth(1)
-            .expect("sync_live_sources presente");
-        let body = sync_fn
-            .split("pub struct ExecuteOutcome")
-            .next()
-            .unwrap_or(sync_fn);
-        let reconcile_pos = body
-            .find("reconcile_routine_steps(")
-            .expect("sync_live_sources deve reconciliar cartões RoutineStep");
-        let specs_pos = body
-            .find("prepared_routine_step_specs(")
-            .expect("sync_live_sources deve consultar prepared_routine_step_specs");
-        assert!(
-            specs_pos < reconcile_pos,
-            "prepared_routine_step_specs deve alimentar reconcile_routine_steps"
-        );
-    }
-
-    #[test]
     fn policy_target_hash_matches_for_legacy_and_plural_integration_routes() {
         let legacy = PreparedPayload::InspectTarget {
             target: "integration_github".to_string(),
@@ -6498,191 +6430,6 @@ mod tests {
         assert!(
             em_branch_pos < followup_pos && followup_pos < quadro_pos,
             "ramo em- deve rodar antes de crate::mail::quadro::prepare_draft_for_card"
-        );
-    }
-
-    #[test]
-    fn watcher_and_radar_snooze_and_feedback_use_canonical_watcher_hash() {
-        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
-        let store = PreparedActionStore::with_test_policy(None, policy.clone());
-        let now = 1_796_000_000_000;
-        let radar_watcher_id = "vg-radar-noisy-1";
-        let other_watcher_id = "vg-radar-other-2";
-        let expected_hash = politica::opaque_target(Some(radar_watcher_id)).expect("canonical tg-");
-
-        let specs = crate::vigia::resumo::prepared_actions_for_alerts_with_targets(
-            &[(
-                Some(radar_watcher_id.to_string()),
-                crate::vigia::resumo::AlertLine::Radar {
-                    tema: "Release".to_string(),
-                    source_url: Some("https://docs.example.test/releases".to_string()),
-                    excerpt: Some("v2.0 disponível".to_string()),
-                },
-            )],
-            now,
-        );
-        assert_eq!(specs.len(), 2);
-        assert_eq!(
-            specs[0].policy_target.as_deref(),
-            Some(expected_hash.as_str())
-        );
-        assert_eq!(
-            specs[1].policy_target.as_deref(),
-            Some(expected_hash.as_str())
-        );
-
-        let task_view = store
-            .propose(specs[0].clone(), now)
-            .expect("propose radar task");
-        let task_tok = task_view.decision_token.clone().expect("task token");
-
-        // 1) Snooze grava RuleKind::Snooze sob o hash canônico do vigia e bloqueia o broker para este vigia.
-        store
-            .snooze(&task_view.id, &task_tok, 60 * 60 * 1_000, now + 1_000)
-            .expect("snooze radar card");
-        {
-            let pol = policy.lock().unwrap();
-            let snooze_rule = pol
-                .rules
-                .iter()
-                .find(|r| r.kind == politica::RuleKind::Snooze)
-                .expect("snooze rule recorded");
-            assert_eq!(snooze_rule.alert_type, Some(AlertType::Vigia));
-            assert_eq!(
-                snooze_rule.target_hash.as_deref(),
-                Some(expected_hash.as_str())
-            );
-            assert!(
-                pol.is_blocked(AlertType::Vigia, Some(radar_watcher_id), now + 2_000),
-                "broker deve bloquear o vigia adiado durante a janela de snooze"
-            );
-            assert!(
-                !pol.is_blocked(AlertType::Vigia, Some(other_watcher_id), now + 2_000),
-                "outro vigia não deve ser bloqueado pelo snooze do primeiro"
-            );
-        }
-
-        // Uma nova proposta para o mesmo vigia durante o snooze também é bloqueada mesmo com outra idempotency_key.
-        let later_specs = crate::vigia::resumo::prepared_actions_for_alerts_with_targets(
-            &[(
-                Some(radar_watcher_id.to_string()),
-                crate::vigia::resumo::AlertLine::Radar {
-                    tema: "Release".to_string(),
-                    source_url: None,
-                    excerpt: Some("v2.1 disponível".to_string()),
-                },
-            )],
-            now + 3_000,
-        );
-        assert_eq!(
-            store.propose(later_specs[0].clone(), now + 3_000),
-            Err(PreparedActionError::Blocked)
-        );
-
-        // 2) Após expirar o snooze, dispensas repetidas reduzem utility_score com peso 2x (-40 por dispensa).
-        let after_snooze = now + 2 * 60 * 60 * 1_000;
-        let baseline_target = policy.lock().unwrap().utility_score(
-            AlertType::Vigia,
-            Some(radar_watcher_id),
-            after_snooze,
-        );
-        let baseline_other = policy.lock().unwrap().utility_score(
-            AlertType::Vigia,
-            Some(other_watcher_id),
-            after_snooze,
-        );
-
-        for i in 0..3 {
-            let t = after_snooze + i * 1_000;
-            let batch = crate::vigia::resumo::prepared_actions_for_alerts_with_targets(
-                &[(
-                    Some(radar_watcher_id.to_string()),
-                    crate::vigia::resumo::AlertLine::Radar {
-                        tema: "Release".to_string(),
-                        source_url: None,
-                        excerpt: Some(format!("v2.{i}")),
-                    },
-                )],
-                t,
-            );
-            let card = store
-                .propose(batch[0].clone(), t)
-                .expect("propose after snooze");
-            let tok = card.decision_token.clone().expect("tok");
-            store
-                .dismiss_with_effects(&card.id, &tok, t + 100)
-                .expect("dismiss radar card");
-        }
-
-        let pol = policy.lock().unwrap();
-        let after_target = pol.utility_score(
-            AlertType::Vigia,
-            Some(radar_watcher_id),
-            after_snooze + 5_000,
-        );
-        let after_other = pol.utility_score(
-            AlertType::Vigia,
-            Some(other_watcher_id),
-            after_snooze + 5_000,
-        );
-        // 3 dispensas: peso 2x (-40 * 3 = -120) para o mesmo vigia vs peso 1x (-20 * 3 = -60) para outro vigia.
-        assert_eq!(after_target - baseline_target, -120);
-        assert_eq!(after_other - baseline_other, -60);
-        assert_eq!(
-            pol.inferred_preference(
-                AlertType::Vigia,
-                Some(radar_watcher_id),
-                after_snooze + 5_000
-            ),
-            Some(false)
-        );
-    }
-
-    #[test]
-    fn watcher_confirm_updates_utility_score_with_2x_target_weight() {
-        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
-        let store = PreparedActionStore::with_test_policy(None, policy.clone());
-        let now = 1_796_000_000_000;
-        let ci_watcher_id = "vg-ci-main";
-        let other_watcher_id = "vg-ci-other";
-
-        let specs = crate::vigia::resumo::prepared_actions_for_alerts_with_targets(
-            &[(
-                Some(ci_watcher_id.to_string()),
-                crate::vigia::resumo::AlertLine::Ci {
-                    repo: "owner/repo".to_string(),
-                    sha: "deadbeef".to_string(),
-                    workflow: "CI".to_string(),
-                },
-            )],
-            now,
-        );
-        let inspect = store
-            .propose(specs[0].clone(), now)
-            .expect("propose ci inspect");
-        let tok = inspect.decision_token.clone().expect("tok");
-        store
-            .claim_for_execution(&inspect.id, &tok, now + 100)
-            .expect("claim");
-        store
-            .finish_execution(
-                &inspect.id,
-                CardState::Confirmed,
-                "Aberto".to_string(),
-                None,
-                now + 200,
-            )
-            .expect("complete");
-
-        let pol = policy.lock().unwrap();
-        // Outcome::Clicou vale +30; com peso 2x no alvo canônico = +60 vs +30 em outro vigia.
-        assert_eq!(
-            pol.utility_score(AlertType::Vigia, Some(ci_watcher_id), now + 300),
-            60
-        );
-        assert_eq!(
-            pol.utility_score(AlertType::Vigia, Some(other_watcher_id), now + 300),
-            30
         );
     }
 

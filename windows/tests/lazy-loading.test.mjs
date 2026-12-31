@@ -326,9 +326,6 @@ test("hub/pages.ts has no static imports of ./pages/* and FLOW_PAGE_RENDERERS co
     "kanban",
     "agenda",
     "avisos",
-    "vigia",
-    "rotinas",
-    "ajudantes",
     "clima",
   ];
   for (const id of expectedPages) {

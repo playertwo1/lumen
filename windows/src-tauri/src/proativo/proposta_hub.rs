@@ -280,7 +280,7 @@ impl Propostas {
     #[cfg(test)]
     pub fn adicionar_de_entrada(
         &mut self,
-        entrada: &crate::rotinas::modelo::Entrada,
+        entrada: &crate::proativo::compat_f3a::rotinas::modelo::Entrada,
     ) -> Result<String, String> {
         let gatilho = entrada.nome.trim();
         if gatilho.is_empty() {
@@ -347,7 +347,7 @@ impl Propostas {
             rascunho,
             historico: Vec::new(),
         });
-        while self.itens.len() > crate::rotinas::MAX_PROPOSTAS {
+        while self.itens.len() > crate::proativo::compat_f3a::rotinas::MAX_PROPOSTAS {
             self.itens.remove(0);
         }
         Ok(id)
@@ -1021,17 +1021,17 @@ mod tests {
     #[test]
     fn adicionar_de_entrada_cria_ficha_valida_simulavel_e_sem_argumento_literal() {
         let mut p = Propostas::default();
-        let entrada = crate::rotinas::modelo::Entrada {
+        let entrada = crate::proativo::compat_f3a::rotinas::modelo::Entrada {
             id: None,
             nome: "Resposta semanal: Ana".into(),
-            passos: vec![crate::rotinas::modelo::Passo {
+            passos: vec![crate::proativo::compat_f3a::rotinas::modelo::Passo {
                 ferramenta: "whatsapp_rascunho".into(),
                 argumentos: serde_json::json!({
                     "chat_id": "segredo-chat",
                     "msg_id": "segredo-msg"
                 }),
             }],
-            horario: Some(crate::rotinas::modelo::Horario {
+            horario: Some(crate::proativo::compat_f3a::rotinas::modelo::Horario {
                 hora: 9,
                 minuto: 0,
                 ate: None,

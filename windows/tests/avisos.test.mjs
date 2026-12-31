@@ -368,7 +368,7 @@ test("sugestão de rotina cria proposta em memória e abre a página de Rotinas"
     "proativo_propose_routine",
     { id: "sug:rot-1234" },
   ]);
-  assert.deepEqual(navigated, ["rotinas"]);
+  assert.deepEqual(navigated, ["avisos"]);
   internals.invoke = originalInvoke;
 });
 

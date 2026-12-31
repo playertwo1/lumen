@@ -151,25 +151,6 @@ test("pedir a um agente: nada abre até o clique em Abrir agente, e a tarefa vem
   quadro.leave();
 });
 
-test("sem cópia local o agente não abre até o dono escolher a pasta", async () => {
-  const { quadro, botao, calls } = await montar({
-    github_pr_pasta: () => null,
-    ajudantes_escolher_pasta: () => "C:\\sintetico\\outra",
-    ajudantes_associar: () => ({ sessoes: [], associacoes: [], semPasta: [] }),
-  });
-  botao("Pedir a um agente").fire("click");
-  await flush();
-  assert.equal(botao("Abrir agente").disabled, true);
-  botao("Escolher pasta").fire("click");
-  await flush();
-  assert.deepEqual(calls.at(-1), [
-    "ajudantes_associar",
-    { repo: "sint/app", pasta: "C:\\sintetico\\outra" },
-  ]);
-  assert.equal(botao("Abrir agente").disabled, false);
-  quadro.leave();
-});
-
 test("sem conta manda conectar; uma falha ao atualizar mantém a lista na tela", async () => {
   let resposta = () => null;
   const { quadro, el, botao } = await montar({
@@ -238,49 +219,6 @@ test("Abrir no GitHub usa rótulo contextual, desabilita link inválido e filtro
   // Troca filtro para outra situação que exista ou força vazio filtrando via repo
   assert.equal(el2.find(".pr-list").length, 1);
   q2.leave();
-});
-
-test("trocar pasta fica desabilitado enquanto procura e ignora cliques concorrentes", async () => {
-  let resolvePasta;
-  let resolveDialog;
-  let dialogCalls = 0;
-  const { quadro, botao } = await montar({
-    github_pr_pasta: () =>
-      new Promise((res) => {
-        resolvePasta = res;
-      }),
-    ajudantes_escolher_pasta: () => {
-      dialogCalls++;
-      return new Promise((res) => {
-        resolveDialog = res;
-      });
-    },
-    ajudantes_associar: () => ({ sessoes: [], associacoes: [], semPasta: [] }),
-  });
-
-  botao("Pedir a um agente").fire("click");
-  await flush();
-  const escolherBtn = botao("Escolher pasta");
-  assert.equal(escolherBtn.disabled, true);
-  assert.equal(escolherBtn.getAttribute("aria-busy"), "true");
-  escolherBtn.fire("click");
-  await flush();
-  assert.equal(dialogCalls, 0, "não deve abrir diálogo enquanto procura pasta");
-
-  resolvePasta(null);
-  await flush();
-  const readyBtn = botao("Escolher pasta");
-  assert.ok(!readyBtn.disabled);
-  readyBtn.fire("click");
-  readyBtn.fire("click");
-  await flush();
-  assert.equal(dialogCalls, 1, "cliques concorrentes devem ser ignorados");
-  assert.equal(botao("Escolher pasta").disabled, true);
-
-  resolveDialog(null);
-  await flush();
-  assert.ok(!botao("Escolher pasta").disabled);
-  quadro.leave();
 });
 
 test("cada linha agrupa as ações em .pr-actions mantendo aria-label, data-focus-key e aria-expanded", async () => {
@@ -413,45 +351,6 @@ test("erro de validação aparece dentro de .pr-ask, marca aria-required no modo
   botao("Atualizar").fire("click");
   await flush();
   assert.equal(el.find(".pr-ask")[0].find(".ac-error")[0].textContent, "");
-  quadro.leave();
-});
-
-test("sem pasta vincula aria-describedby no botão desabilitado e Enter no campo mostra aviso inline", async () => {
-  const { quadro, el, botao, calls } = await montar({
-    github_pr_pasta: () => null,
-    ajudantes_escolher_pasta: () => "C:\\sintetico\\local",
-    ajudantes_associar: () => ({ sessoes: [], associacoes: [], semPasta: [] }),
-  });
-  botao("Pedir a um agente").fire("click");
-  await flush();
-
-  const ask = el.find(".pr-ask")[0];
-  const folderSpan = ask.find(".pr-ask-folder")[0].find("SPAN")[0];
-  const folderId = folderSpan.getAttribute("id");
-  assert.equal(folderId, "pr-ask-sint/app#2-folder");
-
-  const abrirBtn = botao("Abrir agente");
-  assert.equal(abrirBtn.disabled, true);
-  assert.equal(abrirBtn.getAttribute("aria-describedby"), folderId);
-
-  // Enter no campo de instrução sem pasta exibe aviso inline dentro de .pr-ask
-  const extra = ask.find("INPUT")[0];
-  extra.fire("keydown", { key: "Enter" });
-  await flush();
-  assert.equal(
-    ask.find(".ac-error")[0].textContent,
-    "Escolha a pasta deste repositório antes de abrir o agente.",
-  );
-  assert.equal(calls.filter((c) => c[0] === "github_pr_agente").length, 0);
-
-  // Escolher a pasta limpa o aviso inline e remove aria-describedby do botão habilitado
-  botao("Escolher pasta").fire("click");
-  await flush();
-  const askDepois = el.find(".pr-ask")[0];
-  assert.equal(askDepois.find(".ac-error")[0].textContent, "");
-  const abrirDepois = botao("Abrir agente");
-  assert.equal(abrirDepois.disabled, false);
-  assert.equal(abrirDepois.getAttribute("aria-describedby"), null);
   quadro.leave();
 });
 

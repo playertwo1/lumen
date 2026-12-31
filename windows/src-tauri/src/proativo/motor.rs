@@ -303,9 +303,12 @@ pub fn waiting_other_items(
     state: &State,
     policy: Option<&politica::PolicyState>,
     now_ms: i64,
-) -> Vec<crate::vigia::resumo::WaitingOtherItem> {
+) -> Vec<crate::proativo::compat_f3a::vigia::resumo::WaitingOtherItem> {
     let threshold_days = state.followup_days();
-    let mut rows: Vec<(i64, crate::vigia::resumo::WaitingOtherItem)> = store
+    let mut rows: Vec<(
+        i64,
+        crate::proativo::compat_f3a::vigia::resumo::WaitingOtherItem,
+    )> = store
         .chat_ids()
         .iter()
         .filter_map(|chat| {
@@ -326,7 +329,7 @@ pub fn waiting_other_items(
             };
             Some((
                 last.ts,
-                crate::vigia::resumo::WaitingOtherItem {
+                crate::proativo::compat_f3a::vigia::resumo::WaitingOtherItem {
                     source: "WhatsApp",
                     target_id: card_id,
                     contact,
@@ -347,8 +350,11 @@ pub fn waiting_reply_items(
     state: &State,
     policy: Option<&politica::PolicyState>,
     now_ms: i64,
-) -> Vec<crate::vigia::resumo::WaitingReplyItem> {
-    let mut rows: Vec<(i64, crate::vigia::resumo::WaitingReplyItem)> = store
+) -> Vec<crate::proativo::compat_f3a::vigia::resumo::WaitingReplyItem> {
+    let mut rows: Vec<(
+        i64,
+        crate::proativo::compat_f3a::vigia::resumo::WaitingReplyItem,
+    )> = store
         .chat_ids()
         .iter()
         .filter_map(|chat| {
@@ -370,7 +376,7 @@ pub fn waiting_reply_items(
             };
             Some((
                 ts,
-                crate::vigia::resumo::WaitingReplyItem {
+                crate::proativo::compat_f3a::vigia::resumo::WaitingReplyItem {
                     chat_id: card_id,
                     contact,
                 },

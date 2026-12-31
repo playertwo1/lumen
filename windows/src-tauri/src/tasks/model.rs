@@ -444,6 +444,7 @@ impl TodoProposal {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+#[allow(dead_code)]
 pub enum TodoBucket {
     Overdue,
     Today,
@@ -708,6 +709,7 @@ pub fn next_upcoming_occurrence_date(
     Some(next)
 }
 
+#[allow(dead_code)]
 pub fn bucket_for(item: &TodoItem, now_ms: i64) -> TodoBucket {
     if item.done {
         return TodoBucket::Done;
