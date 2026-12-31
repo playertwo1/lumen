@@ -48,6 +48,8 @@ fn execute_sync_cycle_v11(
         let mut all = all.lock().unwrap();
         all.shortcuts_changed |= dirty.shortcuts_changed;
         all.personas_changed |= dirty.personas_changed;
+        all.conversations_changed |= dirty.conversations_changed;
+        all.memory_changed |= dirty.memory_changed;
         all.note_ops.extend(dirty.note_ops);
     };
     let outcome = crate::tasks::execute_sync_cycle_v11(
@@ -1328,6 +1330,371 @@ fn audit_expired_resend_never_beats_a_newer_edit() {
     assert!(queued(31).is_empty(), "a mais nova já foi entregue");
     fs::write(dirs.todo_dir.join("sync_v11.json"), saved).unwrap();
     assert_eq!(queued(45), vec![(2, iso_utc(NOW_MS + 10 * DAY_MS))]);
+}
+
+fn phone_conversation_turn_env(
+    id: &str,
+    character_id: &str,
+    content: &str,
+    created_at_ms: i64,
+) -> SyncEnvelopeV11 {
+    let created_at = iso_utc(created_at_ms);
+    SyncEnvelopeV11 {
+        contract_version: 1,
+        mutation_id: new_uuid_v4(),
+        device_id: "phone-synth-1".into(),
+        origin_role: OriginRole::Phone,
+        entity_type: "conversation_turn".into(),
+        entity_id: id.into(),
+        base_version: 0,
+        new_version: 1,
+        updated_at: created_at.clone(),
+        payload: json!({
+            "id": id,
+            "thread_id": format!("chat:{character_id}"),
+            "character_id": character_id,
+            "sender": "user",
+            "message_type": "chat",
+            "content": content,
+            "created_at": created_at,
+        }),
+        chunk: None,
+    }
+}
+
+fn phone_memory_entry_env(
+    id: &str,
+    character_id: Option<&str>,
+    label: &str,
+    content: &str,
+    version: u32,
+    updated_at_ms: i64,
+) -> SyncEnvelopeV11 {
+    let updated_at = iso_utc(updated_at_ms);
+    SyncEnvelopeV11 {
+        contract_version: 1,
+        mutation_id: new_uuid_v4(),
+        device_id: "phone-synth-1".into(),
+        origin_role: OriginRole::Phone,
+        entity_type: "memory_entry".into(),
+        entity_id: id.into(),
+        base_version: version.saturating_sub(1),
+        new_version: version,
+        updated_at: updated_at.clone(),
+        payload: json!({
+            "id": id,
+            "character_id": character_id,
+            "label": label,
+            "content": content,
+            "salience": 0.9,
+            "created_at": updated_at,
+            "updated_at": updated_at,
+        }),
+        chunk: None,
+    }
+}
+
+#[test]
+fn wiring_bundle_advertises_and_dispatches_conversation_and_memory() {
+    let dirs = TestDirs::new("conv-mem-dispatch");
+    let (target, creds) = test_creds(41);
+    let (local, bundle) = build_prod_pair(&dirs);
+    let mailbox = FakeMailbox::default();
+
+    assert_eq!(bundle.config, crate::tasks::build_sync_v11_config());
+    let announced = bundle.config.announced_entity_types();
+    for expected in [
+        "task",
+        "preference",
+        "persona",
+        "note",
+        "note_comment",
+        "conversation_turn",
+        "memory_entry",
+    ] {
+        assert!(
+            announced.iter().any(|t| t == expected),
+            "tipo {expected} deve estar anunciado em {announced:?}"
+        );
+    }
+
+    mailbox.push_to_pc(
+        &creds,
+        &phone_conversation_turn_env(
+            "11111111-1111-4111-8111-111111111111",
+            "char_1",
+            "Oi sintético do celular",
+            NOW_MS,
+        ),
+    );
+    mailbox.push_to_pc(
+        &creds,
+        &phone_memory_entry_env(
+            "char_1:rotina",
+            Some("char_1"),
+            "Rotina",
+            "Treina às 7h",
+            1,
+            NOW_MS + 1000,
+        ),
+    );
+
+    let (outcome, dirty) =
+        execute_sync_cycle_v11(&local, &bundle, &target, &creds, &mailbox, &[], NOW_MS).unwrap();
+
+    assert_eq!(outcome.v11_applied, 2);
+    assert!(dirty.conversations_changed);
+    assert!(dirty.memory_changed);
+
+    let sent = mailbox.take_sent_to_phone(&creds);
+    let peer_info = sent
+        .iter()
+        .find(|v| v["entity_type"] == "peer_info")
+        .expect("peer_info deve ser anunciado");
+    let peer_types: Vec<&str> = peer_info["payload"]["entity_types"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(Value::as_str)
+        .collect();
+    assert!(peer_types.contains(&"conversation_turn"));
+    assert!(peer_types.contains(&"memory_entry"));
+
+    let turns = bundle
+        .conversation_store
+        .lock()
+        .unwrap()
+        .list_for_character("char_1");
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].content, "Oi sintético do celular");
+
+    let memories = bundle.memory_store.lock().unwrap().active_entries();
+    assert_eq!(memories.len(), 1);
+    assert_eq!(memories[0].id, "char_1:rotina");
+    assert_eq!(memories[0].content, "Treina às 7h");
+
+    assert!(dirs.todo_dir.join("sync_conversations_v11.json").is_file());
+    assert!(dirs.todo_dir.join("sync_memory_v11.json").is_file());
+}
+
+#[test]
+fn wiring_quarantine_replay_and_room_change_for_conversation_and_memory() {
+    let dirs = TestDirs::new("conv-mem-quarantine-room");
+    let (target, creds_a) = test_creds(42);
+    let (_, creds_b) = test_creds(43);
+    let (local, mut legacy_bundle) = build_prod_pair(&dirs);
+    // Simula versão anterior em que `conversation_turn` e `memory_entry` não estavam habilitados.
+    legacy_bundle.config = crate::tasks::sync_v11::SyncV11Config::default();
+
+    let mailbox = FakeMailbox::default();
+    mailbox.push_to_pc(
+        &creds_a,
+        &phone_conversation_turn_env(
+            "22222222-2222-4222-8222-222222222222",
+            "char_2",
+            "Mensagem em quarentena",
+            NOW_MS,
+        ),
+    );
+    mailbox.push_to_pc(
+        &creds_a,
+        &phone_memory_entry_env(
+            "user:cafe",
+            None,
+            "Café",
+            "Prefere café sem açúcar",
+            1,
+            NOW_MS + 1000,
+        ),
+    );
+
+    let (legacy_outcome, legacy_dirty) = execute_sync_cycle_v11(
+        &local,
+        &legacy_bundle,
+        &target,
+        &creds_a,
+        &mailbox,
+        &[],
+        NOW_MS,
+    )
+    .unwrap();
+    assert_eq!(legacy_outcome.v11_applied, 0);
+    assert!(!legacy_dirty.conversations_changed);
+    assert!(!legacy_dirty.memory_changed);
+    assert!(legacy_bundle
+        .conversation_store
+        .lock()
+        .unwrap()
+        .list_for_character("char_2")
+        .is_empty());
+    assert!(legacy_bundle
+        .memory_store
+        .lock()
+        .unwrap()
+        .active_entries()
+        .is_empty());
+
+    // Ciclo após atualização com o SyncV11Bundle de produção: reaplica ambos da quarentena.
+    let upgraded_bundle = SyncV11Bundle::load_at(
+        dirs.todo_dir.clone(),
+        dirs.todo_dir.clone(),
+        dirs.personas_dir.clone(),
+        dirs.notes_dir.clone(),
+    );
+    let (replayed_outcome, replayed_dirty) = execute_sync_cycle_v11(
+        &local,
+        &upgraded_bundle,
+        &target,
+        &creds_a,
+        &mailbox,
+        &[],
+        NOW_MS + 2000,
+    )
+    .unwrap();
+    assert_eq!(replayed_outcome.quarantine_replayed, 2);
+    assert!(replayed_dirty.conversations_changed);
+    assert!(replayed_dirty.memory_changed);
+    assert_eq!(
+        upgraded_bundle
+            .conversation_store
+            .lock()
+            .unwrap()
+            .list_for_character("char_2")
+            .len(),
+        1
+    );
+    assert_eq!(
+        upgraded_bundle
+            .memory_store
+            .lock()
+            .unwrap()
+            .active_entries()
+            .len(),
+        1
+    );
+
+    // Troca de sala (novo pareamento) limpa ambos os stores.
+    let mailbox_b = FakeMailbox::default();
+    execute_sync_cycle_v11(
+        &local,
+        &upgraded_bundle,
+        &target,
+        &creds_b,
+        &mailbox_b,
+        &[],
+        NOW_MS + 3000,
+    )
+    .unwrap();
+    assert!(upgraded_bundle
+        .conversation_store
+        .lock()
+        .unwrap()
+        .list_for_character("char_2")
+        .is_empty());
+    assert!(upgraded_bundle
+        .memory_store
+        .lock()
+        .unwrap()
+        .active_entries()
+        .is_empty());
+}
+
+#[test]
+fn wiring_reload_from_disk_replaces_conversation_and_memory_stores() {
+    let dirs = TestDirs::new("conv-mem-reload");
+    let (target, creds) = test_creds(44);
+    let (local, bundle) = build_prod_pair(&dirs);
+    let mailbox = FakeMailbox::default();
+
+    mailbox.push_to_pc(
+        &creds,
+        &phone_conversation_turn_env(
+            "33333333-3333-4333-8333-333333333333",
+            "char_3",
+            "Turno do backup",
+            NOW_MS,
+        ),
+    );
+    mailbox.push_to_pc(
+        &creds,
+        &phone_memory_entry_env(
+            "char_3:estilo",
+            Some("char_3"),
+            "Estilo",
+            "Respostas curtas",
+            1,
+            NOW_MS + 1000,
+        ),
+    );
+    execute_sync_cycle_v11(&local, &bundle, &target, &creds, &mailbox, &[], NOW_MS).unwrap();
+
+    // Captura estado em disco como se fosse um backup.
+    let conv_path = dirs.todo_dir.join("sync_conversations_v11.json");
+    let mem_path = dirs.todo_dir.join("sync_memory_v11.json");
+    let backup_conv = fs::read(&conv_path).unwrap();
+    let backup_mem = fs::read(&mem_path).unwrap();
+
+    // Avança o estado em memória e em disco com novos envelopes.
+    mailbox.push_to_pc(
+        &creds,
+        &phone_conversation_turn_env(
+            "44444444-4444-4444-8444-444444444444",
+            "char_3",
+            "Turno posterior ao backup",
+            NOW_MS + 5000,
+        ),
+    );
+    mailbox.push_to_pc(
+        &creds,
+        &phone_memory_entry_env(
+            "char_3:estilo",
+            Some("char_3"),
+            "Estilo",
+            "Respostas longas",
+            2,
+            NOW_MS + 6000,
+        ),
+    );
+    execute_sync_cycle_v11(
+        &local,
+        &bundle,
+        &target,
+        &creds,
+        &mailbox,
+        &[],
+        NOW_MS + 6000,
+    )
+    .unwrap();
+    assert_eq!(
+        bundle
+            .conversation_store
+            .lock()
+            .unwrap()
+            .list_for_character("char_3")
+            .len(),
+        2
+    );
+    assert_eq!(
+        bundle.memory_store.lock().unwrap().active_entries()[0].content,
+        "Respostas longas"
+    );
+
+    // Restaura arquivos de backup em disco e chama reload_from_disk().
+    fs::write(&conv_path, backup_conv).unwrap();
+    fs::write(&mem_path, backup_mem).unwrap();
+    bundle.reload_from_disk();
+
+    let turns = bundle
+        .conversation_store
+        .lock()
+        .unwrap()
+        .list_for_character("char_3");
+    assert_eq!(turns.len(), 1);
+    assert_eq!(turns[0].content, "Turno do backup");
+
+    let memories = bundle.memory_store.lock().unwrap().active_entries();
+    assert_eq!(memories.len(), 1);
+    assert_eq!(memories[0].content, "Respostas curtas");
 }
 
 #[test]

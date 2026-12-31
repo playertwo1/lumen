@@ -133,6 +133,8 @@ pub(crate) struct LocalState {
 pub(crate) struct SyncV11DirtyFlags {
     pub shortcuts_changed: bool,
     pub personas_changed: bool,
+    pub conversations_changed: bool,
+    pub memory_changed: bool,
     /// Mudanças de comentário já gravadas no `note.json`, a repetir na memória do `NoteTaker`
     /// depois do ciclo: a cópia em memória não pode sobrescrever o que chegou do celular.
     pub note_ops: Vec<RemoteNoteOp>,
@@ -168,6 +170,8 @@ impl<H: EntityHandler> EntityHandler for NotifyingHandler<H> {
                 }
                 "persona" => flags.personas_changed = true,
                 "note_comment" => flags.note_ops.extend(note_op_from_envelope(envelope)),
+                "conversation_turn" => flags.conversations_changed = true,
+                "memory_entry" => flags.memory_changed = true,
                 _ => {}
             }
         }
@@ -185,15 +189,31 @@ impl<H: EntityHandler> EntityHandler for NotifyingHandler<H> {
     fn evicts_outbox_on_apply(&self) -> bool {
         self.inner.evicts_outbox_on_apply()
     }
+
+    fn reload_from_disk(&self) {
+        self.inner.reload_from_disk();
+    }
 }
 
-/// Configuração canônica do sync v1.1 no Lumen (habilita os 4 tipos e partes).
+/// Deriva a configuração v1.1 de produção a partir dos tipos registrados em `registry`.
+pub(crate) fn build_sync_v11_config_for_registry(registry: &SyncHandlerRegistry) -> SyncV11Config {
+    let mut config = SyncV11Config::default().with_chunks_supported(true);
+    for handler in registry.handlers() {
+        config = config.with_enabled_type(handler.entity_type());
+    }
+    config
+}
+
+/// Configuração canônica do sync v1.1 no Lumen (habilita todos os tipos suportados e partes).
+#[allow(dead_code)]
 pub(crate) fn build_sync_v11_config() -> SyncV11Config {
     SyncV11Config::default()
         .with_enabled_type("preference")
         .with_enabled_type("persona")
         .with_enabled_type("note")
         .with_enabled_type("note_comment")
+        .with_enabled_type("conversation_turn")
+        .with_enabled_type("memory_entry")
         .with_chunks_supported(true)
 }
 
@@ -207,7 +227,9 @@ pub(crate) fn build_sync_v11_config() -> SyncV11Config {
 /// 4. `persona_store` (`PersonaSyncStore`)
 /// 5. `note_store` (`NoteSyncStore`)
 /// 6. `comment_store` (`NoteCommentSyncStore`)
-/// 7. `sync_runtime` (`SyncRuntimeState`)
+/// 7. `conversation_store` (`ConversationTurnSyncStore`)
+/// 8. `memory_store` (`MemoryEntrySyncStore`)
+/// 9. `sync_runtime` (`SyncRuntimeState`)
 ///
 /// `dirty` é trava folha; `NoteTaker::notes` nunca é aninhado com travas de `TaskManager`.
 pub(crate) struct SyncV11Bundle {
@@ -215,13 +237,12 @@ pub(crate) struct SyncV11Bundle {
     pub persona_store: Arc<Mutex<PersonaSyncStore>>,
     pub note_store: Arc<Mutex<NoteSyncStore>>,
     pub comment_store: Arc<Mutex<NoteCommentSyncStore>>,
+    pub conversation_store: Arc<Mutex<ConversationTurnSyncStore>>,
+    pub memory_store: Arc<Mutex<MemoryEntrySyncStore>>,
     pub config: SyncV11Config,
     pub registry: SyncHandlerRegistry,
     dirty: Arc<Mutex<SyncV11DirtyFlags>>,
     sync_dir: PathBuf,
-    todo_dir: PathBuf,
-    personas_dir: PathBuf,
-    notes_dir: PathBuf,
 }
 
 impl SyncV11Bundle {
@@ -233,7 +254,7 @@ impl SyncV11Bundle {
     ) -> Self {
         let pref_store = Arc::new(Mutex::new(PreferenceSyncStore::load_at(
             sync_dir.clone(),
-            todo_dir.clone(),
+            todo_dir,
             personas_dir.clone(),
         )));
         let persona_store = Arc::new(Mutex::new(PersonaSyncStore::load_at(
@@ -245,10 +266,13 @@ impl SyncV11Bundle {
             sync_dir.clone(),
             notes_dir.clone(),
         )));
+        let conversation_store =
+            Arc::new(Mutex::new(ConversationTurnSyncStore::load_at(&sync_dir)));
+        let memory_store = Arc::new(Mutex::new(MemoryEntrySyncStore::load_at(&sync_dir)));
         let dirty = Arc::new(Mutex::new(SyncV11DirtyFlags::default()));
 
-        let rename_notes_dir = notes_dir.clone();
-        let rename_personas_dir = personas_dir.clone();
+        let rename_notes_dir = notes_dir;
+        let rename_personas_dir = personas_dir;
         let rename_dirty = dirty.clone();
         let on_rename = Arc::new(move |old_id: &str, new_id: &str| {
             rename_persona_in_notes_on_disk(&rename_notes_dir, old_id, new_id);
@@ -275,38 +299,36 @@ impl SyncV11Bundle {
             inner: NoteCommentSyncHandler::new(comment_store.clone(), note_store.clone()),
             dirty: dirty.clone(),
         });
-        let conversation_store =
-            Arc::new(Mutex::new(ConversationTurnSyncStore::load_at(&sync_dir)));
-        let memory_store = Arc::new(Mutex::new(MemoryEntrySyncStore::load_at(&sync_dir)));
-        registry.register(ConversationTurnSyncHandler::new(conversation_store));
-        registry.register(MemoryEntrySyncHandler::new(memory_store));
+        registry.register(NotifyingHandler {
+            inner: ConversationTurnSyncHandler::new(conversation_store.clone()),
+            dirty: dirty.clone(),
+        });
+        registry.register(NotifyingHandler {
+            inner: MemoryEntrySyncHandler::new(memory_store.clone()),
+            dirty: dirty.clone(),
+        });
+
+        let config = build_sync_v11_config_for_registry(&registry);
 
         Self {
             pref_store,
             persona_store,
             note_store,
             comment_store,
-            config: build_sync_v11_config(),
+            conversation_store,
+            memory_store,
+            config,
             registry,
             dirty,
             sync_dir,
-            todo_dir,
-            personas_dir,
-            notes_dir,
         }
     }
 
     pub(crate) fn reload_from_disk(&self) {
-        *self.pref_store.lock().unwrap() = PreferenceSyncStore::load_at(
-            self.sync_dir.clone(),
-            self.todo_dir.clone(),
-            self.personas_dir.clone(),
-        );
-        *self.persona_store.lock().unwrap() =
-            PersonaSyncStore::load_at(self.sync_dir.clone(), self.personas_dir.clone());
         *self.note_store.lock().unwrap() = NoteSyncStore::load_at(self.sync_dir.clone());
-        *self.comment_store.lock().unwrap() =
-            NoteCommentSyncStore::load_at(self.sync_dir.clone(), self.notes_dir.clone());
+        for handler in self.registry.handlers() {
+            handler.reload_from_disk();
+        }
         *self.dirty.lock().unwrap() = SyncV11DirtyFlags::default();
     }
 
@@ -389,6 +411,16 @@ pub(crate) fn execute_sync_cycle_v11(
         .lock()
         .unwrap()
         .ensure_room(&creds.room)?;
+    bundle
+        .conversation_store
+        .lock()
+        .unwrap()
+        .on_room_changed(&creds.room)?;
+    bundle
+        .memory_store
+        .lock()
+        .unwrap()
+        .on_room_changed(&creds.room)?;
 
     // 2) Prepara sala em `sync`/`v11`, envia notas iniciais (30d) e comentários das notas enviadas.
     // Ordem de travas: local (2) -> note_store (5) -> comment_store (6).
@@ -811,6 +843,15 @@ pub fn all_open_and_done() -> Option<Vec<TodoItem>> {
     Some(items)
 }
 
+/// Entradas ativas de memória sincronizada do celular (`sync_memory_v11.json`). Só leitura.
+pub fn synced_memory_entries() -> Vec<sync_memory::SyncedMemoryEntry> {
+    let Some((_, mgr)) = app_manager() else {
+        return Vec::new();
+    };
+    let guard = mgr.v11_bundle.memory_store.lock().unwrap();
+    guard.active_entries()
+}
+
 /// J10.3: a tarefa viva com esse id, relida da loja.
 pub fn item_vivo(id: &str) -> Option<TodoItem> {
     let (app, _) = app_manager()?;
@@ -879,6 +920,7 @@ pub fn reload_from_disk(app: &AppHandle) {
         *local = LocalState::load_at(dir);
     }
     mgr.v11_bundle.reload_from_disk();
+    crate::proativo::memoria_hub::invalidar_cache_recall();
     purge_tombstones_if_due(app, &mgr, now_utc_ms(), true);
     mgr.fired.lock().unwrap().clear();
     let _ = mgr.wake_tx.send(());
@@ -1112,6 +1154,13 @@ fn publish_dirty(app: &AppHandle, dirty: SyncV11DirtyFlags) {
     }
     if dirty.personas_changed {
         let _ = app.emit_to(crate::HUB_LABEL, "personas-changed", ());
+    }
+    if dirty.conversations_changed {
+        let _ = app.emit_to(crate::HUB_LABEL, "synced-conversations-changed", ());
+    }
+    if dirty.memory_changed {
+        crate::proativo::memoria_hub::invalidar_cache_recall();
+        let _ = app.emit_to(crate::HUB_LABEL, "synced-memory-changed", ());
     }
     if !dirty.note_ops.is_empty() {
         crate::notes::apply_remote_ops(app, &dirty.note_ops);
@@ -1856,6 +1905,22 @@ pub fn create_from_note(
 #[tauri::command]
 pub fn tasks_state(app: AppHandle, mgr: State<Arc<TaskManager>>) -> TasksSnapshot {
     build_snapshot(&app, &mgr)
+}
+
+/// Lista turnos de conversa sincronizados do celular para uma persona (somente leitura, restrito ao Hub).
+#[tauri::command]
+pub fn tasks_synced_conversations(
+    window: tauri::WebviewWindow,
+    mgr: State<Arc<TaskManager>>,
+    character_id: String,
+) -> Result<Vec<sync_conversations::SyncedConversationTurn>, String> {
+    crate::window_guard::only_hub(&window)?;
+    let trimmed = character_id.trim();
+    if trimmed.is_empty() {
+        return Ok(Vec::new());
+    }
+    let guard = mgr.v11_bundle.conversation_store.lock().unwrap();
+    Ok(guard.list_for_character(trimmed))
 }
 
 #[tauri::command]

@@ -200,6 +200,8 @@ pub trait EntityHandler: Send + Sync {
     fn evicts_outbox_on_apply(&self) -> bool {
         false
     }
+
+    fn reload_from_disk(&self) {}
 }
 
 /// Registro de handlers por `entity_type`.

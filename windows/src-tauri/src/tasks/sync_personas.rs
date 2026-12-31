@@ -131,6 +131,10 @@ impl PersonaSyncStore {
         }
     }
 
+    pub fn reload_from_disk(&mut self) {
+        *self = Self::load_at(self.sync_dir.clone(), self.personas_dir.clone());
+    }
+
     pub fn persist(&self) -> Result<(), String> {
         persist_json_state(&self.sync_dir, PERSONAS_SYNC_FILENAME, &self.state)?;
         let guards = PersonaSyncGuards {
@@ -623,6 +627,10 @@ impl EntityHandler for PersonaSyncHandler {
         let (applied, _) =
             guard.apply_remote_envelope_inner(envelope, now_ms, self.on_rename.as_ref())?;
         Ok(applied)
+    }
+
+    fn reload_from_disk(&self) {
+        self.store.lock().unwrap().reload_from_disk();
     }
 
     fn evicts_outbox_on_apply(&self) -> bool {

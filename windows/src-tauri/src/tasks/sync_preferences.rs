@@ -103,6 +103,14 @@ impl PreferenceSyncStore {
         }
     }
 
+    pub fn reload_from_disk(&mut self) {
+        *self = Self::load_at(
+            self.sync_dir.clone(),
+            self.todo_dir.clone(),
+            self.personas_dir.clone(),
+        );
+    }
+
     pub fn persist(&self) -> Result<(), String> {
         persist_json_state(&self.sync_dir, PREFERENCES_SYNC_FILENAME, &self.state)
     }
@@ -438,6 +446,10 @@ impl EntityHandler for PreferenceSyncHandler {
 
     fn evicts_outbox_on_apply(&self) -> bool {
         true
+    }
+
+    fn reload_from_disk(&self) {
+        self.store.lock().unwrap().reload_from_disk();
     }
 }
 

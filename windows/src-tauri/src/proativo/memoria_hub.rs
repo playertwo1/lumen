@@ -29,6 +29,7 @@ use crate::prepared_actions::{
     ActionSource, DraftQuotaState, PreparedActionKind, PreparedActionSpec, PreparedPayload,
 };
 use crate::tasks::model::local_parts_at;
+use crate::tasks::sync_memory::SyncedMemoryEntry;
 
 /// A linha de bloqueio. A tela a mostra sem botão; os comandos a devolvem quando recusam.
 pub const MENSAGEM_BLOQUEADA: &str =
@@ -54,12 +55,16 @@ pub const CHAT_CAPABILITY: &str = "memoria_chat";
 /// Identificador da ferramenta Mochi para salvar/corrigir memórias declaradas no chat.
 pub const LEMBRAR_TOOL_ID: &str = "lembrar_memoria";
 
+/// Identificador da fonte somente leitura de memórias sincronizadas do celular.
+pub const FONTE_CELULAR: &str = "celular";
+
 /// Fontes conhecidas de aprendizado comportamental e seus rótulos curtos em pt-BR.
 pub const FONTES_MEMORIA: &[(&str, &str)] = &[
     ("sinal-politica", "Avisos e alertas"),
     ("sinal-silencio", "Foco e silêncio"),
     ("sinal-adiamento", "Adiamento de avisos"),
     ("sinal-tarefas", "Propostas de tarefa"),
+    (FONTE_CELULAR, "Memórias do celular"),
 ];
 
 /// Estado de consentimento de uma fonte de aprendizado para o Hub.
@@ -307,6 +312,11 @@ impl Vivo {
     /// Geração atual da memória (ver o campo `geracao`).
     pub fn geracao(&self) -> u64 {
         self.geracao
+    }
+
+    /// Sobe a geração para invalidar caches derivados (ex.: atualização de memória sincronizada do celular).
+    pub fn invalidar_geracao(&mut self) {
+        self.geracao += 1;
     }
 
     /// Lê a visão. Não altera nada.
@@ -898,6 +908,92 @@ pub fn geracao_do_app() -> u64 {
     trancar().geracao()
 }
 
+/// Invalida o cache de recall (e caches derivados que observam `geracao_do_app()`), chamado
+/// quando memórias sincronizadas do celular mudam ou são recarregadas do disco.
+pub fn invalidar_cache_recall() {
+    trancar().invalidar_geracao();
+}
+
+/// Converte uma entrada ativa sincronizada do celular em `Memoria` somente leitura para recall.
+pub(crate) fn memoria_de_entrada_celular(entry: &SyncedMemoryEntry) -> Option<Memoria> {
+    if entry.deleted_at.is_some() {
+        return None;
+    }
+    let sujeito = limpar_texto(&entry.label, SUJEITO_MAX);
+    let valor = limpar_texto(&entry.content, VALOR_MAX);
+    if sujeito.is_empty() || valor.is_empty() {
+        return None;
+    }
+    let categoria = entry
+        .character_id
+        .as_deref()
+        .map(|c| limpar_texto(c, CATEGORIA_MAX))
+        .filter(|c| !c.is_empty())
+        .unwrap_or_else(|| FONTE_CELULAR.to_string());
+    let criada_ms = crate::whatsapp::gateway::rfc3339_ms(Some(&entry.updated_at))
+        .or_else(|| crate::whatsapp::gateway::rfc3339_ms(Some(&entry.created_at)))
+        .unwrap_or(0);
+    let certeza = if entry.salience.is_finite() {
+        (entry.salience.clamp(0.0, 1.0) * 100.0).round() as u8
+    } else {
+        0
+    };
+    Some(Memoria {
+        id: format!("celular:{}", entry.id),
+        fonte: FONTE_CELULAR.to_string(),
+        categoria,
+        sujeito,
+        valor,
+        origem: Origem::Inferido,
+        duracao: Duracao::Permanente,
+        criada_ms,
+        valida_ate_ms: None,
+        certeza,
+        sensivel: false,
+        ambigua: false,
+        confirmada: true,
+        correcao_explicita: false,
+        dias_distintos: 1,
+    })
+}
+
+fn mesclar_memorias_celular(
+    mut ativas: Vec<Memoria>,
+    entradas_celular: &[SyncedMemoryEntry],
+    privado: bool,
+) -> Vec<Memoria> {
+    if !privado {
+        ativas.extend(
+            entradas_celular
+                .iter()
+                .filter_map(memoria_de_entrada_celular),
+        );
+    }
+    ativas
+}
+
+fn itens_memoria_celular(entradas: &[SyncedMemoryEntry]) -> Vec<ItemMemoria> {
+    let mut itens: Vec<ItemMemoria> = entradas
+        .iter()
+        .filter_map(memoria_de_entrada_celular)
+        .map(|m| ItemMemoria {
+            id: hash_id("mem-cel", &m.id),
+            rotulo: rotulo_de(&m),
+            fonte: m.fonte,
+            quando_ms: m.criada_ms,
+            origem: origem_nome(m.origem),
+            tipo: tipo_nome(m.duracao),
+            motivo: "Sincronizada do celular (somente leitura)".to_string(),
+            sujeito: m.sujeito,
+            valor: m.valor,
+            categoria: m.categoria,
+            confirmada: m.confirmada,
+        })
+        .collect();
+    itens.sort_by_key(|i| std::cmp::Reverse(i.quando_ms));
+    itens
+}
+
 /// Escapa `<` e `>` e colapsa quebras/controles para que dados salvos nunca fechem nem quebrem
 /// o bloco `<memoria_pessoal>` no prompt (mesmo padrão de `falas.rs`).
 pub fn escapar_bloco(texto: &str) -> String {
@@ -1083,7 +1179,8 @@ fn montar_bloco_recall(
 /// Lê as memórias ativas do app (via cache invalidado por `geracao_do_app()`), seleciona dentro do
 /// orçamento fixo e devolve o bloco `<memoria_pessoal>` pronto para prompts e cartões.
 /// Em modo privado, devolve `None` imediatamente sem ler o cache nem abrir `memoria.lumen`.
-/// Sem arquivo `memoria.lumen` e sem cofre aberto, devolve `None` sem criar chave no Credential Manager.
+/// Sem arquivo `memoria.lumen` e sem cofre aberto, devolve `None` sem criar chave no Credential Manager,
+/// exceto se houver memórias ativas sincronizadas do celular (respeitando modo privado e consentimento).
 pub fn bloco_para_consulta(consulta: &str) -> Option<String> {
     if silencio::modos_no_app().privado {
         return None;
@@ -1094,7 +1191,10 @@ pub fn bloco_para_consulta(consulta: &str) -> Option<String> {
         let mut cache = RECALL_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
         cache.ativas_com_fontes(geracao, agora, || {
             let arquivo_existe = super::estado::dir().join(memoria::ARQUIVO).exists();
-            trancar().ler_ativas_e_fontes(arquivo_existe, Cofre::abrir_do_app, agora)
+            let (locais, fontes) =
+                trancar().ler_ativas_e_fontes(arquivo_existe, Cofre::abrir_do_app, agora);
+            let celular = crate::tasks::synced_memory_entries();
+            (mesclar_memorias_celular(locais, &celular, false), fontes)
         })
     };
     montar_bloco_recall(ativas, &fontes_desligadas, consulta, agora)
@@ -1208,7 +1308,10 @@ pub fn sujeitos_confirmados(agora_ms: i64, limit: usize) -> Vec<String> {
     let (ativas, fontes_desligadas) = {
         let mut cache = RECALL_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
         cache.ativas_com_fontes(geracao, agora_ms, || {
-            trancar().ler_ativas_e_fontes(arquivo_existe, Cofre::abrir_do_app, agora_ms)
+            let (locais, fontes) =
+                trancar().ler_ativas_e_fontes(arquivo_existe, Cofre::abrir_do_app, agora_ms);
+            let celular = crate::tasks::synced_memory_entries();
+            (mesclar_memorias_celular(locais, &celular, false), fontes)
         })
     };
     filtrar_sujeitos_confirmados(&ativas, &fontes_desligadas, limit)
@@ -1491,6 +1594,14 @@ pub fn proativo_memoria_confirmar(
 ) -> Result<VisaoMemoria, String> {
     crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
     confirmar_no_app(&id)
+}
+
+/// Lista as memórias ativas sincronizadas do celular para visualização somente leitura no Hub.
+#[tauri::command]
+pub fn proativo_memoria_celular(window: WebviewWindow) -> Result<Vec<ItemMemoria>, String> {
+    crate::window_guard::only_hub(&window)?;
+    let entradas = crate::tasks::synced_memory_entries();
+    Ok(itens_memoria_celular(&entradas))
 }
 
 // ── Ferramenta Mochi (`lembrar_memoria`, risco médio) ─────────────────────────
@@ -2829,6 +2940,7 @@ mod tests {
 
         for cmd in [
             "pub fn proativo_memoria(",
+            "pub fn proativo_memoria_celular(",
             "pub fn proativo_memoria_esquecer_tudo(",
             "pub fn proativo_memoria_esquecer_criterio(",
             "pub fn proativo_memoria_fontes(",
@@ -3267,6 +3379,94 @@ mod tests {
         assert!(depois.contains("Estilo do resumo"));
         assert!(depois.contains("Canal preferido"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn memorias_do_celular_entram_no_recall_e_respeitam_privado_fonte_e_orcamento() {
+        let ativa = SyncedMemoryEntry {
+            id: "char_1:rotina".to_string(),
+            character_id: Some("char_1".to_string()),
+            label: "Rotina matinal".to_string(),
+            content: "Prefere treinar às 7h antes do café".to_string(),
+            salience: 0.9,
+            created_at: "2026-12-28T10:00:00.000Z".to_string(),
+            updated_at: "2026-12-28T11:00:00.000Z".to_string(),
+            deleted_at: None,
+            version: 2,
+        };
+        let apagada = SyncedMemoryEntry {
+            id: "char_1:antiga".to_string(),
+            character_id: Some("char_1".to_string()),
+            label: "Fato apagado".to_string(),
+            content: "Não deve aparecer".to_string(),
+            salience: 0.8,
+            created_at: "2026-12-28T10:00:00.000Z".to_string(),
+            updated_at: "2026-12-28T11:30:00.000Z".to_string(),
+            deleted_at: Some("2026-12-28T11:30:00.000Z".to_string()),
+            version: 3,
+        };
+        let entradas = vec![ativa, apagada];
+        let fontes_ativas = BTreeMap::new();
+
+        // Modo privado desligado e fonte celular ligada -> entra no recall e em sujeitos_confirmados.
+        let mescladas = mesclar_memorias_celular(Vec::new(), &entradas, false);
+        assert_eq!(mescladas.len(), 1);
+        assert_eq!(mescladas[0].fonte, FONTE_CELULAR);
+
+        let bloco = montar_bloco_recall(mescladas.clone(), &fontes_ativas, "rotina", AGORA)
+            .expect("memória do celular deve gerar bloco de recall");
+        assert!(bloco.contains("Rotina matinal"));
+        assert!(bloco.contains("Prefere treinar às 7h antes do café"));
+        assert!(!bloco.contains("Fato apagado"));
+
+        let sujeitos = filtrar_sujeitos_confirmados(&mescladas, &fontes_ativas, 10);
+        assert_eq!(sujeitos, vec!["Rotina matinal".to_string()]);
+
+        // Modo privado ligado -> nunca inclui memórias do celular.
+        let privado_mescladas = mesclar_memorias_celular(Vec::new(), &entradas, true);
+        assert!(privado_mescladas.is_empty());
+        assert!(montar_bloco_recall(privado_mescladas, &fontes_ativas, "rotina", AGORA).is_none());
+
+        // Fonte "celular" desligada em fontes_desligadas -> excluída do recall e do radar.
+        let mut fontes_desligadas = BTreeMap::new();
+        fontes_desligadas.insert(FONTE_CELULAR.to_string(), true);
+        assert!(
+            montar_bloco_recall(mescladas.clone(), &fontes_desligadas, "rotina", AGORA).is_none()
+        );
+        assert!(filtrar_sujeitos_confirmados(&mescladas, &fontes_desligadas, 10).is_empty());
+
+        // Respeita RECALL_MAX_CHARS mesmo com muitas entradas do celular.
+        let muitas: Vec<SyncedMemoryEntry> = (0..30)
+            .map(|i| SyncedMemoryEntry {
+                id: format!("user:item_{i}"),
+                character_id: None,
+                label: format!("Preferência sintética {i}"),
+                content: "Detalhe sintético para testar o limite de orçamento do bloco de memória."
+                    .to_string(),
+                salience: 0.7,
+                created_at: "2026-12-28T10:00:00.000Z".to_string(),
+                updated_at: "2026-12-28T11:00:00.000Z".to_string(),
+                deleted_at: None,
+                version: 1,
+            })
+            .collect();
+        let mescladas_muitas = mesclar_memorias_celular(Vec::new(), &muitas, false);
+        let selecionadas =
+            selecionar_para_recall(&mescladas_muitas, "preferencia", AGORA, RECALL_MAX_CHARS);
+        let linhas_chars: usize = selecionadas
+            .iter()
+            .map(|m| linha_bloco_memoria(m).chars().count())
+            .sum::<usize>()
+            + selecionadas.len().saturating_sub(1);
+        assert!(linhas_chars <= RECALL_MAX_CHARS);
+        assert!(selecionadas.len() < muitas.len());
+
+        // Projeção somente leitura para o Hub usa id opaco e fonte "celular".
+        let itens = itens_memoria_celular(&entradas);
+        assert_eq!(itens.len(), 1);
+        assert!(itens[0].id.starts_with("mem-cel-"));
+        assert_eq!(itens[0].fonte, FONTE_CELULAR);
+        assert_eq!(itens[0].sujeito, "Rotina matinal");
     }
 
     #[test]
