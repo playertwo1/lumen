@@ -19,9 +19,13 @@ document.visibilityState = "hidden";
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 
 const { clear, h } = await import("../src/views/dom.ts");
-const { preserveFocusAroundRedraw, redrawPreservingFocus, trapFocus } =
-  await import("../src/views/a11y.ts");
-const { confirmSwitchCard, createInlineEditorScope } = await import(
+const {
+  preserveFocusAroundRedraw,
+  redrawPreservingFocus,
+  setBusyButtonState,
+  trapFocus,
+} = await import("../src/views/a11y.ts");
+const { button, confirmSwitchCard, createInlineEditorScope } = await import(
   "../src/hub/ui.ts"
 );
 const { createDraftDiscardConfirm } = await import("../src/hub/drafts.ts");
@@ -3743,5 +3747,141 @@ test("static redraw guard: Hub pages and esperando-voce must not call raw clear(
     violations,
     [],
     `Found raw clear() calls outside focus-preserving wrappers:\n${violations.join("\n")}`,
+  );
+});
+
+test("setBusyButtonState and button() guard prevent re-entrant clicks without setting native disabled", () => {
+  let clicks = 0;
+  const btn = button("Salvar", () => {
+    clicks += 1;
+  });
+
+  btn.fire("click");
+  assert.equal(clicks, 1);
+
+  setBusyButtonState(btn, true);
+  assert.equal(Boolean(btn.disabled), false);
+  assert.equal(btn.hasAttribute("disabled"), false);
+  assert.equal(btn.getAttribute("aria-busy"), "true");
+  assert.equal(btn.getAttribute("aria-disabled"), "true");
+
+  btn.fire("click");
+  assert.equal(clicks, 1, "aria-busy/aria-disabled blocks click handler");
+
+  // Also verify aria-busy alone blocks click handler
+  btn.removeAttribute("aria-disabled");
+  btn.fire("click");
+  assert.equal(clicks, 1, "aria-busy alone blocks click handler");
+
+  setBusyButtonState(btn, false);
+  assert.equal(Boolean(btn.disabled), false);
+  assert.equal(btn.hasAttribute("disabled"), false);
+  assert.equal(btn.getAttribute("aria-busy"), null);
+  assert.equal(btn.getAttribute("aria-disabled"), null);
+
+  btn.fire("click");
+  assert.equal(clicks, 2);
+
+  // Verify hub.css defines busy and aria-disabled styles for button.switch
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const hubCss = readFileSync(
+    join(testDir, "..", "src", "hub", "hub.css"),
+    "utf8",
+  );
+  assert.match(hubCss, /button\.switch\[aria-disabled="true"\]/);
+  assert.match(hubCss, /button\.switch\[aria-busy="true"\]/);
+});
+
+function findBusyDisabledViolations(src, label) {
+  const lines = src.split(/\r?\n/);
+  const violations = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const code = line.replace(/\/\/.*$/, "");
+    const busyAttrMatch = code.match(
+      /\b(\w+)\.setAttribute\(\s*["']aria-busy["']/,
+    );
+    const helperMatch = code.match(/\bsetBusyButtonState\(\s*(\w+)\s*,/);
+    const ident = busyAttrMatch?.[1] ?? helperMatch?.[1];
+    if (!ident) continue;
+
+    const prev = i > 0 ? lines[i - 1] : "";
+    if (
+      /focus-guard:\s*allow/.test(line) ||
+      /focus-guard:\s*allow/.test(prev)
+    ) {
+      continue;
+    }
+
+    const start = Math.max(0, i - 5);
+    const end = Math.min(lines.length - 1, i + 5);
+    const windowText = lines
+      .slice(start, end + 1)
+      .map((l) => l.replace(/\/\/.*$/, ""))
+      .join("\n");
+    const disRe = new RegExp(
+      `(?:\\(\\s*${ident}\\s+as\\s+[^)]+\\)|\\b${ident})\\.disabled\\s*=`,
+    );
+    if (disRe.test(windowText)) {
+      violations.push(`${label}:${i + 1}: ${line.trim()}`);
+    }
+  }
+  return violations;
+}
+
+test("static busy-disabled guard: Hub pages must not pair aria-busy with native .disabled = on the same control", () => {
+  // Self-check: detector catches native .disabled paired with aria-busy.
+  const badSample = `
+    redrawPreservingFocus(box, () => {
+      saveBtn.disabled = saving;
+      if (saving) {
+        saveBtn.setAttribute("aria-busy", "true");
+      }
+    });
+  `;
+  assert.equal(
+    findBusyDisabledViolations(badSample, "sample.ts").length,
+    1,
+    "detector must flag aria-busy paired with native .disabled =",
+  );
+  const goodSample = `
+    redrawPreservingFocus(box, () => {
+      setBusyButtonState(saveBtn, saving);
+    });
+  `;
+  assert.equal(
+    findBusyDisabledViolations(goodSample, "sample.ts").length,
+    0,
+    "detector must allow setBusyButtonState without native .disabled =",
+  );
+
+  const testDir = dirname(fileURLToPath(import.meta.url));
+  const pagesDir = join(testDir, "..", "src", "hub", "pages");
+  // Pre-existing untouched pages outside this migration scope.
+  // Never add newly created or migrated pages here; use setBusyButtonState().
+  const LEGACY_EXEMPT_BUSY_PAGES = new Set([
+    "ajudantes.ts",
+    "flowsettings.ts",
+    "mail.ts",
+    "prs.ts",
+    "rotinas.ts",
+    "styles.ts",
+  ]);
+
+  const filesToScan = readdirSync(pagesDir)
+    .filter((f) => f.endsWith(".ts") && !LEGACY_EXEMPT_BUSY_PAGES.has(f))
+    .sort()
+    .map((f) => ({ label: f, path: join(pagesDir, f) }));
+
+  const violations = [];
+  for (const { label, path } of filesToScan) {
+    const src = readFileSync(path, "utf8");
+    violations.push(...findBusyDisabledViolations(src, label));
+  }
+
+  assert.deepEqual(
+    violations,
+    [],
+    `Found aria-busy paired with native .disabled = (use setBusyButtonState instead):\n${violations.join("\n")}`,
   );
 });
