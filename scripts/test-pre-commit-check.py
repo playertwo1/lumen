@@ -29,13 +29,13 @@ mod = load_module()
 
 
 class PreCommitCheckTests(unittest.TestCase):
-    def test_firefox_extension_matches_windows_biome_scope(self) -> None:
-        self.assertIn("windows/firefox-extension/", mod.BIOME_PROJECT_PREFIXES["windows"])
+    def test_windows_scripts_matches_windows_biome_scope(self) -> None:
+        self.assertIn("windows/scripts/", mod.BIOME_PROJECT_PREFIXES["windows"])
         self.assertTrue(
-            mod.is_biome_file_for_project("windows/firefox-extension/fundo.js", "windows")
+            mod.is_biome_file_for_project("windows/scripts/licencas.mjs", "windows")
         )
         self.assertFalse(
-            mod.is_biome_file_for_project("windows/firefox-extension/manifest.json", "windows")
+            mod.is_biome_file_for_project("windows/scripts/licencas-extra/indice.json", "windows")
         )
 
     def test_biome_lint_uses_error_on_warnings_and_format_does_not(self) -> None:
@@ -48,7 +48,7 @@ class PreCommitCheckTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as td:
             tmp_root = Path(td)
             (tmp_root / "windows" / "node_modules").mkdir(parents=True)
-            target = tmp_root / "windows" / "firefox-extension" / "fundo.js"
+            target = tmp_root / "windows" / "scripts" / "exemplo.js"
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text("// stub\n", encoding="utf-8")
 
@@ -59,8 +59,8 @@ class PreCommitCheckTests(unittest.TestCase):
             ):
                 errors = mod.run_scoped_biome_checks(
                     False,
-                    ["windows/firefox-extension/fundo.js"],
-                    ["windows/firefox-extension/fundo.js"],
+                    ["windows/scripts/exemplo.js"],
+                    ["windows/scripts/exemplo.js"],
                     ["windows"],
                 )
 
@@ -68,11 +68,11 @@ class PreCommitCheckTests(unittest.TestCase):
         self.assertEqual(len(recorded), 2)
         self.assertEqual(
             recorded[0],
-            ["/fake/biome", "lint", "--error-on-warnings", "firefox-extension/fundo.js"],
+            ["/fake/biome", "lint", "--error-on-warnings", "scripts/exemplo.js"],
         )
         self.assertEqual(
             recorded[1],
-            ["/fake/biome", "format", "firefox-extension/fundo.js"],
+            ["/fake/biome", "format", "scripts/exemplo.js"],
         )
 
     def test_synthetic_host_rustfmt_triggers_independently(self) -> None:
@@ -161,7 +161,7 @@ class PreCommitCheckTests(unittest.TestCase):
                 ],
             )
 
-    def test_cargo_lock_version_alignment_detects_lumen_firefox_host_mismatch(self) -> None:
+    def test_cargo_lock_version_alignment_detects_coucou_hook_mismatch(self) -> None:
         files = {
             "windows/package.json": json.dumps({"version": "0.9.4"}),
             "windows/package-lock.json": json.dumps(
@@ -170,8 +170,7 @@ class PreCommitCheckTests(unittest.TestCase):
             "windows/Cargo.toml": '[workspace.package]\nversion = "0.9.4"\n',
             "windows/Cargo.lock": (
                 '[[package]]\nname = "coucou"\nversion = "0.9.4"\n\n'
-                '[[package]]\nname = "coucou-hook"\nversion = "0.9.4"\n\n'
-                '[[package]]\nname = "lumen-firefox-host"\nversion = "0.9.3"\n'
+                '[[package]]\nname = "coucou-hook"\nversion = "0.9.3"\n'
             ),
             "windows/src-tauri/tauri.conf.json": json.dumps({"version": "0.9.4"}),
         }
@@ -179,7 +178,7 @@ class PreCommitCheckTests(unittest.TestCase):
             errors = mod.check_windows_version_alignment(staged=False)
 
         self.assertEqual(len(errors), 1)
-        self.assertIn("lumen-firefox-host", errors[0])
+        self.assertIn("coucou-hook", errors[0])
         self.assertIn("0.9.3", errors[0])
 
 

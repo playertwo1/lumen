@@ -179,7 +179,6 @@ BIOME_PROJECT_PREFIXES: dict[str, tuple[str, ...]] = {
         "windows/scripts/",
         "windows/synthetic/",
         "windows/dev/",
-        "windows/firefox-extension/",
     ),
     "android/relay": ("android/relay/",),
 }
