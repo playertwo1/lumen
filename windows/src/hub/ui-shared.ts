@@ -6,6 +6,10 @@ import { t } from "../i18n/runtime";
 
 /** Stroke icons on a 24×24 grid, standing in for the Mac's SF Symbols. */
 export const HUB_ICONS: Record<string, string> = {
+  home: "M3 11l9-7 9 7v9H3zM10 20v-6h4v6",
+  people: "M4 4h16v12H11l-5 4v-4H4zM8 9h8M8 12h5",
+  bot: "M4 8h16v11H4zM12 4v4M9 12v2M15 12v2",
+  checkCircle: "M21 12a9 9 0 1 1-18 0a9 9 0 1 1 18 0M8 12l3 3 5-6",
   mic: "M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3",
   record:
     "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z",

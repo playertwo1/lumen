@@ -139,13 +139,14 @@ main#hub-main:focus-visible {
 }
 
 .hub-side {
-  width: 240px;
-  flex: 0 0 240px;
+  width: 228px;
+  flex: 0 0 228px;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 16px 12px 14px;
+  gap: 2px;
+  padding: 18px 12px 14px;
   overflow: hidden;
+  background: var(--hub-void);
 }
 
 .hub-groups {
@@ -159,18 +160,93 @@ main#hub-main:focus-visible {
   scroll-padding-top: 36px;
 }
 
+.hub-nav-section {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.hub-nav-gap {
+  height: 16px;
+  flex: 0 0 16px;
+}
+
+.hub-side-foot {
+  margin-top: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 10px;
+}
+
+.hub-sync-indicator {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 6px 11px;
+  border-radius: 10px;
+  color: var(--hub-secondary);
+  font: 400 12px/1.3 var(--font);
+  text-align: start;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.hub-sync-indicator:hover:not(:disabled) {
+  background: rgba(243, 238, 230, 0.05);
+  color: var(--hub-text);
+}
+
+.hub-sync-indicator:focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: 2px;
+}
+
+.hub-sync-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  background: var(--hub-green);
+  flex: 0 0 7px;
+}
+
+.hub-sync-dot.is-syncing {
+  background: var(--hub-accent);
+}
+
+.hub-sync-dot.is-off {
+  background: transparent;
+  border: 1.5px solid var(--hub-muted);
+}
+
+.hub-sync-dot.is-error {
+  background: var(--hub-red);
+}
+
+.hub-sync-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .hub-brand {
   flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 4px 8px 14px;
-  font: 700 18px var(--font);
+  padding: 0 10px 14px;
+  font: 700 16px/1.2 var(--font);
+  color: var(--hub-text);
+  letter-spacing: -0.015em;
 }
 
 .hub-brand canvas {
-  width: 28px;
-  height: 28px;
+  width: 26px;
+  height: 26px;
 }
 
 /* ── Settings search field & results ── */
@@ -405,39 +481,39 @@ button.hub-palette-trigger:hover {
   flex-shrink: 0;
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 11px;
   width: 100%;
-  padding: 4px 10px;
-  min-height: 30px;
-  border-radius: 8px;
+  padding: 0 11px;
+  min-height: 38px;
+  border-radius: 10px;
   background: transparent;
   color: var(--hub-secondary);
-  font: 400 13px/1.25 var(--font);
+  font: 400 13.5px/1.3 var(--font);
   text-align: start;
   /* Focus or the active page scrolled into view lands below the sticky heading. */
   scroll-margin-block: 34px 8px;
-  transition: background-color 120ms ease-out, color 120ms ease-out;
+  transition: background-color 120ms ease, color 120ms ease;
 }
 
 .hub-item svg {
-  width: 17px;
-  height: 17px;
-  flex: 0 0 17px;
+  width: 18px;
+  height: 18px;
+  flex: 0 0 18px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.7;
   stroke-linecap: round;
   stroke-linejoin: round;
-  opacity: 0.9;
+  opacity: 0.92;
   transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .hub-item:active:not(:disabled) svg {
-  transform: scale(0.86);
+  transform: scale(0.9);
 }
 
 .hub-item:hover:not(:disabled) {
-  background: rgba(243, 238, 230, 0.06);
+  background: rgba(243, 238, 230, 0.05);
   color: var(--hub-text);
   transform: none;
 }
@@ -446,17 +522,15 @@ button.hub-palette-trigger:hover {
   transform: none;
 }
 
-/* The tint sweeps in from the icon: it shows which row took the click. Hover keeps it. */
 .hub-item.on,
 .hub-item.on:hover:not(:disabled) {
-  --hub-item-tint: color-mix(in srgb, var(--hub-accent) 18%, transparent);
-  background: linear-gradient(var(--hub-item-tint), var(--hub-item-tint)) left / 100% 100% no-repeat;
+  background: rgba(243, 238, 230, 0.09);
   color: var(--hub-text);
   font-weight: 600;
 }
 
 .hub-item.on {
-  animation: hub-item-select 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: hub-item-select 180ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 [dir="rtl"] .hub-item.on,
@@ -611,15 +685,59 @@ button.hub-icon:focus-visible,
   font-variant-numeric: tabular-nums;
 }
 
+/* ── Subnav (secondary tabs for multi-page sections) ──────────────────────── */
+
+.hub-subnav {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 10px 26px 0;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--hub-line);
+  padding-bottom: 10px;
+}
+
+.hub-subnav-tab {
+  flex: 0 0 auto;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 10px;
+  color: var(--hub-secondary);
+  font: 500 13px/1 var(--font);
+  white-space: nowrap;
+  transition:
+    background-color 120ms ease,
+    color 120ms ease;
+}
+
+.hub-subnav-tab:hover:not(:disabled) {
+  background: rgba(243, 238, 230, 0.06);
+  color: var(--hub-text);
+}
+
+.hub-subnav-tab.on,
+.hub-subnav-tab.on:hover:not(:disabled) {
+  background: var(--hub-accent-soft);
+  color: var(--hub-text);
+  font-weight: 600;
+}
+
+.hub-subnav-tab:focus-visible {
+  outline: 2px solid var(--hub-accent);
+  outline-offset: 2px;
+}
+
 /* ── Panel ────────────────────────────────────────────────────────────────── */
 
 .hub-panel {
   flex: 1 1 auto;
   min-width: 0;
-  margin: 12px 12px 12px 0;
-  border-radius: 22px;
+  margin: 0;
+  border-radius: 22px 0 0 22px;
   background: var(--hub-panel);
-  border: 1px solid var(--hub-line);
+  border: 0;
+  border-left: 1px solid var(--hub-line);
   overflow: hidden;
   display: flex;
   flex-direction: column;
@@ -982,6 +1100,21 @@ button.hub-btn.small {
 }
 
 /* ── Shared state cards (loading, error, empty/onboarding) ───────────────── */
+
+.hub-sk {
+  border-radius: 8px;
+  background: rgba(243, 238, 230, 0.08);
+  animation: hub-sk-pulse 1.4s ease-in-out infinite alternate;
+}
+
+@keyframes hub-sk-pulse {
+  from {
+    opacity: 0.45;
+  }
+  to {
+    opacity: 1;
+  }
+}
 
 .hub-state-slot:empty {
   display: none;
@@ -1792,12 +1925,17 @@ button.hub-btn.small {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .hub-state-spinner {
+  .hub-state-spinner,
+  .hub-sk {
     animation: none;
   }
   .hub-mic-bar,
   .hub-status,
   .hub-status-chevron,
+  .hub-sync-indicator,
+  .hub-subnav-tab,
+  .hub-item,
+  .hub-item svg,
   .hub-setup-ready-bar,
   .ob-step {
     transition: none;

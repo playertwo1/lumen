@@ -379,7 +379,7 @@ test("shell.ts exposes combobox ARIA, localized searchClear, skip link to #hub-m
   // User-initiated sidebar navigation moves focus to #hub-main and announces page via persistent live region
   const generalBtn = root
     .find(".hub-item")
-    .find((b) => b.textContent === t("General"));
+    .find((b) => b.getAttribute("data-page") === "general");
   assert.ok(generalBtn);
   generalBtn.fire("click");
   await settle();

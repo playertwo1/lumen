@@ -39,8 +39,7 @@ Object.getPrototypeOf(dom.root()).prepend = function (...nodes) {
   this.childNodes.unshift(...nodes);
 };
 
-const { LUMEN_WINDOWS, setLanguage, t } = await import("../src/i18n/i18n.ts");
-const notesTitle = () => (LUMEN_WINDOWS ? "Anotador" : t("Notetaker"));
+const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { computeSidebarCounts, groupCounterTotal } = await import(
   "../src/hub/counters.ts"
 );
@@ -391,34 +390,25 @@ test("barra lateral exibe contadores tabulares em itens e grupos recolhidos e oc
       return [label, badge.hidden ? "" : badge.textContent];
     }),
   );
-  assert.equal(countByLabel.get("Quadro de conversas"), "2");
-  assert.equal(countByLabel.get("Tarefas"), "1");
-  assert.equal(countByLabel.get("Avisos"), "");
-  assert.equal(countByLabel.get(notesTitle()), "");
-
-  // Grupos recolhidos (E-mail e Agentes e conexões) exibem o total do grupo.
-  const groupCountByLabel = new Map(
-    root.find(".hub-group").map((heading) => {
-      const label = heading.find("SPAN")[0].textContent;
-      const badge = heading.find(".hub-group-count")[0];
-      return [label, badge.hidden ? "" : badge.textContent];
-    }),
-  );
-  assert.equal(groupCountByLabel.get("E-mail"), "1");
-  assert.equal(groupCountByLabel.get("Agentes e conexões"), "1");
-  assert.equal(groupCountByLabel.get("Ilha"), "");
+  assert.equal(countByLabel.get("WhatsApp"), "2");
+  assert.equal(countByLabel.get("Lembretes"), "1");
+  assert.equal(countByLabel.get("Hoje"), "");
+  assert.equal(countByLabel.get("Personas"), "");
+  assert.equal(countByLabel.get("E-mail"), "1");
+  assert.equal(countByLabel.get("Agentes"), "1");
+  assert.equal(countByLabel.get("Ajustes"), "");
 
   // statusLine permanece dedicado ao ditado.
   const statusText = root.find(".hub-status-text")[0].textContent;
   assert.match(statusText, /Pronto|ditado|segure/i);
 
-  // Resolver a tarefa e emitir tasks-changed zera e oculta o contador de Tarefas.
+  // Resolver a tarefa e emitir tasks-changed zera e oculta o contador de Lembretes.
   taskItems = [makeTask({ id: "t1", due_date: "2026-12-14", done: true })];
   emit("tasks-changed", {});
   await settle();
 
   const tasksBtn = items.find(
-    (btn) => btn.find("SPAN")[0].textContent === "Tarefas",
+    (btn) => btn.find("SPAN")[0].textContent === "Lembretes",
   );
   const tasksBadge = tasksBtn.find(".hub-count")[0];
   assert.equal(tasksBadge.hidden, true);
@@ -660,8 +650,8 @@ test("estado em memória e scrollTop são preservados ao alternar entre Quadro d
     mailTrigger.fire("click");
     scroll.scrollTop = 240;
 
-    // 2. Navegar para Tarefas, aplicar filtro Hoje e busca "contador".
-    findNavBtn("Tarefas").fire("click");
+    // 2. Navegar para Lembretes, aplicar filtro Hoje e busca "contador".
+    findNavBtn("Lembretes").fire("click");
     await waitMount();
     const tasksSearch = root.find(".tasks-search-input")[0];
     tasksSearch.value = "contador";
@@ -673,16 +663,16 @@ test("estado em memória e scrollTop são preservados ao alternar entre Quadro d
     hojeBtn.fire("click");
     scroll.scrollTop = 120;
 
-    // 3. Navegar para Anotador, buscar "arquitetura" e manter seleção.
-    findNavBtn(notesTitle()).fire("click");
+    // 3. Navegar para Personas (Anotador), buscar "arquitetura" e manter seleção.
+    findNavBtn("Personas").fire("click");
     await waitMount();
     const notesSearch = root.find(".notes-search-input")[0];
     notesSearch.value = "arquitetura";
     notesSearch.fire("input");
     await waitMount();
 
-    // 4. Voltar para Quadro de conversas e conferir restauração completa.
-    findNavBtn("Quadro de conversas").fire("click");
+    // 4. Voltar para Hoje (Quadro de conversas) e conferir restauração completa.
+    findNavBtn("Hoje").fire("click");
     await waitMount();
     assert.equal(root.find(".kb-search")[0].value, "lumen");
     const restoredSessaoBtn = root
@@ -692,8 +682,8 @@ test("estado em memória e scrollTop são preservados ao alternar entre Quadro d
     assert.equal(root.find(".kb-mail")[0].hidden, false);
     assert.equal(scroll.scrollTop, 240);
 
-    // 5. Voltar para Tarefas e conferir filtro, busca e scrollTop.
-    findNavBtn("Tarefas").fire("click");
+    // 5. Voltar para Lembretes e conferir filtro, busca e scrollTop.
+    findNavBtn("Lembretes").fire("click");
     await waitMount();
     assert.equal(root.find(".tasks-search-input")[0].value, "contador");
     const restoredHojeBtn = root
@@ -703,13 +693,13 @@ test("estado em memória e scrollTop são preservados ao alternar entre Quadro d
     assert.equal(restoredHojeBtn.classList.contains("on"), true);
     assert.equal(scroll.scrollTop, 120);
 
-    // 6. Voltar para Anotador e conferir busca preservada.
-    findNavBtn(notesTitle()).fire("click");
+    // 6. Voltar para Personas (Anotador) e conferir busca preservada.
+    findNavBtn("Personas").fire("click");
     await waitMount();
     assert.equal(root.find(".notes-search-input")[0].value, "arquitetura");
   } finally {
     // Sair do Anotador para limpar o setInterval de gravação antes de encerrar o teste.
-    findNavBtn("Quadro de conversas").fire("click");
+    findNavBtn("Hoje").fire("click");
     await waitMount();
   }
 });
@@ -861,19 +851,11 @@ test("Hub oculto não chama IPC de contadores no mount nem em eventos de fundo e
       return [label, badge.hidden ? "" : badge.textContent];
     }),
   );
-  assert.equal(countByLabel.get("Quadro de conversas"), "4");
-  assert.equal(countByLabel.get("Avisos"), "2");
-  assert.equal(countByLabel.get("Tarefas"), "3");
-
-  const groupCountByLabel = new Map(
-    root.find(".hub-group").map((heading) => {
-      const label = heading.find("SPAN")[0].textContent;
-      const badge = heading.find(".hub-group-count")[0];
-      return [label, badge.hidden ? "" : badge.textContent];
-    }),
-  );
-  assert.equal(groupCountByLabel.get("E-mail"), "5");
-  assert.equal(groupCountByLabel.get("Agentes e conexões"), "1");
+  assert.equal(countByLabel.get("WhatsApp"), "4");
+  assert.equal(countByLabel.get("Hoje"), "2");
+  assert.equal(countByLabel.get("Lembretes"), "3");
+  assert.equal(countByLabel.get("E-mail"), "5");
+  assert.equal(countByLabel.get("Agentes"), "1");
 
   // Esconder novamente o Hub volta a bloquear chamadas em eventos de fundo.
   invoked.length = 0;
@@ -958,6 +940,6 @@ test("Hub visível usa hub_sidebar_counts sem chamar snapshots completos e coale
   // Verifica que o badge final reflete a última resposta (seq = 3).
   const tasksBtn = root
     .find(".hub-item")
-    .find((btn) => btn.find("SPAN")[0].textContent === "Tarefas");
+    .find((btn) => btn.find("SPAN")[0].textContent === "Lembretes");
   assert.equal(tasksBtn.find(".hub-count")[0].textContent, "3");
 });

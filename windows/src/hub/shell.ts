@@ -226,10 +226,202 @@ const ALL = [
   ...ONBOARDING_PAGES,
 ];
 
+export type PrimaryNavId =
+  | "hoje"
+  | "whatsapp"
+  | "email"
+  | "personas"
+  | "lembretes"
+  | "agenda"
+  | "tempo"
+  | "ditado"
+  | "agentes"
+  | "github"
+  | "actionCards"
+  | "ajustes";
+
+export interface PrimaryNavItem {
+  id: PrimaryNavId;
+  icon: string;
+  label: () => string;
+  /** Default PageId opened when this sidebar entry is clicked. */
+  page: PageId;
+  /** PageIds that keep this sidebar entry highlighted (and display its subnav tabs). */
+  matches: PageId[];
+  /** PageIds whose pending counters roll up into this nav entry badge. */
+  counterPages?: PageId[];
+  /** Secondary tabs shown inside the panel header when navigating this section. */
+  subpages?: { id: PageId; label: () => string }[];
+  /** True when this entry only appears with the pilot flag enabled. */
+  pilotOnly?: boolean;
+}
+
 /**
- * The sidebar: groups by function, each with its main page first and its settings last.
- * The lists above say what a page is; this one says only where its button goes.
- * Spec: docs/superpowers/specs/2026-12-09-barra-lateral.md.
+ * Navegação lateral enxuta do Lumen reduzido (espelha `docs/referencia-app/telas.js` NAV).
+ * Cada grupo é separado por um respiro (`hub-nav-gap`). As subpáginas continuam
+ * acessíveis pelas abas secundárias (`.hub-subnav`), pela busca (`Ctrl+K`) e por deep link.
+ */
+export const PRIMARY_NAV_SECTIONS: PrimaryNavItem[][] = [
+  [
+    {
+      id: "hoje",
+      icon: "home",
+      label: () => "Hoje",
+      page: "kanban",
+      matches: ["kanban", "avisos"],
+      counterPages: ["avisos"],
+      subpages: [
+        { id: "kanban", label: () => "Hoje" },
+        { id: "avisos", label: () => t("Notices") },
+      ],
+    },
+  ],
+  [
+    {
+      id: "whatsapp",
+      icon: "chat",
+      label: () => "WhatsApp",
+      page: "kanban",
+      matches: [],
+      counterPages: ["kanban"],
+    },
+    {
+      id: "email",
+      icon: "tray",
+      label: () => t("E-mail"),
+      page: "mailOverview",
+      matches: ["mailOverview", "mailRules", "mailBanned", "mailVIP"],
+      counterPages: ["mailOverview"],
+      subpages: [
+        { id: "mailOverview", label: () => t("Overview") },
+        { id: "mailRules", label: () => t("Rules") },
+        { id: "mailBanned", label: () => t("Banned words") },
+        { id: "mailVIP", label: () => t("VIP") },
+      ],
+    },
+    {
+      id: "personas",
+      icon: "people",
+      label: () => "Personas",
+      page: "notes",
+      matches: ["notes", "personagens"],
+      subpages: [
+        {
+          id: "notes",
+          label: () => (LUMEN_WINDOWS ? "Notas" : t("Notetaker")),
+        },
+        { id: "personagens", label: () => "Elenco" },
+      ],
+    },
+  ],
+  [
+    {
+      id: "lembretes",
+      icon: "checkCircle",
+      label: () => "Lembretes",
+      page: "tasks",
+      matches: ["tasks"],
+      counterPages: ["tasks"],
+    },
+    {
+      id: "agenda",
+      icon: "calendar",
+      label: () => t("Agenda"),
+      page: "agenda",
+      matches: ["agenda"],
+    },
+    {
+      id: "tempo",
+      icon: "sun",
+      label: () => "Tempo",
+      page: "clima",
+      matches: ["clima"],
+    },
+  ],
+  [
+    {
+      id: "ditado",
+      icon: "mic",
+      label: () => t("Dictation"),
+      page: "dictation",
+      matches: [
+        "dictation",
+        "voice",
+        "dictionary",
+        "snippets",
+        "styles",
+        "insights",
+        "flowsettings",
+      ],
+      subpages: [
+        { id: "dictation", label: () => t("Dictation") },
+        { id: "dictionary", label: () => t("Dictionary") },
+        { id: "snippets", label: () => t("Snippets") },
+        { id: "styles", label: () => t("Styles") },
+        { id: "insights", label: () => t("Statistics") },
+        { id: "voice", label: () => t("Voice") },
+        { id: "flowsettings", label: () => t("Dictation settings") },
+      ],
+    },
+    {
+      id: "agentes",
+      icon: "bot",
+      label: () => t("Agents"),
+      page: "agents",
+      matches: ["agents", "chat"],
+      counterPages: ["agents"],
+      subpages: [
+        { id: "agents", label: () => t("Agents") },
+        { id: "chat", label: () => t("Chat") },
+      ],
+    },
+    {
+      id: "github",
+      icon: "branch",
+      label: () => "GitHub",
+      page: "integrations",
+      matches: ["integrations"],
+    },
+  ],
+  [
+    {
+      id: "actionCards",
+      icon: "bolt",
+      label: () => "Cartões de ação",
+      page: "actionCards",
+      matches: ["actionCards"],
+      pilotOnly: true,
+    },
+  ],
+];
+
+export const FOOTER_NAV_ITEM: PrimaryNavItem = {
+  id: "ajustes",
+  icon: "gear",
+  label: () => "Ajustes",
+  page: "general",
+  matches: ["general", "pills", "shortcuts", "phone", "onboarding"],
+  subpages: [
+    { id: "general", label: () => t("General") },
+    { id: "pills", label: () => t("Active pills") },
+    { id: "shortcuts", label: () => t("Shortcuts") },
+    { id: "phone", label: () => t("Android phone") },
+    { id: "onboarding", label: () => "Primeiros passos" },
+  ],
+};
+
+export const PRIMARY_NAV: PrimaryNavItem[] = [
+  ...PRIMARY_NAV_SECTIONS.flat(),
+  FOOTER_NAV_ITEM,
+];
+
+function navItemForPage(page: PageId): PrimaryNavItem | undefined {
+  return PRIMARY_NAV.find((item) => item.matches.includes(page));
+}
+
+/**
+ * Compatibilidade de busca e deep links: mantém todas as páginas agrupadas
+ * para `visibleSearchPages`, command palette e testes de cobertura de rotas.
  */
 export const SIDEBAR_GROUPS: {
   id: string;
@@ -273,30 +465,6 @@ export const SIDEBAR_GROUPS: {
   { id: "pilot", title: () => "Piloto", pages: ["actionCards"] },
 ];
 
-/** Which groups the owner left open. A convenience of this window: losing it only closes them. */
-const OPEN_GROUPS_KEY = "lumen.sidebar.open";
-
-function readOpenGroups(): Set<string> {
-  try {
-    const saved: unknown = JSON.parse(
-      localStorage.getItem(OPEN_GROUPS_KEY) ?? "[]",
-    );
-    return new Set(
-      Array.isArray(saved) ? saved.filter((id) => typeof id === "string") : [],
-    );
-  } catch {
-    return new Set();
-  }
-}
-
-function saveOpenGroups(open: Set<string>) {
-  try {
-    localStorage.setItem(OPEN_GROUPS_KEY, JSON.stringify([...open]));
-  } catch {
-    // Blocked storage: the groups still open and close until the window is reloaded.
-  }
-}
-
 const ALL_BY_ID = new Map<PageId, PageDef>(ALL.map((p) => [p.id, p]));
 const PILOT_PAGE_IDS = new Set<PageId>(PILOT_PAGES.map((p) => p.id));
 
@@ -334,17 +502,6 @@ export function visibleSearchPages(
   }
   visibleSearchPagesCache.set(cacheKey, out);
   return out;
-}
-
-/** One group of the sidebar as drawn: only the pages this system has. */
-interface SidebarGroup {
-  id: string;
-  title: () => string;
-  pages: PageId[];
-  section: HTMLElement;
-  heading: HTMLElement;
-  label: HTMLElement;
-  countEl: HTMLElement;
 }
 
 /** Optional record/action target passed when deep-linking to a Hub page. */
@@ -532,17 +689,47 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       ? "onboarding"
       : "kanban";
   const pilotOn = await ActionCardsBridge.enabled();
-  const items = new Map<PageId, HTMLElement>();
-  const itemCounts = new Map<PageId, HTMLElement>();
-  const groups: SidebarGroup[] = [];
-  const openGroups = readOpenGroups();
-  const labels = new Map<PageId, HTMLElement>();
+  const items = new Map<PrimaryNavId, HTMLElement>();
+  const itemCounts = new Map<PrimaryNavId, HTMLElement>();
+  const labels = new Map<PrimaryNavId, HTMLElement>();
+  const navOrder: PrimaryNavItem[] = [];
   const visiblePages = new Set<PageId>();
   const pageStates = new Map<PageId, unknown>();
   const pageScrollTop = new Map<PageId, number>();
   let hasMountedPage = false;
   let sidebarCounts: SidebarCounts = {};
   let countersRefreshToken = 0;
+  let activeNavId: PrimaryNavId = "hoje";
+  const subnavBar = scrollableRegion(
+    h("nav", {
+      class: "hub-subnav",
+      "aria-label": "Subseções",
+      hidden: true,
+    }),
+    "Subseções",
+  );
+  const syncDot = h("span", {
+    class: "hub-sync-dot",
+    "aria-hidden": "true",
+  });
+  const syncLabel = h("span", {
+    class: "hub-sync-text",
+    text: "Celular sincronizado",
+  });
+  const syncIndicator = h(
+    "button",
+    {
+      type: "button",
+      class: "hub-sync-indicator",
+      title: "Abrir ligação com o celular",
+      onclick: () => {
+        closeDrawer(false);
+        void show("phone", undefined, { userInitiated: true });
+      },
+    },
+    syncDot,
+    syncLabel,
+  );
   const statusLine = h("button", {
     type: "button",
     class: "hub-status",
@@ -573,36 +760,23 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
 
   function applySidebarCounts(counts: SidebarCounts) {
     sidebarCounts = counts;
-    for (const [id, countEl] of itemCounts) {
-      const value = counts[id] ?? 0;
-      const itemEl = items.get(id);
-      const def = ALL_BY_ID.get(id);
+    for (const nav of navOrder) {
+      const countEl = itemCounts.get(nav.id);
+      const itemEl = items.get(nav.id);
+      if (!countEl || !itemEl) continue;
+      const value = nav.counterPages
+        ? groupCounterTotal(nav.counterPages, counts)
+        : 0;
       if (value > 0) {
         countEl.textContent = String(value);
         countEl.hidden = false;
         countEl.removeAttribute("hidden");
-        if (itemEl && def) {
-          itemEl.setAttribute("aria-label", `${def.title()} (${value})`);
-        }
+        itemEl.setAttribute("aria-label", `${nav.label()} (${value})`);
       } else {
         countEl.textContent = "";
         countEl.hidden = true;
         countEl.setAttribute("hidden", "");
-        itemEl?.removeAttribute("aria-label");
-      }
-    }
-    for (const group of groups) {
-      const total = groupCounterTotal(group.pages, counts);
-      if (total > 0) {
-        group.countEl.textContent = String(total);
-        group.countEl.hidden = false;
-        group.countEl.removeAttribute("hidden");
-        group.heading.setAttribute("aria-label", `${group.title()} (${total})`);
-      } else {
-        group.countEl.textContent = "";
-        group.countEl.hidden = true;
-        group.countEl.setAttribute("hidden", "");
-        group.heading.removeAttribute("aria-label");
+        itemEl.removeAttribute("aria-label");
       }
     }
   }
@@ -1007,10 +1181,31 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     lastStatusText = text;
   }
 
-  function setOpen(group: SidebarGroup, open: boolean, animate: boolean) {
-    group.section.classList.toggle("animate", animate);
-    group.section.classList.toggle("open", open);
-    group.heading.setAttribute("aria-expanded", String(open));
+  function renderSubnav(activeItem: PrimaryNavItem | undefined, page: PageId) {
+    clear(subnavBar);
+    const tabs = activeItem?.subpages;
+    if (!tabs || tabs.length <= 1) {
+      subnavBar.hidden = true;
+      subnavBar.setAttribute("hidden", "");
+      return;
+    }
+    subnavBar.hidden = false;
+    subnavBar.removeAttribute("hidden");
+    subnavBar.setAttribute("aria-label", activeItem.label());
+    for (const tab of tabs) {
+      const isActive = tab.id === page;
+      const btn = h("button", {
+        type: "button",
+        class: isActive ? "hub-subnav-tab on" : "hub-subnav-tab",
+        text: tab.label(),
+        "data-subpage": tab.id,
+        onclick: () => {
+          void show(tab.id, undefined, { userInitiated: true });
+        },
+      });
+      if (isActive) btn.setAttribute("aria-current", "page");
+      subnavBar.append(btn);
+    }
   }
 
   /** Abre todos os elementos `<details>` ancestrais fechados dentro da página ativa. */
@@ -1034,6 +1229,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       userInitiated?: boolean;
       target?: HubNavigationTarget;
       preserveToast?: boolean;
+      navId?: PrimaryNavId;
     } = {},
   ) {
     const def = ALL.find((p) => p.id === page) ?? FLOW_PAGES[0];
@@ -1050,18 +1246,20 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     activeNavigation = navigation;
     pendingTarget = options.target ?? null;
     current = def.id;
+    const matchedNav =
+      (options.navId
+        ? PRIMARY_NAV.find((n) => n.id === options.navId)
+        : undefined) ??
+      navItemForPage(def.id) ??
+      PRIMARY_NAV[0];
+    activeNavId = matchedNav?.id ?? "hoje";
     topbarTitle.textContent = def.title();
     if (typeof document !== "undefined")
       document.title = `${def.title()} - ${PRODUCT_NAME}`;
-    // The group of the shown page opens, without moving: it may have been reached from the search.
-    for (const group of groups) {
-      const holds = group.pages.includes(current);
-      group.heading.classList.toggle("has-current", holds);
-      if (holds) setOpen(group, true, false);
-    }
     for (const [id, el] of items) {
-      el.classList.toggle("on", id === current);
-      if (id === current) {
+      const isActive = id === activeNavId;
+      el.classList.toggle("on", isActive);
+      if (isActive) {
         el.setAttribute("aria-current", "page");
         // Opened from the search or from outside the window: its button may be scrolled away.
         el.scrollIntoView?.({ block: "nearest" });
@@ -1069,6 +1267,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         el.removeAttribute("aria-current");
       }
     }
+    renderSubnav(matchedNav, def.id);
     const token = ++rendering;
     const page_ = h("div", { class: "hub-page" });
     const renderer = opts.flowPages[def.id];
@@ -1216,7 +1415,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     class: "hub-drawer-scrim",
     "aria-hidden": "true",
   });
-  mainPanel.append(topbar, scroll);
+  mainPanel.append(topbar, subnavBar, scroll);
 
   let drawerOpen = false;
   const narrowQuery =
@@ -1306,100 +1505,83 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   paletteTrigger.querySelector("svg")?.classList.add("hub-search-icon");
   side.append(paletteTrigger, triggerDesc);
 
-  const groupsContainer = h("div", { class: "hub-groups" });
-  side.append(groupsContainer);
-
+  // Register every available page for command palette & search compatibility.
   for (const group of SIDEBAR_GROUPS) {
-    const pages = group.pages.filter(
-      (id) => pilotOn || !PILOT_PAGES.some((p) => p.id === id),
-    );
-    if (pages.length === 0) continue;
-    for (const id of pages) visiblePages.add(id);
-    const label = h("span", { text: group.title() });
-    const countEl = h("span", {
-      class: "hub-group-count",
+    for (const id of group.pages) {
+      if (pilotOn || !PILOT_PAGE_IDS.has(id)) {
+        visiblePages.add(id);
+      }
+    }
+  }
+
+  const createNavButton = (nav: PrimaryNavItem): HTMLElement => {
+    const itemLabel = h("span", { text: nav.label() });
+    const itemCount = h("b", {
+      class: "hub-count",
       "aria-hidden": "true",
       hidden: true,
     });
-    const heading = h(
+    const btn = h(
       "button",
       {
-        class: "hub-group",
-        "aria-expanded": "false",
-        "aria-controls": `hub-group-${group.id}`,
-      },
-      label,
-      countEl,
-      icon("chevronRight"),
-    );
-    const list = h("div", { class: "hub-section-list" });
-    const body = h(
-      "div",
-      { class: "hub-section-body", id: `hub-group-${group.id}` },
-      list,
-    );
-    const section = h(
-      "div",
-      { class: "hub-section", role: "group", "aria-label": group.title() },
-      heading,
-      body,
-    );
-    const entry: SidebarGroup = {
-      id: group.id,
-      title: group.title,
-      pages,
-      section,
-      heading,
-      label,
-      countEl,
-    };
-    groups.push(entry);
-    groupsContainer.append(section);
-    for (const id of pages) {
-      const p = ALL.find((def) => def.id === id);
-      if (!p) continue;
-      const b = h("button", {
         type: "button",
         class: "hub-item",
+        "data-nav-id": nav.id,
+        "data-page": nav.page,
         onclick: () => {
           closeDrawer(false);
-          void show(p.id, undefined, { userInitiated: true });
+          void show(nav.page, undefined, {
+            userInitiated: true,
+            navId: nav.id,
+          });
         },
-      });
-      const itemLabel = h("span", { text: p.title() });
-      const itemCount = h("span", {
-        class: "hub-count",
-        "aria-hidden": "true",
-        hidden: true,
-      });
-      b.append(icon(p.icon), itemLabel, itemCount);
-      items.set(p.id, b);
-      itemCounts.set(p.id, itemCount);
-      labels.set(p.id, itemLabel);
-      list.append(b);
+      },
+      icon(nav.icon),
+      itemLabel,
+      itemCount,
+    );
+    items.set(nav.id, btn);
+    itemCounts.set(nav.id, itemCount);
+    labels.set(nav.id, itemLabel);
+    navOrder.push(nav);
+    return btn;
+  };
+
+  const groupsContainer = h("div", { class: "hub-groups" });
+  side.append(groupsContainer);
+
+  let renderedSections = 0;
+  for (const sectionItems of PRIMARY_NAV_SECTIONS) {
+    const activeItems = sectionItems.filter(
+      (item) => pilotOn || !item.pilotOnly,
+    );
+    if (activeItems.length === 0) continue;
+    if (renderedSections > 0) {
+      groupsContainer.append(
+        h("div", {
+          class: "hub-nav-gap",
+          role: "separator",
+          "aria-hidden": "true",
+        }),
+      );
     }
-    heading.addEventListener("click", () => {
-      const open = !section.classList.contains("open");
-      setOpen(entry, open, true);
-      if (open) openGroups.add(group.id);
-      else openGroups.delete(group.id);
-      saveOpenGroups(openGroups);
-    });
-    setOpen(entry, openGroups.has(group.id), false);
+    const list = h("div", { class: "hub-nav-section" });
+    for (const nav of activeItems) {
+      list.append(createNavButton(nav));
+    }
+    groupsContainer.append(list);
+    renderedSections++;
   }
 
-  // Up and Down walk what is on screen (headings and the open groups' pages), Home and End jump
-  // to its ends; Tab still works.
-  groupsContainer.addEventListener("keydown", (e) => {
-    const list = groups.flatMap((group) => [
-      group.heading,
-      ...(group.section.classList.contains("open")
-        ? group.pages.flatMap((id) => {
-            const item = items.get(id);
-            return item ? [item] : [];
-          })
-        : []),
-    ]);
+  const footerNavBtn = createNavButton(FOOTER_NAV_ITEM);
+  footerNavBtn.classList.add("hub-nav-settings");
+
+  // Up and Down walk every visible navigation item; Home and End jump to the ends.
+  const walkNavKeyDown = (e: KeyboardEvent) => {
+    const list = navOrder.flatMap((nav) => {
+      const el = items.get(nav.id);
+      return el ? [el] : [];
+    });
     const at = list.indexOf(document.activeElement as HTMLElement);
     if (at < 0) return;
     const to =
@@ -1415,7 +1597,8 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     if (to === null) return;
     e.preventDefault();
     list[Math.min(list.length - 1, Math.max(0, to))].focus();
-  });
+  };
+  side.addEventListener("keydown", walkNavKeyDown);
 
   onLanguageChange(() => {
     skipLink.textContent = t("Skip to main content");
@@ -1534,11 +1717,15 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     }
   };
 
-  side.append(
-    h("div", { class: "spacer" }),
+  const sideFoot = h(
+    "div",
+    { class: "hub-side-foot" },
+    syncIndicator,
+    footerNavBtn,
     statusLine,
     h("div", { class: "hub-version", text: `${PRODUCT_NAME} ${opts.version}` }),
   );
+  side.append(sideFoot);
 
   clear(root);
   root.append(skipLink, scrim, drawerDialog, mainPanel, prefsToast.el);
@@ -1598,17 +1785,17 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   });
   return {
     redraw: () => {
-      for (const p of ALL) {
-        const label = labels.get(p.id);
-        if (label) label.textContent = p.title();
+      for (const nav of navOrder) {
+        const label = labels.get(nav.id);
+        if (label) label.textContent = nav.label();
       }
-      for (const group of groups) {
-        group.label.textContent = group.title();
-        group.section.setAttribute("aria-label", group.title());
-      }
+      renderSubnav(
+        PRIMARY_NAV.find((item) => item.id === activeNavId),
+        current,
+      );
       applySidebarCounts(sidebarCounts);
       drawStatus();
-      void show(current);
+      void show(current, undefined, { navId: activeNavId });
     },
     current: () => current,
     navigate: (page: PageId, target?: HubNavigationTarget) =>
