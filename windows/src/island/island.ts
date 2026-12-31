@@ -4,9 +4,7 @@
 import { Tracked, Spring, clamp } from "../core/anim";
 import { collectAttentionFromState } from "../core/attention";
 import type { PreparedActionChatContext } from "../core/esperando-voce";
-import { announce } from "../core/live-region";
 import { isExternalDelegationTool } from "../core/nanobot";
-import { MissoesBridge, respostaProativoValida } from "../core/missoes";
 import { userErrorText } from "../core/user-error";
 import {
   fitOverlay,
@@ -719,49 +717,6 @@ export class Island {
         const req = State.pendingApproval;
         void Bridge.log(`decide ${d} req=${req?.requestId ?? "none"}`);
         if (!req) return;
-        if (req.coucouKind === "proativo_passo" && req.proativo) {
-          if (req.proativo.discreto) return;
-          const decisao = d === "deny" ? "recusar" : "aprovar";
-          const p = req.proativo;
-          Sound.play(decisao === "recusar" ? "blip" : "approve");
-          State.clearNeedsYou(req.pillId);
-          this.closeApproval();
-          void MissoesBridge.responder(
-            p.ocorrenciaId,
-            p.versaoPedido,
-            decisao,
-            p.impressao,
-          ).then((res) => {
-            if (!res.ok) {
-              announce(res.error, { politeness: "assertive" });
-              this.pushCompactNotice(
-                res.error,
-                "#EF4444",
-                undefined,
-                8_000,
-                false,
-                "alert",
-              );
-              return;
-            }
-            if (
-              respostaProativoValida(res.value) &&
-              res.value.resultado !== "efeito" &&
-              res.value.mensagem
-            ) {
-              announce(res.value.mensagem, { politeness: "assertive" });
-              this.pushCompactNotice(
-                res.value.mensagem,
-                "#F5A524",
-                undefined,
-                8_000,
-                false,
-                "alert",
-              );
-            }
-          });
-          return;
-        }
         const effective =
           d === "always" &&
           !(
@@ -788,10 +743,6 @@ export class Island {
         const req = State.pendingApproval;
         if (!req) return;
         Sound.play("blip");
-        if (req.coucouKind === "proativo_passo") {
-          this.foldApproval();
-          return;
-        }
         if (req.coucouKind === "mochi_tool") {
           void Bridge.approvalDecision(req.requestId, "deny");
         } else {

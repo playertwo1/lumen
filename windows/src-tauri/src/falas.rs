@@ -982,15 +982,6 @@ pub async fn falas_instrucao_rodar(
             .collect();
         gravar_uso(&path, &contado.lembrar(&instrucao.id, &r, &ids));
     }
-    // `Outcome::Mostrou` é registrado uma única vez pela ilha em `FalasController.show()` quando a fala
-    // realmente abre na tela; aqui registramos apenas `Outcome::Pulou`.
-    if fim.fim == "pulou" {
-        crate::proativo::politica::record_now(
-            crate::proativo::politica::AlertType::Instrucao,
-            Some(&instrucao.id),
-            crate::proativo::politica::Outcome::Pulou,
-        );
-    }
     crate::log::line(format!("falas: instrucao fim={}", fim.fim));
     fim
 }

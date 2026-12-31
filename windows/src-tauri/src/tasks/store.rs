@@ -993,6 +993,7 @@ fn load_shortcut_settings(dir: &Path) -> TodoShortcutSettings {
 
 /// Guarda um arquivo que não lê (JSON inválido) ao lado, como `<nome>.ilegivel-<ms>`, para que a
 /// próxima gravação, que parte de vazio, não o apague sem volta. Só o nome vai para o log.
+#[allow(dead_code)]
 pub(crate) fn guardar_ilegivel(path: &Path) {
     let Some(nome) = path.file_name().and_then(|n| n.to_str()) else {
         return;

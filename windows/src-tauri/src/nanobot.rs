@@ -4124,7 +4124,7 @@ rl.on('line', (line) => {
 
     #[tokio::test]
     async fn shutdown_sync_cancels_active_mock_acp_turn_kills_child_and_pause_blocks_send() {
-        let _pause_guard = crate::proativo::pausa_global_test_guard();
+        let _pause_guard = crate::pausa_global::pausa_global_test_guard();
         let dir = TempDir::new("acp-pause-cancel");
         let script = r#"
 const rl = require('readline').createInterface({ input: process.stdin });
@@ -4183,7 +4183,7 @@ rl.on('line', (line) => {
         assert_eq!(first_chunk, "parcial");
 
         // Simula ativação da pausa global: marca pausado e chama shutdown_sync.
-        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        crate::avisos::silencio::definir_pausa_global_em_memoria_para_teste(true);
         assert!(crate::pausa_global::is_paused());
         nb.shutdown_sync();
 
@@ -4203,7 +4203,7 @@ rl.on('line', (line) => {
             "erro deve mencionar pausa global: {err}"
         );
 
-        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(false);
+        crate::avisos::silencio::definir_pausa_global_em_memoria_para_teste(false);
     }
 
     #[test]

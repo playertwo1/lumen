@@ -1,6 +1,9 @@
 //! Política de silêncio e superfícies de aviso consumidas fora do coordenador pró-ativo.
 
+pub(crate) mod politica;
 pub(crate) mod silencio;
+
+pub(crate) use politica::{opaque_target, AlertType};
 
 use std::sync::atomic::Ordering;
 
@@ -13,12 +16,14 @@ use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
     Island,
+    #[allow(dead_code)]
     SelfChat,
     Toast,
 }
 
 impl Surface {
     /// Superfícies desktop interativas onde o dono pode clicar no aviso (contam para pausa automática).
+    #[allow(dead_code)]
     pub fn is_interactive_desktop(self) -> bool {
         matches!(self, Surface::Island | Surface::Toast)
     }

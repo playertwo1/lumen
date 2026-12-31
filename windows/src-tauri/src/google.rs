@@ -2342,6 +2342,7 @@ pub(crate) fn proxima_reuniao_em_cache(agora_ms: i64) -> Option<(String, i64, bo
 }
 
 /// Confirma em memória (sem rede) se a reunião identificada por `chave` ainda está por começar no cache.
+#[allow(dead_code)]
 pub(crate) fn reuniao_em_cache_disponivel(chave: &str, agora_ms: i64) -> bool {
     let Ok(slot) = AGENDA_CACHE.lock() else {
         return false;

@@ -141,6 +141,7 @@ fn message_verdict(raw: &str) -> Verdict {
 
 /// Se o texto é apenas um fechamento trivial (figurinha, só emoji ou agradecimento/ok fechado),
 /// sem chamar modelo.
+#[allow(dead_code)]
 pub fn is_trivial_closing(text: &str) -> bool {
     matches!(message_verdict(text), Verdict::NoReply(_))
 }

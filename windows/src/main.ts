@@ -34,7 +34,6 @@ import { registerWhatsAppHandlers } from "./island/whatsapp";
 import { registerAtencaoHandlers } from "./island/atencao";
 import { registerAvisosWindowsHandlers } from "./island/avisos-windows";
 import { registerPauseSync } from "./island/pause";
-import { iniciarConfirmacaoProativo } from "./island/proativo-confirmacao";
 import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
 import type { PlanProvider } from "./core/plan-alerts";
@@ -425,11 +424,6 @@ async function main() {
   await onEvent("proativo-pausa", async () => {
     const { Falas } = await loadBomDia();
     await Falas.receberAutoPausa(island);
-  });
-
-  const unlistenConfirmacao = await iniciarConfirmacaoProativo(island);
-  window.addEventListener("beforeunload", () => {
-    unlistenConfirmacao();
   });
 
   island.launch();

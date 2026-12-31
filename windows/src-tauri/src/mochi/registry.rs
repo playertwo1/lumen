@@ -392,6 +392,7 @@ impl ToolRegistry {
 
     /// A definição de uma ferramenta habilitada, sem olhar a disponibilidade neste instante: serve
     /// para validar argumentos (rotinas, J9.5). Executar continua passando por `get_if_available`.
+    #[allow(dead_code)]
     pub fn definition(&self, id: &str) -> Option<Arc<ToolDefinition>> {
         if self.enabled.contains(id) {
             self.tools.get(id).map(Arc::clone)

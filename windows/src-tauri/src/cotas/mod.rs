@@ -36,8 +36,33 @@ pub fn dir() -> PathBuf {
 }
 
 #[cfg(test)]
-mod tests {
+pub mod tests {
+    use std::cell::Cell;
+
     use super::*;
+    use crate::tasks::model::TODO_TIME_ZONE;
+
+    pub const ZONE: &str = TODO_TIME_ZONE;
+
+    pub struct FakeClock(pub Cell<i64>);
+
+    impl FakeClock {
+        pub fn at(y: i64, m: i64, d: i64, hour: i64, min: i64) -> FakeClock {
+            FakeClock(Cell::new(crate::tasks::model::utc_ms_from_local(
+                y, m, d, hour, min, ZONE,
+            )))
+        }
+
+        pub fn advance_min(&self, min: i64) {
+            self.0.set(self.0.get() + min * 60_000);
+        }
+    }
+
+    impl Clock for FakeClock {
+        fn now_ms(&self) -> i64 {
+            self.0.get()
+        }
+    }
 
     #[test]
     fn arquivos_de_escolha_ficam_na_pasta_proativo_do_config() {
@@ -55,7 +80,5 @@ mod tests {
                 .join("proativo")
                 .join("escolha.json")
         );
-        // O mesmo caminho de antes, quando a pasta ainda era de `proativo::estado`.
-        assert_eq!(dir(), crate::proativo::estado::dir());
     }
 }

@@ -40,7 +40,9 @@ pub const MOTIVO_CONFLITO_RIVAL: &str = "inferência em conflito com outra mais 
 /// Dias distintos a partir dos quais um padrão é recorrente.
 pub const LIMITE_RECORRENCIA: u32 = 3;
 /// Certeza perdida por consolidação diária em inferência com mais de `IDADE_DECAIMENTO_DIAS`.
+#[allow(dead_code)]
 const DECAIMENTO: u8 = 10;
+#[allow(dead_code)]
 const IDADE_DECAIMENTO_DIAS: i64 = 7;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -646,6 +648,7 @@ pub fn restaurar(estado: &mut Estado, backup: &[Memoria], privado: bool) -> usiz
     entradas
 }
 
+#[allow(dead_code)]
 fn mesma_chave(a: &Memoria, b: &Memoria) -> bool {
     a.sujeito == b.sujeito
         && a.categoria == b.categoria
@@ -656,6 +659,7 @@ fn mesma_chave(a: &Memoria, b: &Memoria) -> bool {
 
 /// Funde duplicatas. Fica com a mais recente. Preserva o mais protetor: sensível e ambígua se
 /// alguma for; confirmada só se as duas forem; expiração só se as duas expirarem.
+#[allow(dead_code)]
 fn fundir(a: Memoria, b: Memoria) -> Memoria {
     let (mut base, outra) = if a.criada_ms >= b.criada_ms {
         (a, b)
@@ -683,6 +687,7 @@ pub fn dia_local(agora_ms: i64, zone: &str) -> i64 {
 
 /// Consolidação diária pelo ciclo do app: roda uma vez para cada `dia` (ver `dia_local`). Se
 /// `consolidado_dia` já é esse dia, não muda nada e devolve `false`.
+#[allow(dead_code)]
 pub fn consolidar_do_dia(estado: &mut Estado, agora_ms: i64, dia: i64) -> bool {
     if estado.consolidado_dia == Some(dia) {
         return false;
@@ -700,6 +705,7 @@ pub fn consolidar_dia(estado: &mut Estado, agora_ms: i64) {
     consolidar_no_dia(estado, agora_ms, dia_de(agora_ms));
 }
 
+#[allow(dead_code)]
 fn consolidar_no_dia(estado: &mut Estado, agora_ms: i64, hoje: i64) {
     let primeira_do_dia = estado.consolidado_dia != Some(hoje);
 
@@ -879,7 +885,7 @@ pub struct Cofre {
 impl Cofre {
     /// Abre a memória do app (diretório do pró-ativo, Credential Manager).
     pub fn abrir_do_app() -> Cofre {
-        Cofre::abrir(&crate::proativo::estado::dir(), &CredentialManager)
+        Cofre::abrir(&crate::cotas::dir(), &CredentialManager)
     }
 
     /// Abre a memória de `dir`. Ver o cabeçalho da seção para as regras de bloqueio.

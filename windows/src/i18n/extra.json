@@ -10110,15 +10110,6 @@
     "Lumen notice": {
       "pt-BR": "Aviso do Lumen"
     },
-    "A conversation is waiting for your reply.": {
-      "pt-BR": "Uma conversa espera a sua resposta."
-    },
-    "{n} conversations are waiting for your reply.": {
-      "pt-BR": "{n} conversas esperam a sua resposta."
-    },
-    "{n} new notices: promises and suggestions.": {
-      "pt-BR": "{n} avisos novos: promessas e sugestões."
-    },
     "“Message yourself” chat": {
       "pt-BR": "Chat “Mensagem para você mesmo”"
     },
@@ -10541,9 +10532,6 @@
       "tr": "Taslak kaydedildi",
       "ko": "초안 저장됨",
       "ja": "下書きを保存しました"
-    },
-    "High risk: asks for a click every time": {
-      "pt-BR": "Risco alto: pede um clique toda vez"
     },
     "Keep the promise to {name}": {
       "pt-BR": "Cumprir promessa a {name}"
@@ -11934,48 +11922,6 @@
       "ko": "검색 결과",
       "ja": "検索結果"
     },
-    "Frequency: from {old} to {new}.": {
-      "pt-BR": "Frequência: de {old} para {new}."
-    },
-    "Tools added: {items}.": {
-      "pt-BR": "Ferramentas incluídas: {items}."
-    },
-    "Tools removed: {items}.": {
-      "pt-BR": "Ferramentas retiradas: {items}."
-    },
-    "Destinations added: {items}.": {
-      "pt-BR": "Destinos incluídos: {items}."
-    },
-    "Destinations removed: {items}.": {
-      "pt-BR": "Destinos retirados: {items}."
-    },
-    "Permissions granted: {items}.": {
-      "pt-BR": "Permissões concedidas: {items}."
-    },
-    "Permissions removed: {items}.": {
-      "pt-BR": "Permissões retiradas: {items}."
-    },
-    "Step {n} changed: {text}": {
-      "pt-BR": "Passo {n} alterado: {text}"
-    },
-    "Step {n} added: {text}": {
-      "pt-BR": "Passo {n} adicionado: {text}"
-    },
-    "Step {n} removed: {text}": {
-      "pt-BR": "Passo {n} retirado: {text}"
-    },
-    "Expected result now: {new}": {
-      "pt-BR": "Resultado esperado agora: {new}"
-    },
-    "Value to fill before running: {name}": {
-      "pt-BR": "Valor a preencher antes de rodar: {name}"
-    },
-    "Key: {name}": {
-      "pt-BR": "Tecla: {name}"
-    },
-    "No value": {
-      "pt-BR": "Sem valor"
-    },
     "Propose": {
       "zh-Hans": "提议",
       "hi": "प्रस्ताव करें",
@@ -13133,44 +13079,8 @@
     "Channels: {channels}": {
       "pt-BR": "Canais: {channels}"
     },
-    "{done} of {total} steps verified": {
-      "pt-BR": "{done} de {total} etapas verificadas"
-    },
     "Mode": {
       "pt-BR": "Modo"
-    },
-    "Active": {
-      "pt-BR": "Ativa"
-    },
-    "Only in the session": {
-      "pt-BR": "Só na sessão"
-    },
-    "Local background": {
-      "pt-BR": "Segundo plano local"
-    },
-    "Personal browser": {
-      "pt-BR": "Navegador pessoal"
-    },
-    "Isolated browser": {
-      "pt-BR": "Navegador isolado"
-    },
-    "PC available": {
-      "pt-BR": "PC disponível"
-    },
-    "Future server": {
-      "pt-BR": "Servidor futuro"
-    },
-    "Pauses only this mission. It stops before the next step.": {
-      "pt-BR": "Pausa só esta missão. Ela para antes do próximo passo."
-    },
-    "Resumes only with your approval of this version.": {
-      "pt-BR": "Retoma só com a sua aprovação desta versão."
-    },
-    "Approves the content you are reading now.": {
-      "pt-BR": "Aprova o conteúdo que você está vendo agora."
-    },
-    "Cancels for good. It cannot be resumed or approved again.": {
-      "pt-BR": "Cancela de vez. Não volta a rodar nem pode ser aprovada de novo."
     },
     "Memory blocked: the Windows key does not open the file. Nothing was deleted.": {
       "pt-BR": "Memória bloqueada: a chave do Windows não abre o arquivo. Nada foi apagado."
@@ -13288,12 +13198,6 @@
     },
     "Only the island and the Hub can approve.": {
       "pt-BR": "Só a ilha e o Hub podem aprovar."
-    },
-    "Unknown channel for permission.": {
-      "pt-BR": "Canal desconhecido para permissão."
-    },
-    "Unknown action for permission.": {
-      "pt-BR": "Ação desconhecida para permissão."
     },
     "Could not save the permission.": {
       "pt-BR": "Não foi possível gravar a permissão."
@@ -13651,9 +13555,6 @@
     },
     "E.g., deliver the project review": {
       "pt-BR": "Ex.: entregar revisão do projeto"
-    },
-    "Needs your confirmation before running": {
-      "pt-BR": "Pede sua confirmação antes de rodar"
     },
     "Reject": {
       "pt-BR": "Recusar"
@@ -16876,18 +16777,6 @@
       "tr": "Temel klasörde commit edilmemiş değişiklikler var. Yalnızca planlama modu başlatılmaya hazır; klasör temizlenene kadar yazma modu engelli kalır.",
       "ko": "기준 폴더에 커밋되지 않은 변경 사항이 있습니다. 계획 전용 모드는 시작할 준비가 되었으며, 폴더가 정리될 때까지 쓰기 모드는 차단됩니다.",
       "ja": "ベースフォルダに未コミットの変更があります。計画のみモードは開始できますが、フォルダがクリーンになるまで書き込みモードはブロックされたままになります。"
-    },
-    "See details": {
-      "pt-BR": "Ver detalhes"
-    },
-    "Mission awaiting approval": {
-      "pt-BR": "Missão aguardando aprovação"
-    },
-    "Lumen needs your decision": {
-      "pt-BR": "Lumen precisa da sua decisão"
-    },
-    "Open Routines in the Hub to review.": {
-      "pt-BR": "Abra Rotinas no Hub para revisar."
     }
   }
 }

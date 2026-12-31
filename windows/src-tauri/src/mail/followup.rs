@@ -1,5 +1,4 @@
 //! Regras compartilhadas de acompanhamento por falta de resposta.
-use crate::proativo::dose::{Clock, SystemClock};
 
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;
 pub const FOLLOWUP_MAX_WINDOW_DAYS: i64 = 14;
@@ -28,14 +27,10 @@ pub fn elapsed_followup_days(last_ts: i64, now_ms: i64) -> i64 {
 
 /// Limite configurado de dias sem resposta para cobrança (WhatsApp e e-mail pessoal).
 pub(crate) fn followup_days() -> i64 {
-    crate::proativo::runtime().state.followup_days()
+    DEFAULT_FOLLOWUP_DAYS
 }
 
-/// Se o id opaco (conversa ou contato/conversa de e-mail) está silenciado nas regras do pró-ativo.
-pub(crate) fn is_muted_id(id: &str) -> bool {
-    let rt = crate::proativo::runtime();
-    let now_ms = SystemClock.now_ms();
-    crate::proativo::politica::with_policy(|policy| {
-        crate::proativo::is_chat_muted_in(&rt.state, Some(policy), id, now_ms)
-    })
+/// Sem regras do pró-ativo, nenhum id está silenciado por ele.
+pub(crate) fn is_muted_id(_id: &str) -> bool {
+    false
 }

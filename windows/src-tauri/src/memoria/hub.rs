@@ -16,8 +16,8 @@ use serde_json::{json, Value};
 use tauri::WebviewWindow;
 
 use crate::avisos::silencio;
-use crate::proativo::estado::hash_id;
-use crate::proativo::politica::AlertType;
+use crate::avisos::AlertType;
+use crate::sealed_store::hash_id;
 use crate::tasks::model::TODO_TIME_ZONE;
 
 use super::{
@@ -99,6 +99,7 @@ pub struct SinalComportamental {
 }
 
 /// Constrói um sinal de preferência de alerta a partir da utilidade agregada por categoria (zero PII).
+#[allow(dead_code)]
 pub fn sinal_politica_alerta(
     alert_type: AlertType,
     allow: bool,
@@ -259,12 +260,14 @@ pub struct VisaoMemoria {
 }
 
 /// Registro fixo quando a consolidação não grava. Não traz conteúdo nem chave.
+#[allow(dead_code)]
 pub const LOG_CONSOLIDACAO_FALHOU: &str = "proativo: consolidação da memória não gravou";
 /// Registro fixo quando o início ou o fim de um período privado não chega ao disco.
 pub const LOG_PERIODO_FALHOU: &str = "proativo: período privado da memória não foi gravado";
 
 /// O resultado da consolidação diária de um ciclo.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum Consolidacao {
     /// Rodou neste dia e gravou.
     Feita,
@@ -318,6 +321,7 @@ impl Vivo {
 
     /// Consolidação diária do ciclo: roda uma vez para cada `dia` local e grava. Ver `Consolidacao`.
     /// `abrir` só é chamado uma vez; com o cofre bloqueado, nunca tenta de novo.
+    #[allow(dead_code)]
     pub fn consolidar(
         &mut self,
         abrir: impl FnOnce() -> Cofre,
@@ -344,6 +348,7 @@ impl Vivo {
     }
 
     /// Entrada do ciclo: sem cofre aberto e sem arquivo, não há memória e não se abre nada.
+    #[allow(dead_code)]
     pub fn consolidar_do_ciclo(
         &mut self,
         arquivo_existe: bool,
@@ -1091,9 +1096,7 @@ pub fn bloco_para_consulta(consulta: &str) -> Option<String> {
     let (ativas, fontes_desligadas) = {
         let mut cache = RECALL_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
         cache.ativas_com_fontes(geracao, agora, || {
-            let arquivo_existe = crate::proativo::estado::dir()
-                .join(memoria::ARQUIVO)
-                .exists();
+            let arquivo_existe = crate::cotas::dir().join(memoria::ARQUIVO).exists();
             trancar().ler_ativas_e_fontes(arquivo_existe, Cofre::abrir_do_app, agora)
         })
     };
@@ -1137,9 +1140,7 @@ fn validar_campos(
 /// O modo privado mudou (`ligado`) neste instante: o período entra ou sai do estado cifrado da memória,
 /// para que nada com instante dentro dele seja importado depois. Só instantes são gravados.
 pub fn marcar_privado(ligado: bool, agora_ms: i64) {
-    let arquivo_existe = crate::proativo::estado::dir()
-        .join(memoria::ARQUIVO)
-        .exists();
+    let arquivo_existe = crate::cotas::dir().join(memoria::ARQUIVO).exists();
     if trancar()
         .marcar_privado(arquivo_existe, Cofre::abrir_do_app, ligado, agora_ms)
         .is_err()
@@ -1155,9 +1156,7 @@ pub fn registrar_inferencia_no_app(sinal: SinalComportamental, agora_ms: i64) ->
     if privado {
         return Resultado::Bloqueado(MENSAGEM_PRIVADO.to_string());
     }
-    let arquivo_existe = crate::proativo::estado::dir()
-        .join(memoria::ARQUIVO)
-        .exists();
+    let arquivo_existe = crate::cotas::dir().join(memoria::ARQUIVO).exists();
     let mut vivo = trancar();
     let consent = vivo.consentimento_para_fonte(arquivo_existe, Cofre::abrir_do_app, sinal.fonte);
     if !memoria::pode_aprender(&consent) {
@@ -1178,9 +1177,7 @@ pub fn prepared_memory_confirmation_specs(agora_ms: i64) -> Vec<PreparedActionSp
     if privado {
         return Vec::new();
     }
-    let arquivo_existe = crate::proativo::estado::dir()
-        .join(memoria::ARQUIVO)
-        .exists();
+    let arquivo_existe = crate::cotas::dir().join(memoria::ARQUIVO).exists();
     trancar().confirmacoes_pendentes(arquivo_existe, Cofre::abrir_do_app, privado, agora_ms)
 }
 
@@ -1211,9 +1208,7 @@ pub fn sujeitos_confirmados(agora_ms: i64, limit: usize) -> Vec<String> {
     if limit == 0 || silencio::modos_no_app().privado {
         return Vec::new();
     }
-    let arquivo_existe = crate::proativo::estado::dir()
-        .join(memoria::ARQUIVO)
-        .exists();
+    let arquivo_existe = crate::cotas::dir().join(memoria::ARQUIVO).exists();
     let geracao = geracao_do_app();
     let (ativas, fontes_desligadas) = {
         let mut cache = RECALL_CACHE.lock().unwrap_or_else(PoisonError::into_inner);
@@ -1226,10 +1221,9 @@ pub fn sujeitos_confirmados(agora_ms: i64, limit: usize) -> Vec<String> {
 
 /// Chamado pelo ciclo do app (`proativo::after_cycle`, a cada minuto com a ponte pessoal). Consolida
 /// a memória uma vez por dia local, na primeira passada depois da virada. Não cria thread nem timer.
+#[allow(dead_code)]
 pub fn consolidar_no_ciclo(agora_ms: i64) {
-    let arquivo_existe = crate::proativo::estado::dir()
-        .join(memoria::ARQUIVO)
-        .exists();
+    let arquivo_existe = crate::cotas::dir().join(memoria::ARQUIVO).exists();
     let dia = memoria::dia_local(agora_ms, TODO_TIME_ZONE);
     let resultado =
         trancar().consolidar_do_ciclo(arquivo_existe, Cofre::abrir_do_app, agora_ms, dia);
@@ -1443,9 +1437,7 @@ pub fn proativo_memoria_esquecer_criterio(
 #[tauri::command]
 pub fn proativo_memoria_fontes(window: WebviewWindow) -> Result<Vec<FonteMemoria>, String> {
     crate::window_guard::only_hub(&window)?;
-    let arquivo_existe = crate::proativo::estado::dir()
-        .join(memoria::ARQUIVO)
-        .exists();
+    let arquivo_existe = crate::cotas::dir().join(memoria::ARQUIVO).exists();
     trancar().fontes(arquivo_existe, Cofre::abrir_do_app)
 }
 
@@ -1457,9 +1449,7 @@ pub fn proativo_memoria_fonte_definir(
     aprendizado: bool,
 ) -> Result<Vec<FonteMemoria>, String> {
     crate::window_guard::only_hub(&window)?;
-    let arquivo_existe = crate::proativo::estado::dir()
-        .join(memoria::ARQUIVO)
-        .exists();
+    let arquivo_existe = crate::cotas::dir().join(memoria::ARQUIVO).exists();
     trancar().definir_fonte(arquivo_existe, Cofre::abrir_do_app, &id, aprendizado)
 }
 
@@ -1674,9 +1664,7 @@ pub fn lembrar_tool() -> ToolDefinition {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proativo::memoria::{
-        registrar_evento, Consentimento, Evento, FonteDeChave, Resultado,
-    };
+    use crate::memoria::{registrar_evento, Consentimento, Evento, FonteDeChave, Resultado};
     use std::cell::Cell;
     use std::path::{Path, PathBuf};
 

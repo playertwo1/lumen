@@ -1,6 +1,6 @@
 //! Controlador único e autoritativo da pausa global do Lumen.
 //!
-//! Mantém em sincronia o estado persistido (`proativo::silencio::Modos::pausa_global`) e o
+//! Mantém em sincronia o estado persistido (`avisos::silencio::Modos::pausa_global`) e o
 //! espelho atômico sem trava (`integrations::PAUSED`), executa os efeitos colaterais uma única
 //! vez por transição real, atualiza o rótulo Pausar/Retomar da bandeja e avisa todas as janelas
 //! (`mochi-paused` na ilha e `proativo-silencio-changed` no app inteiro).
@@ -13,8 +13,48 @@ use std::sync::{
 use tauri::{AppHandle, Emitter, Manager};
 
 /// Token selado: apenas este módulo consegue construir e autorizar escritas em
-/// `integrations::PAUSED` e `proativo::silencio::definir_pausa_global`.
+/// `integrations::PAUSED` e `avisos::silencio::definir_pausa_global`.
 pub(crate) struct PauseWriteToken(());
+
+#[cfg(test)]
+thread_local! {
+    pub(crate) static PAUSA_NESTE_TESTE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+#[cfg(test)]
+pub(crate) struct PausaGlobalTestGuard {
+    _lock: std::sync::MutexGuard<'static, ()>,
+    prev_silencio: bool,
+    prev_integrations: bool,
+}
+
+#[cfg(test)]
+impl Drop for PausaGlobalTestGuard {
+    fn drop(&mut self) {
+        crate::avisos::silencio::definir_pausa_global_em_memoria_para_teste(self.prev_silencio);
+        crate::integrations::set_paused(self.prev_integrations);
+        PAUSA_NESTE_TESTE.set(false);
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn pausa_global_test_guard() -> PausaGlobalTestGuard {
+    static LOCK: std::sync::LazyLock<std::sync::Mutex<()>> =
+        std::sync::LazyLock::new(|| std::sync::Mutex::new(()));
+    let lock = LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let prev_silencio = crate::avisos::silencio::modos_no_app().pausa_global;
+    let prev_integrations = crate::integrations::PAUSED.load(std::sync::atomic::Ordering::Relaxed);
+    crate::avisos::silencio::definir_pausa_global_em_memoria_para_teste(false);
+    crate::integrations::set_paused(false);
+    PAUSA_NESTE_TESTE.set(true);
+    PausaGlobalTestGuard {
+        _lock: lock,
+        prev_silencio,
+        prev_integrations,
+    }
+}
 
 /// Serializa transições para manter `silencio.pausa_global` e `integrations::PAUSED` sempre
 /// coerentes entre si. Nunca é segurada durante emissões de eventos ou chamadas de UI/bandeja.
@@ -24,7 +64,7 @@ static TRANSITION_LOCK: Mutex<()> = Mutex::new(());
 pub fn is_paused() -> bool {
     // Os testes rodam em paralelo: a pausa ligada por um não pode parar os outros.
     #[cfg(test)]
-    if !crate::proativo::PAUSA_NESTE_TESTE.get() {
+    if !PAUSA_NESTE_TESTE.get() {
         return false;
     }
     crate::integrations::PAUSED.load(Ordering::Relaxed)
@@ -56,9 +96,6 @@ struct TauriPauseEffects<'a> {
 impl PauseEffects for TauriPauseEffects<'_> {
     fn on_pause(&mut self) {
         crate::chat_proprio::clear_queue();
-        let visao =
-            crate::proativo::pausar_observacao_por_pausa_global(crate::whatsapp::gateway::now_ms());
-        let _ = self.app.emit("proativo-observacao-changed", visao);
         if let Some(runtime) = self.app.try_state::<crate::mochi::MochiRuntime>() {
             let _ = runtime.cancel_execution(Some(self.app));
         }
@@ -142,7 +179,7 @@ pub fn set_paused(app: &AppHandle, paused: bool) -> bool {
 mod tests {
     use super::*;
     use crate::avisos::silencio::{self, Silencio};
-    use crate::proativo::dose::tests::FakeClock;
+    use crate::cotas::tests::FakeClock;
     use std::sync::atomic::Ordering;
 
     #[derive(Default)]
@@ -187,7 +224,7 @@ mod tests {
 
     #[test]
     fn toggle_updates_both_flags_emits_both_events_and_is_idempotent() {
-        let _guard = crate::proativo::pausa_global_test_guard();
+        let _guard = pausa_global_test_guard();
         let mut effects = RecordingEffects::default();
 
         assert!(!is_paused());
@@ -236,7 +273,7 @@ mod tests {
 
     #[test]
     fn resuming_clears_drift_when_only_silencio_was_paused() {
-        let _guard = crate::proativo::pausa_global_test_guard();
+        let _guard = pausa_global_test_guard();
         let mut effects = RecordingEffects::default();
 
         // Simula o cenário anterior em que só silencio.pausa_global estava ligado.
@@ -257,7 +294,7 @@ mod tests {
 
     #[test]
     fn restore_on_startup_mirrors_persisted_pausa_global() {
-        let _guard = crate::proativo::pausa_global_test_guard();
+        let _guard = pausa_global_test_guard();
 
         silencio::definir_pausa_global_em_memoria_para_teste(true);
         assert!(!crate::integrations::PAUSED.load(Ordering::Relaxed));
@@ -271,7 +308,7 @@ mod tests {
 
     #[test]
     fn persisted_transition_writes_once_and_skips_duplicate_disk_write() {
-        let _guard = crate::proativo::pausa_global_test_guard();
+        let _guard = pausa_global_test_guard();
         let dir = std::env::temp_dir().join(format!(
             "lumen-pausa-global-ctrl-{}-{}",
             std::process::id(),

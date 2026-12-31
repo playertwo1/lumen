@@ -3214,7 +3214,7 @@ mod tests {
 
     #[test]
     fn is_paused_returns_true_when_silencio_pausa_global_is_on() {
-        let _guard = crate::proativo::pausa_global_test_guard();
+        let _guard = crate::pausa_global::pausa_global_test_guard();
         let path = std::env::temp_dir().join(format!(
             "lumen-is-paused-silencio-{}.json",
             std::process::id()
@@ -3226,7 +3226,7 @@ mod tests {
         assert!(!ctx.paused);
         assert!(!runtime.is_paused(&ctx));
 
-        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        crate::avisos::silencio::definir_pausa_global_em_memoria_para_teste(true);
         assert!(runtime.is_paused(&ctx));
     }
 }

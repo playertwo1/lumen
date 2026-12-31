@@ -1551,12 +1551,6 @@ function buildApproval(
     }
     if (performance.now() - shownAt < CLICK_GUARD_MS) return;
     if (
-      pending?.coucouKind === "proativo_passo" &&
-      pending.proativo?.discreto
-    ) {
-      return;
-    }
-    if (
       d === "always" &&
       !(
         pending?.coucouKind === "mochi_tool" &&
@@ -1577,15 +1571,6 @@ function buildApproval(
     }
     if (performance.now() - shownAt < CLICK_GUARD_MS) return;
     actions.answerInTerminal();
-  };
-  const openDetails = () => {
-    actions.openSettingsWindow("rotinas");
-    if (State.pendingApproval) actions.foldApproval();
-    else actions.collapse();
-  };
-  const closeDiscreto = () => {
-    if (State.pendingApproval) actions.foldApproval();
-    else actions.collapse();
   };
   function focusCard() {
     // Move initial focus to the alertdialog container (tabindex=-1), never Allow,
@@ -1613,109 +1598,27 @@ function buildApproval(
       }
       const isMochi = pending?.coucouKind === "mochi_tool";
       const externo = isMochi && isExternalDelegationTool(pending?.tool);
-      const isProativo =
-        pending?.coucouKind === "proativo_passo" && pending.proativo != null;
-      const proativoTipo = pending?.proativo?.tipo ?? "passo";
-      const proativoDiscreto = pending?.proativo?.discreto === true;
-      const isProativoMissionLayout =
-        isProativo && (proativoDiscreto || proativoTipo === "missao");
 
-      code.hidden = externo || isProativoMissionLayout;
+      code.hidden = externo;
       fullText.hidden = !externo;
-      missionTitle.hidden = !isProativoMissionLayout;
-      missionDesc.hidden = !isProativoMissionLayout;
-      if (!isProativoMissionLayout) {
-        missionTitle.textContent = "";
-        missionDesc.textContent = "";
-        missionDesc.removeAttribute("title");
-      }
+      missionTitle.hidden = true;
+      missionDesc.hidden = true;
+      missionTitle.textContent = "";
+      missionDesc.textContent = "";
+      missionDesc.removeAttribute("title");
       if (code.hidden) code.textContent = "";
       if (!externo) fullText.textContent = "";
-      approvalCard.setAttribute(
-        "aria-labelledby",
-        isProativoMissionLayout ? "approval-mission-title" : "approval-title",
-      );
+      approvalCard.setAttribute("aria-labelledby", "approval-title");
       approvalCard.setAttribute(
         "aria-describedby",
-        isProativoMissionLayout
-          ? "approval-mission-desc"
-          : externo
-            ? "approval-desc-full"
-            : "approval-desc",
+        externo ? "approval-desc-full" : "approval-desc",
       );
       if (externo) {
         fullText.textContent =
           pending.mochiSummary || pending.command || pending.tool || "…";
       }
       clear(who);
-      if (isProativo && pending?.proativo) {
-        const p = pending.proativo;
-        if (proativoDiscreto) {
-          who.append(
-            h(
-              "div",
-              { class: "who-row" },
-              dot("#E99A3D", 8),
-              h("span", { class: "n", text: "Lumen" }),
-            ),
-          );
-          const titulo = t("Lumen needs your decision");
-          const descricao = t("Open Routines in the Hub to review.");
-          missionTitle.textContent = titulo;
-          missionDesc.textContent = descricao;
-          const msg = `${titulo}. ${descricao}`;
-          const announceKey = `${req ?? ""}|${msg}`;
-          if (announceKey !== lastAnnounced) {
-            lastAnnounced = announceKey;
-            announce(msg, { politeness: "assertive" });
-          }
-        } else if (proativoTipo === "missao") {
-          who.append(
-            h(
-              "div",
-              { class: "who-row" },
-              dot(p.riscoAlto ? "#EF4444" : "#F5A524", 8),
-              h("span", { class: "n", text: "Lumen" }),
-              h("span", {
-                text: p.riscoAlto
-                  ? t(MOCHI_RISK_LABELS.high)
-                  : t("Waiting for your approval"),
-              }),
-            ),
-          );
-          const titulo = t("Mission awaiting approval");
-          const objetivo = p.motivo || t("Waiting for your approval");
-          missionTitle.textContent = titulo;
-          missionDesc.textContent = objetivo;
-          missionDesc.title = objetivo;
-          const msg = `${titulo}: ${objetivo}`;
-          const announceKey = `${req ?? ""}|${msg}`;
-          if (announceKey !== lastAnnounced) {
-            lastAnnounced = announceKey;
-            announce(msg, { politeness: "assertive" });
-          }
-        } else {
-          const riskKey = p.riscoAlto
-            ? MOCHI_RISK_LABELS.high
-            : MOCHI_RISK_LABELS.medium;
-          who.append(
-            h(
-              "div",
-              { class: "who-row" },
-              dot(p.riscoAlto ? "#EF4444" : "#F5A524", 8),
-              h("span", { class: "n", text: "Lumen" }),
-              h("span", { text: `${p.ferramenta} · ${t(riskKey)}` }),
-            ),
-          );
-          code.textContent = p.motivo || p.ferramenta || "…";
-          const msg = `Lumen ${p.ferramenta} · ${t(riskKey)}: ${code.textContent}`;
-          const announceKey = `${req ?? ""}|${msg}`;
-          if (announceKey !== lastAnnounced) {
-            lastAnnounced = announceKey;
-            announce(msg, { politeness: "assertive" });
-          }
-        }
-      } else if (isMochi && pending) {
+      if (isMochi && pending) {
         const riskKey = MOCHI_RISK_LABELS[pending.mochiRisk ?? "high"];
         who.append(
           h(
@@ -1758,43 +1661,24 @@ function buildApproval(
         isMochi &&
         pending?.allowAlways === true &&
         pending?.mochiRisk !== "high";
-      const key = isProativo
-        ? proativoDiscreto
-          ? "proativo-discreto"
-          : proativoTipo === "missao"
-            ? "proativo-missao"
-            : "proativo-passo"
-        : isMochi
-          ? allowAlways
-            ? "mochi-medium"
-            : "mochi-high"
-          : agy
-            ? "agy"
-            : "built";
+      const key = isMochi
+        ? allowAlways
+          ? "mochi-medium"
+          : "mochi-high"
+        : agy
+          ? "agy"
+          : "built";
       if (rowKey !== key) {
         rowKey = key;
         clear(row);
-        if (key === "proativo-discreto") {
-          row.append(
-            btn(tl("See details"), "secondary", openDetails),
-            btn(tl("Close"), "secondary", closeDiscreto),
-          );
-        } else if (key === "proativo-missao") {
-          row.append(
-            btn(tl("Reject"), "secondary", guarded("deny"), "Ctrl+N"),
-            btn(tl("Approve"), "primary", guarded("allow"), "Ctrl+Y"),
-            btn(tl("See details"), "secondary", openDetails),
-          );
-        } else {
-          row.append(
-            btn(tl("Deny"), "secondary", guarded("deny"), "Ctrl+N"),
-            btn(tl("Allow"), "primary", guarded("allow"), "Ctrl+Y"),
-          );
-          if (allowAlways)
-            row.append(btn(tl("Always allow"), "secondary", guarded("always")));
-          if (agy)
-            row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
-        }
+        row.append(
+          btn(tl("Deny"), "secondary", guarded("deny"), "Ctrl+N"),
+          btn(tl("Allow"), "primary", guarded("allow"), "Ctrl+Y"),
+        );
+        if (allowAlways)
+          row.append(btn(tl("Always allow"), "secondary", guarded("always")));
+        if (agy)
+          row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
       }
       if (changed && req !== null && !isAncestorInert(el)) dialog.activate();
     },

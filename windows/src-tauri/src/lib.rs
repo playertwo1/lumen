@@ -83,8 +83,6 @@ mod phone_link;
 mod pipe;
 mod platform;
 mod prepared_actions;
-#[allow(dead_code)] // F3a: proativo será removido na F3b.
-mod proativo;
 mod recap;
 mod repos_config;
 mod sealed_store;
@@ -994,7 +992,7 @@ fn plan_alert_toast_show(
     title: String,
     body: String,
 ) -> bool {
-    if proativo::broker::direct_surface_for_app(&app) != Some(proativo::broker::Surface::Toast) {
+    if avisos::direct_surface_for_app(&app) != Some(avisos::Surface::Toast) {
         return false;
     }
     permission_notifications::show_plan_alert(&toasts, provider, window_key, title, body)
@@ -1562,7 +1560,7 @@ async fn hub_sidebar_counts(
     let (mail_triage_pending, open_mail_cards) = mail::sidebar_counts();
     let active_delegated_sessions = delegar_quadro::open_session_count();
     let open_whatsapp_cards = whatsapp::kanban::open_whatsapp_card_count();
-    let pending_avisos = proativo::sidebar_pending_count();
+    let pending_avisos = 0usize;
     let pending_tasks = tasks::sidebar_pending_count(&app, &today);
     let active_codex_sessions = if active_delegated_sessions > 0 {
         0
@@ -2064,54 +2062,10 @@ pub fn run() {
             orbit::orbit_open,
             orbit::orbit_complete,
             orbit::orbit_create,
-            proativo::proativo_view,
-            proativo::proativo_open_promises_summary,
-            proativo::proativo_em_silencio,
-            proativo::proativo_observacao,
-            proativo::proativo_observacao_ligar,
-            proativo::proativo_observacao_encerrar,
-            proativo::proativo_observacao_abrir_pauta,
-            proativo::broker::proativo_briefing_entregue,
-            proativo::broker::proativo_marcar_briefing,
-            proativo::broker::proativo_compromisso_entregue,
-            proativo::broker::proativo_marcar_compromisso,
-            proativo::broker::proativo_confirmar_entrega,
-            proativo::broker::proativo_confirmacoes,
-            proativo::broker::proativo_responder,
-            proativo::permissoes::proativo_permissoes,
-            proativo::permissoes::proativo_permitir_canal,
-            proativo::proativo_dismiss,
-            proativo::proativo_followup_draft,
-            proativo::proativo_propose_routine,
-            proativo::proativo_registrar,
-            proativo::proativo_pode_avisar,
-            proativo::proativo_regras,
-            proativo::proativo_outcome_summary_7d,
-            proativo::proativo_apagar_regra,
-            proativo::proativo_religar,
-            proativo::proativo_release_held,
-            proativo::proativo_resume,
-            proativo::proativo_promise_close,
-            proativo::proativo_promise_date,
-            proativo::proativo_promise_prepare_reply,
-            proativo::proativo_open_promise,
-            proativo::proativo_set_limit,
-            proativo::proativo_set_followup_days,
-            proativo::proativo_feedback,
+            avisos::silencio::proativo_em_silencio,
             avisos::silencio::proativo_silencio_estado,
             avisos::silencio::proativo_silencio_definir,
             avisos::silencio::proativo_previa,
-            proativo::missao::proativo_missoes,
-            proativo::missao::proativo_missao_acao,
-            proativo::missao::proativo_missao_de_rotina,
-            proativo::proposta_hub::proativo_propostas,
-            proativo::proposta_hub::proativo_proposta_editar,
-            proativo::proposta_hub::proativo_proposta_aprovar,
-            proativo::proposta_hub::proativo_proposta_recusar,
-            proativo::proposta_hub::proativo_proposta_simular,
-            proativo::proposta_hub::proativo_proposta_versoes,
-            proativo::proposta_hub::proativo_proposta_comparar,
-            proativo::proposta_hub::proativo_proposta_restaurar,
             memoria::hub::proativo_memoria,
             memoria::hub::proativo_memoria_criar,
             memoria::hub::proativo_memoria_corrigir,
@@ -2337,9 +2291,8 @@ pub fn run() {
             app.manage(nanobot::Nanobot::new());
             secrets::warm_up();
             // AP05: o silêncio salvo (concentração, privado, pausa global, retidos) volta na partida.
-            proativo::silencio::carregar_na_partida();
+            avisos::silencio::carregar_na_partida();
             pausa_global::restore_on_startup();
-            proativo::missao::carregar_na_partida();
             // NW-A.8: com o Firefox escolhido e o host registrado, o canal do Firefox volta sem UI.
             // Uma vez: tira do cofre o que a placa ESP32 (removida) deixou. Fora da abertura, sem atrasá-la.
             std::thread::spawn(secrets::clear_esp32_leftovers_once);
@@ -2363,12 +2316,6 @@ pub fn run() {
                     }
                     tauri::WindowEvent::ScaleFactorChanged { .. } => {
                         island::on_display_change(&island_app);
-                    }
-                    tauri::WindowEvent::Focused(true) => {
-                        let app_focus = island_app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let _ = proativo::broker::flush_held_routine_notices(&app_focus).await;
-                        });
                     }
                     _ => {}
                 });
@@ -2466,7 +2413,7 @@ pub fn run() {
                 whatsapp::shutdown();
                 mail::shutdown();
                 clipboard::shutdown();
-                proativo::silencio::shutdown();
+                avisos::silencio::shutdown();
                 log::flush();
             }
         });

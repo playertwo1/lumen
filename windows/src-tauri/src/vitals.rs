@@ -187,6 +187,7 @@ fn read(top: bool) -> Vitals {
 }
 
 /// Segundos desde a última entrada de teclado ou mouse (sob demanda, sem polling).
+#[allow(dead_code)]
 pub fn idle_seconds() -> Option<f64> {
     os::idle_seconds()
 }
@@ -271,6 +272,7 @@ mod os {
         )
     }
 
+    #[allow(dead_code)]
     pub fn idle_seconds() -> Option<f64> {
         let mut info = LASTINPUTINFO {
             cbSize: std::mem::size_of::<LASTINPUTINFO>() as u32,

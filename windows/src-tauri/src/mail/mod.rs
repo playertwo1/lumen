@@ -499,12 +499,10 @@ pub async fn poll(app: &AppHandle) {
             }
         }
         // Atualiza o snapshot em memória das contas pessoais conectadas durante o ciclo ativo
-        // (zero timer novo, sem gravar corpo em disco) antes da manutenção pró-ativa.
+        // (zero timer novo, sem gravar corpo em disco).
         if !nativo::contas().is_empty() {
             let _ = nativo::followup::atualizar_snapshot(crate::tasks::model::now_utc_ms()).await;
         }
-        // Manutenção pró-ativa independente do WhatsApp após ciclo ativo do e-mail pessoal.
-        crate::proativo::housekeeping_cycle(app);
         return;
     }
 
@@ -548,8 +546,6 @@ pub async fn poll(app: &AppHandle) {
         Err(RunError::NotRunning) if pill => emit_card(app, false),
         Err(e) => crate::log::line(format!("[mail] Outlook: {e}")),
     }
-    // Manutenção pró-ativa independente do WhatsApp após ciclo ativo do e-mail pessoal.
-    crate::proativo::housekeeping_cycle(app);
 }
 
 /// The automatic sorting: each message that arrived since it was turned on is looked at once

@@ -89,6 +89,7 @@ struct AvisoEntry {
 }
 
 enum Command {
+    #[allow(dead_code)]
     ShowAviso {
         title: String,
         body: String,
@@ -227,11 +228,13 @@ pub fn show_plan_alert(
 
 /// J6.6: o aviso pró-ativo do Lumen. O texto é sempre genérico (nunca nome nem texto de conversa);
 /// o clique abre a página "Avisos" do Hub. Um aviso novo troca o anterior na Central de Ações.
+#[allow(dead_code)]
 pub fn show_aviso(toasts: &PermissionToasts, title: String, body: String) -> bool {
     show_aviso_page(toasts, title, body, "avisos")
 }
 
 /// Aviso genérico que abre uma página específica do Hub (ex.: `"vigia"` para resumo e vigias).
+#[allow(dead_code)]
 pub fn show_aviso_page(
     toasts: &PermissionToasts,
     title: String,

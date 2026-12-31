@@ -7,7 +7,6 @@ import type {
   IslandViewName,
 } from "./layout";
 import type { EyeShape } from "../lumen/compass-engine";
-import type { ConfirmacaoPassoEvento } from "./missoes";
 import {
   DEFAULT_MAIN_PILL,
   HOST_OS,
@@ -127,21 +126,15 @@ export interface ApprovalInfo {
   command: string;
   /** Set when Claude Code is asking a question rather than for a permission. */
   questions?: AskedQuestion[];
-  /** Set when an internal Mochi tool or proactive mission step needs confirmation in the island card. */
-  coucouKind?: "mochi_tool" | "proativo_passo";
+  /** Set when an internal Mochi tool needs confirmation in the island card. */
+  coucouKind?: "mochi_tool";
   mochiSummary?: string;
   mochiRisk?: "low" | "medium" | "high";
   allowAlways?: boolean;
-  /** Payload emitted by `proativo-missao-confirmacao`, carrying the exact `impressao` displayed to the owner. */
-  proativo?: ConfirmacaoPassoEvento;
 }
 
 function isMochiApproval(info: ApprovalInfo): boolean {
-  return (
-    info.coucouKind === "mochi_tool" ||
-    info.coucouKind === "proativo_passo" ||
-    info.pillId === "mochi"
-  );
+  return info.coucouKind === "mochi_tool" || info.pillId === "mochi";
 }
 
 /** One question of an AskUserQuestion call. */

@@ -1,18 +1,19 @@
-// AP05 · Silêncio, ensaio e retomada.
-//
-// Decide, para um aviso, se ele sai (`Entregar`), espera (`Segurar`) ou morre (`Bloquear`). As regras
-// de decisão são puras: as funções recebem o tempo de fora (`agora_ms`, `minuto_do_dia`) e nada lê o
-// relógio. O ensaio usa exatamente a mesma `decidir` da execução e não tem efeito. A persistência
-// (`salvar_em`, `carregar_de`) fica no fim do arquivo e é a única parte com E/S. O estado vivo
-// (`Silencio`) é carregado na partida (`carregar_na_partida`) e cada mudança de modo sai por um
-// gravador em segundo plano, sem bloquear a UI.
-//
-// Regra de ordem (fixa, ver docs/superpowers/specs/2026-12-15-ap05-silencio.md):
-// pausa global -> privado (não muda nada) -> resolvido/vencido -> concentração absoluta ->
-// janela de silêncio -> contexto de interrupção (regra do app, exceções, preferência) -> padrão.
-//
-// Aprovação pendente nunca é aceita por silêncio: `SILENCIO_APROVA` é `false` e nenhum veredito
-// resolve um pedido de aprovação.
+#![allow(dead_code)] // F3b: helpers de silêncio sem chamador após remoção de proativo; poda final na F5.
+                     // AP05 · Silêncio, ensaio e retomada.
+                     //
+                     // Decide, para um aviso, se ele sai (`Entregar`), espera (`Segurar`) ou morre (`Bloquear`). As regras
+                     // de decisão são puras: as funções recebem o tempo de fora (`agora_ms`, `minuto_do_dia`) e nada lê o
+                     // relógio. O ensaio usa exatamente a mesma `decidir` da execução e não tem efeito. A persistência
+                     // (`salvar_em`, `carregar_de`) fica no fim do arquivo e é a única parte com E/S. O estado vivo
+                     // (`Silencio`) é carregado na partida (`carregar_na_partida`) e cada mudança de modo sai por um
+                     // gravador em segundo plano, sem bloquear a UI.
+                     //
+                     // Regra de ordem (fixa, ver docs/superpowers/specs/2026-12-15-ap05-silencio.md):
+                     // pausa global -> privado (não muda nada) -> resolvido/vencido -> concentração absoluta ->
+                     // janela de silêncio -> contexto de interrupção (regra do app, exceções, preferência) -> padrão.
+                     //
+                     // Aprovação pendente nunca é aceita por silêncio: `SILENCIO_APROVA` é `false` e nenhum veredito
+                     // resolve um pedido de aprovação.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -22,9 +23,9 @@ use std::thread::JoinHandle;
 use serde::{Deserialize, Serialize};
 use tauri::{Emitter, Manager, WebviewWindow};
 
-use crate::proativo::dose::{Clock, SystemClock};
-use crate::proativo::estado::hash_id;
-use crate::proativo::politica::{opaque_target, AlertType};
+use crate::avisos::{opaque_target, AlertType};
+use crate::cotas::{Clock, SystemClock};
+use crate::sealed_store::hash_id;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 
 /// Silêncio nunca aceita um pedido de aprovação. Constante de contrato, não configurável.
@@ -650,8 +651,27 @@ pub struct EstadoSilencio {
 }
 
 /// Pasta do estado de silêncio: a mesma do resto do pró-ativo.
+/// Pasta dos arquivos de silêncio (`silencio.json`): `proativo` dentro da pasta de configuração
+/// do app, preservando o caminho já salvo em disco.
 pub fn dir() -> PathBuf {
-    crate::proativo::estado::dir()
+    crate::cotas::dir()
+}
+
+/// Subconjunto legado de `proativo.json` lido uma única vez para migrar o horário de silêncio.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LegacyQuietState {
+    #[serde(default)]
+    pub quiet_start: Option<i64>,
+    #[serde(default)]
+    pub quiet_end: Option<i64>,
+}
+
+fn load_legacy_quiet(dir: &Path) -> LegacyQuietState {
+    std::fs::read(dir.join("proativo.json"))
+        .ok()
+        .and_then(|b| serde_json::from_slice(&b).ok())
+        .unwrap_or_default()
 }
 
 /// Grava por um temporário e uma troca. Só o que `ArquivoSilencio` declara vai ao arquivo.
@@ -746,7 +766,7 @@ pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
         .flatten();
     let mut migrou_legado = false;
     if !lido.legado_migrado && horario.is_none() {
-        let legado = crate::proativo::estado::load_from(dir);
+        let legado = load_legacy_quiet(dir);
         if let Some(migrado) = horario_de_legado(legado.quiet_start, legado.quiet_end) {
             horario = Some(migrado);
             migrou_legado = true;
@@ -1195,12 +1215,12 @@ pub fn horario_no_app() -> Option<(u32, u32)> {
     }
 }
 
-/// Migra `State.quiet_start` / `State.quiet_end` legados para `Silencio` uma única vez.
+/// Migra `quiet_start` / `quiet_end` legados para `Silencio` uma única vez.
 /// Só preenche `Silencio` se ainda não houver horário configurado e o par legado for válido.
-/// Sempre limpa os campos legados de `State` para não reaplicar em cargas futuras.
+/// Sempre limpa os campos legados para não reaplicar em cargas futuras.
 /// Devolve `(state_changed, foto_silencio)`.
 pub fn migrar_horario_legado(
-    state: &mut crate::proativo::estado::State,
+    state: &mut LegacyQuietState,
     silencio: &mut Silencio,
 ) -> (bool, Option<Foto>) {
     if state.quiet_start.is_none() && state.quiet_end.is_none() {
@@ -1220,7 +1240,7 @@ pub fn migrar_horario_legado(
 }
 
 /// Executa a migração única do horário legado contra o `Silencio` do app.
-pub fn migrar_horario_legado_no_app(state: &mut crate::proativo::estado::State) -> bool {
+pub fn migrar_horario_legado_no_app(state: &mut LegacyQuietState) -> bool {
     if state.quiet_start.is_none() && state.quiet_end.is_none() {
         return false;
     }
@@ -1598,6 +1618,12 @@ pub fn proativo_previa(window: WebviewWindow) -> Result<PreviaDasDecisoes, Strin
 }
 
 /// Lê o silêncio atual. Só a ilha e o Hub chegam aqui.
+/// Se o horário de silêncio configurado pelo dono vale agora (fonte única em `silencio`).
+#[tauri::command]
+pub fn proativo_em_silencio() -> bool {
+    crate::avisos::is_quiet_now()
+}
+
 #[tauri::command]
 pub fn proativo_silencio_estado(window: WebviewWindow) -> Result<EstadoPublico, String> {
     crate::window_guard::only_any(&window, &[crate::HUB_LABEL, crate::island::WINDOW_LABEL])?;
@@ -1623,9 +1649,7 @@ pub fn proativo_silencio_definir(
         }
         PedidoSilencio::Privado { ligado } => {
             definir_privado(ligado);
-            // Suspende a observação e registra o período na memória; a ilha e o Hub releem a observação.
-            let visao = crate::proativo::privado_mudou(ligado, agora);
-            let _ = window.emit("proativo-observacao-changed", visao);
+            crate::memoria::hub::marcar_privado(ligado, agora);
         }
         PedidoSilencio::PausaGlobal { ligada } => {
             crate::pausa_global::set_paused(window.app_handle(), ligada);
@@ -1659,8 +1683,8 @@ pub(crate) fn definir_pausa_global_em_memoria_para_teste(ligada: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proativo::dose::tests::FakeClock;
-    use crate::proativo::dose::Clock;
+    use crate::cotas::tests::FakeClock;
+    use crate::cotas::Clock;
 
     fn agora() -> i64 {
         FakeClock::at(2026, 12, 15, 12, 0).now_ms()
@@ -3623,7 +3647,7 @@ mod tests {
         // A janela fecha no início de 07:00 (não 30 s depois, como um cálculo por "agora + minutos").
         let antes_do_fim = FakeClock::at(2026, 12, 16, 6, 59).now_ms() + 30_000;
         let fim = FakeClock::at(2026, 12, 16, 7, 0).now_ms();
-        let minuto = crate::proativo::broker::minuto_do_dia;
+        let minuto = crate::avisos::minuto_do_dia;
         assert_eq!(
             proximo_fim_do_segurar(s.modos(), antes_do_fim, minuto(antes_do_fim)),
             Some(fim)
@@ -3998,10 +4022,9 @@ mod tests {
 
     #[test]
     fn migrar_horario_legado_copia_uma_vez_e_limpa_state() {
-        let mut state = crate::proativo::estado::State {
+        let mut state = LegacyQuietState {
             quiet_start: Some(22),
             quiet_end: Some(7),
-            ..Default::default()
         };
         let dir = std::env::temp_dir().join("lumen-mig-quiet-1");
         let _ = std::fs::remove_dir_all(&dir);
@@ -4025,10 +4048,9 @@ mod tests {
     fn migrar_horario_legado_nao_sobrescreve_silencio_existente_e_converte_24h() {
         let clock = FakeClock::at(2026, 12, 15, 12, 0);
         // Se Silencio já tem horário, mantém o do Silencio e só limpa State.
-        let mut state = crate::proativo::estado::State {
+        let mut state = LegacyQuietState {
             quiet_start: Some(23),
             quiet_end: Some(6),
-            ..Default::default()
         };
         let dir2 = std::env::temp_dir().join("lumen-mig-quiet-2");
         let _ = std::fs::remove_dir_all(&dir2);
@@ -4043,10 +4065,9 @@ mod tests {
         assert_eq!(silencio.modos().silencio_fim_min, Some(8 * 60));
 
         // 24h vira 00:00 (0 min).
-        let mut state_24 = crate::proativo::estado::State {
+        let mut state_24 = LegacyQuietState {
             quiet_start: Some(24),
             quiet_end: Some(6),
-            ..Default::default()
         };
         let dir3 = std::env::temp_dir().join("lumen-mig-quiet-3");
         let _ = std::fs::remove_dir_all(&dir3);
@@ -4099,12 +4120,15 @@ mod tests {
         let relogio = FakeClock::at(2026, 12, 15, 12, 0);
 
         // Grava estado legado com hora 24 -> 00:00 até 07:00.
-        let legado = crate::proativo::estado::State {
+        let legado = LegacyQuietState {
             quiet_start: Some(24),
             quiet_end: Some(7),
-            ..Default::default()
         };
-        assert!(crate::proativo::estado::save_to(&dir, &legado));
+        assert!(crate::tasks::store::write_atomic(
+            &dir.join("proativo.json"),
+            &serde_json::to_vec(&legado).unwrap(),
+        )
+        .is_ok());
 
         // 1) Sem silencio.json: migra legado para silencio.json (00:00..07:00).
         let carregado = carregar_de(&dir, &relogio);

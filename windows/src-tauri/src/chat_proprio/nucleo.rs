@@ -72,8 +72,6 @@ pub enum Action {
     SendNow(String),
     /// Descartar a pergunta pendente.
     DropQuestion,
-    /// Recusar a decisão de missão pendente no chat próprio ("não missão").
-    RefuseMission,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,8 +188,6 @@ impl Core {
             Input::Summarize(name) => vec![Action::Summarize(name)],
             Input::Run(name) => vec![Action::RunRoutine(name)],
             Input::Help => say(HELP),
-            Input::RefuseMission => vec![Action::RefuseMission],
-            Input::ApproveMission => say("Aprovação só no PC."),
             Input::Free(text) => {
                 let live = self.live_question(now).map(|q| q.is_some());
                 match live {
@@ -765,32 +761,6 @@ mod tests {
         core.clear_queue();
         assert!(core.queue.is_empty());
         assert!(!core.active_turn);
-    }
-
-    #[test]
-    fn mission_refuse_and_approve_attempt_in_core() {
-        let mut core = Core::default();
-        let mut v = MemVault::default();
-        core.tickets.open("req-1", Risk::Low, 0);
-
-        assert_eq!(
-            run(&mut core, &mut v, "não missão", 10),
-            vec![Action::RefuseMission]
-        );
-        assert_eq!(
-            run(&mut core, &mut v, "nao missao", 11),
-            vec![Action::RefuseMission]
-        );
-
-        let approve_attempt = run(&mut core, &mut v, "sim missão", 12);
-        assert_eq!(
-            approve_attempt,
-            vec![Action::Say("Aprovação só no PC.".into())]
-        );
-        assert_eq!(decided(&approve_attempt), None);
-
-        // Os pedidos com letra e PIN continuam intactos.
-        assert_eq!(decided(&run(&mut core, &mut v, "1", 13)), Some(true));
     }
 
     #[test]

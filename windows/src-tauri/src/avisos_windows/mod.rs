@@ -508,11 +508,13 @@ pub(crate) fn is_os_quiet() -> bool {
 }
 
 /// A tela do Windows está bloqueada agora (WTS). Usado pela observação supervisionada (AP03).
+#[allow(dead_code)]
 pub(crate) fn tela_bloqueada() -> bool {
     sys::tela_bloqueada()
 }
 
 /// O estado de ocupado do Windows (`"tela-cheia"`, `"apresentacao"`, `"nao-perturbe"` ou `None`).
+#[allow(dead_code)]
 pub(crate) fn ocupado() -> Option<&'static str> {
     sys::ocupado()
 }

@@ -1,8 +1,9 @@
-// Registro local de resultados e política adaptativa determinística (D26, A1, A3).
-// Guarda apenas tipos de alerta (enum), alvos opacos (hash SHA-256), horários, resultados
-// (`mostrou`, `clicou`, `dispensou`, `adiou`, `pulou`, `calou`) e contagens numéricas. **Nunca
-// texto de conversa, assunto de e-mail ou instrução**. Sem rede, sem modelo, sem tarefa de fundo
-// e sem relógio interno.
+#![allow(dead_code)] // F3b: helpers de política preservados para prepared_actions; poda final na F5.
+                     // Registro local de resultados e política adaptativa determinística (D26, A1, A3).
+                     // Guarda apenas tipos de alerta (enum), alvos opacos (hash SHA-256), horários, resultados
+                     // (`mostrou`, `clicou`, `dispensou`, `adiou`, `pulou`, `calou`) e contagens numéricas. **Nunca
+                     // texto de conversa, assunto de e-mail ou instrução**. Sem rede, sem modelo, sem tarefa de fundo
+                     // e sem relógio interno.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -10,10 +11,14 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
-use super::dose::{Clock, Kind, SystemClock};
-use super::estado::{self, hash_id};
-use super::motor::day_string;
+use crate::cotas::{Clock, SystemClock};
+use crate::sealed_store::hash_id;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
+
+fn day_string(ms: i64, zone: &str) -> String {
+    let (y, m, d, _, _) = local_parts_at(ms, zone);
+    format!("{y:04}-{m:02}-{d:02}")
+}
 
 const ZONE: &str = TODO_TIME_ZONE;
 pub const DAY_MS: i64 = 24 * 3_600_000;
@@ -102,17 +107,6 @@ impl AlertType {
         AlertType::Integracao,
         AlertType::BalancoSemanal,
     ];
-
-    pub fn from_kind(kind: Kind) -> Option<Self> {
-        match kind {
-            Kind::Waiting => Some(AlertType::Waiting),
-            Kind::Promise => Some(AlertType::Promise),
-            Kind::Suggestion => Some(AlertType::Suggestion),
-            Kind::Quota => Some(AlertType::Quota),
-            Kind::FollowUp => Some(AlertType::FollowUp),
-            Kind::AutoPaused => None,
-        }
-    }
 
     pub fn key(self) -> &'static str {
         match self {
@@ -991,36 +985,6 @@ impl PolicyState {
         true
     }
 
-    /// Migra regras legadas `estado::SuppressionRule` de `proativo.json` para `PolicyState`.
-    pub fn adopt_legacy_suppression_rules(
-        &mut self,
-        legacy: &[estado::SuppressionRule],
-        now_ms: i64,
-    ) -> bool {
-        let mut changed = false;
-        for rule in legacy {
-            let at_ms = if rule.at_ms > 0 { rule.at_ms } else { now_ms };
-            match rule.kind {
-                estado::RuleKind::MuteChat => {
-                    if !rule.chat_id.is_empty() && self.mute_chat(&rule.chat_id, at_ms) {
-                        changed = true;
-                    }
-                }
-                estado::RuleKind::MuteSuggestionAgenda => {
-                    if self.mute_suggestion("agenda", at_ms) {
-                        changed = true;
-                    }
-                }
-                estado::RuleKind::MuteSuggestionRotina => {
-                    if self.mute_suggestion("rotina", at_ms) {
-                        changed = true;
-                    }
-                }
-            }
-        }
-        changed
-    }
-
     /// Migra entradas ativas de `settings.falaCaladas` para `PolicyState`.
     pub fn adopt_legacy_caladas(&mut self, caladas: &BTreeMap<String, i64>, now_ms: i64) -> bool {
         let mut changed = false;
@@ -1124,7 +1088,7 @@ impl PolicyState {
 // ── Persistência atômica ──────────────────────────────────────────────────────
 
 pub fn dir() -> PathBuf {
-    super::estado::dir()
+    crate::cotas::dir()
 }
 
 pub fn load_from(dir: &Path) -> PolicyState {
@@ -1237,7 +1201,7 @@ pub fn outcome_summary_7d_now() -> OutcomeSummary7d {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proativo::dose::tests::{FakeClock, ZONE as TZ};
+    use crate::cotas::tests::{FakeClock, ZONE as TZ};
 
     #[test]
     fn outcomes_persist_atomically_and_cap_total_entries() {
@@ -1525,62 +1489,6 @@ mod tests {
         assert!(!s.adopt_legacy_feedback(5, 1), "migração é idempotente");
         let after = s.utility_score(AlertType::Suggestion, None, now);
         assert_eq!(after - before, 8);
-    }
-
-    #[test]
-    fn legacy_suppression_rules_and_fala_caladas_migrate_and_delete_cleanly() {
-        let clock = FakeClock::at(2026, 12, 10, 10, 0);
-        let now = clock.now_ms();
-        let mut s = PolicyState::default();
-        let chat_id = "0123456789abcdef";
-
-        let legacy_rules = vec![
-            estado::SuppressionRule {
-                id: "rl-chat".into(),
-                kind: estado::RuleKind::MuteChat,
-                chat_id: chat_id.into(),
-                at_ms: now - 1_000,
-            },
-            estado::SuppressionRule {
-                id: "rl-agenda".into(),
-                kind: estado::RuleKind::MuteSuggestionAgenda,
-                chat_id: String::new(),
-                at_ms: now - 1_000,
-            },
-            estado::SuppressionRule {
-                id: "rl-rotina".into(),
-                kind: estado::RuleKind::MuteSuggestionRotina,
-                chat_id: String::new(),
-                at_ms: now - 1_000,
-            },
-        ];
-        assert!(s.adopt_legacy_suppression_rules(&legacy_rules, now));
-        assert!(!s.adopt_legacy_suppression_rules(&legacy_rules, now));
-        assert!(s.is_chat_muted(chat_id, now));
-        assert!(s.is_suggestion_muted("agenda", now));
-        assert!(s.is_suggestion_muted("rotina", now));
-        assert!(s.is_blocked(AlertType::Waiting, Some(chat_id), now));
-        assert!(s.is_blocked(AlertType::Promise, Some(chat_id), now));
-
-        let mut caladas = BTreeMap::new();
-        caladas.insert("bomDia".to_string(), now + DAY_MS);
-        caladas.insert("instrucao:inst-1".to_string(), now + DAY_MS);
-        caladas.insert("fecharDia".to_string(), now - 1); // expirada: ignorada
-        assert!(s.adopt_legacy_caladas(&caladas, now));
-        assert!(s.is_blocked(AlertType::BomDia, None, now));
-        assert!(s.is_blocked(AlertType::Instrucao, Some("inst-1"), now));
-        assert!(!s.is_blocked(AlertType::FecharDia, None, now));
-
-        // Todas as regras aparecem em active_rules e podem ser apagadas por id.
-        let rules = s.active_rules(now, TZ);
-        assert_eq!(rules.len(), 5);
-        for rule in rules {
-            assert!(s.delete_rule(&rule.id, now));
-        }
-        assert!(s.active_rules(now, TZ).is_empty());
-        assert!(!s.is_chat_muted(chat_id, now));
-        assert!(!s.is_suggestion_muted("agenda", now));
-        assert!(!s.is_blocked(AlertType::BomDia, None, now));
     }
 
     #[test]
