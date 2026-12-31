@@ -804,35 +804,9 @@ export const THEMES: Record<string, Theme> = {
     color: "#E99A3D",
     cast: hexCast({ 0: { state: "working" } }),
   },
-  ajudantes: {
-    color: "#E99A3D",
-    cast: hexCast({
-      0: { state: "working", roams: false },
-    }),
-  },
   avisos: {
     color: "#F5A524",
     cast: hexCast(),
-  },
-  computador: {
-    color: "#E99A3D",
-    cast: hexCast({
-      0: { state: "thinking", roams: false },
-    }),
-  },
-  navegacaoWeb: {
-    color: "#34D399",
-    cast: hexCast({ 2: { state: "working" } }),
-  },
-  rotinas: {
-    color: "#E99A3D",
-    cast: hexCast({ 0: { state: "working" } }),
-  },
-  vigia: {
-    color: "#34D399",
-    cast: hexCast({
-      2: { state: "thinking", roams: false },
-    }),
   },
   quicklinks: {
     color: "#E99A3D",

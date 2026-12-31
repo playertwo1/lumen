@@ -19,6 +19,4 @@ export const COMMAND_BUTTON_LABELS = [
   N_("Windows side by side"),
   N_("Undo"),
   N_("Lock screen"),
-  N_("Talk to the PC agent"),
-  N_("Talk to web browsing"),
 ] as const;

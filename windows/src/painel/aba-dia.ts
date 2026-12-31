@@ -59,12 +59,16 @@ import {
   type PerguntaPendente,
   type ProposalOverrides,
 } from "../core/aba-dia";
-import { shortClock } from "../core/vigia";
-import { t } from "../i18n/runtime";
 import type { AsyncPaneState } from "../core/async-pane";
+
+function shortClock(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
 import type { PreparedActionView, SourceFilter } from "../core/esperando-voce";
 import { buildEsperandoVoceQueue } from "../views/esperando-voce";
 import { paneErrorView } from "./pane-error";
+import { t } from "../i18n/runtime";
 
 const ICON_ALERT =
   "M12 9v3.5m0 3.5h.01M10.3 4.6 3.2 17a2 2 0 0 0 1.7 3h14.2a2 2 0 0 0 1.7-3L13.7 4.6a2 2 0 0 0-3.4 0z";

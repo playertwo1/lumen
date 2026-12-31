@@ -195,19 +195,10 @@ fn spawn_send(body: String) {
     });
 }
 
-/// J7.2: os avisos da J6 também vão para o chat, com a mesma dose (já saem filtrados pelo
-/// silêncio e pelo agrupamento). Só a frase genérica do toast: contagens, nunca nome nem texto.
-pub fn notify_avisos(waiting: usize, others: usize) {
-    if !enabled() || is_paused() {
-        return;
-    }
-    let (_, body) = crate::proativo::toast_text(waiting, others);
-    spawn_send(body);
-}
-
-/// J9: um texto do resumo ou dos vigias para o chat, pelo mesmo envio (só o próprio número do dono,
+/// J9: um texto do resumo para o chat, pelo mesmo envio (só o próprio número do dono,
 /// marcador, teto por hora). Retorna `true` apenas quando o envio foi realmente confirmado pela
 /// ponte (evitando marcar entrega quando o Wi-Fi estiver offline ou a ponte indisponível).
+#[allow(dead_code)]
 pub async fn notify_text(body: &str) -> bool {
     send(body).await
 }
@@ -478,21 +469,10 @@ async fn run_actions(actions: Vec<Action>) {
                     .unwrap_or_else(|| "A cópia das conversas não está aberta.".into());
                 send(&text).await;
             }
-            // Uma rotina pode esperar cliques por minutos: roda à parte, sem parar a leitura do chat.
-            Action::RunRoutine(name) => match APP.get().cloned() {
-                Some(app) => {
-                    tauri::async_runtime::spawn(async move {
-                        if is_paused() {
-                            return;
-                        }
-                        let text = crate::rotinas::pedido_no_chat_proprio(&app, &name).await;
-                        send(&text).await;
-                    });
-                }
-                None => {
-                    send("Não consegui rodar agora. Abra o Lumen no computador.").await;
-                }
-            },
+            // Rotinas foram removidas na F3a; mantém resposta segura caso o variante chegue.
+            Action::RunRoutine(_) => {
+                send("As rotinas não estão mais disponíveis neste Lumen.").await;
+            }
             Action::Resume(answer) => {
                 spawn_turn(answer, true);
             }
@@ -514,36 +494,7 @@ async fn run_actions(actions: Vec<Action>) {
                 spawn_turn(next, false);
             }
             Action::DropQuestion => crate::mochi::chat_bridge::drop_suspended(),
-            Action::RefuseMission => {
-                let pendencias = crate::proativo::broker::pendencias_do_chat_proprio();
-                let text = refuse_mission_message(
-                    &pendencias,
-                    crate::proativo::broker::recusar_pelo_chat_proprio,
-                );
-                send(&text).await;
-            }
         }
-    }
-}
-
-fn refuse_mission_message(
-    pendencias: &[crate::proativo::broker::PendenciaCanal],
-    recusar: impl FnOnce(&str, u64) -> crate::proativo::broker::RespostaPublica,
-) -> String {
-    match pendencias {
-        [] => "Não há decisão esperando.".into(),
-        [p] => {
-            let resp = recusar(&p.ocorrencia_id, p.versao_pedido);
-            if resp.resultado == "efeito" {
-                crate::log::line("chat-proprio: missão recusada");
-                "Recusado. Nada foi executado.".into()
-            } else if !resp.mensagem.is_empty() {
-                resp.mensagem
-            } else {
-                "Não há decisão esperando.".into()
-            }
-        }
-        _ => "Há mais de uma decisão esperando. Responda no PC.".into(),
     }
 }
 
@@ -984,68 +935,5 @@ mod tests {
         assert!(!reply.contains(r"C:\Users\alice"));
         assert!(reply.contains("[redigido]"));
         assert!(reply.contains("[caminho]"));
-    }
-
-    #[test]
-    fn refuse_mission_message_handles_zero_one_and_many_pending() {
-        use crate::proativo::broker::{PendenciaCanal, RespostaPublica};
-        use std::cell::Cell;
-
-        let called = Cell::new(false);
-        assert_eq!(
-            refuse_mission_message(&[], |_, _| {
-                called.set(true);
-                RespostaPublica {
-                    resultado: "efeito",
-                    mensagem: String::new(),
-                }
-            }),
-            "Não há decisão esperando."
-        );
-        assert!(!called.get());
-
-        let one = [PendenciaCanal {
-            ocorrencia_id: "cnl-000000000001".into(),
-            versao_pedido: 3,
-        }];
-        let mut seen = None;
-        let ok = refuse_mission_message(&one, |id, ver| {
-            seen = Some((id.to_string(), ver));
-            RespostaPublica {
-                resultado: "efeito",
-                mensagem: String::new(),
-            }
-        });
-        assert_eq!(ok, "Recusado. Nada foi executado.");
-        assert_eq!(seen, Some(("cnl-000000000001".into(), 3)));
-
-        let rejected = refuse_mission_message(&one, |_, _| RespostaPublica {
-            resultado: "ignorada",
-            mensagem: "Resposta já registrada.".into(),
-        });
-        assert_eq!(rejected, "Resposta já registrada.");
-
-        let many = [
-            PendenciaCanal {
-                ocorrencia_id: "cnl-000000000001".into(),
-                versao_pedido: 1,
-            },
-            PendenciaCanal {
-                ocorrencia_id: "cnl-000000000002".into(),
-                versao_pedido: 2,
-            },
-        ];
-        let called_many = Cell::new(false);
-        assert_eq!(
-            refuse_mission_message(&many, |_, _| {
-                called_many.set(true);
-                RespostaPublica {
-                    resultado: "efeito",
-                    mensagem: String::new(),
-                }
-            }),
-            "Há mais de uma decisão esperando. Responda no PC."
-        );
-        assert!(!called_many.get());
     }
 }

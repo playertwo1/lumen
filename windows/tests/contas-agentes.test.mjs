@@ -1,7 +1,7 @@
 // Contas dos agentes no Hub (AP05d): a tela por agente, a cota desconhecida que nunca aparece como
 // cheia, o seletor que manda o pedido certo, e a fixada que some da leitura sem trocar em silêncio.
 // Dados 100% sintéticos (nomes `conta-exemplo-*`). Quem lê a cota e guarda a fixada é o Rust, com
-// testes próprios em src-tauri/src/proativo/escolha_hub.rs.
+// testes próprios em src-tauri/src/cotas/escolha_hub.rs.
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";

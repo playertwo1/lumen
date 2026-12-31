@@ -20,16 +20,16 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 use tauri::AppHandle;
 
-use crate::delegar_contas::{self, Consulta};
-use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
-use crate::mochi::registry::{ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture};
-use crate::proativo::dose::{Clock, SystemClock};
-use crate::proativo::escolha::{
+use crate::cotas::escolha::{
     self, Conta as ContaPolitica, Cota as CotaPolitica, EscolhaConta, FonteCota, Janela,
     ParametrosReserva, Perfil, Provedor, LIMITE_RENOVACAO_PROXIMA_MS,
 };
-use crate::proativo::fixadas::{self, Fixadas};
-use crate::proativo::reserva::{self, ConfigReserva};
+use crate::cotas::fixadas::{self, Fixadas};
+use crate::cotas::reserva::{self, ConfigReserva};
+use crate::cotas::{Clock, SystemClock};
+use crate::delegar_contas::{self, Consulta};
+use crate::launch::{self, LaunchAgent, LaunchError, LaunchResult};
+use crate::mochi::registry::{ExecutionContext, RiskLevel, ToolDefinition, ToolError, ToolFuture};
 
 pub const ID: &str = "delegar_codigo";
 /// Só o chat do Lumen dá esta capacidade (não o MCP dos agentes, nem as rotinas): um CLI aberto
@@ -281,6 +281,7 @@ pub struct PoliticaDelegacao {
 
 impl PoliticaDelegacao {
     /// Padrão puro para testes e chamadas sem estado do app: nada fixado, reserva padrão de 10%.
+    #[allow(dead_code)]
     pub fn padrao() -> Self {
         Self {
             fixadas: Fixadas::default(),
@@ -485,6 +486,7 @@ pub fn escolher_com_politica(
 
 /// Escolhe o agente aplicando a política padrão (`RESERVA_BASE_PADRAO` = 10%, recusa cota
 /// desconhecida ou velha). Em produção, `planejar` usa `PoliticaDelegacao::no_app()`.
+#[allow(dead_code)]
 pub fn escolher(
     pref: Preferencia,
     disponiveis: &[LaunchAgent],
@@ -773,6 +775,7 @@ fn cotas() -> (Cota, Cota) {
 }
 
 /// As mesmas cotas que a delegação usa, para os ajudantes escolherem o agente do mesmo jeito (J12.2).
+#[allow(dead_code)]
 pub fn cotas_atuais() -> (Cota, Cota) {
     cotas()
 }

@@ -54,10 +54,21 @@ pub fn outcome(read: Result<String, String>) -> OcrResult {
     }
 }
 
+/// Writes plain text directly to the system clipboard (no history watcher).
+fn write_text_to_clipboard(text: &str) -> bool {
+    let ok = arboard::Clipboard::new()
+        .and_then(|mut cb| cb.set_text(text.to_string()))
+        .is_ok();
+    if ok {
+        crate::flow::clipboard_guard::mark_own();
+    }
+    ok
+}
+
 /// Reads the snip's PNG, puts the text on the clipboard and tells the island. Runs on the capture thread.
 pub fn read_and_publish(app: &AppHandle, png: &[u8]) {
     let mut result = outcome(recognize_png(png));
-    if result.ok && !crate::clipboard::write_text_own(&result.text) {
+    if result.ok && !write_text_to_clipboard(&result.text) {
         result.error = "Li o texto, mas não consegui copiar. Use o botão Copiar.".into();
     }
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "ocr-result", &result);
@@ -172,7 +183,7 @@ pub fn ocr_copy(window: WebviewWindow, text: String) -> Result<bool, String> {
     if text.chars().count() > 200_000 {
         return Ok(false);
     }
-    Ok(crate::clipboard::write_text_own(&text))
+    Ok(write_text_to_clipboard(&text))
 }
 
 #[cfg(test)]

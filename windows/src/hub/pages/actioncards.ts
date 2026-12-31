@@ -4,22 +4,30 @@
 // real nem chama rede. O texto de checks, motivo e alvo entra sempre como texto (textContent), nunca como HTML.
 
 import {
+  type ActionCard,
+  ActionCardsBridge,
+  type CiSnapshot,
+  type DemoScenario,
+  projectActionCard,
+  projectCiCard,
+  type Tone,
+} from "../../core/action-cards";
+import {
   alertBanner,
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
 import { clear, h } from "../../views/dom";
-import {
-  ActionCardsBridge,
-  projectActionCard,
-  projectCiCard,
-  type ActionCard,
-  type CiSnapshot,
-  type DemoScenario,
-  type Tone,
-} from "../../core/action-cards";
 import type { HubContext } from "../shell";
-import { button, card, label, segmented } from "../ui";
+import {
+  button,
+  card,
+  emptyState,
+  errorState,
+  label,
+  loadingState,
+  segmented,
+} from "../ui";
 
 const SCENARIOS: [DemoScenario, string][] = [
   ["success", "Confirma"],
@@ -51,20 +59,42 @@ export async function actionCardsPage(page: HTMLElement, ctx: HubContext) {
   function drawCi() {
     clear(ciBody);
     const view = projectCiCard(snapshot, Date.now());
-    if (
-      view.state === "loading" ||
-      view.state === "empty" ||
-      view.state === "failed"
-    ) {
-      ciBody.append(
-        statusBanner({
-          class: `hub-note ac-state ac-state-${view.state}`,
-          text: view.message,
-          dedupeKey: "ac-ci-state",
-        }),
+    if (view.state === "loading") {
+      resetBannerDedupe("ac-ci-state", "polite");
+      const loadingCard = loadingState(view.message);
+      loadingCard.classList.add("hub-state-compact");
+      loadingCard.append(
+        h(
+          "div",
+          {
+            "aria-hidden": "true",
+            style:
+              "width:100%;max-width:420px;display:flex;flex-direction:column;gap:8px;margin-top:6px",
+          },
+          h("div", { class: "hub-sk", style: "height:12px;width:64%" }),
+          h("div", { class: "hub-sk", style: "height:10px;width:46%" }),
+        ),
       );
-      if (view.state === "failed")
-        ciBody.append(button("Tentar de novo", () => void loadCi(), "", true));
+      ciBody.append(loadingCard);
+      return;
+    }
+    if (view.state === "empty") {
+      resetBannerDedupe("ac-ci-state", "polite");
+      const empty = emptyState("Nenhuma execução de CI", view.message);
+      empty.classList.add("hub-state-compact");
+      ciBody.append(empty);
+      return;
+    }
+    if (view.state === "failed") {
+      resetBannerDedupe("ac-ci-state", "polite");
+      const errCard = errorState(
+        "Não foi possível ler as execuções de CI",
+        view.message,
+        () => void loadCi(),
+        "Tentar de novo",
+      );
+      errCard.classList.add("hub-state-compact");
+      ciBody.append(errCard);
       return;
     }
     if (view.state === "stale") {
@@ -179,7 +209,15 @@ export async function actionCardsPage(page: HTMLElement, ctx: HubContext) {
     } else {
       resetBannerDedupe("ac-sim-err", "assertive");
     }
-    if (!current) return;
+    if (!current) {
+      const empty = emptyState(
+        "Nenhuma ação simulada aberta",
+        "Escolha um cenário acima e clique em Propor ação simulada.",
+      );
+      empty.classList.add("hub-state-compact");
+      simBody.append(empty);
+      return;
+    }
     const view = projectActionCard(current, Date.now());
     const box = h("div", { class: "ac-card", "data-state": current.state });
     box.append(

@@ -94,13 +94,18 @@ const LUMEN_CHAT_OR_ROUTINE_REASON: &str = "só no chat do Lumen ou em rotina ap
 /// Capacidades dedicadas ao contexto de rotinas (separadas das capacidades do chat interativo).
 pub const ROUTINE_CAP_TASKS: &str = "rotina_tarefas";
 pub const ROUTINE_CAP_ORBIT: &str = "rotina_orbit";
+#[allow(dead_code)]
 pub const ROUTINE_CAP_WEB_READ: &str = "rotina_web_leitura";
+#[allow(dead_code)]
 pub const ROUTINE_CAP_WEB_ACTION: &str = "rotina_web_acao";
+#[allow(dead_code)]
 pub const ROUTINE_CAP_DESKTOP_READ: &str = "rotina_tela_leitura";
+#[allow(dead_code)]
 pub const ROUTINE_CAP_DESKTOP_ACTION: &str = "rotina_tela_acao";
 pub const ROUTINE_CAP_DELEGATE: &str = "rotina_delegar_codigo";
 
 /// Conjunto completo de capacidades concedidas ao contexto de rotinas.
+#[allow(dead_code)]
 pub const ROUTINE_CAPABILITIES: [&str; 7] = [
     ROUTINE_CAP_TASKS,
     ROUTINE_CAP_ORBIT,
@@ -138,6 +143,7 @@ impl ToolContext {
 
     /// Concede o conjunto dedicado de capacidades de rotina para ferramentas elegíveis.
     /// Nunca concede capacidades exclusivas do chat interativo (`perguntar`, `previa`, `whatsapp_card_click`).
+    #[allow(dead_code)]
     pub fn with_routine_capabilities(mut self) -> Self {
         for capability in ROUTINE_CAPABILITIES {
             self.capabilities.insert(capability.to_string());
@@ -313,35 +319,19 @@ impl ToolRegistry {
         registry
             .register_and_enable(crate::mail::rascunho_tool::tool())
             .expect("definição de preparar rascunho de e-mail deve ser válida");
-        // J5.3: criar e concluir pendência no Orbit. Risco médio; só existem para o clique do cartão.
-        crate::orbit::register(&mut registry);
         // J7.7: `perguntar_ao_dono`. Risco baixo; só aparece com a capacidade `perguntar` (o chat do Lumen).
         registry
             .register_and_enable(super::chat_bridge::ask_tool())
             .expect("definição de perguntar ao dono deve ser válida");
-        // J9.5: `propor_rotina`. Risco baixo (só guarda a proposta em memória); só no chat do Lumen.
-        registry
-            .register_and_enable(crate::rotinas::propor_tool())
-            .expect("definição de propor rotina deve ser válida");
         // J10.1 a J10.3: buscar (baixo), propor (baixo, não grava) e concluir (médio) tarefas.
         crate::tasks::ferramentas::register(&mut registry);
         // J11.1: `delegar_codigo`. Risco médio fixo; só no chat do Lumen (capacidade própria).
         crate::delegar::register(&mut registry);
-        // J15 (M5.2): `ler_tela`. Risco baixo, só leitura; só no chat do Lumen (capacidade própria).
-        crate::computer_use::leitura::register(&mut registry);
-        // J15 (M5.4 a M5.7): `agir_na_tela`. Risco médio fixo, cartão e clique do dono; só no chat do Lumen.
-        crate::computer_use::acao::register(&mut registry);
-        // J16 (M6.3): `ler_pagina`, risco baixo, só em site da lista; só no chat do Lumen (capacidade própria).
-        crate::web::leitura::register(&mut registry);
-        // J16 (M6.4): `agir_na_pagina` (risco médio) e `enviar_formulario` (risco alto, clique toda vez); só no chat.
-        crate::web::acao::register(&mut registry);
-        // J16 (M6.5): `baixar_arquivo`, risco alto; só no chat do Lumen (mesma capacidade das ações na web).
-        crate::web::download::register(&mut registry);
         // J16.a: `ler_mais`, as páginas de um resultado grande que ficou só na memória; só no chat do Lumen.
         super::previa::register(&mut registry);
         // Memória pessoal declarada: risco médio fixo, confirmação explícita; só no chat do Lumen.
         registry
-            .register_and_enable(crate::proativo::memoria_hub::lembrar_tool())
+            .register_and_enable(crate::memoria::hub::lembrar_tool())
             .expect("definição de lembrar memória deve ser válida");
         registry
     }
@@ -400,6 +390,7 @@ impl ToolRegistry {
 
     /// A definição de uma ferramenta habilitada, sem olhar a disponibilidade neste instante: serve
     /// para validar argumentos (rotinas, J9.5). Executar continua passando por `get_if_available`.
+    #[allow(dead_code)]
     pub fn definition(&self, id: &str) -> Option<Arc<ToolDefinition>> {
         if self.enabled.contains(id) {
             self.tools.get(id).map(Arc::clone)

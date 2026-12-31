@@ -36,7 +36,6 @@ import { Sound } from "../src/core/sound.ts";
 
 const MAC_IDS = [
   "toggleIsland",
-  "openChat",
   "goToAlert",
   "jumpToTerminal",
   "attachFrontWindow",
@@ -49,7 +48,6 @@ const MAC_IDS = [
   "noteIdea",
   "captureTask",
   "captureScreen",
-  "voiceCommand",
   "clipboardHistory",
   "ocrScreen",
   "openMeuDia",
@@ -154,7 +152,6 @@ test("only the island toggle is off by default, and every action is ported", () 
   assert.deepEqual(
     activeKeys({}).map(([id]) => id),
     [
-      "openChat",
       "goToAlert",
       "jumpToTerminal",
       "attachFrontWindow",
@@ -166,7 +163,6 @@ test("only the island toggle is off by default, and every action is ported", () 
       "newSession",
       "noteIdea",
       "captureTask",
-      "voiceCommand",
       "clipboardHistory",
       "ocrScreen",
       "openMeuDia",
@@ -283,24 +279,24 @@ test("duplicates flag both actions, and only the same modifiers and key", () => 
 
 test("a stored binding wins, the rest keep their default, and off ones hold no keys", () => {
   const stored = {
-    openChat: { keys: "Ctrl+Alt+K", enabled: true },
+    openMeuDia: { keys: "Ctrl+Alt+K", enabled: true },
     goToAlert: { keys: "Ctrl+Alt+A", enabled: false },
     toggleIsland: { keys: "Ctrl+Alt+N", enabled: true },
   };
-  const chat = SHORTCUTS.find((d) => d.id === "openChat");
+  const chat = SHORTCUTS.find((d) => d.id === "openMeuDia");
   assert.deepEqual(effective(chat, stored), {
     keys: "Ctrl+Alt+K",
     enabled: true,
   });
   assert.deepEqual(effective(chat, undefined), {
-    keys: "Ctrl+Alt+Space",
+    keys: "Ctrl+Alt+B",
     enabled: true,
   });
   const ids = activeKeys(stored).map(([id]) => id);
   assert.ok(ids.includes("toggleIsland"));
   assert.ok(!ids.includes("goToAlert"));
   // Same JSON shape as Rust's Bindings.
-  assert.deepEqual(JSON.parse(JSON.stringify(stored)).openChat, {
+  assert.deepEqual(JSON.parse(JSON.stringify(stored)).openMeuDia, {
     keys: "Ctrl+Alt+K",
     enabled: true,
   });
@@ -697,9 +693,9 @@ test("Ctrl+Alt+F in a browser carries the address, in another app only app and t
   }
 });
 
-test("a global shortcut arrives as an event and opens the chat", () => {
-  emit("shortcut", "openChat");
-  assert.deepEqual(did, ["resume", "alert:prompt", "keyboard"]);
+test("a global shortcut arrives as an event and opens task capture", () => {
+  emit("shortcut", "captureTask");
+  assert.deepEqual(did, ["resume", "alert:taskCapture", "keyboard"]);
 });
 
 test("Ctrl+Alt+L opens the shared new-session launcher without starting a process", () => {

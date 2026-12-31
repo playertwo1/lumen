@@ -21,7 +21,7 @@ pub mod reuniao;
 use std::sync::{LazyLock, Mutex, PoisonError};
 
 use serde::Serialize;
-use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use self::criar::{CreateInput, CreateOutcome, Gate, GoogleCreator, PlanAcceptInput, PlanOutcome};
 use self::extrai::Ctx;
@@ -50,19 +50,16 @@ fn gate() -> std::sync::MutexGuard<'static, Gate> {
     GATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// As fontes de compromissos. A agenda do Orbit (J5.2) é a terceira linha; a visão, o plano e as
-/// propostas não mudam. Sem o Orbit configurado ou fora do ar ela responde "não conectada".
+/// As fontes de compromissos.
 fn sources(app: &AppHandle) -> Vec<Box<dyn AgendaSource>> {
     vec![
         Box::new(GoogleSource),
         Box::new(CalcomSource { app: app.clone() }),
-        Box::new(crate::orbit::OrbitSource {
-            app: Some(app.clone()),
-        }),
     ]
 }
 
 /// J9: os compromissos entre dois instantes, de todas as fontes conectadas. Só leitura.
+#[allow(dead_code)]
 pub(crate) async fn upcoming_events(app: &AppHandle, from_ms: i64, to_ms: i64) -> Vec<AgendaEvent> {
     let reports = fontes::read_all(sources(app), from_ms, to_ms).await;
     fontes::merge(reports, from_ms, to_ms).events
@@ -70,6 +67,7 @@ pub(crate) async fn upcoming_events(app: &AppHandle, from_ms: i64, to_ms: i64) -
 
 /// Como `upcoming_events`, e também se todas as fontes conectadas responderam (AP01: a pauta não
 /// trata uma fonte fora do ar como agenda vazia).
+#[allow(dead_code)]
 pub(crate) async fn upcoming_events_com_estado(
     app: &AppHandle,
     from_ms: i64,
@@ -207,6 +205,7 @@ fn candidates(now: i64) -> Vec<Candidate> {
 
 /// Os ids das propostas de evento ainda não tratadas, sem token (J6.3: o pró-ativo só avisa que
 /// "isso virou compromisso"; criar continua sendo o clique do cartão da Agenda). Só leitura.
+#[allow(dead_code)]
 pub(crate) fn pending_proposal_ids() -> Vec<String> {
     let ctx = ctx_now();
     let list = candidates(ctx.now_ms);
@@ -221,6 +220,7 @@ pub(crate) fn pending_proposal_ids() -> Vec<String> {
 
 /// Propostas de evento pendentes cujos ids aparecem em `ids`, cada uma com seu token de uso único
 /// (sem descartar tokens de outras propostas abertas na página Agenda). Só leitura.
+#[allow(dead_code)]
 pub(crate) fn pending_proposals_for_ids(ids: &std::collections::HashSet<String>) -> Vec<Proposal> {
     if ids.is_empty() {
         return Vec::new();
@@ -329,14 +329,6 @@ pub fn agenda_detect(window: WebviewWindow, texts: Vec<String>) -> Result<Vec<bo
         .collect())
 }
 
-/// Descarta silenciosamente o aviso proativo `sug:agenda:{id}` correspondente à proposta tratada
-/// e avisa o Hub quando o estado proativo muda.
-fn dismiss_proposal_notice(app: &AppHandle, id: &str) {
-    if crate::proativo::dismiss_notice_silently(&format!("sug:agenda:{id}")) {
-        let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
-    }
-}
-
 /// "Dispensar": a proposta não volta. Precisa do token, como qualquer clique.
 #[tauri::command]
 pub fn agenda_dismiss(window: WebviewWindow, id: String, token: String) -> Result<(), String> {
@@ -348,7 +340,6 @@ pub fn agenda_dismiss(window: WebviewWindow, id: String, token: String) -> Resul
     if g.take(&id, &token) {
         g.mark_done(&id);
         drop(g);
-        dismiss_proposal_notice(window.app_handle(), &id);
         crate::prepared_actions::emit_changed(window.app_handle());
         Ok(())
     } else {
@@ -366,10 +357,8 @@ pub async fn agenda_create(
     if input.id.len() > 64 || input.token.len() > 128 || input.guests.len() > 40 {
         return Err("pedido inválido".into());
     }
-    let proposal_id = input.id.clone();
     let outcome = criar::create(&GoogleCreator, &GATE, input, now_utc_ms()).await;
     if outcome.created.is_some() {
-        dismiss_proposal_notice(window.app_handle(), &proposal_id);
         crate::google::notify_agenda_changed(window.app_handle());
         crate::prepared_actions::emit_changed(window.app_handle());
     }

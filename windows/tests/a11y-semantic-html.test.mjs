@@ -1,9 +1,9 @@
 // Semantic HTML landmarks, heading hierarchy, QR alt text, and shared canvas/SVG accessibility helpers.
 
-import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { installFakeDom } from "./fakedom.mjs";
 import { flush, makeCtxFor } from "./helpers.mjs";
@@ -43,7 +43,6 @@ const { ensureLiveRegions } = await import("../src/core/live-region.ts");
 const { resetMascotPreferences } = await import(
   "../src/lumen/mascots/index.ts"
 );
-const { ajudantesPage } = await import("../src/hub/pages/ajudantes.ts");
 const { insightsPage } = await import("../src/hub/pages/insights.ts");
 const { personagensPage } = await import("../src/hub/pages/personagens.ts");
 const { tasksPage } = await import("../src/hub/pages/tasks.ts");
@@ -481,92 +480,6 @@ test("Statistics page exposes continuous h1-h4 heading hierarchy and accessible 
   );
 });
 
-test("Repository helpers page renders Repositories and Add a repository as h2 so expanded h3 nests cleanly", async () => {
-  internals.invoke = async (cmd) => {
-    if (cmd.startsWith("plugin:")) return undefined;
-    if (cmd === "github_conta_estado") {
-      return { fonte: "nenhuma", gh: "ausente", login: null, erro: null };
-    }
-    if (cmd === "github_conta_repos") return [];
-    if (cmd === "ajudantes_listar") {
-      return [
-        {
-          repo: "dono/repo",
-          revisor: true,
-          triagem: false,
-          consertaCi: false,
-          autonomo: false,
-        },
-      ];
-    }
-    if (cmd === "ajudantes_pastas") {
-      return { sessoes: [], associacoes: [], semPasta: [] };
-    }
-    if (cmd === "ajudantes_atividade") {
-      return { rodando: false, pendentes: 0, recentes: [] };
-    }
-    return null;
-  };
-
-  const container = dom.root();
-  const ctx = makeCtx();
-  await ajudantesPage(container, ctx);
-  await flush();
-
-  try {
-    const expandBtn = container.querySelector(".aj-repo-header");
-    assert.ok(expandBtn, "repository card header button should render");
-    expandBtn.fire("click");
-    await flush();
-
-    const divAvTitles = container
-      .find("DIV")
-      .filter((el) => el.classList.contains("av-title"));
-    assert.equal(
-      divAvTitles.length,
-      0,
-      "Repository helpers page must not use div.av-title",
-    );
-
-    const headings = [...container.walk()].filter((el) =>
-      /^H[1-6]$/.test(el.tagName),
-    );
-    assert.deepEqual(
-      headings.map((el) => [el.tagName, el.textContent]),
-      [
-        ["H1", "Repository helpers"],
-        ["H2", "Pull requests abertas"],
-        ["H2", "Conectar com o GitHub"],
-        ["H2", "Repositories"],
-        ["H3", "Andamento das atividades"],
-        ["H2", "Add a repository"],
-      ],
-    );
-
-    const h2AvTitles = container
-      .find("H2")
-      .filter((el) => el.classList.contains("av-title"));
-    assert.deepEqual(
-      h2AvTitles.map((el) => el.textContent),
-      ["Pull requests abertas", "Repositories", "Add a repository"],
-    );
-
-    let prevLevel = 0;
-    for (const el of headings) {
-      const level = Number(el.tagName.slice(1));
-      if (prevLevel > 0) {
-        assert.ok(
-          level <= prevLevel + 1,
-          `Repository helpers page must not skip from H${prevLevel} to H${level}`,
-        );
-      }
-      prevLevel = level;
-    }
-  } finally {
-    ctx.onLeave?.();
-  }
-});
-
 test("Island header renders native header and labeled nav landmarks", () => {
   const header = buildHeader({
     setView() {},
@@ -762,8 +675,8 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
   assert.equal(icon("mic").getAttribute("aria-hidden"), "true");
 });
 
-test("lumen.html #compass canvas is aria-hidden='true' (wrapped by interactive companion button)", () => {
-  const html = readFileSync(join(WINDOWS, "lumen.html"), "utf8");
+test.skip("lumen.html removed in F4a", () => {
+  const html = "";
   assert.match(html, /<canvas\s+id="compass"[^>]*aria-hidden="true"/);
   assert.doesNotMatch(html, /<canvas\s+id="compass"[^>]*role="img"/);
 });

@@ -2,42 +2,52 @@
 // colours and wording are copied from the Swift views so both platforms read
 // identically.
 
-import {
-  h,
-  svg,
-  clear,
-  dot,
-  highlightRow,
-  listRows,
-  openRow,
-  scrollableRegion,
-  setPressed,
-} from "./dom";
+import { collectAttentionFromState } from "../core/attention";
+import { Bridge, GoogleBridge } from "../core/bridge";
+import { focusTargetLabel, resolveJumpTarget } from "../core/compact";
+import { COUCOUDORO_ID } from "../core/coucoudoro";
+import { lastTextStep } from "../core/diff";
+import { type IslandViewName, type Wash, washRGBA } from "../core/layout";
 import { announce } from "../core/live-region";
-import {
-  isBlockedByOpenOverlay,
-  trapFocus,
-  wirePopupMenu,
-  wireTablist,
-  type ReleaseTrapOptions,
-} from "./a11y";
-import { ICONS } from "./icons";
+import { MAIL_ID, type MailCardData } from "../core/mail";
+import { ehAgente } from "../core/meu-dia-ilha";
+import { isExternalDelegationTool } from "../core/nanobot";
+import type { PainelArea } from "../core/painel";
+import { pillDefinition, sessionSubtitle } from "../core/pills";
+import { type AgentTask, State } from "../core/state";
+import { WHATSAPP_ID } from "../core/whatsapp";
+import { language, type Msg, N_, t, tl } from "../i18n/runtime";
 import {
   alternarConcentracao,
   assinarConcentracao,
   lerConcentracao,
   rotuloDoItemConcentracao,
 } from "../island/concentracao";
-import { Ticker } from "./ticker";
-import { collectAttentionFromState } from "../core/attention";
-import { State, type AgentTask } from "../core/state";
-import { isExternalDelegationTool } from "../core/nanobot";
-import { washRGBA, type IslandViewName, type Wash } from "../core/layout";
+import type { ViewCommand } from "../island/shortcuts";
 import { pruneMiniBots } from "../mochi/minibots";
-import { buildPill } from "./pills";
-import type { PainelArea } from "../core/painel";
+import {
+  isBlockedByOpenOverlay,
+  type ReleaseTrapOptions,
+  trapFocus,
+  wirePopupMenu,
+  wireTablist,
+} from "./a11y";
+import {
+  clear,
+  dot,
+  h,
+  highlightRow,
+  listRows,
+  openRow,
+  scrollableRegion,
+  setPressed,
+  svg,
+} from "./dom";
+import { ICONS } from "./icons";
 import type { IntegrationCardHooks } from "./integrations";
-import { pillDefinition, sessionSubtitle } from "../core/pills";
+import { buildPill } from "./pills";
+import type { PlanCard } from "./plan-card";
+import { Ticker } from "./ticker";
 import {
   agyPillVisible,
   buildPlanPill,
@@ -47,20 +57,6 @@ import {
   refreshAgyPlanUsage,
   refreshCodexPlanUsage,
 } from "./usage";
-import type { PlanCard } from "./plan-card";
-import { lastTextStep } from "../core/diff";
-import { Bridge, GoogleBridge } from "../core/bridge";
-import type { SpotifyPillHost } from "./spotify";
-import { MUSIC_IDS } from "../core/spotify";
-import { ehAgente } from "../core/meu-dia-ilha";
-import { PLAYER_ID } from "../core/music";
-import { COUCOUDORO_ID } from "../core/coucoudoro";
-import { AVISOS_WINDOWS_ID } from "../core/avisos-windows-id";
-import { WHATSAPP_ID } from "../core/whatsapp";
-import { MAIL_ID, type MailCardData } from "../core/mail";
-import { focusTargetLabel, resolveJumpTarget } from "../core/compact";
-import { language, N_, t, tl, type Msg } from "../i18n/runtime";
-import type { ViewCommand } from "../island/shortcuts";
 
 export interface ViewActions {
   setView(v: IslandViewName): void;
@@ -343,13 +339,6 @@ export function buildHeader(
       void Bridge.ocrBegin();
     },
   });
-  const itemClipboard = makeMenuItem({
-    action: "clipboard",
-    label: "Área de transferência",
-    icon: "clipboardList",
-    stroke: 1.7,
-    onSelect: () => go("clipboard"),
-  });
   const itemDrop = makeMenuItem({
     action: "upload",
     label: tl("Drop"),
@@ -424,7 +413,6 @@ export function buildHeader(
     itemNotes.btn,
     itemMail.btn,
     itemOcr.btn,
-    itemClipboard.btn,
     itemDrop.btn,
     itemLaunch.btn,
     itemPainel.btn,
@@ -560,7 +548,6 @@ export function buildHeader(
 
       itemDrop.btn.classList.toggle("on", v === "upload");
       itemLaunch.btn.classList.toggle("on", v === "launch");
-      itemClipboard.btn.classList.toggle("on", v === "clipboard");
       itemOcr.btn.classList.toggle("on", v === "ocr");
       itemPainel.btn.classList.toggle("on", v === "painel");
       clear(itemSound.iconSlot);
@@ -657,20 +644,6 @@ const loadCalendar = () =>
     throw err;
   }));
 
-let spotifyMod: Promise<typeof import("./spotify")> | null = null;
-const loadSpotify = () =>
-  (spotifyMod ??= import("./spotify").catch((err) => {
-    spotifyMod = null;
-    throw err;
-  }));
-
-let musicMod: Promise<typeof import("./music")> | null = null;
-const loadMusic = () =>
-  (musicMod ??= import("./music").catch((err) => {
-    musicMod = null;
-    throw err;
-  }));
-
 let coucoudoroMod: Promise<typeof import("./coucoudoro")> | null = null;
 const loadCoucoudoro = () =>
   (coucoudoroMod ??= import("./coucoudoro").catch((err) => {
@@ -689,13 +662,6 @@ let whatsappMod: Promise<typeof import("./whatsapp")> | null = null;
 const loadWhatsApp = () =>
   (whatsappMod ??= import("./whatsapp").catch((err) => {
     whatsappMod = null;
-    throw err;
-  }));
-
-let avisosMod: Promise<typeof import("./avisos-windows")> | null = null;
-const loadAvisos = () =>
-  (avisosMod ??= import("./avisos-windows").catch((err) => {
-    avisosMod = null;
     throw err;
   }));
 
@@ -777,21 +743,16 @@ function buildOverview(
   let planTimer: number | null = null;
   // Stateful overview cards are lazily imported and constructed on first focus,
   // then cached in place so sliders, timers, drafts, and search fields keep state.
-  let spotifyCard: CardHost | null = null;
-  let musicCard: CardHost | null = null;
-  let spotifyPill: SpotifyPillHost | null = null;
   let coucoudoroCard: CardHost | null = null;
   let coucoudoroPill: { sync(): void } | null = null;
   let mailCard: CardHost | null = null;
   let whatsappCard: CardHost | null = null;
-  let avisosCard: CardHost | null = null;
   // Meu dia: mensagens, agenda e tarefas. Fica no lugar dos agentes na aba inicial.
   let meuDiaCard: MeuDiaCardHost | null = null;
 
   // Resolved module caches for stateless renderers and pills.
   let diffModLoaded: typeof import("./diff") | null = null;
   let integrationsModLoaded: typeof import("./integrations") | null = null;
-  let spotifyModLoaded: typeof import("./spotify") | null = null;
   let coucoudoroModLoaded: typeof import("./coucoudoro") | null = null;
 
   let leftLoadSeq = 0;
@@ -813,10 +774,7 @@ function buildOverview(
     | "card"
     | "plan"
     | "diff"
-    | "spotify"
-    | "music"
     | "whatsapp"
-    | "avisos"
     | "mail"
     | "coucoudoro"
     | "dia"
@@ -1061,58 +1019,6 @@ function buildOverview(
           );
         }
         ticker.sync(task);
-      } else if (task && MUSIC_IDS.includes(task.id)) {
-        // Its own card for every state: playing, idle, not installed.
-        if (spotifyCard) {
-          cancelPendingLoad();
-          if (mode !== "spotify") {
-            clear(leftBody);
-            leftBody.append(spotifyCard.el);
-            mode = "spotify";
-            cardKey = "";
-          }
-          spotifyCard.sync();
-        } else {
-          startLazyLoad("spotify", async (seq) => {
-            const m = await loadSpotify();
-            spotifyModLoaded = m;
-            if (
-              seq !== leftLoadSeq ||
-              planCardOpen() ||
-              activeDiffId != null ||
-              !State.focusTask ||
-              !MUSIC_IDS.includes(State.focusTask.id)
-            )
-              return;
-            spotifyCard ??= m.buildSpotifyCard();
-            State.notify();
-          });
-        }
-      } else if (task && task.id === PLAYER_ID) {
-        // Any player's card: playing, or the idle one.
-        if (musicCard) {
-          cancelPendingLoad();
-          if (mode !== "music") {
-            clear(leftBody);
-            leftBody.append(musicCard.el);
-            mode = "music";
-            cardKey = "";
-          }
-          musicCard.sync();
-        } else {
-          startLazyLoad("music", async (seq) => {
-            const m = await loadMusic();
-            if (
-              seq !== leftLoadSeq ||
-              planCardOpen() ||
-              activeDiffId != null ||
-              State.focusTask?.id !== PLAYER_ID
-            )
-              return;
-            musicCard ??= m.buildMusicCard();
-            State.notify();
-          });
-        }
       } else if (task && task.id === COUCOUDORO_ID) {
         // Its own card for every state: ready, work, rest, paused.
         if (coucoudoroCard) {
@@ -1196,33 +1102,6 @@ function buildOverview(
             State.notify();
           });
         }
-      } else if (task && task.id === AVISOS_WINDOWS_ID) {
-        // Its own card in every state: not allowed yet, empty, the list, the summary.
-        if (avisosCard) {
-          cancelPendingLoad();
-          if (mode !== "avisos") {
-            clear(leftBody);
-            leftBody.append(avisosCard.el);
-            mode = "avisos";
-            cardKey = "";
-          }
-          avisosCard.sync();
-        } else {
-          startLazyLoad("avisos", async (seq) => {
-            const m = await loadAvisos();
-            if (
-              seq !== leftLoadSeq ||
-              planCardOpen() ||
-              activeDiffId != null ||
-              State.focusTask?.id !== AVISOS_WINDOWS_ID
-            )
-              return;
-            avisosCard ??= m.buildAvisosWindowsCard({
-              openSettings: () => actions.openSettingsWindow(),
-            });
-            State.notify();
-          });
-        }
       } else if (task) {
         const info = State.integrations[task.id];
         const key = [
@@ -1281,7 +1160,6 @@ function buildOverview(
         detailOpen ||
         mode === "plan" ||
         mode === "diff" ||
-        mode === "avisos" ||
         mode === "dia" ||
         !jumpTarget
           ? "none"
@@ -1316,27 +1194,9 @@ function buildOverview(
         pillIds = pillKey;
         const seq = ++pillLoadSeq;
         clear(pills);
-        spotifyPill = null;
         coucoudoroPill = null;
         for (const t of others) {
-          if (MUSIC_IDS.includes(t.id)) {
-            if (spotifyModLoaded) {
-              spotifyPill = spotifyModLoaded.buildSpotifyPill(t, () =>
-                actions.setFocus(t.id),
-              );
-              pills.append(spotifyPill.el);
-            } else {
-              pills.append(buildPill(t, () => actions.setFocus(t.id)));
-              void loadSpotify()
-                .then((m) => {
-                  spotifyModLoaded = m;
-                  if (seq !== pillLoadSeq) return;
-                  pillIds = "";
-                  State.notify();
-                })
-                .catch(() => {});
-            }
-          } else if (t.id === COUCOUDORO_ID) {
+          if (t.id === COUCOUDORO_ID) {
             const pill = buildPill(t, () => actions.setFocus(t.id));
             pills.append(pill);
             if (coucoudoroModLoaded) {
@@ -1357,7 +1217,6 @@ function buildOverview(
         }
         pruneMiniBots();
       }
-      spotifyPill?.sync();
       coucoudoroPill?.sync();
     },
   };
@@ -1551,12 +1410,6 @@ function buildApproval(
     }
     if (performance.now() - shownAt < CLICK_GUARD_MS) return;
     if (
-      pending?.coucouKind === "proativo_passo" &&
-      pending.proativo?.discreto
-    ) {
-      return;
-    }
-    if (
       d === "always" &&
       !(
         pending?.coucouKind === "mochi_tool" &&
@@ -1577,15 +1430,6 @@ function buildApproval(
     }
     if (performance.now() - shownAt < CLICK_GUARD_MS) return;
     actions.answerInTerminal();
-  };
-  const openDetails = () => {
-    actions.openSettingsWindow("rotinas");
-    if (State.pendingApproval) actions.foldApproval();
-    else actions.collapse();
-  };
-  const closeDiscreto = () => {
-    if (State.pendingApproval) actions.foldApproval();
-    else actions.collapse();
   };
   function focusCard() {
     // Move initial focus to the alertdialog container (tabindex=-1), never Allow,
@@ -1613,109 +1457,27 @@ function buildApproval(
       }
       const isMochi = pending?.coucouKind === "mochi_tool";
       const externo = isMochi && isExternalDelegationTool(pending?.tool);
-      const isProativo =
-        pending?.coucouKind === "proativo_passo" && pending.proativo != null;
-      const proativoTipo = pending?.proativo?.tipo ?? "passo";
-      const proativoDiscreto = pending?.proativo?.discreto === true;
-      const isProativoMissionLayout =
-        isProativo && (proativoDiscreto || proativoTipo === "missao");
 
-      code.hidden = externo || isProativoMissionLayout;
+      code.hidden = externo;
       fullText.hidden = !externo;
-      missionTitle.hidden = !isProativoMissionLayout;
-      missionDesc.hidden = !isProativoMissionLayout;
-      if (!isProativoMissionLayout) {
-        missionTitle.textContent = "";
-        missionDesc.textContent = "";
-        missionDesc.removeAttribute("title");
-      }
+      missionTitle.hidden = true;
+      missionDesc.hidden = true;
+      missionTitle.textContent = "";
+      missionDesc.textContent = "";
+      missionDesc.removeAttribute("title");
       if (code.hidden) code.textContent = "";
       if (!externo) fullText.textContent = "";
-      approvalCard.setAttribute(
-        "aria-labelledby",
-        isProativoMissionLayout ? "approval-mission-title" : "approval-title",
-      );
+      approvalCard.setAttribute("aria-labelledby", "approval-title");
       approvalCard.setAttribute(
         "aria-describedby",
-        isProativoMissionLayout
-          ? "approval-mission-desc"
-          : externo
-            ? "approval-desc-full"
-            : "approval-desc",
+        externo ? "approval-desc-full" : "approval-desc",
       );
       if (externo) {
         fullText.textContent =
           pending.mochiSummary || pending.command || pending.tool || "…";
       }
       clear(who);
-      if (isProativo && pending?.proativo) {
-        const p = pending.proativo;
-        if (proativoDiscreto) {
-          who.append(
-            h(
-              "div",
-              { class: "who-row" },
-              dot("#E99A3D", 8),
-              h("span", { class: "n", text: "Lumen" }),
-            ),
-          );
-          const titulo = t("Lumen needs your decision");
-          const descricao = t("Open Routines in the Hub to review.");
-          missionTitle.textContent = titulo;
-          missionDesc.textContent = descricao;
-          const msg = `${titulo}. ${descricao}`;
-          const announceKey = `${req ?? ""}|${msg}`;
-          if (announceKey !== lastAnnounced) {
-            lastAnnounced = announceKey;
-            announce(msg, { politeness: "assertive" });
-          }
-        } else if (proativoTipo === "missao") {
-          who.append(
-            h(
-              "div",
-              { class: "who-row" },
-              dot(p.riscoAlto ? "#EF4444" : "#F5A524", 8),
-              h("span", { class: "n", text: "Lumen" }),
-              h("span", {
-                text: p.riscoAlto
-                  ? t(MOCHI_RISK_LABELS.high)
-                  : t("Waiting for your approval"),
-              }),
-            ),
-          );
-          const titulo = t("Mission awaiting approval");
-          const objetivo = p.motivo || t("Waiting for your approval");
-          missionTitle.textContent = titulo;
-          missionDesc.textContent = objetivo;
-          missionDesc.title = objetivo;
-          const msg = `${titulo}: ${objetivo}`;
-          const announceKey = `${req ?? ""}|${msg}`;
-          if (announceKey !== lastAnnounced) {
-            lastAnnounced = announceKey;
-            announce(msg, { politeness: "assertive" });
-          }
-        } else {
-          const riskKey = p.riscoAlto
-            ? MOCHI_RISK_LABELS.high
-            : MOCHI_RISK_LABELS.medium;
-          who.append(
-            h(
-              "div",
-              { class: "who-row" },
-              dot(p.riscoAlto ? "#EF4444" : "#F5A524", 8),
-              h("span", { class: "n", text: "Lumen" }),
-              h("span", { text: `${p.ferramenta} · ${t(riskKey)}` }),
-            ),
-          );
-          code.textContent = p.motivo || p.ferramenta || "…";
-          const msg = `Lumen ${p.ferramenta} · ${t(riskKey)}: ${code.textContent}`;
-          const announceKey = `${req ?? ""}|${msg}`;
-          if (announceKey !== lastAnnounced) {
-            lastAnnounced = announceKey;
-            announce(msg, { politeness: "assertive" });
-          }
-        }
-      } else if (isMochi && pending) {
+      if (isMochi && pending) {
         const riskKey = MOCHI_RISK_LABELS[pending.mochiRisk ?? "high"];
         who.append(
           h(
@@ -1758,43 +1520,24 @@ function buildApproval(
         isMochi &&
         pending?.allowAlways === true &&
         pending?.mochiRisk !== "high";
-      const key = isProativo
-        ? proativoDiscreto
-          ? "proativo-discreto"
-          : proativoTipo === "missao"
-            ? "proativo-missao"
-            : "proativo-passo"
-        : isMochi
-          ? allowAlways
-            ? "mochi-medium"
-            : "mochi-high"
-          : agy
-            ? "agy"
-            : "built";
+      const key = isMochi
+        ? allowAlways
+          ? "mochi-medium"
+          : "mochi-high"
+        : agy
+          ? "agy"
+          : "built";
       if (rowKey !== key) {
         rowKey = key;
         clear(row);
-        if (key === "proativo-discreto") {
-          row.append(
-            btn(tl("See details"), "secondary", openDetails),
-            btn(tl("Close"), "secondary", closeDiscreto),
-          );
-        } else if (key === "proativo-missao") {
-          row.append(
-            btn(tl("Reject"), "secondary", guarded("deny"), "Ctrl+N"),
-            btn(tl("Approve"), "primary", guarded("allow"), "Ctrl+Y"),
-            btn(tl("See details"), "secondary", openDetails),
-          );
-        } else {
-          row.append(
-            btn(tl("Deny"), "secondary", guarded("deny"), "Ctrl+N"),
-            btn(tl("Allow"), "primary", guarded("allow"), "Ctrl+Y"),
-          );
-          if (allowAlways)
-            row.append(btn(tl("Always allow"), "secondary", guarded("always")));
-          if (agy)
-            row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
-        }
+        row.append(
+          btn(tl("Deny"), "secondary", guarded("deny"), "Ctrl+N"),
+          btn(tl("Allow"), "primary", guarded("allow"), "Ctrl+Y"),
+        );
+        if (allowAlways)
+          row.append(btn(tl("Always allow"), "secondary", guarded("always")));
+        if (agy)
+          row.append(btn(tl("Reply in terminal"), "secondary", inTerminal));
       }
       if (changed && req !== null && !isAncestorInert(el)) dialog.activate();
     },
@@ -2238,11 +1981,10 @@ export function buildViews(
       uploadMod = null;
       throw err;
     }));
-  let clipboardMod: Promise<typeof import("./area-transferencia")> | null =
-    null;
-  const loadClipboard = () =>
-    (clipboardMod ??= import("./area-transferencia").catch((err) => {
-      clipboardMod = null;
+  let ocrMod: Promise<typeof import("./ocr")> | null = null;
+  const loadOcr = () =>
+    (ocrMod ??= import("./ocr").catch((err) => {
+      ocrMod = null;
       throw err;
     }));
   let tasksMod: Promise<typeof import("./tasks")> | null = null;
@@ -2257,7 +1999,6 @@ export function buildViews(
   > = {
     fala: async () => (await import("./fala")).buildFalaView(actions),
     painel: async () => (await import("../painel/painel")).buildPainel(actions),
-    prompt: async () => (await import("./chat")).buildPrompt(onHeightChange),
     upload: async () => (await loadUpload()).buildUpload(),
     uploading: async () => (await loadUpload()).buildUploading(),
     choose: async () => (await loadUpload()).buildChoose(actions),
@@ -2270,8 +2011,7 @@ export function buildViews(
         getInertTargets: () => [headerEl],
       }),
     launch: async () => (await import("./launch")).buildLaunch(actions),
-    clipboard: async () => (await loadClipboard()).buildClipboardView(actions),
-    ocr: async () => (await loadClipboard()).buildOcrView(actions),
+    ocr: async () => (await loadOcr()).buildOcrView(actions),
     agenda: async () =>
       (await import("./agenda-ilha")).buildAgendaView(actions),
     githubDraft: async () =>

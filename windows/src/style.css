@@ -230,16 +230,10 @@ body {
 
 .island-status-pill .dot { width: 6px; height: 6px; border-radius: 50%; }
 
-/* AP03: indicador da observação, no mesmo estilo da linha de sinais; desloca para baixo quando
+/* AP05: indicador da concentração, no mesmo estilo da linha de sinais; desloca para baixo quando
    a linha de sinais está visível. Some com hidden; o botão nativo herda o anel de foco global. */
-#observacao-indicator { --status-pill-offset: 12px; }
-#vitals-line.on ~ #observacao-indicator { --status-pill-offset: 40px; }
-#observacao-indicator .dot { background: var(--hub-accent); }
-#observacao-indicator[data-situacao="pausada"] .dot { background: var(--hub-secondary); }
-
-/* AP05: indicador da concentração, logo abaixo do da observação e no mesmo estilo. Some com hidden. */
-#concentracao-indicator { --status-pill-offset: 40px; }
-#vitals-line.on ~ #concentracao-indicator { --status-pill-offset: 68px; }
+#concentracao-indicator { --status-pill-offset: 12px; }
+#vitals-line.on ~ #concentracao-indicator { --status-pill-offset: 40px; }
 #concentracao-indicator .dot { background: var(--hub-accent); }
 
 /* The vitals line and status pills hang off the island on the side away from the
@@ -1695,16 +1689,6 @@ input[type="range"]::-webkit-slider-thumb {
   background: var(--hub-accent);
 }
 
-.chat-log {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 2px 0;
-}
-
 .chat-row {
   display: flex;
   flex-direction: column;
@@ -2050,7 +2034,6 @@ input[type="range"]::-webkit-slider-thumb {
   display: flex;
 }
 
-.chat-body.picking .chat-log,
 .chat-body.picking .chip-row,
 .chat-body.picking .mochi-status-row,
 .chat-body.picking .mochi-run-error,
@@ -2059,7 +2042,6 @@ input[type="range"]::-webkit-slider-thumb {
   display: none;
 }
 
-.chat-body.history-open:not(.embedded) .chat-log,
 .chat-body.history-open:not(.embedded) .chip-row,
 .chat-body.history-open:not(.embedded) .mochi-status-row,
 .chat-body.history-open:not(.embedded) .mochi-run-error,
@@ -2185,16 +2167,6 @@ input[type="range"]::-webkit-slider-thumb {
   background: rgba(255, 255, 255, 0.08);
   color: var(--ink-2);
   font: 500 11.5px/1.35 var(--font);
-}
-
-.chat-history-list {
-  flex: 1 1 auto;
-  min-height: 0;
-  max-height: 220px;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
 }
 
 .chat-history-empty {
@@ -3278,7 +3250,7 @@ input[type="range"]::-webkit-slider-thumb {
   color: var(--dim-3);
   display: grid;
   place-items: center;
-  cursor: default;
+  cursor: pointer;
   flex: 0 0 auto;
 }
 
@@ -4828,7 +4800,7 @@ input[type="range"]::-webkit-slider-thumb {
   background: rgba(37, 211, 102, 0.3);
   display: grid;
   place-items: center;
-  cursor: default;
+  cursor: pointer;
   flex: 0 0 auto;
 }
 
@@ -7399,16 +7371,6 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 .cb-preview-close {
   width: 18px;
   height: 18px;
-}
-
-.cb-preview-body {
-  max-height: 58px;
-  overflow-y: auto;
-}
-
-.cb-preview.cb-preview-image .cb-preview-body {
-  max-height: 98px;
-  overflow: hidden;
 }
 
 .cb-preview-pre {

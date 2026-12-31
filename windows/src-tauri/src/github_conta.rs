@@ -390,10 +390,12 @@ pub async fn token_leitura_resultado_async() -> Result<Option<String>, String> {
 
 /// O token para ler (vigia, descoberta dos ajudantes). O `gh` escolhido vale primeiro; senão o colado.
 /// Síncrono e restrito a este módulo: chamadores assíncronos devem usar `token_leitura_async`.
+#[allow(dead_code)]
 fn token_leitura() -> Option<String> {
     token_leitura_resultado().ok().flatten()
 }
 
+#[allow(dead_code)]
 async fn rodar_leitura_bloqueante<F>(f: F) -> Option<String>
 where
     F: FnOnce() -> Option<String> + Send + 'static,
@@ -402,6 +404,7 @@ where
 }
 
 /// Versão assíncrona de `token_leitura`: roda o `gh` fora dos workers do Tokio.
+#[allow(dead_code)]
 pub async fn token_leitura_async() -> Option<String> {
     rodar_leitura_bloqueante(token_leitura).await
 }
@@ -1705,26 +1708,16 @@ mod tests {
 
     #[test]
     fn chamadores_assincronos_nao_usam_token_sincrono() {
-        for (nome, fonte) in [
-            ("github_drafts", include_str!("github_drafts.rs")),
-            ("ajudantes/mod", include_str!("ajudantes/mod.rs")),
-            (
-                "ajudantes/descoberta",
-                include_str!("ajudantes/descoberta.rs"),
-            ),
-            ("ajudantes/publicar", include_str!("ajudantes/publicar.rs")),
-            ("ajudantes/abrir_pr", include_str!("ajudantes/abrir_pr.rs")),
-        ] {
-            let codigo = fonte.split("#[cfg(test)]").next().unwrap();
-            assert!(
-                !codigo.contains("token_escrita("),
-                "{nome}.rs chama token_escrita síncrono"
-            );
-            assert!(
-                !codigo.contains("token_leitura("),
-                "{nome}.rs chama token_leitura síncrono"
-            );
-        }
+        let (nome, fonte) = ("github_drafts", include_str!("github_drafts.rs"));
+        let codigo = fonte.split("#[cfg(test)]").next().unwrap();
+        assert!(
+            !codigo.contains("token_escrita("),
+            "{nome}.rs chama token_escrita síncrono"
+        );
+        assert!(
+            !codigo.contains("token_leitura("),
+            "{nome}.rs chama token_leitura síncrono"
+        );
     }
 
     #[test]

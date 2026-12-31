@@ -5,9 +5,8 @@
 // nunca como HTML. O e-mail (J3) entra no mesmo quadro: os cartões, a conta pessoal e a limpeza em
 // grupos vêm dos comandos `kanban_mail_*` (src-tauri/src/mail/quadro.rs).
 
-import { ask, type AskResult } from "./ask";
-import { TasksBridge } from "./bridge";
 import { t } from "../i18n/runtime";
+import type { Proposta } from "./aba-github";
 import {
   type GhSectionId,
   githubSections,
@@ -15,7 +14,8 @@ import {
   proposalItem,
   repoActionsLink,
 } from "./aba-github";
-import type { Proposta } from "./ajudantes";
+import { type AskResult, ask } from "./ask";
+import { TasksBridge } from "./bridge";
 import {
   type GitHubPR,
   type GitHubPulse,
@@ -23,7 +23,20 @@ import {
   safeGitHubUrl,
   shortRepo,
 } from "./github";
-import type { OrbitCard } from "./orbit";
+/** Legacy read-only shape kept while Orbit cards are phased out. */
+export interface OrbitCard {
+  id: string;
+  title: string;
+  column: "afazer" | "esperando" | "precisa" | "feito" | "nao";
+  done: boolean;
+  clientName?: string;
+  dueOn?: string | null;
+  dueTime?: string | null;
+  overdue?: boolean;
+  moveToken?: string;
+  notes?: string;
+}
+
 import { matchesSearch } from "./painel";
 import {
   bucketFor,

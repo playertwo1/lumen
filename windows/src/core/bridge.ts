@@ -5,18 +5,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import type { Settings } from "./state";
 import type { RecapHistory, RecapPrefs } from "../recap/summary";
-import type { SpotifyState } from "./spotify";
-import type { LyricLine, MusicState } from "./music";
-import type { UpdateStatus } from "./update";
-import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
-import type { CotasOpenUsage } from "./openusage-cotas";
-import type { AvisosIslandView, AvisosSettingsView } from "./avisos-windows";
+import { type AgentUsageSnapshot, syntheticAgentUsage } from "./agent-usage";
 import type { EstadoSilencio } from "./atencao";
-import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
 import type { ChatProprioView } from "./chat-proprio";
 import type { LaunchAgent, LaunchAgentStatus, LaunchResult } from "./launch";
+import type { CotasOpenUsage } from "./openusage-cotas";
+import type { Settings } from "./state";
 import type {
   BulkRescheduleEntry,
   ConfirmProposalInput,
@@ -28,7 +23,9 @@ import type {
   UndoCompleteOutcome,
   UpdateTaskInput,
 } from "./tasks";
-import { syntheticAgentUsage, type AgentUsageSnapshot } from "./agent-usage";
+import type { UpdateStatus } from "./update";
+import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
+import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
 
 export interface OpenPromiseSummary {
   id: string;
@@ -531,12 +528,8 @@ export const Bridge = {
   openHubPalette: () => call<void>("open_hub_palette"),
 
   triggerShortcut: (
-    action: "openMeuDia" | "clipboardHistory" | "openPalette" | "openChat",
+    action: "openMeuDia" | "clipboardHistory" | "openPalette",
   ) => call<void>("trigger_shortcut", { action }),
-
-  /** Abre o chat do Lumen com um rascunho pré-preenchido no campo (nunca envia sozinho). */
-  openChatWithPrompt: (prompt: string) =>
-    callOrThrow<void>("open_chat_with_prompt", { prompt }),
 
   /** Writes to %LOCALAPPDATA%\Coucou\coucou.log, next to the Rust lines. */
   log: (message: string) => call<void>("log_line", { message }),
@@ -827,9 +820,6 @@ export const Bridge = {
   /** Tray → Pause. Stops the integration pollers, not just the island. */
   setPaused: (paused: boolean) => call<void>("set_paused", { paused }),
 
-  /** Hub → Ajudantes → "Rodar agora": dispara uma rodada imediata dos ajudantes em segundo plano. */
-  ajudantesRodarAgora: () => callOrThrow<void>("ajudantes_rodar_agora"),
-
   // ── Global shortcuts ──────────────────────────────────────────────────────
   /** How each global shortcut went when Rust last registered them. */
   shortcutsStatus: () => call<ShortcutsReport>("shortcuts_status"),
@@ -855,205 +845,12 @@ export const Bridge = {
   /** Opens the folder of the image saved last. */
   recapRevealSaved: () => call<void>("recap_reveal_saved"),
 
-  // ── Mochi on the desktop (src-tauri/src/desktop.rs) ───────────────────────
-  desktopInfo: () => call<DesktopInfo>("desktop_mochi_info"),
-  /** Dragged out of the island: (x, y) is the pointer in island-window coordinates. */
-  desktopPickUp: (x: number, y: number) =>
-    call<boolean>("desktop_mochi_pick_up", { x, y }),
-  /** Linux: the pointer moved during that drag (Windows carries him from Rust). */
-  desktopCarry: (x: number, y: number) =>
-    call<void>("desktop_mochi_carry", { x, y }),
-  desktopCarryEnd: (x: number, y: number) =>
-    call<void>("desktop_mochi_carry_end", { x, y }),
-  /** A drag started on the desktop Mochi; resolves to his top-left corner. */
-  desktopDragBegin: () =>
-    call<[number, number] | null>("desktop_mochi_drag_begin"),
-  /** From the island to his spot. False: no spot on any connected display.
-   *  `anywhere`: the first-visit corner then, rather than staying home. */
-  desktopFlyOut: (anywhere = false) =>
-    call<boolean>("desktop_mochi_fly_out", { anywhere }),
-  /** To the island, then hidden. `forget`: he lives in the island again. */
-  desktopFlyHome: (forget: boolean) =>
-    call<boolean>("desktop_mochi_fly_home", { forget }),
-  /** Asleep, the cursor poll stops. */
-  desktopSetAsleep: (asleep: boolean) =>
-    call<void>("desktop_mochi_set_asleep", { asleep }),
-  /** Keyboard / single-pointer step or corner move for the desktop companion. */
-  desktopMoveStep: (dx: number, dy: number, corner?: string) =>
-    call<[number, number] | null>("desktop_mochi_move_step", {
-      dx,
-      dy,
-      corner: corner ?? null,
-    }),
-  /** Expands or restores the desktop companion window bounds for its action popover. */
-  desktopSetPopoverOpen: (open: boolean) =>
-    call<{
-      companionX: number;
-      companionY: number;
-      popoverSide: "left" | "right";
-    } | null>("desktop_mochi_set_popover_open", { open }),
-
-  // ── Spotify (src-tauri/src/spotify.rs) ────────────────────────────────────
-  /** Reads the player again (the card came on screen) and reports it. */
-  spotifyRefresh: () => call<SpotifyState | null>("spotify_refresh"),
-  /** True when Spotify took it. `value`: seconds for seek, 0/1 for shuffle and repeat, 0…100 for volume. */
-  spotifyControl: (action: SpotifyAction, value?: number) =>
-    call<boolean>("spotify_control", { action, value: value ?? null }),
-  /** Brings Spotify forward or starts it; without it, its download page. */
-  spotifyOpen: () => call<boolean>("spotify_open"),
   /** The "Note an idea" shortcut: starts the one-voice note, or stops it. */
   noteIdea: () => call<void>("notes_idea"),
-  voiceCommand: () => call<void>("voice_command"),
-  /** Whether there is a Spotify to launch (Settings). */
-  spotifyInstalled: () => call<boolean>("spotify_installed"),
-
-  // ── Avisos do Windows (src-tauri/src/avisos_windows) ──────────────────────
-  /** A lista da ilha, pedida uma vez ao começar (depois vem o evento "avisos-windows"). Só a ilha. */
-  avisosWindowsIsland: () => call<AvisosIslandView>("avisos_windows_island"),
-  /** As escolhas e os apps, para os Ajustes. */
-  avisosWindowsSettings: () =>
-    call<AvisosSettingsView>("avisos_windows_settings"),
-  /** O botão "Permitir": o Windows pergunta (ou, se já negou, abre a página de privacidade). */
-  avisosWindowsRequestAccess: () =>
-    callOrThrow<void>("avisos_windows_request_access"),
-  avisosWindowsOpenPrivacy: () => call<void>("avisos_windows_open_privacy"),
-  avisosWindowsSetOptions: (enabled: boolean, skipCovered: boolean) =>
-    callOrThrow<void>("avisos_windows_set_options", { enabled, skipCovered }),
-  avisosWindowsSetApp: (app: string, on: boolean) =>
-    callOrThrow<void>("avisos_windows_set_app", { app, on }),
-  /** O "x" de um aviso; id vazio limpa todos. */
-  avisosWindowsDismiss: (id: string) =>
-    call<void>("avisos_windows_dismiss", { id }),
-  /** "Copiar código": só no clique. */
-  avisosWindowsCopy: (text: string) =>
-    call<boolean>("avisos_windows_copy", { text }),
   /** Tela bloqueada, apresentação, tela cheia ou "não perturbe", na hora em que se pergunta. */
   quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
   /** O silêncio do dono (J6: 22h às 7h por padrão) vale agora? `null` quando não deu para perguntar. */
   proativoEmSilencio: () => call<boolean>("proativo_em_silencio"),
-  /** AP03: situação da observação supervisionada e desde quando. Nunca o que foi lido. */
-  proativoObservacao: () =>
-    call<{ situacao: "observando" | "pausada" | "encerrada"; desdeMs: number }>(
-      "proativo_observacao",
-    ),
-  /** AP03: o clique do indicador da ilha. Encerra a observação e toda leitura contextual. */
-  proativoObservacaoEncerrar: () =>
-    call<{ situacao: "observando" | "pausada" | "encerrada"; desdeMs: number }>(
-      "proativo_observacao_encerrar",
-    ),
-  /** AP03: revalida o clique em "Abrir pauta" no backend antes de abrir a agenda do Hub. */
-  proativoObservacaoAbrirPauta: async (ofertaId: string): Promise<void> => {
-    if (!IS_TAURI) return;
-    await invoke<void>("proativo_observacao_abrir_pauta", { ofertaId });
-  },
-  /** Registra um resultado opaco (nunca texto livre) no registro local do Rust. */
-  proativoRegistrar: (
-    alertType: string,
-    outcome: "mostrou" | "clicou" | "dispensou" | "pulou" | "calou" | "adiou",
-    targetHash?: string | null,
-    snoozeMs?: number | null,
-  ) =>
-    call<void>("proativo_registrar", {
-      alertType,
-      outcome,
-      targetHash: targetHash ?? null,
-      ...(snoozeMs != null ? { snoozeMs } : {}),
-    }),
-  /** Lista promessas em aberto (WhatsApp e e-mail) sem trechos de conversa, acessível à ilha e ao Hub. */
-  proativoOpenPromisesSummary: (showNames = false) =>
-    call<OpenPromiseSummary[]>("proativo_open_promises_summary", {
-      showNames,
-    }),
-  /** Confere a política adaptativa antes de abrir uma fala e se há aviso único de pausa automática. */
-  proativoPodeAvisar: (alertType: string, targetHash?: string | null) =>
-    call<{ allowed: boolean; resumeNotice: boolean; muted?: boolean }>(
-      "proativo_pode_avisar",
-      {
-        alertType,
-        ...(targetHash != null ? { targetHash } : {}),
-      },
-    ),
-  /** Lista regras ativas (manuais e aprendidas) para Ajustes → Ilha. */
-  proativoRegras: () =>
-    call<
-      {
-        id: string;
-        kind: "mute" | "backoff" | "autoPause" | "snooze";
-        alertType?: string;
-        untilMs?: number;
-        description: string;
-      }[]
-    >("proativo_regras"),
-  /** Resumo local dos últimos 7 dias por tipo de alerta (somente leitura, sem PII). */
-  proativoOutcomeSummary7d: () =>
-    call<{
-      fromDay: string;
-      toDay: string;
-      totals: {
-        mostrou: number;
-        clicou: number;
-        dispensou: number;
-        adiou: number;
-        pulou: number;
-        calou: number;
-      };
-      byType: Record<
-        string,
-        {
-          mostrou: number;
-          clicou: number;
-          dispensou: number;
-          adiou: number;
-          pulou: number;
-          calou: number;
-        }
-      >;
-    }>("proativo_outcome_summary_7d"),
-  /** Apaga uma regra ativa em Ajustes e devolve a lista atualizada. */
-  proativoApagarRegra: (id: string) =>
-    call<
-      {
-        id: string;
-        kind: "mute" | "backoff" | "autoPause" | "snooze";
-        alertType?: string;
-        untilMs?: number;
-        description: string;
-      }[]
-    >("proativo_apagar_regra", { id }),
-  /** Encerra a pausa automática global e restaura os avisos proativos. */
-  proativoReligar: () => call<unknown>("proativo_religar"),
-  /** O resumo/bom-dia já foi entregue neste dia (`aaaa-mm-dd`) pelo broker Rust? */
-  proativoBriefingEntregue: (day: string) =>
-    call<boolean>("proativo_briefing_entregue", { day }),
-  /** Registra no broker Rust que o bom-dia foi exibido neste dia (`aaaa-mm-dd`). */
-  proativoMarcarBriefing: (day: string) =>
-    call<void>("proativo_marcar_briefing", { day }),
-  /** Confirma ao broker Rust se o aviso `proativo-aviso` foi exibido, silenciado ou suprimido. */
-  proativoConfirmarEntrega: (
-    deliveryId: string,
-    status: "displayed" | "suppressed" | "muted",
-  ) => call<void>("proativo_confirmar_entrega", { deliveryId, status }),
-  // ── Player de música de qualquer app (src-tauri/src/music.rs) ──────────────
-  /** Lê a sessão atual de novo (o cartão apareceu) e avisa. */
-  musicRefresh: () => call<MusicState | null>("music_refresh"),
-  /** `seek`: segundos. True quando o player aceitou. */
-  musicControl: (
-    action: "playPause" | "next" | "previous" | "seek",
-    value?: number,
-  ) => call<boolean>("music_control", { action, value: value ?? null }),
-  /** A letra sincronizada (disco ou LRCLIB). Só com "Mostrar letra" ligado; sem isso, nada vai à rede. */
-  musicLyrics: (
-    artist: string,
-    title: string,
-    album: string,
-    duration: number,
-  ) =>
-    call<{ lines: LyricLine[] } | null>("music_lyrics", {
-      artist,
-      title,
-      album,
-      duration,
-    }),
 
   // ── Perfis por app (src-tauri/src/app_profiles.rs) ─────────────────────────
   /** Os apps com janela aberta e os que passaram pela frente há pouco, para escolher com cliques. */
@@ -1241,15 +1038,6 @@ export interface ShortcutsReport {
   }[];
   /** Reason no global shortcuts could be registered, when blocked. */
   blocked: string | null;
-}
-
-/** How the desktop Mochi's window works here (platform::DesktopMode). */
-export type DesktopMode = "poll" | "window" | "layer" | "off";
-
-export interface DesktopInfo {
-  mode: DesktopMode;
-  /** He was on the desktop when the app last quit. */
-  onDesktop: boolean;
 }
 
 /** Broadcasts an event to all open windows. Never throws. */
@@ -1568,26 +1356,6 @@ export interface GoogleStatus {
   lastBackupError: string | null;
 }
 
-export interface GoogleBackupStatus {
-  driveFolder: string;
-  fileId: string;
-  createdAt: string;
-  createdAtMs: number;
-  sha256: string;
-  notesCount: number;
-  tasksIncluded: boolean;
-}
-
-export interface GoogleRestoreSummary {
-  backupCreatedAt: string;
-  sha256: string;
-  tasksRestored: boolean;
-  notesRestored: number;
-  personasRestored: boolean;
-  settingsRestored: boolean;
-  safetySnapshot: string;
-}
-
 export interface GoogleCalendarEvent {
   id: string;
   summary: string;
@@ -1638,11 +1406,6 @@ export const GoogleBridge = {
     callOrThrow<GoogleStatus>("google_clear_client_config"),
   signIn: () => callOrThrow<GoogleStatus>("google_sign_in"),
   signOut: () => callOrThrow<GoogleStatus>("google_sign_out"),
-  setWeeklyBackup: (enabled: boolean) =>
-    callOrThrow<GoogleStatus>("google_set_weekly_backup", { enabled }),
-  backupNow: () => callOrThrow<GoogleBackupStatus>("google_backup_now"),
-  restoreBackup: () =>
-    callOrThrow<GoogleRestoreSummary>("google_restore_backup"),
   agendaSnapshot: (opts?: { timeMin?: string; timeMax?: string }) =>
     callOrThrow<GoogleAgendaSnapshot>("google_agenda_snapshot", {
       timeMin: opts?.timeMin ?? null,

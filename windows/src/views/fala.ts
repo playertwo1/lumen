@@ -135,10 +135,6 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       Falas.menosDisso();
       return actions.collapse();
     }
-    if (acao === "religar") {
-      Falas.religar();
-      return actions.collapse();
-    }
     if (acao === "confirmarAcao") {
       if (confirming) return;
       const version = Falas.version;
@@ -172,7 +168,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
           tasks: () => actions.openPainelAt("dia"),
           agenda: () => actions.setView("agenda"),
           vigia: () => {
-            actions.openSettingsWindow("vigia");
+            actions.openSettingsWindow("avisos");
             actions.collapse();
           },
           integrations: () => {

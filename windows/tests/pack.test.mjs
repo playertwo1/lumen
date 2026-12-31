@@ -72,7 +72,7 @@ describe("pack.mjs bundle safety", () => {
   });
 });
 
-describe("CI cargo cache and agent-desktop integrity guards", () => {
+describe("CI cargo cache guards", () => {
   it("uses pinned Swatinem/rust-cache with workspaces: windows and distinct shared-key across workflows", () => {
     const workflows = [
       { file: ".github/workflows/windows.yml", expectedCount: 1 },
@@ -119,32 +119,35 @@ describe("CI cargo cache and agent-desktop integrity guards", () => {
     assert.equal(totalBlocks, 5);
   });
 
-  it("verifies agent-desktop.exe SHA-256 before calling Get-VersaoDoExe", () => {
-    const script = readFileSync(
-      join(windowsRoot, "scripts", "fetch-agent-desktop.ps1"),
-      "utf8",
+  it("keeps bundle.resources free of agent-desktop and firefox and ensures non-target resources exist", () => {
+    const conf = JSON.parse(
+      readFileSync(
+        join(windowsRoot, "src-tauri", "tauri.windows.conf.json"),
+        "utf8",
+      ),
     );
-    assert.match(script, /\$Sha256Esperado\s*=\s*'[0-9a-f]{64}'/);
-    assert.match(script, /\$Sha256ExeEsperado\s*=\s*'[0-9a-f]{64}'/);
-    assert.match(script, /\$Sha256LicencaEsperado\s*=\s*'[0-9a-f]{64}'/);
-
-    const hashCheckIdx = script.indexOf("Test-Sha256 $Exe $Sha256ExeEsperado");
-    const execCheckIdx = script.indexOf("(Get-VersaoDoExe $Exe)");
-    assert.ok(hashCheckIdx > 0, "must check SHA-256 of existing exe");
-    assert.ok(
-      execCheckIdx > hashCheckIdx,
-      "must hash existing exe before executing it",
-    );
-
-    const extractedHashIdx = script.indexOf("$hashExe -ne $Sha256ExeEsperado");
-    const copyExeIdx = script.indexOf(
-      "Copy-Item -LiteralPath $achado.FullName -Destination $Exe",
-    );
-    assert.ok(extractedHashIdx > 0, "must check SHA-256 of extracted exe");
-    assert.ok(
-      copyExeIdx > extractedHashIdx,
-      "must verify extracted exe SHA-256 before copying",
-    );
+    const resources = conf.bundle?.resources ?? {};
+    for (const [src, dst] of Object.entries(resources)) {
+      const combined = `${src} ${dst}`.toLowerCase();
+      assert.equal(
+        combined.includes("agent-desktop"),
+        false,
+        `bundle.resources must not reference agent-desktop: ${src} -> ${dst}`,
+      );
+      assert.equal(
+        combined.includes("firefox"),
+        false,
+        `bundle.resources must not reference firefox: ${src} -> ${dst}`,
+      );
+      if (!src.includes("target/")) {
+        const absPath = resolve(windowsRoot, "src-tauri", src);
+        assert.equal(
+          existsSync(absPath),
+          true,
+          `bundle.resources entry missing on disk: ${src} (${absPath})`,
+        );
+      }
+    }
   });
 
   it("declares timeout-minutes on every job across all workflows", () => {

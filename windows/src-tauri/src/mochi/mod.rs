@@ -206,6 +206,7 @@ pub enum ToolDispatchOutcome {
 /// Resultado da execução desacompanhada (rotinas agendadas e por vigia):
 /// executa imediatamente quando `Ready`, ou devolve `NeedsApproval` sem bloquear no pipe ao vivo.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(dead_code)]
 pub(crate) enum UnattendedToolOutcome {
     Executed(ToolExecutionOutcome),
     NeedsApproval {
@@ -217,17 +218,20 @@ pub(crate) enum UnattendedToolOutcome {
 /// Solicitante sem bloqueio para execuções desacompanhadas: nunca fala com `crate::pipe`.
 /// Se `PermissionEngine::authorize_with_guard` ainda precisar de clique (ex.: `alwaysAllow`
 /// revogado entre o `preflight` e a autorização), registra o pedido e devolve `NoResponse`.
+#[allow(dead_code)]
 struct NoLivePromptRequester {
     prompted: AtomicBool,
 }
 
 impl NoLivePromptRequester {
+    #[allow(dead_code)]
     fn new() -> Self {
         Self {
             prompted: AtomicBool::new(false),
         }
     }
 
+    #[allow(dead_code)]
     fn was_prompted(&self) -> bool {
         self.prompted.load(Ordering::SeqCst)
     }
@@ -363,7 +367,7 @@ impl MochiRuntime {
 
     /// Informa se a execução está bloqueada pela pausa global ou do contexto.
     pub fn is_paused(&self, ctx: &ToolContext) -> bool {
-        ctx.paused || crate::proativo::pausa_global_ativa()
+        ctx.paused || crate::pausa_global::is_paused()
     }
 
     /// Inicia o rastreamento de uma execução cancelável e devolve `(run_id, cancel_rx)`.
@@ -498,6 +502,7 @@ impl MochiRuntime {
     }
 
     /// J14.2: há um cartão esperando o clique do dono. Quem fala não aprova: a voz só consulta isto.
+    #[allow(dead_code)]
     pub fn has_pending_approval(&self) -> bool {
         let active_pending = self
             .active_run
@@ -717,7 +722,6 @@ impl MochiRuntime {
     }
 
     fn cancel_execution_internal(&self, app: Option<&AppHandle>, silent: bool) -> bool {
-        crate::computer_use::acao::esquecer_plano();
         crate::chat_proprio::clear_queue();
         let taken = {
             let mut guard = self
@@ -1009,16 +1013,6 @@ impl MochiRuntime {
             }
         };
 
-        // "Aprovar o plano uma vez" (Controle do PC): o clique no cartão vale para as ações seguintes da tarefa.
-        if tool.id == crate::computer_use::acao::ID
-            && matches!(
-                permit.decision(),
-                PermissionDecision::AllowedOnce | PermissionDecision::AllowedAlways
-            )
-        {
-            crate::computer_use::acao::marcar_plano_aprovado_se_configurado();
-        }
-
         if let Some(obs) = observer {
             obs.on_executing(tool.id);
         }
@@ -1224,6 +1218,7 @@ impl MochiRuntime {
     ///   com solicitante sem pipe;
     /// - ferramentas que exigem confirmação explícita (`Medium` sem `alwaysAllow` ou `High`)
     ///   devolvem `UnattendedToolOutcome::NeedsApproval` imediatamente, sem bloquear em `crate::pipe`.
+    #[allow(dead_code)]
     pub(crate) async fn invoke_tool_unattended(
         &self,
         tool_id: &str,
@@ -1282,6 +1277,7 @@ impl MochiRuntime {
     }
 
     /// Executa a ferramenta usando `TauriApprovalRequester` conectado ao `AppHandle` para confirmações.
+    #[allow(dead_code)]
     pub async fn invoke_tool_with_app(
         &self,
         app: &tauri::AppHandle,
@@ -1327,6 +1323,7 @@ impl MochiRuntime {
 }
 
 /// Cria um solicitante de aprovação conectado à ilha e às notificações do `AppHandle`.
+#[allow(dead_code)]
 pub fn approval_requester(app: &tauri::AppHandle) -> TauriApprovalRequester {
     TauriApprovalRequester::new(app.clone())
 }
@@ -3220,7 +3217,7 @@ mod tests {
 
     #[test]
     fn is_paused_returns_true_when_silencio_pausa_global_is_on() {
-        let _guard = crate::proativo::pausa_global_test_guard();
+        let _guard = crate::pausa_global::pausa_global_test_guard();
         let path = std::env::temp_dir().join(format!(
             "lumen-is-paused-silencio-{}.json",
             std::process::id()
@@ -3232,7 +3229,7 @@ mod tests {
         assert!(!ctx.paused);
         assert!(!runtime.is_paused(&ctx));
 
-        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        crate::avisos::silencio::definir_pausa_global_em_memoria_para_teste(true);
         assert!(runtime.is_paused(&ctx));
     }
 }

@@ -297,6 +297,8 @@ export interface MailCardData {
   mode?: MailCraftMode;
   unread: number;
   messages: MailMessage[];
+  /** Mensagens novas do Gmail (aviso de e-mail novo), com o MailCraft ou não. */
+  novas?: MailMessage[];
   shown: number;
   maxShown: number;
   error?: string | null;

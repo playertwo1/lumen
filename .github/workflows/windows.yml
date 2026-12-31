@@ -77,13 +77,7 @@ jobs:
         run: python ../scripts/pre-commit-check.py --all-files --only-privacy-and-versions
 
       - name: Build the hook for Rust tests
-        run: cargo build --release -p coucou-hook -p lumen-firefox-host
-
-      # The installer carries the Agent Desktop 1.4.1 (Apache-2.0), and the
-      # Tauri build script checks that its resources exist. The script checks the SHA-256.
-      - name: Fetch the Agent Desktop for the installer
-        shell: pwsh
-        run: ./scripts/fetch-agent-desktop.ps1
+        run: cargo build --release -p coucou-hook
 
       - name: Test the app
         run: npm test
@@ -131,7 +125,7 @@ jobs:
           )
 
           cargo_lock = tomllib.loads(Path("Cargo.lock").read_text(encoding="utf-8"))
-          cargo_lock_versions = {"coucou": None, "coucou-hook": None, "lumen-firefox-host": None}
+          cargo_lock_versions = {"coucou": None, "coucou-hook": None}
           for entry in cargo_lock.get("package", []):
               if isinstance(entry, dict) and entry.get("name") in cargo_lock_versions:
                   cargo_lock_versions[entry["name"]] = entry.get("version")
@@ -144,7 +138,6 @@ jobs:
               ("Cargo.toml", cargo_ver),
               ("Cargo.lock (coucou)", cargo_lock_versions["coucou"]),
               ("Cargo.lock (coucou-hook)", cargo_lock_versions["coucou-hook"]),
-              ("Cargo.lock (lumen-firefox-host)", cargo_lock_versions["lumen-firefox-host"]),
           ]
           print("tag=" + tag + " " + " ".join(f"{name}={ver}" for name, ver in checks))
 

@@ -233,11 +233,11 @@ test("Anotador permite criar nota em texto e enviar comentário para personas", 
 test("resolvePersonaAvatar converte asset://characters e bloqueia esquemas inseguros", () => {
   assert.equal(
     resolvePersonaAvatar("asset://characters/socio_tecnico.png"),
-    "/characters/socio_tecnico.png",
+    "/characters/socio_tecnico.webp",
   );
   assert.equal(
     resolvePersonaAvatar("  /characters/curador.png  "),
-    "/characters/curador.png",
+    "/characters/curador.webp",
   );
   assert.equal(
     resolvePersonaAvatar("https://example.com/a.png"),
@@ -369,7 +369,9 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
   // Comentário exibe <img> resolvido para /characters/... e faz fallback para inicial no onerror.
   const commentImg = page
     .find("img")
-    .find((img) => img.getAttribute("src") === "/characters/socio_tecnico.png");
+    .find(
+      (img) => img.getAttribute("src") === "/characters/socio_tecnico.webp",
+    );
   assert.ok(
     commentImg,
     "comentário deve renderizar <img> com caminho resolvido",
@@ -389,7 +391,9 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
     .fire("click");
   const cardImg = page
     .find("img")
-    .find((img) => img.getAttribute("src") === "/characters/socio_tecnico.png");
+    .find(
+      (img) => img.getAttribute("src") === "/characters/socio_tecnico.webp",
+    );
   assert.ok(cardImg, "card da persona deve renderizar avatar <img>");
   assert.match(page.textContent, /Qual gargalo vamos destravar hoje\?/);
   assert.match(page.textContent, /Valide rollback antes\./);
@@ -436,8 +440,7 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
     .find("textarea")
     .find(
       (ta) =>
-        ta.getAttribute("placeholder") ===
-        "Cole o texto de uma ou mais personas em JSON ou YAML",
+        ta.getAttribute("placeholder") === "Cole aqui o texto das personas",
     );
   assert.ok(importArea, "textarea deve usar placeholder em linguagem simples");
   assert.equal(
@@ -457,7 +460,7 @@ test("Avatares com fallback onerror, exibição de firstMessage/mesExample e flu
   );
   const adbBtn = page
     .find("button")
-    .find((b) => b.textContent === "Sincronizar do celular (ADB)");
+    .find((b) => b.textContent === "Sincronizar do celular por cabo");
   adbBtn.fire("click");
   const syncingBtn = page
     .find("button")
@@ -646,7 +649,7 @@ test("Gerenciador de personas exibe ordem limpa, omite exemplo sintético/QwenPa
   const textarea = detailEl.querySelector(".notes-import-textarea");
   assert.equal(
     textarea.getAttribute("placeholder"),
-    "Cole o texto de uma ou mais personas em JSON ou YAML",
+    "Cole aqui o texto das personas",
   );
   assert.doesNotMatch(textarea.getAttribute("placeholder"), /QwenPaw|---/);
 
@@ -744,7 +747,7 @@ test("Gerenciador de personas exibe ordem limpa, omite exemplo sintético/QwenPa
   pasteBox.fire("input");
   page
     .find("button")
-    .find((b) => b.textContent === "Importar JSON/YAML")
+    .find((b) => b.textContent === "Importar personas")
     .fire("click");
   await flush();
   assert.equal(importedRaw, "name: Nova");

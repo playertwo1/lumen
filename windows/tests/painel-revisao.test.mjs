@@ -20,8 +20,6 @@ const { State } = await import("../src/core/state.ts");
 const { WhatsApp } = await import("../src/core/whatsapp.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { avisosPage } = await import("../src/hub/pages/avisos.ts");
-const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
-const { vigiaPage } = await import("../src/hub/pages/vigia.ts");
 const flush = () => new Promise((resolve) => setTimeout(resolve, 10));
 const originalInvoke = internals.invoke;
 setLanguage("pt-BR");
@@ -237,7 +235,7 @@ test("o corpo do e-mail que falhou não é pedido de novo a cada leitura", async
   assert.equal(details, after, "não tenta de novo a cada ciclo");
 });
 
-test("Hub: avisos, rotinas e vigia largam o ouvinte do evento ao sair", async () => {
+test("Hub: avisos larga o ouvinte do evento ao sair", async () => {
   const unlistened = [];
   internals.invoke = async (cmd, args) => {
     if (cmd === "plugin:event|unlisten") {
@@ -252,11 +250,7 @@ test("Hub: avisos, rotinas e vigia largam o ouvinte do evento ao sair", async ()
       unlistened.push(event);
     },
   };
-  const pages = [
-    [avisosPage, "proativo-changed"],
-    [rotinasPage, "rotinas-changed"],
-    [vigiaPage, "vigia-changed"],
-  ];
+  const pages = [[avisosPage, "proativo-changed"]];
   for (const [open, event] of pages) {
     const ctx = { hero: () => root(), status: {}, navigate() {} };
     const opening = open(root(), ctx);

@@ -20,6 +20,24 @@
           "detail": {
             "pt-BR": "Escolha de quais fontes o Lumen aprende e esqueça por pessoa, assunto ou período."
           }
+        },
+        {
+          "icon": "bell",
+          "title": {
+            "pt-BR": "E-mail novo na hora"
+          },
+          "detail": {
+            "pt-BR": "Aviso na ilha de quem escreveu no Gmail, mesmo com o MailCraft fechado."
+          }
+        },
+        {
+          "icon": "keyboard",
+          "title": {
+            "pt-BR": "Lixeira nas anotações"
+          },
+          "detail": {
+            "pt-BR": "Nota apagada fica 30 dias na Lixeira, com Desfazer e Ctrl+Z."
+          }
         }
       ]
     },

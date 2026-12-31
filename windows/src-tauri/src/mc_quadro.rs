@@ -11,8 +11,8 @@ use std::sync::{Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 use tauri::WebviewWindow;
 
-use crate::ajudantes::config::{limpar_repo, RepoConfig};
 use crate::github_triagem::{Checks, EstadoPr, PrTriagem};
+use crate::repos_config::{limpar_repo, RepoConfig};
 use crate::tasks::store::write_atomic;
 
 pub const SCHEMA_VERSION: u32 = 1;

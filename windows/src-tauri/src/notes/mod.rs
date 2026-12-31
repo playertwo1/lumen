@@ -509,8 +509,9 @@ pub fn para_anexo(app: &AppHandle, id: &str) -> Option<(String, String)> {
 }
 
 /// Busca local e somente leitura nas notas em memória (por título, resumo, pontos ou falas).
+#[allow(dead_code)]
 pub fn buscar_titulos_em_notas(notes: &[Note], query: &str, limite: usize) -> Vec<String> {
-    let needle = crate::voice_control::normalize_utterance(query);
+    let needle = crate::text_fold::normalize_utterance(query);
     if needle.is_empty() || limite == 0 {
         return Vec::new();
     }
@@ -519,16 +520,16 @@ pub fn buscar_titulos_em_notas(notes: &[Note], query: &str, limite: usize) -> Ve
     ordenadas
         .into_iter()
         .filter(|n| {
-            crate::voice_control::normalize_utterance(&n.title).contains(&needle)
+            crate::text_fold::normalize_utterance(&n.title).contains(&needle)
                 || n.summary
                     .as_deref()
-                    .is_some_and(|s| crate::voice_control::normalize_utterance(s).contains(&needle))
+                    .is_some_and(|s| crate::text_fold::normalize_utterance(s).contains(&needle))
                 || n.key_points
                     .iter()
-                    .any(|p| crate::voice_control::normalize_utterance(p).contains(&needle))
+                    .any(|p| crate::text_fold::normalize_utterance(p).contains(&needle))
                 || n.lines
                     .iter()
-                    .any(|l| crate::voice_control::normalize_utterance(&l.text).contains(&needle))
+                    .any(|l| crate::text_fold::normalize_utterance(&l.text).contains(&needle))
         })
         .take(limite)
         .map(|n| n.title.clone())
@@ -536,6 +537,7 @@ pub fn buscar_titulos_em_notas(notes: &[Note], query: &str, limite: usize) -> Ve
 }
 
 /// Busca notas locais pelo termo pedido por voz, sem rede nem LLM.
+#[allow(dead_code)]
 pub fn buscar_locais(app: &AppHandle, query: &str, limite: usize) -> Vec<String> {
     let Some(taker) = get(app) else {
         return Vec::new();
@@ -552,6 +554,7 @@ pub fn is_recording(app: &AppHandle) -> bool {
     get(app).is_some_and(|n| n.recording.lock_or_recover().is_some())
 }
 
+#[allow(dead_code)]
 pub fn ensure_idle_for_restore(app: &AppHandle) -> Result<(), String> {
     let Some(taker) = get(app) else {
         return Ok(());
@@ -570,6 +573,7 @@ pub fn ensure_idle_for_restore(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(dead_code)]
 pub fn reload_from_disk(app: &AppHandle) -> Result<(), String> {
     ensure_idle_for_restore(app)?;
     let Some(taker) = get(app) else {
@@ -1607,10 +1611,8 @@ fn process(app: &AppHandle, id: &str) {
         if engine != SummaryEngine::Off {
             summarize(app, id, None, None);
         }
-        // Libera `working` logo após `summarize()` (ou quando `SummaryEngine::Off` pula o resumo)
-        // e acorda o agendador único do Vigia para avaliar pós-reuniões adiadas imediatamente.
+        // Libera `working` logo após `summarize()` (ou quando `SummaryEngine::Off` pula o resumo).
         drop(working);
-        crate::vigia::agendador::wake(app);
         maybe_generate_auto_comments(app, id, false);
         let title = taker.note(id).map(|n| n.title).unwrap_or_default();
         pill::announce(
@@ -1623,7 +1625,6 @@ fn process(app: &AppHandle, id: &str) {
         );
     } else {
         drop(working);
-        crate::vigia::agendador::wake(app);
     }
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", id);
 }

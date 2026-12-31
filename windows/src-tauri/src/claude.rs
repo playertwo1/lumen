@@ -245,6 +245,7 @@ pub async fn complete(
 
 /// One turn of « OK Coucou »'s conversation with tools: the API's whole answer
 /// (content blocks and stop_reason).
+#[allow(dead_code)]
 pub async fn voice_turn(
     model: &str,
     system: &str,

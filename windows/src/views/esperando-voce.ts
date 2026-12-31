@@ -22,9 +22,8 @@ import {
   type PreparedActionView,
   type SourceFilter,
 } from "../core/esperando-voce";
-import { Bridge } from "../core/bridge";
 import { alertBanner, fieldErrorSlot, statusBanner } from "../core/live-region";
-import { nomeFerramenta } from "../core/rotinas-construtor";
+const nomeFerramenta = (id: string) => id;
 import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../core/snooze";
 import {
   createInlineEditorScope,
@@ -357,9 +356,9 @@ function buildActionCard(
   } else if (expired) {
     const expiredText =
       item.kind === "routine_step"
-        ? "Confirmação expirada após 24 horas. Execute a rotina novamente se quiser continuar."
+        ? "Confirmação expirada após 24 horas."
         : item.kind === "routine_recovery"
-          ? "Recuperação expirada após 24 horas. Execute a rotina manualmente se ainda precisar."
+          ? "Recuperação expirada após 24 horas."
           : "Rascunho expirado após 24 horas. Prepare um novo antes de continuar.";
     textBox.append(
       h("div", {
@@ -535,11 +534,6 @@ function buildActionCard(
         ...(busy ? { "aria-disabled": "true" } : {}),
         onclick: () => {
           if (busy) return;
-          void Bridge.proativoRegistrar(
-            "integracao",
-            "calou",
-            item.draftPreview ?? item.id,
-          );
           opts.onDismiss(item);
         },
       }) as HTMLButtonElement;

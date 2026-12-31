@@ -590,8 +590,6 @@ export interface PillState {
   voice: VoiceView | null;
   /** J14.3: o microfone da voz está aberto. */
   micOpen?: boolean;
-  /** O botão de voz da pílula que está ouvindo ("pc" ou "web"); só enquanto a fase é "locked". */
-  agente?: "pc" | "web" | null;
   /** Modo Comando automático ativo: editando texto selecionado por voz. */
   commandMode?: boolean;
   /** Nome do modo de ditado personalizado ativo nesta sessão. */

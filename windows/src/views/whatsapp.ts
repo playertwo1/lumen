@@ -9,18 +9,10 @@
 //
 // Built once and synced in place: the field keeps its draft and the keyboard while messages arrive.
 
-import { h, svg, clear, dot, scrollableRegion } from "./dom";
-import { liveBannerSlot } from "../core/live-region";
-import { ICONS } from "./icons";
-import { botaoCopiarCodigo } from "./copiar-codigo";
-import { pinToBottom } from "./stick-to-bottom";
 import { Bridge } from "../core/bridge";
+import { announce, liveBannerSlot } from "../core/live-region";
 import { State } from "../core/state";
 import {
-  SILENCE_OPTIONS,
-  WHATSAPP_GREEN,
-  WHATSAPP_ID,
-  WhatsApp,
   canSend,
   initials,
   keyAction,
@@ -29,14 +21,22 @@ import {
   linkLabel,
   preview,
   previewParts,
+  SILENCE_OPTIONS,
   sendErrorLabel,
   sendReply,
   silenceUntil,
   timeAgo,
   type WaConversation,
   type WaMessage,
+  WHATSAPP_GREEN,
+  WHATSAPP_ID,
+  WhatsApp,
 } from "../core/whatsapp";
 import { language, t, tl } from "../i18n/runtime";
+import { botaoCopiarCodigo } from "./copiar-codigo";
+import { clear, dot, h, scrollableRegion, svg } from "./dom";
+import { ICONS } from "./icons";
+import { pinToBottom } from "./stick-to-bottom";
 
 export interface WhatsAppCardHost {
   openSettings(): void;
@@ -183,6 +183,13 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
   let listKey = "";
   let markingRead = false;
   let convoKey = "";
+  /** Rascunho por conversa, só em memória: nunca em disco nem em log. */
+  const drafts = new Map<string, string>();
+  /** Guarda o que está no campo para a conversa; campo vazio apaga a entrada. */
+  function keepDraft(id: string) {
+    if (field.value.trim()) drafts.set(id, field.value);
+    else drafts.delete(id);
+  }
 
   /** Silenciar conversa pede um segundo clique; a escolha de tempo fica fechada ao trocar de conversa. */
   function resetSilence() {
@@ -197,6 +204,9 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     if (silenceChatBtn.dataset.armed !== "yes") {
       silenceChatBtn.dataset.armed = "yes";
       silenceChatBtn.textContent = "Confirmar: silenciar";
+      announce("Clique de novo para confirmar: silenciar esta conversa.", {
+        politeness: "polite",
+      });
       return;
     }
     resetSilence();
@@ -213,9 +223,11 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
       : undefined;
 
   function open(id: string) {
+    // Trocar direto de conversa, ou reabrir a mesma, também guarda o que estava no campo.
+    if (openChat != null) keepDraft(openChat);
     openChat = id;
     ignoring = null;
-    field.value = "";
+    field.value = drafts.get(id) ?? "";
     convoKey = "";
     resetSilence();
     void Bridge.whatsappOpen(id);
@@ -229,6 +241,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
   function close(restoreFocus = false) {
     const id = openChat;
     if (id == null) return;
+    keepDraft(id);
     void Bridge.whatsappClose(id);
     openChat = null;
     field.value = "";
@@ -255,7 +268,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
     const chat = openChat;
     const text = field.value;
     if (!chat) return;
-    await sendReply(
+    const sent = await sendReply(
       chat,
       text,
       () => openChat === chat && field.value === text,
@@ -265,6 +278,8 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
         syncSendButton();
       },
     );
+    // Enviado com sucesso: o rascunho guardado dessa conversa sai, mesmo se já houve troca de conversa.
+    if (sent && drafts.get(chat) === text) drafts.delete(chat);
     if (openChat === chat) field.focus();
   }
 
@@ -403,11 +418,24 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
       previousButton && document.activeElement === previousButton;
     clear(listBody);
     if (v.link.state !== "connected") {
+      const isConnecting = v.link.state === "connecting";
+      const isError =
+        v.link.state === "unreachable" ||
+        v.link.state === "failed" ||
+        v.link.state === "unauthorized" ||
+        v.link.state === "badUrl";
+      const statusClass = isConnecting
+        ? "int-status hub-state hub-state-loading hub-state-compact"
+        : isError
+          ? "int-status hub-state hub-state-error hub-state-compact"
+          : "int-status";
       listBody.append(
         h(
           "div",
-          { class: "int-status" },
-          dot(linkColor(v.link), 5),
+          { class: statusClass },
+          isConnecting
+            ? h("span", { class: "hub-state-spinner", "aria-hidden": "true" })
+            : dot(linkColor(v.link), 5),
           h("span", { class: "wa-status-text", text: linkLabel(v.link) }),
         ),
         h(
@@ -422,7 +450,10 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
       );
     } else if (v.conversations.length === 0) {
       listBody.append(
-        h("div", { class: "wa-empty", text: t("No new messages") }),
+        h("div", {
+          class: "wa-empty hub-state hub-state-empty hub-state-compact",
+          text: t("No new messages"),
+        }),
       );
     } else {
       listBody.append(
@@ -503,7 +534,7 @@ export function buildWhatsAppCard(host: WhatsAppCardHost): WhatsAppCard {
       note.textContent = sendErrorLabel(v.sendError);
       note.classList.add("err");
     } else {
-      note.textContent = "";
+      note.textContent = "Nada é enviado sem o seu clique.";
     }
     syncSendButton();
     if (changed) {

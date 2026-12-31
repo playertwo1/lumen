@@ -3,27 +3,25 @@
 // the deadline. A phase change lands on the pill: its sentence, a sound, and the island opens onto
 // it unless a card the user is in the middle of is already up.
 
-import { Bridge } from "../core/bridge";
-import { projectName } from "../core/launch";
-import { pillDefinition } from "../core/pills";
-import { Spotify, YTM_ID } from "../core/spotify";
 import {
   COUCOUDORO_ID,
   Coucoudoro,
+  type CoucoudoroEvent,
+  coucoudoroConfig,
+  entriesOfDay,
   FocusLog,
   IDLE_COUCOUDORO,
-  entriesOfDay,
   parseFocusLog,
-  coucoudoroConfig,
   pause as pauseSnap,
   remaining,
   resume as resumeSnap,
   start,
   stop,
   tick as tickSnap,
-  type CoucoudoroEvent,
 } from "../core/coucoudoro";
+import { projectName } from "../core/launch";
 import type { IslandViewName } from "../core/layout";
+import { pillDefinition } from "../core/pills";
 import { Sound } from "../core/sound";
 import { State } from "../core/state";
 import { brandText, t } from "../i18n/runtime";
@@ -94,18 +92,6 @@ export function saveNote(text: string) {
   last.note = line.slice(0, 280);
   saveLog();
   State.notify();
-}
-
-/** Work starts: the music of the YouTube Music pill plays; rest starts: it pauses. Only with that pill declared. */
-function focusMusic(event: CoucoudoroEvent) {
-  if (!State.settings.activeIntegrations.includes(YTM_ID)) return;
-  const s = Spotify.state;
-  if (event === "workStarts") {
-    if (!s.running) void Bridge.spotifyOpen();
-    else if (!s.playing) void Bridge.spotifyControl("playPause");
-  } else if (s.playing) {
-    void Bridge.spotifyControl("playPause");
-  }
 }
 
 export function registerCoucoudoro(island: CoucoudoroHost) {
@@ -231,7 +217,6 @@ function surface(event: CoucoudoroEvent | undefined, now: number) {
     });
     saveLog();
   }
-  focusMusic(event);
   Coucoudoro.noticeUntil = now + BANNER_MS;
   // Working keeps the pill's place beside the one in front, through rest as well as work.
   const { phase, paused } = Coucoudoro.snap;

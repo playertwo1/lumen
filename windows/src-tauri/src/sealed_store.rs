@@ -5,12 +5,24 @@
 // Layout em disco: `magic (8 bytes) | nonce (12 bytes) | texto cifrado + tag (16 bytes)`.
 // O `magic` também entra como dado autenticado (AAD) da cifra.
 // Nada daqui vai para log: nem texto em claro, nem chave, nem payload decifrado.
+// Também guarda `hash_id`, o id opaco de SHA-256 que o resto do app usa (é o único hash compartilhado).
 
 use ring::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM};
 use ring::rand::{SecureRandom, SystemRandom};
 
 /// Tamanho do nonce de 96 bits usado no AES-256-GCM.
 pub const NONCE_LEN: usize = ring::aead::NONCE_LEN;
+
+/// Id opaco e estável: prefixo, `-` e os 8 primeiros bytes (16 hex) do SHA-256 da semente.
+/// Não guarda a semente; serve para ids de avisos, fila e tela que não podem trazer texto do usuário.
+pub fn hash_id(prefix: &str, seed: &str) -> String {
+    let digest = ring::digest::digest(&ring::digest::SHA256, seed.as_bytes());
+    let hex: String = digest.as_ref()[..8]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("{prefix}-{hex}")
+}
 
 /// Cifra `plain` com AES-256-GCM, nonce aleatório novo de 12 bytes e `magic` como prefixo e AAD.
 pub fn seal(magic: &[u8; 8], key: &[u8; 32], plain: &[u8]) -> Option<Vec<u8>> {

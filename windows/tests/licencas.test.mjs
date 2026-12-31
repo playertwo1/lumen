@@ -151,7 +151,6 @@ test("Rust: toda dependência direta do app e dos executáveis está na lista", 
   const diretas = [
     "windows/src-tauri/Cargo.toml",
     "windows/hook/Cargo.toml",
-    "windows/firefox-host/Cargo.toml",
   ].flatMap((c) => [...dependenciasDiretas(c)]);
   assert.ok(diretas.length > 0, "nenhuma dependência direta lida");
   const faltando = [...new Set(diretas)].filter((n) => !nomesRust.has(n));

@@ -3,7 +3,6 @@
 // the pill isn't focused, plays a sound, and clears itself after 60 s.
 
 import { onEvent, Bridge, type IntegrationUpdate } from "../core/bridge";
-import type { FalaHost } from "../core/bom-dia";
 import { gitHubAlert, type GitHubEvent } from "../core/github";
 import { availablePills } from "../core/pills";
 import { GithubContaBridge } from "../core/github-conta";
@@ -17,32 +16,13 @@ import { NOMES_FONTE } from "../core/atencao";
 const GITHUB = "integration_github";
 
 const clearTimers = new Map<string, number>();
-let activeIsland: Island | null = null;
-
-async function podeAvisarIntegracao(
-  alertType: "mail" | "integracao",
-  targetHash?: string,
-  host?: FalaHost,
-): Promise<boolean> {
-  const decision = await Bridge.proativoPodeAvisar(alertType, targetHash);
-  if (decision?.resumeNotice) {
-    const { Falas } = await import("../core/bom-dia");
-    await Falas.receberAutoPausa(host);
-  }
-  if (decision && !decision.allowed) {
-    void Bridge.proativoRegistrar(alertType, "pulou", targetHash);
-    return false;
-  }
-  return true;
-}
 
 export function registerIntegrationHandlers(island: Island) {
-  activeIsland = island;
   void onEvent<IntegrationUpdate>("integration", (update) =>
     handle(island, update),
   );
   void onEvent<GitHubEvent[]>("github-alerts", (events) =>
-    handleGitHubAlerts(events, island),
+    handleGitHubAlerts(events),
   );
   void onEvent<null>("github-account-changed", () => {
     void refreshConfigured();
@@ -75,32 +55,24 @@ function nomeIntegracao(id: string): string {
  * integrations it leaves Mochi's state alone and the badge stays until the pill
  * is focused, as on macOS.
  */
-export function handleGitHubAlerts(events: GitHubEvent[], host?: FalaHost) {
+export function handleGitHubAlerts(events: GitHubEvent[]) {
   if (State.paused) return;
   const alert = gitHubAlert(events);
   if (!alert) return;
   const task = State.tasks.find((t) => t.id === GITHUB);
   if (!task) return;
-  void podeAvisarIntegracao(
-    "integracao",
-    GITHUB,
-    host ?? activeIsland ?? undefined,
-  ).then((allowed) => {
-    if (!allowed) return;
-    const deliver = () => {
-      if (State.focusId !== GITHUB) task.pillBadge = alert.badge;
-      Sound.play(alert.sound);
-      activeIntegrationAlerts.add(GITHUB);
-      void Bridge.proativoRegistrar("integracao", "mostrou", GITHUB);
-      State.notify();
-    };
-    void portao(
-      { fonte: "integracao", app: "GitHub", conversa: alert.badge },
-      deliver,
-      false,
-    ).then((decisao) => {
-      if (decisao !== "fila") deliver();
-    });
+  const deliver = () => {
+    if (State.focusId !== GITHUB) task.pillBadge = alert.badge;
+    Sound.play(alert.sound);
+    activeIntegrationAlerts.add(GITHUB);
+    State.notify();
+  };
+  void portao(
+    { fonte: "integracao", app: "GitHub", conversa: alert.badge },
+    deliver,
+    false,
+  ).then((decisao) => {
+    if (decisao !== "fila") deliver();
   });
 }
 
@@ -123,10 +95,10 @@ export function isIntegrationAlertActive(id: string): boolean {
   return activeIntegrationAlerts.has(id);
 }
 
-/** Registra dispensa ou silêncio de um alerta de integração na ilha e limpa o badge/estado local. */
+/** Limpa o badge e o estado local de um alerta de integração na ilha. */
 export function recordIntegrationAlertAction(
   id: string,
-  outcome: "dispensou" | "calou",
+  _outcome: "dispensou" | "calou",
 ) {
   const existing = clearTimers.get(id);
   if (existing != null) {
@@ -143,19 +115,17 @@ export function recordIntegrationAlertAction(
     }
     task.pillBadge = null;
   }
-  void Bridge.proativoRegistrar("integracao", outcome, id);
   State.notify();
 }
 
-/** Registra uma ação explícita do usuário na pílula de e-mail pessoal (`clicou`, `dispensou` ou `calou`). */
+/** Limpa o alerta ativo da pílula de e-mail pessoal. */
 export function recordMailAlertAction(
-  outcome: "clicou" | "dispensou" | "calou",
+  _outcome: "clicou" | "dispensou" | "calou",
 ) {
   mailAlertActive = false;
-  void Bridge.proativoRegistrar("mail", outcome);
 }
 
-/** Quando o dono abre a pílula de e-mail após um alerta novo, registra `clicou` uma única vez. */
+/** Quando o dono abre a pílula de e-mail após um alerta novo, limpa o estado ativo uma única vez. */
 function handleMailAlertWhenShown() {
   if (!mailAlertActive) return;
   if (State.mode === "expanded" && State.focusTask?.id === MAIL_ID) {
@@ -163,12 +133,12 @@ function handleMailAlertWhenShown() {
   }
 }
 
-/** Quando o dono abre uma pílula de integração (Stripe, Vercel, GitHub) após alerta, registra `clicou`. */
+/** Quando o dono abre uma pílula de integração (Stripe, Vercel, GitHub) após alerta, limpa o estado ativo. */
 function handleIntegrationAlertWhenShown() {
   if (activeIntegrationAlerts.size === 0 || State.mode !== "expanded") return;
   const focusId = State.focusTask?.id;
-  if (focusId && activeIntegrationAlerts.delete(focusId)) {
-    void Bridge.proativoRegistrar("integracao", "clicou", focusId);
+  if (focusId) {
+    activeIntegrationAlerts.delete(focusId);
   }
 }
 
@@ -281,44 +251,34 @@ function handle(island: Island, update: IntegrationUpdate) {
 
   const event = update.event;
   if (event?.success && update.id === MAIL_ID) {
-    void podeAvisarIntegracao("mail", undefined, island).then((allowed) => {
-      if (!allowed) return;
-      // O e-mail novo passa pelo portão de atenção: com a ilha calada, espera e sai no resumo ao voltar.
-      const pop = () => {
-        popEvent(island, update);
-        mailAlertActive = true;
-        void Bridge.proativoRegistrar("mail", "mostrou");
-      };
-      void portao(
-        { fonte: "mail", app: NOMES_FONTE.mail, conversa: event.label },
-        pop,
-        false,
-      ).then((decisao) => {
-        if (decisao !== "fila") pop();
-      });
+    // O e-mail novo passa pelo portão de atenção: com a ilha calada, espera e sai no resumo ao voltar.
+    const pop = () => {
+      popEvent(island, update);
+      mailAlertActive = true;
+    };
+    void portao(
+      { fonte: "mail", app: NOMES_FONTE.mail, conversa: event.label },
+      pop,
+      false,
+    ).then((decisao) => {
+      if (decisao !== "fila") pop();
     });
   } else if (event) {
-    void podeAvisarIntegracao("integracao", update.id, island).then(
-      (allowed) => {
-        if (!allowed) return;
-        const pop = () => {
-          popEvent(island, update);
-          activeIntegrationAlerts.add(update.id);
-          void Bridge.proativoRegistrar("integracao", "mostrou", update.id);
-        };
-        void portao(
-          {
-            fonte: "integracao",
-            app: nomeIntegracao(update.id),
-            conversa: event.label,
-          },
-          pop,
-          false,
-        ).then((decisao) => {
-          if (decisao !== "fila") pop();
-        });
+    const pop = () => {
+      popEvent(island, update);
+      activeIntegrationAlerts.add(update.id);
+    };
+    void portao(
+      {
+        fonte: "integracao",
+        app: nomeIntegracao(update.id),
+        conversa: event.label,
       },
-    );
+      pop,
+      false,
+    ).then((decisao) => {
+      if (decisao !== "fila") pop();
+    });
   }
 
   State.notify();

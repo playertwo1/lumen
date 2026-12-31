@@ -6,20 +6,17 @@
 // Windows é perguntado só quando chega um aviso e, enquanto houver fila, a cada 15 s por um timer que
 // morre quando a fila esvazia. Com a ilha escondida e nada na fila, nada roda.
 
-import { Bridge, onEvent } from "../core/bridge";
 import {
-  FilaAtencao,
-  resumoTitulo,
-  grupoLinha,
-  silencioDe,
   type Decisao,
+  FilaAtencao,
   type FonteAtencao,
   type Silencio,
+  silencioDe,
 } from "../core/atencao";
-import { AVISOS_WINDOWS_ID, AvisosWindows } from "../core/avisos-windows";
+import { Bridge, onEvent } from "../core/bridge";
 import type { IslandViewName } from "../core/layout";
 import { State } from "../core/state";
-import { lightPillTask, type PillAlertHost } from "./pill-alert";
+import type { PillAlertHost } from "./pill-alert";
 
 export type AtencaoHost = PillAlertHost & {
   /** Desbloqueou: os personagens voltam a se mover (island.ts). */
@@ -31,14 +28,12 @@ const RECHECA_MS = 15_000;
 const fila = new FilaAtencao<() => void>();
 let bloqueada = false;
 let timer: number | null = null;
-let host: AtencaoHost | null = null;
 let aoLiberarSilencio: (() => void) | null = null;
 
 export function registerAtencaoHandlers(
   island: AtencaoHost,
   onQuietReleased?: () => void,
 ) {
-  host = island;
   aoLiberarSilencio = onQuietReleased ?? null;
   void onEvent<boolean>("quiet-lock", (locked) => {
     bloqueada = locked;
@@ -169,22 +164,6 @@ async function verificar() {
   }
   const resumo = fila.liberar(Date.now());
   if (!resumo) return;
-  const task = State.tasks.find((x) => x.id === AVISOS_WINDOWS_ID);
-  if (resumo.total === 1 || !task) {
-    // Sem o cartão dos avisos na ilha, cada origem aparece como aparecia: o último de cada uma.
-    for (const item of resumo.ultimos) item.carga();
-    aoLiberarSilencio?.();
-    return;
-  }
-  AvisosWindows.resumo = {
-    total: resumo.total,
-    linhas: resumo.grupos.slice(0, 12).map(grupoLinha),
-    aberto: false,
-  };
-  lightPillTask(task, resumoTitulo(resumo.total), host, {
-    announce: !State.paused,
-    reveal: !State.paused,
-  });
-  State.notify();
+  for (const item of resumo.ultimos) item.carga();
   aoLiberarSilencio?.();
 }

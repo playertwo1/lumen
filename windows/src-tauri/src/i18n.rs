@@ -781,14 +781,8 @@ mod tests {
             "Yes, allow",
             "No app authorized yet.",
             "App name",
-            "Agent Desktop",
-            "Checking Agent Desktop…",
             "Invalid app name.",
             "The app limit was reached.",
-            "Agent Desktop installed (version {version}).",
-            "Agent Desktop is not installed. Nothing is tried while it is missing.",
-            "Agent Desktop version {version} is not supported. Nothing is tried.",
-            "Agent Desktop did not answer. Nothing is tried.",
             "Lumen always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows and anything from its secrets vault, even in authorized apps.",
             "Web browsing",
             "Your browser",
@@ -1557,7 +1551,7 @@ mod tests {
             "Reject",
             "Could not send your response right now.",
             "Channel approval permissions",
-            "Choose which channels can approve or reject mission prompts. Only the island and the Hub can approve.",
+            "Choose which channels can approve or reject requests. Only the island and the Hub can approve.",
             "Windows notifications",
             "Self chat (WhatsApp)",
             "Choose a profile to preview",
@@ -1627,7 +1621,7 @@ mod tests {
         set_for_test("de");
         assert_eq!(t("Allow"), "Zulassen");
         assert_eq!(t("Deny"), "Ablehnen");
-        assert_eq!(t("Open the chat"), "Chat öffnen");
+        assert_eq!(t("Capture a task"), "Aufgabe erfassen");
         assert_eq!(
             tf("Uploading {name}", &[("name", "Grüße.pdf")]),
             "Grüße.pdf wird hochgeladen"
@@ -1649,7 +1643,7 @@ mod tests {
         set_for_test("tr");
         assert_eq!(t("Allow"), "İzin ver");
         assert_eq!(t("Deny"), "Reddet");
-        assert_eq!(t("Open the chat"), "Sohbeti aç");
+        assert_eq!(t("Capture a task"), "Görev ekle");
         assert_eq!(
             tf("Uploading {name}", &[("name", "öğrenci.pdf")]),
             "öğrenci.pdf yükleniyor"

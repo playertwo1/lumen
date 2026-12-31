@@ -451,7 +451,7 @@ test("linhas de PR e issue na triagem oferecem ações diretas (Ver Actions e Co
     }),
   );
   const d = detalhe(view);
-  assert.equal(porChave(d, "gh:triage:pr:1:agent").length, 1);
+  assert.equal(porChave(d, "gh:triage:pr:1:agent").length, 0);
   assert.equal(porChave(d, "gh:triage:pr:1:copy").length, 1);
   assert.equal(porChave(d, "gh:triage:pr:4:actions").length, 1);
   assert.equal(porChave(d, "gh:triage:issue:10:copy").length, 1);
@@ -485,7 +485,7 @@ test("triagem carregando desabilita Atualizar com aria-busy e triagem pronta rea
   assert.equal(readyBtn.getAttribute("aria-busy"), null);
 });
 
-test("triagem ativa marca apenas o repositório em triagem com aria-current='true' e localiza Pedir a um agente", () => {
+test("triagem ativa marca apenas o repositório em triagem com aria-current='true' e remove Pedir a um agente", () => {
   const ptView = githubTab(
     base({
       selected: "inv:sintetico/beta",
@@ -501,10 +501,7 @@ test("triagem ativa marca apenas o repositório em triagem com aria-current='tru
     .filter((btn) => btn.getAttribute("aria-current") === "true");
   assert.equal(activeRows.length, 1);
   assert.equal(activeRows[0].find(".pn-row-title")[0].textContent, REPO);
-  assert.equal(
-    porChave(detalhe(ptView), "gh:triage:pr:1:agent")[0].textContent,
-    "Pedir a um agente",
-  );
+  assert.equal(porChave(detalhe(ptView), "gh:triage:pr:1:agent").length, 0);
 
   setLanguage("en");
   const enView = githubTab(
@@ -517,8 +514,5 @@ test("triagem ativa marca apenas o repositório em triagem com aria-current='tru
       },
     }),
   );
-  assert.equal(
-    porChave(detalhe(enView), "gh:triage:pr:1:agent")[0].textContent,
-    "Ask an agent",
-  );
+  assert.equal(porChave(detalhe(enView), "gh:triage:pr:1:agent").length, 0);
 });

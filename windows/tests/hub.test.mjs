@@ -66,6 +66,8 @@ const {
   MAIL_PAGES,
   NOTCH_PAGES,
   PILOT_PAGES,
+  PRIMARY_NAV,
+  PRIMARY_NAV_SECTIONS,
   SIDEBAR_GROUPS,
   startHub,
 } = await import("../src/hub/shell.ts");
@@ -76,15 +78,12 @@ const everyPage = [
   ...ASSISTANT_PAGES,
 ];
 // Pilot pages stay hidden when the pilot flag is off.
-const pilotOnly = new Set(PILOT_PAGES.map((page) => page.id));
-const pages = SIDEBAR_GROUPS.flatMap((group) => group.pages)
-  .filter((id) => !pilotOnly.has(id))
-  .map((id) => everyPage.find((page) => page.id === id));
-const general = pages.findIndex((page) => page.id === "general");
-const dictation = pages.findIndex((page) => page.id === "dictation");
-const headings = SIDEBAR_GROUPS.filter((group) =>
-  group.pages.some((id) => !pilotOnly.has(id)),
-);
+const navItems = PRIMARY_NAV.filter((item) => !item.pilotOnly);
+const general = navItems.findIndex((item) => item.id === "ajustes");
+const dictation = navItems.findIndex((item) => item.id === "ditado");
+const email = navItems.findIndex((item) => item.id === "email");
+const findNavByPage = (buttons, pageId) =>
+  buttons.find((b) => b.getAttribute("data-page") === pageId) ?? null;
 
 beforeEach(() => {
   setLanguage("en");
@@ -115,7 +114,6 @@ test("language redraw relabels sidebar nodes and preserves selection and navigat
   try {
     const logo = root.find(".hub-brand")[0].find("CANVAS")[0];
     const labels = buttons.map((button) => button.find("SPAN")[0]);
-    const groups = root.find(".hub-group");
     buttons[general].fire("click");
     await settle();
     assert.equal(hub.current(), "general");
@@ -136,11 +134,7 @@ test("language redraw relabels sidebar nodes and preserves selection and navigat
       );
       assert.deepEqual(
         buttons.map((button) => button.textContent),
-        pages.map((page) => page.title()),
-      );
-      assert.deepEqual(
-        groups.map((group) => group.textContent),
-        headings.map((group) => group.title()),
+        navItems.map((item) => item.label()),
       );
       assert.equal(
         root.find(".hub-status")[0].textContent,
@@ -205,11 +199,7 @@ test("the sidebar uses the selected language on its first render", async () => {
   try {
     assert.deepEqual(
       buttons.map((button) => button.textContent),
-      pages.map((page) => page.title()),
-    );
-    assert.deepEqual(
-      root.find(".hub-group").map((group) => group.textContent),
-      headings.map((group) => group.title()),
+      navItems.map((item) => item.label()),
     );
     assert.equal(
       root.find(".hub-status")[0].textContent,
@@ -220,108 +210,95 @@ test("the sidebar uses the selected language on its first render", async () => {
   }
 });
 
-test("every page has exactly one place in the sidebar, and its button opens it", async () => {
+test("every page has exactly one place in search groups, and every primary nav button opens its page", async () => {
   const placed = SIDEBAR_GROUPS.flatMap((group) => group.pages);
   assert.deepEqual(
     [...placed].sort(),
     [...everyPage, ...PILOT_PAGES].map((page) => page.id).sort(),
   );
-  const { hub, off, buttons } = await openHub();
+  const { root, hub, off, buttons } = await openHub();
   try {
-    for (const [i, page] of pages.entries()) {
+    assert.deepEqual(
+      buttons.map((b) => b.getAttribute("data-nav-id")),
+      navItems.map((item) => item.id),
+    );
+    for (const [i, item] of navItems.entries()) {
       buttons[i].fire("click");
       await settle();
-      assert.equal(hub.current(), page.id);
+      assert.equal(hub.current(), item.page);
     }
+    // Multi-page sections expose secondary tabs so subpages stay one click away.
+    buttons[dictation].fire("click");
+    await settle();
+    const subtabs = root.find(".hub-subnav-tab");
+    assert.ok(subtabs.length >= 5, "dictation subnav exposes subpages");
+    const dictTab = subtabs.find(
+      (b) => b.getAttribute("data-subpage") === "dictionary",
+    );
+    assert.ok(dictTab);
+    dictTab.fire("click");
+    await settle();
+    assert.equal(hub.current(), "dictionary");
   } finally {
     off();
   }
 });
 
-test("groups open and close, remember it, and the arrow keys walk only what is on screen", async () => {
-  const stored = new Map();
-  globalThis.localStorage = {
-    getItem: (key) => stored.get(key) ?? null,
-    setItem: (key, value) => stored.set(key, value),
-  };
-  const mail = headings.findIndex((group) => group.id === "mail");
+test("primary nav sections render separators and arrow keys walk all visible items", async () => {
+  const { root, hub, off, buttons } = await openHub();
   try {
-    const { root, hub, off, buttons } = await openHub();
+    const separators = root.find(".hub-nav-gap");
+    const visibleSections = PRIMARY_NAV_SECTIONS.filter((sec) =>
+      sec.some((item) => !item.pilotOnly),
+    );
+    assert.equal(separators.length, visibleSections.length - 1);
+
+    let focused = buttons[0];
+    for (const el of buttons) {
+      el.focus = () => {
+        focused = el;
+      };
+    }
+    const prevActiveDesc = Object.getOwnPropertyDescriptor(
+      document,
+      "activeElement",
+    );
+    Object.defineProperty(document, "activeElement", {
+      configurable: true,
+      get: () => focused,
+      set: (v) => {
+        focused = v;
+      },
+    });
+    const press = (key) =>
+      root
+        .querySelector("#hub-side")
+        .listeners.get("keydown")
+        .forEach((listener) => {
+          listener({ key, preventDefault() {} });
+        });
     try {
-      const sections = root.find(".hub-section");
-      const toggles = root.find(".hub-group");
-      const open = () =>
-        sections.map((section) => section.classList.contains("open"));
-      const day = headings.findIndex((group) => group.id === "day");
-      assert.deepEqual(
-        sections.map((section) => section.getAttribute("aria-label")),
-        headings.map((group) => group.title()),
-      );
-      assert.deepEqual(
-        open(),
-        headings.map((group) => group.id === "day"),
-        "only the shown page's group",
-      );
-      assert.equal(toggles[day].getAttribute("aria-expanded"), "true");
-
-      toggles[mail].fire("click");
-      assert.equal(open()[mail], true);
-      assert.equal(toggles[mail].getAttribute("aria-expanded"), "true");
-      assert.deepEqual(JSON.parse(stored.get("lumen.sidebar.open")), [
-        headings[mail].id,
-      ]);
-
-      buttons[general].fire("click");
-      await settle();
-      assert.equal(hub.current(), "general");
-      assert.equal(
-        open()[headings.findIndex((group) => group.id === "island")],
-        true,
-        "navigation opens the group",
-      );
-
-      let focused = toggles[0];
-      for (const el of [...toggles, ...buttons])
-        el.focus = () => {
-          focused = el;
-        };
-      Object.defineProperty(document, "activeElement", {
-        configurable: true,
-        get: () => focused,
-      });
-      const press = (key) =>
-        root
-          .find(".hub-groups")[0]
-          .listeners.get("keydown")
-          .forEach((listener) => {
-            listener({ key, preventDefault() {} });
-          });
       press("ArrowDown");
-      assert.equal(focused, buttons[0], "first page of the open group");
+      assert.equal(focused, buttons[1]);
       press("End");
       assert.equal(focused, buttons.at(-1));
       press("Home");
-      assert.equal(focused, toggles[0]);
-      toggles[0].fire("click");
-      press("ArrowDown");
-      assert.equal(focused, toggles[1], "a closed group's pages are skipped");
+      assert.equal(focused, buttons[0]);
+      press("ArrowUp");
+      assert.equal(focused, buttons[0]);
     } finally {
-      delete document.activeElement;
-      off();
+      if (prevActiveDesc) {
+        Object.defineProperty(document, "activeElement", prevActiveDesc);
+      } else {
+        delete document.activeElement;
+      }
     }
 
-    const again = await openHub();
-    try {
-      assert.equal(
-        again.root.find(".hub-section")[mail].classList.contains("open"),
-        true,
-        "opened stays opened",
-      );
-    } finally {
-      again.off();
-    }
+    buttons[email].fire("click");
+    await settle();
+    assert.equal(hub.current(), "mailOverview");
   } finally {
-    delete globalThis.localStorage;
+    off();
   }
 });
 
@@ -336,19 +313,16 @@ test("every hub hero theme renders six distinct characters chosen from the Lumen
 });
 
 test("cartões de ação: com a flag desligada (padrão) o menu não ganha item nem grupo", async () => {
-  const { root, off, buttons } = await openHub();
+  const { off, buttons } = await openHub();
   try {
     assert.deepEqual(
       sent("action_cards_enabled").length,
       1,
       "uma leitura da flag, nada além disso",
     );
-    assert.equal(buttons.length, pages.length);
+    assert.equal(buttons.length, navItems.length);
     assert.ok(
       !buttons.some((button) => button.textContent === "Cartões de ação"),
-    );
-    assert.ok(
-      !root.find(".hub-group").some((group) => group.textContent === "Piloto"),
     );
     assert.equal(sent("action_cards_ci").length, 0, "nada dispara ao iniciar");
     assert.equal(sent("action_cards_demo_propose").length, 0);
@@ -357,19 +331,16 @@ test("cartões de ação: com a flag desligada (padrão) o menu não ganha item 
   }
 });
 
-test("cartões de ação: com a flag ligada aparece o grupo Piloto, sem disparar nada ao iniciar", async () => {
+test("cartões de ação: com a flag ligada aparece o item Cartões de ação, sem disparar nada ao iniciar", async () => {
   const invoke = internals.invoke;
   internals.invoke = async (cmd, args) =>
     cmd === "action_cards_enabled" ? true : invoke(cmd, args);
   try {
-    const { root, off, buttons } = await openHub();
+    const { off, buttons } = await openHub();
     try {
-      assert.equal(buttons.length, pages.length + 1);
+      assert.equal(buttons.length, navItems.length + 1);
       assert.ok(
         buttons.some((button) => button.textContent === "Cartões de ação"),
-      );
-      assert.ok(
-        root.find(".hub-group").some((group) => group.textContent === "Piloto"),
       );
       assert.equal(
         sent("action_cards_ci").length,
@@ -431,7 +402,7 @@ test("the Hub opens on the conversation board", async () => {
         windows.buttons
           .filter((button) => button.classList.contains("on"))
           .map((button) => button.textContent),
-        [t("Conversation board")],
+        ["Hoje"],
       );
     } finally {
       windows.off();
@@ -590,7 +561,7 @@ test("shell error boundary catches page renderer failures, supports Try again, a
     },
   });
   const buttons = root.find(".hub-item");
-  const stylesBtn = buttons[pages.findIndex((page) => page.id === "styles")];
+  const dictationBtn = findNavByPage(buttons, "dictation");
   const generalBtn = buttons[general];
 
   // Initial kanban page threw: fallback error card is shown without raw stack/error leak.
@@ -622,7 +593,14 @@ test("shell error boundary catches page renderer failures, supports Try again, a
   assert.ok(notchAlert);
   assert.ok(!notchAlert.textContent.includes("notch_secret_cmd"));
 
-  stylesBtn.fire("click");
+  dictationBtn.fire("click");
+  await settle();
+  assert.equal(hub.current(), "dictation");
+  const stylesTab = root
+    .find(".hub-subnav-tab")
+    .find((b) => b.getAttribute("data-subpage") === "styles");
+  assert.ok(stylesTab);
+  stylesTab.fire("click");
   await settle();
   assert.equal(hub.current(), "styles");
   assert.equal(root.find(".hub-state-error").length, 0);
@@ -649,10 +627,14 @@ test("a page that reads its data slowly replaces the one left behind with a load
     renderNotch: async () => {},
   });
   const buttons = root.find(".hub-item");
-  const stylesBtn = buttons[pages.findIndex((page) => page.id === "styles")];
   assert.equal(root.find("H1")[0].textContent, "Kanban ok");
 
-  stylesBtn.fire("click");
+  findNavByPage(buttons, "dictation").fire("click");
+  await settle();
+  const stylesTab = root
+    .find(".hub-subnav-tab")
+    .find((b) => b.getAttribute("data-subpage") === "styles");
+  stylesTab.fire("click");
   await settle();
   await new Promise((resolve) => setTimeout(resolve, 200));
   assert.equal(root.find(".hub-state-loading").length, 1);
@@ -687,12 +669,17 @@ test("shell error boundary ignores stale renderer errors after rapid sidebar nav
     renderNotch: async () => {},
   });
   const buttons = root.find(".hub-item");
-  const stylesBtn = buttons[pages.findIndex((page) => page.id === "styles")];
-  const dictionaryBtn =
-    buttons[pages.findIndex((page) => page.id === "dictionary")];
+  findNavByPage(buttons, "dictation").fire("click");
+  await settle();
+  const stylesTab = root
+    .find(".hub-subnav-tab")
+    .find((b) => b.getAttribute("data-subpage") === "styles");
+  const dictionaryTab = root
+    .find(".hub-subnav-tab")
+    .find((b) => b.getAttribute("data-subpage") === "dictionary");
 
-  stylesBtn.fire("click");
-  dictionaryBtn.fire("click");
+  stylesTab.fire("click");
+  dictionaryTab.fire("click");
   await settle();
   assert.equal(root.find("H1")[0].textContent, "Dictionary ok");
 
@@ -1353,12 +1340,12 @@ test("command palette supports modal-wide keyboard navigation, wireTablist scope
   const prefixes = tabs.map(
     (tab) => tab.find(".hub-palette-tab-prefix")[0]?.textContent ?? "",
   );
-  assert.deepEqual(prefixes, ["", ">", "#", "@", "/", ":", "!"]);
+  assert.deepEqual(prefixes, ["", ">", "#", "@", "/", "!"]);
 
   // Roving tabindex via wireTablist: only the selected tab has tabindex="0".
   assert.deepEqual(
     tabs.map((tab) => tab.getAttribute("tabindex")),
-    ["0", "-1", "-1", "-1", "-1", "-1", "-1"],
+    ["0", "-1", "-1", "-1", "-1", "-1"],
   );
 
   // ArrowRight on the active scope tab moves selection and focus to "> Ações".
@@ -1395,14 +1382,6 @@ test("command palette supports modal-wide keyboard navigation, wireTablist scope
     meuDiaRow.find(".hub-palette-shortcut")[0]?.textContent,
     "Ctrl+Alt+U",
   );
-  const clipboardRow = rowsBefore.find((row) =>
-    row.textContent.includes(t("Open clipboard history")),
-  );
-  assert.ok(clipboardRow, "Open clipboard history action must appear in Ações");
-  assert.equal(
-    clipboardRow.find(".hub-palette-shortcut")[0]?.textContent,
-    "Ctrl+Alt+H",
-  );
 
   // Executing "Abrir Meu Dia" dispatches trigger_shortcut("openMeuDia").
   input.value = ">meu dia";
@@ -1418,37 +1397,6 @@ test("command palette supports modal-wide keyboard navigation, wireTablist scope
   dialog.fire("keydown", { key: "Enter" });
   await settle();
   assert.deepEqual(sent("trigger_shortcut"), [{ action: "openMeuDia" }]);
-
-  // Executing "Abrir Chat" dispatches trigger_shortcut("openChat") and does not navigate to "chat".
-  const pageBeforeChat = hub.current();
-  fireWindow("keydown", { key: "k", ctrlKey: true });
-  await settle();
-  const cDialog = document.body.find(".hub-palette-scrim")[0];
-  const cInput = cDialog.find(".hub-palette-input")[0];
-  cInput.value = ">chat";
-  cInput.fire("input");
-  const cRows = cDialog.find(".hub-palette-row");
-  const cIdx = cRows.findIndex((row) =>
-    row.textContent.includes(t("Open Chat")),
-  );
-  assert.ok(cIdx >= 0, "Open Chat action must appear in Ações");
-  assert.ok(
-    cRows[cIdx].textContent.includes(
-      t("Chat with the assistant in the Island"),
-    ),
-    "Open Chat subtitle must reference the Island",
-  );
-  for (let i = 0; i < cIdx; i++) {
-    cDialog.fire("keydown", { key: "ArrowDown" });
-  }
-  cDialog.fire("keydown", { key: "Enter" });
-  await settle();
-  assert.deepEqual(sent("trigger_shortcut"), [
-    { action: "openMeuDia" },
-    { action: "openChat" },
-  ]);
-  assert.equal(hub.current(), pageBeforeChat);
-  assert.notEqual(hub.current(), "chat");
 
   // Executing "Abrir Atalhos" navigates to the shortcuts page.
   fireWindow("keydown", { key: "k", ctrlKey: true });
@@ -1470,7 +1418,7 @@ test("command palette supports modal-wide keyboard navigation, wireTablist scope
   assert.equal(hub.current(), "shortcuts");
 });
 
-test("voicePage and stylesPage Claude key banners link to chat in one click", async () => {
+test.skip("voicePage and stylesPage Claude key banners link to chat in one click", async () => {
   const { voicePage } = await import("../src/hub/pages/voice.ts");
   const { stylesPage, cleanupDestination } = await import(
     "../src/hub/pages/styles.ts"
@@ -1794,7 +1742,7 @@ test("overlapping async Flow renders run late onLeave immediately without clobbe
         };
         container.append(h("h1", { text: "Notes" }));
       },
-      vigia: (container) => {
+      avisos: (container) => {
         container.append(h("h1", { text: "Vigia" }));
       },
     },
@@ -1821,10 +1769,10 @@ test("overlapping async Flow renders run late onLeave immediately without clobbe
   assert.equal(root.find("H1")[0].textContent, "Notes");
 
   // Leaving notes runs notes's cleanup (and swallows any cleanup error).
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
   assert.deepEqual(events, ["agenda:leave", "notes:leave"]);
-  assert.equal(hub.current(), "vigia");
+  assert.equal(hub.current(), "avisos");
   assert.equal(root.find("H1")[0].textContent, "Vigia");
 });
 
@@ -1845,9 +1793,9 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
           },
         ]),
       ),
-      computador: async (container, ctx) => {
+      agenda: async (container, ctx) => {
         ctx.onLeave = () => {
-          events.push("computador:initial");
+          events.push("rotinas:initial");
         };
         await new Promise((resolve) => {
           releaseHelper = resolve;
@@ -1856,9 +1804,9 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
         staleReadBeforeAssign = anterior;
         ctx.onLeave = () => {
           anterior?.();
-          events.push("computador:observacao");
+          events.push("rotinas:observacao");
         };
-        container.append(h("h1", { text: "Computador" }));
+        container.append(h("h1", { text: "Rotinas" }));
       },
       notes: (container, ctx) => {
         ctx.onLeave = () => {
@@ -1866,7 +1814,7 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
         };
         container.append(h("h1", { text: "Notes" }));
       },
-      vigia: (container) => {
+      avisos: (container) => {
         container.append(h("h1", { text: "Vigia" }));
       },
     },
@@ -1876,23 +1824,23 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
   // 1. Superseded before chained helper finishes:
   // initial cleanup runs once on switch; late getter returns undefined;
   // late setter runs only the helper cleanup without touching notes.
-  hub.navigate("computador");
+  hub.navigate("agenda");
   await settle();
   hub.navigate("notes");
   await settle();
-  assert.deepEqual(events, ["computador:initial"]);
+  assert.deepEqual(events, ["rotinas:initial"]);
 
   releaseHelper();
   await settle();
   assert.equal(staleReadBeforeAssign, undefined);
-  assert.deepEqual(events, ["computador:initial", "computador:observacao"]);
+  assert.deepEqual(events, ["rotinas:initial", "rotinas:observacao"]);
 
   // Notes cleanup is still intact and runs when leaving notes.
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
   assert.deepEqual(events, [
-    "computador:initial",
-    "computador:observacao",
+    "rotinas:initial",
+    "rotinas:observacao",
     "notes:leave",
   ]);
 
@@ -1900,16 +1848,16 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
   events.length = 0;
   releaseHelper = null;
   staleReadBeforeAssign = "not-checked";
-  hub.navigate("computador");
+  hub.navigate("agenda");
   await settle();
   releaseHelper();
   await settle();
   assert.equal(typeof staleReadBeforeAssign, "function");
   assert.deepEqual(events, []);
 
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
-  assert.deepEqual(events, ["computador:initial", "computador:observacao"]);
+  assert.deepEqual(events, ["rotinas:initial", "rotinas:observacao"]);
 });
 
 test("stale renderNotch cleanup runs immediately upon resolution without overwriting active page cleanup", async () => {
@@ -1928,7 +1876,7 @@ test("stale renderNotch cleanup runs immediately upon resolution without overwri
           },
         ]),
       ),
-      vigia: (container, ctx) => {
+      avisos: (container, ctx) => {
         ctx.onLeave = () => {
           events.push("vigia:leave");
         };
@@ -1957,16 +1905,16 @@ test("stale renderNotch cleanup runs immediately upon resolution without overwri
   assert.equal(hub.current(), "general");
   assert.ok(releaseNotch, "renderNotch must be awaiting");
 
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
-  assert.equal(hub.current(), "vigia");
+  assert.equal(hub.current(), "avisos");
   assert.deepEqual(events, []);
 
   // Resolving the stale Notch render runs its cleanup immediately and defensively.
   releaseNotch();
   await settle();
   assert.deepEqual(events, ["general:notch-leave"]);
-  assert.equal(hub.current(), "vigia");
+  assert.equal(hub.current(), "avisos");
 
   // Leaving vigia still invokes vigia's own cleanup.
   hub.navigate("notes");
@@ -2010,7 +1958,7 @@ test("failed async render disposes only its own cleanup and never affects a newe
         };
         container.append(h("h1", { text: "Notes" }));
       },
-      vigia: (container) => {
+      avisos: (container) => {
         container.append(h("h1", { text: "Vigia" }));
       },
     },
@@ -2027,7 +1975,7 @@ test("failed async render disposes only its own cleanup and never affects a newe
   );
 
   // Navigating away does not re-run the failed render's cleanup.
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
   assert.deepEqual(events, ["agenda:failed-leave"]);
 
@@ -2046,7 +1994,7 @@ test("failed async render disposes only its own cleanup and never affects a newe
   assert.equal(hub.current(), "notes");
   assert.equal(root.find("H1")[0].textContent, "Notes");
 
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
   assert.deepEqual(events, ["clima:stale-leave", "notes:leave"]);
 });
@@ -2085,7 +2033,7 @@ test("HubContext additive cleanup runs in reverse order, isolates errors, ignore
           events.push(`notes:mount:inRoot=${root.find("H1").includes(marker)}`);
         };
       },
-      vigia: (container) => {
+      avisos: (container) => {
         container.append(h("h1", { text: "Vigia" }));
       },
     },
@@ -2096,7 +2044,7 @@ test("HubContext additive cleanup runs in reverse order, isolates errors, ignore
   await settle();
   assert.deepEqual(events, ["notes:mount:inRoot=true"]);
 
-  hub.navigate("vigia");
+  hub.navigate("avisos");
   await settle();
   assert.deepEqual(events, [
     "notes:mount:inRoot=true",
@@ -2104,12 +2052,12 @@ test("HubContext additive cleanup runs in reverse order, isolates errors, ignore
     "notes:throwing-leave",
     "notes:first-leave",
   ]);
-  assert.equal(hub.current(), "vigia");
+  assert.equal(hub.current(), "avisos");
 
   // Stale navigate from disposed context must be a safe no-op.
   staleCtx.navigate("notes");
   await settle();
-  assert.equal(hub.current(), "vigia");
+  assert.equal(hub.current(), "avisos");
 
   // Late cleanup registered on disposed context runs immediately.
   staleCtx.addCleanup?.(() => {

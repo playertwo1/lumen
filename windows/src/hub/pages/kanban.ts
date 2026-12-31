@@ -17,23 +17,24 @@
 // no Orbit, nada é gravado e a tela mostra o estado atual. Sem o Orbit, o quadro segue sem esses
 // cartões e diz "Orbit não conectado".
 
-import { Bridge, IS_TAURI, TasksBridge, onEvent } from "../../core/bridge";
 import { githubConnection } from "../../core/aba-github";
+import { Bridge, IS_TAURI, onEvent, TasksBridge } from "../../core/bridge";
 import { dictationModel, type FlowStatus, flowKeyId } from "../../core/flow";
 import { safeGitHubUrl } from "../../core/github";
+import type { OrbitCard } from "../../core/kanban";
 import {
   ALL_PROJECTS_FILTER,
   approveHint,
   brainNote,
   buildTechnicalBoardSnapshot,
+  type CardSource,
+  type CleanupGroup,
+  type CleanupView,
   canApprove,
   canDropTodo,
   canMoveTechItem,
-  type CardSource,
   checkedIds,
   clampTechWipLimit,
-  type CleanupGroup,
-  type CleanupView,
   cleanupItemCount,
   columnTitle,
   DEFAULT_TECH_WIP_LIMIT,
@@ -53,29 +54,29 @@ import {
   type KanbanSourceFilter,
   type KanbanViewMode,
   lastLabel,
-  type MailAccounts,
-  mailNote,
   MAX_TECH_WIP_LIMIT,
-  MIN_TECH_WIP_LIMIT,
-  matchesKanbanCard,
-  matchesOrbitCard,
-  matchesTodoItem,
+  type MailAccounts,
   type McAgente,
   McBridge,
   type McCiEvidencia,
   McDelegarBridge,
   McFilaBridge,
   type McModoDelegacao,
-  type McPrRef,
   type McPreviaDelegacao,
   type McPreviaTransferencia,
   type McProjetoRegra,
+  type McPrRef,
   type McRegistroDelegacao,
   type McRevisaoEstado,
   type McSessaoEstado,
   type McTestesLocaisEstado,
   type McVisao,
   type McVisaoFilaProjeto,
+  MIN_TECH_WIP_LIMIT,
+  mailNote,
+  matchesKanbanCard,
+  matchesOrbitCard,
+  matchesTodoItem,
   moveTargets,
   openTodosCount,
   parseMcDelegarError,
@@ -90,27 +91,15 @@ import {
   statusNote,
   summaryPieces,
   TECH_COLUMN_ORDER,
+  TERMINAL_COLUMNS,
   type TechCardProjection,
   type TechColumn,
   techColumnTitle,
   techMoveTargets,
-  TERMINAL_COLUMNS,
   todoMoveTargets,
   undoTodoColumnTransition,
   visibleColumns,
 } from "../../core/kanban";
-import {
-  PRIORITY_LABELS,
-  PRIORITY_ORDER,
-  formatDueLabel,
-  todayIsoLocal,
-  type TodoItem,
-  type TodoPriority,
-  type TodoProposal,
-  type TodoShortcutSettings,
-  type UpdateTaskInput,
-} from "../../core/tasks";
-import { createProposalEditor } from "../../views/tasks";
 import {
   canDropCard,
   canQuickComplete,
@@ -118,15 +107,15 @@ import {
   isEditableTarget,
   MOVE_UNDO_TTL_MS,
   movedBannerText,
-  parseTodoTriageId,
   type PendingTodoMoveUndo,
+  parseTodoTriageId,
   recordMoveUndo,
   recordTodoMoveUndo,
   resolveAfterMoveFocus,
   resolveTriageShortcut,
   resolveUndoMove,
-  todoTriageId,
   type TriageColumnList,
+  todoTriageId,
   undoneBannerText,
 } from "../../core/kanban-triage";
 import {
@@ -136,32 +125,111 @@ import {
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
-import { State } from "../../core/state";
-import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
+import { State } from "../../core/state";
 import {
-  canComplete,
-  canCreate,
-  conflictNote,
-  connected,
-  dueLabel,
-  inColumn,
-  type OrbitActionResult,
-  type OrbitBoard,
-  OrbitBridge,
-  type OrbitCard,
-  type OrbitClient,
-  orbitNote,
-  overdueLabel,
-} from "../../core/orbit";
+  formatDueLabel,
+  PRIORITY_LABELS,
+  PRIORITY_ORDER,
+  type TodoItem,
+  type TodoPriority,
+  type TodoProposal,
+  type TodoShortcutSettings,
+  todayIsoLocal,
+  type UpdateTaskInput,
+} from "../../core/tasks";
+import { userErrorText } from "../../core/user-error";
+import { createProposalEditor } from "../../views/tasks";
+
+type OrbitBoard = {
+  state: string;
+  root: string;
+  cards: OrbitCard[];
+  createToken?: string;
+  note?: string;
+};
+type OrbitClient = { id: string; name: string };
+type OrbitActionResult = {
+  conflict: boolean;
+  current: OrbitCard | null;
+  board: OrbitBoard;
+  duplicates: number;
+};
+const canComplete = (_c: OrbitCard): boolean => false;
+const canCreate = (_b: unknown): boolean => false;
+const connected = (_b: OrbitBoard | null): boolean => false;
+const dueLabel = (_c: OrbitCard): string => "";
+const overdueLabel = (_c: OrbitCard): string => "";
+const conflictNote = (_c: OrbitCard | null): string => "";
+const orbitNote = (_b: OrbitBoard | null): string => "";
+const inColumn = (cards: OrbitCard[], col: string): OrbitCard[] =>
+  cards.filter((c) => c.column === col);
+const OrbitBridge = {
+  board: async (): Promise<
+    { ok: false; error: string } | { ok: true; value: OrbitBoard }
+  > => ({
+    ok: false,
+    error: "Orbit removido",
+  }),
+  complete: async (
+    _c: OrbitCard,
+  ): Promise<
+    { ok: false; error: string } | { ok: true; value: OrbitActionResult }
+  > => ({
+    ok: false,
+    error: "Orbit removido",
+  }),
+  open: async (): Promise<
+    { ok: false; error: string } | { ok: true; value: undefined }
+  > => ({
+    ok: false,
+    error: "Orbit removido",
+  }),
+  setRoot: async (
+    _r: string | null,
+  ): Promise<
+    { ok: false; error: string } | { ok: true; value: OrbitBoard }
+  > => ({
+    ok: false,
+    error: "Orbit removido",
+  }),
+  clients: async (
+    _q: string,
+  ): Promise<
+    { ok: false; error: string } | { ok: true; value: OrbitClient[] }
+  > => ({
+    ok: false,
+    error: "Orbit removido",
+  }),
+  create: async (
+    _t: string,
+    _f: unknown,
+  ): Promise<
+    { ok: false; error: string } | { ok: true; value: OrbitActionResult }
+  > => ({
+    ok: false,
+    error: "Orbit removido",
+  }),
+};
+const orbitConnector = (
+  _btn: (
+    text: string,
+    onclick: () => void,
+    kind?: "" | "primary" | "danger",
+  ) => HTMLElement,
+  _onBoard: (b: OrbitBoard) => void,
+) => ({
+  el: h("div", { class: "gw gw-orbit" }),
+  update: async (_b: OrbitBoard | null) => {},
+});
+
 import { t, tl } from "../../i18n/runtime";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
 import { clear, h, labeledField, scrollableRegion } from "../../views/dom";
-import { orbitConnector } from "../conectar";
 import {
-  ONBOARDING_DISMISSED_KEY,
   isOnboardingDismissed,
   isOnboardingIncomplete,
+  ONBOARDING_DISMISSED_KEY,
 } from "../onboarding-state";
 import type { HubContext } from "../shell";
 import {
@@ -184,7 +252,7 @@ import {
   statusBadge,
 } from "../ui";
 
-export { ONBOARDING_DISMISSED_KEY, isOnboardingDismissed };
+export { isOnboardingDismissed, ONBOARDING_DISMISSED_KEY };
 
 function withFocusKey<T extends HTMLElement>(el: T, key: string): T {
   el.setAttribute("data-focus-key", key);
@@ -2076,7 +2144,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     for (const id of [...techColumnOverrides.keys()]) {
       const todo = todoById.get(id);
       if (todo) {
-        if (todo.done || Boolean(todo.snoozed_until)) {
+        if (todo.done || todo.snoozed_until) {
           techColumnOverrides.delete(id);
         }
         continue;
@@ -5534,7 +5602,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const filteredBoard = boardCards.filter((c) =>
       matchesKanbanCard(c, sourceFilter, searchQuery),
     );
-    const filteredOrbit = orbitCardsAll.filter((c) =>
+    const filteredOrbit = orbitCardsAll.filter((c: OrbitCard) =>
       matchesOrbitCard(c, sourceFilter, searchQuery),
     );
     redrawPreservingFocus(

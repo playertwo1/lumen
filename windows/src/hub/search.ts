@@ -100,7 +100,7 @@ export function match(
   labels: string[],
 ): MatchResult | null {
   if (wordList.length === 0) return null;
-  const head = normalize(title + " " + page);
+  const head = normalize(`${title} ${page}`);
   const texts = labels.map(normalize);
   const all = [head, ...texts].join(" ");
   if (fuzzyScoreNormalized(wordList, all) === null) return null;
@@ -610,7 +610,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "whatsapp",
       "github",
       "google",
-      "spotify",
       "notion",
       "backup",
     ],
@@ -626,7 +625,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           "Resend",
           "Cal.com",
           "WhatsApp",
-          "Spotify",
           "Crypto",
           "Linear",
           "X",
@@ -640,7 +638,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           "PostHog",
           "Twilio",
           "Google",
-          "Google Drive",
           "Google Calendar",
           "Backup",
         ],
@@ -675,23 +672,8 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
     ],
   },
   voice: {
-    synonyms: [
-      "voice",
-      "voz",
-      "ok lumen",
-      "ok coucou",
-      "wake word",
-      "comando de voz",
-      "tts",
-      "fala",
-      "elevenlabs",
-    ],
+    synonyms: ["voice", "voz", "tts", "fala", "elevenlabs"],
     sections: [
-      {
-        id: "voice.wake",
-        title: N_("Listen for « OK Coucou »"),
-        terms: [N_("Enable voice command"), N_("Spoken requests use the chat")],
-      },
       {
         id: "voice.tts",
         title: N_("System voice"),
@@ -845,7 +827,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "conversas",
       "conversations",
       "whatsapp",
-      "orbit",
       "mensagens",
       "pendencias",
     ],
@@ -948,170 +929,8 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           "quiet schedule",
         ],
       },
-      {
-        id: "avisos.permissoes",
-        title: N_("Channel approval permissions"),
-        terms: [
-          N_("Channel approval permissions"),
-          N_("Approve"),
-          N_("Reject"),
-        ],
-        keywords: [
-          "permissoes",
-          "canais",
-          "aprovar",
-          "recusar",
-          "permissions",
-          "channels",
-          "approval",
-        ],
-      },
     ],
   },
-  vigia: {
-    synonyms: [
-      "vigia",
-      "vigias",
-      "watchers",
-      "resumo",
-      "summary",
-      "resumo diario",
-      "daily summary",
-      "alertas",
-      "monitoramento",
-    ],
-    sections: [
-      {
-        id: "vigia.summary",
-        title: N_("Daily summary"),
-        terms: [N_("Watchers"), N_("Notice before an appointment")],
-      },
-    ],
-  },
-  rotinas: {
-    synonyms: [
-      "rotinas",
-      "routines",
-      "missoes",
-      "missao",
-      "missions",
-      "mission",
-      "automacao",
-      "automation",
-      "agendamento",
-      "schedule",
-      "fluxos",
-      "workflows",
-    ],
-    sections: [
-      {
-        id: "rotinas.confirmacoes",
-        title: N_("Mission step confirmations"),
-        terms: [N_("Mission step confirmations"), N_("Approve"), N_("Reject")],
-        keywords: [
-          "confirmacoes",
-          "confirmacao",
-          "passo",
-          "missao",
-          "aprovar",
-          "recusar",
-          "confirmations",
-          "approval",
-        ],
-      },
-      {
-        id: "rotinas.list",
-        title: N_("Your routines"),
-        terms: [N_("New routine")],
-      },
-      {
-        id: "rotinas.missoes",
-        title: N_("Missions"),
-        terms: [
-          N_("Missions"),
-          N_("Expected result"),
-          N_("Permissions"),
-          N_("Next run"),
-        ],
-        keywords: ["missoes", "missao", "missions", "mission"],
-      },
-    ],
-  },
-  ajudantes: {
-    synonyms: [
-      "ajudantes",
-      "helpers",
-      "repository helpers",
-      "repositorios",
-      "repositories",
-      "github",
-      "pr",
-      "pull request",
-      "review",
-      "issues",
-      "ci",
-    ],
-    sections: [
-      {
-        id: "ajudantes.helpers",
-        title: N_("Repository helpers"),
-        terms: [
-          N_("PR reviewer"),
-          N_("Issue triage"),
-          N_("CI fixer"),
-          N_("Autonomous"),
-        ],
-      },
-    ],
-  },
-  computador: {
-    synonyms: [
-      "computador",
-      "pc",
-      "pc control",
-      "controle do pc",
-      "desktop",
-      "agent desktop",
-      "acessibilidade",
-      "accessibility",
-      "automacao",
-    ],
-    sections: [
-      {
-        id: "computador.control",
-        title: N_("PC control"),
-        terms: [
-          N_("Can control this PC"),
-          N_("Authorized apps"),
-          N_("Approval"),
-        ],
-      },
-    ],
-  },
-  navegacaoWeb: {
-    synonyms: [
-      "navegacao",
-      "navegacao web",
-      "web",
-      "browsing",
-      "web browsing",
-      "browser",
-      "navegador",
-      "chrome",
-      "edge",
-      "dominios",
-      "domains",
-      "agent browser",
-    ],
-    sections: [
-      {
-        id: "navegacaoWeb.browser",
-        title: N_("Web browsing"),
-        terms: [N_("Can browse the web"), N_("Allowed domains")],
-      },
-    ],
-  },
-
   // ── Pilot (flag-gated) ──
   actionCards: {
     synonyms: [

@@ -3,7 +3,6 @@
 // accessibility: role="dialog", aria-modal="true", focus trapping (trapFocus),
 // focus restoration on close, and screen-reader announcements (announce).
 
-import { ClipboardBridge } from "../core/area-transferencia";
 import { Bridge, QuicklinksBridge, TasksBridge } from "../core/bridge";
 import { FlowBridge, type FlowPrefs } from "../core/flow";
 import { KanbanBridge, type KanbanCard } from "../core/kanban";
@@ -15,25 +14,25 @@ import {
 } from "../core/live-region";
 import { resolveQuicklinkTarget } from "../core/quicklinks";
 import {
-  SHORTCUTS,
+  type Bindings,
   displayKeys,
   effective,
-  type Bindings,
+  SHORTCUTS,
 } from "../core/shortcuts";
 import { t, tn } from "../i18n/runtime";
 import {
+  type ListboxHandle,
+  type TablistHandle,
   trapFocus,
   wireListbox,
   wireTablist,
-  type ListboxHandle,
-  type TablistHandle,
 } from "../views/a11y";
 import { clear, h } from "../views/dom";
 import {
-  parsePaletteQuery,
   type CommandIndex,
   type PaletteItem,
   type PaletteScope,
+  parsePaletteQuery,
 } from "./command-index";
 import type { MatchRange } from "./fuzzy";
 import type { HubNavigationTarget, PageId } from "./shell";
@@ -131,7 +130,7 @@ interface SecondaryAction {
 
 const SCOPE_TABS: {
   id: PaletteScope;
-  prefix?: ">" | "#" | "@" | "/" | ":" | "!";
+  prefix?: ">" | "#" | "@" | "/" | "!";
   label: () => string;
 }[] = [
   { id: "all", label: () => t("All") },
@@ -139,7 +138,6 @@ const SCOPE_TABS: {
   { id: "tasks", prefix: "#", label: () => t("Tasks") },
   { id: "notes", prefix: "@", label: () => t("Annotations") },
   { id: "snippets", prefix: "/", label: () => t("Snippets") },
-  { id: "clipboard", prefix: ":", label: () => t("Clipboard short") },
   { id: "quicklinks", prefix: "!", label: () => "Quicklinks" },
 ];
 
@@ -270,8 +268,6 @@ export function createCommandPalette(
         return "notes";
       case "open-meu-dia":
         return "kanban";
-      case "open-chat":
-        return "chat";
       case "open-mail":
         return "mailOverview";
       case "open-shortcuts":
@@ -936,22 +932,6 @@ export function createCommandPalette(
     }
 
     if (item.kind === "clipboard") {
-      if (typeof item.clipboardId === "number") {
-        try {
-          const ok = await ClipboardBridge.copy(item.clipboardId);
-          if (ok) {
-            announce(t("Copied to clipboard"), { politeness: "polite" });
-          } else {
-            announce(t("Could not copy clipboard item"), {
-              politeness: "assertive",
-            });
-          }
-        } catch {
-          announce(t("Could not copy clipboard item"), {
-            politeness: "assertive",
-          });
-        }
-      }
       opts.index.invalidate();
       return;
     }
@@ -1025,14 +1005,6 @@ export function createCommandPalette(
         }
         case "open-meu-dia": {
           void Bridge.triggerShortcut("openMeuDia");
-          break;
-        }
-        case "open-clipboard": {
-          void Bridge.triggerShortcut("clipboardHistory");
-          break;
-        }
-        case "open-chat": {
-          void Bridge.triggerShortcut("openChat");
           break;
         }
         case "open-mail": {

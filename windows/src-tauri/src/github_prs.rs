@@ -10,8 +10,8 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::WebviewWindow;
 
-use crate::ajudantes::{config, pastas};
 use crate::github::{nodes, pr_basics, str_at, CiState, ReviewState};
+use crate::repos_config::{config, pastas};
 
 /// 100 por página é o teto do GitHub.
 const MAX_PAGINAS: usize = 3;
@@ -178,7 +178,8 @@ fn repo_do_config(texto: &str) -> Option<String> {
                     (host.rsplit('@').next() == Some("github.com")).then_some(caminho)
                 })?;
             let resto = resto.trim_end_matches('/');
-            return config::limpar_repo(resto.strip_suffix(".git").unwrap_or(resto)).ok();
+            return crate::repos_config::limpar_repo(resto.strip_suffix(".git").unwrap_or(resto))
+                .ok();
         }
     }
     None
@@ -237,7 +238,7 @@ pub async fn github_pr_pasta(
     repo: String,
 ) -> Result<Option<String>, String> {
     crate::window_guard::only_hub(&window)?;
-    let repo = config::limpar_repo(&repo).map_err(str::to_string)?;
+    let repo = crate::repos_config::limpar_repo(&repo).map_err(str::to_string)?;
     tauri::async_runtime::spawn_blocking(move || achar_pasta(&repo))
         .await
         .map_err(|_| "Não consegui procurar a pasta do repositório.".to_string())
@@ -290,7 +291,7 @@ pub async fn github_pr_agente(
     agente: String,
 ) -> Result<String, String> {
     crate::window_guard::only_hub(&window)?;
-    let repo = config::limpar_repo(&repo).map_err(str::to_string)?;
+    let repo = crate::repos_config::limpar_repo(&repo).map_err(str::to_string)?;
     let pedido = montar_pedido(&repo, numero, &tarefa, &extra)?;
     tauri::async_runtime::spawn_blocking(move || {
         let pasta = achar_pasta(&repo).ok_or("Escolha a pasta deste repositório primeiro.")?;

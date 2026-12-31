@@ -1,10 +1,11 @@
-// Índice somente leitura de pistas do Anotador para superfícies proativas (avisos antes de
-// compromissos e Pauta do dia). Lê apenas o estado em memória do `NoteTaker`, sem E/S em disco,
-// sem chamadas a modelo e sem temporizadores. Respeita o modo privado (`silencio::modos_no_app`).
+#![allow(dead_code)] // F3a: chamadores viviam em vigia/.
+                     // Índice somente leitura de pistas do Anotador para superfícies proativas (avisos antes de
+                     // compromissos e Pauta do dia). Lê apenas o estado em memória do `NoteTaker`, sem E/S em disco,
+                     // sem chamadas a modelo e sem temporizadores. Respeita o modo privado (`silencio::modos_no_app`).
 
 use tauri::AppHandle;
 
-use crate::proativo::estado::hash_id;
+use crate::sealed_store::hash_id;
 use crate::sync_ext::LockExt;
 use crate::text_fold::fold_pt;
 
@@ -135,7 +136,7 @@ pub fn matching_notes(
     match_words: &[String],
     limit: usize,
 ) -> Vec<RelatedNoteCue> {
-    if crate::proativo::silencio::modos_no_app().privado {
+    if crate::avisos::silencio::modos_no_app().privado {
         return Vec::new();
     }
     let Some(taker) = get(app) else {
@@ -169,7 +170,7 @@ pub fn recent_ready_note_titles_from_slice(
 
 /// Versão ligada ao `AppHandle`: retorna títulos de notas prontas em memória, respeitando modo privado.
 pub fn recent_ready_note_titles(app: &AppHandle, limit: usize) -> Vec<String> {
-    if crate::proativo::silencio::modos_no_app().privado {
+    if crate::avisos::silencio::modos_no_app().privado {
         return Vec::new();
     }
     let Some(taker) = get(app) else {
@@ -224,7 +225,7 @@ pub fn pauta_cues_from_slice(notes: &[Note], privado: bool) -> Vec<PautaNoteCue>
 /// Versão ligada ao `AppHandle` para `coletar_pauta`. Retorna `Some(vec![])` em modo privado e
 /// `None` quando o `NoteTaker` não está disponível no estado do app.
 pub fn pauta_cues(app: &AppHandle) -> Option<Vec<PautaNoteCue>> {
-    if crate::proativo::silencio::modos_no_app().privado {
+    if crate::avisos::silencio::modos_no_app().privado {
         return Some(Vec::new());
     }
     let taker = get(app)?;
@@ -373,7 +374,7 @@ pub fn has_in_flight_meeting_note_from_slice(
 /// Versão ligada ao `AppHandle`: lê `NoteTaker` em memória (sem E/S nem transcrição crua) e
 /// respeita o modo privado.
 pub fn has_in_flight_meeting_note(app: &AppHandle, event_start_ms: i64, event_end_ms: i64) -> bool {
-    if crate::proativo::silencio::modos_no_app().privado {
+    if crate::avisos::silencio::modos_no_app().privado {
         return false;
     }
     let Some(taker) = get(app) else {
@@ -399,7 +400,7 @@ pub fn post_meeting_notes(
     event_end_ms: i64,
     limit: usize,
 ) -> Vec<PostMeetingNoteCue> {
-    if crate::proativo::silencio::modos_no_app().privado {
+    if crate::avisos::silencio::modos_no_app().privado {
         return Vec::new();
     }
     let Some(taker) = get(app) else {

@@ -3,38 +3,30 @@
 // painel inspetor dedicado para propostas da IA ("IA propõe, usuário confirma") e
 // edição completa de tarefas sem vazar controles comprimidos da Ilha.
 
-import { clear, h, scrollableRegion } from "../../views/dom";
+import {
+  type GoogleAgendaSnapshot,
+  GoogleBridge,
+  type GoogleCalendarEvent,
+  type GoogleStatus,
+  IS_TAURI,
+  onEvent,
+  TasksBridge,
+} from "../../core/bridge";
 import {
   alertBanner,
   liveBannerSlot,
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
-import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
-import { isBlockedByOpenOverlay, trapFocus } from "../../views/a11y";
-import { createResponsiveInspectorModal } from "../responsive-inspector-modal";
-import { t } from "../../i18n/runtime";
-import {
-  GoogleBridge,
-  IS_TAURI,
-  TasksBridge,
-  onEvent,
-  type GoogleAgendaSnapshot,
-  type GoogleCalendarEvent,
-  type GoogleStatus,
-} from "../../core/bridge";
 import { Sound } from "../../core/sound";
 import {
-  DATE_SHORTCUT_LABELS,
-  DEFAULT_SHORTCUT_SETTINGS,
-  PRE_ALERT_OPTIONS,
-  PRIORITY_LABELS,
-  PRIORITY_ORDER,
-  RECURRENCE_OPTIONS,
+  type BulkRescheduleEntry,
   buildRecurrence,
   buildUnambiguousConfirmInput,
   collectTagCounts,
+  DATE_SHORTCUT_LABELS,
+  DEFAULT_SHORTCUT_SETTINGS,
   dateForShortcut,
   formatCalendarButtonLabel,
   formatClockButtonLabel,
@@ -46,34 +38,43 @@ import {
   isUnambiguousProposal,
   MAX_TODO_TAGS,
   normalizeTags,
+  PRE_ALERT_OPTIONS,
+  PRIORITY_LABELS,
+  PRIORITY_ORDER,
+  RECURRENCE_OPTIONS,
   recurrenceLabel,
   runVoiceToggle,
   searchTodos,
-  timeChipLabel,
-  todayIsoLocal,
-  type BulkRescheduleEntry,
   type TaskSyncState,
-  type TaskUndoAction,
   type TasksSnapshot,
+  type TaskUndoAction,
   type TodoBucket,
   type TodoDateShortcut,
   type TodoItem,
   type TodoPriority,
   type TodoProposal,
   type TodoShortcutSettings,
+  timeChipLabel,
+  todayIsoLocal,
 } from "../../core/tasks";
-import type { HubContext } from "../shell";
+import { userErrorText } from "../../core/user-error";
+import { t } from "../../i18n/runtime";
+import { isBlockedByOpenOverlay, trapFocus } from "../../views/a11y";
+import { clear, h, scrollableRegion } from "../../views/dom";
 import { createDraftRecoveryStrip, hubDrafts } from "../drafts";
+import { createResponsiveInspectorModal } from "../responsive-inspector-modal";
+import { createCalendarPopover, createClockPopover } from "../schedule-picker";
+import type { HubContext } from "../shell";
 import {
   button,
   emptyState,
   errorState,
   fieldRow,
   icon,
+  loadingState,
   segmented,
   select,
 } from "../ui";
-import { createCalendarPopover, createClockPopover } from "../schedule-picker";
 
 const TASKS_CAPTURE_DRAFT_KEY = "tasks.capture";
 const TASKS_EDIT_DRAFT_PREFIX = "tasks.edit.";
@@ -410,7 +411,7 @@ function createScheduleFields(
 
   const alertHint = h("span", {
     class: "tasks-field-hint",
-    text: "Defina dia e horário para ativar o aviso",
+    text: "Defina dia e horário para ativar o lembrete",
     hidden: true,
   });
 
@@ -894,6 +895,23 @@ export async function tasksPage(
   let hasLoaded = !IS_TAURI;
   let snap: TasksSnapshot = emptySnapshot();
   if (IS_TAURI) {
+    const loadingCard = loadingState("Carregando lembretes…");
+    loadingCard.append(
+      h(
+        "div",
+        {
+          class: "hub-sk-list",
+          "aria-hidden": "true",
+          style:
+            "width:100%;max-width:520px;display:flex;flex-direction:column;gap:8px;margin-top:8px",
+        },
+        h("div", { class: "hub-sk", style: "height:14px;width:68%" }),
+        h("div", { class: "hub-sk", style: "height:12px;width:48%" }),
+        h("div", { class: "hub-sk", style: "height:14px;width:58%" }),
+      ),
+    );
+    clear(container);
+    container.append(loadingCard);
     try {
       snap = completeSnapshot(await TasksBridge.stateOrThrow());
       hasLoaded = true;
@@ -1018,10 +1036,8 @@ export async function tasksPage(
   let googleStatus: GoogleStatus | null = null;
   let googleAgenda: GoogleAgendaSnapshot | null = null;
   let googleEvents: GoogleCalendarEvent[] = [];
-  let googleBusy = false;
-  let googleNotice = "";
+  const googleBusy = false;
   let googleErr = "";
-  let googleConfirmRestore = false;
 
   function formatCalendarTime(ev: GoogleCalendarEvent): string {
     const zone = ev.timeZone ? ` · ${ev.timeZone}` : "";
@@ -1059,7 +1075,7 @@ export async function tasksPage(
       h(
         "div",
         { class: "tasks-google-title-wrap" },
-        h("h2", { text: "Google Calendar e Backup" }),
+        h("h2", { text: "Google Calendar" }),
         headBadge,
       ),
     );
@@ -1070,8 +1086,8 @@ export async function tasksPage(
         h("p", {
           class: "tasks-privacy-caption",
           text: googleStatus.configured
-            ? "Projeto OAuth configurado. Entre com sua conta Google em Ajustes → Integrações para ver sua agenda e ativar backup."
-            : "Configure sua conta Google em Ajustes → Integrações para ver eventos do Calendar e fazer backup em Segunda Mente/Lumen-PC.",
+            ? "Projeto OAuth configurado. Entre com sua conta Google em Ajustes → Integrações para ver sua agenda."
+            : "Configure sua conta Google em Ajustes → Integrações para ver eventos do Calendar.",
         }),
       );
       return;
@@ -1083,51 +1099,8 @@ export async function tasksPage(
       () => void refreshGoogleState(),
     );
     refreshEventsBtn.disabled = googleBusy;
-    const backupBtn = button(
-      googleBusy ? "Sincronizando…" : "Fazer backup agora",
-      () => {
-        void (async () => {
-          googleBusy = true;
-          googleErr = "";
-          googleNotice = "";
-          googleConfirmRestore = false;
-          renderGooglePanel();
-          try {
-            const res = await GoogleBridge.backupNow();
-            googleStatus = await GoogleBridge.status();
-            googleNotice = `Backup salvo em ${res.driveFolder} (${res.notesCount} notas).`;
-          } catch (err) {
-            googleErr = userErrorText(
-              err,
-              "Não foi possível fazer o backup no Google Drive.",
-              { context: "hub.tasks.googleBackup" },
-            );
-          } finally {
-            googleBusy = false;
-            renderGooglePanel();
-          }
-        })();
-      },
-    );
-    backupBtn.disabled = googleBusy;
-
-    const restoreBtn = button("Restaurar backup", () => {
-      googleConfirmRestore = true;
-      googleNotice = "";
-      googleErr = "";
-      renderGooglePanel();
-    });
-    restoreBtn.disabled = googleBusy;
-    actions.append(refreshEventsBtn, backupBtn, restoreBtn);
+    actions.append(refreshEventsBtn);
     head.append(actions);
-
-    const lastBakLabel = googleStatus.lastBackupAt
-      ? new Date(googleStatus.lastBackupAt).toLocaleString("pt-BR")
-      : "Ainda não realizado";
-    const metaRow = h("div", {
-      class: "tasks-privacy-caption",
-      text: `Drive: ${googleStatus.driveFolder} · Backup semanal: ${googleStatus.weeklyBackupEnabled ? "ativado" : "desativado"} · Último backup: ${lastBakLabel}`,
-    });
 
     const eventsWrap = h("div", { class: "tasks-google-events" });
     const agendaState = googleAgenda?.state ?? "offline";
@@ -1180,80 +1153,15 @@ export async function tasksPage(
       }
     }
 
-    let confirmRestoreBox: HTMLElement | null = null;
-    if (googleConfirmRestore) {
-      const confirmBtn = button(
-        "Confirmar restauração",
-        () => {
-          void (async () => {
-            googleBusy = true;
-            googleErr = "";
-            googleNotice = "";
-            renderGooglePanel();
-            try {
-              const res = await GoogleBridge.restoreBackup();
-              googleConfirmRestore = false;
-              await reload();
-              googleStatus = await GoogleBridge.status();
-              googleNotice = `Backup restaurado (${res.notesRestored} notas). Snapshot local salvo antes.`;
-            } catch (err) {
-              googleErr = userErrorText(
-                err,
-                "Não foi possível restaurar o backup do Google Drive.",
-                { context: "hub.tasks.googleRestore" },
-              );
-            } finally {
-              googleBusy = false;
-              renderGooglePanel();
-            }
-          })();
-        },
-        "primary",
-      );
-      confirmBtn.disabled = googleBusy;
-      const cancelBtn = button("Cancelar", () => {
-        googleConfirmRestore = false;
-        renderGooglePanel();
-      });
-      cancelBtn.disabled = googleBusy;
-      confirmRestoreBox = h(
-        "div",
-        { class: "tasks-google-confirm" },
-        h("span", {
-          class: "tasks-privacy-caption",
-          text: "Restaurar sobrescreve tarefas, notas (.json) e personas com a cópia da nuvem (um snapshot de segurança será gravado antes).",
-        }),
-        h("div", { class: "tasks-google-actions" }, confirmBtn, cancelBtn),
-      );
-    }
-
-    const noticeEl = googleNotice
-      ? statusBanner({
-          class: "tasks-banner info",
-          text: googleNotice,
-          dedupeKey: "tasks-google-notice",
-        })
-      : null;
-    if (!googleNotice) resetBannerDedupe("tasks-google-notice", "polite");
-    const persistedBackupErr = googleStatus.lastBackupError
-      ? userErrorText(
-          googleStatus.lastBackupError,
-          "Falha no último backup automático do Google Drive.",
-          { context: "hub.tasks.googleBackupPersisted", silent: true },
-        )
-      : "";
-    const effectiveGoogleErr = googleErr || persistedBackupErr;
-    const errEl = effectiveGoogleErr
+    const errEl = googleErr
       ? alertBanner({
           class: "tasks-banner warn",
-          text: effectiveGoogleErr,
+          text: googleErr,
           dedupeKey: "tasks-google-err",
         })
       : null;
-    if (!effectiveGoogleErr) resetBannerDedupe("tasks-google-err", "assertive");
-    googleSlot.append(head, metaRow, eventsWrap);
-    if (confirmRestoreBox) googleSlot.append(confirmRestoreBox);
-    if (noticeEl) googleSlot.append(noticeEl);
+    if (!googleErr) resetBannerDedupe("tasks-google-err", "assertive");
+    googleSlot.append(head, eventsWrap);
     if (errEl) googleSlot.append(errEl);
   }
 
@@ -1416,7 +1324,7 @@ export async function tasksPage(
     }
     if (!snap.windows_notifications_available) {
       notes.push(
-        "Notificações nativas do Windows indisponíveis nesta sessão — avisos abrem direto na Ilha.",
+        "Notificações nativas do Windows indisponíveis nesta sessão — lembretes abrem direto na Ilha.",
       );
     }
     if (notes.length > 0) pageStatusBanner.show(notes.join(" "));
@@ -1972,7 +1880,7 @@ export async function tasksPage(
     deleteBtn.classList.add("tasks-inspector-delete");
     const previewBtn = item.due_date
       ? button(
-          "Testar aviso",
+          "Testar lembrete",
           () => void runMutation(() => TasksBridge.previewReminder(item.id)),
           "",
           true,
@@ -3629,7 +3537,6 @@ export async function tasksPage(
     "google-backup-failed",
     (err) => {
       if (disposed) return;
-      googleNotice = "";
       googleErr = userErrorText(
         err,
         "Não foi possível concluir o backup automático do Google Drive.",

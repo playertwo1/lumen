@@ -684,6 +684,7 @@ pub fn announce_with_actions(
 }
 
 /// Uma mensagem que fica até alguém tirá-la (o Lumen agindo sem cartão): sem prazo, com botão. Devolve o id.
+#[allow(dead_code)]
 pub fn announce_fixo(
     app: &AppHandle,
     icon: &str,
@@ -729,6 +730,7 @@ pub fn announce_fixo_with_actions(
 }
 
 /// Troca o texto da mensagem fixa `id` (o passo atual), se ela ainda é a que aparece.
+#[allow(dead_code)]
 pub fn set_text(app: &AppHandle, id: u64, text: String) {
     update(app, |s| {
         if let Some(a) = s.announcement.as_mut().filter(|a| a.id == id) {
@@ -738,6 +740,7 @@ pub fn set_text(app: &AppHandle, id: u64, text: String) {
 }
 
 /// Tira a mensagem fixa, se ainda é ela que aparece.
+#[allow(dead_code)]
 pub fn clear_fixo(app: &AppHandle) {
     let Some(pill) = get(app) else { return };
     let marca = pill.fixo.swap(0, Ordering::Relaxed);

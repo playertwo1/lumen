@@ -636,11 +636,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "This proposal was already decided.",
   "Proposal not found.",
   "Link: {link}",
-  "Waiting for your click on the card.",
-  "The chat could not answer.",
   "Stopped.",
-  "Spoken requests use the chat",
-  "What follows « OK Coucou » goes through the same chat as typed requests, with the same tools and permissions. Nothing is approved by voice: every approval stays a click on the card.",
   "Microphone on",
   "PC control",
   "Lumen reads, clicks and types in the apps you authorize, through accessibility. By default it acts only after you approve each request on the card. Everything starts off.",
@@ -664,14 +660,8 @@ const LUMEN_PT_BR_ONLY = new Set([
   'Lumen only works in the apps on this list, which starts empty, unless you chose "All apps" above. Use the name the app has in Windows, for example Notepad.',
   "No app authorized yet.",
   "App name",
-  "Agent Desktop",
-  "Checking Agent Desktop…",
   "Invalid app name.",
   "The app limit was reached.",
-  "Agent Desktop installed (version {version}).",
-  "Agent Desktop is not installed. Nothing is tried while it is missing.",
-  "Agent Desktop version {version} is not supported. Nothing is tried.",
-  "Agent Desktop did not answer. Nothing is tried.",
   "Lumen always refuses password fields, credential dialogs, Windows elevation prompts, administrator windows and anything from its secrets vault, even in authorized apps.",
   "Web browsing",
   "Your browser",
@@ -904,15 +894,12 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Who else wrote",
   "Clean inbox",
   "Link copied",
-  "Alert when CI fails",
   "Back to inbox",
   "Today: {usage}",
   "From: {name}",
   "Copies the last dictation to the clipboard so you can click where you want it and press Ctrl+V.",
   "Command palette",
   "Search commands, tasks, notes and snippets",
-  "Clipboard",
-  "Clipboard short",
   "Copied to clipboard",
   "Could not copy clipboard item",
   "Enter · Copy",
@@ -951,9 +938,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Filter",
   "Global",
   "Go to daily summary",
-  "Open clipboard history",
-  "View recently copied items",
-  "Chat with the assistant in the Island",
   "Open email overview",
   "Open Shortcuts",
   "View and configure keyboard shortcuts",
@@ -1019,7 +1003,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Turn on global pause",
   "Turn off global pause",
   "While on, notices are discarded and do not come back later.",
-  "Pause all notices, routines and active desktop actions? Notices that arrive while it is on are discarded.",
+  "Pause all notices? Notices that arrive while it is on are discarded.",
   "Confirm pause",
   "Held by silence: {count}",
   // AP05.1: a prévia das decisões na página Avisos (pt-BR apenas).
@@ -1223,10 +1207,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Shortcut mode",
   "While Web browsing is off, this shortcut does nothing.",
   "Web browsing is off. Turn it on in Settings so Lumen can browse.",
-  "Talk to the PC agent",
-  "Talk to web browsing",
-  "Talking to the PC agent",
-  "Talking to web browsing",
   "That key is already used by another Lumen shortcut ({name}). Pick another one.",
   "Speak a little longer before you finish.",
   "Radar page change",
@@ -1280,7 +1260,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Reject",
   "Could not send your response right now.",
   "Channel approval permissions",
-  "Choose which channels can approve or reject mission prompts. Only the island and the Hub can approve.",
+  "Choose which channels can approve or reject requests. Only the island and the Hub can approve.",
   "Windows notifications",
   "Self chat (WhatsApp)",
   "Choose a profile to preview",
@@ -1313,7 +1293,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Favorites only",
   "Copy clone command",
   "Clone command copied",
-  "Ask an agent",
   "See details",
   "Mission awaiting approval",
   "Lumen needs your decision",
@@ -1337,7 +1316,7 @@ test("English is the key itself, other languages come from either table", () => 
   assert.equal(t("Allow"), "Allow");
   inLanguage("fr", () => {
     assert.equal(t("Allow"), "Autoriser"); // the Mac's catalog
-    assert.equal(t("Open the chat"), "Ouvrir le chat"); // extra.json
+    assert.equal(t("Capture a task"), "Capturer une tâche"); // extra.json
   });
   inLanguage("zh-Hans", () => assert.equal(t("Cancel"), "取消"));
 });
@@ -1479,7 +1458,7 @@ test("German translates both tables, fills placeholders and falls back to Englis
   inLanguage("de", () => {
     assert.equal(t("Allow"), "Zulassen");
     assert.equal(t("Deny"), "Ablehnen");
-    assert.equal(t("Open the chat"), "Chat öffnen");
+    assert.equal(t("Capture a task"), "Aufgabe erfassen");
     assert.equal(
       t("Uploading {name}", { name: "Grüße.pdf" }),
       "Grüße.pdf wird hochgeladen",
@@ -1541,7 +1520,7 @@ test("Turkish translates both tables, interpolates and falls back to English", (
   inLanguage("tr", () => {
     assert.equal(t("Allow"), "İzin ver");
     assert.equal(t("Deny"), "Reddet");
-    assert.equal(t("Open the chat"), "Sohbeti aç");
+    assert.equal(t("Capture a task"), "Görev ekle");
     assert.equal(
       t("Uploading {name}", { name: "öğrenci.pdf" }),
       "öğrenci.pdf yükleniyor",
@@ -1581,7 +1560,7 @@ test("Korean translates both tables, interpolates and falls back to English", ()
   inLanguage("ko", () => {
     assert.equal(t("Allow"), "허용");
     assert.equal(t("Deny"), "거부");
-    assert.equal(t("Open the chat"), "채팅 열기");
+    assert.equal(t("Capture a task"), "할 일 기록");
     assert.equal(
       t("Uploading {name}", { name: "보고서.pdf" }),
       "보고서.pdf 업로드 중",
@@ -1623,7 +1602,7 @@ test("Japanese translates both tables, interpolates and falls back to English", 
   inLanguage("ja", () => {
     assert.equal(t("Allow"), "許可");
     assert.equal(t("Deny"), "拒否");
-    assert.equal(t("Open the chat"), "チャットを開く");
+    assert.equal(t("Capture a task"), "タスクを記録");
     assert.equal(t("API error {code}", { code: 401 }), "API エラー 401");
     assert.equal(t("Some brand new sentence."), "Some brand new sentence.");
     assert.equal(isRtl(), false);
@@ -1914,6 +1893,7 @@ const NOT_TEXT = new Set([
   "Resend", // the service's name (the Mac's "Resend" is a button: send again)
   "Stop", // Claude Code's hook event (the Mac's "Stop" is a button)
   "running", // the phase of a mail plan (src/views/mailplan.ts)
+  "failed", // a WhatsApp link state (src/views/whatsapp.ts)
 ]);
 
 test("no known user-facing English literal outside t() in the views and settings", () => {
@@ -1999,10 +1979,6 @@ test("user-facing strings block stale Notch paths and internal jargon", () => {
     {
       path: "src/views/mail.ts",
       blocked: [/\bnotch\b/i, /--control\s+7991/i, /\bMCP\b/],
-    },
-    {
-      path: "src/hub/pages/vigia.ts",
-      blocked: [/\bin memory\b/i, /\bem memória\b/i, /Every \{count\} min/],
     },
     {
       path: "src/hub/pages/kanban.ts",

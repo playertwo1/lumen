@@ -402,7 +402,7 @@ pub fn system_prompt_for_query(web_search: bool, query: Option<&str>) -> String 
         offset,
         location.as_deref(),
     );
-    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(query.unwrap_or(""));
+    let memoria = crate::memoria::hub::bloco_para_consulta(query.unwrap_or(""));
     base = with_memory_block(base, memoria.as_deref());
     // The chat's Mail switch is on for this turn: how to write a mail plan.
     if crate::mail::MAIL_TURN.load(std::sync::atomic::Ordering::Relaxed) {
@@ -1793,7 +1793,7 @@ Never say you created a task, reminder or event unless a tool confirmed it.";
 
     #[test]
     fn system_prompt_for_query_suppresses_memoria_pessoal_in_private_mode() {
-        use crate::proativo::memoria::{Duracao, Memoria, Origem};
+        use crate::memoria::{Duracao, Memoria, Origem};
 
         let item = Memoria {
             id: "chat-priv-1".into(),
@@ -1812,8 +1812,8 @@ Never say you created a task, reminder or event unless a tool confirmed it.";
             correcao_explicita: false,
             dias_distintos: 1,
         };
-        let _cache = crate::proativo::memoria_hub::recall_cache_test_guard(vec![item]);
-        let mut privado = crate::proativo::silencio::privado_test_guard(false);
+        let _cache = crate::memoria::hub::recall_cache_test_guard(vec![item]);
+        let mut privado = crate::avisos::silencio::privado_test_guard(false);
 
         let antes = system_prompt_for_query(false, Some("Carla Mendes"));
         assert!(antes.contains("<memoria_pessoal>"));

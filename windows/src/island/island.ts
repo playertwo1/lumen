@@ -1,114 +1,105 @@
 // The island: DOM shell, sizing animation, Mochi placement, mouse handling.
 // Mirrors IslandRootView.swift + IslandWindowController.swift.
 
-import { Tracked, Spring, clamp } from "../core/anim";
+import { clamp, Spring, Tracked } from "../core/anim";
+import { NOMES_FONTE } from "../core/atencao";
 import { collectAttentionFromState } from "../core/attention";
-import type { PreparedActionChatContext } from "../core/esperando-voce";
-import { announce } from "../core/live-region";
-import { isExternalDelegationTool } from "../core/nanobot";
-import { MissoesBridge, respostaProativoValida } from "../core/missoes";
-import { userErrorText } from "../core/user-error";
-import {
-  fitOverlay,
-  type Rect,
-  shouldPinIsland,
-  shouldReleaseOverlayFocus,
-  unionClickBoxes,
-} from "./menu-fit";
-import {
-  type Dock,
-  TOP_DOCK,
-  dockOffset,
-  dockRadius,
-  readDock,
-  touchedSides,
-} from "./dock";
+import { notifyFalaLeave } from "../core/bom-dia-slot";
 import {
   Bridge,
+  type DragDropPayload,
   IS_TAURI,
-  TasksBridge,
   onDragDrop,
   onEvent,
-  type DragDropPayload,
+  TasksBridge,
   type VitalsReading,
 } from "../core/bridge";
 import {
+  CLOSED_BOT_D,
+  CLOSED_H,
+  type ClosedContent,
+  closedContent,
+  closedIsland,
+  closedWidth,
+} from "../core/closed";
+import {
+  type CompactCenterAction,
+  type CompactCenterItem,
+  type CompactNotice,
   compactCenter,
   countOverdueTodos,
   effectiveMailUnread,
   resolveJumpTarget,
-  type CompactCenterAction,
-  type CompactCenterItem,
-  type CompactNotice,
 } from "../core/compact";
 import {
-  CompactNoticeQueue,
   type CompactNoticePriority,
+  CompactNoticeQueue,
   type QueuedCompactNotice,
 } from "../core/compact-queue";
+import type { PreparedActionChatContext } from "../core/esperando-voce";
+import { IlhaInfo, type IslandEvent, weatherLine } from "../core/ilha-info";
 import {
-  CLOSED_BOT_D,
-  CLOSED_H,
-  closedContent,
-  closedIsland,
-  closedWidth,
-  type ClosedContent,
-} from "../core/closed";
+  DROP_TEXT_RIGHT_WITH_LIST,
+  dropTargetAt,
+  dropTargets,
+} from "../core/launch";
 import {
+  type BotEmoteName,
+  botGlowColor,
+  botGlowOpacity,
+  botPosition,
   COMPACT_W,
+  chatPromptHeight,
+  compactWidth,
   EXPANDED_CORNER,
   EXPANDED_W,
+  EXTERNAL_DELEGATION_APPROVAL_H,
+  type IslandMode,
+  type IslandViewName,
+  islandSize,
   NOTCH_H,
   NOTCH_W,
   PANEL_H,
   PANEL_W,
+  QUESTION_PICKER_H,
   ROUNDED_CORNER,
   VIEW_LAYOUTS,
-  botGlowColor,
-  botGlowOpacity,
-  botPosition,
-  chatPromptHeight,
-  compactWidth,
-  islandSize,
-  EXTERNAL_DELEGATION_APPROVAL_H,
-  QUESTION_PICKER_H,
-  type BotEmoteName,
-  type IslandMode,
-  type IslandViewName,
 } from "../core/layout";
-import { Sound } from "../core/sound";
-import { State, clampIslandZoom, type AgentTask } from "../core/state";
-import { MUSIC_IDS, Spotify, islandDances } from "../core/spotify";
-import { popAllowed } from "../core/music";
-import { NOMES_FONTE } from "../core/atencao";
-import { emSilencioProativo, estaBloqueada, portao } from "./atencao";
-import {
-  type IndicadorObservacao,
-  type OfertaPautaObservacao,
-  type VisaoObservacao,
-  abrirOfertaPauta,
-  montarIndicadorObservacao,
-  textoOfertaPauta,
-} from "./observacao";
-import {
-  iniciarConcentracao,
-  montarIndicadorConcentracao,
-} from "./concentracao";
-import { resolveStatusPillFallback } from "./status-pill";
 import { MAIL_ID, type MailCardData } from "../core/mail";
-import { IlhaInfo, weatherLine, type IslandEvent } from "../core/ilha-info";
+import { onReducedMotionChange, reducedMotion } from "../core/motion";
+import { isExternalDelegationTool } from "../core/nanobot";
+import type { PainelArea } from "../core/painel";
+import { dominantPct, planColor } from "../core/plan";
+import type { PlanProvider, PlanThresholdAlert } from "../core/plan-alerts";
+import { popAllowed } from "../core/quiet-app";
+import { Sound } from "../core/sound";
+import { type AgentTask, clampIslandZoom, State } from "../core/state";
+import {
+  setActiveTaskReminder,
+  type TaskReminderPayload,
+  type TodoItem,
+} from "../core/tasks";
+import { userErrorText } from "../core/user-error";
 import { WHATSAPP_ID, WhatsApp } from "../core/whatsapp";
+import { language, N_, t, tl } from "../i18n/runtime";
 import {
   BotEngine,
   hexToRGB,
   keepsCharacterPalette,
 } from "../lumen/compass-engine";
+import { Greeting } from "../lumen/greeting";
 import {
   getMascotPreferences,
   isMascotStaticMotion,
   sharedMascotCache,
   subscribeMascotPreferences,
 } from "../lumen/mascots/index";
+import {
+  createMiniBot,
+  pruneMiniBots,
+  syncMiniBotStates,
+  tickMiniBots,
+} from "../mochi/minibots";
 import { CALM, type MochiMood } from "../mochi/mood";
 import {
   describeVitals,
@@ -118,17 +109,16 @@ import {
   shouldReadVitals,
 } from "../mochi/vitals";
 import { currentWorkTired, rememberIdle } from "../mochi/work-streak";
-import { Greeting } from "../lumen/greeting";
-import {
-  createMiniBot,
-  pruneMiniBots,
-  syncMiniBotStates,
-  tickMiniBots,
-} from "../mochi/minibots";
+import type { PainelHandle } from "../painel/painel";
 import type { UploadCanvas } from "../upload/canvas";
-import { dominantPct, planColor } from "../core/plan";
-import type { PlanProvider, PlanThresholdAlert } from "../core/plan-alerts";
-import { language, N_, t, tl } from "../i18n/runtime";
+import { setSubtreeActive } from "../views/a11y";
+import { CompanionActionPopover } from "../views/companion-popover";
+import { companionButton, h, informativeCanvas, svg } from "../views/dom";
+import { ICONS } from "../views/icons";
+import {
+  buildSessionDropList,
+  type SessionDropList,
+} from "../views/session-drop";
 import {
   claudeCompactPillVisible,
   closePlanCard,
@@ -137,7 +127,6 @@ import {
   refreshAgyPlanUsage,
   refreshCodexPlanUsage,
 } from "../views/usage";
-import { setSubtreeActive } from "../views/a11y";
 import {
   buildHeader,
   buildViews,
@@ -146,33 +135,31 @@ import {
   type ViewHost,
   type ViewRegistry,
 } from "../views/views";
-import { companionButton, h, informativeCanvas, svg } from "../views/dom";
-import { CompanionActionPopover } from "../views/companion-popover";
-import { ICONS } from "../views/icons";
+import { emSilencioProativo, estaBloqueada, portao } from "./atencao";
 import {
-  buildSessionDropList,
-  type SessionDropList,
-} from "../views/session-drop";
+  iniciarConcentracao,
+  montarIndicadorConcentracao,
+} from "./concentracao";
 import {
-  DROP_TEXT_RIGHT_WITH_LIST,
-  dropTargetAt,
-  dropTargets,
-} from "../core/launch";
+  type Dock,
+  dockOffset,
+  dockRadius,
+  readDock,
+  TOP_DOCK,
+  touchedSides,
+} from "./dock";
 import { IslandStateMachine } from "./fsm";
-import {
-  setActiveTaskReminder,
-  type TaskReminderPayload,
-  type TodoItem,
-} from "../core/tasks";
-import { refreshHookPills } from "./integrations";
 import { restoreAlertFocus } from "./hooks";
-import { DesktopLink } from "./desktop";
+import { refreshHookPills } from "./integrations";
+import {
+  fitOverlay,
+  type Rect,
+  shouldPinIsland,
+  shouldReleaseOverlayFocus,
+  unionClickBoxes,
+} from "./menu-fit";
 import type { ViewCommand } from "./shortcuts";
-import type { PainelArea } from "../core/painel";
-import type { PainelHandle } from "../painel/painel";
-import { notifyFalaLeave } from "../core/bom-dia-slot";
-import { DRAG_THRESHOLD } from "../mochi/desktop-logic";
-import { onReducedMotionChange, reducedMotion } from "../core/motion";
+import { resolveStatusPillFallback } from "./status-pill";
 
 function cached<T>(load: () => Promise<T>): () => Promise<T> {
   let pending: Promise<T> | null = null;
@@ -199,9 +186,10 @@ const loadFalas = cached(() => import("../core/falas"));
 
 /** Past this many px a press on the island drags it: more than Mochi's 3 px, so clicks stay clicks. */
 const ISLAND_DRAG_THRESHOLD = 8;
-import { Updates } from "./update";
+
+import { showsUpdateHint, UPDATE_BLUE } from "../whats-new/whats-new";
 import { framePlan } from "./frame-plan";
-import { UPDATE_BLUE, showsUpdateHint } from "../whats-new/whats-new";
+import { Updates } from "./update";
 
 const BOT_OVERHANG = 40;
 /** The big panel's bottom corners (the open island's are 22). */
@@ -280,8 +268,6 @@ const ISLAND_VIEW_TITLES: Record<IslandViewName, string> = {
 
 export class Island {
   readonly fsm = new IslandStateMachine();
-  /** Mochi on the desktop: his life cycle and the drag out of the island. */
-  readonly desktop: DesktopLink;
 
   private root: HTMLElement;
   private islandEl!: HTMLElement;
@@ -318,8 +304,6 @@ export class Island {
   private collapsedTo = { w: 0, h: 0 };
   private countdown!: HTMLElement;
   private vitalsLine!: HTMLElement;
-  /** AP03: o indicador da observação supervisionada (só situação e desde quando). */
-  private observacao!: IndicadorObservacao;
   /** AP05: o indicador da concentração (aparece só com ela em curso). */
   private concentracaoEl!: HTMLButtonElement;
   /** Mounted Island status pills participating in hit-testing and focus recovery. */
@@ -447,14 +431,6 @@ export class Island {
 
   constructor(root: HTMLElement) {
     this.root = root;
-    this.desktop = new DesktopLink({
-      reveal: () => this.reveal(),
-      wardrobeFromDesktop: () => this.wardrobeFromDesktop(),
-      dizzyFromDesktop: () => this.handleDizzy(),
-      askAboutWindow: () => {
-        if (!State.paused) this.alert("prompt");
-      },
-    });
     this.build();
     this.wireFsm();
     this.wireInput();
@@ -483,7 +459,6 @@ export class Island {
       this.ensureRunning();
     });
     this.refreshVitalsSampling();
-    void this.iniciarObservacao();
     void iniciarConcentracao();
     void onEvent<PreparedActionChatContext>(
       "prepared-action-chat-handoff",
@@ -493,43 +468,6 @@ export class Island {
         }
       },
     );
-  }
-
-  /**
-   * AP03: lê a situação da observação ao abrir a ilha e acompanha as mudanças. Sem Tauri ou sem
-   * resposta, o indicador fica escondido. Só a situação chega aqui, nunca o que foi lido.
-   */
-  private async iniciarObservacao() {
-    const visao = await Bridge.proativoObservacao();
-    this.observacao.atualizar(visao, { silent: true });
-    await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) =>
-      this.observacao.atualizar(v),
-    );
-    await onEvent<OfertaPautaObservacao>("proativo-oferta-pauta", (oferta) => {
-      if (State.paused || State.pendingApproval) return;
-      if (State.mode === "hidden") this.revealSilently();
-      this.pushCompactNotice(
-        textoOfertaPauta(oferta),
-        "var(--hub-accent)",
-        { kind: "ofertaPauta", ofertaId: oferta.ofertaId },
-        12_000,
-        false,
-        "alert",
-      );
-      this.ensureRunning();
-    });
-  }
-
-  /**
-   * O clique do indicador: encerra a observação. Se o comando falhar, o indicador continua como
-   * estava, porque a sessão pode seguir aberta.
-   */
-  private async encerrarObservacao() {
-    const visao = await Bridge.proativoObservacaoEncerrar();
-    if (visao) {
-      this.observacao.atualizar(visao);
-      this.applyGeometry();
-    }
   }
 
   /** The request has its answer: the card goes and the session carries on. */
@@ -701,9 +639,6 @@ export class Island {
           case "gitea":
             void Bridge.openGitea();
             break;
-          case "spotify":
-            void Bridge.spotifyOpen();
-            break;
           case "vscode":
             void Bridge.openInVSCode(target.path);
             break;
@@ -719,49 +654,6 @@ export class Island {
         const req = State.pendingApproval;
         void Bridge.log(`decide ${d} req=${req?.requestId ?? "none"}`);
         if (!req) return;
-        if (req.coucouKind === "proativo_passo" && req.proativo) {
-          if (req.proativo.discreto) return;
-          const decisao = d === "deny" ? "recusar" : "aprovar";
-          const p = req.proativo;
-          Sound.play(decisao === "recusar" ? "blip" : "approve");
-          State.clearNeedsYou(req.pillId);
-          this.closeApproval();
-          void MissoesBridge.responder(
-            p.ocorrenciaId,
-            p.versaoPedido,
-            decisao,
-            p.impressao,
-          ).then((res) => {
-            if (!res.ok) {
-              announce(res.error, { politeness: "assertive" });
-              this.pushCompactNotice(
-                res.error,
-                "#EF4444",
-                undefined,
-                8_000,
-                false,
-                "alert",
-              );
-              return;
-            }
-            if (
-              respostaProativoValida(res.value) &&
-              res.value.resultado !== "efeito" &&
-              res.value.mensagem
-            ) {
-              announce(res.value.mensagem, { politeness: "assertive" });
-              this.pushCompactNotice(
-                res.value.mensagem,
-                "#F5A524",
-                undefined,
-                8_000,
-                false,
-                "alert",
-              );
-            }
-          });
-          return;
-        }
         const effective =
           d === "always" &&
           !(
@@ -788,10 +680,6 @@ export class Island {
         const req = State.pendingApproval;
         if (!req) return;
         Sound.play("blip");
-        if (req.coucouKind === "proativo_passo") {
-          this.foldApproval();
-          return;
-        }
         if (req.coucouKind === "mochi_tool") {
           void Bridge.approvalDecision(req.requestId, "deny");
         } else {
@@ -962,22 +850,12 @@ export class Island {
       this.vitalsDot,
       this.vitalsText,
     );
-    this.observacao = montarIndicadorObservacao(
-      () => {
-        void this.encerrarObservacao();
-      },
-      {
-        resolveFallbackFocus: () =>
-          this.resolveStatusPillFallbackTarget(this.observacao.el),
-        onVisibilityChange: () => this.applyGeometry(),
-      },
-    );
     this.concentracaoEl = montarIndicadorConcentracao({
       resolveFallbackFocus: () =>
         this.resolveStatusPillFallbackTarget(this.concentracaoEl),
       onVisibilityChange: () => this.applyGeometry(),
     });
-    this.statusPills = [this.observacao.el, this.concentracaoEl];
+    this.statusPills = [this.concentracaoEl];
     this.compactPlanDot = h("i", { class: "compact-plan-dot" });
     this.compactPlanLabel = h("span", { class: "compact-plan-label" });
     this.compactPlan = h(
@@ -1122,7 +1000,6 @@ export class Island {
       this.closedEl,
       this.countdown,
       this.vitalsLine,
-      this.observacao.el,
       this.concentracaoEl,
     );
 
@@ -1149,7 +1026,7 @@ export class Island {
     };
     this.fsm.onTransition = (from, to) => {
       // The greeting is over, however it ended: back to his desktop spot.
-      if (from === "coucou" && to !== "coucou") this.desktop.launch();
+      // Desktop pet removed in F4a.
       switch (to) {
         case "hidden":
           this.setMode("hidden");
@@ -1779,21 +1656,13 @@ export class Island {
     void Bridge.focusWindow(true);
   }
 
-  /** The desktop shortcut needs a desktop Mochi: none on GNOME's Wayland. */
+  /** Desktop pet removed in F4a. */
   canLeaveIsland(): boolean {
-    return this.desktop.supported;
+    return false;
   }
 
-  /** The desktop shortcut (macOS DesktopMochiController.flyOutOrHome). */
-  flyOutOrHome() {
-    // The greeting and the drop sequence draw a Mochi of their own: he stays
-    // for them, as he does for a drag (canDragOut).
-    const busy =
-      State.mode === "expanded" &&
-      (State.view === "greeting" || this.uploadActive);
-    if (busy && !State.mochiOnDesktop) return;
-    this.desktop.flyOutOrHome();
-  }
+  /** Desktop pet removed in F4a. */
+  flyOutOrHome() {}
 
   /** Ctrl+O / Ctrl+E go to the view on screen. */
   viewCommand(command: ViewCommand): boolean {
@@ -2113,7 +1982,6 @@ export class Island {
   }
 
   private getCompactCenterItem(now = new Date()): CompactCenterItem | null {
-    const track = Spotify.state.track;
     const mail =
       State.tasks.some((t) => t.id === MAIL_ID) && State.isKept(MAIL_ID)
         ? (State.integrations[MAIL_ID]?.data as
@@ -2155,10 +2023,7 @@ export class Island {
       github: attention.github,
       workingAgents: attention.workingAgentList,
       todos: this.compactTodos,
-      music:
-        State.spotifyPlaying && track
-          ? { title: track.title, artist: track.artist }
-          : null,
+      music: null,
       event: IlhaInfo.compactLine(now.getTime()),
       weather:
         IlhaInfo.weatherOn && IlhaInfo.weather
@@ -2223,13 +2088,8 @@ export class Island {
       case "plan":
         this.openPlan(action.provider);
         break;
-      case "music": {
-        const musicTask = State.tasks.find((t) => MUSIC_IDS.includes(t.id));
-        if (musicTask) State.setFocus(musicTask.id);
-        this.fsm.forceHome();
-        this.expand("overview");
+      case "music":
         break;
-      }
       case "task":
         void this.openPainelAt("dia");
         break;
@@ -2237,31 +2097,8 @@ export class Island {
         void this.openPainelAt(action.area);
         break;
       case "hubPage":
-        if (action.page === "vigia") {
-          void Bridge.proativoRegistrar("vigia", "clicou");
-        }
         void Bridge.openSettingsWindow(action.page);
         this.collapse();
-        break;
-      case "ofertaPauta":
-        void abrirOfertaPauta(action.ofertaId, {
-          revalidar: (id) => Bridge.proativoObservacaoAbrirPauta(id),
-          abrirAgenda: () => {
-            void Bridge.openSettingsWindow("agenda");
-            this.collapse();
-          },
-          mostrarErro: (mensagem) => {
-            this.pushCompactNotice(
-              mensagem,
-              "var(--hub-red)",
-              null,
-              8_000,
-              false,
-              "alert",
-            );
-            this.ensureRunning();
-          },
-        });
         break;
       case "view":
         this.fsm.forceHome();
@@ -2858,17 +2695,13 @@ export class Island {
    */
   private updateClosed() {
     const style = closedIsland(State.settings.closedIsland);
-    const track = Spotify.state.track;
     const content: ClosedContent | null =
       State.mode === "hidden" || this.collapsed
         ? closedContent(style, {
             now: new Date(),
             locale: language(),
             planUsage: State.planUsage,
-            music:
-              State.spotifyPlaying && track
-                ? { title: track.title, artist: track.artist }
-                : null,
+            music: null,
           })
         : null;
     const key = content
@@ -2962,12 +2795,7 @@ export class Island {
       if (this.isBotHit(e.clientX, e.clientY)) e.preventDefault();
     });
 
-    // Dragging Mochi out of the island puts him on the desktop.
     window.addEventListener("mousemove", (e) => {
-      if (this.desktop.carrying) {
-        this.desktop.carry(e.clientX, e.clientY);
-        return;
-      }
       const grab = this.islandPress;
       if (grab && !this.islandDragging) {
         if (!(e.buttons & 1)) {
@@ -2989,21 +2817,16 @@ export class Island {
         return;
       }
       if (
-        Math.hypot(e.clientX - press.x, e.clientY - press.y) <= DRAG_THRESHOLD
+        Math.hypot(e.clientX - press.x, e.clientY - press.y) <=
+        ISLAND_DRAG_THRESHOLD
       )
         return;
       this.botPress = null;
-      if (!this.canDragOut()) return;
-      this.cancelBotHover();
-      this.desktop.pickUp(e.clientX, e.clientY);
     });
     window.addEventListener("mouseup", (e) => {
       // A click on Mochi that never became a drag: the big panel (src-tauri/src/painel/mod.rs).
       const clickedBot =
-        this.botPress !== null &&
-        this.botPressOnOpenIsland &&
-        e.button === 0 &&
-        !this.desktop.carrying;
+        this.botPress !== null && this.botPressOnOpenIsland && e.button === 0;
       this.botPressOnOpenIsland = false;
       this.botPress = null;
       if (clickedBot) {
@@ -3031,7 +2854,6 @@ export class Island {
         );
         void Bridge.islandDragEnd();
       }
-      if (this.desktop.carrying) this.desktop.carryEnd(e.clientX, e.clientY);
     });
   }
 
@@ -3155,17 +2977,6 @@ export class Island {
     if (inIsland || wasIn || !this.running) this.ensureRunning();
   }
 
-  /** The greeting and the drop sequence draw a Mochi of their own: not that one. */
-  private canDragOut(): boolean {
-    if (State.mode === "hidden" || !this.desktop.canPickUp()) return false;
-    // In the big panel the character is the way back: a click closes it, he is not picked up.
-    if (State.mode === "expanded" && State.view === "painel") return false;
-    return !(
-      State.mode === "expanded" &&
-      (State.view === "greeting" || this.uploadActive)
-    );
-  }
-
   private isBotHit(x: number, y: number): boolean {
     // Out on the desktop, the island's Mochi is invisible: nothing to hit.
     if (State.mochiOnDesktop) return false;
@@ -3245,8 +3056,7 @@ export class Island {
       this.setVitalsMood(CALM);
     } else {
       if (pluggedInWhileLow(this.previousBattery, reading.battery)) {
-        if (State.mochiOnDesktop) this.desktop.emote("happy");
-        else this.engine.triggerEmote("happy", 0.6);
+        this.engine.triggerEmote("happy", 0.6);
         Sound.play("pop");
       }
       this.previousBattery = reading.battery;
@@ -3284,7 +3094,6 @@ export class Island {
       return;
     this.vitalsMood = mood;
     this.engine.moodTarget = mood;
-    this.desktop.setMoodTarget(mood);
     this.ensureRunning();
   }
 
@@ -3306,7 +3115,7 @@ export class Island {
           : this.vitalsMood.full > 0 || (this.vitalsMood.disk ?? 0) > 0
             ? "var(--amber)"
             : "var(--hub-green)";
-    if (changed && !this.observacao.el.hasAttribute("hidden")) {
+    if (changed && !this.concentracaoEl.hasAttribute("hidden")) {
       this.applyGeometry();
     }
   }
@@ -3602,18 +3411,7 @@ export class Island {
         this.engine.slotHVel = 0;
       }
     }
-    // Dances while music plays: always in the compact island, expanded only on
-    // the music pill's card (BotCanvasView, macOS). Asked every frame.
-    this.engine.setDancing(
-      !isMascotStaticMotion() &&
-        islandDances({
-          music: State.spotifyPlaying,
-          state: State.effectiveState,
-          mode: State.mode,
-          view: State.view,
-          focusId: State.focusTask?.id,
-        }),
-    );
+    this.engine.setDancing(false);
 
     this.engine.update(dt);
     // Cleared in device pixels, the whole canvas. At a fractional scale (150 %)

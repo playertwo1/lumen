@@ -22,9 +22,9 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, Manager, WebviewWindow};
 
 use crate::action_cards::{can_transition, random_hex, tokens_match, CardState};
+use crate::avisos::politica::{self, AlertType, Outcome};
 use crate::mochi::sanitize::{sanitize_draft_text, sanitize_external_text};
-use crate::proativo::estado::hash_id;
-use crate::proativo::politica::{self, AlertType, Outcome};
+use crate::sealed_store::hash_id;
 
 /// Prazo padrão de validade de um rascunho preparado: 24 horas (J2.5).
 pub const DRAFT_TTL_MS: i64 = 24 * 60 * 60 * 1_000;
@@ -399,18 +399,292 @@ pub fn policy_alert_type(source: ActionSource, kind: PreparedActionKind) -> Aler
     }
 }
 
+/// Endereço já conferido: `http` ou `https`, sem usuário nem senha, com o servidor em minúsculas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Alvo {
+    pub host: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Recusa {
+    Invalido(&'static str),
+}
+
+impl Recusa {
+    pub fn explicacao(&self) -> String {
+        match self {
+            Recusa::Invalido(m) => format!("endereço recusado: {m}"),
+        }
+    }
+}
+
+const MAX_DOMINIO_URL: usize = 253;
+const MAX_URL_LEN: usize = 2000;
+const SEGUNDO_NIVEL: &[&str] = &[
+    "com", "net", "org", "gov", "edu", "co", "ac", "mil", "gob", "or", "ne", "go",
+];
+
+fn host_valido(h: &str) -> bool {
+    if h.is_empty() || h.len() > MAX_DOMINIO_URL {
+        return false;
+    }
+    h.split('.').all(|l| {
+        !l.is_empty()
+            && l.len() <= 63
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+fn numerico_disfarcado(h: &str) -> bool {
+    let ultimo = h.rsplit('.').next().unwrap_or("");
+    let numero = !ultimo.is_empty() && ultimo.chars().all(|c| c.is_ascii_digit());
+    let hex = ultimo.len() > 2
+        && ultimo.starts_with("0x")
+        && ultimo[2..].chars().all(|c| c.is_ascii_hexdigit());
+    (numero || hex) && h.parse::<std::net::Ipv4Addr>().is_err()
+}
+
+fn porta_valida(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() <= 5
+        && p.chars().all(|c| c.is_ascii_digit())
+        && p.parse::<u32>().is_ok_and(|n| (1..=65535).contains(&n))
+}
+
+fn separar_host(autoridade: &str) -> Result<String, &'static str> {
+    if let Some(resto) = autoridade.strip_prefix('[') {
+        let (dentro, depois) = resto.split_once(']').ok_or("endereço IPv6 incompleto")?;
+        if !(depois.is_empty() || depois.strip_prefix(':').is_some_and(porta_valida)) {
+            return Err("porta inválida");
+        }
+        Ok(dentro.to_string())
+    } else {
+        match autoridade.rsplit_once(':') {
+            Some((h, p)) => {
+                if h.contains(':') {
+                    return Err("IPv6 sem colchetes");
+                }
+                if !porta_valida(p) {
+                    return Err("porta inválida");
+                }
+                Ok(h.to_string())
+            }
+            None => Ok(autoridade.to_string()),
+        }
+    }
+}
+
+/// Confere um endereço de página. Só `http` e `https`, sem usuário e senha, com servidor válido.
+pub(crate) fn analisar_url(bruto: &str) -> Result<Alvo, Recusa> {
+    let bruto = bruto.trim();
+    if bruto.is_empty() || bruto.len() > MAX_URL_LEN {
+        return Err(Recusa::Invalido("vazio ou grande demais"));
+    }
+    if !bruto.chars().all(|c| c.is_ascii_graphic()) || bruto.contains('\\') {
+        return Err(Recusa::Invalido("tem espaço, controle ou barra invertida"));
+    }
+    let (esquema, resto) = bruto
+        .split_once("://")
+        .ok_or(Recusa::Invalido("só http e https"))?;
+    let esquema = esquema.to_ascii_lowercase();
+    if esquema != "http" && esquema != "https" {
+        return Err(Recusa::Invalido("só http e https"));
+    }
+    let fim = resto.find(['/', '?', '#']).unwrap_or(resto.len());
+    let (autoridade, depois) = resto.split_at(fim);
+    if autoridade.contains('@') {
+        return Err(Recusa::Invalido("endereço com usuário e senha"));
+    }
+    let host = separar_host(autoridade).map_err(Recusa::Invalido)?;
+    let host = host.to_ascii_lowercase();
+    let host = host.strip_suffix('.').unwrap_or(&host).to_string();
+    if host.contains(':') {
+        host.parse::<std::net::Ipv6Addr>()
+            .map_err(|_| Recusa::Invalido("endereço IPv6 inválido"))?;
+    } else if !host_valido(&host) {
+        return Err(Recusa::Invalido("servidor inválido"));
+    } else if numerico_disfarcado(&host) {
+        return Err(Recusa::Invalido("endereço numérico fora do padrão"));
+    }
+    let autoridade = autoridade.to_ascii_lowercase();
+    Ok(Alvo {
+        url: format!("{esquema}://{autoridade}{depois}"),
+        host,
+    })
+}
+
+/// `localhost`, endereços do próprio computador, da rede local e nomes locais.
+pub(crate) fn e_rede_local(host: &str) -> bool {
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.ends_with(".lan")
+        || host.ends_with(".home.arpa")
+    {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>()
+        .ok()
+        .is_some_and(crate::net::is_private_or_special_ip)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct WebLinkConfig {
+    pub ligado: bool,
+    pub dominios: Vec<String>,
+    pub bloqueios: Vec<String>,
+    pub radar_ignorar: Vec<String>,
+}
+
+impl WebLinkConfig {
+    #[allow(dead_code)]
+    pub fn na_lista(&self, host: &str) -> bool {
+        let host = host.trim().to_ascii_lowercase();
+        self.dominios.iter().any(|d| {
+            let d = d.trim().trim_start_matches("*.").to_ascii_lowercase();
+            !d.is_empty() && (host == d || host.ends_with(&format!(".{d}")))
+        })
+    }
+}
+
+pub(crate) fn carregar_web_link_config() -> WebLinkConfig {
+    let path = crate::platform::config_dir().join("navegacao-web.json");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<WebLinkConfig>(&s).ok())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClasseFonte {
+    Publica,
+    Autorizada,
+    #[allow(dead_code)]
+    Desconhecida,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Perfil {
+    Pessoal,
+    Isolado,
+    SemCredenciais,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Decisao {
+    Ler { perfil: Perfil },
+    Adiar { motivo: String },
+    Bloquear { motivo: String },
+}
+
+fn bloqueado(host: &str, bloqueios: &[String]) -> bool {
+    bloqueios
+        .iter()
+        .map(|b| b.trim().trim_start_matches("*.").to_ascii_lowercase())
+        .filter(|b| !b.is_empty())
+        .any(|b| host == b || host.ends_with(&format!(".{b}")))
+}
+
+fn dominio_registravel(host: &str) -> String {
+    if host.parse::<std::net::IpAddr>().is_ok() || !host.contains('.') {
+        return host.to_string();
+    }
+    let rotulos: Vec<&str> = host.split('.').collect();
+    let n = rotulos.len();
+    let composto = n >= 3 && rotulos[n - 1].len() == 2 && SEGUNDO_NIVEL.contains(&rotulos[n - 2]);
+    let tamanho = if composto { 3 } else { 2 };
+    rotulos[n.saturating_sub(tamanho)..].join(".")
+}
+
+fn mesmo_dominio(a: &str, b: &str) -> bool {
+    a == b || dominio_registravel(a) == dominio_registravel(b)
+}
+
+pub(crate) fn decidir_acesso(
+    url: &str,
+    classe: ClasseFonte,
+    na_lista: bool,
+    bloqueios: &[String],
+    isolamento_disponivel: bool,
+    cadeia_redirecionamento: &[String],
+) -> Decisao {
+    let inicial = match analisar_url(url) {
+        Ok(a) => a,
+        Err(r) => {
+            return Decisao::Bloquear {
+                motivo: r.explicacao(),
+            }
+        }
+    };
+    let mut hosts = vec![inicial.host.clone()];
+    for destino in cadeia_redirecionamento {
+        match analisar_url(destino) {
+            Ok(a) => hosts.push(a.host),
+            Err(r) => {
+                return Decisao::Bloquear {
+                    motivo: format!("redirecionamento recusado: {}", r.explicacao()),
+                }
+            }
+        }
+    }
+    for host in &hosts {
+        if e_rede_local(host) {
+            return Decisao::Bloquear {
+                motivo: format!("\"{host}\" é rede local ou do próprio computador"),
+            };
+        }
+        if bloqueado(host, bloqueios) {
+            return Decisao::Bloquear {
+                motivo: format!("\"{host}\" está na lista de bloqueios"),
+            };
+        }
+    }
+
+    if classe == ClasseFonte::Autorizada && na_lista {
+        let base = &inicial.host;
+        if let Some(outro) = hosts.iter().skip(1).find(|h| !mesmo_dominio(base, h)) {
+            return Decisao::Bloquear {
+                motivo: format!(
+                    "site autorizado redirecionou para \"{outro}\", outro domínio; o perfil pessoal não vai para outro domínio"
+                ),
+            };
+        }
+        return Decisao::Ler {
+            perfil: Perfil::Pessoal,
+        };
+    }
+
+    match classe {
+        ClasseFonte::Publica => Decisao::Ler {
+            perfil: Perfil::SemCredenciais,
+        },
+        ClasseFonte::Autorizada | ClasseFonte::Desconhecida => {
+            if isolamento_disponivel {
+                Decisao::Ler {
+                    perfil: Perfil::Isolado,
+                }
+            } else {
+                Decisao::Adiar {
+                    motivo: "sem ambiente isolado: a leitura espera e o perfil pessoal não é usado"
+                        .into(),
+                }
+            }
+        }
+    }
+}
+
 /// Clique do dono num aviso: abre qualquer site público no navegador dele, dentro ou fora da lista.
 /// A chave geral, a rede local e os bloqueios continuam valendo.
-fn url_externa_para_abrir(
-    target: &str,
-    cfg: &crate::web::autorizacao::Config,
-) -> Result<String, String> {
-    use crate::web::radar::{decidir_acesso, ClasseFonte, Decisao};
+fn url_externa_para_abrir(target: &str, cfg: &WebLinkConfig) -> Result<String, String> {
     if !cfg.ligado {
         return Err("Navegação web desligada nos Ajustes. Nada foi aberto.".to_string());
     }
-    let alvo = crate::web::autorizacao::analisar_url(target)
-        .map_err(|r| format!("{}. Nada foi aberto.", r.explicacao()))?;
+    let alvo = analisar_url(target).map_err(|r| format!("{}. Nada foi aberto.", r.explicacao()))?;
     match decidir_acesso(
         &alvo.url,
         ClasseFonte::Publica,
@@ -533,54 +807,12 @@ pub struct DismissEffects {
     pub agenda_proposal: Option<(String, String)>,
     /// Chave exata (ou prefixo terminado em `:`) do aviso proativo de origem, apenas quando não há
     /// outro cartão `Awaiting` com a mesma `idempotency_key`.
+    #[allow(dead_code)]
     pub origin_notice_key: Option<String>,
 }
 
 fn decision_key_hash(idempotency_key: &str) -> String {
     hash_id("pa", idempotency_key)
-}
-
-/// Diz se um aviso proativo corresponde a um cartão atualmente adiado no snapshot `snoozed_hashes`.
-pub(crate) fn is_notice_snoozed_in(
-    notice_key: &str,
-    kind: crate::proativo::dose::Kind,
-    chat_id: &str,
-    snoozed_hashes: &HashSet<String>,
-) -> bool {
-    if snoozed_hashes.is_empty() {
-        return false;
-    }
-    let idempotency_key = match kind {
-        crate::proativo::dose::Kind::Waiting if !notice_key.is_empty() => {
-            format!("proativo:waiting:{notice_key}")
-        }
-        crate::proativo::dose::Kind::FollowUp if chat_id.starts_with("em-") => {
-            // A chave do cartão é por mensagem; a antiga, por conversa, ainda pode estar adiada.
-            if snoozed_hashes.contains(&decision_key_hash(&format!(
-                "proativo:email-followup:{chat_id}"
-            ))) {
-                return true;
-            }
-            let Some(rest) = notice_key.strip_prefix("cobrar:") else {
-                return false;
-            };
-            format!("proativo:email-followup:{rest}")
-        }
-        crate::proativo::dose::Kind::FollowUp if !notice_key.is_empty() => {
-            format!("proativo:wa-followup:{notice_key}")
-        }
-        crate::proativo::dose::Kind::Suggestion => {
-            let Some(proposal_id) = notice_key
-                .strip_prefix("sug:agenda:")
-                .filter(|id| !id.is_empty())
-            else {
-                return false;
-            };
-            format!("proativo:agenda:{proposal_id}")
-        }
-        _ => return false,
-    };
-    snoozed_hashes.contains(&decision_key_hash(&idempotency_key))
 }
 
 /// Compara em memória a proposta de tarefa contra o que o dono confirmou (título e prazo).
@@ -1952,6 +2184,7 @@ impl PreparedActionStore {
     }
 
     /// Retorna um snapshot das chaves opacas atualmente adiadas (`until_ms > now_ms`).
+    #[allow(dead_code)]
     pub fn active_snoozed_hashes(&self, now_ms: i64) -> HashSet<String> {
         let inner = self.lock();
         inner
@@ -2142,6 +2375,7 @@ impl PreparedActionStore {
 
     /// Remove cartões `RoutineStep` em `Awaiting` cujos checkpoints não estão mais ativos em
     /// `rotinas.json`. Não altera cartões `RoutineRecovery` nem cartões já encerrados.
+    #[allow(dead_code)]
     pub fn reconcile_routine_steps(
         &self,
         active_idempotency_keys: &std::collections::HashSet<String>,
@@ -2170,6 +2404,7 @@ impl PreparedActionStore {
 
     /// Remove cartões `Awaiting` cuja `idempotency_key` começa com `prefix` mas não está mais no
     /// conjunto ativo (ex.: aviso dispensado, conversa respondida ou proposta da Agenda concluída).
+    #[allow(dead_code)]
     pub fn reconcile_live_prefix(
         &self,
         prefix: &str,
@@ -2381,6 +2616,7 @@ impl PreparedActionStore {
     /// Remove cartões `RoutineStep` em `Awaiting` de uma rotina cujo checkpoint foi limpo ou
     /// substituído por uma execução manual ou desacompanhada. Mantém cartões `RoutineRecovery`
     /// intactos.
+    #[allow(dead_code)]
     pub fn invalidate_routine_step_cards(&self, routine_id: &str) -> usize {
         let mut inner = self.lock();
         let stale_ids: Vec<String> = inner
@@ -2434,6 +2670,7 @@ pub fn global_store() -> &'static PreparedActionStore {
 }
 
 /// Snapshot das chaves opacas atualmente adiadas na fila global "Esperando você".
+#[allow(dead_code)]
 pub(crate) fn active_snoozed_hashes(now_ms: i64) -> HashSet<String> {
     global_store().active_snoozed_hashes(now_ms)
 }
@@ -2444,6 +2681,7 @@ pub fn register(spec: PreparedActionSpec) -> Option<PreparedActionView> {
 }
 
 /// Invalida cartões pendentes de uma rotina alterada ou apagada.
+#[allow(dead_code)]
 pub fn invalidate_routine_cards(routine_id: &str) -> usize {
     global_store().invalidate_routine_cards(routine_id, now_ms())
 }
@@ -2453,8 +2691,8 @@ pub fn emit_changed(app: &AppHandle) {
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "prepared-actions-changed", ());
 }
 
-/// Sincroniza ações preparadas derivadas sob demanda (e-mails, promessas, conversas esperando,
-/// cobranças, propostas da Agenda e vigias) sem disparar chamadas ao modelo nem timers em segundo plano.
+/// Sincroniza ações preparadas derivadas sob demanda (e-mails e memória)
+/// sem disparar chamadas ao modelo nem timers em segundo plano.
 fn sync_live_sources(now: i64) {
     let email_specs = crate::mail::quadro::prepared_action_specs(now);
     let active_email_reply_keys: std::collections::HashSet<String> = email_specs
@@ -2466,65 +2704,7 @@ fn sync_live_sources(now: i64) {
     for spec in email_specs {
         let _ = global_store().propose(spec, now);
     }
-    let promise_specs = crate::proativo::prepared_promise_specs(now);
-    let active_promise_keys: std::collections::HashSet<String> = promise_specs
-        .iter()
-        .filter(|s| s.idempotency_key.starts_with("promise:"))
-        .map(|s| s.idempotency_key.clone())
-        .collect();
-    global_store().reconcile_live_prefix("promise:", &active_promise_keys);
-    for spec in promise_specs {
-        let _ = global_store().propose(spec, now);
-    }
-    let waiting_specs = crate::proativo::prepared_waiting_specs(now);
-    let active_waiting_keys: std::collections::HashSet<String> = waiting_specs
-        .iter()
-        .map(|s| s.idempotency_key.clone())
-        .collect();
-    global_store().reconcile_live_prefix("proativo:waiting:", &active_waiting_keys);
-    for spec in waiting_specs {
-        let _ = global_store().propose(spec, now);
-    }
-    let email_followup_specs = crate::proativo::prepared_email_followup_specs(now);
-    let active_email_followup_keys: std::collections::HashSet<String> = email_followup_specs
-        .iter()
-        .map(|s| s.idempotency_key.clone())
-        .collect();
-    global_store().reconcile_live_prefix("proativo:email-followup:", &active_email_followup_keys);
-    for spec in email_followup_specs {
-        let _ = global_store().propose(spec, now);
-    }
-    let wa_followup_specs = crate::proativo::prepared_whatsapp_followup_specs(now);
-    let active_wa_followup_keys: std::collections::HashSet<String> = wa_followup_specs
-        .iter()
-        .map(|s| s.idempotency_key.clone())
-        .collect();
-    global_store().reconcile_live_prefix("proativo:wa-followup:", &active_wa_followup_keys);
-    for spec in wa_followup_specs {
-        let _ = global_store().propose(spec, now);
-    }
-    let agenda_specs = crate::proativo::prepared_agenda_proposal_specs(now);
-    let active_agenda_keys: std::collections::HashSet<String> = agenda_specs
-        .iter()
-        .map(|s| s.idempotency_key.clone())
-        .collect();
-    global_store().reconcile_live_prefix("proativo:agenda:", &active_agenda_keys);
-    for spec in agenda_specs {
-        let _ = global_store().propose(spec, now);
-    }
-    for spec in crate::vigia::prepared_watcher_specs() {
-        let _ = global_store().propose(spec, now);
-    }
-    let routine_step_specs = crate::rotinas::prepared_routine_step_specs(now);
-    let active_routine_step_keys: std::collections::HashSet<String> = routine_step_specs
-        .iter()
-        .map(|spec| spec.idempotency_key.clone())
-        .collect();
-    global_store().reconcile_routine_steps(&active_routine_step_keys);
-    for spec in routine_step_specs {
-        let _ = global_store().propose(spec, now);
-    }
-    let memory_specs = crate::proativo::memoria_hub::prepared_memory_confirmation_specs(now);
+    let memory_specs = crate::memoria::hub::prepared_memory_confirmation_specs(now);
     let pending_memory_ids: std::collections::HashSet<String> = memory_specs
         .iter()
         .filter_map(|spec| match &spec.payload {
@@ -2534,9 +2714,6 @@ fn sync_live_sources(now: i64) {
         .collect();
     global_store().reconcile_memory_confirmations(&pending_memory_ids);
     for spec in memory_specs {
-        let _ = global_store().propose(spec, now);
-    }
-    for spec in crate::rotinas::sync_missed_routines_for_queue(now) {
         let _ = global_store().propose(spec, now);
     }
 }
@@ -2597,7 +2774,7 @@ pub async fn prepared_actions_execute(
     let editado = validated_override.is_some();
     let now = now_ms();
     // Pausa global: o passo de rotina não gasta o token nem a chave, e o cartão segue em "Esperando você".
-    if crate::proativo::pausa_global_ativa() && global_store().e_passo_de_rotina(&id) {
+    if crate::pausa_global::is_paused() && global_store().e_passo_de_rotina(&id) {
         return Err("O Lumen está em pausa. Nada foi executado.".into());
     }
     // Cartões de rotina (passo ou recuperação) chamam `begin_run` e cancelariam a resposta do chat
@@ -2631,11 +2808,7 @@ pub async fn prepared_actions_execute(
                 .await
                 {
                     Ok(res) => {
-                        if let Some(key) = origin_notice_key.as_deref() {
-                            if crate::proativo::dismiss_notice_silently(key) {
-                                let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
-                            }
-                        }
+                        let _ = origin_notice_key.as_deref();
                         (
                             CardState::Confirmed,
                             if res.note.trim().is_empty() {
@@ -2668,35 +2841,12 @@ pub async fn prepared_actions_execute(
         PreparedPayload::CreateTaskProposal { .. } => {
             return Err(PreparedActionError::TaskConfirmationRequired.to_string());
         }
-        PreparedPayload::WhatsAppApprovalDraft {
-            chat_id,
-            draft,
-            promise_id,
-            ..
-        } => match crate::proativo::stage_whatsapp_draft_for_approval(
-            &chat_id,
-            &draft,
-            promise_id.as_deref(),
-            now,
-        ) {
-            Ok(()) => {
-                if let Some(key) = origin_notice_key.as_deref() {
-                    if crate::proativo::dismiss_notice_silently(key) {
-                        let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
-                    }
-                }
-                let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
-                let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
-                (
-                    CardState::Confirmed,
-                    "Rascunho preparado no quadro. Revise e clique em Aprovar para abrir o Approval Gate."
-                        .to_string(),
-                    Some(chat_id),
-                    Some("kanban".to_string()),
-                )
-            }
-            Err(err) => (CardState::Failed, err, Some(chat_id), None),
-        },
+        PreparedPayload::WhatsAppApprovalDraft { chat_id, .. } => (
+            CardState::Failed,
+            "Ações pró-ativas de rascunho foram removidas nesta versão.".to_string(),
+            Some(chat_id),
+            None,
+        ),
         PreparedPayload::FollowUpDraft {
             chat_id,
             mail_card_id,
@@ -2704,25 +2854,14 @@ pub async fn prepared_actions_execute(
             ..
         } => {
             if let Some(cid) = chat_id {
-                match crate::proativo::stage_whatsapp_draft_for_approval(&cid, &draft, None, now) {
-                    Ok(()) => {
-                        if let Some(key) = origin_notice_key.as_deref() {
-                            if crate::proativo::dismiss_notice_silently(key) {
-                                let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
-                            }
-                        }
-                        let _ = app.emit_to(crate::HUB_LABEL, "whatsapp-pessoal", ());
-                        let _ = app.emit_to(crate::island::WINDOW_LABEL, "whatsapp-pessoal", ());
-                        (
-                            CardState::Confirmed,
-                            "Rascunho de cobrança preparado no quadro para o Approval Gate."
-                                .to_string(),
-                            Some(cid),
-                            Some("kanban".to_string()),
-                        )
-                    }
-                    Err(err) => (CardState::Failed, err, Some(cid), None),
-                }
+                let _ = draft;
+                (
+                    CardState::Failed,
+                    "Ações pró-ativas de cobrança no WhatsApp foram removidas nesta versão."
+                        .to_string(),
+                    Some(cid),
+                    None,
+                )
             } else if let Some(mid) = mail_card_id {
                 if mid.starts_with("em-") {
                     let cobranca = match cobranca_email(editado) {
@@ -2774,7 +2913,7 @@ pub async fn prepared_actions_execute(
         }
         PreparedPayload::InspectTarget { target, route } => {
             if route == "external_url" {
-                let cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
+                let cfg = carregar_web_link_config();
                 match url_externa_para_abrir(&target, &cfg) {
                     Ok(url) => {
                         crate::platform::open_url(&url);
@@ -2796,46 +2935,14 @@ pub async fn prepared_actions_execute(
                 )
             }
         }
-        PreparedPayload::RoutineStep {
-            routine_id,
-            routine_name,
-            approved_fingerprint,
-            step_index,
-            escopo_gatilho,
-            tool_id,
-            arguments,
-            ..
-        } => {
-            crate::rotinas::executar_passo_preparado(
-                &app,
-                routine_id,
-                routine_name,
-                approved_fingerprint,
-                step_index,
-                escopo_gatilho,
-                tool_id,
-                arguments,
-            )
-            .await
-        }
-        PreparedPayload::RoutineRecovery {
-            routine_id,
-            routine_name,
-            approved_fingerprint,
-            reason,
-            ..
-        } => {
-            crate::rotinas::executar_recuperacao_rotina(
-                &app,
-                routine_id,
-                routine_name,
-                approved_fingerprint,
-                reason,
-            )
-            .await
-        }
+        PreparedPayload::RoutineStep { .. } | PreparedPayload::RoutineRecovery { .. } => (
+            CardState::Failed,
+            "As rotinas não estão mais disponíveis neste Lumen.".to_string(),
+            None,
+            None,
+        ),
         PreparedPayload::ConfirmMemory { memory_id, .. } => {
-            match crate::proativo::memoria_hub::confirmar_no_app(&memory_id) {
+            match crate::memoria::hub::confirmar_no_app(&memory_id) {
                 Ok(_) => (
                     CardState::Confirmed,
                     "Memória confirmada.".to_string(),
@@ -2904,10 +3011,6 @@ pub async fn prepared_actions_execute(
                     )
                     .await;
                     if outcome.created.is_some() {
-                        crate::proativo::dismiss_notice_silently(&format!(
-                            "sug:agenda:{proposal_id}"
-                        ));
-                        let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
                         (
                             CardState::Confirmed,
                             "Evento criado no Google Agenda após sua confirmação.".to_string(),
@@ -2924,11 +3027,6 @@ pub async fn prepared_actions_execute(
                         (CardState::Failed, err, Some(proposal_id), None)
                     }
                 } else {
-                    if crate::proativo::dismiss_notice_silently(&format!(
-                        "sug:agenda:{proposal_id}"
-                    )) {
-                        let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
-                    }
                     (
                         CardState::Confirmed,
                         "Abrindo proposta na Agenda para você completar.".to_string(),
@@ -2937,9 +3035,6 @@ pub async fn prepared_actions_execute(
                     )
                 }
             } else {
-                if crate::proativo::dismiss_notice_silently(&format!("sug:agenda:{proposal_id}")) {
-                    let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
-                }
                 (
                     CardState::Confirmed,
                     "Abrindo proposta na Agenda para você completar.".to_string(),
@@ -2997,17 +3092,11 @@ pub fn prepared_actions_dismiss(
     let effects = global_store()
         .dismiss_with_effects(&id, &token, now)
         .map_err(|e| e.to_string())?;
-    if let Some((routine_id, step_index, escopo_gatilho)) = effects.routine_step {
-        let escopo = (!escopo_gatilho.is_empty()).then_some(escopo_gatilho.as_str());
-        crate::rotinas::dispensar_passo_pendente(&routine_id, step_index, escopo, now);
+    if effects.routine_step.is_some() {
+        // Rotinas removidas na F3a; nada a dispensar em rotinas.json.
     }
     if let Some((proposal_id, proposal_token)) = effects.agenda_proposal {
         let _ = crate::agenda::dismiss_proposal_from_queue(&proposal_id, &proposal_token);
-    }
-    if let Some(origin_notice_key) = effects.origin_notice_key.as_deref() {
-        if crate::proativo::dismiss_notice_silently(origin_notice_key) {
-            let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
-        }
     }
     emit_changed(&app);
     Ok(effects.view)
@@ -3032,11 +3121,8 @@ pub fn prepared_actions_snooze(
     let card = global_store()
         .snooze(&id, &token, duration, now)
         .map_err(|e| e.to_string())?;
-    let sinal = crate::proativo::memoria_hub::sinal_adiamento(duration, now);
-    let _ = crate::proativo::memoria_hub::registrar_inferencia_no_app(sinal, now);
-    if card.source_notice_id.is_some() {
-        let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
-    }
+    let sinal = crate::memoria::hub::sinal_adiamento(duration, now);
+    let _ = crate::memoria::hub::registrar_inferencia_no_app(sinal, now);
     emit_changed(&app);
     Ok(card)
 }
@@ -3138,8 +3224,8 @@ pub fn prepared_actions_confirm_task(
         || crate::tasks::confirm_proposal_with_manager(&app, &mgr, input),
         |item| Some(item.id.clone()),
     )?;
-    let sinal = crate::proativo::memoria_hub::sinal_edicao_tarefa(was_edited, now);
-    let _ = crate::proativo::memoria_hub::registrar_inferencia_no_app(sinal, now);
+    let sinal = crate::memoria::hub::sinal_edicao_tarefa(was_edited, now);
+    let _ = crate::memoria::hub::registrar_inferencia_no_app(sinal, now);
     if let Some(task_draft) = card.task_draft.as_ref() {
         if let (Some(note_id), Some(todo_id)) =
             (task_draft.note_id.as_deref(), task_draft.todo_id.as_deref())
@@ -3157,7 +3243,7 @@ mod tests {
 
     #[test]
     fn url_externa_abre_site_publico_e_recusa_rede_local_bloqueio_e_endereco_invalido() {
-        let cfg = crate::web::autorizacao::Config {
+        let cfg = WebLinkConfig {
             ligado: true,
             dominios: vec!["lista.test".to_string()],
             bloqueios: vec!["bloqueado.test".to_string()],
@@ -3168,7 +3254,7 @@ mod tests {
         assert!(url_externa_para_abrir("https://lista.test/", &cfg).is_ok());
 
         // Chave geral desligada recusa até um site da lista.
-        let desligado = crate::web::autorizacao::Config {
+        let desligado = WebLinkConfig {
             ligado: false,
             dominios: vec!["lista.test".to_string()],
             ..Default::default()
@@ -4648,74 +4734,6 @@ mod tests {
     }
 
     #[test]
-    fn email_promise_and_followup_specs_propose_task_and_mail_draft_without_sending() {
-        use crate::mail::nativo::followup::EmailFollowUp;
-        use crate::mail::nativo::Provedor;
-        use crate::proativo::estado::{PState, Promise, PromiseChannel};
-        use crate::proativo::motor::{
-            email_followup_prepared_action, promise_prepared_actions_with_subject,
-        };
-
-        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
-        let store = PreparedActionStore::with_test_policy(None, policy);
-        let t0 = 1_700_000_000_000;
-
-        let promise = Promise {
-            id: "pr-email-1".into(),
-            chat_id: "em-prom0000000010".into(),
-            msg_id: "em-msg00000000010".into(),
-            channel: PromiseChannel::Email,
-            date: Some("2026-12-12".into()),
-            why: None,
-            state: PState::Reminded,
-            at_ms: t0 - 3_600_000,
-        };
-        for spec in promise_prepared_actions_with_subject(
-            &promise,
-            "Bruno Sintético",
-            "Contrato Q4",
-            "Encaminho o contrato assinado até amanhã.",
-        ) {
-            store.propose(spec, t0).expect("propose email promise spec");
-        }
-
-        let followup = EmailFollowUp {
-            id_opaco: "em-follow00000010".into(),
-            entry_id: "gm:acct1:mf10".into(),
-            conta_id: "acct1".into(),
-            provedor: Provedor::Gmail,
-            recipient_name: "Carla Sintética".into(),
-            recipient_address: "carla@sintetico.test".into(),
-            subject: "Aprovação do orçamento".into(),
-            sent_ms: t0 - 4 * 86_400_000,
-            elapsed_days: 4,
-        };
-        store
-            .propose(email_followup_prepared_action(&followup), t0 + 10)
-            .expect("propose email followup spec");
-
-        let listed = store.list(t0 + 20);
-        assert_eq!(listed.len(), 3);
-        let kinds: Vec<PreparedActionKind> = listed.iter().map(|c| c.kind).collect();
-        assert_eq!(
-            kinds
-                .iter()
-                .filter(|&&k| k == PreparedActionKind::CreateTaskProposal)
-                .count(),
-            1
-        );
-        assert_eq!(
-            kinds
-                .iter()
-                .filter(|&&k| k == PreparedActionKind::OpenMailDraft)
-                .count(),
-            2
-        );
-        assert!(listed.iter().all(|c| c.state == CardState::Awaiting));
-        assert!(listed.iter().all(|c| c.decision_token.is_some()));
-    }
-
-    #[test]
     fn finish_execution_failed_skips_clicou_and_preserves_backoff_and_auto_pause() {
         let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
         let store = PreparedActionStore::with_test_policy(None, policy.clone());
@@ -4965,7 +4983,7 @@ mod tests {
             .next()
             .unwrap_or(trecho);
         assert!(
-            ramo.contains("crate::proativo::memoria_hub::confirmar_no_app(&memory_id)"),
+            ramo.contains("crate::memoria::hub::confirmar_no_app(&memory_id)"),
             "ConfirmMemory deve persistir confirmação em memoria_hub"
         );
     }
@@ -5045,7 +5063,7 @@ mod tests {
             .next()
             .expect("claim_for_execution_with_draft presente em prepared_actions_execute");
         let guarda_chat = antes_do_claim
-            .split("pausa_global_ativa()")
+            .split("pausa_global::is_paused()")
             .nth(1)
             .expect("guarda de pausa presente antes do claim");
         assert!(
@@ -5249,30 +5267,6 @@ mod tests {
     }
 
     #[test]
-    fn sync_live_sources_reconciles_routine_steps_before_proposing() {
-        let codigo = include_str!("prepared_actions.rs");
-        let prod = codigo.split("mod tests {").next().unwrap_or(codigo);
-        let sync_fn = prod
-            .split("fn sync_live_sources(")
-            .nth(1)
-            .expect("sync_live_sources presente");
-        let body = sync_fn
-            .split("pub struct ExecuteOutcome")
-            .next()
-            .unwrap_or(sync_fn);
-        let reconcile_pos = body
-            .find("reconcile_routine_steps(")
-            .expect("sync_live_sources deve reconciliar cartões RoutineStep");
-        let specs_pos = body
-            .find("prepared_routine_step_specs(")
-            .expect("sync_live_sources deve consultar prepared_routine_step_specs");
-        assert!(
-            specs_pos < reconcile_pos,
-            "prepared_routine_step_specs deve alimentar reconcile_routine_steps"
-        );
-    }
-
-    #[test]
     fn policy_target_hash_matches_for_legacy_and_plural_integration_routes() {
         let legacy = PreparedPayload::InspectTarget {
             target: "integration_github".to_string(),
@@ -5357,37 +5351,6 @@ mod tests {
         let empty = std::collections::HashSet::new();
         store.reconcile_live_prefix("proativo:agenda:", &empty);
         assert!(store.list(now + 200).is_empty());
-    }
-
-    #[test]
-    fn reconcile_live_prefix_only_removes_stale_awaiting_matching_prefix() {
-        let store = PreparedActionStore::new();
-        let now = 1_700_000_000_000;
-        let waiting = crate::proativo::motor::waiting_prepared_action(
-            "espera:c1:m1",
-            "c1",
-            "Ana Sintética",
-            "Consegue me responder?",
-            "Consigo sim, te mando hoje.",
-        );
-        let wa_followup = crate::proativo::motor::whatsapp_followup_prepared_action(
-            "cobrar:c2:m2",
-            "c2",
-            "Bruno Sintético",
-            "Sem resposta há 2 dias",
-            "Olá! Passando para retomar nossa conversa.",
-        );
-        let w_card = store.propose(waiting, now).expect("waiting");
-        let f_card = store.propose(wa_followup, now).expect("wa followup");
-        assert_eq!(w_card.source_notice_id.as_deref(), Some("espera:c1:m1"));
-        assert_eq!(f_card.source_notice_id.as_deref(), Some("cobrar:c2:m2"));
-        assert_eq!(store.list(now + 10).len(), 2);
-
-        // Reconciliar waiting com conjunto vazio remove só o cartão waiting e mantém wa-followup.
-        store.reconcile_live_prefix("proativo:waiting:", &std::collections::HashSet::new());
-        let remaining = store.list(now + 20);
-        assert_eq!(remaining.len(), 1);
-        assert_eq!(remaining[0].id, f_card.id);
     }
 
     #[test]
@@ -5868,159 +5831,6 @@ mod tests {
     }
 
     #[test]
-    fn active_snoozed_hashes_and_is_notice_snoozed_in_cover_all_four_kinds_reload_and_expiry() {
-        let dir = std::env::temp_dir().join(format!(
-            "lumen-prepared-actions-snooze-sync-{}",
-            random_hex(6).expect("random")
-        ));
-        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
-        let store = PreparedActionStore::with_test_policy(Some(dir.clone()), policy);
-        let t0 = 1_700_000_000_000;
-        let hour = 60 * 60 * 1_000;
-
-        let cases = [
-            (
-                "proativo:waiting:espera:c1:m1",
-                "espera:c1:m1",
-                crate::proativo::dose::Kind::Waiting,
-                "c1",
-            ),
-            (
-                "proativo:wa-followup:cobrar:c2:m2",
-                "cobrar:c2:m2",
-                crate::proativo::dose::Kind::FollowUp,
-                "c2",
-            ),
-            (
-                "proativo:email-followup:em-abc123:em-msg1",
-                "cobrar:em-abc123:em-msg1",
-                crate::proativo::dose::Kind::FollowUp,
-                "em-abc123",
-            ),
-            (
-                "proativo:agenda:ev-1234",
-                "sug:agenda:ev-1234",
-                crate::proativo::dose::Kind::Suggestion,
-                "",
-            ),
-        ];
-
-        for (i, (key, _, _, _)) in cases.iter().enumerate() {
-            let now = t0 + (i as i64) * 100;
-            let card = store
-                .propose(notice_backed_spec_for_test(key), now)
-                .expect("propose");
-            let tok = card.decision_token.clone().expect("token");
-            store
-                .snooze(&card.id, &tok, hour, t0 + 1_000)
-                .expect("snooze");
-        }
-
-        // Durante a janela de adiamento, todos os quatro avisos correspondem ao snapshot.
-        let active = store.active_snoozed_hashes(t0 + 30 * 60_000);
-        assert_eq!(active.len(), 4);
-        for (_, notice_key, kind, chat_id) in &cases {
-            assert!(
-                is_notice_snoozed_in(notice_key, *kind, chat_id, &active),
-                "aviso {notice_key} deveria constar como adiado"
-            );
-        }
-        // Outra mensagem da mesma conversa de e-mail é outra cobrança: não herda o adiamento.
-        assert!(!is_notice_snoozed_in(
-            "cobrar:em-abc123:em-msg2",
-            crate::proativo::dose::Kind::FollowUp,
-            "em-abc123",
-            &active
-        ));
-        // Aviso não relacionado ou tipo sem cartão preparado não casa.
-        assert!(!is_notice_snoozed_in(
-            "espera:c9:m9",
-            crate::proativo::dose::Kind::Waiting,
-            "c9",
-            &active
-        ));
-        assert!(!is_notice_snoozed_in(
-            "sug:rotina:r1",
-            crate::proativo::dose::Kind::Suggestion,
-            "",
-            &active
-        ));
-        assert!(!is_notice_snoozed_in(
-            "promessa:p1",
-            crate::proativo::dose::Kind::Promise,
-            "c1",
-            &active
-        ));
-
-        // Após recarregar do disco, snoozed_keys persiste oculto até vencer e libera após o prazo.
-        let fresh_policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
-        let reloaded = PreparedActionStore::with_test_policy(Some(dir.clone()), fresh_policy);
-        let reloaded_active = reloaded.active_snoozed_hashes(t0 + 30 * 60_000);
-        assert_eq!(reloaded_active.len(), 4);
-        for (_, notice_key, kind, chat_id) in &cases {
-            assert!(is_notice_snoozed_in(
-                notice_key,
-                *kind,
-                chat_id,
-                &reloaded_active
-            ));
-        }
-
-        let after_expiry = reloaded.active_snoozed_hashes(t0 + 1_000 + hour);
-        assert!(after_expiry.is_empty());
-        for (_, notice_key, kind, chat_id) in &cases {
-            assert!(!is_notice_snoozed_in(
-                notice_key,
-                *kind,
-                chat_id,
-                &after_expiry
-            ));
-        }
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn dismiss_and_snooze_commands_sync_proativo_before_emit_changed() {
-        let codigo = include_str!("prepared_actions.rs");
-        let prod = codigo.split("mod tests {").next().unwrap_or(codigo);
-
-        let dismiss_fn = prod
-            .split("pub fn prepared_actions_dismiss(")
-            .nth(1)
-            .and_then(|s| s.split("pub fn prepared_actions_snooze(").next())
-            .expect("prepared_actions_dismiss presente");
-        let dismiss_silent_pos = dismiss_fn
-            .find("crate::proativo::dismiss_notice_silently(")
-            .expect("prepared_actions_dismiss deve chamar dismiss_notice_silently");
-        let dismiss_proativo_emit_pos = dismiss_fn
-            .find("app.emit_to(crate::HUB_LABEL, \"proativo-changed\", ())")
-            .expect("prepared_actions_dismiss deve emitir proativo-changed");
-        let dismiss_emit_changed_pos = dismiss_fn
-            .find("emit_changed(&app)")
-            .expect("prepared_actions_dismiss deve chamar emit_changed");
-        assert!(dismiss_silent_pos < dismiss_proativo_emit_pos);
-        assert!(dismiss_proativo_emit_pos < dismiss_emit_changed_pos);
-
-        let snooze_fn = prod
-            .split("pub fn prepared_actions_snooze(")
-            .nth(1)
-            .and_then(|s| s.split("pub async fn prepared_actions_reprepare(").next())
-            .expect("prepared_actions_snooze presente");
-        let snooze_guard_pos = snooze_fn
-            .find("card.source_notice_id.is_some()")
-            .expect("prepared_actions_snooze deve checar source_notice_id");
-        let snooze_proativo_emit_pos = snooze_fn
-            .find("app.emit_to(crate::HUB_LABEL, \"proativo-changed\", ())")
-            .expect("prepared_actions_snooze deve emitir proativo-changed");
-        let snooze_emit_changed_pos = snooze_fn
-            .find("emit_changed(&app)")
-            .expect("prepared_actions_snooze deve chamar emit_changed");
-        assert!(snooze_guard_pos < snooze_proativo_emit_pos);
-        assert!(snooze_proativo_emit_pos < snooze_emit_changed_pos);
-    }
-
-    #[test]
     fn reprepare_personal_email_followup_restores_expired_card_with_deterministic_quota_and_ttl() {
         let store = PreparedActionStore::new();
         let t0 = 1_700_000_000_000;
@@ -6124,98 +5934,6 @@ mod tests {
     }
 
     #[test]
-    fn email_followup_new_message_on_same_thread_proposes_after_confirm_or_dismiss() {
-        use crate::mail::nativo::followup::EmailFollowUp;
-        use crate::mail::nativo::Provedor;
-        use crate::proativo::motor::{email_followup_notice_key, email_followup_prepared_action};
-
-        let store = PreparedActionStore::new();
-        let t0 = 1_700_000_000_000;
-        let thread_id = "em-thread00000042";
-
-        let msg1 = EmailFollowUp {
-            id_opaco: thread_id.into(),
-            entry_id: "gm:acct1:msg-1".into(),
-            conta_id: "acct1".into(),
-            provedor: Provedor::Gmail,
-            recipient_name: "Carla Sintética".into(),
-            recipient_address: "carla@sintetico.test".into(),
-            subject: "Aprovação do orçamento".into(),
-            sent_ms: t0 - 4 * 86_400_000,
-            elapsed_days: 4,
-        };
-        let card1 = store
-            .propose(email_followup_prepared_action(&msg1), t0)
-            .expect("propose first followup");
-        assert_eq!(
-            card1.source_notice_id.as_deref(),
-            Some(email_followup_notice_key(&msg1).as_str())
-        );
-
-        // Confirmar (executar) a cobrança da mensagem 1 registra apenas a chave da mensagem 1.
-        let tok1 = card1.decision_token.clone().expect("token 1");
-        store
-            .claim_for_execution(&card1.id, &tok1, t0 + 1_000)
-            .expect("claim first followup");
-        store
-            .finish_execution(
-                &card1.id,
-                CardState::Confirmed,
-                "Rascunho aberto.".to_string(),
-                None,
-                t0 + 2_000,
-            )
-            .expect("finish first followup");
-        assert_eq!(
-            store.propose(email_followup_prepared_action(&msg1), t0 + 3_000),
-            Err(PreparedActionError::AlreadyExecuted)
-        );
-
-        // Segunda mensagem sem resposta na mesma thread deve gerar novo cartão com source_notice_id exato.
-        let msg2 = EmailFollowUp {
-            entry_id: "gm:acct1:msg-2".into(),
-            sent_ms: t0 - 3 * 86_400_000,
-            elapsed_days: 3,
-            ..msg1.clone()
-        };
-        let card2 = store
-            .propose(email_followup_prepared_action(&msg2), t0 + 4_000)
-            .expect("propose second followup on same thread after confirm");
-        assert_eq!(card2.state, CardState::Awaiting);
-        assert_eq!(
-            card2.source_notice_id.as_deref(),
-            Some(email_followup_notice_key(&msg2).as_str())
-        );
-        assert_ne!(card2.source_notice_id, card1.source_notice_id);
-
-        // Dispensar a cobrança da mensagem 2 também não deve bloquear uma terceira mensagem na mesma thread.
-        let tok2 = card2.decision_token.clone().expect("token 2");
-        store
-            .dismiss_with_effects(&card2.id, &tok2, t0 + 5_000)
-            .expect("dismiss second followup");
-        assert_eq!(
-            store.propose(email_followup_prepared_action(&msg2), t0 + 6_000),
-            Err(PreparedActionError::AlreadyExecuted)
-        );
-
-        let msg3 = EmailFollowUp {
-            entry_id: "gm:acct1:msg-3".into(),
-            sent_ms: t0 - 2 * 86_400_000,
-            elapsed_days: 2,
-            ..msg1
-        };
-        let card3 = store
-            .propose(email_followup_prepared_action(&msg3), t0 + 7_000)
-            .expect("propose third followup on same thread after dismiss");
-        assert_eq!(card3.state, CardState::Awaiting);
-        assert_eq!(
-            card3.source_notice_id.as_deref(),
-            Some(email_followup_notice_key(&msg3).as_str())
-        );
-        assert_ne!(card3.source_notice_id, card2.source_notice_id);
-    }
-
-    #[test]
     fn prepared_actions_reprepare_branches_on_em_prefix_before_quadro() {
         let codigo = include_str!("prepared_actions.rs");
         let prod = codigo.split("mod tests {").next().unwrap_or(codigo);
@@ -6239,191 +5957,6 @@ mod tests {
         assert!(
             em_branch_pos < followup_pos && followup_pos < quadro_pos,
             "ramo em- deve rodar antes de crate::mail::quadro::prepare_draft_for_card"
-        );
-    }
-
-    #[test]
-    fn watcher_and_radar_snooze_and_feedback_use_canonical_watcher_hash() {
-        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
-        let store = PreparedActionStore::with_test_policy(None, policy.clone());
-        let now = 1_796_000_000_000;
-        let radar_watcher_id = "vg-radar-noisy-1";
-        let other_watcher_id = "vg-radar-other-2";
-        let expected_hash = politica::opaque_target(Some(radar_watcher_id)).expect("canonical tg-");
-
-        let specs = crate::vigia::resumo::prepared_actions_for_alerts_with_targets(
-            &[(
-                Some(radar_watcher_id.to_string()),
-                crate::vigia::resumo::AlertLine::Radar {
-                    tema: "Release".to_string(),
-                    source_url: Some("https://docs.example.test/releases".to_string()),
-                    excerpt: Some("v2.0 disponível".to_string()),
-                },
-            )],
-            now,
-        );
-        assert_eq!(specs.len(), 2);
-        assert_eq!(
-            specs[0].policy_target.as_deref(),
-            Some(expected_hash.as_str())
-        );
-        assert_eq!(
-            specs[1].policy_target.as_deref(),
-            Some(expected_hash.as_str())
-        );
-
-        let task_view = store
-            .propose(specs[0].clone(), now)
-            .expect("propose radar task");
-        let task_tok = task_view.decision_token.clone().expect("task token");
-
-        // 1) Snooze grava RuleKind::Snooze sob o hash canônico do vigia e bloqueia o broker para este vigia.
-        store
-            .snooze(&task_view.id, &task_tok, 60 * 60 * 1_000, now + 1_000)
-            .expect("snooze radar card");
-        {
-            let pol = policy.lock().unwrap();
-            let snooze_rule = pol
-                .rules
-                .iter()
-                .find(|r| r.kind == politica::RuleKind::Snooze)
-                .expect("snooze rule recorded");
-            assert_eq!(snooze_rule.alert_type, Some(AlertType::Vigia));
-            assert_eq!(
-                snooze_rule.target_hash.as_deref(),
-                Some(expected_hash.as_str())
-            );
-            assert!(
-                pol.is_blocked(AlertType::Vigia, Some(radar_watcher_id), now + 2_000),
-                "broker deve bloquear o vigia adiado durante a janela de snooze"
-            );
-            assert!(
-                !pol.is_blocked(AlertType::Vigia, Some(other_watcher_id), now + 2_000),
-                "outro vigia não deve ser bloqueado pelo snooze do primeiro"
-            );
-        }
-
-        // Uma nova proposta para o mesmo vigia durante o snooze também é bloqueada mesmo com outra idempotency_key.
-        let later_specs = crate::vigia::resumo::prepared_actions_for_alerts_with_targets(
-            &[(
-                Some(radar_watcher_id.to_string()),
-                crate::vigia::resumo::AlertLine::Radar {
-                    tema: "Release".to_string(),
-                    source_url: None,
-                    excerpt: Some("v2.1 disponível".to_string()),
-                },
-            )],
-            now + 3_000,
-        );
-        assert_eq!(
-            store.propose(later_specs[0].clone(), now + 3_000),
-            Err(PreparedActionError::Blocked)
-        );
-
-        // 2) Após expirar o snooze, dispensas repetidas reduzem utility_score com peso 2x (-40 por dispensa).
-        let after_snooze = now + 2 * 60 * 60 * 1_000;
-        let baseline_target = policy.lock().unwrap().utility_score(
-            AlertType::Vigia,
-            Some(radar_watcher_id),
-            after_snooze,
-        );
-        let baseline_other = policy.lock().unwrap().utility_score(
-            AlertType::Vigia,
-            Some(other_watcher_id),
-            after_snooze,
-        );
-
-        for i in 0..3 {
-            let t = after_snooze + i * 1_000;
-            let batch = crate::vigia::resumo::prepared_actions_for_alerts_with_targets(
-                &[(
-                    Some(radar_watcher_id.to_string()),
-                    crate::vigia::resumo::AlertLine::Radar {
-                        tema: "Release".to_string(),
-                        source_url: None,
-                        excerpt: Some(format!("v2.{i}")),
-                    },
-                )],
-                t,
-            );
-            let card = store
-                .propose(batch[0].clone(), t)
-                .expect("propose after snooze");
-            let tok = card.decision_token.clone().expect("tok");
-            store
-                .dismiss_with_effects(&card.id, &tok, t + 100)
-                .expect("dismiss radar card");
-        }
-
-        let pol = policy.lock().unwrap();
-        let after_target = pol.utility_score(
-            AlertType::Vigia,
-            Some(radar_watcher_id),
-            after_snooze + 5_000,
-        );
-        let after_other = pol.utility_score(
-            AlertType::Vigia,
-            Some(other_watcher_id),
-            after_snooze + 5_000,
-        );
-        // 3 dispensas: peso 2x (-40 * 3 = -120) para o mesmo vigia vs peso 1x (-20 * 3 = -60) para outro vigia.
-        assert_eq!(after_target - baseline_target, -120);
-        assert_eq!(after_other - baseline_other, -60);
-        assert_eq!(
-            pol.inferred_preference(
-                AlertType::Vigia,
-                Some(radar_watcher_id),
-                after_snooze + 5_000
-            ),
-            Some(false)
-        );
-    }
-
-    #[test]
-    fn watcher_confirm_updates_utility_score_with_2x_target_weight() {
-        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
-        let store = PreparedActionStore::with_test_policy(None, policy.clone());
-        let now = 1_796_000_000_000;
-        let ci_watcher_id = "vg-ci-main";
-        let other_watcher_id = "vg-ci-other";
-
-        let specs = crate::vigia::resumo::prepared_actions_for_alerts_with_targets(
-            &[(
-                Some(ci_watcher_id.to_string()),
-                crate::vigia::resumo::AlertLine::Ci {
-                    repo: "owner/repo".to_string(),
-                    sha: "deadbeef".to_string(),
-                    workflow: "CI".to_string(),
-                },
-            )],
-            now,
-        );
-        let inspect = store
-            .propose(specs[0].clone(), now)
-            .expect("propose ci inspect");
-        let tok = inspect.decision_token.clone().expect("tok");
-        store
-            .claim_for_execution(&inspect.id, &tok, now + 100)
-            .expect("claim");
-        store
-            .finish_execution(
-                &inspect.id,
-                CardState::Confirmed,
-                "Aberto".to_string(),
-                None,
-                now + 200,
-            )
-            .expect("complete");
-
-        let pol = policy.lock().unwrap();
-        // Outcome::Clicou vale +30; com peso 2x no alvo canônico = +60 vs +30 em outro vigia.
-        assert_eq!(
-            pol.utility_score(AlertType::Vigia, Some(ci_watcher_id), now + 300),
-            60
-        );
-        assert_eq!(
-            pol.utility_score(AlertType::Vigia, Some(other_watcher_id), now + 300),
-            30
         );
     }
 
@@ -6722,165 +6255,7 @@ mod tests {
     }
 
     #[test]
-    fn reconcile_promise_prefix_removes_stale_task_reply_and_mail_reply_and_preserves_active_and_terminal(
-    ) {
-        use crate::proativo::estado::{PState, Promise, PromiseChannel};
-        use crate::proativo::motor::promise_prepared_actions_with_subject;
-
-        let store = PreparedActionStore::new();
-        let now = 1_700_000_000_000;
-
-        let wa_stale = Promise {
-            id: "pr-wa-stale".into(),
-            chat_id: "wa-chat-1".into(),
-            msg_id: "wa-msg-1".into(),
-            channel: PromiseChannel::Whatsapp,
-            date: Some("2026-12-20".into()),
-            why: None,
-            state: PState::Open,
-            at_ms: now - 10_000,
-        };
-        let mail_stale = Promise {
-            id: "pr-mail-stale".into(),
-            chat_id: "em-thread-1".into(),
-            msg_id: "em-msg-1".into(),
-            channel: PromiseChannel::Email,
-            date: None,
-            why: Some("data a confirmar".into()),
-            state: PState::Reminded,
-            at_ms: now - 9_000,
-        };
-        let active_promise = Promise {
-            id: "pr-wa-active".into(),
-            chat_id: "wa-chat-2".into(),
-            msg_id: "wa-msg-2".into(),
-            channel: PromiseChannel::Whatsapp,
-            date: Some("2026-12-21".into()),
-            why: None,
-            state: PState::Open,
-            at_ms: now - 8_000,
-        };
-        let terminal_promise = Promise {
-            id: "pr-wa-terminal".into(),
-            chat_id: "wa-chat-3".into(),
-            msg_id: "wa-msg-3".into(),
-            channel: PromiseChannel::Whatsapp,
-            date: None,
-            why: None,
-            state: PState::Open,
-            at_ms: now - 7_000,
-        };
-
-        let mut stale_ids = Vec::new();
-        for spec in promise_prepared_actions_with_subject(
-            &wa_stale,
-            "Ana Sintética",
-            "",
-            "Envio o arquivo hoje.",
-        ) {
-            stale_ids.push(store.propose(spec, now).expect("wa stale").id);
-        }
-        for spec in promise_prepared_actions_with_subject(
-            &mail_stale,
-            "Bruno Sintético",
-            "Proposta comercial",
-            "Mando a revisão por e-mail.",
-        ) {
-            stale_ids.push(store.propose(spec, now + 1).expect("mail stale").id);
-        }
-        assert_eq!(stale_ids.len(), 4);
-
-        let active_specs = promise_prepared_actions_with_subject(
-            &active_promise,
-            "Carla Sintética",
-            "",
-            "Confirmo amanhã cedo.",
-        );
-        let active_keys: std::collections::HashSet<String> = active_specs
-            .iter()
-            .map(|s| s.idempotency_key.clone())
-            .collect();
-        let mut active_ids = Vec::new();
-        for spec in active_specs {
-            active_ids.push(store.propose(spec, now + 2).expect("active promise").id);
-        }
-
-        let terminal_views: Vec<PreparedActionView> = promise_prepared_actions_with_subject(
-            &terminal_promise,
-            "Diego Sintético",
-            "",
-            "Te retorno depois.",
-        )
-        .into_iter()
-        .map(|spec| store.propose(spec, now + 3).expect("terminal promise"))
-        .collect();
-        let dismissed_task = &terminal_views[0];
-        let confirmed_reply = &terminal_views[1];
-        store
-            .dismiss(
-                &dismissed_task.id,
-                dismissed_task
-                    .decision_token
-                    .as_deref()
-                    .expect("task token"),
-                now + 10,
-            )
-            .expect("dismiss task");
-        store
-            .claim_for_execution(
-                &confirmed_reply.id,
-                confirmed_reply
-                    .decision_token
-                    .as_deref()
-                    .expect("reply token"),
-                now + 11,
-            )
-            .expect("claim reply");
-        store
-            .finish_execution(
-                &confirmed_reply.id,
-                CardState::Confirmed,
-                "Rascunho preparado.".to_string(),
-                None,
-                now + 12,
-            )
-            .expect("confirm reply");
-
-        store.reconcile_live_prefix("promise:", &active_keys);
-
-        let remaining = store.list(now + 20);
-        for stale_id in &stale_ids {
-            assert!(
-                !remaining.iter().any(|c| &c.id == stale_id),
-                "cartão Awaiting obsoleto {stale_id} de promise:* deve ser removido"
-            );
-        }
-        for active_id in &active_ids {
-            assert!(
-                remaining
-                    .iter()
-                    .any(|c| &c.id == active_id && c.state == CardState::Awaiting),
-                "cartão ativo {active_id} de promise:* deve permanecer"
-            );
-        }
-        assert!(
-            store
-                .lock()
-                .items
-                .get(&dismissed_task.id)
-                .is_some_and(|rec| rec.view.state == CardState::Denied),
-            "cartão Denied de promise:task: deve permanecer no histórico do store"
-        );
-        assert!(
-            remaining
-                .iter()
-                .any(|c| c.id == confirmed_reply.id && c.state == CardState::Confirmed),
-            "cartão Confirmed de promise:reply: deve permanecer no histórico"
-        );
-    }
-
-    #[test]
-    fn sync_live_sources_reconciles_email_reply_and_promise_before_propose() {
+    fn sync_live_sources_reconciles_email_reply_before_propose() {
         let codigo = include_str!("prepared_actions.rs");
         let prod = codigo.split("mod tests {").next().unwrap_or(codigo);
         let sync_fn = prod
@@ -6901,17 +6276,6 @@ mod tests {
         assert!(
             email_reconcile < email_propose,
             "reconciliação de email:reply: deve ocorrer antes de propor email_specs"
-        );
-
-        let promise_reconcile = body
-            .find("reconcile_live_prefix(\"promise:\"")
-            .expect("sync_live_sources deve reconciliar promise:");
-        let promise_propose = body
-            .find("for spec in promise_specs")
-            .expect("sync_live_sources deve propor promise_specs");
-        assert!(
-            promise_reconcile < promise_propose,
-            "reconciliação de promise: deve ocorrer antes de propor promise_specs"
         );
     }
 }

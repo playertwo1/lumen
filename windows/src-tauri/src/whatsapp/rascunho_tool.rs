@@ -29,6 +29,7 @@ pub const TOOL_ID: &str = "whatsapp_preparar_rascunho";
 /// Capacidade presente no `ToolContext` quando a cópia cifrada das conversas está aberta.
 pub const STORE_CAPABILITY: &str = "whatsapp_store";
 
+#[allow(dead_code)]
 const PREVIEW_EXCERPT_CHARS: usize = 120;
 
 fn schema() -> Value {
@@ -75,6 +76,7 @@ pub(crate) fn clean_single_line(raw: &str, max_chars: usize) -> String {
 }
 
 /// Resolve uma prévia somente leitura para exibição no Hub (nunca gravada em `rotinas.json`).
+#[allow(dead_code)]
 pub fn preview_for_reference(store: Option<&Store>, chat_id: &str, msg_id: &str) -> String {
     let Some(store) = store else {
         return "Cópia cifrada fechada: a prévia aparece quando o WhatsApp pessoal estiver aberto."

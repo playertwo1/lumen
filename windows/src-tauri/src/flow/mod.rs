@@ -8,8 +8,8 @@
 // through the dictionary, the snippets and (if turned on) Claude's clean-up,
 // and are pasted. The thread sleeps on its channel while nothing happens.
 
-pub mod agente;
 pub mod cleanup;
+pub mod clipboard_guard;
 pub mod hush;
 mod live_preview;
 pub mod logic;
@@ -210,6 +210,7 @@ impl CaptureArbiter {
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
+    #[allow(dead_code)]
     pub(crate) fn owns(&self, lease: &CaptureLease) -> bool {
         !lease.released && self.state.lock_or_recover().active == Some((lease.owner, lease.id))
     }
@@ -315,55 +316,7 @@ fn outros_atalhos() -> Vec<(&'static str, Vec<String>)> {
 /// The shortcuts of Lúmen that hold keys of their own, with the agent's keys as they are set now:
 /// a cancel key may not collide with them.
 fn own_shortcuts() -> Vec<(&'static str, Vec<String>)> {
-    let cfg =
-        crate::computer_use::autorizacao::carregar_de(&crate::computer_use::autorizacao::arquivo());
-    let mut v = vec![("Controle do PC", agente::atalho_em_uso(&cfg))];
-    v.extend(atalho_web_se_houver());
-    v.extend(outros_atalhos());
-    v
-}
-
-/// O atalho da Navegação web gravado, quando há um (vazio = desligado, não conflita com nada).
-fn atalho_web_se_houver() -> Option<(&'static str, Vec<String>)> {
-    let web = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
-    let teclas = agente::atalho_web_em_uso(&web);
-    (!teclas.is_empty()).then_some(("Navegação web", teclas))
-}
-
-/// The agent's shortcut the Hub asks to save: checked against the dictation key, the cancel key and the
-/// other Lúmen shortcuts. The keys as they are kept, or the message to show (nothing is saved then).
-pub fn checar_atalho_agente(app: &AppHandle, pedido: &[String]) -> Result<Vec<String>, String> {
-    let prefs = match get(app) {
-        Some(f) => {
-            let guardado = f.store.lock_or_recover().prefs.clone();
-            guardado
-        }
-        None => Prefs::default(),
-    };
-    let ditado = prefs.key.codes(&prefs.key_combo);
-    let cancelar = effective_cancel_key(&prefs);
-    let mut outros = outros_atalhos();
-    outros.extend(atalho_web_se_houver());
-    agente::checar_atalho(pedido, &ditado, &cancelar, &outros).map_err(|e| e.mensagem())
-}
-
-/// O atalho da Navegação web que o dono pede: o mesmo teste do atalho do PC, contra o ditado, a tecla de cancelar,
-/// o clicar-através e o atalho do Controle do PC. Em conflito a mensagem volta e nada é gravado.
-pub fn checar_atalho_web(app: &AppHandle, pedido: &[String]) -> Result<Vec<String>, String> {
-    let prefs = match get(app) {
-        Some(f) => {
-            let guardado = f.store.lock_or_recover().prefs.clone();
-            guardado
-        }
-        None => Prefs::default(),
-    };
-    let ditado = prefs.key.codes(&prefs.key_combo);
-    let cancelar = effective_cancel_key(&prefs);
-    let cfg =
-        crate::computer_use::autorizacao::carregar_de(&crate::computer_use::autorizacao::arquivo());
-    let mut outros = vec![("Controle do PC", agente::atalho_em_uso(&cfg))];
-    outros.extend(outros_atalhos());
-    agente::checar_atalho(pedido, &ditado, &cancelar, &outros).map_err(|e| e.mensagem())
+    outros_atalhos()
 }
 
 /// The cancel key in force: the saved one if valid next to the dictation shortcut, Esc otherwise.
@@ -428,6 +381,7 @@ impl Flow {
     }
 
     #[cfg_attr(not(windows), allow(dead_code))]
+    #[allow(dead_code)]
     fn owns_capture(&self, listening: &Listening) -> bool {
         self.capture_arbiter.owns(&listening.lease)
     }
@@ -682,9 +636,6 @@ pub fn setup(app: &AppHandle) {
         sync_expander(&app, &flow);
         // A janela pode ter pedido o estado antes desta leitura e recebido as opções vazias.
         let _ = app.emit("flow-prefs", &prefs);
-        crate::voice::sync(&app);
-        // O Shift direito do agente de PC: o gancho só existe com a opção ligada em Controle do PC.
-        agente::sincronizar(&app);
         if prefs.open_at_launch && !crate::launched_at_login() {
             let hub_app = app.clone();
             let _ = app.run_on_main_thread(move || crate::show_hub(&hub_app, None));
@@ -756,7 +707,7 @@ fn disable(app: &AppHandle, flow: &Arc<Flow>) {
         s.enabled = false;
         s.phase = "idle".into();
     });
-    if !crate::notes::is_recording(app) && !crate::voice::is_listening() {
+    if !crate::notes::is_recording(app) {
         speech::unload();
     }
 }
@@ -1031,6 +982,7 @@ fn user_cancel(app: &AppHandle, flow: &Arc<Flow>) {
 }
 
 /// Motivo da pausa rápida para o agente (log e ilha dizem a mesma coisa).
+#[allow(dead_code)]
 pub(crate) const MOTIVO_PAUSA_RAPIDA: &str = "a pausa rápida está ligada";
 
 /// Linha do log para uma recusa do agente: só o motivo, nunca o texto falado.
@@ -1059,6 +1011,7 @@ fn begin(app: &AppHandle, flow: &Arc<Flow>, owner: CaptureOwner) -> Option<Liste
 
 /// Abre o microfone para o botão de voz da pílula. O clique põe a pílula na frente, então o foco da pílula não
 /// conta aqui (senão a recusa valeria sempre); as outras recusas (outra gravação, `pending > 0`) continuam.
+#[allow(dead_code)]
 fn begin_botao(app: &AppHandle, flow: &Arc<Flow>) -> Option<Listening> {
     begin_com_foco(app, flow, CaptureOwner::Agent, false)
 }
@@ -2190,8 +2143,6 @@ fn run_announcement_action(app: &AppHandle, flow: &Arc<Flow>, action_id: Option<
     match action_id {
         Some("openSettings") => crate::show_hub(app, Some("settings")),
         Some("openNotes") => crate::show_hub(app, Some("notes")),
-        Some("openComputador") => crate::show_hub(app, Some("computador")),
-        Some("stopAgent") => crate::computer_use::acao::cancelar_tarefa(),
         Some("retryLast") => retry_last(app, flow),
         Some("copyLast") => copy_last(app, flow),
         Some("openHistory") => crate::show_hub(app, Some("dictation")),
@@ -2385,20 +2336,8 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
             speech::preload_profile(profile);
         }
     }
-    if before.voice != prefs.voice
-        || before.voice_via_chat != prefs.voice_via_chat
-        || before.mic != prefs.mic
-    {
-        if before.mic != prefs.mic {
-            stop_mic_test(&app, &flow);
-            crate::voice::restart(&app);
-        } else {
-            crate::voice::sync(&app);
-        }
-    }
-    // A tecla do ditado pode ter passado a ser o Shift direito (ou deixado de ser): o gancho do agente acompanha.
-    if restart || before.enabled != prefs.enabled {
-        agente::sincronizar(&app);
+    if before.mic != prefs.mic {
+        stop_mic_test(&app, &flow);
     }
     if before.auto_expand_snippets != prefs.auto_expand_snippets
         || before.excluded_expansion_apps != prefs.excluded_expansion_apps
@@ -3477,12 +3416,9 @@ pub fn pill_action(app: AppHandle, flow: State<Arc<Flow>>, action: String, id: O
         }
         "finish" => {
             flow.send(KeyEvent::Finish);
-            agente::terminar_botao();
         }
         "cancel" => {
             flow.send(KeyEvent::Cancel);
-            agente::cancelar_botao();
-            agente::cancelar_atalho();
         }
         "note" => crate::notes::toggle(&app),
         "noteIdea" => crate::notes::toggle_mode(&app, crate::notes::CaptureMode::Idea),
@@ -4331,25 +4267,6 @@ mod take_tests {
             .and_then(|s| s.split("\n}\n").next())
             .expect("begin_botao body");
         assert!(botao.contains("begin_com_foco(app, flow, CaptureOwner::Agent, false)"));
-    }
-
-    #[test]
-    fn o_x_da_pilula_alcanca_os_ganchos_do_atalho_do_agente() {
-        // pill_action("cancel") manda o ✕ também aos ganchos do atalho (ATIVO_PC/ATIVO_WEB), além do ditado e do botão.
-        let src = include_str!("mod.rs").replace("\r\n", "\n");
-        let corpo = src
-            .split("pub fn pill_action(")
-            .nth(1)
-            .and_then(|s| s.split("\n}\n").next())
-            .expect("pill_action body");
-        let cancel = corpo
-            .split("\"cancel\" => {")
-            .nth(1)
-            .and_then(|s| s.split('}').next())
-            .expect("cancel arm");
-        assert!(cancel.contains("flow.send(KeyEvent::Cancel)"));
-        assert!(cancel.contains("agente::cancelar_botao()"));
-        assert!(cancel.contains("agente::cancelar_atalho()"));
     }
 
     #[test]

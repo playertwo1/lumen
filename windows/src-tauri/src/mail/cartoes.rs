@@ -74,7 +74,7 @@ pub fn draft_prompt(sender: &str, subject: &str, reason: &str, memoria: Option<&
         escape_mail_delimiters(subject.trim()),
         escape_mail_delimiters(reason.trim()),
     );
-    if let Some(bloco) = crate::proativo::memoria_hub::normalizar_bloco_memoria(memoria) {
+    if let Some(bloco) = crate::memoria::hub::normalizar_bloco_memoria(memoria) {
         out.push_str("\n\n");
         out.push_str(&bloco);
     }

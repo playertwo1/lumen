@@ -58,8 +58,6 @@ WORKFLOW_REQUIRED_PATHS: dict[str, tuple[str, ...]] = {
     ".github/workflows/windows-ci.yml": (
         "biome.json",
         "scripts/test-whats-new.py",
-        "scripts/empacotar-firefox.py",
-        "scripts/test-empacotar-firefox.py",
     ),
     ".github/workflows/phone-link.yml": (
         "biome.json",
@@ -181,7 +179,6 @@ BIOME_PROJECT_PREFIXES: dict[str, tuple[str, ...]] = {
         "windows/scripts/",
         "windows/synthetic/",
         "windows/dev/",
-        "windows/firefox-extension/",
     ),
     "android/relay": ("android/relay/",),
 }
@@ -207,17 +204,13 @@ CLIPPY_TRIGGER_MANIFESTS = frozenset(
         "windows/Cargo.lock",
         "windows/src-tauri/Cargo.toml",
         "windows/hook/Cargo.toml",
-        "windows/firefox-host/Cargo.toml",
     }
 )
-CLIPPY_WORKSPACE_PREFIXES = ("windows/src-tauri/", "windows/hook/", "windows/firefox-host/")
+CLIPPY_WORKSPACE_PREFIXES = ("windows/src-tauri/", "windows/hook/")
 SYNTHETIC_HOST_PREFIX = "windows/synthetic/host/"
 SYNTHETIC_DIST_DIR = "windows/synthetic/dist"
 TAURI_CLIPPY_PREREQUISITES_WINDOWS = (
     "windows/target/release/coucou-hook.exe",
-    "windows/target/release/lumen-firefox-host.exe",
-    "windows/target/release/agent-desktop.exe",
-    "windows/target/release/agent-desktop-LICENSE.txt",
 )
 
 
@@ -593,11 +586,10 @@ def check_windows_version_alignment(staged: bool) -> list[str]:
     try:
         cargo_lock_text = read_repo_file("windows/Cargo.lock", staged=staged)
         lock_versions = parse_cargo_lock_versions(
-            cargo_lock_text, ("coucou", "coucou-hook", "lumen-firefox-host")
+            cargo_lock_text, ("coucou", "coucou-hook")
         )
         versions["windows/Cargo.lock (coucou)"] = lock_versions["coucou"]
         versions["windows/Cargo.lock (coucou-hook)"] = lock_versions["coucou-hook"]
-        versions["windows/Cargo.lock (lumen-firefox-host)"] = lock_versions["lumen-firefox-host"]
     except Exception as exc:  # noqa: BLE001
         errors.append(f"windows/Cargo.lock: failed to parse TOML ({exc})")
 
@@ -1183,9 +1175,8 @@ def format_tauri_prerequisite_message(missing: list[str]) -> str:
         "pre-push: missing Tauri build prerequisites required by windows/src-tauri/build.rs "
         "before running cargo clippy:\n"
         f"{missing_list}\n"
-        "Run these commands in windows/ first:\n"
-        "  cargo build --release -p coucou-hook -p lumen-firefox-host\n"
-        "  ./scripts/fetch-agent-desktop.ps1"
+        "Run this command in windows/ first:\n"
+        "  cargo build --release -p coucou-hook"
     )
 
 

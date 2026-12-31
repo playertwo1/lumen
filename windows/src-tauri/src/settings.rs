@@ -698,6 +698,23 @@ mod tests {
     }
 
     #[test]
+    fn legacy_settings_with_fala_instrucoes_round_trip_without_losing_fields() {
+        let legacy = custom_with("futureLegacyField", Some(json!({"enabled": true})));
+        let parsed = parse(&legacy).expect("settings antigos devem abrir");
+        assert_eq!(parsed.fala_instrucoes.len(), 1);
+        assert_eq!(parsed.fala_instrucoes[0].id, "i1");
+        assert_eq!(
+            parsed.fala_instrucoes[0].texto,
+            "Me avise se houver algo do banco"
+        );
+        assert!(!parsed.fala_bom_dia);
+        let saved = serde_json::to_vec(&parsed).unwrap();
+        let reopened = parse(&saved).expect("settings salvos devem reabrir");
+        assert_eq!(shown(&reopened), shown(&parsed));
+        assert_eq!(reopened.fala_instrucoes[0].hora, 8);
+    }
+
+    #[test]
     fn a_file_from_before_the_model_setting_keeps_everything_else() {
         let loaded = shown(&parse(&custom_with("model", None)).unwrap());
         let mut expected = custom();

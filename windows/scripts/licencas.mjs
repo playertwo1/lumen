@@ -4,7 +4,7 @@
 //   npm run licencas        (em windows/)
 //
 // Rust: as dependências normais alcançadas pelo app e pelos executáveis embutidos
-// (coucou-hook, lumen-firefox-host), pelo `cargo metadata --offline --locked` (não
+// (coucou-hook), pelo `cargo metadata --offline --locked` (não
 // compila). Fora: o que é só dev ou build, e os crates do próprio repositório. O
 // crate copiado em windows/vendor/ (sherpa-onnx-sys, alterado) é de terceiro e entra.
 // npm: as dependências de produção de windows/package-lock.json, com o texto lido de
@@ -32,7 +32,7 @@ const EXTRA = join(WINDOWS, "scripts", "licencas-extra");
 const VENDOR = resolve(WINDOWS, "vendor").toLowerCase() + sep;
 const dentroDeVendor = (pasta) =>
   (resolve(pasta).toLowerCase() + sep).startsWith(VENDOR);
-const RAIZES_RUST = ["coucou", "coucou-hook", "lumen-firefox-host"];
+const RAIZES_RUST = ["coucou", "coucou-hook"];
 const ALVO = "x86_64-pc-windows-msvc";
 const ARQUIVO_LICENCA = /^(LICEN[CS]E|UNLICEN[CS]E|COPYING|NOTICE)/i;
 // Licenças a relatar (não a remover): copyleft forte, fraco ou de arquivo, e sem licença.

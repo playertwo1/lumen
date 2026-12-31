@@ -26,7 +26,7 @@ import {
   type AgentRow,
   type PanelChatRow,
 } from "./painel";
-import { alvoDaProposta, tipoDaProposta, type Proposta } from "./ajudantes";
+import { alvoDaProposta, tipoDaProposta, type Proposta } from "./aba-github";
 import type { ApprovalInfo } from "./state";
 import { t } from "../i18n/runtime";
 import {

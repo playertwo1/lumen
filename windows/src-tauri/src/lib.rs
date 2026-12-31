@@ -18,9 +18,8 @@ mod agy_approvals;
 mod agy_plan;
 mod agy_rules;
 mod agy_t3;
-mod ajudantes;
 mod app_profiles;
-mod avisos_windows;
+mod avisos;
 mod backup;
 mod calcom;
 mod capture;
@@ -33,18 +32,15 @@ mod claude_code;
 mod cli_relay;
 mod click_hold;
 mod clima;
-mod clipboard;
 mod codex_plan;
-mod computer_use;
 mod config_file;
+mod cotas;
 mod cotas_openusage;
 mod delegar;
 mod delegar_contas;
 mod delegar_quadro;
-mod desktop;
 mod falas;
 mod files;
-mod firefox_instalar;
 mod flow;
 mod fullscreen;
 mod git;
@@ -67,14 +63,13 @@ mod mail;
 mod mc_delegar;
 mod mc_fila;
 mod mc_quadro;
+mod memoria;
 mod mochi;
-mod music;
 mod nanobot;
 mod net;
 mod notes;
 mod ocr;
 mod openai_compat;
-mod orbit;
 mod orca;
 mod painel;
 mod pausa_global;
@@ -83,20 +78,17 @@ mod phone_link;
 mod pipe;
 mod platform;
 mod prepared_actions;
-mod proativo;
 mod quicklinks;
 mod recap;
-mod rotinas;
+mod repos_config;
 mod sealed_store;
 mod secrets;
 mod sessao_agente;
 mod session_window;
 mod settings;
 mod shortcuts;
-mod smtc;
 mod sounds;
 mod speech;
-mod spotify;
 mod sync_contract;
 mod sync_ext;
 mod tasks;
@@ -105,11 +97,8 @@ mod transcript;
 mod tray;
 mod update;
 mod uso_agentes;
-mod vigia;
 mod vitals;
 mod voice;
-pub mod voice_control;
-mod web;
 mod webview_drop;
 mod webview_memory;
 mod webview_window;
@@ -230,12 +219,9 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
         island::refresh_click_through(&app, &shared.gate);
     }
     integrations::settings_saved(&app, &settings.active_integrations);
-    spotify::sync(&app, &settings.active_integrations);
-    music::sync(&app, &settings.active_integrations);
     app_profiles::sync(&app, &settings.app_profiles);
     click_hold::sync(&app, settings.click_through_hold);
     whatsapp::sync(&settings.active_integrations);
-    vigia::agendador::ensure(&app);
     if shortcuts_changed {
         shortcuts::apply(&app, &settings.shortcuts);
     }
@@ -248,6 +234,7 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
 
 /// Reloads `settings.json` from disk into `Shared.settings`, synchronizes dependent
 /// subsystems, and broadcasts `settings-changed` to all windows (used after Drive restore).
+#[allow(dead_code)]
 pub(crate) fn reload_settings_from_disk(app: &AppHandle) {
     let Some(shared) = app.try_state::<Shared>() else {
         return;
@@ -279,12 +266,9 @@ pub(crate) fn reload_settings_from_disk(app: &AppHandle) {
         island::refresh_click_through(app, &shared.gate);
     }
     integrations::settings_saved(app, &settings.active_integrations);
-    spotify::sync(app, &settings.active_integrations);
-    music::sync(app, &settings.active_integrations);
     app_profiles::sync(app, &settings.app_profiles);
     click_hold::sync(app, settings.click_through_hold);
     whatsapp::sync(&settings.active_integrations);
-    vigia::agendador::ensure(app);
     if shortcuts_changed {
         shortcuts::apply(app, &settings.shortcuts);
     }
@@ -427,7 +411,7 @@ fn focus_window(app: AppHandle, focused: bool) {
         return;
     };
     if focused {
-        clipboard::remember_target_window();
+        flow::clipboard_guard::remember_target_window();
     }
     platform::set_activating(&win, focused);
     if focused {
@@ -998,7 +982,7 @@ fn plan_alert_toast_show(
     title: String,
     body: String,
 ) -> bool {
-    if proativo::broker::direct_surface_for_app(&app) != Some(proativo::broker::Surface::Toast) {
+    if avisos::direct_surface_for_app(&app) != Some(avisos::Surface::Toast) {
         return false;
     }
     permission_notifications::show_plan_alert(&toasts, provider, window_key, title, body)
@@ -1119,6 +1103,7 @@ pub(crate) async fn chat_answer_turn(app: &AppHandle, answer: String) -> Result<
 
 /// J14.1: um pedido falado é um turno do chat do Lumen, igual ao digitado: o mesmo `chat_send_with_mochi`,
 /// com as mesmas ferramentas, permissões e cartões. Não há caminho próprio para a voz.
+#[allow(dead_code)]
 pub(crate) async fn chat_voice_turn(app: &AppHandle, text: String) -> Result<ChatReply, String> {
     let shared = app.state::<Shared>();
     let chat = app.state::<Chat>();
@@ -1332,15 +1317,9 @@ fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> 
     }
     let before = (key == "github-token").then(|| secrets::get(&key));
     secrets::set(&key, &value)?;
-    if key == claude::KEY {
-        voice::sync(&app);
-    }
     let github_changed = before.is_some_and(|prev| secrets::get(&key) != prev);
     if key != "github-token" || github_changed {
         integrations::credentials_changed(&app, &key);
-    }
-    if orbit::ponte::is_config_key(&key) {
-        orbit::ponte::wake();
     }
     let _ = app.emit_to(
         island::WINDOW_LABEL,
@@ -1354,14 +1333,8 @@ fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> 
 fn secret_clear(app: AppHandle, key: String) -> Result<(), String> {
     let had = key == "github-token" && secrets::present(&key);
     secrets::clear(&key)?;
-    if key == claude::KEY {
-        voice::sync(&app);
-    }
     if key != "github-token" || had {
         integrations::credentials_changed(&app, &key);
-    }
-    if orbit::ponte::is_config_key(&key) {
-        orbit::ponte::wake();
     }
     let _ = app.emit_to(
         island::WINDOW_LABEL,
@@ -1566,7 +1539,7 @@ async fn hub_sidebar_counts(
     let (mail_triage_pending, open_mail_cards) = mail::sidebar_counts();
     let active_delegated_sessions = delegar_quadro::open_session_count();
     let open_whatsapp_cards = whatsapp::kanban::open_whatsapp_card_count();
-    let pending_avisos = proativo::sidebar_pending_count();
+    let pending_avisos = 0usize;
     let pending_tasks = tasks::sidebar_pending_count(&app, &today);
     let active_codex_sessions = if active_delegated_sessions > 0 {
         0
@@ -1653,10 +1626,7 @@ fn open_hub_palette(app: AppHandle) {
 }
 
 fn allows_triggered_shortcut(action: &str) -> bool {
-    matches!(
-        action,
-        "openMeuDia" | "clipboardHistory" | "openPalette" | "openChat"
-    )
+    matches!(action, "openMeuDia" | "openPalette")
 }
 
 #[tauri::command]
@@ -1664,29 +1634,6 @@ fn trigger_shortcut(app: AppHandle, action: String) {
     if allows_triggered_shortcut(action.as_str()) {
         shortcuts::dispatch(&app, &action);
     }
-}
-
-#[tauri::command]
-fn open_chat_with_prompt(
-    app: AppHandle,
-    window: tauri::WebviewWindow,
-    prompt: String,
-) -> Result<(), String> {
-    window_guard::only_any(&window, &[HUB_LABEL, island::WINDOW_LABEL])?;
-    // A pausa global não é levantada por este pedido: com a Lúmen pausada, o chat não abre.
-    if pausa_global::is_paused() {
-        return Err("A Lúmen está em pausa. Retome para abrir o chat.".into());
-    }
-    let trimmed = prompt.trim();
-    if trimmed.is_empty() || trimmed.chars().count() > 4000 {
-        return Err("pedido inválido".into());
-    }
-    let _ = app.emit_to(
-        island::WINDOW_LABEL,
-        "open-chat-prompt",
-        trimmed.to_string(),
-    );
-    Ok(())
 }
 
 pub fn run() {
@@ -1747,19 +1694,6 @@ pub fn run() {
             capture_cancel,
             capture_copy,
             capture_paste,
-            clipboard::clipboard_search,
-            clipboard::clipboard_get_item,
-            clipboard::clipboard_get_image,
-            clipboard::clipboard_copy,
-            clipboard::clipboard_paste,
-            clipboard::clipboard_pin,
-            clipboard::clipboard_delete,
-            clipboard::clipboard_undo_delete,
-            clipboard::clipboard_clear,
-            clipboard::clipboard_clear_unpinned,
-            clipboard::clipboard_set_enabled,
-            clipboard::clipboard_get_prefs,
-            clipboard::clipboard_set_prefs,
             ocr::ocr_begin,
             ocr::ocr_copy,
             mail::mail_refresh,
@@ -1822,46 +1756,6 @@ pub fn run() {
             launch::launch_agents,
             launch::launch_session,
             delegar::delegar_projetos_sincronizar,
-            computer_use::computador_config,
-            computer_use::computador_estado,
-            computer_use::computador_ligar,
-            computer_use::computador_apps,
-            computer_use::computador_todos_apps,
-            computer_use::computador_aprovacao,
-            computer_use::computador_shift_direito,
-            computer_use::computador_atalho_agente,
-            computer_use::computador_modo_agente,
-            computer_use::computador_diagnostico,
-            web::web_config,
-            web::web_estado,
-            web::web_ligar,
-            web::web_atalho_definir,
-            web::web_modo_atalho_definir,
-            web::web_dominios,
-            web::web_todos_sites,
-            web::web_radar_config,
-            web::web_radar_config_salvar,
-            web::web_diagnostico,
-            web::web_abrir_navegador,
-            web::web_navegador,
-            web::web_navegador_definir,
-            web::web_abrir_inspecao,
-            web::web_firefox_conectar,
-            web::web_firefox_estado,
-            web::web_firefox_permitir,
-            web::web_firefox_instalar,
-            ajudantes::ajudantes_listar,
-            ajudantes::ajudantes_gravar,
-            ajudantes::ajudantes_remover,
-            ajudantes::ajudantes_pastas,
-            ajudantes::ajudantes_associar,
-            ajudantes::ajudantes_escolher_pasta,
-            ajudantes::ajudantes_atividade,
-            ajudantes::ajudantes_propostas,
-            ajudantes::ajudantes_descartar,
-            ajudantes::ajudantes_publicar,
-            ajudantes::ajudantes_abrir_pr,
-            ajudantes::ajudantes_rodar_agora,
             launch::open_codex_session,
             launch::pick_folder,
             launch::drop_into_session,
@@ -1916,9 +1810,6 @@ pub fn run() {
             google::google_clear_client_config,
             google::google_sign_in,
             google::google_sign_out,
-            google::google_set_weekly_backup,
-            google::google_backup_now,
-            google::google_restore_backup,
             google::google_agenda_snapshot,
             google::google_calendar_create_from_task,
             claude_api_models,
@@ -1989,7 +1880,6 @@ pub fn run() {
             take_pending_hub_page,
             open_hub_palette,
             trigger_shortcut,
-            open_chat_with_prompt,
             set_paused,
             shortcuts_status,
             shortcuts_suspend,
@@ -2030,36 +1920,11 @@ pub fn run() {
             recap::recap_clear,
             recap::recap_save_png,
             recap::recap_reveal_saved,
-            desktop::desktop_mochi_info,
-            desktop::desktop_mochi_pick_up,
-            desktop::desktop_mochi_carry,
-            desktop::desktop_mochi_carry_end,
-            desktop::desktop_mochi_drag_begin,
-            desktop::desktop_mochi_fly_out,
-            desktop::desktop_mochi_fly_home,
-            desktop::desktop_mochi_set_asleep,
-            desktop::desktop_mochi_move_step,
-            desktop::desktop_mochi_set_popover_open,
             sounds::custom_sounds,
             sounds::custom_sound,
             sounds::reveal_sounds_folder,
             sounds::reload_sounds,
-            spotify::spotify_refresh,
-            spotify::spotify_control,
-            spotify::spotify_open,
-            spotify::spotify_installed,
-            avisos_windows::avisos_windows_island,
-            avisos_windows::avisos_windows_settings,
-            avisos_windows::avisos_windows_request_access,
-            avisos_windows::avisos_windows_open_privacy,
-            avisos_windows::avisos_windows_set_options,
-            avisos_windows::avisos_windows_set_app,
-            avisos_windows::avisos_windows_dismiss,
-            avisos_windows::avisos_windows_copy,
-            avisos_windows::avisos_quiet_state,
-            music::music_refresh,
-            music::music_control,
-            music::music_lyrics,
+            avisos::os_quiet::avisos_quiet_state,
             app_profiles::app_profiles_candidates,
             whatsapp::whatsapp_island,
             whatsapp::whatsapp_open,
@@ -2105,105 +1970,26 @@ pub fn run() {
             agenda::agenda_create,
             agenda::agenda_plan,
             agenda::agenda_plan_accept,
-            orbit::orbit_board,
-            orbit::orbit_set_root,
-            orbit::orbit_detect,
-            orbit::orbit_clients,
-            orbit::orbit_open,
-            orbit::orbit_complete,
-            orbit::orbit_create,
-            proativo::proativo_view,
-            proativo::proativo_open_promises_summary,
-            proativo::proativo_em_silencio,
-            proativo::proativo_observacao,
-            proativo::proativo_observacao_ligar,
-            proativo::proativo_observacao_encerrar,
-            proativo::proativo_observacao_abrir_pauta,
-            proativo::broker::proativo_briefing_entregue,
-            proativo::broker::proativo_marcar_briefing,
-            proativo::broker::proativo_compromisso_entregue,
-            proativo::broker::proativo_marcar_compromisso,
-            proativo::broker::proativo_confirmar_entrega,
-            proativo::broker::proativo_confirmacoes,
-            proativo::broker::proativo_responder,
-            proativo::permissoes::proativo_permissoes,
-            proativo::permissoes::proativo_permitir_canal,
-            proativo::proativo_dismiss,
-            proativo::proativo_followup_draft,
-            proativo::proativo_propose_routine,
-            proativo::proativo_registrar,
-            proativo::proativo_pode_avisar,
-            proativo::proativo_regras,
-            proativo::proativo_outcome_summary_7d,
-            proativo::proativo_apagar_regra,
-            proativo::proativo_religar,
-            proativo::proativo_release_held,
-            proativo::proativo_resume,
-            proativo::proativo_promise_close,
-            proativo::proativo_promise_date,
-            proativo::proativo_promise_prepare_reply,
-            proativo::proativo_open_promise,
-            proativo::proativo_set_limit,
-            proativo::proativo_set_followup_days,
-            proativo::proativo_feedback,
-            proativo::silencio::proativo_silencio_estado,
-            proativo::silencio::proativo_silencio_definir,
-            proativo::silencio::proativo_previa,
-            proativo::missao::proativo_missoes,
-            proativo::missao::proativo_missao_acao,
-            proativo::missao::proativo_missao_de_rotina,
-            proativo::proposta_hub::proativo_propostas,
-            proativo::proposta_hub::proativo_proposta_editar,
-            proativo::proposta_hub::proativo_proposta_aprovar,
-            proativo::proposta_hub::proativo_proposta_recusar,
-            proativo::proposta_hub::proativo_proposta_simular,
-            proativo::proposta_hub::proativo_proposta_versoes,
-            proativo::proposta_hub::proativo_proposta_comparar,
-            proativo::proposta_hub::proativo_proposta_restaurar,
-            proativo::memoria_hub::proativo_memoria,
-            proativo::memoria_hub::proativo_memoria_celular,
-            proativo::memoria_hub::proativo_memoria_criar,
-            proativo::memoria_hub::proativo_memoria_corrigir,
-            proativo::memoria_hub::proativo_memoria_confirmar,
-            proativo::memoria_hub::proativo_memoria_esquecer,
-            proativo::memoria_hub::proativo_memoria_esquecer_criterio,
-            proativo::memoria_hub::proativo_memoria_esquecer_tudo,
-            proativo::memoria_hub::proativo_memoria_fontes,
-            proativo::memoria_hub::proativo_memoria_fonte_definir,
-            proativo::escolha_hub::proativo_escolha,
-            proativo::escolha_hub::proativo_escolha_fixar,
-            proativo::escolha_hub::proativo_escolha_configurar,
-            proativo::escolha_hub::proativo_conta_sugerida,
-            proativo::escolha_hub::proativo_reserva,
-            proativo::escolha_hub::proativo_reserva_definir,
-            vigia::vigia_view,
-            vigia::interesses::vigia_interesses,
-            vigia::interesses::vigia_interesse_criar,
-            vigia::interesses::vigia_interesse_acao,
-            vigia::vigia_radar_amostra,
-            vigia::vigia_set_summary,
-            vigia::vigia_set_before,
-            vigia::vigia_set_after,
-            vigia::vigia_set_mc_resumo_pausado,
-            vigia::vigia_add,
-            vigia::vigia_update,
-            vigia::vigia_set_enabled,
-            vigia::vigia_set_interval,
-            vigia::vigia_remove,
-            vigia::vigia_check_now,
-            vigia::vigia_test,
-            vigia::vigia_summary_now,
-            vigia::vigia_note_build,
-            vigia::vigia_pauta_do_dia,
-            vigia::vigia_pauta_cobrar_email,
-            rotinas::rotinas_view,
-            rotinas::rotinas_ler_frase,
-            rotinas::rotinas_salvar,
-            rotinas::rotinas_aprovar,
-            rotinas::rotinas_apagar,
-            rotinas::rotinas_proposta_aprovar,
-            rotinas::rotinas_proposta_descartar,
-            rotinas::rotinas_rodar,
+            avisos::silencio::proativo_em_silencio,
+            avisos::silencio::proativo_silencio_estado,
+            avisos::silencio::proativo_silencio_definir,
+            avisos::silencio::proativo_previa,
+            memoria::hub::proativo_memoria,
+            memoria::hub::proativo_memoria_celular,
+            memoria::hub::proativo_memoria_criar,
+            memoria::hub::proativo_memoria_corrigir,
+            memoria::hub::proativo_memoria_confirmar,
+            memoria::hub::proativo_memoria_esquecer,
+            memoria::hub::proativo_memoria_esquecer_criterio,
+            memoria::hub::proativo_memoria_esquecer_tudo,
+            memoria::hub::proativo_memoria_fontes,
+            memoria::hub::proativo_memoria_fonte_definir,
+            cotas::escolha_hub::proativo_escolha,
+            cotas::escolha_hub::proativo_escolha_fixar,
+            cotas::escolha_hub::proativo_escolha_configurar,
+            cotas::escolha_hub::proativo_conta_sugerida,
+            cotas::escolha_hub::proativo_reserva,
+            cotas::escolha_hub::proativo_reserva_definir,
             whatsapp::kanban::kanban_board,
             whatsapp::kanban::kanban_move,
             whatsapp::kanban::kanban_approve,
@@ -2222,9 +2008,6 @@ pub fn run() {
             painel::painel_wa_generate,
             painel::painel_approve,
             painel::painel_move,
-            painel::painel_orbit_cards,
-            painel::painel_orbit_complete,
-            painel::painel_orbit_reschedule,
             mail::painel::painel_mail_state,
             mail::painel::painel_mail_detail,
             mail::painel::painel_mail_reply,
@@ -2355,7 +2138,6 @@ pub fn run() {
             tasks::tasks_sync_now,
             tasks::tasks_resolve_conflict,
             voice::voice_done,
-            voice::command::voice_command,
             voice::voice_stop,
             voice::voice_stop_fala,
             voice::voice_say_native,
@@ -2417,13 +2199,9 @@ pub fn run() {
             app.manage(nanobot::Nanobot::new());
             secrets::warm_up();
             // AP05: o silêncio salvo (concentração, privado, pausa global, retidos) volta na partida.
-            proativo::silencio::carregar_na_partida();
+            avisos::silencio::carregar_na_partida();
             pausa_global::restore_on_startup();
-            proativo::missao::carregar_na_partida();
-            // AP02: os interesses do radar (e a fila retida) voltam na partida.
-            vigia::interesses::carregar_na_partida();
             // NW-A.8: com o Firefox escolhido e o host registrado, o canal do Firefox volta sem UI.
-            web::firefox_na_partida();
             // Uma vez: tira do cofre o que a placa ESP32 (removida) deixou. Fora da abertura, sem atrasá-la.
             std::thread::spawn(secrets::clear_esp32_leftovers_once);
             app.manage(phone_link::PhoneLink::new(handle.clone()));
@@ -2432,8 +2210,7 @@ pub fn run() {
             tray::build(&handle)?;
             // Before the island: see create_settings_window.
             create_settings_window(&handle);
-            // Same rule for Mochi's desktop window and the dictation pill.
-            desktop::setup(&handle);
+            // Same rule for the dictation pill.
             flow::pill::setup(&handle);
 
             if let Some(win) = island::window(&handle) {
@@ -2446,12 +2223,6 @@ pub fn run() {
                     }
                     tauri::WindowEvent::ScaleFactorChanged { .. } => {
                         island::on_display_change(&island_app);
-                    }
-                    tauri::WindowEvent::Focused(true) => {
-                        let app_focus = island_app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let _ = proativo::broker::flush_held_routine_notices(&app_focus).await;
-                        });
                     }
                     _ => {}
                 });
@@ -2486,11 +2257,8 @@ pub fn run() {
             notes::setup(&handle);
             google::setup(&handle);
             mochi::setup(&handle);
-            rotinas::start(&handle);
             delegar::setup(&handle);
-            computer_use::acao::setup(&handle);
             uso_agentes::setup(&handle);
-            clipboard::setup(&handle);
             {
                 let hook_handle = handle.clone();
                 tauri::async_runtime::spawn_blocking(move || hooks::ensure_hook_exe(&hook_handle));
@@ -2499,18 +2267,10 @@ pub fn run() {
             phone_link::start_if_enabled(&handle);
             integrations::start(handle.clone());
             mail::start(handle.clone());
-            // Resumo e vigias (J9): o agendador só sobe se o dono deixou algo ligado.
-            vigia::start(&handle);
-            // Ponte do Orbit com a placa pelo relay: só trabalha com as quatro chaves salvas.
-            orbit::ponte::start();
-            spotify::sync(&handle, &loaded.active_integrations);
-            music::sync(&handle, &loaded.active_integrations);
             app_profiles::sync(&handle, &loaded.app_profiles);
             click_hold::sync(&handle, loaded.click_through_hold);
             // WhatsApp (experimental): nothing runs unless it is turned on and its pill is active.
             whatsapp::start(&handle, &loaded.active_integrations);
-            // Avisos do Windows: só lê depois do "Permitir" e com a leitura ligada; parado não gasta CPU.
-            avisos_windows::start(&handle);
             shortcuts::apply(&handle, &loaded.shortcuts);
             // Hooks nativos do Windows (energia/wake, display/DPI e rede).
             platform::lifecycle::start(handle.clone());
@@ -2552,8 +2312,7 @@ pub fn run() {
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
                 mail::shutdown();
-                clipboard::shutdown();
-                proativo::silencio::shutdown();
+                avisos::silencio::shutdown();
                 log::flush();
             }
         });
@@ -2655,9 +2414,9 @@ mod tests {
     #[test]
     fn allows_triggered_shortcut_accepts_allowlisted_actions_and_rejects_unknown() {
         assert!(super::allows_triggered_shortcut("openMeuDia"));
-        assert!(super::allows_triggered_shortcut("clipboardHistory"));
+        assert!(!super::allows_triggered_shortcut("clipboardHistory"));
         assert!(super::allows_triggered_shortcut("openPalette"));
-        assert!(super::allows_triggered_shortcut("openChat"));
+        assert!(!super::allows_triggered_shortcut("openChat"));
         assert!(!super::allows_triggered_shortcut(""));
         assert!(!super::allows_triggered_shortcut("unknownAction"));
         assert!(!super::allows_triggered_shortcut("open-chat"));
@@ -2771,26 +2530,5 @@ mod tests {
         ];
 
         assert_eq!(crate::tasks::count_pending_tasks(&items, "2026-12-14"), 3);
-    }
-
-    #[test]
-    fn open_chat_with_prompt_respeita_pausa_global_sem_levantar_a_pausa() {
-        let codigo = include_str!("lib.rs");
-        let prod = codigo.split("#[cfg(test)]").next().unwrap_or(codigo);
-        let corpo = prod
-            .split("fn open_chat_with_prompt(")
-            .nth(1)
-            .expect("comando open_chat_with_prompt presente")
-            .split("\npub fn run()")
-            .next()
-            .unwrap_or_default();
-        assert!(
-            corpo.contains("pausa_global::is_paused()"),
-            "open_chat_with_prompt deve recusar com a Lúmen pausada"
-        );
-        assert!(
-            !corpo.contains("set_paused"),
-            "open_chat_with_prompt não pode levantar a pausa global"
-        );
     }
 }

@@ -2,34 +2,40 @@
 // por situação, com o link de cada uma e o botão que abre um agente nela. Lê ao abrir a página e no
 // "Atualizar"; sem timer. Título e autor vêm do GitHub e entram só como texto.
 
-import { AjudantesBridge, nomeDaPasta } from "../../core/ajudantes";
+function nomeDaPasta(pasta: string): string {
+  const parts = pasta.split(/[\\/]/).filter(Boolean);
+  return parts[parts.length - 1] ?? pasta;
+}
+
 import { Bridge } from "../../core/bridge";
 import { safeGitHubUrl, shortRepo } from "../../core/github";
 import { liveBannerSlot } from "../../core/live-region";
 import {
   AGENTES_PR,
-  MAX_EXTRA,
-  PrsBridge,
-  SITUACOES,
-  TAREFAS,
-  contarPrs,
-  filtrarPrs,
-  reposDasPrs,
-  situacao,
-  tarefaSugerida,
   type AgentePr,
+  contarPrs,
   type FiltroPr,
+  filtrarPrs,
+  MAX_EXTRA,
   type PrAberta,
   type PrsAbertas,
+  PrsBridge,
+  reposDasPrs,
+  SITUACOES,
+  situacao,
+  TAREFAS,
   type TarefaPr,
+  tarefaSugerida,
 } from "../../core/prs";
 import { timeAgo } from "../../core/time-ago";
+import { userErrorText } from "../../core/user-error";
 import { redrawPreservingFocus } from "../../views/a11y";
 import { h, setExpanded } from "../../views/dom";
 import {
   button,
   contextualButton,
   createInlineEditorScope,
+  emptyState,
   errorState,
   loadingState,
   sectionNoticeSlot,
@@ -94,7 +100,15 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     const r = await PrsBridge.abertas();
     lendo = false;
     if (saiu) return;
-    falha = r.ok ? "" : r.error;
+    falha = r.ok
+      ? ""
+      : userErrorText(
+          r.error,
+          "não foi possível ler as PRs agora. Tente de novo.",
+          {
+            context: "hub.prs.carregar",
+          },
+        );
     if (r.ok) {
       semConta = r.value === null;
       guardada =
@@ -139,19 +153,9 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
     pedido.escolhendo = true;
     desenhar();
     try {
-      const r = await AjudantesBridge.escolherPasta();
-      if (saiu || aberta !== pedido) return;
-      if (r.ok && !r.value) return;
-      const salva = r.ok
-        ? await AjudantesBridge.associar(pedido.pr.repo, r.value)
-        : r;
-      if (saiu || aberta !== pedido) return;
-      if (!salva.ok) {
-        erroForm.show(salva.error, { force: true });
-        return;
-      }
-      erroForm.clear();
-      if (r.ok) pedido.pasta = r.value;
+      erroForm.show("Associação de pasta via Ajudantes foi removida.", {
+        force: true,
+      });
     } finally {
       pedido.escolhendo = false;
       if (!saiu) desenhar();
@@ -470,10 +474,10 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
       const dados = guardada?.dados;
       if (semConta) {
         corpo.append(
-          h("p", {
-            class: "hub-note",
-            text: "Conecte o GitHub no cartão abaixo para ver suas PRs aqui.",
-          }),
+          emptyState(
+            "Conecte o GitHub no cartão abaixo para ver suas PRs aqui.",
+            "Depois da conexão, suas PRs abertas aparecem aqui.",
+          ),
         );
         return;
       }
@@ -499,15 +503,18 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
             : "";
       if (nota) corpo.append(h("p", { class: "hub-note", text: nota }));
       if (!dados.prs.length) {
-        corpo.append(h("p", { class: "hub-note", text: "Nenhuma PR aberta." }));
+        corpo.append(
+          emptyState(
+            "Nenhuma PR aberta",
+            "Suas PRs abertas vão aparecer aqui.",
+          ),
+        );
         return;
       }
       corpo.append(filtros(dados.prs));
       const lista = filtrarPrs(dados.prs, filtro, repo);
       if (!lista.length) {
-        corpo.append(
-          h("p", { class: "hub-note", text: "Nenhuma PR nesta situação." }),
-        );
+        corpo.append(emptyState("Nenhuma PR nesta situação."));
         return;
       }
       const ul = h("ul", { class: "pr-list" });

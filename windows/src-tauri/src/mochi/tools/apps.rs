@@ -10,7 +10,7 @@ use serde_json::{json, Value};
 
 use crate::mochi::registry::{RiskLevel, ToolDefinition, ToolError};
 use crate::mochi::sanitize::sanitize_external_text;
-use crate::voice::wake::normalize;
+use crate::text_fold::normalize_wake;
 
 const SEM_MENU: &str = "nenhuma pasta do Menu Iniciar encontrada";
 const NAO_ENCONTRADO: &str = "aplicativo não encontrado no Menu Iniciar";
@@ -154,7 +154,7 @@ fn atalhos(backend: &dyn AppBackend) -> Vec<Atalho> {
         .atalhos()
         .into_iter()
         .filter(|a| {
-            let nome = normalize(&a.nome);
+            let nome = normalize_wake(&a.nome);
             !(nome.contains("uninstall") || nome.contains("desinstal"))
         })
         .collect()
@@ -162,8 +162,8 @@ fn atalhos(backend: &dyn AppBackend) -> Vec<Atalho> {
 
 fn listar(mut atalhos: Vec<Atalho>) -> Value {
     // Um app instalado para o usuário e para todos aparece em duas pastas: conta uma vez.
-    atalhos.sort_by_key(|a| normalize(&a.nome));
-    atalhos.dedup_by_key(|a| normalize(&a.nome));
+    atalhos.sort_by_key(|a| normalize_wake(&a.nome));
+    atalhos.dedup_by_key(|a| normalize_wake(&a.nome));
     let apps: Vec<String> = atalhos
         .iter()
         .take(MAX_LISTA)
@@ -173,7 +173,7 @@ fn listar(mut atalhos: Vec<Atalho>) -> Value {
 }
 
 fn abrir(backend: &dyn AppBackend, nome: &str) -> Result<Value, ToolError> {
-    let pedido = normalize(nome);
+    let pedido = normalize_wake(nome);
     if is_claude_code_request(&pedido) {
         return match backend.abrir_claude_code() {
             Some(Ok(exe)) => Ok(json!({
@@ -247,7 +247,7 @@ fn abrir(backend: &dyn AppBackend, nome: &str) -> Result<Value, ToolError> {
     }
 }
 
-/// Remove espaços de um texto já normalizado (hífens já viram espaço em `normalize`).
+/// Remove espaços de um texto já normalizado (hífens já viram espaço em `normalize_wake`).
 fn compact(normalized: &str) -> String {
     normalized.chars().filter(|c| !c.is_whitespace()).collect()
 }
@@ -421,7 +421,7 @@ fn casar(atalhos: Vec<Atalho>, pedido: &str) -> Vec<Atalho> {
     let mut pontuados: Vec<(u8, String, Atalho)> = atalhos
         .into_iter()
         .filter_map(|a| {
-            let nome = normalize(&a.nome);
+            let nome = normalize_wake(&a.nome);
             let nome_c = compact(&nome);
             let nivel = if nome == pedido {
                 0
@@ -452,8 +452,9 @@ fn casar(atalhos: Vec<Atalho>, pedido: &str) -> Vec<Atalho> {
 
 /// Caminho compartilhado para a voz legada (`voice::open_app`): reutiliza `abrir`
 /// (Menu Iniciar, Bloco de Notas, Store, apelidos, Claude Code CLI e App Paths/PATH).
+#[allow(dead_code)]
 pub(crate) fn open_app_for_voice_with(backend: &dyn AppBackend, name: &str) -> (String, bool) {
-    let wanted = normalize(name);
+    let wanted = normalize_wake(name);
     if wanted.is_empty() {
         return ("no name".into(), false);
     }
@@ -480,8 +481,9 @@ pub(crate) fn open_app_for_voice_with(backend: &dyn AppBackend, name: &str) -> (
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn open_app_for_voice(name: &str) -> (String, bool) {
-    let wanted = normalize(name);
+    let wanted = normalize_wake(name);
     if wanted.is_empty() {
         return ("no name".into(), false);
     }
@@ -616,7 +618,7 @@ mod win {
     use super::{parse_app_path_value, resolver_alvo_lnk, AppBackend, Atalho, STORE};
     use crate::launch::{self, LaunchAgent, LaunchError};
     use crate::platform::{cli_candidates, find_on_path, process_running, shell_open_uri};
-    use crate::voice::wake::normalize;
+    use crate::text_fold::normalize_wake;
 
     pub struct Os;
 
@@ -647,7 +649,7 @@ mod win {
             for (nome, aumid) in apps_da_store() {
                 if !atalhos
                     .iter()
-                    .any(|a| normalize(&a.nome) == normalize(&nome))
+                    .any(|a| normalize_wake(&a.nome) == normalize_wake(&nome))
                 {
                     atalhos.push(Atalho {
                         nome,

@@ -17,6 +17,7 @@ import {
 } from "./dom";
 export { highlightRow, listRows, openRow };
 import { ICONS } from "./icons";
+import { srOnly } from "./a11y";
 import { Bridge } from "../core/bridge";
 import {
   CI_COLORS,
@@ -203,9 +204,11 @@ function prRow(
   showCI: boolean,
   forge: ForgeCardOptions,
 ): HTMLElement {
+  const word = showCI ? ciWord(pr.ci) : null;
   return row(
     () => open(pr.url, forge),
     showCI ? ciDot(pr.ci) : h("i", { class: "gh-gap" }),
+    word ? srOnly(word) : null,
     h("span", { class: "gh-ref", text: `${shortRepo(pr.repo)}#${pr.number}` }),
     h("span", { class: "gh-title", text: pr.title }),
     pr.isDraft

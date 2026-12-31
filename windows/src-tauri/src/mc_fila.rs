@@ -17,7 +17,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, WebviewWindow};
 
-use crate::ajudantes::config::RepoConfig;
 use crate::delegar_contas::{self, Consulta};
 use crate::launch::{self, LaunchAgent};
 use crate::mc_delegar::{EstadoDelegacao, ModoDelegacao, RegistroDelegacao};
@@ -26,6 +25,7 @@ use crate::mc_quadro::{
     reserva_expirada, wip_limit_do_projeto, AgentePermitido, EnvelopeMc, EstadoTarefa,
     ProjetoRegra, RegrasDono, TarefaTecnica,
 };
+use crate::repos_config::RepoConfig;
 use crate::uso_agentes::cota::{ClaudeQuotaCache, CodexQuotaReading};
 
 /// Validade máxima de uma leitura de cota (1 hora).

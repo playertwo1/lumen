@@ -1,21 +1,23 @@
-import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { afterEach, beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { setReducedMotion } from "../src/core/motion.ts";
+import { personagensPage } from "../src/hub/pages/personagens.ts";
 import {
-  ALL_MASCOT_IDS,
   AGENT_MASCOT_IDS,
+  ALL_MASCOT_IDS,
   ARARA_MASCOT_IDS,
-  MASCOT_PREFERENCES_EVENT,
-  MASCOT_PREFERENCES_STORAGE_KEY,
-  MASCOT_REGISTRY,
-  DEFAULT_MASCOT_PREFERENCES,
-  MascotSpriteCache,
   atlasSourceRect,
+  DEFAULT_MASCOT_PREFERENCES,
   getClipForState,
   getMascotDefinition,
   getMascotPreferences,
+  MASCOT_PREFERENCES_EVENT,
+  MASCOT_PREFERENCES_STORAGE_KEY,
+  MASCOT_REGISTRY,
+  MascotSpriteCache,
   reloadMascotPreferencesForTests,
   resetMascotPreferences,
   resolveClipFrame,
@@ -25,18 +27,16 @@ import {
   subscribeMascotPreferences,
 } from "../src/lumen/mascots/index.ts";
 import {
-  MASCOT_FOLDERS,
-  MASCOT_FRAMES,
   createMascotController,
   drawPillMascot,
+  MASCOT_FOLDERS,
+  MASCOT_FRAMES,
   markMascotFailedForTests,
   markMascotV3FailedForTests,
   mascotV3BackgroundPosition,
   mascotV3FrameIndex,
   resetMascotCacheForTests,
 } from "../src/pill/mascot.ts";
-import { setReducedMotion } from "../src/core/motion.ts";
-import { personagensPage } from "../src/hub/pages/personagens.ts";
 import { installFakeDom } from "./fakedom.mjs";
 import { emit, internals, resetCalls, sent } from "./tauri.mjs";
 
@@ -932,7 +932,7 @@ test("MV3: mouseReactions bloqueia e restaura olhar e clique-tapa no Hub (liveMo
   }
 });
 
-test("MV3: DesktopMochi redesenha ao vivo em mudança de preferências e respeita mouseReactions", async () => {
+test.skip("MV3: DesktopMochi removed in F4a", async () => {
   resetMascotPreferences();
   const prevDocAdd = document.addEventListener;
   const prevWinAdd = window.addEventListener;

@@ -190,16 +190,16 @@ test("trocar de um atalho em gravação para outro atualiza o botão ativo no DO
   const cleanup = await renderNotch("shortcuts", container);
   try {
     const first = container.querySelector(
-      '[data-focus-key="shortcut-openChat-keycap"]',
+      '[data-focus-key="shortcut-openMeuDia-keycap"]',
     );
     const second = container.querySelector(
       '[data-focus-key="shortcut-goToAlert-keycap"]',
     );
-    assert.ok(first && second, "expected openChat and goToAlert keycaps");
+    assert.ok(first && second, "expected openMeuDia and goToAlert keycaps");
 
     first.fire("click");
     const firstRecording = container.querySelector(
-      '[data-focus-key="shortcut-openChat-keycap"]',
+      '[data-focus-key="shortcut-openMeuDia-keycap"]',
     );
     assert.ok(firstRecording.classList.contains("recording"));
     assert.deepEqual(
@@ -213,7 +213,7 @@ test("trocar de um atalho em gravação para outro atualiza o botão ativo no DO
     secondBeforeSwitch.fire("click");
 
     const firstAfterSwitch = container.querySelector(
-      '[data-focus-key="shortcut-openChat-keycap"]',
+      '[data-focus-key="shortcut-openMeuDia-keycap"]',
     );
     const secondAfterSwitch = container.querySelector(
       '[data-focus-key="shortcut-goToAlert-keycap"]',
@@ -226,13 +226,13 @@ test("trocar de um atalho em gravação para outro atualiza o botão ativo no DO
       [{ suspended: true }],
     );
 
-    // Pressing a valid shortcut updates goToAlert, not openChat.
+    // Pressing a valid shortcut updates goToAlert, not openMeuDia.
     window.dispatchEvent(
       keydownEvent("b", { code: "KeyB", ctrlKey: true, shiftKey: true }),
     );
     await flushMicrotasks();
 
-    assert.equal(settingsState.settings.shortcuts.openChat, undefined);
+    assert.equal(settingsState.settings.shortcuts.openMeuDia, undefined);
     assert.deepEqual(settingsState.settings.shortcuts.goToAlert, {
       keys: "Ctrl+Shift+B",
       enabled: true,
@@ -262,7 +262,7 @@ test("salvar e limpar atalho aguardam save_settings concluir antes de shortcuts_
   try {
     // 1. Save new keys
     container
-      .querySelector('[data-focus-key="shortcut-openChat-keycap"]')
+      .querySelector('[data-focus-key="shortcut-openMeuDia-keycap"]')
       .fire("click");
     window.dispatchEvent(
       keydownEvent("b", { code: "KeyB", ctrlKey: true, shiftKey: true }),
@@ -270,12 +270,12 @@ test("salvar e limpar atalho aguardam save_settings concluir antes de shortcuts_
     await flushMicrotasks();
 
     // State and UI updated immediately, save_settings sent, but unsuspend waits for save.
-    assert.deepEqual(settingsState.settings.shortcuts.openChat, {
+    assert.deepEqual(settingsState.settings.shortcuts.openMeuDia, {
       keys: "Ctrl+Shift+B",
       enabled: true,
     });
     const savedKeycap = container.querySelector(
-      '[data-focus-key="shortcut-openChat-keycap"]',
+      '[data-focus-key="shortcut-openMeuDia-keycap"]',
     );
     assert.equal(savedKeycap.classList.contains("recording"), false);
     assert.match(savedKeycap.textContent, /B/);
@@ -310,17 +310,17 @@ test("salvar e limpar atalho aguardam save_settings concluir antes de shortcuts_
     // 2. Clear shortcut with Backspace
     calls.length = 0;
     container
-      .querySelector('[data-focus-key="shortcut-openChat-keycap"]')
+      .querySelector('[data-focus-key="shortcut-openMeuDia-keycap"]')
       .fire("click");
     window.dispatchEvent(keydownEvent("Backspace", { code: "Backspace" }));
     await flushMicrotasks();
 
-    assert.deepEqual(settingsState.settings.shortcuts.openChat, {
+    assert.deepEqual(settingsState.settings.shortcuts.openMeuDia, {
       keys: "",
       enabled: true,
     });
     const clearedKeycap = container.querySelector(
-      '[data-focus-key="shortcut-openChat-keycap"]',
+      '[data-focus-key="shortcut-openMeuDia-keycap"]',
     );
     assert.equal(clearedKeycap.classList.contains("recording"), false);
     assert.deepEqual(
@@ -369,7 +369,7 @@ test("iniciar nova gravação antes do save anterior concluir ignora shortcuts_s
   const cleanup = await renderNotch("shortcuts", container);
   try {
     container
-      .querySelector('[data-focus-key="shortcut-openChat-keycap"]')
+      .querySelector('[data-focus-key="shortcut-openMeuDia-keycap"]')
       .fire("click");
     window.dispatchEvent(
       keydownEvent("b", { code: "KeyB", ctrlKey: true, shiftKey: true }),
@@ -423,14 +423,14 @@ test("falha ao salvar reverte estado e ainda chama shortcuts_suspend(false)", as
   const cleanup = await renderNotch("shortcuts", container);
   try {
     container
-      .querySelector('[data-focus-key="shortcut-openChat-keycap"]')
+      .querySelector('[data-focus-key="shortcut-openMeuDia-keycap"]')
       .fire("click");
     window.dispatchEvent(
       keydownEvent("b", { code: "KeyB", ctrlKey: true, shiftKey: true }),
     );
     await flushMicrotasks();
 
-    assert.equal(settingsState.settings.shortcuts.openChat, undefined);
+    assert.equal(settingsState.settings.shortcuts.openMeuDia, undefined);
     assert.deepEqual(
       calls.filter((c) => c.cmd === "shortcuts_suspend").map((c) => c.args),
       [{ suspended: true }, { suspended: false }],
@@ -452,20 +452,20 @@ test("clicar novamente no atalho em gravação cancela e restaura o botão", asy
   const cleanup = await renderNotch("shortcuts", container);
   try {
     const initialText = container.querySelector(
-      '[data-focus-key="shortcut-openChat-keycap"]',
+      '[data-focus-key="shortcut-openMeuDia-keycap"]',
     ).textContent;
 
     container
-      .querySelector('[data-focus-key="shortcut-openChat-keycap"]')
+      .querySelector('[data-focus-key="shortcut-openMeuDia-keycap"]')
       .fire("click");
     const active = container.querySelector(
-      '[data-focus-key="shortcut-openChat-keycap"]',
+      '[data-focus-key="shortcut-openMeuDia-keycap"]',
     );
     assert.equal(active.classList.contains("recording"), true);
 
     active.fire("click");
     const afterCancel = container.querySelector(
-      '[data-focus-key="shortcut-openChat-keycap"]',
+      '[data-focus-key="shortcut-openMeuDia-keycap"]',
     );
     assert.equal(afterCancel.classList.contains("recording"), false);
     assert.equal(afterCancel.textContent, initialText);
@@ -495,13 +495,13 @@ test("redesenho da lista preserva foco no keycap e no switch ativos", async () =
   try {
     // 1. Focus preserved on keycap across start recording -> save -> cancel
     const keycap = container.querySelector(
-      '[data-focus-key="shortcut-openChat-keycap"]',
+      '[data-focus-key="shortcut-openMeuDia-keycap"]',
     );
     keycap.focus();
     keycap.fire("click");
 
     const recordingKeycap = container.querySelector(
-      '[data-focus-key="shortcut-openChat-keycap"]',
+      '[data-focus-key="shortcut-openMeuDia-keycap"]',
     );
     assert.notEqual(recordingKeycap, keycap);
     assert.equal(document.activeElement, recordingKeycap);
@@ -512,21 +512,21 @@ test("redesenho da lista preserva foco no keycap e no switch ativos", async () =
     await flushMicrotasks();
 
     const savedKeycap = container.querySelector(
-      '[data-focus-key="shortcut-openChat-keycap"]',
+      '[data-focus-key="shortcut-openMeuDia-keycap"]',
     );
     assert.notEqual(savedKeycap, recordingKeycap);
     assert.equal(document.activeElement, savedKeycap);
 
     // 2. Focus preserved on switch across list redraw (e.g. settingsChanged)
     const sw = container.querySelector(
-      '[data-focus-key="shortcut-openChat-switch"]',
+      '[data-focus-key="shortcut-openMeuDia-switch"]',
     );
     sw.focus();
     sw.fire("click");
     settingsState.shortcutsListener?.settingsChanged();
 
     const redrawnSw = container.querySelector(
-      '[data-focus-key="shortcut-openChat-switch"]',
+      '[data-focus-key="shortcut-openMeuDia-switch"]',
     );
     assert.notEqual(redrawnSw, sw);
     assert.equal(document.activeElement, redrawnSw);

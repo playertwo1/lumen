@@ -1,56 +1,48 @@
 // Entry point: boot the bridge, wire the island, start the greeting.
 
 import "./style.css";
+import scopedI18n from "virtual:i18n-scope/island";
 import { Bridge, IS_TAURI, onEvent } from "./core/bridge";
+import { IlhaInfo } from "./core/ilha-info";
 import { ensureLiveRegions } from "./core/live-region";
+import type { PlanProvider } from "./core/plan-alerts";
 import { Sound } from "./core/sound";
 import {
+  clampIslandZoom,
   ISLAND_ZOOM_MIN,
   MOCHI_RUN_FAILED_PHASE,
-  State,
-  clampIslandZoom,
-  stepIslandZoom,
   type MochiDeferredOutcomePayload,
   type MochiQueuedMessage,
   type MochiRunStatePayload,
   type Settings,
+  State,
+  stepIslandZoom,
 } from "./core/state";
-import { createWheelZoomAccumulator, createZoomChecker } from "./core/zoom";
-import { Island } from "./island/island";
-import { IlhaInfo } from "./core/ilha-info";
-import { registerHookHandlers } from "./island/hooks";
-import { registerPhoneLink } from "./island/phone-link";
-import {
-  registerIntegrationHandlers,
-  refreshConfigured,
-} from "./island/integrations";
-import { registerShortcutHandlers } from "./island/shortcuts";
-import { registerVoiceHandlers } from "./island/voice";
-import { applySpotify, registerSpotifyHandlers } from "./island/spotify";
-import { applyMusic, registerMusicHandlers } from "./island/music";
-import { PLAYER_ID } from "./core/music";
-import { registerCoucoudoro } from "./island/coucoudoro";
-import { registerWhatsAppHandlers } from "./island/whatsapp";
-import { registerAtencaoHandlers } from "./island/atencao";
-import { registerAvisosWindowsHandlers } from "./island/avisos-windows";
-import { registerPauseSync } from "./island/pause";
-import { iniciarConfirmacaoProativo } from "./island/proativo-confirmacao";
-import { MUSIC_IDS } from "./core/spotify";
 import type { TaskReminderPayload } from "./core/tasks";
-import type { PlanProvider } from "./core/plan-alerts";
-import type { IslandNotice } from "./core/avisos";
-import { registerPlanAlertSink, startPlanAlertPolling } from "./views/usage";
-import { Updates } from "./island/update";
-import scopedI18n from "virtual:i18n-scope/island";
+import { createWheelZoomAccumulator, createZoomChecker } from "./core/zoom";
 import {
-  PRODUCT_NAME,
   onLanguageChange,
+  PRODUCT_NAME,
   registerCatalog,
   resolveLanguage,
   setLanguage,
   systemLanguages,
   t,
 } from "./i18n/runtime";
+import { registerAtencaoHandlers } from "./island/atencao";
+import { registerCoucoudoro } from "./island/coucoudoro";
+import { registerHookHandlers } from "./island/hooks";
+import {
+  refreshConfigured,
+  registerIntegrationHandlers,
+} from "./island/integrations";
+import { Island } from "./island/island";
+import { registerPauseSync } from "./island/pause";
+import { registerPhoneLink } from "./island/phone-link";
+import { registerShortcutHandlers } from "./island/shortcuts";
+import { Updates } from "./island/update";
+import { registerWhatsAppHandlers } from "./island/whatsapp";
+import { registerPlanAlertSink, startPlanAlertPolling } from "./views/usage";
 
 registerCatalog(scopedI18n.strings);
 
@@ -136,7 +128,6 @@ async function main() {
   island.applySettings();
   State.loadIntegrationTasks();
   if (boot && !boot.cursorPoll) island.followPageCursor();
-  await island.desktop.init();
 
   await onEvent<{ x: number; y: number }>("cursor", ({ x, y }) =>
     island.onCursor(x, y),
@@ -306,9 +297,6 @@ async function main() {
   registerPhoneLink(island);
   registerIntegrationHandlers(island);
   registerShortcutHandlers(island, () => setPaused(false));
-  registerVoiceHandlers();
-  registerSpotifyHandlers(island);
-  registerMusicHandlers();
   registerCoucoudoro(island);
   void onEvent<boolean>("meeting", (on) => {
     State.meeting = on;
@@ -334,17 +322,8 @@ async function main() {
     checkRecap();
     runFalas();
   });
-  registerAvisosWindowsHandlers(island);
   // New versions: Rust offers the card, the island opens it when nothing else waits.
   await Updates.register(island);
-  // Rust may have read Spotify before this page listened: ask once.
-  if (MUSIC_IDS.some((id) => State.settings.activeIntegrations.includes(id))) {
-    void Bridge.spotifyRefresh().then((s) => s && applySpotify(island, s));
-  }
-
-  if (State.settings.activeIntegrations.includes(PLAYER_ID)) {
-    void Bridge.musicRefresh().then((s) => s && applyMusic(s));
-  }
 
   // What's new, once after an update: when the greeting is over, or a few
   // seconds in when there is no greeting (the card waits for a quiet island).
@@ -416,22 +395,6 @@ async function main() {
   await onEvent<PlanProvider>("plan-toast-open", (provider) => {
     if (!State.paused) island.openPlan(provider);
   });
-  // J6: o aviso pró-ativo chega só como contagem; nome e texto de conversa ficam no Hub.
-  await onEvent<IslandNotice>("proativo-aviso", async (notice) => {
-    const { handleProativoAviso } = await loadBomDia();
-    await handleProativoAviso(island, notice);
-  });
-
-  await onEvent("proativo-pausa", async () => {
-    const { Falas } = await loadBomDia();
-    await Falas.receberAutoPausa(island);
-  });
-
-  const unlistenConfirmacao = await iniciarConfirmacaoProativo(island);
-  window.addEventListener("beforeunload", () => {
-    unlistenConfirmacao();
-  });
-
   island.launch();
 
   // In a plain browser there is no wake strip behind the cursor: make the whole

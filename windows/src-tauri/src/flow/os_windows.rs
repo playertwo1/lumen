@@ -692,6 +692,7 @@ pub fn listen(codes: &[String], tx: Sender<(KeyEvent, Instant)>) -> Result<KeyLi
 }
 
 /// The same, for the agent's own key (right Shift to ask Lumen): shares the single hook while on.
+#[allow(dead_code)]
 pub fn listen_agent(
     codes: &[String],
     tx: Sender<(KeyEvent, Instant)>,
@@ -700,6 +701,7 @@ pub fn listen_agent(
 }
 
 /// O mesmo, para o atalho da Navegação web (o pedido vai ao chat no modo web).
+#[allow(dead_code)]
 pub fn listen_agent_web(
     codes: &[String],
     tx: Sender<(KeyEvent, Instant)>,
@@ -730,6 +732,7 @@ fn listen_in(
 
 /// Esc, e só Esc, para cancelar a gravação de um botão de voz enquanto ela dura. Usa o gancho compartilhado;
 /// soltar o `KeyListener` desfaz o registro (e, sem mais nenhum, para o gancho).
+#[allow(dead_code)]
 pub fn listen_cancel(tx: Sender<(KeyEvent, Instant)>) -> Result<KeyListener, String> {
     registrar(&BOTAO_ESC, Vec::new(), Vec::new(), tx)
 }

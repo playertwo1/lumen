@@ -201,7 +201,7 @@ pub fn newsletter_cleanup_spec(
     let sender_count = candidates.len();
     let mut sorted_addrs: Vec<String> = candidates.iter().map(|(_, s)| s.address.clone()).collect();
     sorted_addrs.sort();
-    let key_hash = crate::proativo::estado::hash_id("nl", &sorted_addrs.join(","));
+    let key_hash = crate::sealed_store::hash_id("nl", &sorted_addrs.join(","));
 
     let mut has_one_click = false;
     let mut has_open_link = false;
@@ -285,6 +285,7 @@ pub fn personal_subjects() -> Vec<(String, String, String, i64)> {
 /// J9.2: os e-mails não lidos da última leitura da caixa que vieram de um remetente (trecho do
 /// endereço, em minúsculas), como ids em hash. Só leitura; a conta pessoal quando ela foi escolhida.
 /// `None` quando a caixa ainda não foi lida (o vigia conta isso como falha de leitura).
+#[allow(dead_code)]
 pub fn unread_from(needle: &str) -> Option<Vec<String>> {
     let r = rt();
     if r.last.is_empty() {
@@ -306,6 +307,7 @@ pub fn unread_from(needle: &str) -> Option<Vec<String>> {
 
 /// Metadados somente leitura da última leitura de e-mail para o teste de 7 dias do vigia (O5).
 /// Devolve apenas ids em hash e timestamps (nunca assunto ou corpo).
+#[allow(dead_code)]
 pub struct MailCacheSnapshot {
     pub matches: Vec<(String, i64)>,
     pub oldest_ms: i64,
@@ -313,6 +315,7 @@ pub struct MailCacheSnapshot {
 
 /// Mesmo filtro de `unread_from`, devolvendo também a data de cada e-mail e o timestamp mais
 /// antigo presente no cache atual do MailCraft. `None` quando a caixa ainda não foi lida.
+#[allow(dead_code)]
 pub fn unread_from_with_dates(needle: &str) -> Option<MailCacheSnapshot> {
     let r = rt();
     if r.last.is_empty() {
@@ -341,6 +344,7 @@ pub fn unread_from_with_dates(needle: &str) -> Option<MailCacheSnapshot> {
 }
 
 /// J9.1: quantos e-mails não lidos há na última leitura (da conta pessoal, se escolhida).
+#[allow(dead_code)]
 pub fn unread_count() -> Option<usize> {
     let r = rt();
     if r.last.is_empty() {
@@ -521,7 +525,7 @@ fn draft_memory_query(sender: &str, subject: &str) -> String {
 
 fn build_draft_prompt_with_memory(sender: &str, subject: &str, reason: &str) -> String {
     let consulta = draft_memory_query(sender, subject);
-    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta);
+    let memoria = crate::memoria::hub::bloco_para_consulta(&consulta);
     cartoes::draft_prompt(sender, subject, reason, memoria.as_deref())
 }
 
@@ -739,6 +743,7 @@ pub struct ArchiveResult {
 fn forget(r: &mut super::Runtime, messages: &[super::Message]) {
     let gone: Vec<String> = messages.iter().map(super::Message::id).collect();
     r.last.retain(|m| !gone.contains(&m.id()));
+    r.novas.retain(|m| !gone.contains(&m.id()));
     let before = r.classified.len();
     r.classified.retain(|c| !gone.contains(&c.message.id()));
     if r.classified.len() != before {
@@ -870,10 +875,8 @@ pub async fn kanban_mail_undo(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proativo::memoria::{Duracao, Memoria, Origem};
-    use crate::proativo::memoria_hub::{
-        formatar_bloco_memoria, selecionar_para_recall, RECALL_MAX_CHARS,
-    };
+    use crate::memoria::hub::{formatar_bloco_memoria, selecionar_para_recall, RECALL_MAX_CHARS};
+    use crate::memoria::{Duracao, Memoria, Origem};
 
     #[test]
     fn draft_memory_query_combines_sender_and_subject_for_recall_and_falls_back_when_empty() {
@@ -944,8 +947,8 @@ mod tests {
             correcao_explicita: false,
             dias_distintos: 1,
         };
-        let _cache = crate::proativo::memoria_hub::recall_cache_test_guard(vec![item]);
-        let mut privado = crate::proativo::silencio::privado_test_guard(false);
+        let _cache = crate::memoria::hub::recall_cache_test_guard(vec![item]);
+        let mut privado = crate::avisos::silencio::privado_test_guard(false);
 
         let antes = build_draft_prompt_with_memory(
             "Carla Mendes",

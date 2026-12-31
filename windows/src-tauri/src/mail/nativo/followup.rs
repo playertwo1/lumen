@@ -18,12 +18,12 @@ use super::{
 };
 use crate::mail::cartoes;
 use crate::mail::classify;
-use crate::mail::mailcraft::{DraftRequest, DraftResult};
-use crate::mail::triage::{self, Action, Facts, Settings};
-use crate::proativo::estado::hash_id;
-use crate::proativo::motor::{
+use crate::mail::followup::{
     elapsed_followup_days, is_in_followup_window, FOLLOWUP_MAX_WINDOW_DAYS,
 };
+use crate::mail::mailcraft::{DraftRequest, DraftResult};
+use crate::mail::triage::{self, Action, Facts, Settings};
+use crate::sealed_store::hash_id;
 use crate::tasks::model::now_utc_ms;
 use crate::whatsapp::kanban::Column;
 
@@ -723,16 +723,16 @@ fn filter_muted_runtime_snapshot(snapshot: PersonalMailSnapshot) -> PersonalMail
         .followups
         .into_iter()
         .filter(|it| {
-            !crate::proativo::is_muted_id(&it.id_opaco)
-                && !crate::proativo::is_muted_id(&contact_opaque_id(&it.recipient_address))
+            !crate::mail::followup::is_muted_id(&it.id_opaco)
+                && !crate::mail::followup::is_muted_id(&contact_opaque_id(&it.recipient_address))
         })
         .collect();
     let sent = snapshot
         .sent
         .into_iter()
         .filter(|it| {
-            !crate::proativo::is_muted_id(&it.thread_opaque_id)
-                && !crate::proativo::is_muted_id(&contact_opaque_id(&it.recipient_address))
+            !crate::mail::followup::is_muted_id(&it.thread_opaque_id)
+                && !crate::mail::followup::is_muted_id(&contact_opaque_id(&it.recipient_address))
         })
         .collect();
     PersonalMailSnapshot { followups, sent }
@@ -745,7 +745,7 @@ async fn scan_gmail_account(
     filters: &FollowUpFilters,
 ) -> Result<PersonalMailSnapshot, String> {
     let window_days =
-        crate::proativo::estado::clamp_followup_days(threshold_days) + FOLLOWUP_MAX_WINDOW_DAYS + 1;
+        crate::mail::followup::clamp_followup_days(threshold_days) + FOLLOWUP_MAX_WINDOW_DAYS + 1;
     let since_sec = (now_ms - window_days * DAY_MS).max(0) / 1000;
     let listed = chamar(
         c,
@@ -815,7 +815,7 @@ async fn scan_outlook_account(
     filters: &FollowUpFilters,
 ) -> Result<PersonalMailSnapshot, String> {
     let window_days =
-        crate::proativo::estado::clamp_followup_days(threshold_days) + FOLLOWUP_MAX_WINDOW_DAYS + 1;
+        crate::mail::followup::clamp_followup_days(threshold_days) + FOLLOWUP_MAX_WINDOW_DAYS + 1;
     let since_ms = (now_ms - window_days * DAY_MS).max(0);
     let desde = graph::desde_utc(since_ms);
     let sent_req = graph::listar_enviadas(MAX_ENVIADAS_POR_CONTA, &desde);
@@ -849,7 +849,7 @@ pub fn cached_snapshot() -> Option<PersonalMailSnapshot> {
 /// Atualiza o snapshot em memória de e-mails pessoais (aguardando resposta + prévias curtas de
 /// enviados) durante ciclos ativos (`mail::poll`, resumo do dia ou Meu dia), com cache de 60 s.
 pub async fn atualizar_snapshot(now_ms: i64) -> Option<PersonalMailSnapshot> {
-    let threshold_days = crate::proativo::followup_days();
+    let threshold_days = crate::mail::followup::followup_days();
     {
         let cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(entry) = cache.as_ref() {

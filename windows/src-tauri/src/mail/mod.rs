@@ -11,10 +11,13 @@
 //
 // Outlook is read every 60 s only while the pill is on or the sorting is, and only when
 // OUTLOOK.EXE runs: Coucou never starts Outlook, and a closed Outlook costs nothing.
+// The new-mail notice of Gmail (nativo/novidades.rs) is checked every 15 s while the pill is on,
+// island hidden or not: the one exception to the rule above.
 // Coucou never deletes a message.
 
 pub mod cartoes;
 pub mod classify;
+pub mod followup;
 pub mod limpeza;
 pub mod mailcraft;
 pub mod nativo;
@@ -40,6 +43,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
+use nativo::novidades;
 use outlook::{Message, RunError};
 use plan::{Plan, Step};
 use store::{JournalEntry, SentEntry, Store};
@@ -100,6 +104,10 @@ struct Runtime {
     /// The card's list and unread count, as last read.
     last: Vec<Message>,
     last_unread: i64,
+    /// Se o último cartão saiu com o MailCraft rodando (sem ele, o cartão mostra "fechado").
+    running: bool,
+    /// Mensagens novas do Gmail (aviso de e-mail novo), as mais recentes primeiro; somem em 24 h.
+    novas: Vec<Message>,
     /// The messages of the last list sent to the AI, by their number.
     numbered: HashMap<usize, Message>,
     accounts: Vec<(String, String)>,
@@ -194,6 +202,8 @@ fn rt() -> MutexGuard<'static, Runtime> {
             shown: KEEP,
             last: Vec::new(),
             last_unread: 0,
+            running: false,
+            novas: Vec::new(),
             numbered: HashMap::new(),
             accounts: Vec::new(),
             last_error: None,
@@ -220,6 +230,7 @@ fn record_deleted_in_runtime(r: &mut Runtime, message: &Message) {
         r.last_unread = (r.last_unread - 1).max(0);
     }
     r.last.retain(|x| x.id() != msg_id);
+    r.novas.retain(|x| x.id() != msg_id);
     if let Some(pos) = r.classified.iter().position(|c| c.message.id() == msg_id) {
         let item = r.classified.remove(pos);
         if r.deleted_classified.len() >= MAX_DELETED_CLASSIFIED_UNDO {
@@ -314,15 +325,24 @@ fn active_backend() -> mailcraft::BackendConfig {
 }
 
 fn emit_card(app: &AppHandle, running: bool) {
+    rt().running = running;
+    enviar_card(app, Value::Null);
+}
+
+/// Manda o cartão com o estado atual. `event` só vai quando a ilha tem algo a avisar.
+fn enviar_card(app: &AppHandle, event: Value) {
     let data = {
-        let r = rt();
+        let mut r = rt();
+        let novas = novidades::juntar_novas(&r.novas, &[], now_ms());
+        r.novas = novas;
         json!({
-            "running": running,
+            "running": r.running,
             "windows": cfg!(windows),
             "backend": r.store.backend.backend,
             "mode": r.store.backend.mode,
             "unread": r.last_unread,
             "messages": r.last,
+            "novas": r.novas,
             "shown": r.shown,
             "maxShown": MAX_SHOWN,
             "error": r.last_error,
@@ -332,9 +352,52 @@ fn emit_card(app: &AppHandle, running: bool) {
         crate::island::WINDOW_LABEL,
         "integration",
         json!({
-            "id": PILL, "data": data, "error": Value::Null, "event": Value::Null,
+            "id": PILL, "data": data, "error": Value::Null, "event": event,
         }),
     );
+}
+
+/// Com a conta conectada como fonte, a caixa lida agora manda: o que sumiu dela (lido ou apagado
+/// no celular) sai do aviso. Com o MailCraft nada sai aqui.
+fn novas_apos_caixa(novas: &mut Vec<Message>, nativo: bool) {
+    if nativo {
+        novas.clear();
+    }
+}
+
+/// Uma volta do aviso de e-mail novo do Gmail. Devolve a espera até a próxima e as falhas
+/// seguidas. Pausado, sem a pílula de E-mail ou sem conta Gmail: esquece o ponto de partida
+/// (ligar de novo não traz mensagem antiga) e espera 60 s.
+async fn checar_novidades(app: &AppHandle, falhas: u32) -> (u64, u32) {
+    let parado = crate::integrations::PAUSED.load(Ordering::Relaxed) || !pill_on(app);
+    let gmail: Vec<nativo::Conta> = nativo::contas()
+        .into_iter()
+        .filter(|c| c.provedor == nativo::Provedor::Gmail)
+        .collect();
+    if parado || gmail.is_empty() {
+        novidades::esquecer();
+        return (novidades::ESPERA_PARADO_SEGUNDOS, 0);
+    }
+    let r = novidades::rodada(&gmail).await;
+    if let Some(erro) = &r.erro_novo {
+        crate::log::line(format!("[mail] Gmail (aviso de e-mail novo): {erro}"));
+    }
+    if r.total > 0 {
+        crate::log::line(format!("[mail] {} e-mail(s) novo(s) no Gmail.", r.total));
+        if let Some((label, detail)) = novidades::aviso(&r.novas, r.total) {
+            {
+                let mut g = rt();
+                let juntas = novidades::juntar_novas(&g.novas, &r.novas, now_ms());
+                g.novas = juntas;
+            }
+            enviar_card(
+                app,
+                json!({ "success": true, "label": label, "detail": detail }),
+            );
+        }
+    }
+    let falhas = if r.falhou() { falhas + 1 } else { 0 };
+    (novidades::espera_segundos(falhas), falhas)
 }
 
 // ── Polling ──────────────────────────────────────────────────────────────────
@@ -343,6 +406,7 @@ pub fn start(app: AppHandle) {
     tauri::async_runtime::spawn_blocking(|| {
         let _ = std::fs::remove_dir_all(work_dir());
     });
+    let novidades_app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(8)).await;
         let mut ticker = tokio::time::interval(Duration::from_secs(60));
@@ -350,6 +414,15 @@ pub fn start(app: AppHandle) {
         loop {
             ticker.tick().await;
             poll(&app).await;
+        }
+    });
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(8)).await;
+        let mut falhas = 0;
+        loop {
+            let (espera, seguintes) = checar_novidades(&novidades_app, falhas).await;
+            falhas = seguintes;
+            tokio::time::sleep(Duration::from_secs(espera)).await;
         }
     });
 }
@@ -408,6 +481,7 @@ pub async fn poll(app: &AppHandle) {
                     if !accounts.is_empty() {
                         r.accounts = accounts;
                     }
+                    novas_apos_caixa(&mut r.novas, backend.is_nativo());
                 }
                 emit_card(app, true);
             }
@@ -425,12 +499,10 @@ pub async fn poll(app: &AppHandle) {
             }
         }
         // Atualiza o snapshot em memória das contas pessoais conectadas durante o ciclo ativo
-        // (zero timer novo, sem gravar corpo em disco) antes da manutenção pró-ativa.
+        // (zero timer novo, sem gravar corpo em disco).
         if !nativo::contas().is_empty() {
             let _ = nativo::followup::atualizar_snapshot(crate::tasks::model::now_utc_ms()).await;
         }
-        // Manutenção pró-ativa independente do WhatsApp após ciclo ativo do e-mail pessoal.
-        crate::proativo::housekeeping_cycle(app);
         return;
     }
 
@@ -474,8 +546,6 @@ pub async fn poll(app: &AppHandle) {
         Err(RunError::NotRunning) if pill => emit_card(app, false),
         Err(e) => crate::log::line(format!("[mail] Outlook: {e}")),
     }
-    // Manutenção pró-ativa independente do WhatsApp após ciclo ativo do e-mail pessoal.
-    crate::proativo::housekeeping_cycle(app);
 }
 
 /// The automatic sorting: each message that arrived since it was turned on is looked at once
@@ -554,17 +624,28 @@ async fn perform(action: &Action, m: &Message, reason: Reason) -> Result<(), Str
                 r.last_unread = (r.last_unread - 1).max(0);
             }
             r.last.retain(|x| x.id() != id);
+            r.novas.retain(|x| x.id() != id);
         }
-        Action::Important => r
-            .last
-            .iter_mut()
-            .filter(|x| x.id() == id)
-            .for_each(|x| x.flagged = true),
-        Action::MarkRead => r
-            .last
-            .iter_mut()
-            .filter(|x| x.id() == id)
-            .for_each(|x| x.unread = false),
+        Action::Important => {
+            r.last
+                .iter_mut()
+                .filter(|x| x.id() == id)
+                .for_each(|x| x.flagged = true);
+            r.novas
+                .iter_mut()
+                .filter(|x| x.id() == id)
+                .for_each(|x| x.flagged = true);
+        }
+        Action::MarkRead => {
+            r.last
+                .iter_mut()
+                .filter(|x| x.id() == id)
+                .for_each(|x| x.unread = false);
+            r.novas
+                .iter_mut()
+                .filter(|x| x.id() == id)
+                .for_each(|x| x.unread = false);
+        }
     }
     Ok(())
 }
@@ -826,6 +907,10 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                     .iter_mut()
                     .filter(|x| x.id() == msg_id)
                     .for_each(|x| x.unread = false);
+                r.novas
+                    .iter_mut()
+                    .filter(|x| x.id() == msg_id)
+                    .for_each(|x| x.unread = false);
                 let mut touched = false;
                 for c in r.classified.iter_mut().filter(|c| c.message.id() == msg_id) {
                     c.message.unread = false;
@@ -854,6 +939,10 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                     .iter_mut()
                     .filter(|x| x.id() == msg_id)
                     .for_each(|x| x.flagged = true);
+                r.novas
+                    .iter_mut()
+                    .filter(|x| x.id() == msg_id)
+                    .for_each(|x| x.flagged = true);
                 let mut touched = false;
                 for c in r.classified.iter_mut().filter(|c| c.message.id() == msg_id) {
                     c.message.flagged = true;
@@ -876,6 +965,10 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                 let mut r = rt();
                 let msg_id = message.id();
                 r.last
+                    .iter_mut()
+                    .filter(|x| x.id() == msg_id)
+                    .for_each(|x| x.flagged = false);
+                r.novas
                     .iter_mut()
                     .filter(|x| x.id() == msg_id)
                     .for_each(|x| x.flagged = false);
@@ -949,6 +1042,10 @@ pub async fn mail_act(app: AppHandle, message: Message, kind: String) -> Result<
                 .await
                 .map_err(|e| e.to_string())?;
             rt().last
+                .iter_mut()
+                .filter(|x| x.id() == message.id())
+                .for_each(|x| x.flagged = false);
+            rt().novas
                 .iter_mut()
                 .filter(|x| x.id() == message.id())
                 .for_each(|x| x.flagged = false);
@@ -2202,6 +2299,7 @@ pub async fn mail_unsubscribe_bulk(
         let gone: HashSet<String> = archived_done.iter().map(Message::id).collect();
         let mut r = rt();
         r.last.retain(|m| !gone.contains(&m.id()));
+        r.novas.retain(|m| !gone.contains(&m.id()));
         r.newsletter_messages
             .retain(|sm| !gone.contains(&sm.message.id()));
         let before = r.classified.len();
@@ -3495,6 +3593,8 @@ mod tests {
             shown: KEEP,
             last: Vec::new(),
             last_unread: 0,
+            running: false,
+            novas: Vec::new(),
             numbered: HashMap::new(),
             accounts: Vec::new(),
             last_error: None,
@@ -3613,12 +3713,36 @@ mod tests {
     }
 
     #[test]
+    fn novas_saem_so_com_a_conta_conectada_como_fonte() {
+        let m = |id: &str| Message {
+            entry_id: id.into(),
+            store_id: "nativo".into(),
+            account: "eu@example.com".into(),
+            sender_name: String::new(),
+            address: String::new(),
+            subject: String::new(),
+            date: 0,
+            unread: true,
+            flagged: false,
+            local: String::new(),
+        };
+        let mut nativo = vec![m("a")];
+        novas_apos_caixa(&mut nativo, true);
+        assert!(nativo.is_empty());
+        let mut mailcraft = vec![m("b")];
+        novas_apos_caixa(&mut mailcraft, false);
+        assert_eq!(mailcraft.len(), 1);
+    }
+
+    #[test]
     fn runtime_plans_and_cancelled_are_bounded_in_ram() {
         let mut runtime = Runtime {
             store: Store::default(),
             shown: KEEP,
             last: Vec::new(),
             last_unread: 0,
+            running: false,
+            novas: Vec::new(),
             numbered: HashMap::new(),
             accounts: Vec::new(),
             last_error: None,

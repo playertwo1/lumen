@@ -151,7 +151,7 @@ export function agentSessionsSection(
     list.append(
       h("div", {
         class: "agents-sessions-empty hint",
-        text: "Nenhuma sessão ativa ou recente no momento.",
+        text: "Nenhuma sessão ainda. Quando um agente começar a trabalhar, ela aparece aqui.",
       }),
     );
   } else {

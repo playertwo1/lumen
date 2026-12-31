@@ -7,10 +7,11 @@ export type FramePlan =
 
 /**
  * Sleep between two frames when only the characters' loops move. The next
- * animation frame lands on about 30 a second on 60 and 120 Hz screens, the
- * rate of the companion on the desktop (desktop/main.ts).
+ * animation frame lands about 20 to 24 a second on 60 and 120 Hz screens.
+ * Do not go higher: island.ts clamps dt to 0.05 s, so slower frames would play
+ * in slow motion.
  */
-export const PACE_MS = 25;
+export const PACE_MS = 40;
 
 export interface FramePlanInput {
   hidden: boolean;

@@ -36,10 +36,7 @@ test("every key reachable from pill.html and lumen.html is in its scoped catalog
   const prevLang = "en";
   setLanguage("pt-BR");
   try {
-    for (const [name, entryRel] of [
-      ["pill.html", "src/pill/main.ts"],
-      ["lumen.html", "src/desktop/main.ts"],
-    ]) {
+    for (const [name, entryRel] of [["pill.html", "src/pill/main.ts"]]) {
       const entryPath = join(WINDOWS, entryRel);
       const { keys } = collectEntryKeys(entryPath);
       const { catalog } = buildScopedCatalog(entryPath, WINDOWS);
@@ -164,8 +161,8 @@ test("every n_() command button key in src-tauri/src/mochi/buttons.rs is in both
   ];
 
   assert.ok(
-    rustKeys.length >= 14,
-    `expected at least 14 n_() keys in buttons.rs, got ${rustKeys.length}`,
+    rustKeys.length >= 12,
+    `expected at least 12 n_() keys in buttons.rs, got ${rustKeys.length}`,
   );
 
   for (const [name, entryRel, followDynamic] of [
@@ -210,9 +207,7 @@ test("every dynamic t(), tl(), and tn() call site in windows/src/ has N_() manif
     "src/core/ask.ts": ["src/core/ask.ts"],
     "src/core/pill-colors.ts": ["src/core/pill-colors.ts"],
     "src/core/whatsapp.ts": ["src/core/whatsapp.ts"],
-    "src/desktop/main.ts": ["src/mochi/minibots.ts"],
     "src/hub/command-index.ts": ["src/hub/search.ts"],
-    "src/hub/pages/ajudantes.ts": ["src/core/ajudantes.ts"],
     "src/hub/pages/flowsettings.ts": ["src/pill/command-button-labels.ts"],
     "src/hub/pages/memoria.ts": ["src/core/memoria.ts"],
     "src/hub/search.ts": ["src/hub/search.ts"],
@@ -220,7 +215,7 @@ test("every dynamic t(), tl(), and tn() call site in windows/src/ has N_() manif
     "src/island/hooks.ts": ["src/island/hooks.ts"],
     "src/island/island.ts": ["src/island/island.ts"],
     "src/mochi/minibots.ts": ["src/mochi/minibots.ts"],
-    "src/painel/painel.ts": ["src/core/whatsapp.ts", "src/core/ajudantes.ts"],
+    "src/painel/painel.ts": ["src/core/whatsapp.ts"],
     "src/pill/main.ts": ["src/pill/command-button-labels.ts"],
     "src/recap/share.ts": ["src/recap/summary.ts"],
     "src/settings/page-chat.ts": ["src/core/providers.ts"],
@@ -229,11 +224,6 @@ test("every dynamic t(), tl(), and tn() call site in windows/src/ has N_() manif
     "src/settings/page-pills.ts": ["src/core/pills.ts"],
     "src/settings/page-shortcuts.ts": ["src/core/shortcuts.ts"],
     "src/upload/canvas.ts": ["src/upload/canvas.ts"],
-    "src/views/chat.ts": [
-      "src/views/chat.ts",
-      "src/core/state.ts",
-      "src/core/providers.ts",
-    ],
     "src/views/companion-popover.ts": ["src/views/companion-popover.ts"],
     "src/views/diff.ts": ["src/views/diff.ts"],
     "src/views/integrations.ts": [
@@ -242,7 +232,6 @@ test("every dynamic t(), tl(), and tn() call site in windows/src/ has N_() manif
     ],
     "src/views/markdown.ts": ["src/views/markdown.ts"],
     "src/views/recap.ts": ["src/recap/summary.ts"],
-    "src/views/spotify.ts": ["src/core/pills.ts", "src/views/spotify.ts"],
     "src/views/upload.ts": ["src/views/upload.ts"],
     "src/views/views.ts": ["src/core/pills.ts", "src/views/views.ts"],
     "src/views/whatsapp.ts": ["src/core/whatsapp.ts"],
@@ -294,8 +283,8 @@ test("every dynamic t(), tl(), and tn() call site in windows/src/ has N_() manif
   }
 
   assert.ok(
-    totalDynamicSites >= 100,
-    `expected to audit at least 100 dynamic call sites, found ${totalDynamicSites}`,
+    totalDynamicSites >= 50,
+    `expected to audit at least 50 dynamic call sites, found ${totalDynamicSites}`,
   );
 
   // Build window graphs and scoped catalogs once.
@@ -303,7 +292,6 @@ test("every dynamic t(), tl(), and tn() call site in windows/src/ has N_() manif
     ["index.html", "src/main.ts", true],
     ["settings.html", "src/settings/main.ts", true],
     ["pill.html", "src/pill/main.ts", false],
-    ["lumen.html", "src/desktop/main.ts", false],
   ].map(([name, entryRel, followDynamic]) => {
     const entryAbs = join(WINDOWS, entryRel);
     const files = new Set(
@@ -367,16 +355,12 @@ test("Vite build emits scoped i18n chunks and keeps full i18n, ui, mascot, and H
 
     const report = auditBundles(outDir);
     const pill = report["pill.html"];
-    const lumen = report["lumen.html"];
     const island = report["index.html"];
     const settings = report["settings.html"];
 
-    // Distinct scoped i18n chunks for all four windows.
+    // Distinct scoped i18n chunks for all three windows.
     const pillI18n = pill.assets.find((a) =>
       /^assets\/i18n-pill-[^/]+\.js$/.test(a.file),
-    );
-    const lumenI18n = lumen.assets.find((a) =>
-      /^assets\/i18n-lumen-[^/]+\.js$/.test(a.file),
     );
     const islandI18n = island.assets.find((a) =>
       /^assets\/i18n-island-[^/]+\.js$/.test(a.file),
@@ -387,10 +371,6 @@ test("Vite build emits scoped i18n chunks and keeps full i18n, ui, mascot, and H
     assert.ok(
       pillI18n,
       `pill.html must load scoped i18n-pill chunk: ${pill.assets.map((a) => a.file).join(", ")}`,
-    );
-    assert.ok(
-      lumenI18n,
-      `lumen.html must load scoped i18n-lumen chunk: ${lumen.assets.map((a) => a.file).join(", ")}`,
     );
     assert.ok(
       islandI18n,
@@ -405,10 +385,6 @@ test("Vite build emits scoped i18n chunks and keeps full i18n, ui, mascot, and H
     assert.ok(
       pillI18n.bytes < 3000,
       `i18n-pill chunk (${pillI18n.bytes} B) must stay under 3 kB`,
-    );
-    assert.ok(
-      lumenI18n.bytes < 3000,
-      `i18n-lumen chunk (${lumenI18n.bytes} B) must stay under 3 kB`,
     );
 
     // Monolithic i18n-*.js chunk must be eliminated from production builds.
@@ -445,32 +421,7 @@ test("Vite build emits scoped i18n chunks and keeps full i18n, ui, mascot, and H
       "pill.html must not statically preload the mascot chunk",
     );
 
-    // lumen.html must not preload Hub or Island a11y widgets.
-    const hubOnlyA11ySymbols = [
-      "wireTablist",
-      "wireMasterList",
-      "wirePopupMenu",
-      "wireListbox",
-    ];
-    for (const asset of lumen.assets) {
-      const code = readFileSync(join(outDir, asset.file), "utf8");
-      for (const symbol of hubOnlyA11ySymbols) {
-        assert.equal(
-          code.includes(symbol),
-          false,
-          `lumen.html eager asset ${asset.file} must not bundle ${symbol}`,
-        );
-      }
-    }
-
     // Eager JS byte reductions vs documented baselines.
-    // After the V3 illustrated mascot family (50ea4e65 / b4dd2a21) was added to
-    // compass-engine.ts (+~20 KB), both lightweight windows still stay >50% below baseline.
-    // Making mascots/ lazy inside compass-engine.ts can restore the >55% margin.
-    assert.ok(
-      lumen.totalBytes < BASELINE_EAGER_BYTES["lumen.html"] * 0.5,
-      `lumen.html eager JS (${lumen.totalBytes} B) should drop >50% from ${BASELINE_EAGER_BYTES["lumen.html"]} B`,
-    );
     assert.ok(
       pill.totalBytes < BASELINE_EAGER_BYTES["pill.html"] * 0.5,
       `pill.html eager JS (${pill.totalBytes} B) should drop >50% from ${BASELINE_EAGER_BYTES["pill.html"]} B`,

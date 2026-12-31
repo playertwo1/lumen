@@ -130,33 +130,56 @@ function listenModels(
   shared.subs.add(sub);
 }
 
-/** Copies privacy-safe diagnostic text (static or fetched on click); the label says how it went. */
+const COPY_DIAGNOSTIC_LABEL = "Copiar diagnóstico";
+const COPY_DIAGNOSTIC_RESET_MS = 2000;
+
+/**
+ * Copies privacy-safe diagnostic text (static or fetched on click). The result is
+ * announced and the label goes back to "Copiar diagnóstico" after about 2 s.
+ */
 function copyDiagnosticButton(
   textOrLoader: string | (() => Promise<string | null>),
+  ctx: HubContext,
 ): HTMLButtonElement {
+  let resetTimer: ReturnType<typeof setTimeout> | null = null;
+  ctx.addCleanup?.(() => {
+    if (resetTimer) clearTimeout(resetTimer);
+    resetTimer = null;
+  });
+  const report = (ok: boolean) => {
+    if (resetTimer) clearTimeout(resetTimer);
+    const message = ok
+      ? "Diagnóstico copiado"
+      : "Não foi possível copiar. Tente de novo.";
+    copy.textContent = message;
+    announce(message, { politeness: "polite" });
+    resetTimer = setTimeout(() => {
+      resetTimer = null;
+      copy.textContent = COPY_DIAGNOSTIC_LABEL;
+    }, COPY_DIAGNOSTIC_RESET_MS);
+  };
+  const write = (text: string | null) => {
+    const clipboard = navigator.clipboard;
+    if (!text || !clipboard?.writeText) {
+      report(false);
+      return;
+    }
+    try {
+      clipboard.writeText(text).then(
+        () => report(true),
+        () => report(false),
+      );
+    } catch {
+      report(false);
+    }
+  };
   const copy: HTMLButtonElement = button(
-    "Copiar diagnóstico",
+    COPY_DIAGNOSTIC_LABEL,
     () => {
-      const write = (text: string | null) => {
-        if (!text) {
-          copy.textContent = "Não foi possível copiar";
-          return;
-        }
-        navigator.clipboard?.writeText(text).then(
-          () => {
-            copy.textContent = "Diagnóstico copiado";
-          },
-          () => {
-            copy.textContent = "Não foi possível copiar";
-          },
-        );
-      };
       if (typeof textOrLoader === "string") {
         write(textOrLoader);
       } else {
-        void textOrLoader().then(write, () => {
-          copy.textContent = "Não foi possível copiar";
-        });
+        void textOrLoader().then(write, () => report(false));
       }
     },
     "",
@@ -281,7 +304,7 @@ export function modelsControl(
         );
         void FlowBridge.modelsDiagnostic().then((text) => {
           if (!text || drawn !== generation) return;
-          const copyBtn = copyDiagnosticButton(text);
+          const copyBtn = copyDiagnosticButton(text, ctx);
           copyBtn.setAttribute("data-focus-key", `model-diagnostic-${which}`);
           actions.append(copyBtn);
         });
@@ -1219,8 +1242,9 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         (keepAudioToggle as HTMLButtonElement).disabled = true;
       }
 
-      const diagBtn = copyDiagnosticButton(() =>
-        FlowBridge.dictationDiagnostic(),
+      const diagBtn = copyDiagnosticButton(
+        () => FlowBridge.dictationDiagnostic(),
+        ctx,
       );
       diagBtn.setAttribute("data-focus-key", "flow-privacy-diagnostic");
 
@@ -1232,7 +1256,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
           curPrefs.keepDays === 0
             ? "Ative o histórico acima para guardar áudio local selado com DPAPI."
             : keepAudioEnabled
-              ? "Guarda até 50 ditados (máx. 50 MB) selados com a chave DPAPI do seu usuário do Windows para ouvir e re-transcrever. Desligar apaga todos os áudios na hora."
+              ? "Guarda até 50 ditados (máx. 50 MB) protegidos pelo seu usuário do Windows, para ouvir e transcrever de novo. Desligar apaga todos os áudios na hora."
               : "Desligado: nenhum áudio de ditado é salvo em disco e os clipes anteriores foram removidos.",
           keepAudioToggle,
         ),
@@ -1248,7 +1272,7 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
         saveErase.el,
         h("div", {
           class: "hub-note",
-          text: "O histórico, as estatísticas e suas notas ficam só neste computador, na pasta do Lumen. Quando ativado, o áudio dos ditados é salvo localmente selado com a chave DPAPI do seu usuário do Windows (até 50 clipes ou 50 MB) e nunca entra nos backups; desligue a opção acima, defina o histórico como Não guardar ou apague o histórico para remover todos os áudios imediatamente. O áudio de chamadas é apagado assim que a transcrição termina.",
+          text: "O histórico, as estatísticas e suas notas ficam só neste computador, na pasta do Lumen. Quando ativado, o áudio dos ditados é salvo neste computador, protegido pelo seu usuário do Windows (até 50 clipes ou 50 MB), e nunca entra nos backups; desligue a opção acima, defina o histórico como Não guardar ou apague o histórico para remover todos os áudios imediatamente. O áudio de chamadas é apagado assim que a transcrição termina.",
         }),
       );
     });

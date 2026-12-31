@@ -23,7 +23,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
-use crate::whatsapp::resposta::{Brain, Engine, EngineState, Engines, SystemBrain, LOW_QUOTA_PCT};
+pub use crate::whatsapp::resposta::{escolher_motor, SemMotor};
+use crate::whatsapp::resposta::{Brain, SystemBrain};
 
 /// O tamanho de uma instrução.
 pub const MAX_TEXTO: usize = 300;
@@ -380,7 +381,7 @@ pub fn user_prompt_com_memoria(
         escapar(&cortar(agora.trim(), 80)),
         escapar(&cortar(contexto.trim(), MAX_CONTEXTO)),
     );
-    if let Some(bloco) = crate::proativo::memoria_hub::normalizar_bloco_memoria(memoria) {
+    if let Some(bloco) = crate::memoria::hub::normalizar_bloco_memoria(memoria) {
         prompt.push_str("\n\n");
         prompt.push_str(&bloco);
     }
@@ -402,7 +403,7 @@ pub fn briefing_user_prompt(
         escapar(&cortar(agora.trim(), 80)),
         escapar(&cortar(contexto.trim(), MAX_CONTEXTO)),
     );
-    if let Some(bloco) = crate::proativo::memoria_hub::normalizar_bloco_memoria(memoria) {
+    if let Some(bloco) = crate::memoria::hub::normalizar_bloco_memoria(memoria) {
         prompt.push_str("\n\n");
         prompt.push_str(&bloco);
     }
@@ -463,6 +464,8 @@ pub enum LeituraComAcao {
     },
     Invalida,
 }
+
+const MAX_DAILY_BRIEFING_ACTIONS: usize = 4;
 
 /// O que volta do modelo na síntese de briefing: até 4 destaques e até `MAX_DAILY_BRIEFING_ACTIONS` ações allowlisted.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -638,7 +641,7 @@ pub fn ler_resposta_briefing(raw: &str) -> LeituraBriefing {
                         let Some(prop) = ler_acao_proposta(raw_acao) else {
                             return LeituraBriefing::Invalida;
                         };
-                        if parsed.len() < crate::vigia::resumo::MAX_DAILY_BRIEFING_ACTIONS {
+                        if parsed.len() < MAX_DAILY_BRIEFING_ACTIONS {
                             parsed.push(prop);
                         }
                     }
@@ -1186,53 +1189,6 @@ pub fn parar_por_silencio_ou_estado(
     )
 }
 
-/// Por que nenhum motor pôde ser escolhido para a checagem.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SemMotor {
-    /// Nenhum cérebro pronto (ainda não carregou ou nenhuma assinatura conectada).
-    SemCerebro,
-    /// Há motor pronto, mas nenhuma cota foi lida ainda (`remaining: None` em todos os prontos).
-    CotaIndisponivel,
-    /// Cota conhecida abaixo de `LOW_QUOTA_PCT` (10 %) ou inválida.
-    SemCota,
-}
-
-/// A escolha do motor para a checagem. Diferente do WhatsApp (`pick_engine`, que vale 50 % quando a cota não
-/// foi lida), aqui sem cota lida e fresca ninguém é chamado: falha fechado (D23). Quando todos os motores
-/// prontos estão com `remaining: None`, devolve `SemMotor::CotaIndisponivel` para que a ilha possa tentar de
-/// novo dentro da janela sem cancelar o dia inteiro.
-pub fn escolher_motor(engines: Engines) -> Result<Engine, SemMotor> {
-    let prontos: Vec<(Engine, EngineState)> = [
-        (Engine::Claude, engines.claude),
-        (Engine::ChatGpt, engines.chatgpt),
-    ]
-    .into_iter()
-    .filter(|(_, s)| s.ready)
-    .collect();
-    if prontos.is_empty() {
-        return Err(SemMotor::SemCerebro);
-    }
-    if let Some((e, _)) = prontos
-        .iter()
-        .filter_map(|(e, s)| {
-            s.remaining
-                .filter(|r| r.is_finite() && *r >= LOW_QUOTA_PCT)
-                .map(|r| (*e, r))
-        })
-        .fold(None::<(Engine, f64)>, |best, c| match best {
-            Some(b) if b.1 >= c.1 => Some(b),
-            _ => Some(c),
-        })
-    {
-        return Ok(e);
-    }
-    if prontos.iter().all(|(_, s)| s.remaining.is_none()) {
-        Err(SemMotor::CotaIndisponivel)
-    } else {
-        Err(SemMotor::SemCota)
-    }
-}
-
 // ── O comando ─────────────────────────────────────────────────────────────────
 
 fn preparar_contexto_e_memoria_checagem(
@@ -1240,7 +1196,7 @@ fn preparar_contexto_e_memoria_checagem(
     contexto: &str,
 ) -> (Option<String>, String) {
     let consulta_memoria = consulta_memoria_checagem(instrucao, contexto);
-    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
+    let memoria = crate::memoria::hub::bloco_para_consulta(&consulta_memoria);
     let contexto_para_resumo = match memoria.as_deref() {
         Some(bloco) => format!("{contexto}\n{bloco}"),
         None => contexto.to_string(),
@@ -1279,8 +1235,8 @@ pub async fn falas_instrucao_rodar(
         },
     };
     let pausado = crate::integrations::PAUSED.load(Ordering::Relaxed);
-    let silencio_horario = crate::proativo::is_quiet_now();
-    let silencio_os = crate::avisos_windows::is_os_quiet();
+    let silencio_horario = crate::avisos::is_quiet_now();
+    let silencio_os = crate::avisos::os_quiet::is_os_quiet();
     if let Some(fim) =
         parar_por_silencio_ou_estado(pausado, silencio_horario, silencio_os, ligada, &uso, &dia)
     {
@@ -1358,15 +1314,6 @@ pub async fn falas_instrucao_rodar(
         ids.extend_from_slice(BriefingModo::ALL_KEYS);
         gravar_uso(&path, &contado.lembrar(&instrucao.id, &r, &ids));
     }
-    // `Outcome::Mostrou` é registrado uma única vez pela ilha em `FalasController.show()` quando a fala
-    // realmente abre na tela; aqui registramos apenas `Outcome::Pulou`.
-    if fim.fim == "pulou" {
-        crate::proativo::politica::record_now(
-            crate::proativo::politica::AlertType::Instrucao,
-            Some(&instrucao.id),
-            crate::proativo::politica::Outcome::Pulou,
-        );
-    }
     crate::log::line(format!("falas: instrucao fim={}", fim.fim));
     fim
 }
@@ -1396,15 +1343,15 @@ pub async fn falas_briefing_sintetizar(
         },
     };
     let pausado = crate::integrations::PAUSED.load(Ordering::Relaxed);
-    let silencio_horario = crate::proativo::is_quiet_now();
-    let silencio_os = crate::avisos_windows::is_os_quiet();
+    let silencio_horario = crate::avisos::is_quiet_now();
+    let silencio_os = crate::avisos::os_quiet::is_os_quiet();
     if let Some(fim) =
         parar_por_silencio_ou_estado(pausado, silencio_horario, silencio_os, true, &uso, &dia)
     {
         return BriefingResultado::fim(fim);
     }
     let consulta_memoria = consulta_memoria_checagem(modo.rotulo(), &contexto);
-    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
+    let memoria = crate::memoria::hub::bloco_para_consulta(&consulta_memoria);
     let contexto_para_resumo = match memoria.as_deref() {
         Some(bloco) => format!("{contexto}\n{bloco}"),
         None => contexto.clone(),
@@ -1437,7 +1384,7 @@ pub async fn falas_briefing_sintetizar(
             let mut preparadas = Vec::new();
             for (idx, prop) in acoes
                 .into_iter()
-                .take(crate::vigia::resumo::MAX_DAILY_BRIEFING_ACTIONS)
+                .take(MAX_DAILY_BRIEFING_ACTIONS)
                 .enumerate()
             {
                 let resolved_id = resolve_acao_target(&prop);
@@ -1500,6 +1447,7 @@ pub async fn falas_briefing_sintetizar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::whatsapp::resposta::{Engine, EngineState, Engines};
 
     #[test]
     fn quiet_answers_stay_quiet() {
@@ -2012,7 +1960,7 @@ mod tests {
 
     #[test]
     fn checagem_agendada_suprime_memoria_pessoal_em_modo_privado_e_retoma_ao_desligar() {
-        use crate::proativo::memoria::{Duracao, Memoria, Origem};
+        use crate::memoria::{Duracao, Memoria, Origem};
 
         let item = Memoria {
             id: "falas-priv-1".into(),
@@ -2031,8 +1979,8 @@ mod tests {
             correcao_explicita: false,
             dias_distintos: 1,
         };
-        let _cache = crate::proativo::memoria_hub::recall_cache_test_guard(vec![item]);
-        let mut privado = crate::proativo::silencio::privado_test_guard(false);
+        let _cache = crate::memoria::hub::recall_cache_test_guard(vec![item]);
+        let mut privado = crate::avisos::silencio::privado_test_guard(false);
 
         let instrucao = "Me avise se Carla Mendes responder.";
         let contexto = "Conversas esperando resposta: Carla Mendes (Aguardando retorno)";
@@ -2061,10 +2009,10 @@ mod tests {
 
     #[test]
     fn consulta_memoria_checagem_recalls_contact_from_retrato_and_keeps_dedup_deterministic() {
-        use crate::proativo::memoria::{Duracao, Memoria, Origem};
-        use crate::proativo::memoria_hub::{
+        use crate::memoria::hub::{
             formatar_bloco_memoria, selecionar_para_recall, RECALL_MAX_CHARS,
         };
+        use crate::memoria::{Duracao, Memoria, Origem};
 
         let instrucao = "Me avise se houver resposta urgente de cliente.";
         let retrato = "\
@@ -2734,10 +2682,7 @@ Notas: sem leitura";
             total_chars > MAX_RESPOSTA && total_chars <= MAX_BRIEFING_RESPOSTA,
             "orçamento de síntese deve superar 280 e ficar <= 900 (recebeu {total_chars})"
         );
-        assert_eq!(
-            acoes.len(),
-            crate::vigia::resumo::MAX_DAILY_BRIEFING_ACTIONS
-        );
+        assert_eq!(acoes.len(), MAX_DAILY_BRIEFING_ACTIONS);
         assert_eq!(
             acoes[1],
             AcaoProposta::RascunhoWhatsapp {

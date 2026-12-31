@@ -11,7 +11,7 @@ import { alertBanner, resetBannerDedupe } from "../core/live-region";
 import { ICONS } from "../views/icons";
 import { Bridge } from "../core/bridge";
 import type { IntegrationInfo } from "../core/state";
-import type { Proposta } from "../core/ajudantes";
+import type { Proposta } from "../core/aba-github";
 import {
   CI_COLORS,
   GH_STRINGS,
@@ -543,12 +543,7 @@ function prDetail(
   // Um CI vermelho explica-se nas Actions do repositório.
   if (pr.ci === "failure")
     buttons.push(button(t("See Actions"), () => open(prActionsLink(pr))));
-  // O quadro do Hub tem todas as PRs (também as de bots) e o pedido ao agente.
   buttons.push(
-    button(
-      t("Ask an agent"),
-      () => void Bridge.openSettingsWindow("ajudantes"),
-    ),
     button(t("Copy link"), () => {
       const link = prLink(pr);
       if (link) copyLink(link);
@@ -558,7 +553,7 @@ function prDetail(
   return out;
 }
 
-/** O detalhe de um repositório do CI da main: o estado do CI, "Abrir Actions" e o vigia de CI (página Vigia do Hub). */
+/** O detalhe de um repositório do CI da main: o estado do CI e "Abrir Actions". */
 function repoDetail(
   repo: GitHubRepoCI,
   showActivity: () => void,
@@ -576,10 +571,6 @@ function repoDetail(
       "div",
       { class: "pn-actions" },
       button(t("Open Actions"), () => open(repoActionsLink(repo)), "primary"),
-      button(
-        t("Alert when CI fails"),
-        () => void Bridge.openSettingsWindow("vigia"),
-      ),
     ),
   ];
 }
@@ -796,13 +787,6 @@ function prTriagemRow(
         open(actionsLink),
       ),
     );
-  row.append(
-    keyedButton(
-      t("Ask an agent"),
-      `gh:triage:pr:${p.number}:agent`,
-      () => void Bridge.openSettingsWindow("ajudantes"),
-    ),
-  );
   if (link)
     row.append(
       keyedButton(t("Copy link"), `gh:triage:pr:${p.number}:copy`, () =>

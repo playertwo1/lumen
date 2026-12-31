@@ -242,6 +242,7 @@ pub(crate) struct SyncV11Bundle {
     pub config: SyncV11Config,
     pub registry: SyncHandlerRegistry,
     dirty: Arc<Mutex<SyncV11DirtyFlags>>,
+    #[allow(dead_code)]
     sync_dir: PathBuf,
 }
 
@@ -324,6 +325,7 @@ impl SyncV11Bundle {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn reload_from_disk(&self) {
         *self.note_store.lock().unwrap() = NoteSyncStore::load_at(self.sync_dir.clone());
         for handler in self.registry.handlers() {
@@ -352,11 +354,13 @@ impl SyncGate {
     }
 
     /// Barra novos ciclos e espera terminar o que estiver em curso.
+    #[allow(dead_code)]
     fn pause(&self) {
         self.paused.store(true, Ordering::SeqCst);
         drop(self.exec.lock().unwrap());
     }
 
+    #[allow(dead_code)]
     fn resume(&self) {
         self.paused.store(false, Ordering::SeqCst);
     }
@@ -367,6 +371,7 @@ impl SyncGate {
 }
 
 /// Mantém o sync pausado; ao sair de escopo, libera e acorda o ciclo.
+#[allow(dead_code)]
 pub(crate) struct SyncPause(Arc<TaskManager>);
 
 impl Drop for SyncPause {
@@ -376,6 +381,7 @@ impl Drop for SyncPause {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) async fn pause_sync_for_restore(app: &AppHandle) -> Option<SyncPause> {
     let mgr = get(app)?;
     let pause = SyncPause(mgr.clone());
@@ -912,6 +918,7 @@ pub fn get_item(app: &AppHandle, id: &str) -> Option<TodoItem> {
         .cloned()
 }
 
+#[allow(dead_code)]
 pub fn reload_from_disk(app: &AppHandle) {
     let Some(mgr) = get(app) else { return };
     let dir = folder();
@@ -920,7 +927,7 @@ pub fn reload_from_disk(app: &AppHandle) {
         *local = LocalState::load_at(dir);
     }
     mgr.v11_bundle.reload_from_disk();
-    crate::proativo::memoria_hub::invalidar_cache_recall();
+    crate::memoria::hub::invalidar_cache_recall();
     purge_tombstones_if_due(app, &mgr, now_utc_ms(), true);
     mgr.fired.lock().unwrap().clear();
     let _ = mgr.wake_tx.send(());
@@ -1046,7 +1053,7 @@ fn scheduler_loop(
 
         purge_tombstones_if_due(&app, &mgr, now, false);
         let paused = crate::integrations::PAUSED.load(Ordering::Relaxed);
-        let quiet = crate::proativo::is_quiet_now();
+        let quiet = crate::avisos::is_quiet_now();
         if !paused && !quiet {
             let due_list = collect_due_alarms(&mgr, now, grace_ms);
             for (item, trigger_ms) in due_list {
@@ -1159,7 +1166,7 @@ fn publish_dirty(app: &AppHandle, dirty: SyncV11DirtyFlags) {
         let _ = app.emit_to(crate::HUB_LABEL, "synced-conversations-changed", ());
     }
     if dirty.memory_changed {
-        crate::proativo::memoria_hub::invalidar_cache_recall();
+        crate::memoria::hub::invalidar_cache_recall();
         let _ = app.emit_to(crate::HUB_LABEL, "synced-memory-changed", ());
     }
     if !dirty.note_ops.is_empty() {
@@ -1298,7 +1305,7 @@ fn format_reminder_subtitle(item: &TodoItem) -> String {
 }
 
 fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
-    let Some(surface) = crate::proativo::broker::direct_surface_for_app(app) else {
+    let Some(surface) = crate::avisos::direct_surface_for_app(app) else {
         return false;
     };
 
@@ -1312,12 +1319,12 @@ fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
     };
 
     match surface {
-        crate::proativo::broker::Surface::Island => {
+        crate::avisos::Surface::Island => {
             let _ = app.emit_to(crate::island::WINDOW_LABEL, "task-reminder", &payload);
             let _ = app.emit_to(crate::HUB_LABEL, "task-reminder", &payload);
             true
         }
-        crate::proativo::broker::Surface::Toast => {
+        crate::avisos::Surface::Toast => {
             let shown = if let Some(toasts) =
                 app.try_state::<crate::permission_notifications::PermissionToasts>()
             {
@@ -1337,7 +1344,7 @@ fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
             }
             shown
         }
-        crate::proativo::broker::Surface::SelfChat => false,
+        crate::avisos::Surface::SelfChat => false,
     }
 }
 

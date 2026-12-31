@@ -2,28 +2,31 @@
 // applied), as said, natural or polished, per app. Port of the styles part of
 // FlowHubWords.swift.
 
-import { h, clear } from "../../views/dom";
-import { t } from "../../i18n/runtime";
 import {
-  FlowBridge,
   type AppStyle,
   type DictationMode,
+  FlowBridge,
   type Style,
   type SummaryEngine,
 } from "../../core/flow";
 import { announce, liveBannerSlot } from "../../core/live-region";
 import { userErrorText } from "../../core/user-error";
+import { t } from "../../i18n/runtime";
+import { clear, h } from "../../views/dom";
+import { mountFlowAssetChrome } from "../flow-transfer";
 import { createPrefsSaver } from "../prefs-save";
 import type { HubContext } from "../shell";
-import { mountFlowAssetChrome } from "../flow-transfer";
 import {
   button,
   card,
   contextualButton,
   createInlineConfirmScope,
   divider,
+  emptyState,
+  errorState,
   iconButton,
   label,
+  loadingState,
   row,
   sectionNoticeSlot,
   select,
@@ -127,9 +130,34 @@ export function cleanupDestination(engine: SummaryEngine): string {
 }
 
 export async function stylesPage(page: HTMLElement, ctx: HubContext) {
-  const status = await ctx.refresh();
-  let styles: AppStyle[] = (await FlowBridge.styles()) ?? [];
-  let modes: DictationMode[] = (await FlowBridge.modesList()) ?? [];
+  const loading = loadingState(t("Loading dictation styles…"));
+  page.append(loading);
+  let status: Awaited<ReturnType<HubContext["refresh"]>>;
+  let styles: AppStyle[];
+  let modes: DictationMode[];
+  try {
+    status = await ctx.refresh();
+    const [loadedStyles, loadedModes] = await Promise.all([
+      FlowBridge.styles(),
+      FlowBridge.modesList(),
+    ]);
+    styles = loadedStyles ?? [];
+    modes = loadedModes ?? [];
+  } catch (err) {
+    const detail = userErrorText(
+      err,
+      t("Could not load dictation styles. Try again."),
+      { context: "hub.styles.load" },
+    );
+    page.replaceChildren(
+      errorState(t("Could not load dictation styles"), detail, () => {
+        page.replaceChildren();
+        void stylesPage(page, ctx);
+      }),
+    );
+    return;
+  }
+  loading.remove();
   const { write, undo, showNotice } = mountFlowAssetChrome(page, ctx, {
     kind: "styles",
     title: t("Styles"),
@@ -566,10 +594,10 @@ export async function stylesPage(page: HTMLElement, ctx: HubContext) {
     clear(modesListEl);
     if (modes.length === 0) {
       modesListEl.append(
-        h("div", {
-          class: "hub-note",
-          text: "Nenhum modo personalizado criado ainda. Use um modelo abaixo ou crie o seu.",
-        }),
+        emptyState(
+          t("No custom styles yet"),
+          t("Choose a starter style below or create one of your own."),
+        ),
       );
       return;
     }

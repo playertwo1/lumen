@@ -5,7 +5,9 @@ import { Bridge, type ChatGptAccountStatus } from "../core/bridge";
 import { alertBanner, statusBanner } from "../core/live-region";
 import { userErrorText } from "../core/user-error";
 import type { Settings } from "../core/state";
+import { createInlineConfirmScope } from "../hub/ui";
 import { clear, h } from "../views/dom";
+import { wireDestructiveAction } from "./parts";
 
 export type ChatGptSectionDeps = (
   | { getSettings: () => Settings; settings?: undefined }
@@ -54,6 +56,7 @@ export function chatGptAccountSection(
   let busy = false;
   let lastAnnouncedError = "";
   let lastAnnouncedNotice = "";
+  const signOutConfirm = createInlineConfirmScope();
 
   add.addEventListener("click", () => void signIn());
 
@@ -144,16 +147,20 @@ export function chatGptAccountSection(
           () => void signIn(account.profileId),
         );
         actions.append(reconnect);
+        const confirmHost = h("div", { class: "hub-confirm-slot" });
         if (account.connected) {
           const signOut = h("button", {
             class: "danger",
             text: "Sair",
           }) as HTMLButtonElement;
           signOut.disabled = busy;
-          signOut.addEventListener(
-            "click",
-            () => void endSession(account.profileId),
-          );
+          wireDestructiveAction(signOut, {
+            scope: signOutConfirm,
+            host: confirmHost,
+            message: `Sair da conta ${account.label} neste computador? As credenciais saem do cofre deste computador.`,
+            confirmLabel: "Sair da conta",
+            onConfirm: () => endSession(account.profileId),
+          });
           actions.append(signOut);
         }
         list.append(
@@ -173,6 +180,7 @@ export function chatGptAccountSection(
             ),
             actions,
           ),
+          confirmHost,
         );
       }
       body.append(list);
@@ -232,15 +240,20 @@ export function chatGptAccountSection(
       const anyActive = Boolean(
         status?.accounts?.some((a) => a.connected && a.planEnabled),
       );
+      let voltouParaAnthropic = false;
       if (!anyActive && currentSettings().chatProvider === "chatgpt") {
         currentSettings().chatProvider = "anthropic";
         await save();
+        voltouParaAnthropic = true;
       }
-      notice = result.localCleared
+      const resultado = result.localCleared
         ? result.remoteRevoked
           ? "Sessão encerrada e revogada."
-          : "Tokens removidos deste computador; a revogação remota não foi confirmada. Você pode desconectar o Lumen nas configurações da sua conta ChatGPT."
+          : "Conta desconectada deste computador. O ChatGPT não confirmou a desconexão; para garantir, remova o Lumen nas configurações da sua conta ChatGPT."
         : "Não foi possível confirmar a limpeza local das credenciais. Confira o estado da conta antes de continuar.";
+      notice = voltouParaAnthropic
+        ? `${resultado} O chat voltou para o Claude (Anthropic), porque não há conta ChatGPT ativa.`
+        : resultado;
     } catch (err) {
       error = userErrorText(
         err,

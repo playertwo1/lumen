@@ -1,32 +1,15 @@
 // Anotador: captura de ideias e pensamentos por voz (microfone) ou texto rápido,
 // com resumo pelo provedor ativo e comentários das personas configuradas.
 
-import {
-  isBlockedByOpenOverlay,
-  redrawPreservingFocus,
-  wireListbox,
-} from "../../views/a11y";
-import {
-  disclosureButton,
-  h,
-  scrollableRegion,
-  setExpanded,
-} from "../../views/dom";
-import { t, tl, LUMEN_WINDOWS } from "../../i18n/runtime";
+import { AgendaBridge } from "../../core/agenda";
 import { IS_TAURI, onDragDrop, onEvent } from "../../core/bridge";
-import { userErrorText } from "../../core/user-error";
 import {
-  FlowBridge,
-  clock,
-  foldSearch,
-  matchesSearch,
-  noteMatches,
-  notesForView,
-  reviewCount,
-  speakerColor,
-  trashCount,
   type CaptureMode,
   type CommentSettings,
+  clock,
+  FlowBridge,
+  foldSearch,
+  matchesSearch,
   type Note,
   type NoteLine,
   type NoteLinkRef,
@@ -38,13 +21,37 @@ import {
   type NotesOlderSyncStatus,
   type NotesOriginFilter,
   type NotesView,
-  type ReviewAction,
+  noteMatches,
+  notesForView,
   type PersonasState,
+  type ReviewAction,
+  reviewCount,
   type SummaryTemplate,
+  speakerColor,
+  trashCount,
 } from "../../core/flow";
-import type { HubContext } from "../shell";
+import {
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../../core/live-region";
+import { userErrorText } from "../../core/user-error";
+import { LUMEN_WINDOWS, t, tl } from "../../i18n/runtime";
+import {
+  isBlockedByOpenOverlay,
+  redrawPreservingFocus,
+  wireListbox,
+} from "../../views/a11y";
+import {
+  disclosureButton,
+  h,
+  scrollableRegion,
+  setExpanded,
+} from "../../views/dom";
 import { createDraftRecoveryStrip, hubDrafts } from "../drafts";
 import { glowCard } from "../hero";
+import type { HubContext } from "../shell";
 import {
   applyWikilinkCompletion,
   detectWikilinkTrigger,
@@ -64,15 +71,8 @@ import {
   loadingState,
   segmented,
 } from "../ui";
-import { modelsControl } from "./flowsettings";
-import { AgendaBridge } from "../../core/agenda";
-import {
-  alertBanner,
-  announce,
-  liveBannerSlot,
-  statusBanner,
-} from "../../core/live-region";
 import { proposalCard } from "./agenda";
+import { modelsControl } from "./flowsettings";
 
 const NOTES_QUICK_DRAFT_KEY = "notes.quick";
 
@@ -162,12 +162,18 @@ export function resolvePersonaAvatar(avatar?: string | null): string | null {
   const value = avatar?.trim();
   if (!value) return null;
   if (value.startsWith("asset://characters/")) {
-    const file = value.slice("asset://characters/".length);
+    const file = value
+      .slice("asset://characters/".length)
+      .replace(/\.png$/i, ".webp");
     return file ? `/characters/${file}` : null;
   }
   if (
-    (value.startsWith("/characters/") &&
-      value.length > "/characters/".length) ||
+    value.startsWith("/characters/") &&
+    value.length > "/characters/".length
+  ) {
+    return value.replace(/\.png$/i, ".webp");
+  }
+  if (
     value.startsWith("https://") ||
     value.startsWith("http://") ||
     value.startsWith("data:image/")
@@ -2530,8 +2536,8 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     const jsonBox = h("textarea", {
       class: "hub-input notes-import-textarea",
       rows: "6",
-      placeholder: "Cole o texto de uma ou mais personas em JSON ou YAML",
-      "aria-label": "Conteúdo JSON ou YAML das personas",
+      placeholder: "Cole aqui o texto das personas",
+      "aria-label": "Texto das personas",
     }) as HTMLTextAreaElement;
     jsonBox.value = personaDraft;
     jsonBox.addEventListener("input", () => {
@@ -2629,7 +2635,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
 
     const busy = personaBusy !== "";
     const importBtn = button(
-      personaBusy === "import" ? "Importando…" : "Importar JSON/YAML",
+      personaBusy === "import" ? "Importando…" : "Importar personas",
       () => void importAction(),
       "primary",
       true,
@@ -2641,7 +2647,9 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
       true,
     );
     const syncAdbBtn = button(
-      personaBusy === "adb" ? "Sincronizando…" : "Sincronizar do celular (ADB)",
+      personaBusy === "adb"
+        ? "Sincronizando…"
+        : "Sincronizar do celular por cabo",
       () => void syncAdbAction(),
       "",
       true,
@@ -2742,12 +2750,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
 
     if (personasState.personas.length === 0) {
-      detail.append(
-        h("div", {
-          class: "hub-note",
-          text: "Nenhuma persona importada ainda.",
-        }),
+      const emptyCard = emptyState(
+        "Nenhuma persona importada ainda.",
+        "Importe um arquivo de personas ou conecte o celular para receber comentários nas suas notas.",
       );
+      emptyCard.classList.add("hub-state-compact");
+      detail.append(emptyCard);
     } else {
       const grid = h("div", { class: "notes-personas-grid" });
       for (const p of personasState.personas) {
@@ -2941,7 +2949,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
           { class: "notes-advanced-section" },
           h("div", {
             class: "notes-advanced-label",
-            text: "Colar JSON ou YAML",
+            text: "Colar texto das personas",
           }),
           jsonBox,
           h("div", { class: "notes-advanced-actions" }, importBtn),
@@ -2954,7 +2962,7 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
             { class: "notes-advanced-copy" },
             h("div", {
               class: "notes-advanced-label",
-              text: "Sincronização por cabo (ADB)",
+              text: "Sincronização por cabo",
             }),
             h("div", {
               class: "hub-note",

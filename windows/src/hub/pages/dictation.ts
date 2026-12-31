@@ -37,6 +37,7 @@ import {
   copyIconButton,
   createAsyncActionGuard,
   emptyState,
+  errorState,
   type FieldErrorSlot,
   fieldErrorSlot,
   icon,
@@ -44,6 +45,7 @@ import {
   keycap,
   keyLabel,
   label,
+  loadingState,
   number,
   row,
   sectionNoticeSlot,
@@ -164,6 +166,8 @@ function createWavPlaybackUrl(b64: string): {
 }
 
 export async function dictationPage(page: HTMLElement, ctx: HubContext) {
+  const historyLoading = loadingState(t("Loading dictation history…"));
+  page.append(historyLoading);
   const status = ctx.status;
   const navTarget = ctx.consumeNavigationTarget?.() ?? null;
   const key = keyLabel(flowKeyId(status.prefs), status.platform);
@@ -225,10 +229,24 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   });
   page.append(setupSection);
 
-  const [history, stats] = await Promise.all([
-    FlowBridge.history(),
-    FlowBridge.stats(),
-  ]);
+  let history: FlowEntry[] | null = null;
+  let stats: FlowStats | null = null;
+  let historyError = "";
+  try {
+    const [loadedHistory, loadedStats] = await Promise.all([
+      FlowBridge.history(),
+      FlowBridge.stats(),
+    ]);
+    history = loadedHistory ?? [];
+    stats = loadedStats;
+  } catch (err) {
+    historyError = userErrorText(
+      err,
+      t("Could not load dictation history. Try again."),
+      { context: "hub.dictation.history" },
+    );
+  }
+  historyLoading.remove();
   let entries: FlowEntry[] = history ?? [];
   let query = "";
   let visibleLimit = PAGE_SIZE;
@@ -494,9 +512,9 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
         } else {
           draw();
         }
-        showFeedback("Ditado re-transcrito com sucesso.");
+        showFeedback("Ditado transcrito de novo.");
         undoHistory.show(
-          "Ditado re-transcrito.",
+          "Ditado transcrito de novo.",
           async () => {
             const restored = await saveHistory(async () => {
               await FlowBridge.restoreEntry(previous);
@@ -517,7 +535,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
       } catch (err) {
         const errMsg = userErrorText(
           err,
-          "Não foi possível re-transcrever este ditado.",
+          "Não foi possível transcrever de novo este ditado.",
           {
             context: "hub.dictation.retranscribe",
           },
@@ -532,7 +550,7 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
     };
 
     const runBtn = button(
-      busy ? "Re-transcrevendo…" : "Re-transcrever",
+      busy ? "Transcrevendo de novo…" : "Transcrever de novo",
       () => {
         if (busy || retranscribingBusyId) return;
         void runRetranscribe();
@@ -896,6 +914,30 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
   function drawList() {
     activeRetranscribeErr = null;
     clear(list);
+    if (historyError) {
+      list.append(
+        errorState(t("Could not load dictation history"), historyError, () => {
+          historyError = "";
+          list.replaceChildren(loadingState(t("Loading dictation history…")));
+          void Promise.all([FlowBridge.history(), FlowBridge.stats()])
+            .then(([nextHistory, nextStats]) => {
+              entries = nextHistory ?? [];
+              stats = nextStats;
+              historyError = "";
+            })
+            .catch((err) => {
+              historyError = userErrorText(
+                err,
+                t("Could not load dictation history. Try again."),
+                { context: "hub.dictation.history" },
+              );
+            })
+            .finally(draw);
+        }),
+      );
+      countLabel.textContent = "";
+      return;
+    }
     if (status.prefs.keepDays === 0) {
       countLabel.textContent = "";
       list.append(
@@ -1004,14 +1046,16 @@ export async function dictationPage(page: HTMLElement, ctx: HubContext) {
         );
         setContextualLabel(playBtn, playLabel, entryCtx);
         playBtn.setAttribute("data-focus-key", `dictation-play-${e.id}`);
-        playBtn.setAttribute("aria-pressed", String(isPlaying));
+        if (isLoadingAudio) playBtn.setAttribute("aria-busy", "true");
         if (isPlaying || isLoadingAudio) playBtn.classList.add("active");
         rowActions.push(playBtn);
 
-        const retranscribeBtn = iconButton("refresh", "Re-transcrever", () =>
-          openRetranscribe(e),
+        const retranscribeBtn = iconButton(
+          "refresh",
+          "Transcrever de novo",
+          () => openRetranscribe(e),
         );
-        setContextualLabel(retranscribeBtn, "Re-transcrever", entryCtx);
+        setContextualLabel(retranscribeBtn, "Transcrever de novo", entryCtx);
         retranscribeBtn.setAttribute(
           "data-focus-key",
           `dictation-retranscribe-${e.id}`,

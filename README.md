@@ -7,7 +7,7 @@
 **Assistente pessoal local para Windows — no espírito de Grok Bot, Muse, Dot e Claude Duet — com acesso ao seu e-mail, calendário, mensagens, navegador, agentes e ao seu computador para ajudar na sua vida.**
 
 <p>
-  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.8"><img src="https://img.shields.io/badge/release-windows--v0.9.8-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.9.8"></a>
+  <a href="https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.9"><img src="https://img.shields.io/badge/release-windows--v0.9.9-0A84FF?style=for-the-badge&logo=github" alt="Versão windows-v0.9.9"></a>
   <a href="https://github.com/playertwo1/lumen/releases/download/windows-latest/Lumen-Windows-setup.exe"><img src="https://img.shields.io/badge/Windows-10%20%7C%2011-0078D4?style=for-the-badge&logo=windows&logoColor=white" alt="Windows 10 e 11"></a>
   <img src="https://img.shields.io/badge/Tauri-2-FFC131?style=for-the-badge&logo=tauri&logoColor=black" alt="Tauri 2">
   <img src="https://img.shields.io/badge/Rust-TypeScript-F74C00?style=for-the-badge&logo=rust&logoColor=white" alt="Rust e TypeScript">
@@ -131,6 +131,7 @@ Baixe o instalador para **Windows 10 / 11** diretamente das releases de [`player
 
 | Instalador | Escopo | Link direto |
 |---|---|---|
+| [`windows-v0.9.9`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.9) | 28 dez. 2026 | Radar de sites públicos, Memória sob seu controle, aviso de e-mail novo no Gmail, Lixeira nas anotações e sincronização de conversas e memórias com o celular. Validação real pendente com o dono. |
 | [`windows-v0.9.8`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.8) | 28 dez. 2026 | Mission Control, nanobot na aba Agentes, busca no Anotador e sincronização v1.1 com o celular. Validação real pendente com o dono. |
 | [`windows-v0.9.7`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.7) | 24 dez. 2026 | Correção do layout da aba GitHub e consolidação de melhorias de pró-ativo, rotinas, e-mail e acessibilidade. Validação real pendente com o dono. |
 | [`windows-v0.9.6`](https://github.com/playertwo1/lumen/releases/tag/windows-v0.9.6) | 24 dez. 2026 | Aba GitHub com repositórios e triagem de PRs/issues (só leitura), licenças no instalador e correções em vigias, Agenda e falas. Validação real pendente com o dono. |

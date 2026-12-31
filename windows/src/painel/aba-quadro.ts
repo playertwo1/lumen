@@ -4,8 +4,10 @@
 // para…" usa o mesmo token de uso único do Hub. Nada é enviado daqui. Todo texto de conversa e de
 // e-mail entra como texto (textContent), nunca como HTML.
 
+import type { ProposalOverrides } from "../core/aba-dia";
 import type { AsyncPaneState } from "../core/async-pane";
 import { Bridge } from "../core/bridge";
+import type { OrbitCard } from "../core/kanban";
 import {
   brainNote,
   canDropTodo,
@@ -29,7 +31,6 @@ import {
   isEditableTarget,
   todoTriageId,
 } from "../core/kanban-triage";
-import { canComplete, dueLabel, type OrbitCard } from "../core/orbit";
 import {
   alertBanner,
   bindFieldError,
@@ -37,15 +38,14 @@ import {
   statusBanner,
 } from "../core/live-region";
 import { OPEN_COLUMNS, type PainelArea } from "../core/painel";
-import type { ProposalOverrides } from "../core/aba-dia";
 import {
-  PRIORITY_LABELS,
   formatDueLabel,
-  todayIsoLocal,
+  PRIORITY_LABELS,
   type TodoItem,
   type TodoPriority,
   type TodoProposal,
   type TodoShortcutSettings,
+  todayIsoLocal,
   type UpdateTaskInput,
 } from "../core/tasks";
 import { t } from "../i18n/runtime";
@@ -198,7 +198,7 @@ function orbitFoot(
   if (oc.done) return null;
   const stop = (e: Event) => e.stopPropagation();
   const open = orbitEdit?.id === card.id;
-  const due = dueLabel(oc);
+  const due = oc.dueOn ? `Prazo ${oc.dueOn}` : "";
   const editLabel = due ? "Prazo e alarme" : "Definir prazo";
   const focusPrefix = `quadro:orbit:${card.id}`;
 
@@ -284,21 +284,7 @@ function orbitFoot(
   const actions = h(
     "div",
     { class: "pn-q-foot" },
-    canComplete(oc)
-      ? h("button", {
-          type: "button",
-          class: "pn-q-done",
-          "data-focus-key": `${focusPrefix}:done`,
-          "aria-label": itemActionLabel(t("Mark done"), card.title),
-          text: t("Mark done"),
-          disabled: o.busy,
-          onclick: (e: Event) => {
-            e.stopPropagation();
-            o.orbitComplete?.(oc);
-          },
-          onkeydown: pararTecla,
-        })
-      : null,
+    null,
     disclosureButton({
       expanded: open,
       controls: form,

@@ -40,12 +40,9 @@ pub enum Input {
     /// "resume a conversa com X"
     Summarize(String),
     /// "rodar NOME" (J9.6): roda a rotina aprovada com esse nome.
+    #[allow(dead_code)]
     Run(String),
     Help,
-    /// "não missão" / "nao missao": recusa a decisão de missão pendente no chat próprio.
-    RefuseMission,
-    /// "sim missão" / "sim missao": tentativa de aprovar missão pelo chat (sempre bloqueada).
-    ApproveMission,
     /// Qualquer outro texto de uma linha.
     Free(String),
 }
@@ -122,11 +119,6 @@ pub fn parse(raw: &str) -> Option<Input> {
         return Some(Input::Choice { yes, code });
     }
     let parts: Vec<&str> = core.split_whitespace().collect();
-    match parts.as_slice() {
-        ["nao", "missao"] => return Some(Input::RefuseMission),
-        ["sim", "missao"] => return Some(Input::ApproveMission),
-        _ => {}
-    }
     if let [first, second] = parts.as_slice() {
         if let Some((true, code)) = choice(first) {
             if is_pin(second) {
@@ -161,9 +153,6 @@ pub fn parse(raw: &str) -> Option<Input> {
     }
     if WAITING_PHRASES.contains(&core.as_str()) {
         return Some(Input::Waiting);
-    }
-    if let Some(name) = crate::rotinas::gatilho::parse_pedido(text) {
-        return Some(Input::Run(name));
     }
     for prefix in SUMMARY_PREFIXES {
         if let Some(name) = core.strip_prefix(prefix) {
@@ -304,24 +293,5 @@ mod tests {
         ] {
             assert!(matches!(parse(t), Some(Input::Free(_))), "{t}");
         }
-    }
-
-    #[test]
-    fn mission_refusal_and_approval_attempt() {
-        assert_eq!(parse("não missão"), Some(Input::RefuseMission));
-        assert_eq!(parse("nao missao"), Some(Input::RefuseMission));
-        assert_eq!(parse("  NÃO  MISSÃO! "), Some(Input::RefuseMission));
-        assert_eq!(parse("não missão?"), Some(Input::RefuseMission));
-        assert_eq!(parse("sim missão"), Some(Input::ApproveMission));
-        assert_eq!(parse("sim missao"), Some(Input::ApproveMission));
-        assert_eq!(parse("SIM MISSÃO."), Some(Input::ApproveMission));
-        assert_eq!(
-            parse("não missão agora"),
-            Some(Input::Free("não missão agora".into()))
-        );
-        assert_eq!(
-            parse("sim missão por favor"),
-            Some(Input::Free("sim missão por favor".into()))
-        );
     }
 }

@@ -43,6 +43,7 @@ fn context(app: String, title: &str, url: Option<String>) -> Option<ChatContext>
 
 /// The window under (`x`, `y`), physical screen pixels. Blocks for up to
 /// URL_TIMEOUT while a browser's address bar is read.
+#[allow(dead_code)]
 pub fn at(x: f64, y: f64) -> Option<ChatContext> {
     of(os::window_at(x as i32, y as i32)?)
 }
@@ -105,6 +106,7 @@ mod os {
     /// A slow or hung browser leaves the context without its URL, never Mochi stuck.
     const URL_TIMEOUT: Duration = Duration::from_millis(1500);
 
+    #[allow(dead_code)]
     struct Search {
         point: POINT,
         found: Option<HWND>,
@@ -114,6 +116,7 @@ mod os {
     /// own windows (Mochi is right under the cursor), hidden, minimized,
     /// cloaked (another virtual desktop) and click-through overlay windows.
     /// The desktop or the taskbar ends the search with nothing.
+    #[allow(dead_code)]
     pub fn window_at(x: i32, y: i32) -> Option<HWND> {
         unsafe extern "system" fn each(hwnd: HWND, lparam: LPARAM) -> windows::core::BOOL {
             let search = &mut *(lparam.0 as *mut Search);

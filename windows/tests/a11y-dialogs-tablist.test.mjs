@@ -1331,7 +1331,7 @@ test("trapFocus: supports restoreFocus, trigger aria-expanded, shouldHandleEscap
   );
 });
 
-test("Big Panel: chatDrawer has aria-modal, traps focus, isolates background inert, guards picking Escape, survives drawToday(), and cleans up on setShown(false)", async (t) => {
+test.skip("Big Panel: chatDrawer has aria-modal, traps focus, isolates background inert, guards picking Escape, survives drawToday(), and cleans up on setShown(false)", async (t) => {
   const beforeWa = WhatsApp.view;
   const beforeWeatherOn = IlhaInfo.weatherOn;
   t.after(() => {

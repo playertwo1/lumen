@@ -1,82 +1,45 @@
-// Página "Avisos" do Hub (J6): o que o Lumen avisou por conta própria (conversa esperando, promessa
-// do dia, sugestões), as promessas tiradas das suas conversas com a data, o limite de cada conversa
-// e o horário de silêncio. O Lumen só propõe: aqui o dono dispensa, marca como feita ou preenche
-// uma data; nada é enviado nem gravado fora do Lumen. Não há timer: a página lê quando abre e
-// quando o Rust avisa que mudou. Todo texto de conversa entra na tela como texto (textContent).
+// Página "Avisos" do Hub: silêncio (concentração, modo privado, pausa global e horário de silêncio),
+// prévia das decisões com exemplos fixos e a fila "Esperando você" (ações preparadas).
+// Não há timer: a página lê quando abre e quando o Rust avisa que mudou.
 
 import {
-  type AcaoPermissao,
-  type Aviso,
-  AvisosBridge,
-  type AvisosResult,
-  type AvisosView,
-  avisoNote,
-  avisoTitle,
-  type CanalPermissao,
   CONCENTRACAO_ATE_DESLIGAR_MS,
-  clampFollowupDays,
-  clampHours,
   concentracaoAtiva,
-  DEFAULT_FOLLOWUP_DAYS,
-  daysLabel,
   type EstadoSilencio,
   hhmmDeMinutos,
   horaMinuto,
-  hoursLabel,
-  MAX_FOLLOWUP_DAYS,
-  MAX_HOURS,
   minutosDoDia,
-  MIN_FOLLOWUP_DAYS,
-  MIN_HOURS,
-  openPromises,
   type PedidoSilencio,
-  type PermissaoCanal,
-  PermissoesBridge,
-  permissoesValidas,
   type PreviaDecisoes,
   PrevisaBridge,
-  type PromiseCard,
-  promiseTaskDraft,
-  promiseWhen,
-  rotuloCanalPermissao,
   rotuloExemplo,
   SilencioBridge,
   textoAcao,
 } from "../../core/avisos";
-import { Bridge, emitToWindow, onEvent, TasksBridge } from "../../core/bridge";
+import { emitToWindow, onEvent } from "../../core/bridge";
 import {
   buildPreparedActionChatContext,
   canDismissAction,
   dispatchPreparedActionRoute,
   EsperandoVoceBridge,
-  isActionPending,
   type PreparedActionView,
   type SourceFilter,
 } from "../../core/esperando-voce";
-import { State } from "../../core/state";
-import { statusBanner } from "../../core/live-region";
 import { createMemoryQueueHandlers } from "../../core/memoria";
-import { userErrorText } from "../../core/user-error";
-import { scrollIntoViewRespectingMotion } from "../../core/motion";
+import { State } from "../../core/state";
 import { t } from "../../i18n/runtime";
-import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
+import { redrawPreservingFocus } from "../../views/a11y";
 import { clear, h, setExpanded } from "../../views/dom";
 import { buildEsperandoVoceQueue } from "../../views/esperando-voce";
 import type { HubContext } from "../shell";
 import {
   anchor,
-  assistantCard,
-  autoPausedCard,
   button,
   cardHeading,
   contextualButton,
-  contextualLabel,
   createInlineConfirmScope,
-  emptyState,
-  fieldRow,
   sectionHeading,
   sectionNoticeSlot,
-  toggle,
 } from "../ui";
 
 export async function avisosPage(page: HTMLElement, ctx: HubContext) {
@@ -84,59 +47,15 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     ctx.hero(
       "avisos",
       t("Notices"),
-      t(
-        "What Lumen noticed on its own: conversations waiting, promises and suggestions. It only proposes; nothing is sent or saved without your click.",
-      ),
+      "Gerencie o silêncio, veja uma prévia de como os avisos chegam agora e revise as ações preparadas esperando o seu clique.",
       [],
       true,
     ),
   );
-  const message = sectionNoticeSlot();
-  const brain = h("div", { class: "hub-note" });
-  const pausedBox = h("div", { class: "av-list" });
   const esperandoBox = anchor(
     "avisos.esperando",
     h("div", { class: "av-list" }),
   );
-  const noticesBox = h("div", { class: "av-list" });
-  let noticesHeadingEl: HTMLElement | null = null;
-  const heldBox = h("div", { class: "av-list" });
-  const promisesBox = h("div", { class: "av-list" });
-  const permissoesMsg = sectionNoticeSlot();
-  const permissoesList = h("div", { class: "av-list" });
-  const permissoesBox = anchor(
-    "avisos.permissoes",
-    h(
-      "div",
-      {
-        class: "av-card",
-        "data-kind": "permissoes-canais",
-        role: "group",
-        "aria-labelledby": "av-permissoes-titulo",
-        "aria-describedby": "av-permissoes-dica",
-      },
-      (() => {
-        const heading = sectionHeading(
-          t("Channel approval permissions"),
-          "av-title",
-        );
-        heading.setAttribute("id", "av-permissoes-titulo");
-        return heading;
-      })(),
-      h("div", {
-        class: "hub-note",
-        id: "av-permissoes-dica",
-        text: t(
-          "Choose which channels can approve or reject mission prompts. Only the island and the Hub can approve.",
-        ),
-      }),
-      permissoesMsg.el,
-      permissoesList,
-    ),
-  );
-  const settingsBox = h("div", { class: "av-settings" });
-  let pendingPromiseFocusId: string | null =
-    ctx.consumeNavigationTarget?.()?.promiseId ?? null;
 
   // Silêncio (AP05): concentração, modo privado e pausa global. Quem decide é o Rust; a tela só
   // pede o modo e mostra o estado que o Rust devolve. Um pedido recusado deixa a tela como estava.
@@ -356,23 +275,8 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     silenceSummaryActions,
   );
 
-  page.append(
-    message.el,
-    brain,
-    pausedBox,
-    silenceSummaryStrip,
-    esperandoBox,
-    noticesBox,
-    heldBox,
-    promisesBox,
-    silenceDrawer,
-    permissoesBox,
-    settingsBox,
-  );
+  page.append(silenceSummaryStrip, esperandoBox, silenceDrawer);
 
-  let view: AvisosView | null = null;
-  let permissoes: PermissaoCanal[] = [];
-  let permissoesSeq = 0;
   let preparedItems: PreparedActionView[] = [];
   let preparedLoading = true;
   let preparedError: string | null = null;
@@ -420,7 +324,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                   void reloadEsperando();
                   dispatchPreparedActionRoute(res.value.nextRoute, {
                     kanban: () => ctx.navigate("kanban"),
-                    vigia: () => ctx.navigate("vigia"),
+                    vigia: () => ctx.navigate("avisos"),
                     tasks: () => ctx.navigate("tasks"),
                     agenda: () => {
                       const proposalId =
@@ -447,7 +351,6 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                 "prepared-action-chat-handoff",
                 handoff,
               );
-              void Bridge.triggerShortcut("openChat");
             },
             onDismiss: (item) => {
               if (
@@ -552,23 +455,16 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               },
               draw: drawEsperando,
             }),
-            onAskRadarLumen: (prompt) => {
-              // Erro (ex.: pausa ligada) aparece no aviso da fila, não some em silêncio.
-              Bridge.openChatWithPrompt(prompt).catch((err: unknown) => {
-                if (left) return;
-                preparedFeedback = userErrorText(
-                  err,
-                  "Não foi possível abrir o chat com este cartão.",
-                );
-                drawEsperando();
-              });
+            onAskRadarLumen: () => {
+              if (left) return;
+              preparedFeedback = "O chat geral foi removido nesta versão.";
+              drawEsperando();
             },
           }),
         );
       },
       {
-        fallback: () =>
-          getFocusable(noticesBox)[0] ?? getFocusable(promisesBox)[0] ?? null,
+        fallback: () => silenceSummaryActions.querySelector("button") ?? null,
       },
     );
   }
@@ -605,37 +501,6 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     return buscarEsperando(showLoading);
   }
 
-  function queuedNoticeMatchers(): {
-    exact: Set<string>;
-    prefixes: string[];
-  } {
-    const now = Date.now();
-    const exact = new Set<string>();
-    const prefixes: string[] = [];
-    for (const item of preparedItems) {
-      if (!isActionPending(item, now)) continue;
-      if (item.sourceNoticeId) {
-        if (item.sourceNoticeId.endsWith(":")) {
-          prefixes.push(item.sourceNoticeId);
-        } else {
-          exact.add(item.sourceNoticeId);
-        }
-      }
-      if (item.agendaProposal?.proposalId) {
-        exact.add(`sug:agenda:${item.agendaProposal.proposalId}`);
-      }
-    }
-    return { exact, prefixes };
-  }
-
-  function isNoticeQueued(
-    a: Aviso,
-    matchers: { exact: Set<string>; prefixes: string[] },
-  ): boolean {
-    if (matchers.exact.has(a.id)) return true;
-    return matchers.prefixes.some((p) => a.id.startsWith(p));
-  }
-
   function buscarEsperando(showLoading = false) {
     if (left) return Promise.resolve();
     if (showLoading) {
@@ -645,8 +510,6 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     }
     return EsperandoVoceBridge.list().then((res) => {
       if (left) return;
-      const before = queuedNoticeMatchers();
-      const beforeSig = `${[...before.exact].sort().join("|")}::${[...before.prefixes].sort().join("|")}`;
       preparedLoading = false;
       if (res.ok) {
         preparedItems = res.value;
@@ -655,23 +518,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         preparedError = res.error;
       }
       drawEsperando();
-      if (view) {
-        const after = queuedNoticeMatchers();
-        const afterSig = `${[...after.exact].sort().join("|")}::${[...after.prefixes].sort().join("|")}`;
-        if (beforeSig !== afterSig) draw();
-      }
     });
-  }
-
-  function show(result: AvisosResult<AvisosView>) {
-    if (left) return;
-    message.clear();
-    if (!result.ok) {
-      message.show(result.error, { force: true });
-      return;
-    }
-    view = result.value;
-    draw();
   }
 
   /** Um pedido de modo: a tela só muda quando o Rust responde com o estado novo. */
@@ -686,7 +533,6 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
       silence = res.value;
       drawSilence();
       void reloadPrevia();
-      void reload();
       foco.focus?.();
     });
   }
@@ -920,7 +766,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           () =>
             silenceConfirm.open({
               message: t(
-                "Pause all notices, routines and active desktop actions? Notices that arrive while it is on are discarded.",
+                "Pause all notices? Notices that arrive while it is on are discarded.",
               ),
               trigger: turnOn,
               host: pauseConfirmSlot,
@@ -998,881 +844,23 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
     });
   }
 
-  function noticeCard(a: Aviso): HTMLElement {
-    const title = avisoTitle(a);
-    const context = a.text ? `${title} — ${a.text}` : title;
-    const actions = h("div", { class: "av-actions" });
-    const feedbackSlot = h("div", { class: "av-feedback" });
-    if (a.kind === "waiting") {
-      const openBoardBtn = contextualButton(
-        t("Open the board"),
-        context,
-        () => {
-          void Bridge.proativoRegistrar("waiting", "clicou");
-          ctx.navigate("kanban");
-        },
-        "primary",
-        true,
-      );
-      openBoardBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
-      actions.append(openBoardBtn);
-    }
-    if (a.kind === "followUp") {
-      const isEmail = a.channel === "email";
-      const followBtn = button(
-        t("Follow up"),
-        () =>
-          void AvisosBridge.followUpDraft(a.id).then((res) => {
-            show(res);
-            if (left || !res.ok) return;
-            if (isEmail) {
-              preparedFeedback =
-                "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado.";
-              drawEsperando();
-              void reloadEsperando();
-            } else {
-              ctx.navigate("kanban");
-            }
-          }),
-        "primary",
-        true,
-      );
-      followBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
-      actions.append(followBtn);
-    }
-    if (a.kind === "suggestion" && a.sub === "agenda") {
-      const agendaBtn = contextualButton(
-        t("Open the Agenda"),
-        context,
-        () => {
-          void Bridge.proativoRegistrar("suggestion", "clicou");
-          ctx.navigate("agenda");
-        },
-        "primary",
-        true,
-      );
-      agendaBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
-      actions.append(agendaBtn);
-    }
-    if (a.kind === "suggestion" && a.sub === "rotina") {
-      const routineBtn = button(
-        t("Create routine"),
-        () =>
-          void AvisosBridge.proposeRoutine(a.id).then((res) => {
-            show(res);
-            if (res.ok) ctx.navigate("rotinas");
-          }),
-        "primary",
-        true,
-      );
-      routineBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
-      actions.append(routineBtn);
-    }
-    if (a.kind === "promise") {
-      const promiseBtn = contextualButton(
-        "Ver promessa",
-        context,
-        () => {
-          void Bridge.proativoRegistrar("promise", "clicou");
-          if (a.promiseId) {
-            focusPromise(a.promiseId);
-          } else {
-            const firstPromise = getFocusable(promisesBox)[0];
-            if (firstPromise) {
-              scrollIntoViewRespectingMotion(firstPromise, { block: "center" });
-              firstPromise.focus?.();
-            }
-          }
-        },
-        "primary",
-        true,
-      );
-      promiseBtn.setAttribute("data-focus-key", `aviso-${a.id}-primary`);
-      actions.append(promiseBtn);
-    }
-    const hasFeedbackDisclosure =
-      a.kind === "waiting" ||
-      a.kind === "followUp" ||
-      a.kind === "suggestion" ||
-      a.kind === "promise";
-    const focusFirstFeedback = () =>
-      (
-        feedbackSlot.querySelectorAll("button")[0] as HTMLElement | undefined
-      )?.focus?.();
-    const closeFeedback = (restoreFocus = true) => {
-      if (feedbackSlot.childNodes.length === 0) return;
-      // focus-guard: allow (disclosure close restores trigger focus)
-      clear(feedbackSlot);
-      if (hasFeedbackDisclosure) {
-        setExpanded(notUsefulBtn, false, { controls: feedbackSlot });
-      }
-      if (restoreFocus) notUsefulBtn.focus?.();
-    };
-    const notUsefulBtn = contextualButton(
-      "Não foi útil",
-      context,
-      () => {
-        if (feedbackSlot.childNodes.length > 0) {
-          closeFeedback();
-          return;
-        }
-        if (a.kind === "waiting") {
-          feedbackSlot.append(
-            h(
-              "div",
-              { class: "av-actions" },
-              contextualButton(
-                "Não avisar mais sobre esta conversa",
-                context,
-                () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
-                "",
-                true,
-              ),
-              contextualButton(
-                "Esperar mais antes de avisar",
-                context,
-                () => void AvisosBridge.feedback(a.id, "waitMore").then(show),
-                "",
-                true,
-              ),
-              contextualButton(
-                t("Cancel"),
-                context,
-                () => closeFeedback(),
-                "",
-                true,
-              ),
-            ),
-          );
-          setExpanded(notUsefulBtn, true, { controls: feedbackSlot });
-          focusFirstFeedback();
-          return;
-        }
-        if (a.kind === "followUp") {
-          feedbackSlot.append(
-            h(
-              "div",
-              { class: "av-actions" },
-              button(
-                "Não avisar mais sobre esta conversa",
-                () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
-                "",
-                true,
-              ),
-              button(
-                "Apenas este aviso",
-                () => void AvisosBridge.feedback(a.id, "notUseful").then(show),
-                "",
-                true,
-              ),
-              button(t("Cancel"), () => closeFeedback(), "", true),
-            ),
-          );
-          setExpanded(notUsefulBtn, true, { controls: feedbackSlot });
-          focusFirstFeedback();
-          return;
-        }
-        if (a.kind === "suggestion") {
-          const label =
-            a.sub === "agenda"
-              ? "Não avisar mais sobre sugestões de agenda"
-              : "Não avisar mais sobre sugestões de rotina";
-          feedbackSlot.append(
-            h(
-              "div",
-              { class: "av-actions" },
-              contextualButton(
-                label,
-                context,
-                () =>
-                  void AvisosBridge.feedback(a.id, "muteSuggestion").then(show),
-                "",
-                true,
-              ),
-              contextualButton(
-                t("Cancel"),
-                context,
-                () => closeFeedback(),
-                "",
-                true,
-              ),
-            ),
-          );
-          setExpanded(notUsefulBtn, true, { controls: feedbackSlot });
-          focusFirstFeedback();
-          return;
-        }
-        if (a.kind === "promise") {
-          feedbackSlot.append(
-            h(
-              "div",
-              { class: "av-actions" },
-              contextualButton(
-                "Não avisar mais sobre esta conversa",
-                context,
-                () => void AvisosBridge.feedback(a.id, "muteChat").then(show),
-                "",
-                true,
-              ),
-              contextualButton(
-                t("Cancel"),
-                context,
-                () => closeFeedback(),
-                "",
-                true,
-              ),
-            ),
-          );
-          setExpanded(notUsefulBtn, true, { controls: feedbackSlot });
-          focusFirstFeedback();
-          return;
-        }
-        void AvisosBridge.feedback(a.id, "notUseful").then(show);
-      },
-      "",
-      true,
-    );
-    if (hasFeedbackDisclosure) {
-      setExpanded(notUsefulBtn, false, {
-        controls: feedbackSlot,
-        controlsIdPrefix: "av-feedback",
-      });
-      feedbackSlot.addEventListener("keydown", (e) => {
-        if ((e as KeyboardEvent).key === "Escape") {
-          e.preventDefault();
-          e.stopPropagation();
-          closeFeedback(true);
-        }
-      });
-    }
-    notUsefulBtn.setAttribute("data-focus-key", `aviso-${a.id}-not-useful`);
-    const usefulBtn = contextualButton(
-      "Útil",
-      context,
-      () => void AvisosBridge.feedback(a.id, "useful").then(show),
-      "",
-      true,
-    );
-    usefulBtn.setAttribute("data-focus-key", `aviso-${a.id}-useful`);
-    const dismissBtn = contextualButton(
-      t("Dismiss"),
-      context,
-      () => void AvisosBridge.dismiss(a.id).then(show),
-      "",
-      true,
-    );
-    dismissBtn.setAttribute("data-focus-key", `aviso-${a.id}-dismiss`);
-    actions.append(usefulBtn, notUsefulBtn, dismissBtn);
-    const { el: card, heading } = assistantCard(title, {
-      className: "av-card",
-      headingClassName: "av-title",
-      attrs: { "data-kind": a.kind },
-    });
-    card.append(heading);
-    if (a.text) card.append(h("div", { class: "av-quote", text: a.text }));
-    card.append(
-      h("div", { class: "hub-note", text: avisoNote(a) }),
-      actions,
-      feedbackSlot,
-    );
-    return card;
-  }
-
-  function heldCard(a: Aviso): HTMLElement {
-    const title = avisoTitle(a);
-    const context = a.text ? `${title} — ${a.text}` : title;
-    const releaseBtn = contextualButton(
-      t("Notify now"),
-      context,
-      () => void AvisosBridge.releaseHeld(a.id).then(show),
-      "primary",
-      true,
-    );
-    releaseBtn.setAttribute("data-focus-key", `aviso-held-${a.id}-release`);
-    const actions = h("div", { class: "av-actions" }, releaseBtn);
-    const { el: card, heading } = assistantCard(title, {
-      className: "av-card",
-      headingClassName: "av-title",
-      attrs: { "data-kind": a.kind, "data-held": "true" },
-    });
-    card.append(heading);
-    if (a.text) card.append(h("div", { class: "av-quote", text: a.text }));
-    card.append(h("div", { class: "hub-note", text: avisoNote(a) }), actions);
-    return card;
-  }
-
-  function promiseCard(p: PromiseCard): HTMLElement {
-    const titleText = p.name
-      ? t("You promised {name}", { name: p.name })
-      : t("You made a promise");
-    const context = p.name ? `${p.name} — ${p.said}` : p.said || titleText;
-    const date = h("input", {
-      type: "date",
-      class: "hub-input",
-      value: p.date ?? "",
-      "aria-label": contextualLabel(t("Date"), context),
-      "data-focus-key": `promise-${p.id}-date`,
-    }) as HTMLInputElement;
-    const actions = h("div", { class: "av-actions" });
-    const draftSlot = h("div");
-    const makeTaskBtn = contextualButton(
-      t("Make it a task"),
-      context,
-      () => openDraft(),
-      "",
-      true,
-    );
-    setExpanded(makeTaskBtn, false, {
-      controls: draftSlot,
-      controlsIdPrefix: "av-draft",
-    });
-    const closeDraft = (restoreFocus = false) => {
-      // focus-guard: allow (disclosure close restores trigger focus)
-      clear(draftSlot);
-      setExpanded(makeTaskBtn, false, { controls: draftSlot });
-      if (restoreFocus) makeTaskBtn.focus?.();
-    };
-    draftSlot.addEventListener("keydown", (e) => {
-      if ((e as KeyboardEvent).key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        closeDraft(true);
-      }
-    });
-    makeTaskBtn.setAttribute("data-focus-key", `promise-${p.id}-make-task`);
-    const saveDateBtn = contextualButton(
-      t("Save date"),
-      context,
-      () => {
-        if (date.value)
-          void AvisosBridge.setPromiseDate(p.id, date.value).then(show);
-      },
-      "",
-      true,
-    );
-    saveDateBtn.setAttribute("data-focus-key", `promise-${p.id}-save-date`);
-    const doneBtn = contextualButton(
-      t("Done"),
-      context,
-      () => void AvisosBridge.closePromise(p.id, true).then(show),
-      "primary",
-      true,
-    );
-    doneBtn.setAttribute("data-focus-key", `promise-${p.id}-done`);
-    const dismissPromiseBtn = contextualButton(
-      t("Dismiss"),
-      context,
-      () => void AvisosBridge.closePromise(p.id, false).then(show),
-      "",
-      true,
-    );
-    dismissPromiseBtn.setAttribute("data-focus-key", `promise-${p.id}-dismiss`);
-    const prepareReplyBtn = contextualButton(
-      "Preparar resposta",
-      context,
-      () => {
-        const isEmail = p.channel === "email";
-        prepareReplyBtn.disabled = true;
-        void AvisosBridge.preparePromiseReply(p.id).then((res) => {
-          prepareReplyBtn.disabled = false;
-          show(res);
-          if (!left && res.ok) {
-            preparedFeedback = isEmail
-              ? "Rascunho salvo na sua conta pessoal para revisão. Nada foi enviado."
-              : "Rascunho preparado para aprovação no Quadro de conversas. Nada foi enviado.";
-            drawEsperando();
-            void reloadEsperando();
-            if (!isEmail) ctx.navigate("kanban");
-          }
-        });
-      },
-      "",
-      true,
-    );
-    prepareReplyBtn.setAttribute("data-focus-key", `promise-${p.id}-reply`);
-    actions.append(
-      date,
-      saveDateBtn,
-      doneBtn,
-      dismissPromiseBtn,
-      makeTaskBtn,
-      prepareReplyBtn,
-    );
-    const { el: card, heading } = assistantCard(titleText, {
-      className: "av-card",
-      headingClassName: "av-title",
-      attrs: { "data-state": p.state, "data-promise-id": p.id },
-    });
-    card.tabIndex = -1;
-    card.append(heading, h("div", { class: "hub-note", text: promiseWhen(p) }));
-    for (const m of p.context)
-      card.append(h("div", { class: "av-context", text: m.text }));
-    card.append(
-      h("div", { class: "av-quote", text: p.said }),
-      actions,
-      draftSlot,
-    );
-
-    // J10.4: o cartão de proposta, ali mesmo. Só o clique em "Confirm task" grava.
-    function openDraft() {
-      if (draftSlot.childNodes.length > 0) return;
-      makeTaskBtn.setAttribute("aria-expanded", "true");
-      const draft = promiseTaskDraft(p);
-      const title = h("input", {
-        type: "text",
-        class: "hub-input",
-        value: draft.title,
-        "aria-label": t("Task title"),
-      }) as HTMLInputElement;
-      const day = h("input", {
-        type: "date",
-        class: "hub-input",
-        value: draft.date ?? "",
-        "aria-label": contextualLabel(t("Date"), context),
-      }) as HTMLInputElement;
-      title.value = draft.title;
-      day.value = draft.date ?? "";
-      const status = sectionNoticeSlot({ class: "hub-note" });
-      const confirm = contextualButton(
-        t("Confirm task"),
-        context,
-        () => {
-          const text = title.value.trim();
-          if (!text) {
-            status.show(t("Write the task title first."), {
-              force: true,
-              controls: [title],
-              focusFirst: true,
-              clearOnInput: true,
-            });
-            return;
-          }
-          confirm.disabled = true;
-          TasksBridge.confirmProposal({ text, due_date: day.value || null })
-            .then(() => {
-              closeDraft();
-              draftSlot.append(
-                statusBanner({ class: "hub-note", text: t("Task saved.") }),
-              );
-            })
-            .catch(() => {
-              confirm.disabled = false;
-              status.show(t("The task was not saved."), { force: true });
-            });
-        },
-        "primary",
-        true,
-      );
-      const cancel = contextualButton(
-        t("Cancel"),
-        context,
-        () => closeDraft(true),
-        "",
-        true,
-      );
-      draftSlot.append(
-        h("h4", {
-          class: "hub-sub-heading av-title",
-          text: t("Task proposal"),
-        }),
-        h("div", { class: "av-actions" }, title, day),
-        status.el,
-        h("div", { class: "av-actions" }, confirm, cancel),
-      );
-      setExpanded(makeTaskBtn, true, { controls: draftSlot });
-      title.focus();
-    }
-    return card;
-  }
-
-  function drawSettings(v: AvisosView) {
-    redrawPreservingFocus(
-      settingsBox,
-      () => {
-        const limits = h("div", { class: "av-limits" });
-        for (const c of v.chats) {
-          const input = h("input", {
-            type: "number",
-            class: "hub-input",
-            min: String(MIN_HOURS),
-            max: String(MAX_HOURS),
-            value: String(c.hours),
-            "aria-label": c.name,
-            "data-focus-key": `avisos-limit-${c.chatId}`,
-          }) as HTMLInputElement;
-          input.addEventListener(
-            "change",
-            () =>
-              void AvisosBridge.setLimit(
-                c.chatId,
-                clampHours(Number(input.value)),
-              ).then(show),
-          );
-          limits.append(
-            h(
-              "label",
-              { class: "av-limit" },
-              h("span", { text: c.name }),
-              input,
-            ),
-          );
-        }
-        if (v.chats.length > 0) {
-          settingsBox.append(
-            sectionHeading(t("Waiting limit per conversation"), "av-title"),
-            h("div", {
-              class: "hub-note",
-              text: t(
-                "A conversation without your reply becomes a notice after this many hours. The default is {hours}.",
-                { hours: hoursLabel(v.defaultHours) },
-              ),
-            }),
-            limits,
-          );
-        }
-        const followupInput = h("input", {
-          type: "number",
-          class: "hub-input",
-          min: String(MIN_FOLLOWUP_DAYS),
-          max: String(MAX_FOLLOWUP_DAYS),
-          value: String(v.followupDays ?? DEFAULT_FOLLOWUP_DAYS),
-          "aria-label": t("Follow-up limit (days)"),
-          "data-focus-key": "avisos-followup-days",
-        }) as HTMLInputElement;
-        followupInput.addEventListener(
-          "change",
-          () =>
-            void AvisosBridge.setFollowupDays(
-              clampFollowupDays(Number(followupInput.value)),
-            ).then(show),
-        );
-        const openGeneralBtn = button(
-          t("Open General settings"),
-          () => ctx.navigate("general"),
-          "",
-          true,
-        );
-        openGeneralBtn.setAttribute("data-focus-key", "avisos-open-general");
-        settingsBox.append(
-          sectionHeading(t("Follow-up limit (days)"), "av-title"),
-          h("div", {
-            class: "hub-note",
-            text: t(
-              "Conversations where you sent the last message become a follow-up notice after this many days. The default is {days}.",
-              {
-                days: daysLabel(v.defaultFollowupDays ?? DEFAULT_FOLLOWUP_DAYS),
-              },
-            ),
-          }),
-          h("div", { class: "av-actions" }, followupInput),
-          h(
-            "div",
-            { class: "av-actions" },
-            h("span", {
-              class: "hub-note",
-              text: t("Manage memory and learned rules in General settings."),
-            }),
-            openGeneralBtn,
-          ),
-        );
-      },
-      { fallback: () => getFocusable(noticesBox)[0] ?? null },
-    );
-  }
-
-  function focusPromise(promiseId: string) {
-    if (left) return;
-    let card: HTMLElement | null = null;
-    for (const el of promisesBox.querySelectorAll("[data-promise-id]")) {
-      if (el.getAttribute("data-promise-id") === promiseId) {
-        card = el as HTMLElement;
-        break;
-      }
-    }
-    if (card) {
-      scrollIntoViewRespectingMotion(card, { block: "center" });
-      card.focus?.();
-      return;
-    }
-    const topTarget =
-      (page.firstElementChild as HTMLElement | null) ?? noticesBox;
-    scrollIntoViewRespectingMotion(topTarget, { block: "start" });
-    const noticesTop = noticesHeadingEl ?? getFocusable(noticesBox)[0] ?? null;
-    if (noticesTop) {
-      if (noticesTop.getAttribute("tabindex") === null) {
-        noticesTop.tabIndex = -1;
-      }
-      noticesTop.focus?.();
-    }
-  }
-
-  function draw() {
-    if (!view) return;
-    const v = view;
-    brain.textContent =
-      v.brain === "noQuota"
-        ? t("Both subscriptions are under 10%: Lumen stopped analysing.")
-        : v.isQuiet
-          ? t("Quiet hours now: notices wait.")
-          : "";
-    brain.hidden = brain.textContent === "";
-    redrawPreservingFocus(
-      pausedBox,
-      () => {
-        pausedBox.hidden = !v.autoPaused;
-        if (v.autoPaused) {
-          pausedBox.append(
-            autoPausedCard(() => void AvisosBridge.resume().then(show)),
-          );
-        }
-      },
-      {
-        fallback: () =>
-          getFocusable(noticesBox)[0] ?? getFocusable(settingsBox)[0] ?? null,
-      },
-    );
-    redrawPreservingFocus(
-      noticesBox,
-      () => {
-        const queued = queuedNoticeMatchers();
-        const visibleAvisos = v.avisos.filter(
-          (a) => !isNoticeQueued(a, queued),
-        );
-        noticesBox.hidden = v.avisos.length > 0 && visibleAvisos.length === 0;
-        noticesHeadingEl = sectionHeading(t("Notices"), "av-title");
-        noticesHeadingEl.tabIndex = -1;
-        noticesBox.append(noticesHeadingEl);
-        if (v.avisos.length === 0) {
-          const openKanbanBtn = button(
-            "Abrir Quadro de conversas",
-            () => ctx.navigate("kanban"),
-            "primary",
-            true,
-          );
-          openKanbanBtn.setAttribute("data-focus-key", "avisos-empty-kanban");
-          const emptyCard = emptyState(
-            t("No notices right now."),
-            "Quando surgir uma conversa pendente ou um lembrete importante, o aviso aparece aqui.",
-            [openKanbanBtn],
-          );
-          emptyCard.classList.add("hub-state-compact");
-          noticesBox.append(emptyCard);
-        }
-        for (const a of visibleAvisos) noticesBox.append(noticeCard(a));
-      },
-      {
-        fallback: () =>
-          getFocusable(promisesBox)[0] ?? getFocusable(settingsBox)[0] ?? null,
-      },
-    );
-    redrawPreservingFocus(
-      heldBox,
-      () => {
-        heldBox.hidden = v.held.length === 0;
-        if (v.held.length > 0) {
-          heldBox.append(sectionHeading(t("Held notices"), "av-title"));
-          for (const a of v.held) heldBox.append(heldCard(a));
-        }
-      },
-      {
-        fallback: () =>
-          getFocusable(noticesBox)[0] ??
-          getFocusable(promisesBox)[0] ??
-          getFocusable(settingsBox)[0] ??
-          null,
-      },
-    );
-    redrawPreservingFocus(
-      promisesBox,
-      () => {
-        const promises = openPromises(v.promises);
-        promisesBox.append(sectionHeading(t("Your promises"), "av-title"));
-        if (promises.length === 0) {
-          // With conversations already coming in, "connect your accounts" sent the owner to set up
-          // what was already set up: the empty card only asks for a connection when there is none.
-          const hasChats = v.chats.length > 0;
-          const integrationsBtn = button(
-            "Abrir Integrações",
-            () => ctx.navigate("integrations"),
-            "",
-            true,
-          );
-          integrationsBtn.setAttribute(
-            "data-focus-key",
-            "promises-empty-integrations",
-          );
-          const emptyCard = emptyState(
-            t("No promises found in your conversations."),
-            hasChats
-              ? "O Lumen procura promessas nas mensagens novas das suas conversas; quando achar uma, ela aparece aqui com a data."
-              : "Conecte suas contas para que o Lumen identifique compromissos assumidos em conversas.",
-            hasChats ? [] : [integrationsBtn],
-          );
-          emptyCard.classList.add("hub-state-compact");
-          promisesBox.append(emptyCard);
-        }
-        for (const p of promises) promisesBox.append(promiseCard(p));
-      },
-      {
-        fallback: () =>
-          getFocusable(settingsBox)[0] ?? getFocusable(noticesBox)[0] ?? null,
-      },
-    );
-    drawSettings(v);
-    if (pendingPromiseFocusId) {
-      const targetId = pendingPromiseFocusId;
-      pendingPromiseFocusId = null;
-      focusPromise(targetId);
-    }
-  }
-
-  function drawPermissoes() {
-    if (left) return;
-    redrawPreservingFocus(
-      permissoesList,
-      () => {
-        if (permissoes.length === 0) {
-          permissoesList.append(
-            h("div", {
-              class: "hub-note",
-              text: "Nenhuma permissão de canal carregada agora.",
-            }),
-          );
-          return;
-        }
-        for (const row of permissoes) {
-          const canalNome = rotuloCanalPermissao(row.canal);
-          const aprovarToggle = toggle(
-            row.podeAprovar ? row.aprovar : false,
-            (ativo) => void alterarPermissao(row.canal, "aprovar", ativo),
-            `${t("Approve")} · ${canalNome}`,
-          ) as HTMLButtonElement;
-          if (!row.podeAprovar) {
-            aprovarToggle.disabled = true;
-            aprovarToggle.setAttribute("disabled", "");
-            aprovarToggle.setAttribute("aria-disabled", "true");
-            aprovarToggle.title = t("Only the island and the Hub can approve.");
-          }
-          const recusarToggle = toggle(
-            row.recusar,
-            (ativo) => void alterarPermissao(row.canal, "recusar", ativo),
-            `${t("Reject")} · ${canalNome}`,
-          );
-          const item = h(
-            "div",
-            {
-              class: "av-context",
-              "data-canal": row.canal,
-            },
-            cardHeading(canalNome, "av-title"),
-            fieldRow(t("Approve"), aprovarToggle),
-            !row.podeAprovar
-              ? h("div", {
-                  class: "hub-note",
-                  text: t("Only the island and the Hub can approve."),
-                })
-              : null,
-            fieldRow(t("Reject"), recusarToggle),
-          );
-          permissoesList.append(item);
-        }
-      },
-      { fallback: () => getFocusable(permissoesBox)[0] ?? null },
-    );
-  }
-
-  async function reloadPermissoes() {
-    if (left) return;
-    const seq = ++permissoesSeq;
-    const res = await PermissoesBridge.listar();
-    if (left || seq !== permissoesSeq) return;
-    if (!res.ok) {
-      permissoesMsg.show(res.error, { force: true });
-      return;
-    }
-    if (!permissoesValidas(res.value)) {
-      permissoes = [];
-      drawPermissoes();
-      return;
-    }
-    permissoesMsg.clear();
-    permissoes = res.value;
-    drawPermissoes();
-  }
-
-  async function alterarPermissao(
-    canal: CanalPermissao,
-    acao: AcaoPermissao,
-    ativo: boolean,
-  ) {
-    if (left) return;
-    const atual = permissoes.find((p) => p.canal === canal);
-    if (acao === "aprovar" && ativo && atual && !atual.podeAprovar) {
-      permissoesMsg.show(t("Only the island and the Hub can approve."), {
-        force: true,
-      });
-      drawPermissoes();
-      return;
-    }
-    const seq = ++permissoesSeq;
-    const res = await PermissoesBridge.permitir(canal, acao, ativo);
-    if (left || seq !== permissoesSeq) return;
-    if (!res.ok) {
-      permissoesMsg.show(res.error, { force: true });
-      drawPermissoes();
-      return;
-    }
-    if (!permissoesValidas(res.value)) {
-      permissoesMsg.show(t("Could not save the permission."), { force: true });
-      drawPermissoes();
-      return;
-    }
-    permissoesMsg.clear();
-    permissoes = res.value;
-    drawPermissoes();
-  }
-
-  const reload = () => {
-    if (left) return Promise.resolve();
-    return AvisosBridge.view().then(show);
-  };
   const unlisten = await onEvent("proativo-changed", () => {
-    void reload();
     void reloadSilence();
-    void reloadPermissoes();
+    void reloadPrevia();
   });
-  // Um modo mudado na ilha chega aqui: o bloco Silêncio, a prévia e o banner isQuiet leem de novo.
+  // Um modo mudado na ilha chega aqui: o bloco Silêncio e a prévia leem de novo.
   const unlistenSilencio = await onEvent("proativo-silencio-changed", () => {
     void reloadSilence();
     void reloadPrevia();
-    void reload();
   });
   const unlistenPrepared = await onEvent("prepared-actions-changed", () => {
     void reloadEsperando();
-  });
-  const unlistenPromiseFocus = await onEvent<string>("promise-focus", (id) => {
-    if (left || typeof id !== "string" || id.trim() === "") return;
-    pendingPromiseFocusId = id;
-    if (view && openPromises(view.promises).some((p) => p.id === id)) {
-      const targetId = pendingPromiseFocusId;
-      pendingPromiseFocusId = null;
-      focusPromise(targetId);
-    } else {
-      void reload();
-    }
   });
   ctx.onLeave = () => {
     left = true;
     unlisten();
     unlistenSilencio();
     unlistenPrepared();
-    unlistenPromiseFocus();
   };
-  await Promise.all([
-    reload(),
-    reloadEsperando(),
-    reloadSilence(),
-    reloadPrevia(),
-    reloadPermissoes(),
-  ]);
+  await Promise.all([reloadEsperando(), reloadSilence(), reloadPrevia()]);
 }

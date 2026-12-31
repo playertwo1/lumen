@@ -246,13 +246,13 @@ pub fn is_ready() -> bool {
 }
 
 /// A model can turn a dictation into text.
+#[allow(dead_code)]
 pub fn dictation_ready() -> bool {
     WHISPER.is_present()
 }
 
 fn emit_status(app: &AppHandle) {
     let _ = app.emit("speech-models", status());
-    crate::voice::sync(app);
 }
 
 /// Downloads what is missing, with the progress in `speech-models` events.
@@ -747,6 +747,7 @@ where
 }
 
 /// A dictation into text, with the model picked for dictation.
+#[allow(dead_code)]
 pub fn transcribe_dictation(samples: &[f32]) -> Option<Transcript> {
     transcribe_profile(DictationProfile::Whisper, samples)
 }

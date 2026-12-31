@@ -4,7 +4,7 @@ O Lumen é distribuído sob a licença MIT (`LICENSE`, Copyright (c) 2026 Louis 
 
 ## 1. Código portado (derivado)
 
-Texto completo da Apache-2.0: `licenses/agent-desktop-LICENSE.txt` no instalador (o mesmo texto da licença Apache-2.0 usada aqui).
+Texto completo da Apache-2.0: https://www.apache.org/licenses/LICENSE-2.0 (também incluído nos avisos das dependências Apache-2.0 em `licenses/THIRD-PARTY-LICENSES.txt`).
 
 | Arquivo do Lumen | Origem (como está escrito no arquivo) | Licença | O que mudou |
 |---|---|---|---|
@@ -68,7 +68,6 @@ Estes arquivos só tomam a ideia de outro programa. O cabeçalho de cada um cred
 
 | Item | Origem | Licença | Onde fica no instalador |
 |---|---|---|---|
-| `agent-desktop.exe` 1.4.1, sem alterações | vercel-labs/agent-desktop (baixado por `windows/scripts/fetch-agent-desktop.ps1`, com SHA-256 fixado) | Apache-2.0 | `agent-desktop.exe` e `licenses/agent-desktop-LICENSE.txt` |
 | Quadros da Arara (`windows/public/araras/`, usados por `windows/src/pill/mascot.ts`) | Arara-voice, Copyright (c) 2026 davimatosms | MIT | `windows/public/araras/ARARA-LICENSE.txt` vai no pacote web do app |
 | Dados de clima | Open-Meteo.com | CC BY 4.0 (dados, não código) | Atribuição exibida em `windows/src/hub/pages/clima.ts` |
 

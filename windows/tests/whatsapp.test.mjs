@@ -4,7 +4,7 @@
 
 import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { emit, internals, sent, resetCalls } from "./tauri.mjs";
+import { calls, emit, internals, sent, resetCalls } from "./tauri.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import {
   DEFAULT_URLS,
@@ -623,6 +623,105 @@ test("the conversation closes when WhatsApp is turned off or the island folds", 
   WhatsApp.view = { ...IDLE_WHATSAPP };
   c.sync();
   assert.equal(sent("whatsapp_close").length, closes + 2);
+});
+
+test("the draft belongs to its conversation: kept on close, cleared on a sent reply, never shown in another", async (t) => {
+  const c = card();
+  const ana = "15555550123@s.whatsapp.net";
+  const bruno = "15555550199@s.whatsapp.net";
+  WhatsApp.view = connected({
+    unread: 2,
+    conversations: [
+      conversation({ id: ana, name: "Ana" }),
+      conversation({ id: bruno, name: "Bruno" }),
+    ],
+  });
+  State.mode = "expanded";
+  State.focusId = WHATSAPP_ID;
+  c.sync();
+  const rows = () => c.el.find(".wa-row");
+  const field = () => c.el.find("TEXTAREA")[0];
+  const typeIn = (text) => {
+    field().value = text;
+    for (const fn of field().listeners.get("input")) fn({});
+  };
+  const settle = async () => {
+    for (let i = 0; i < 10; i++) await Promise.resolve();
+  };
+
+  // Escape guarda o rascunho; reabrir a mesma conversa o devolve.
+  rows()[0].fire("click");
+  typeIn("Rascunho da Ana");
+  key(field(), "Escape");
+  assert.equal(field().value, "");
+  rows()[0].fire("click");
+  assert.equal(field().value, "Rascunho da Ana", "fechar e reabrir mantém");
+  key(field(), "Escape");
+
+  // Outra conversa começa com o campo vazio.
+  rows()[1].fire("click");
+  assert.equal(field().value, "", "o rascunho da Ana não aparece no Bruno");
+  typeIn("Rascunho do Bruno");
+  // Troca direta (sem Escape) também guarda o rascunho de quem sai.
+  rows()[0].fire("click");
+  assert.equal(field().value, "Rascunho da Ana");
+  rows()[1].fire("click");
+  assert.equal(field().value, "Rascunho do Bruno");
+  // Reabrir a conversa que já está aberta não apaga o que foi digitado.
+  typeIn("Rascunho do Bruno 2");
+  rows()[1].fire("click");
+  assert.equal(field().value, "Rascunho do Bruno 2");
+  typeIn("Rascunho do Bruno");
+  key(field(), "Escape");
+
+  // Envio com sucesso limpa o rascunho dessa conversa.
+  const invoke = internals.invoke;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "whatsapp_send") {
+      calls.push([cmd, args]);
+      return true;
+    }
+    return invoke(cmd, args);
+  };
+  t.after(() => {
+    internals.invoke = invoke;
+  });
+  rows()[0].fire("click");
+  key(field(), "Enter");
+  await settle();
+  assert.deepEqual(sent("whatsapp_send").at(-1), {
+    chat: ana,
+    text: "Rascunho da Ana",
+  });
+  assert.equal(field().value, "");
+  key(field(), "Escape");
+  rows()[0].fire("click");
+  assert.equal(field().value, "", "enviado: não volta mais");
+  key(field(), "Escape");
+  rows()[1].fire("click");
+  assert.equal(field().value, "Rascunho do Bruno", "o do Bruno segue guardado");
+});
+
+test("armar 'Confirmar: silenciar' anuncia a troca para quem usa leitor de tela", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = card();
+  WhatsApp.view = connected({ unread: 1, conversations: [conversation()] });
+  State.mode = "expanded";
+  State.focusId = WHATSAPP_ID;
+  c.sync();
+  c.el.find(".wa-row")[0].fire("click");
+  const silence = c.el.find(".wa-silence-chat")[0];
+  silence.fire("click");
+  assert.equal(silence.textContent, "Confirmar: silenciar");
+  t.mock.timers.tick(1000);
+  const liveText = (node = document.body) =>
+    (node.attributes?.get?.("data-live-region") ? node.textContent : "") +
+    (node.childNodes ?? []).map((n) => liveText(n)).join("");
+  assert.match(
+    liveText(),
+    /Clique de novo para confirmar: silenciar esta conversa\./,
+  );
+  t.mock.timers.reset();
 });
 
 // ── Silêncio do WhatsApp (Settings, cartão e painel) ──────────────────────────

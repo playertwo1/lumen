@@ -73,9 +73,6 @@ const { startHub, FLOW_PAGES } = await import("../src/hub/shell.ts");
 const { dictationPage } = await import("../src/hub/pages/dictation.ts");
 const { flowSettingsPage } = await import("../src/hub/pages/flowsettings.ts");
 const { tasksPage } = await import("../src/hub/pages/tasks.ts");
-const { notesPage } = await import("../src/hub/pages/notes.ts");
-const { vigiaPage } = await import("../src/hub/pages/vigia.ts");
-const { rotinasPage } = await import("../src/hub/pages/rotinas.ts");
 const { litSegmentsFromBands, MIC_METER_SEGMENTS } = await import(
   "../src/hub/mic-sandbox.ts"
 );
@@ -365,116 +362,6 @@ test("tasks.ts empty states distinguish buckets, search query, and empty list wi
   assert.match(page.textContent, /Revisar proposta/);
 
   ctx.onLeave?.();
-});
-
-test("notes.ts, vigia.ts, and rotinas.ts show actionable empty states and routine template chips only open the draft form", async () => {
-  // 1. notes.ts with zero notes
-  internals.invoke = async (cmd, args) => {
-    if (cmd === "notes_list")
-      return { notes: [], recording: null, working: [] };
-    if (cmd === "personas_state") return null;
-    return originalInvoke(cmd, args);
-  };
-  const notesEl = root();
-  const notesCtx = { ...makeCtx(), status: makeStatus() };
-  await notesPage(notesEl, notesCtx);
-  await flush();
-  assert.ok(notesEl.find(".hub-state-empty").length >= 1);
-  assert.ok(
-    notesEl.find("button").some((b) => b.textContent === "Nova nota em texto"),
-  );
-  notesCtx.onLeave?.();
-
-  // 2. vigia.ts with zero watchers
-  internals.invoke = async (cmd, args) => {
-    if (cmd === "vigia_view") {
-      return {
-        summaryOn: false,
-        summaryHour: 8,
-        summaryMin: 0,
-        summaryDay: "",
-        beforeOn: false,
-        ownChat: true,
-        vigias: [],
-        chats: [],
-        recent: [],
-        maxVigias: 12,
-        minInterval: 1,
-        maxInterval: 1440,
-        defaults: { message: 5, mail: 5, ci: 10, taskToday: 30, quota: 15 },
-        running: false,
-      };
-    }
-    return originalInvoke(cmd, args);
-  };
-  const vigiaEl = root();
-  const vigiaCtx = makeCtx();
-  await vigiaPage(vigiaEl, vigiaCtx);
-  await flush();
-  assert.equal(vigiaEl.find(".hub-state-empty").length, 1);
-  assert.ok(
-    vigiaEl
-      .find("button")
-      .some(
-        (b) =>
-          b.textContent === "Adicionar vigia" ||
-          b.textContent === "Add a watcher",
-      ),
-  );
-  vigiaCtx.onLeave?.();
-
-  // 3. rotinas.ts with zero routines shows starter template chips that open drawForm without saving
-  const invoked = [];
-  internals.invoke = async (cmd, args) => {
-    if (cmd.startsWith("plugin:")) return undefined;
-    invoked.push([cmd, args]);
-    if (cmd === "rotinas_view") {
-      return {
-        rotinas: [],
-        propostas: [],
-        ferramentas: [
-          { id: "audio", descricao: "Áudio", risco: "low", esquema: {} },
-          { id: "brilho", descricao: "Brilho", risco: "low", esquema: {} },
-          { id: "midia", descricao: "Mídia", risco: "low", esquema: {} },
-        ],
-        vigias: [],
-        maxPassos: 20,
-        maxNome: 40,
-      };
-    }
-    return undefined;
-  };
-  const rotinasEl = root();
-  const rotinasCtx = makeCtx();
-  await rotinasPage(rotinasEl, rotinasCtx);
-  await flush();
-  assert.equal(rotinasEl.find(".hub-state-empty").length, 1);
-  const chip = rotinasEl
-    .find(".hub-template-chip")
-    .find((b) => b.textContent === "Modo foco");
-  assert.ok(chip, "starter template chip Modo foco is shown in empty state");
-  chip.fire("click");
-  await flush();
-  // Form opened with pre-filled name, and NO save or run command was invoked
-  const nameInput = rotinasEl
-    .find("input")
-    .find((i) => i.getAttribute("aria-label") === "Nome da rotina");
-  assert.ok(nameInput, "draft form opened");
-  assert.equal(nameInput.value || nameInput.getAttribute("value"), "Modo foco");
-  assert.deepEqual(
-    invoked
-      .map((c) => c[0])
-      .filter(
-        (c) =>
-          c !== "proativo_missoes" &&
-          c !== "proativo_propostas" &&
-          c !== "proativo_escolha" &&
-          c !== "proativo_confirmacoes",
-      ),
-    ["rotinas_view"],
-    "clicking template chip never saves or runs automatically",
-  );
-  rotinasCtx.onLeave?.();
 });
 
 test("no Hub page imports the deprecated actionless emptyState from hero.ts", () => {

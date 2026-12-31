@@ -183,7 +183,7 @@ impl PermissionEngine {
         Self {
             config_path,
             state: Mutex::new(initial),
-            dispensa: crate::computer_use::acao::dispensa_cartao,
+            dispensa: |_| false,
         }
     }
 
@@ -265,7 +265,7 @@ impl PermissionEngine {
             risk,
             summary,
             requester,
-            crate::proativo::pausa_global_ativa,
+            crate::pausa_global::is_paused,
             None,
         )
         .await
@@ -1131,13 +1131,13 @@ mod tests {
 
     #[tokio::test]
     async fn authorize_blocks_when_silencio_pausa_global_is_on() {
-        let _guard = crate::proativo::pausa_global_test_guard();
+        let _guard = crate::pausa_global::pausa_global_test_guard();
         let dir = TempDir::new("authorize_silencio_paused");
         let path = dir.path.join("perms.json");
         std::fs::write(&path, "{\"version\":1,\"alwaysAllow\":[]}\n").unwrap();
         let engine = PermissionEngine::load_from(path);
 
-        crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
+        crate::avisos::silencio::definir_pausa_global_em_memoria_para_teste(true);
         let err = engine
             .authorize("low_tool", RiskLevel::Low, "teste", &DefaultDenyRequester)
             .await

@@ -81,18 +81,8 @@ export function runGlobalShortcut(
       }
       break;
 
-    case "openChat":
-      resume();
-      host.alert("prompt");
-      host.takeKeyboard();
-      break;
-
     case "noteIdea":
       void Bridge.noteIdea();
-      break;
-
-    case "voiceCommand":
-      void Bridge.voiceCommand();
       break;
 
     case "captureTask":
