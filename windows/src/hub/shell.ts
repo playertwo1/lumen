@@ -119,7 +119,6 @@ export type PageId =
   | "kanban"
   | "agenda"
   | "avisos"
-  | "quicklinks"
   | "onboarding";
 
 interface PageDef {
@@ -144,7 +143,6 @@ export const FLOW_PAGES: PageDef[] = [
   { id: "styles", icon: "text", title: () => t("Styles") },
   { id: "flowsettings", icon: "sliders", title: () => t("Dictation settings") },
   { id: "personagens", icon: "sparkle", title: () => "Personagens" },
-  { id: "quicklinks", icon: "link", title: () => "Quicklinks" },
 ];
 
 export const NOTCH_PAGES: PageDef[] = [
@@ -243,7 +241,6 @@ export type PrimaryNavId =
   | "ditado"
   | "agentes"
   | "github"
-  | "quicklinks"
   | "actionCards"
   | "ajustes";
 
@@ -389,13 +386,6 @@ export const PRIMARY_NAV_SECTIONS: PrimaryNavItem[][] = [
       page: "integrations",
       matches: ["integrations"],
     },
-    {
-      id: "quicklinks",
-      icon: "link",
-      label: () => "Quicklinks",
-      page: "quicklinks",
-      matches: ["quicklinks"],
-    },
   ],
   [
     {
@@ -468,7 +458,7 @@ export const SIDEBAR_GROUPS: {
   {
     id: "connections",
     title: () => t("Agents and connections"),
-    pages: ["agents", "chat", "integrations", "phone", "quicklinks"],
+    pages: ["agents", "chat", "integrations", "phone"],
   },
   {
     id: "island",
@@ -528,8 +518,6 @@ export interface HubNavigationTarget {
   proposalId?: string;
   expandSetup?: boolean;
   focusTestBox?: boolean;
-  quicklinkId?: string;
-  quicklinkMode?: "create" | "edit";
 }
 
 /** Options for `HubContext.setPrefs`. */
@@ -1904,11 +1892,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       togglePalette();
     }
   };
-  const onQuicklinksChanged = () => {
-    palette?.invalidate();
-  };
   window.addEventListener("keydown", onWindowKeyDown);
-  window.addEventListener("lumen:quicklinks-changed", onQuicklinksChanged);
   activeHubPaletteCleanup = () => {
     paletteDisposed = true;
     palette?.destroy();
@@ -1916,10 +1900,6 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     palettePending = null;
     if (typeof window.removeEventListener === "function") {
       window.removeEventListener("keydown", onWindowKeyDown);
-      window.removeEventListener(
-        "lumen:quicklinks-changed",
-        onQuicklinksChanged,
-      );
     }
   };
 

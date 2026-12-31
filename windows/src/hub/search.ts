@@ -244,27 +244,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
     ],
     sections: [{ id: "flow.snippets", title: N_("Snippets"), terms: [] }],
   },
-  quicklinks: {
-    synonyms: [
-      "quicklinks",
-      "quicklink",
-      "links rapidos",
-      "atalhos",
-      "url",
-      "pasta",
-      "folder",
-      "deeplink",
-      "busca",
-      "query",
-    ],
-    sections: [
-      {
-        id: "quicklinks.editor",
-        title: "Quicklinks",
-        terms: ["URL", "Pasta", "Deeplink", "{query}"],
-      },
-    ],
-  },
   styles: {
     synonyms: [
       "styles",
