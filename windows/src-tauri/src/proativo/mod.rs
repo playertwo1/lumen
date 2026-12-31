@@ -55,8 +55,8 @@ const ZONE: &str = TODO_TIME_ZONE;
 /// Quanto de uma mensagem a tela do Hub mostra.
 const EXCERPT_CHARS: usize = 200;
 
-struct Runtime {
-    state: State,
+pub(crate) struct Runtime {
+    pub(crate) state: State,
     held: Vec<Aviso>,
 }
 
@@ -84,7 +84,7 @@ static RUNTIME: LazyLock<Mutex<Runtime>> = LazyLock::new(|| {
 
 /// Ordem dos travamentos: primeiro a cópia cifrada (`pessoal::with_store`), depois este estado,
 /// depois `vigia`, por último o broker compartilhado.
-fn runtime() -> MutexGuard<'static, Runtime> {
+pub(crate) fn runtime() -> MutexGuard<'static, Runtime> {
     RUNTIME.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -102,7 +102,7 @@ pub(crate) fn quiet() -> crate::agenda::plano::Quiet {
     }
 }
 
-fn is_chat_muted_in(
+pub(crate) fn is_chat_muted_in(
     state: &State,
     policy: Option<&politica::PolicyState>,
     chat_id: &str,
@@ -216,17 +216,8 @@ pub(crate) fn open_promises_summary(now_ms: i64) -> Vec<crate::vigia::resumo::Op
         .collect()
 }
 
-/// Limite configurado de dias sem resposta para cobrança (WhatsApp e e-mail pessoal).
-pub(crate) fn followup_days() -> i64 {
-    runtime().state.followup_days()
-}
-
-/// Se o id opaco (conversa ou contato/conversa de e-mail) está silenciado nas regras do pró-ativo.
-pub(crate) fn is_muted_id(id: &str) -> bool {
-    let rt = runtime();
-    let now_ms = SystemClock.now_ms();
-    politica::with_policy(|policy| is_chat_muted_in(&rt.state, Some(policy), id, now_ms))
-}
+#[allow(unused_imports)]
+pub(crate) use crate::mail::followup::{followup_days, is_muted_id};
 
 #[cfg(test)]
 pub(crate) fn summary_chat_counts_with_state(

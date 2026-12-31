@@ -20,9 +20,9 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::ajudantes::descoberta::iso_para_ms;
 use crate::cotas::escolha::{Conta, Cota, FonteCota, Janela, Provedor};
 use crate::cotas_openusage::{self, ContaCota, JanelaCota, Resposta};
+use crate::repos_config::iso_para_ms;
 
 const MINUTO_MS: i64 = 60_000;
 const CINCO_HORAS_MS: i64 = 5 * 60 * MINUTO_MS;

@@ -250,6 +250,8 @@ fn pending(kind: Kind, key: String, chat_id: &str, ref_id: &str, created_at_ms: 
     }
 }
 
+#[allow(unused_imports)]
+pub(crate) use crate::mail::followup::{clamp_followup_days, followup_days, is_muted_id};
 /// Confere se uma mensagem enviada em `last_ts` está dentro da janela de cobrança
 /// (`threshold_days` até `threshold_days + FOLLOWUP_MAX_WINDOW_DAYS`), compartilhada por
 /// WhatsApp e e-mail pessoal.

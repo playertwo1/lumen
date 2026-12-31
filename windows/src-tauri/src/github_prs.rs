@@ -10,8 +10,8 @@ use serde::Serialize;
 use serde_json::Value;
 use tauri::WebviewWindow;
 
-use crate::ajudantes::{config, pastas};
 use crate::github::{nodes, pr_basics, str_at, CiState, ReviewState};
+use crate::repos_config::{config, pastas};
 
 /// 100 por página é o teto do GitHub.
 const MAX_PAGINAS: usize = 3;

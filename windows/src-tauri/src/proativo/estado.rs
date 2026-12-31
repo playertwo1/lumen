@@ -17,9 +17,10 @@ pub const DEFAULT_WAIT_H: i64 = 4;
 pub const MIN_WAIT_H: i64 = 1;
 pub const MAX_WAIT_H: i64 = 72;
 /// O limite de "esperando resposta do outro", em dias (L-DU10).
-pub const DEFAULT_FOLLOWUP_DAYS: i64 = 3;
-pub const MIN_FOLLOWUP_DAYS: i64 = 1;
-pub const MAX_FOLLOWUP_DAYS: i64 = 30;
+#[allow(unused_imports)]
+pub use crate::mail::followup::{
+    clamp_followup_days, DEFAULT_FOLLOWUP_DAYS, MAX_FOLLOWUP_DAYS, MIN_FOLLOWUP_DAYS,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -135,10 +136,6 @@ pub(crate) use crate::sealed_store::hash_id;
 
 pub fn clamp_hours(hours: i64) -> i64 {
     hours.clamp(MIN_WAIT_H, MAX_WAIT_H)
-}
-
-pub fn clamp_followup_days(days: i64) -> i64 {
-    days.clamp(MIN_FOLLOWUP_DAYS, MAX_FOLLOWUP_DAYS)
 }
 
 /// Sobe o limite de espera de uma conversa (dobra e limita em 1–72 h).

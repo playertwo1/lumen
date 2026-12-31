@@ -17,7 +17,9 @@ pub mod conserta;
 pub mod descoberta;
 pub mod executor;
 pub mod fila;
-pub mod pastas;
+pub mod pastas {
+    pub use crate::repos_config::pastas::*;
+}
 pub mod pedido;
 pub mod publicacao;
 pub mod publicar;
