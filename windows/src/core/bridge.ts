@@ -339,6 +339,22 @@ export const Bridge = {
       dia,
       agora,
     }),
+  /** Síntese cruzada de briefing (manhã, fim do dia ou balanço semanal) sem ferramentas, com até 4 ações preparadas. */
+  falaBriefing: (
+    modo: import("./falas").BriefingModo,
+    contexto: string,
+    dia: string,
+    agora: string,
+  ) =>
+    call<import("./falas").BriefingSinteseResultado>(
+      "falas_briefing_sintetizar",
+      {
+        modo,
+        contexto,
+        dia,
+        agora,
+      },
+    ),
   /** Para só a leitura da fala (voice::voice_stop_fala); não cancela a ferramenta do chat. A fala fechada ou a vista trocada usam isto. */
   pararFala: () => call<boolean>("voice_stop_fala"),
   boot: () => call<BootInfo>("boot"),

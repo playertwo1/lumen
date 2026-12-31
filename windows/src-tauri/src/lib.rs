@@ -2358,6 +2358,7 @@ pub fn run() {
             voice::voice_say_native,
             voice::voice_say_fala,
             falas::falas_instrucao_rodar,
+            falas::falas_briefing_sintetizar,
             update::update_status,
             update::update_set_consent,
             update::update_check,

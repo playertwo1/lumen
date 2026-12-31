@@ -4,8 +4,6 @@
 
 import { TasksBridge } from "../core/bridge";
 import { FlowBridge, type FlowStatus, dictationModel } from "../core/flow";
-import { KanbanBridge } from "../core/kanban";
-import { OrbitBridge } from "../core/orbit";
 import { ONBOARDING_MIC_TESTED_KEY, hasMicTested } from "./mic-sandbox";
 
 export const ONBOARDING_STATE_KEY = "lumen.hub.onboarding.v2";
@@ -274,8 +272,12 @@ export async function shouldAutoRouteToOnboarding(): Promise<boolean> {
 
   const [kanbanRes, orbitRes, tasksState, notesState, flowStats] =
     await Promise.all([
-      KanbanBridge.board().catch(() => null),
-      OrbitBridge.board().catch(() => null),
+      import("../core/kanban")
+        .then((m) => m.KanbanBridge.board())
+        .catch(() => null),
+      import("../core/orbit")
+        .then((m) => m.OrbitBridge.board())
+        .catch(() => null),
       TasksBridge.state().catch(() => null),
       FlowBridge.notes().catch(() => null),
       FlowBridge.stats().catch(() => null),

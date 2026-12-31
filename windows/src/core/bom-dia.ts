@@ -38,6 +38,7 @@ import {
   fecharDiaDevido,
   instrucoesDevidas,
   isFalaSilenciavel,
+  MAX_BRIEFING_ACTIONS,
   planoDeAdiar,
   podeCutucar,
   podeFalar,
@@ -47,6 +48,9 @@ import {
   semLeituraDeTarefas,
   depoisDaTentativa,
   type Adiamento,
+  type BomDiaPreparedAction,
+  type BriefingModo,
+  type BriefingSintese,
   type ContagemDoDia,
   type Cutucada,
   type Fala,
@@ -54,6 +58,7 @@ import {
   type FalaKind,
   type FalaSilenciavel,
   type FecharDiaContexto,
+  type RetratoEntrada,
   type TentativaInstrucao,
 } from "./falas";
 import { popAllowed } from "./music";
@@ -508,6 +513,7 @@ class FalasController {
         showNames: State.settings.falaNomes ?? false,
         semLeitura: dia.semLeitura,
         preparedAction: dia.preparedAction,
+        preparedActions: dia.preparedActions,
         memoriaNotas: dia.memoriaNotas,
       });
     }
@@ -606,6 +612,23 @@ class FalasController {
         return;
       }
       const dia = await this.lerDia(now);
+      const sintese = await this.sintetizarBriefing(
+        "morning",
+        {
+          now,
+          events: dia.events,
+          tasks: dia.tasks,
+          waiting: dia.waiting,
+          waitingOther: dia.waitingOther,
+          promises: dia.promises,
+          mailCards: dia.mailCards,
+          mails: dia.mails,
+          notes: dia.notes,
+          semLeitura: dia.semLeitura,
+          memoriaNotas: dia.memoriaNotas,
+        },
+        now,
+      );
       const fala = bomDia({
         now,
         events: dia.events,
@@ -617,6 +640,8 @@ class FalasController {
         showNames: s.falaNomes ?? false,
         semLeitura: dia.semLeitura,
         preparedAction: dia.preparedAction,
+        preparedActions: dia.preparedActions,
+        sintese,
         memoriaNotas: dia.memoriaNotas,
       });
       // Nenhuma fonte respondeu: não há o que dizer e o dia não é marcado (a próxima conferência tenta de novo).
@@ -763,7 +788,48 @@ class FalasController {
     }
   }
 
-  /** O que as falas leem: agenda, tarefas, quadro, promessas, e-mail, notas, memória e ação preparada; `null` em cada fonte que não respondeu. */
+  /**
+   * Chama a síntese cruzada de briefing no Rust (`falas_briefing_sintetizar`) somente nas janelas
+   * agendadas (manhã, fim do dia, semana). Em cota baixa, offline, retrato sem novidade ou erro,
+   * devolve `null` sem expor falha para que a ilha use o resumo determinístico.
+   */
+  private async sintetizarBriefing(
+    modo: BriefingModo,
+    entrada: RetratoEntrada,
+    now: Date,
+  ): Promise<BriefingSintese | null> {
+    if (!IS_TAURI || State.paused) return null;
+    try {
+      const contexto = retratoDoDia(entrada);
+      const r = await Bridge.falaBriefing(
+        modo,
+        contexto,
+        dayKey(now),
+        agoraEmPalavras(now),
+      );
+      if (r?.fim !== "avisou" || !Array.isArray(r.destaques)) return null;
+      const destaques = r.destaques.map((d) => d.trim()).filter(Boolean);
+      if (destaques.length === 0) return null;
+      const acoes: BomDiaPreparedAction[] = (r.acoes ?? [])
+        .filter((a) => Boolean(a.id && a.decisionToken))
+        .slice(0, MAX_BRIEFING_ACTIONS)
+        .map((a) => ({
+          id: a.id,
+          decisionToken: a.decisionToken,
+          actionLabel: a.actionLabel,
+          source: "daily_briefing",
+          title: a.title,
+          context: a.context,
+          draftPreview: a.draftPreview ?? null,
+          actionKind: a.actionKind,
+        }));
+      return { destaques, acoes };
+    } catch {
+      return null;
+    }
+  }
+
+  /** O que as falas leem: agenda, tarefas, quadro, promessas, e-mail, notas, memória e ações preparadas; `null` em cada fonte que não respondeu. */
   private async lerDia(now = new Date()) {
     if (!IlhaInfo.loaded) await IlhaInfo.refresh();
     const [snap, board, notesList, actionsRes, pautaRes] = await Promise.all([
@@ -779,12 +845,27 @@ class FalasController {
       | Partial<MailCardData>
       | undefined;
     const nowMs = now.getTime();
-    const topBriefing = actionsRes.ok
-      ? (actionsRes.value.find(
-          (item) =>
-            item.source === "daily_briefing" && isActionPending(item, nowMs),
-        ) ?? null)
-      : null;
+    const preparedActions: BomDiaPreparedAction[] = actionsRes.ok
+      ? actionsRes.value
+          .filter(
+            (item) =>
+              item.source === "daily_briefing" &&
+              isActionPending(item, nowMs) &&
+              Boolean(item.decisionToken),
+          )
+          .slice(0, MAX_BRIEFING_ACTIONS)
+          .map((item) => ({
+            id: item.id,
+            decisionToken: item.decisionToken as string,
+            actionLabel: item.actionLabel,
+            source: item.source,
+            title: item.title,
+            context: item.context,
+            draftPreview: item.draftPreview,
+            actionKind: item.kind,
+          }))
+      : [];
+    const topBriefing = preparedActions[0] ?? null;
     // Conta conectada que não respondeu (L-MB4): agenda pedindo reconexão e e-mail com erro.
     const semLeitura = [
       ...(IlhaInfo.loaded ? IlhaInfo.sources : [])
@@ -818,18 +899,8 @@ class FalasController {
       mails: mail ? unreadMails(mail, openMailCards ?? []) : null,
       notes: notesList ? (notesList.notes ?? []) : null,
       memoriaNotas: pautaRes?.ok ? (pautaRes.value?.memoriaNotas ?? []) : null,
-      preparedAction: topBriefing?.decisionToken
-        ? {
-            id: topBriefing.id,
-            decisionToken: topBriefing.decisionToken,
-            actionLabel: topBriefing.actionLabel,
-            source: topBriefing.source,
-            title: topBriefing.title,
-            context: topBriefing.context,
-            draftPreview: topBriefing.draftPreview,
-            actionKind: topBriefing.kind,
-          }
-        : null,
+      preparedAction: topBriefing,
+      preparedActions,
     };
   }
 
@@ -870,32 +941,103 @@ class FalasController {
     };
   }
 
-  /** Executa ou confirma a ação preparada da fala usando o token de uso único. */
-  async confirmarAcao(): Promise<
+  /** Executa ou confirma a ação preparada da fala usando o token de uso único (opcionalmente por id em cartões multi-ação). */
+  async confirmarAcao(
+    targetActionId?: string,
+  ): Promise<
     { ok: true; nextRoute: string | null } | { ok: false; error: string }
   > {
     if (this.busy) {
       return { ok: false, error: "Confirmação já em andamento." };
     }
     const fala = this.current;
-    if (!fala?.actionId || !fala.decisionToken) {
+    const target = targetActionId
+      ? (fala?.preparedActions?.find((a) => a.id === targetActionId) ?? null)
+      : (fala?.preparedActions?.[0] ?? null);
+    const actionId = target?.id ?? (targetActionId ? null : fala?.actionId);
+    const decisionToken =
+      target?.decisionToken ?? (targetActionId ? null : fala?.decisionToken);
+    if (!actionId || !decisionToken) {
       return { ok: false, error: "Nenhuma ação pronta para confirmar." };
     }
+    const actionKind = target?.actionKind ?? fala?.actionKind;
     const isTaskProposal =
-      fala.actionKind === "create_task_proposal" ||
-      fala.acaoProposta?.tipo === "criar_tarefa";
+      actionKind === "create_task_proposal" ||
+      (!target && fala?.acaoProposta?.tipo === "criar_tarefa");
     // Título e prazo não aparecem no cartão da fala: nada é gravado daqui. A rota "tasks" abre Meu dia,
     // onde fica o cartão "Esperando você" que confirma a tarefa.
     if (isTaskProposal) return { ok: true, nextRoute: "tasks" };
     this.busy = true;
     try {
-      const res = await EsperandoVoceBridge.execute(
-        fala.actionId,
-        fala.decisionToken,
-      );
+      const res = await EsperandoVoceBridge.execute(actionId, decisionToken);
+      if (res.ok && fala?.preparedActions && fala.preparedActions.length > 0) {
+        const remaining = fala.preparedActions.filter((a) => a.id !== actionId);
+        fala.preparedActions = remaining.length > 0 ? remaining : undefined;
+        const nextPrimary = remaining[0];
+        if (nextPrimary) {
+          fala.actionId = nextPrimary.id;
+          fala.decisionToken = nextPrimary.decisionToken;
+          fala.confirmLabel = nextPrimary.actionLabel?.trim() || undefined;
+          fala.actionKind = nextPrimary.actionKind;
+        } else {
+          fala.actionId = undefined;
+          fala.decisionToken = undefined;
+          fala.confirmLabel = undefined;
+          fala.actionKind = undefined;
+          fala.actions = fala.actions.filter(
+            (a) => a !== "confirmarAcao" && a !== "perguntarLumen",
+          );
+        }
+        this.version++;
+      }
       return res.ok
         ? { ok: true, nextRoute: res.value.nextRoute }
         : { ok: false, error: res.error };
+    } finally {
+      this.busy = false;
+    }
+  }
+
+  /** Dispensa uma ação preparada específica diretamente do cartão de briefing usando o token de uso único. */
+  async dispensarAcao(
+    actionId: string,
+  ): Promise<{ ok: true } | { ok: false; error: string }> {
+    if (this.busy) {
+      return { ok: false, error: "Ação já em andamento." };
+    }
+    const fala = this.current;
+    const target = fala?.preparedActions?.find((a) => a.id === actionId);
+    if (!fala || !target?.decisionToken) {
+      return { ok: false, error: "Nenhuma ação pronta para dispensar." };
+    }
+    this.busy = true;
+    try {
+      const res = await EsperandoVoceBridge.dismiss(
+        target.id,
+        target.decisionToken,
+      );
+      if (!res.ok) return { ok: false, error: res.error };
+      const remaining = (fala.preparedActions ?? []).filter(
+        (a) => a.id !== actionId,
+      );
+      fala.preparedActions = remaining.length > 0 ? remaining : undefined;
+      const nextPrimary = remaining[0];
+      if (nextPrimary) {
+        fala.actionId = nextPrimary.id;
+        fala.decisionToken = nextPrimary.decisionToken;
+        fala.confirmLabel = nextPrimary.actionLabel?.trim() || undefined;
+        fala.actionKind = nextPrimary.actionKind;
+      } else {
+        fala.actionId = undefined;
+        fala.decisionToken = undefined;
+        fala.confirmLabel = undefined;
+        fala.actionKind = undefined;
+        fala.actions = fala.actions.filter(
+          (a) => a !== "confirmarAcao" && a !== "perguntarLumen",
+        );
+      }
+      this.version++;
+      return { ok: true };
     } finally {
       this.busy = false;
     }
@@ -926,8 +1068,24 @@ class FalasController {
       const contexto = await this.lerContextoFecharDia();
       if (!contexto) return;
       const day = dayKey(now);
+      const sintese = await this.sintetizarBriefing(
+        "evening",
+        {
+          now,
+          events: contexto.ctx.tomorrowEvents ?? null,
+          tasks: contexto.tasks,
+          waiting: contexto.ctx.waiting ?? null,
+          waitingOther: contexto.ctx.waitingOther ?? null,
+          promises: contexto.ctx.promises ?? null,
+          mails: null,
+        },
+        now,
+      );
       // Sem nada aberto (tarefas ou compromissos extras) não há o que fechar: o dia só é marcado quando a fala aparece.
-      const fala = fecharDia(contexto.tasks, now, contexto.ctx);
+      const fala = fecharDia(contexto.tasks, now, {
+        ...contexto.ctx,
+        sintese,
+      });
       if (!fala) return;
       if ((await this.emSilencio()) || (await this.emSilencioOs())) return;
       window.setTimeout(() => {
@@ -1051,7 +1209,32 @@ class FalasController {
         events: weekEvents,
         now,
       });
-      const fala = falaBalancoSemanal(resumo);
+      const sintese = resumo.hasSignals
+        ? await this.sintetizarBriefing(
+            "weekly",
+            {
+              now,
+              events: weekEvents,
+              tasks: snap?.items ?? null,
+              waiting: board.ok
+                ? whatsappCards(board.value).filter(
+                    (c) => c.column === "precisa",
+                  )
+                : null,
+              promises: openPromises ?? null,
+              mails: null,
+              slippingTasks: resumo.slippingTasks,
+              balancoSemanal: {
+                completedCount: resumo.completedCount,
+                slippingCount: resumo.slippingTasks.length,
+                agingPromisesCount: resumo.agingPromises.length,
+                overloadedDays: resumo.overloadedDays,
+              },
+            },
+            now,
+          )
+        : null;
+      const fala = falaBalancoSemanal({ ...resumo, sintese });
       if (!fala) return;
       if ((await this.emSilencio()) || (await this.emSilencioOs())) return;
       window.setTimeout(() => {

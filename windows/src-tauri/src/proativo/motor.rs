@@ -33,6 +33,26 @@ const PROMISE_WINDOW_MS: i64 = 14 * DAY_MS;
 /// A leitura recua um pouco: uma mensagem pode entrar na cópia depois do instante em que foi enviada.
 const SCAN_OVERLAP_MS: i64 = 10 * 60_000;
 
+/// Sinal determinístico leve de conflito de agenda do dia (sem texto livre nem modelo).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CalendarConflictSignal {
+    /// Identificador opaco estável do conflito de horários.
+    pub id: String,
+    pub start_ms: i64,
+    pub end_ms: i64,
+}
+
+/// Sinal determinístico leve de tarefa derrapando (adiada 3 ou mais vezes, não recorrente).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SlippingTaskSignal {
+    pub task_id: String,
+    pub rollover_count: u32,
+    pub due_date: Option<String>,
+}
+
+/// Limiar mínimo de adiamentos para sinalizar uma tarefa derrapando no motor proativo.
+pub const SLIPPING_TASK_MIN_ROLLOVERS: u32 = 3;
+
 pub struct Env<'a> {
     pub now_ms: i64,
     pub zone: &'a str,
@@ -47,6 +67,10 @@ pub struct Env<'a> {
     pub tasks: &'a [TaskSample],
     /// Resumos leves em memória de execuções manuais de rotinas aprovadas sem horário.
     pub manual_runs: &'a [ManualRun],
+    /// Sinais determinísticos leves de conflitos de agenda do dia (sem modelo).
+    pub calendar_conflicts: &'a [CalendarConflictSignal],
+    /// Sinais determinísticos leves de tarefas adiadas repetidamente (sem modelo).
+    pub slipping_tasks: &'a [SlippingTaskSignal],
 }
 
 #[derive(Debug, Default)]
@@ -1211,7 +1235,9 @@ fn tick_with_policy_state_opt(
                 return politica::BlockKind::None;
             };
             if p.due.kind == Kind::Suggestion {
-                let sub = if p.due.key.starts_with("sug:agenda:") {
+                let sub = if p.due.key.starts_with("sug:agenda:")
+                    || p.due.key.starts_with("sug:conflito:")
+                {
                     "agenda"
                 } else {
                     "rotina"
@@ -1262,6 +1288,45 @@ pub fn tick_with_policy(
     )
 }
 
+/// Sinais determinísticos cruzados (sem modelo, sem E/S): conflitos de agenda do dia e tarefas
+/// derrapando (>= 3 adiamentos). Respeitam silêncio de sugestões e deduplicação por chave opaca.
+fn cross_channel_signals(state: &State, env: &Env, out: &mut Vec<Pending>) {
+    let today = day_string(env.now_ms, env.zone);
+    if !state.is_suggestion_muted("agenda") {
+        for conflict in env.calendar_conflicts {
+            let id = conflict.id.trim();
+            if id.is_empty()
+                || conflict.end_ms <= conflict.start_ms
+                || conflict.end_ms <= env.now_ms
+            {
+                continue;
+            }
+            let key = format!("sug:conflito:{today}:{}", hash_id("cf", id));
+            if !state.has_key(&key) {
+                out.push(pending(
+                    Kind::Suggestion,
+                    key,
+                    "",
+                    id,
+                    conflict.start_ms.min(env.now_ms),
+                ));
+            }
+        }
+    }
+    if !state.is_suggestion_muted("rotina") {
+        for task in env.slipping_tasks {
+            let id = task.task_id.trim();
+            if id.is_empty() || task.rollover_count < SLIPPING_TASK_MIN_ROLLOVERS {
+                continue;
+            }
+            let key = format!("sug:derrapando:{today}:{}", hash_id("st", id));
+            if !state.has_key(&key) {
+                out.push(pending(Kind::Suggestion, key, "", id, env.now_ms));
+            }
+        }
+    }
+}
+
 fn tick_core(
     store: Option<&Store>,
     state: &mut State,
@@ -1292,6 +1357,7 @@ fn tick_core(
         email_followups(snapshot, state, env, &mut devidos);
     }
     promises_due(state, env, &mut devidos);
+    cross_channel_signals(state, env, &mut devidos);
     if let Some(list) = env.proposals {
         suggestions(store, state, env, list, &mut devidos);
         state.suggest_ms = env.now_ms;
@@ -1477,6 +1543,8 @@ mod tests {
                 email_snapshot: None,
                 tasks: &[],
                 manual_runs: &[],
+                calendar_conflicts: &[],
+                slipping_tasks: &[],
             };
             tick_with_policy(
                 &self.store,
@@ -1501,6 +1569,8 @@ mod tests {
                 email_snapshot: None,
                 tasks: &[],
                 manual_runs: &[],
+                calendar_conflicts: &[],
+                slipping_tasks: &[],
             };
             tick_with_policy_state(&self.store, &mut self.state, &mut self.doser, &env, policy)
         }
@@ -2726,6 +2796,8 @@ mod tests {
             email_snapshot: None,
             tasks: &[],
             manual_runs: &[],
+            calendar_conflicts: &[],
+            slipping_tasks: &[],
         };
 
         let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
@@ -2774,6 +2846,8 @@ mod tests {
             email_snapshot: None,
             tasks: &[],
             manual_runs: &[],
+            calendar_conflicts: &[],
+            slipping_tasks: &[],
         };
 
         let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
@@ -2836,6 +2910,8 @@ mod tests {
             email_snapshot: Some(&snap),
             tasks: &[],
             manual_runs: &[],
+            calendar_conflicts: &[],
+            slipping_tasks: &[],
         };
         let out = tick_with_policy_state(&store, &mut state, &mut doser, &env, &policy);
         assert!(out.changed);
@@ -2938,6 +3014,8 @@ mod tests {
             email_snapshot: Some(&snap_after),
             tasks: &[],
             manual_runs: &[],
+            calendar_conflicts: &[],
+            slipping_tasks: &[],
         };
         let _ = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env2, &policy);
         assert_eq!(state.promises[0].state, PState::Done);
@@ -2971,6 +3049,8 @@ mod tests {
             email_snapshot: Some(&snap_muted),
             tasks: &[],
             manual_runs: &[],
+            calendar_conflicts: &[],
+            slipping_tasks: &[],
         };
         let out3 = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env3, &policy);
         assert_eq!(out3.count(), 0);
@@ -3085,6 +3165,8 @@ mod tests {
             email_snapshot: Some(&mail_snap),
             tasks: &tasks,
             manual_runs: &manual_runs,
+            calendar_conflicts: &[],
+            slipping_tasks: &[],
         };
         let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
         let keys: Vec<&str> = out.group.iter().map(|a| a.key.as_str()).collect();
@@ -3391,5 +3473,106 @@ mod tests {
             AState::Dismissed
         );
         assert!(!rig.state.has_key("sug:agenda:ev-new"));
+    }
+
+    #[test]
+    fn tick_core_emits_deterministic_calendar_conflict_and_slipping_task_signals_with_dedup_and_mute(
+    ) {
+        use crate::proativo::estado::{RuleKind, SuppressionRule};
+
+        let clock = FakeClock::at(2026, 12, 10, 9, 0);
+        let now = clock.now_ms();
+        let mut state = State::default();
+        let mut doser = Doser::default();
+        let policy = politica::PolicyState::default();
+
+        let conflicts = vec![
+            CalendarConflictSignal {
+                id: "cf-1030".into(),
+                start_ms: now + 90 * 60_000,
+                end_ms: now + 120 * 60_000,
+            },
+            // Conflito já encerrado é ignorado.
+            CalendarConflictSignal {
+                id: "cf-past".into(),
+                start_ms: now - 120 * 60_000,
+                end_ms: now - 60 * 60_000,
+            },
+        ];
+        let slipping = vec![
+            SlippingTaskSignal {
+                task_id: "t-slip".into(),
+                rollover_count: 3,
+                due_date: Some("2026-12-10".into()),
+            },
+            // Abaixo do limiar de 3 adiamentos é ignorada.
+            SlippingTaskSignal {
+                task_id: "t-ok".into(),
+                rollover_count: 2,
+                due_date: Some("2026-12-10".into()),
+            },
+        ];
+        let env = Env {
+            now_ms: now,
+            zone: ZONE,
+            quota: Status::Ok,
+            proposals: None,
+            auto_paused: false,
+            email_snapshot: None,
+            tasks: &[],
+            manual_runs: &[],
+            calendar_conflicts: &conflicts,
+            slipping_tasks: &slipping,
+        };
+        let out = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
+        assert!(out.urgent.is_empty(), "sinais cruzados nunca são urgentes");
+        assert_eq!(out.group.len(), 2);
+        assert!(out.group.iter().any(|a| a.key.starts_with("sug:conflito:")));
+        assert!(out
+            .group
+            .iter()
+            .any(|a| a.key.starts_with("sug:derrapando:")));
+
+        // Segundo ciclo com os mesmos sinais é deduplicado.
+        let out2 = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env, &policy);
+        assert_eq!(out2.count(), 0);
+
+        // Silenciar agenda/rotina bloqueia novos sinais de conflito/tarefa derrapando.
+        state.push_rule(SuppressionRule {
+            id: "r-mute-ag".into(),
+            kind: RuleKind::MuteSuggestionAgenda,
+            chat_id: String::new(),
+            at_ms: now,
+        });
+        state.push_rule(SuppressionRule {
+            id: "r-mute-rot".into(),
+            kind: RuleKind::MuteSuggestionRotina,
+            chat_id: String::new(),
+            at_ms: now,
+        });
+        let more_conflicts = vec![CalendarConflictSignal {
+            id: "cf-1400".into(),
+            start_ms: now + 300 * 60_000,
+            end_ms: now + 330 * 60_000,
+        }];
+        let more_slipping = vec![SlippingTaskSignal {
+            task_id: "t-slip-2".into(),
+            rollover_count: 4,
+            due_date: None,
+        }];
+        let env_muted = Env {
+            now_ms: now + 3 * HOUR_MS,
+            zone: ZONE,
+            quota: Status::Ok,
+            proposals: None,
+            auto_paused: false,
+            email_snapshot: None,
+            tasks: &[],
+            manual_runs: &[],
+            calendar_conflicts: &more_conflicts,
+            slipping_tasks: &more_slipping,
+        };
+        let out3 = tick_housekeeping_with_policy_state(&mut state, &mut doser, &env_muted, &policy);
+        assert_eq!(out3.count(), 0);
     }
 }
