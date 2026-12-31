@@ -42,10 +42,12 @@ pub struct NotesImportSummary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParsedImportFile {
     pub file_name: String,
+    pub file_stem: Option<String>,
     pub title: String,
     pub title_edited: bool,
     pub tags: Vec<String>,
     pub body: String,
+    pub wikilinks: Vec<String>,
     pub start_ms: u64,
     pub start_local: String,
 }
@@ -230,12 +232,23 @@ pub fn parse_markdown_content(
         .date
         .unwrap_or_else(|| (default_now_ms, default_local_stamp.to_string()));
 
+    let mut seen_links: HashSet<String> = HashSet::new();
+    let mut wikilinks: Vec<String> = Vec::new();
+    for token in super::wikilinks::extract_wikilinks(&body) {
+        let key = super::wikilinks::normalize_wikilink_key(&token.target);
+        if !key.is_empty() && seen_links.insert(key) {
+            wikilinks.push(token.target);
+        }
+    }
+
     Ok(ParsedImportFile {
         file_name,
+        file_stem: stem.map(ToString::to_string),
         title,
         title_edited,
         tags: frontmatter.tags,
         body,
+        wikilinks,
         start_ms,
         start_local,
     })
@@ -653,5 +666,31 @@ mod tests {
         assert!(should_trigger_import_auto_ai(3));
         assert!(!should_trigger_import_auto_ai(4));
         assert!(!should_trigger_import_auto_ai(10));
+    }
+
+    #[test]
+    fn parses_wikilinks_and_file_stem_while_skipping_code_blocks() {
+        let raw = "\
+---
+title: Planejamento Q4
+---
+Conecta com [[Arquitetura Sync]] e [[Roadmap Mobile|Mobile]] e ignora `[[Inline]]`.
+
+```md
+[[Bloco de Codigo]]
+```
+Repete [[arquitetura sync]] sem duplicar.";
+        let parsed = parse_markdown_content(
+            Path::new("planejamento-q4.md"),
+            raw,
+            1000,
+            "2026-12-28 14:30",
+        )
+        .expect("should parse markdown");
+        assert_eq!(parsed.file_stem.as_deref(), Some("planejamento-q4"));
+        assert_eq!(
+            parsed.wikilinks,
+            vec!["Arquitetura Sync".to_string(), "Roadmap Mobile".to_string()]
+        );
     }
 }

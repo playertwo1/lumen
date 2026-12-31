@@ -59,13 +59,10 @@ import {
 } from "../../core/tasks";
 import { userErrorText } from "../../core/user-error";
 import { t } from "../../i18n/runtime";
-import {
-  createModalHost,
-  isBlockedByOpenOverlay,
-  trapFocus,
-} from "../../views/a11y";
+import { isBlockedByOpenOverlay, trapFocus } from "../../views/a11y";
 import { clear, h, scrollableRegion } from "../../views/dom";
 import { createDraftRecoveryStrip, hubDrafts } from "../drafts";
+import { createResponsiveInspectorModal } from "../responsive-inspector-modal";
 import { createCalendarPopover, createClockPopover } from "../schedule-picker";
 import type { HubContext } from "../shell";
 import {
@@ -1794,7 +1791,7 @@ export async function tasksPage(
       pendingCaptureText = "";
       updateCaptureButtons();
     }
-    inspectorModalHost.deactivate({ restoreFocus: false });
+    inspectorModal.deactivate({ restoreFocus: false });
     renderInspector();
     renderList();
     if (returnKey?.kind === "capture" || (hadProposal && restoreFocus)) {
@@ -2376,7 +2373,7 @@ export async function tasksPage(
     if (!open) {
       draftTargetKey = null;
       activeDraft = null;
-      inspectorModalHost.deactivate({ restoreFocus: false });
+      inspectorModal.deactivate({ restoreFocus: false });
       return;
     }
 
@@ -2387,7 +2384,7 @@ export async function tasksPage(
         : [];
     inspectorSlot.append(...children);
 
-    syncInspectorModal(focusField);
+    inspectorModal.sync(focusField);
   }
 
   function openTaskInspector(taskId: string) {
@@ -3358,7 +3355,7 @@ export async function tasksPage(
         e.stopPropagation();
         e.stopImmediatePropagation?.();
         activeFieldsHandle.closePopover(true);
-      } else if (!inspectorModalHost.isActive()) {
+      } else if (!inspectorModal.isActive()) {
         e.preventDefault();
         closeInspector(true);
       }
@@ -3447,80 +3444,18 @@ export async function tasksPage(
     shortcutHintsBar,
   );
 
-  const getInertTargets = (): HTMLElement[] => {
-    const targets: HTMLElement[] = [
-      mainCol,
-      pageHeader,
-      captureCard,
-      shortcutHintsBar,
-    ];
-    let current: HTMLElement | null = tasksPageEl;
-    while (current?.parentElement) {
-      const parent: HTMLElement = current.parentElement;
-      for (const child of Array.from(parent.children)) {
-        if (child !== current && !child.hasAttribute("data-live-region")) {
-          targets.push(child as HTMLElement);
-        }
-      }
-      if (typeof document !== "undefined" && parent === document.body) break;
-      current = parent;
-    }
-    return targets;
-  };
-
-  const inspectorModalHost = createModalHost({
+  const inspectorModal = createResponsiveInspectorModal({
     container: inspectorSlot,
-    role: "dialog",
+    pageRoot: tasksPageEl,
+    baseInertTargets: [mainCol, pageHeader, captureCard, shortcutHintsBar],
     label: t("Task details"),
-    semanticsWhileActive: true,
-    getInertTargets,
+    isOpen: () => Boolean(draftProposal || editingId),
+    getInitialFocus: () =>
+      inspectorSlot.querySelector(".hub-input") as HTMLInputElement | null,
     shouldHandleEscape: () => !activeFieldsHandle?.hasOpenPopover(),
     onEscape: () => closeInspector(true),
+    isInsideInspector,
   });
-
-  const narrowQuery =
-    typeof window !== "undefined" && typeof window.matchMedia === "function"
-      ? window.matchMedia("(max-width: 980px)")
-      : null;
-  let isNarrow = Boolean(narrowQuery?.matches);
-
-  function syncInspectorModal(focusField: boolean) {
-    const open = !inspectorSlot.hidden && Boolean(draftProposal || editingId);
-    const firstInput = open
-      ? (inspectorSlot.querySelector(".hub-input") as HTMLInputElement | null)
-      : null;
-
-    if (open && isNarrow) {
-      if (!inspectorModalHost.isActive()) {
-        const activeEl =
-          typeof document !== "undefined"
-            ? (document.activeElement as HTMLElement | null)
-            : null;
-        const initialFocus = focusField
-          ? firstInput
-          : isInsideInspector(activeEl)
-            ? activeEl
-            : firstInput;
-        inspectorModalHost.activate({ initialFocus });
-      } else if (focusField) {
-        firstInput?.focus();
-      }
-      return;
-    }
-
-    if (inspectorModalHost.isActive()) {
-      inspectorModalHost.deactivate({ restoreFocus: false });
-    }
-    if (open && focusField) {
-      firstInput?.focus();
-    }
-  }
-
-  const onNarrowChange = (e: MediaQueryListEvent) => {
-    isNarrow = Boolean(e.matches);
-    syncInspectorModal(false);
-  };
-  narrowQuery?.addEventListener?.("change", onNarrowChange);
 
   clear(container);
   container.append(tasksPageEl);
@@ -3557,7 +3492,7 @@ export async function tasksPage(
 
     const overlayOpen = isOverlayOrPopoverOpen(
       activeFieldsHandle,
-      inspectorModalHost.isActive(),
+      inspectorModal.isActive(),
       mainCol,
     );
 
@@ -3733,8 +3668,7 @@ export async function tasksPage(
       hubDrafts.clear(TASKS_CAPTURE_DRAFT_KEY);
     }
     flushActiveEditDraft();
-    narrowQuery?.removeEventListener?.("change", onNarrowChange);
-    inspectorModalHost.deactivate({ restoreFocus: false });
+    inspectorModal.dispose();
     keyTarget?.removeEventListener?.(
       "keydown",
       onDocumentKeydown as EventListener,

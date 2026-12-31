@@ -239,3 +239,179 @@ test("drag and drop highlights the Anotador rail and forwards dropped paths to F
   assert.deepEqual(droppedPaths, ["C:\\temp\\vazio.md"]);
   assert.match(fixture.detail().textContent, /vazio\.md — arquivo vazio/);
 });
+
+test("importing Markdown while in Lixeira or Revisar switches sidebar to Todas and selects imported note", async (t) => {
+  const now = Date.now();
+  const trashedNote = {
+    id: "trash-1",
+    title: "Nota na lixeira",
+    titleEdited: true,
+    start: now - 120_000,
+    startLocal: "2026-07-14 09:00",
+    status: "ready",
+    speakers: [],
+    lines: [{ id: "l0", speaker: "me", start: 0, end: 0, text: "Excluída" }],
+    summary: null,
+    keyPoints: [],
+    todos: [],
+    review: "kept",
+    origin: "text",
+    tags: [],
+    deletedAt: now - 60_000,
+  };
+  const pendingNote = {
+    id: "rev-1",
+    title: "Nota para revisar",
+    titleEdited: true,
+    start: now - 90_000,
+    startLocal: "2026-07-14 10:00",
+    status: "ready",
+    speakers: [],
+    lines: [{ id: "l1", speaker: "me", start: 0, end: 0, text: "Pendente" }],
+    summary: null,
+    keyPoints: [],
+    todos: [],
+    review: "pending",
+    origin: "text",
+    tags: [],
+    deletedAt: null,
+  };
+  const importedFromTrash = {
+    id: "imp-trash",
+    title: "Importada da Lixeira",
+    titleEdited: true,
+    start: now,
+    startLocal: "2026-07-15 15:00",
+    status: "ready",
+    speakers: [],
+    lines: [{ id: "l2", speaker: "me", start: 0, end: 0, text: "Conteúdo 1" }],
+    summary: null,
+    keyPoints: [],
+    todos: [],
+    review: "kept",
+    origin: "import",
+    tags: [],
+    deletedAt: null,
+  };
+  const importedFromReview = {
+    id: "imp-review",
+    title: "Importada de Revisar",
+    titleEdited: true,
+    start: now + 1000,
+    startLocal: "2026-07-15 15:01",
+    status: "ready",
+    speakers: [],
+    lines: [{ id: "l3", speaker: "me", start: 0, end: 0, text: "Conteúdo 2" }],
+    summary: null,
+    keyPoints: [],
+    todos: [],
+    review: "kept",
+    origin: "import",
+    tags: [],
+    deletedAt: null,
+  };
+
+  t.mock.method(globalThis, "setInterval", () => 1);
+  t.mock.method(globalThis, "clearInterval", () => {});
+  const notes = [pendingNote, trashedNote];
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    if (cmd === "notes_list") {
+      return {
+        notes: notes.map((n) => ({
+          id: n.id,
+          title: n.title,
+          start: n.start,
+          startLocal: n.startLocal ?? "",
+          status: n.status,
+          summary: n.summary ?? null,
+          keyPoints: n.keyPoints ?? [],
+          todos: n.todos ?? [],
+          review: n.review ?? "pending",
+          origin: n.origin ?? "import",
+          tags: n.tags ?? [],
+          commentCount: n.comments?.length ?? 0,
+          deletedAt: n.deletedAt ?? null,
+        })),
+        recording: null,
+        working: [],
+      };
+    }
+    if (cmd === "notes_get") {
+      const found = notes.find((n) => n.id === args?.id) ?? null;
+      return {
+        note: found,
+        recording: null,
+        working: [],
+        linkedNotes: [],
+        backlinks: [],
+      };
+    }
+    return originalInvoke(cmd, args);
+  });
+
+  const page = root();
+  const ctx = {
+    hero: () => root(),
+    status: { models: { whisper: { state: "ready" }, whisperMb: 1066 } },
+  };
+  await notesPage(page, ctx);
+  t.after(() => ctx.onLeave?.());
+
+  const findBtn = (label) =>
+    page.find("button").find((b) => b.textContent === label);
+
+  // Starts in Revisar (1) because pendingNote is pending.
+  assert.equal(findBtn("Revisar (1)")?.getAttribute("aria-pressed"), "true");
+
+  // Import from Revisar -> switches to Todas and selects importedFromReview.
+  t.mock.method(FlowBridge, "importNotes", async () => {
+    notes.unshift(importedFromReview);
+    return {
+      imported: [
+        {
+          id: "imp-review",
+          title: "Importada de Revisar",
+          fileName: "rev.md",
+          tags: [],
+        },
+      ],
+      skipped: [],
+    };
+  });
+  page.querySelector(".notes-import-btn").fire("click");
+  await flush();
+  await flush();
+  assert.equal(findBtn("Todas")?.getAttribute("aria-pressed"), "true");
+  assert.match(
+    page.querySelector(".notes-doc-title")?.textContent ?? "",
+    /Importada de Revisar/,
+  );
+
+  // Switch to Lixeira (1) and import -> switches to Todas and selects importedFromTrash.
+  findBtn("Lixeira (1)").fire("click");
+  await flush();
+  assert.equal(findBtn("Lixeira (1)")?.getAttribute("aria-pressed"), "true");
+
+  t.mock.method(FlowBridge, "importNotes", async () => {
+    notes.unshift(importedFromTrash);
+    return {
+      imported: [
+        {
+          id: "imp-trash",
+          title: "Importada da Lixeira",
+          fileName: "trash.md",
+          tags: [],
+        },
+      ],
+      skipped: [],
+    };
+  });
+  page.querySelector(".notes-import-btn").fire("click");
+  await flush();
+  await flush();
+  assert.equal(findBtn("Todas")?.getAttribute("aria-pressed"), "true");
+  assert.match(
+    page.querySelector(".notes-doc-title")?.textContent ?? "",
+    /Importada da Lixeira/,
+  );
+});

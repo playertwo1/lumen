@@ -24,7 +24,7 @@ import { clear, h, setPressed, toggleButton } from "../../views/dom";
 import { glowCard } from "../hero";
 import {
   createDictationTestBox,
-  createMicTestControl,
+  createMicSelectorControl,
   focusDictationTestBox,
 } from "../mic-sandbox";
 import { createPrefsSaver } from "../prefs-save";
@@ -53,7 +53,6 @@ import {
   select,
   setContextualLabel,
   shortCount,
-  syncSelect,
   syncToggle,
   toggle,
 } from "../ui";
@@ -1280,36 +1279,8 @@ function setup(
   const ready = isDictationReady(status);
   let expanded = !ready || Boolean(opts.startExpanded);
 
-  const mics: [string, string][] = [
-    ["", t("System default")],
-    ...status.mics.map((m): [string, string] => [m.name, m.name]),
-  ];
-  if (status.prefs.mic && !mics.some(([id]) => id === status.prefs.mic)) {
-    mics.push([status.prefs.mic, status.prefs.mic]);
-  }
-  let selectedMic = status.prefs.mic;
   const prefsSaver = createPrefsSaver(ctx);
-  const micTest = createMicTestControl(ctx, () => selectedMic);
-  const micSelect = select(
-    mics,
-    status.prefs.mic,
-    (mic) => {
-      selectedMic = mic;
-      void prefsSaver.save({
-        change: (p) => {
-          p.mic = mic;
-        },
-        rollback: (p) => {
-          selectedMic = p.mic;
-          syncSelect(micSelect, p.mic);
-        },
-        onSuccess: (p) => micTest.restartIfTesting(p.mic),
-        errorMessage:
-          "Não foi possível salvar o microfone selecionado. Tente novamente.",
-      });
-    },
-    t("Microphone"),
-  );
+  const { micSelect, micTest } = createMicSelectorControl(ctx, { prefsSaver });
 
   const modelRow = row(
     "Whisper Large v3 Turbo",

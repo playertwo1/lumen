@@ -1751,6 +1751,75 @@ mod tests {
         assert!(query.contains("orçamento"));
     }
 
+    #[test]
+    fn generate_reply_and_execute_suppress_memoria_pessoal_in_private_mode() {
+        use crate::memoria::{Duracao, Memoria, Origem};
+
+        let item = Memoria {
+            id: "wa-priv-1".into(),
+            fonte: "hub".into(),
+            categoria: "contato".into(),
+            sujeito: "Carla Mendes".into(),
+            valor: "prefere mensagens objetivas".into(),
+            origem: Origem::Declarado,
+            duracao: Duracao::Temporaria,
+            criada_ms: 1_800_000_000_000,
+            valida_ate_ms: None,
+            certeza: 100,
+            sensivel: false,
+            ambigua: false,
+            confirmada: true,
+            correcao_explicita: false,
+            dias_distintos: 1,
+        };
+        let _cache = crate::memoria::hub::recall_cache_test_guard(vec![item]);
+        let mut privado = crate::avisos::silencio::privado_test_guard(false);
+
+        let mut m = msg("m1", false, "Pode enviar o orçamento hoje?", 10);
+        m.sender_name = "Carla Mendes".into();
+        let messages = vec![m];
+        let job = Job {
+            chat: A.into(),
+            messages: messages.clone(),
+            last_id: "m1".into(),
+            classify: false,
+        };
+
+        // Fora do modo privado: tanto resposta quanto resumo incluem `<memoria_pessoal>`.
+        let fake_reply_on = Fake::new(Some(70.0), None);
+        block_on(generate_reply(&fake_reply_on, &messages)).unwrap();
+        let reply_user_on = fake_reply_on.seen.lock().unwrap()[0].1.clone();
+        assert!(reply_user_on.contains("<memoria_pessoal>"));
+        assert!(reply_user_on.contains("prefere mensagens objetivas"));
+
+        let fake_summary_on = Fake::new(Some(70.0), None);
+        let _ = block_on(execute(&fake_summary_on, Engine::Claude, &job));
+        let summary_user_on = fake_summary_on.seen.lock().unwrap()[0].1.clone();
+        assert!(summary_user_on.contains("<memoria_pessoal>"));
+        assert!(summary_user_on.contains("prefere mensagens objetivas"));
+
+        // Em modo privado: nem resposta nem resumo incluem `<memoria_pessoal>`.
+        privado.set(true);
+        let fake_reply_priv = Fake::new(Some(70.0), None);
+        block_on(generate_reply(&fake_reply_priv, &messages)).unwrap();
+        let reply_user_priv = fake_reply_priv.seen.lock().unwrap()[0].1.clone();
+        assert!(!reply_user_priv.contains("<memoria_pessoal>"));
+        assert!(!reply_user_priv.contains("prefere mensagens objetivas"));
+
+        let fake_summary_priv = Fake::new(Some(70.0), None);
+        let _ = block_on(execute(&fake_summary_priv, Engine::Claude, &job));
+        let summary_user_priv = fake_summary_priv.seen.lock().unwrap()[0].1.clone();
+        assert!(!summary_user_priv.contains("<memoria_pessoal>"));
+        assert!(!summary_user_priv.contains("prefere mensagens objetivas"));
+
+        // Ao desligar o modo privado: volta a incluir `<memoria_pessoal>`.
+        privado.set(false);
+        let fake_reply_after = Fake::new(Some(70.0), None);
+        block_on(generate_reply(&fake_reply_after, &messages)).unwrap();
+        let reply_user_after = fake_reply_after.seen.lock().unwrap()[0].1.clone();
+        assert!(reply_user_after.contains("<memoria_pessoal>"));
+    }
+
     // ── J2.5: o rascunho do Lumen expira ──
 
     #[test]

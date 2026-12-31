@@ -2694,7 +2694,14 @@ pub fn emit_changed(app: &AppHandle) {
 /// Sincroniza ações preparadas derivadas sob demanda (e-mails e memória)
 /// sem disparar chamadas ao modelo nem timers em segundo plano.
 fn sync_live_sources(now: i64) {
-    for spec in crate::mail::quadro::prepared_action_specs(now) {
+    let email_specs = crate::mail::quadro::prepared_action_specs(now);
+    let active_email_reply_keys: std::collections::HashSet<String> = email_specs
+        .iter()
+        .filter(|s| s.idempotency_key.starts_with("email:reply:"))
+        .map(|s| s.idempotency_key.clone())
+        .collect();
+    global_store().reconcile_live_prefix("email:reply:", &active_email_reply_keys);
+    for spec in email_specs {
         let _ = global_store().propose(spec, now);
     }
     let memory_specs = crate::memoria::hub::prepared_memory_confirmation_specs(now);
@@ -6106,5 +6113,169 @@ mod tests {
         assert!(requires_active_followup(&email_open));
         assert!(requires_active_followup(&briefing_followup));
         assert!(!requires_active_followup(&promise_open));
+    }
+
+    #[test]
+    fn reconcile_email_reply_removes_stale_awaiting_and_preserves_newsletter_and_terminal() {
+        let store = PreparedActionStore::new();
+        let now = 1_700_000_000_000;
+
+        let make_email_reply = |id: &str, ttl_ms: Option<i64>| PreparedActionSpec {
+            idempotency_key: format!("email:reply:{id}"),
+            source: ActionSource::Email,
+            kind: PreparedActionKind::OpenMailDraft,
+            title: format!("E-mail de Ana ({id})"),
+            context: "Assunto sintético".to_string(),
+            action_label: "Abrir rascunho".to_string(),
+            quota_state: DraftQuotaState::Deterministic,
+            ttl_ms,
+            payload: PreparedPayload::OpenMailDraft {
+                mail_card_id: id.to_string(),
+                sender: "Ana Sintética".to_string(),
+                subject: "Assunto sintético".to_string(),
+                draft: Some("Olá, confirmo o recebimento.".to_string()),
+            },
+            policy_target: None,
+        };
+
+        let stale_reply = store
+            .propose(make_email_reply("mail-stale", None), now)
+            .expect("stale email reply");
+        let active_reply = store
+            .propose(make_email_reply("mail-active", Some(DRAFT_TTL_MS)), now + 1)
+            .expect("active email reply");
+        let confirmed_reply = store
+            .propose(
+                make_email_reply("mail-confirmed", Some(DRAFT_TTL_MS)),
+                now + 2,
+            )
+            .expect("confirmed email reply");
+        let denied_reply = store
+            .propose(make_email_reply("mail-denied", Some(DRAFT_TTL_MS)), now + 3)
+            .expect("denied email reply");
+        let expired_reply = store
+            .propose(make_email_reply("mail-expired", Some(100)), now + 4)
+            .expect("expired email reply");
+
+        let newsletter = store
+            .propose(
+                PreparedActionSpec {
+                    idempotency_key: "email:newsletter:nl-sintetico-1".to_string(),
+                    source: ActionSource::Email,
+                    kind: PreparedActionKind::NewsletterCleanup,
+                    title: "Limpar newsletter de Boletim".to_string(),
+                    context: "Boletim · Regra local".to_string(),
+                    action_label: "Limpar newsletters".to_string(),
+                    quota_state: DraftQuotaState::Deterministic,
+                    ttl_ms: None,
+                    payload: PreparedPayload::NewsletterCleanup {
+                        addresses: vec!["boletim@sintetico.test".to_string()],
+                        sender_count: 1,
+                        capability_summary: "Regra local de auto-arquivamento (desfazível)"
+                            .to_string(),
+                        top_senders: vec!["Boletim".to_string()],
+                    },
+                    policy_target: None,
+                },
+                now + 5,
+            )
+            .expect("newsletter card");
+
+        let confirmed_token = confirmed_reply
+            .decision_token
+            .clone()
+            .expect("confirmed token");
+        store
+            .claim_for_execution(&confirmed_reply.id, &confirmed_token, now + 10)
+            .expect("claim confirmed reply");
+        store
+            .finish_execution(
+                &confirmed_reply.id,
+                CardState::Confirmed,
+                "Rascunho aberto.".to_string(),
+                None,
+                now + 11,
+            )
+            .expect("finish confirmed reply");
+
+        let denied_token = denied_reply.decision_token.clone().expect("denied token");
+        store
+            .dismiss(&denied_reply.id, &denied_token, now + 12)
+            .expect("dismiss reply");
+
+        // Avança o relógio para expirar `expired_reply` antes de reconciliar.
+        let listed_before = store.list(now + 200);
+        assert!(listed_before
+            .iter()
+            .any(|c| c.id == expired_reply.id && c.state == CardState::Expired));
+
+        let active_keys: std::collections::HashSet<String> =
+            ["email:reply:mail-active".to_string()]
+                .into_iter()
+                .collect();
+        store.reconcile_live_prefix("email:reply:", &active_keys);
+
+        let remaining = store.list(now + 210);
+        assert!(
+            !remaining.iter().any(|c| c.id == stale_reply.id),
+            "cartão Awaiting obsoleto de email:reply: deve ser removido"
+        );
+        assert!(
+            remaining
+                .iter()
+                .any(|c| c.id == active_reply.id && c.state == CardState::Awaiting),
+            "cartão ativo de email:reply: deve permanecer"
+        );
+        assert!(
+            remaining
+                .iter()
+                .any(|c| c.id == newsletter.id && c.state == CardState::Awaiting),
+            "cartão email:newsletter:* deve permanecer intacto"
+        );
+        assert!(
+            remaining
+                .iter()
+                .any(|c| c.id == confirmed_reply.id && c.state == CardState::Confirmed),
+            "histórico Confirmed deve permanecer"
+        );
+        assert!(
+            store
+                .lock()
+                .items
+                .get(&denied_reply.id)
+                .is_some_and(|rec| rec.view.state == CardState::Denied),
+            "histórico Denied deve permanecer no store"
+        );
+        assert!(
+            remaining
+                .iter()
+                .any(|c| c.id == expired_reply.id && c.state == CardState::Expired),
+            "histórico Expired deve permanecer"
+        );
+    }
+
+    #[test]
+    fn sync_live_sources_reconciles_email_reply_before_propose() {
+        let codigo = include_str!("prepared_actions.rs");
+        let prod = codigo.split("mod tests {").next().unwrap_or(codigo);
+        let sync_fn = prod
+            .split("fn sync_live_sources(now: i64) {")
+            .nth(1)
+            .expect("sync_live_sources presente");
+        let body = sync_fn
+            .split("pub struct ExecuteOutcome")
+            .next()
+            .unwrap_or(sync_fn);
+
+        let email_reconcile = body
+            .find("reconcile_live_prefix(\"email:reply:\"")
+            .expect("sync_live_sources deve reconciliar email:reply:");
+        let email_propose = body
+            .find("for spec in email_specs")
+            .expect("sync_live_sources deve propor email_specs");
+        assert!(
+            email_reconcile < email_propose,
+            "reconciliação de email:reply: deve ocorrer antes de propor email_specs"
+        );
     }
 }

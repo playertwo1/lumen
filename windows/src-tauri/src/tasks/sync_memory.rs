@@ -80,6 +80,10 @@ impl MemoryEntrySyncStore {
         }
     }
 
+    pub fn reload_from_disk(&mut self) {
+        *self = Self::load_at(&self.dir);
+    }
+
     fn persist(&self) -> Result<(), String> {
         persist_json_state(&self.dir, MEMORY_SYNC_FILENAME, &self.state)
     }
@@ -187,7 +191,6 @@ impl MemoryEntrySyncStore {
         Ok(true)
     }
 
-    #[allow(dead_code)]
     pub fn active_entries(&self) -> Vec<SyncedMemoryEntry> {
         self.state
             .entries
@@ -225,6 +228,10 @@ impl EntityHandler for MemoryEntrySyncHandler {
 
     fn on_room_changed(&self, room: &str) -> Result<(), String> {
         self.store.lock().unwrap().on_room_changed(room)
+    }
+
+    fn reload_from_disk(&self) {
+        self.store.lock().unwrap().reload_from_disk();
     }
 }
 

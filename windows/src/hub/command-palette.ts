@@ -3,10 +3,16 @@
 // accessibility: role="dialog", aria-modal="true", focus trapping (trapFocus),
 // focus restoration on close, and screen-reader announcements (announce).
 
-import { Bridge, TasksBridge } from "../core/bridge";
+import { Bridge, QuicklinksBridge, TasksBridge } from "../core/bridge";
 import { FlowBridge, type FlowPrefs } from "../core/flow";
 import { KanbanBridge, type KanbanCard } from "../core/kanban";
-import { announce, statusBanner } from "../core/live-region";
+import {
+  announce,
+  fieldErrorSlot,
+  statusBanner,
+  type FieldErrorSlot,
+} from "../core/live-region";
+import { resolveQuicklinkTarget } from "../core/quicklinks";
 import {
   type Bindings,
   displayKeys,
@@ -124,7 +130,7 @@ interface SecondaryAction {
 
 const SCOPE_TABS: {
   id: PaletteScope;
-  prefix?: ">" | "#" | "@" | "/";
+  prefix?: ">" | "#" | "@" | "/" | "!";
   label: () => string;
 }[] = [
   { id: "all", label: () => t("All") },
@@ -132,6 +138,7 @@ const SCOPE_TABS: {
   { id: "tasks", prefix: "#", label: () => t("Tasks") },
   { id: "notes", prefix: "@", label: () => t("Annotations") },
   { id: "snippets", prefix: "/", label: () => t("Snippets") },
+  { id: "quicklinks", prefix: "!", label: () => "Quicklinks" },
 ];
 
 export function createCommandPalette(
@@ -150,6 +157,15 @@ export function createCommandPalette(
   let resultsEl: HTMLElement | null = null;
   let emptyEl: HTMLElement | null = null;
   let footerActionsBtnEl: HTMLButtonElement | null = null;
+  let footerTabHintEl: HTMLElement | null = null;
+  let argBadgeEl: HTMLElement | null = null;
+  let argLabelEl: HTMLElement | null = null;
+  let argPreviewWrapEl: HTMLElement | null = null;
+  let argPreviewTextEl: HTMLElement | null = null;
+  let argErrorSlot: FieldErrorSlot | null = null;
+  let activeQuicklinkPrompt: PaletteItem | null = null;
+  let suppressNextEscapeClose = false;
+  let savedSearchQuery = "";
   let actionsPopoverEl: HTMLElement | null = null;
   let actionsMenuItems: HTMLButtonElement[] = [];
   let actionsActiveIndex = 0;
@@ -187,7 +203,11 @@ export function createCommandPalette(
   function updateTabStates(effectiveScope: PaletteScope) {
     tablistHandle?.sync(effectiveScope);
     for (const [scopeId, btn] of tabButtons) {
-      btn.classList.toggle("active", scopeId === effectiveScope);
+      const isActive = scopeId === effectiveScope;
+      btn.classList.toggle("active", isActive);
+      if (isActive) {
+        btn.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      }
     }
   }
 
@@ -204,9 +224,18 @@ export function createCommandPalette(
       if (actBtn) actBtn.style.display = isSelected ? "" : "none";
     }
     const activeRow = renderedRows[selectedIndex]?.el ?? null;
+    const activeItem = renderedRows[selectedIndex]?.item ?? null;
     listboxHandle?.setActiveOption(activeRow);
     if (footerActionsBtnEl) {
-      footerActionsBtnEl.disabled = !activeRow;
+      footerActionsBtnEl.disabled =
+        !activeRow || activeQuicklinkPrompt !== null;
+    }
+    if (footerTabHintEl) {
+      const showTabHint =
+        activeQuicklinkPrompt === null &&
+        activeItem?.kind === "quicklink" &&
+        activeItem.hasQueryPlaceholder === true;
+      footerTabHintEl.style.display = showTabHint ? "" : "none";
     }
   }
 
@@ -245,6 +274,8 @@ export function createCommandPalette(
         return "shortcuts";
       case "toggle-dictation":
         return "dictation";
+      case "create-quicklink":
+        return "quicklinks";
       default:
         return item.page ?? null;
     }
@@ -283,11 +314,36 @@ export function createCommandPalette(
       });
     } else if (item.kind === "snippet") {
       actions.push({
-        id: "copy-snippet",
-        label: t("Copy snippet to clipboard"),
-        icon: "copy",
+        id: "paste-snippet",
+        label: "Colar trecho expandido",
+        icon: "bolt",
         shortcut: "Enter",
         run: () => executeItem(item),
+      });
+      actions.push({
+        id: "copy-snippet",
+        label: "Copiar texto expandido",
+        icon: "copy",
+        run: async () => {
+          close();
+          opts.index.recordRecent(item);
+          const text = item.snippetText ?? "";
+          try {
+            const res = await FlowBridge.expandSnippet(text, false);
+            if (!res || res.delivery === "failed") {
+              announce(t("Could not copy snippet"), {
+                politeness: "assertive",
+              });
+            } else {
+              announce(t("Snippet copied to clipboard"), {
+                politeness: "polite",
+              });
+            }
+          } catch {
+            announce(t("Could not copy snippet"), { politeness: "assertive" });
+          }
+          opts.index.invalidate();
+        },
       });
       actions.push({
         id: "edit-in-snippets",
@@ -372,6 +428,72 @@ export function createCommandPalette(
           await copyPlainText(item.title);
         },
       });
+    } else if (item.kind === "quicklink") {
+      actions.push({
+        id: "open-quicklink",
+        label: item.hasQueryPlaceholder ? "Abrir com busca" : "Abrir",
+        icon: item.icon,
+        shortcut: "Enter",
+        run: () => executeItem(item),
+      });
+      if (item.quicklinkTarget) {
+        const target = item.quicklinkTarget;
+        actions.push({
+          id: "copy-quicklink-target",
+          label: "Copiar destino",
+          icon: "copy",
+          run: async () => {
+            close();
+            await copyPlainText(target);
+          },
+        });
+      }
+      if (item.quicklinkId) {
+        const quicklinkId = item.quicklinkId;
+        actions.push({
+          id: "edit-quicklink",
+          label: "Editar quicklink",
+          icon: "pencil",
+          run: () => {
+            close();
+            opts.navigate("quicklinks", undefined, {
+              quicklinkId,
+              quicklinkMode: "edit",
+            });
+            announce("Editar quicklink", { politeness: "polite" });
+          },
+        });
+        actions.push({
+          id: "delete-quicklink",
+          label: "Excluir quicklink",
+          icon: "trash",
+          run: async () => {
+            closeActionsMenu(true);
+            try {
+              const deleted = await QuicklinksBridge.delete(quicklinkId);
+              if (deleted) {
+                opts.index.resetFrecency(item.id);
+                opts.index.invalidate();
+                await opts.index.ensureLoaded();
+                if (opened) {
+                  renderResults(false);
+                }
+                announce("Quicklink excluído.", { politeness: "polite" });
+              } else {
+                announce("Não foi possível excluir o quicklink.", {
+                  politeness: "assertive",
+                });
+              }
+            } catch (err) {
+              const msg =
+                err instanceof Error && err.message
+                  ? err.message
+                  : "Não foi possível excluir o quicklink.";
+              announce(msg, { politeness: "assertive" });
+            }
+          },
+        });
+      }
     } else if (item.kind === "github-repo") {
       actions.push({
         id: "open-github-repo",
@@ -614,7 +736,138 @@ export function createCommandPalette(
     actionsMenuItems[0]?.focus?.();
   }
 
+  function updateQuicklinkPreview() {
+    if (!activeQuicklinkPrompt || !argPreviewTextEl || !inputEl) return;
+    const rawTarget = activeQuicklinkPrompt.quicklinkTarget ?? "";
+    const queryVal = (inputEl.value ?? "").trim();
+    const preview = queryVal
+      ? resolveQuicklinkTarget(rawTarget, queryVal)
+      : rawTarget;
+    argPreviewTextEl.textContent = `Abre ${preview}`;
+  }
+
+  function enterQuicklinkPrompt(item: PaletteItem) {
+    if (!inputEl) return;
+    closeActionsMenu(false);
+    savedSearchQuery = inputEl.value ?? "";
+    activeQuicklinkPrompt = item;
+    argErrorSlot?.clear();
+
+    if (argBadgeEl) {
+      argBadgeEl.textContent = item.title;
+      argBadgeEl.hidden = false;
+      argBadgeEl.style.display = "";
+    }
+    if (argLabelEl) {
+      argLabelEl.hidden = false;
+      argLabelEl.style.display = "";
+    }
+    if (argPreviewWrapEl) {
+      argPreviewWrapEl.hidden = false;
+      argPreviewWrapEl.style.display = "";
+    }
+
+    inputEl.value = "";
+    inputEl.setAttribute("placeholder", `Digite o termo para ${item.title}`);
+    inputEl.setAttribute("aria-label", `Termo de busca para ${item.title}`);
+    if (clearBtnEl) clearBtnEl.style.display = "none";
+    if (footerActionsBtnEl) footerActionsBtnEl.disabled = true;
+    if (footerTabHintEl) footerTabHintEl.style.display = "none";
+
+    updateQuicklinkPreview();
+    inputEl.focus?.();
+    announce(
+      `Modo de busca: ${item.title}. Digite o termo e pressione Enter.`,
+      { politeness: "polite" },
+    );
+  }
+
+  function exitQuicklinkPrompt(restoreFocus = true) {
+    if (!activeQuicklinkPrompt) return;
+    activeQuicklinkPrompt = null;
+    argErrorSlot?.clear();
+
+    if (argBadgeEl) {
+      argBadgeEl.textContent = "";
+      argBadgeEl.hidden = true;
+      argBadgeEl.style.display = "none";
+    }
+    if (argLabelEl) {
+      argLabelEl.hidden = true;
+      argLabelEl.style.display = "none";
+    }
+    if (argPreviewWrapEl) {
+      argPreviewWrapEl.hidden = true;
+      argPreviewWrapEl.style.display = "none";
+    }
+    if (argPreviewTextEl) {
+      argPreviewTextEl.textContent = "";
+    }
+
+    if (inputEl) {
+      inputEl.value = savedSearchQuery;
+      const defaultLabel = t("Search commands, tasks, notes and snippets");
+      inputEl.setAttribute("placeholder", defaultLabel);
+      inputEl.setAttribute("aria-label", defaultLabel);
+    }
+    savedSearchQuery = "";
+    renderResults(false);
+    if (restoreFocus && opened) {
+      inputEl?.focus?.();
+      announce("Voltando para a busca da paleta.", { politeness: "polite" });
+    }
+  }
+
+  async function launchQuicklink(item: PaletteItem, queryArg?: string) {
+    if (!item.quicklinkId) return;
+    try {
+      await QuicklinksBridge.open(item.quicklinkId, queryArg ?? null);
+      opts.index.recordRecent(item);
+      close();
+      announce(`Abrindo ${item.title}.`, { politeness: "polite" });
+    } catch (err) {
+      const msg =
+        err instanceof Error && err.message
+          ? err.message
+          : "Não foi possível abrir este quicklink.";
+      if (opened && argErrorSlot && inputEl) {
+        argErrorSlot.show(msg, {
+          controls: inputEl,
+          focusFirst: true,
+          clearOnInput: true,
+        });
+      } else {
+        announce(msg, { politeness: "assertive" });
+      }
+    }
+  }
+
+  async function submitQuicklinkPrompt() {
+    if (!activeQuicklinkPrompt || !inputEl) return;
+    const trimmed = (inputEl.value ?? "").trim();
+    if (!trimmed) {
+      argErrorSlot?.show("Informe um termo para a busca.", {
+        controls: inputEl,
+        focusFirst: true,
+        clearOnInput: true,
+      });
+      return;
+    }
+    argErrorSlot?.clear();
+    await launchQuicklink(activeQuicklinkPrompt, trimmed);
+  }
+
   async function executeItem(item: PaletteItem) {
+    if (item.kind === "quicklink") {
+      if (item.hasQueryPlaceholder) {
+        enterQuicklinkPrompt(item);
+        return;
+      }
+      argErrorSlot?.clear();
+      await launchQuicklink(item);
+      return;
+    }
+
     close();
     opts.index.recordRecent(item);
 
@@ -686,9 +939,18 @@ export function createCommandPalette(
     if (item.kind === "snippet") {
       const text = item.snippetText ?? "";
       try {
-        const ok = await FlowBridge.copy(text);
-        if (ok === false) {
-          announce(t("Could not copy snippet"), { politeness: "assertive" });
+        const res = await FlowBridge.expandSnippet(text, true);
+        if (!res || res.delivery === "failed") {
+          const ok = await FlowBridge.copy(res?.text ?? text);
+          if (ok === false) {
+            announce(t("Could not copy snippet"), { politeness: "assertive" });
+          } else {
+            announce(t("Snippet copied to clipboard"), {
+              politeness: "polite",
+            });
+          }
+        } else if (res.delivery === "pasted") {
+          announce("Trecho expandido e colado", { politeness: "polite" });
         } else {
           announce(t("Snippet copied to clipboard"), { politeness: "polite" });
         }
@@ -779,6 +1041,10 @@ export function createCommandPalette(
         }
         case "open-onboarding": {
           opts.navigate("onboarding");
+          break;
+        }
+        case "create-quicklink": {
+          opts.navigate("quicklinks", undefined, { quicklinkMode: "create" });
           break;
         }
       }
@@ -902,6 +1168,19 @@ export function createCommandPalette(
           item.titleHighlights,
         );
 
+        const titleLine =
+          item.kind === "quicklink" && item.quicklinkAlias
+            ? h(
+                "div",
+                { class: "hub-palette-row-title-line" },
+                titleEl,
+                h("span", {
+                  class: "hub-palette-alias-badge",
+                  text: item.quicklinkAlias,
+                }),
+              )
+            : titleEl;
+
         const subtitleEl = h("div", {
           class: "hub-palette-row-subtitle",
         });
@@ -914,7 +1193,7 @@ export function createCommandPalette(
         const textWrap = h(
           "div",
           { class: "hub-palette-row-text" },
-          titleEl,
+          titleLine,
           subtitleEl,
         );
         const leftWrap = h(
@@ -1056,22 +1335,74 @@ export function createCommandPalette(
 
     clearBtn.addEventListener("click", () => {
       input.value = "";
-      renderResults(true);
+      if (activeQuicklinkPrompt) {
+        clearBtn.style.display = "none";
+        argErrorSlot?.clear();
+        updateQuicklinkPreview();
+      } else {
+        renderResults(true);
+      }
       input.focus();
     });
 
     const escKbd = h("kbd", { class: "hub-palette-kbd", text: "Esc" });
 
+    const argBadge = h("span", {
+      class: "hub-palette-arg-badge",
+      hidden: true,
+      style: "display:none",
+    });
+    argBadge.hidden = true;
+    argBadge.style.display = "none";
+    argBadgeEl = argBadge;
+
+    const argLabel = h("span", {
+      class: "hub-palette-arg-label",
+      "aria-hidden": "true",
+      text: "Busca",
+      hidden: true,
+      style: "display:none",
+    });
+    argLabel.hidden = true;
+    argLabel.style.display = "none";
+    argLabelEl = argLabel;
+
     const inputWrap = h(
       "div",
       { class: "hub-palette-input-wrap" },
       searchIcon,
+      argBadge,
+      argLabel,
       input,
       clearBtn,
       escKbd,
     );
 
+    const argPreviewText = h("p", { class: "hub-palette-arg-preview-text" });
+    argPreviewTextEl = argPreviewText;
+    const argPreviewWrap = h(
+      "div",
+      {
+        class: "hub-palette-arg-preview",
+        hidden: true,
+        style: "display:none",
+      },
+      argPreviewText,
+    );
+    argPreviewWrap.hidden = true;
+    argPreviewWrap.style.display = "none";
+    argPreviewWrapEl = argPreviewWrap;
+
+    argErrorSlot = fieldErrorSlot({
+      id: "hub-palette-arg-error",
+      class: "hub-palette-arg-error",
+      hideWhenEmpty: true,
+    });
+
     const selectScope = (scope: PaletteScope, focusInput: boolean) => {
+      if (activeQuicklinkPrompt) {
+        exitQuicklinkPrompt(false);
+      }
       activeScope = scope;
       // Strip leading scope prefix if user switches tab explicitly.
       const parsed = parsePaletteQuery(input.value ?? "", activeScope);
@@ -1121,6 +1452,8 @@ export function createCommandPalette(
       "div",
       { class: "hub-palette-header" },
       inputWrap,
+      argPreviewWrap,
+      argErrorSlot.el,
       tabsEl,
     );
 
@@ -1224,6 +1557,14 @@ export function createCommandPalette(
       openActionsMenu();
     });
 
+    const footerTabHint = h(
+      "span",
+      { class: "hub-palette-hint", style: "display:none" },
+      h("kbd", { class: "hub-palette-kbd sm", text: "Tab" }),
+      h("span", { text: "Editar busca" }),
+    );
+    footerTabHintEl = footerTabHint;
+
     const footerEl = h(
       "footer",
       { class: "hub-palette-footer" },
@@ -1242,11 +1583,12 @@ export function createCommandPalette(
           h("kbd", { class: "hub-palette-kbd sm", text: "Enter" }),
           h("span", { text: t("Execute") }),
         ),
+        footerTabHint,
         footerActionsBtn,
         h(
           "span",
           { class: "hub-palette-hint" },
-          h("kbd", { class: "hub-palette-kbd sm", text: "> # @ / :" }),
+          h("kbd", { class: "hub-palette-kbd sm", text: "> # @ / : !" }),
           h("span", { text: t("Filter") }),
         ),
       ),
@@ -1292,6 +1634,16 @@ export function createCommandPalette(
     });
 
     input.addEventListener("input", () => {
+      if (activeQuicklinkPrompt) {
+        if (clearBtnEl) {
+          clearBtnEl.style.display =
+            (input.value ?? "").length > 0 ? "" : "none";
+        }
+        argErrorSlot?.clear();
+        updateQuicklinkPreview();
+        return;
+      }
+      argErrorSlot?.clear();
       renderResults(true);
     });
 
@@ -1300,9 +1652,46 @@ export function createCommandPalette(
         if (e.key === "Escape") {
           e.preventDefault();
           e.stopPropagation();
+          e.stopImmediatePropagation?.();
           closeActionsMenu(true);
         }
         return;
+      }
+
+      if (activeQuicklinkPrompt) {
+        if (e.key === "Escape") {
+          e.preventDefault();
+          e.stopPropagation();
+          e.stopImmediatePropagation?.();
+          suppressNextEscapeClose = true;
+          exitQuicklinkPrompt(true);
+        } else if (e.key === "Enter" && !e.altKey && !e.ctrlKey && !e.metaKey) {
+          if (isButtonOrTabTarget(e.target)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          void submitQuicklinkPrompt();
+        }
+        return;
+      }
+
+      if (
+        e.key === "Tab" &&
+        !e.shiftKey &&
+        !e.altKey &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        (e.target === input || document.activeElement === input)
+      ) {
+        const active = renderedRows[selectedIndex];
+        if (
+          active?.item.kind === "quicklink" &&
+          active.item.hasQueryPlaceholder
+        ) {
+          e.preventDefault();
+          e.stopPropagation();
+          enterQuicklinkPrompt(active.item);
+          return;
+        }
       }
 
       if (e.key === "ArrowDown") {
@@ -1371,8 +1760,14 @@ export function createCommandPalette(
     untrap = trapFocus(scrim, {
       initialFocus: input,
       onEscape: () => {
+        if (suppressNextEscapeClose) {
+          suppressNextEscapeClose = false;
+          return;
+        }
         if (actionsOpen) {
           closeActionsMenu(true);
+        } else if (activeQuicklinkPrompt) {
+          exitQuicklinkPrompt(true);
         } else {
           close();
         }
@@ -1391,6 +1786,10 @@ export function createCommandPalette(
   function close() {
     if (!opened) return;
     closeActionsMenu(false);
+    activeQuicklinkPrompt = null;
+    savedSearchQuery = "";
+    argErrorSlot?.clear();
+    argErrorSlot = null;
     opened = false;
     clearAnnounceTimer();
     untrap?.();
@@ -1406,6 +1805,11 @@ export function createCommandPalette(
     resultsEl = null;
     emptyEl = null;
     footerActionsBtnEl = null;
+    footerTabHintEl = null;
+    argBadgeEl = null;
+    argLabelEl = null;
+    argPreviewWrapEl = null;
+    argPreviewTextEl = null;
     renderedRows = [];
     tabButtons.clear();
 

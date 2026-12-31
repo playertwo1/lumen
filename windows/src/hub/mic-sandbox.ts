@@ -5,8 +5,11 @@ import { onEvent } from "../core/bridge";
 import { FlowBridge } from "../core/flow";
 import { liveBannerSlot } from "../core/live-region";
 import { scrollIntoViewRespectingMotion } from "../core/motion";
+import { t } from "../i18n/runtime";
 import { h } from "../views/dom";
+import type { PrefsSaver } from "./prefs-save";
 import type { HubContext } from "./shell";
+import { type SelectLabel, select, syncSelect } from "./ui";
 
 export const MIC_METER_SEGMENTS = 14;
 export const ONBOARDING_MIC_TESTED_KEY = "lumen.hub.onboarding.micTested";
@@ -224,6 +227,74 @@ export function createMicTestControl(
       await start(mic);
     },
   };
+}
+
+export interface MicSelectorControlOptions {
+  prefsSaver: PrefsSaver;
+  label?: SelectLabel;
+  selectClass?: string;
+  onTested?: () => void;
+}
+
+export interface MicSelectorControl {
+  micSelect: HTMLSelectElement;
+  micTest: MicTestController;
+}
+
+const MIC_SAVE_ERROR =
+  "Não foi possível salvar o microfone selecionado. Tente novamente.";
+
+/**
+ * Paired microphone `<select>` picker + live level meter test control.
+ * Builds the device list (including a fallback entry for a disconnected saved
+ * device), persists `prefs.mic` via `prefsSaver`, rolls back on failure, and
+ * restarts an active level meter only after persistence succeeds.
+ */
+export function createMicSelectorControl(
+  ctx: HubContext,
+  options: MicSelectorControlOptions,
+): MicSelectorControl {
+  const {
+    prefsSaver,
+    label = t("Microphone"),
+    selectClass,
+    onTested,
+  } = options;
+  const status = ctx.status;
+  const mics: [string, string][] = [
+    ["", t("System default")],
+    ...status.mics.map((m): [string, string] => [m.name, m.name]),
+  ];
+  if (status.prefs.mic && !mics.some(([id]) => id === status.prefs.mic)) {
+    mics.push([status.prefs.mic, status.prefs.mic]);
+  }
+  let selectedMic = status.prefs.mic;
+  const micTest = createMicTestControl(ctx, () => selectedMic, onTested);
+  const micSelect = select(
+    mics,
+    status.prefs.mic,
+    (mic) => {
+      selectedMic = mic;
+      void prefsSaver.save({
+        change: (p) => {
+          p.mic = mic;
+        },
+        rollback: (p) => {
+          selectedMic = p.mic;
+          syncSelect(micSelect, p.mic);
+        },
+        onSuccess: (p) => micTest.restartIfTesting(p.mic),
+        errorMessage: MIC_SAVE_ERROR,
+      });
+    },
+    label,
+  );
+  if (selectClass) {
+    for (const cls of selectClass.split(/\s+/).filter(Boolean)) {
+      micSelect.classList.add(cls);
+    }
+  }
+  return { micSelect, micTest };
 }
 
 let testBoxSeq = 0;

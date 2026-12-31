@@ -34,7 +34,10 @@ import {
   shortcutRecorder,
   stopActiveShortcutRecorder,
 } from "../shortcut-recorder";
-import { createDictationTestBox, createMicTestControl } from "../mic-sandbox";
+import {
+  createDictationTestBox,
+  createMicSelectorControl,
+} from "../mic-sandbox";
 import { createPrefsSaver } from "../prefs-save";
 import type { HubContext } from "../shell";
 import { createPageSave } from "../save";
@@ -818,36 +821,12 @@ export async function flowSettingsPage(page: HTMLElement, ctx: HubContext) {
 
   // ── Microphone ──
   page.append(label(t("Microphone")));
-  const mics: [string, string][] = [
-    ["", t("System default")],
-    ...status.mics.map((m): [string, string] => [m.name, m.name]),
-  ];
-  if (prefs.mic && !mics.some(([id]) => id === prefs.mic))
-    mics.push([prefs.mic, prefs.mic]);
-  let selectedMic = prefs.mic;
-  const micTest = createMicTestControl(ctx, () => selectedMic);
+  const { micSelect, micTest } = createMicSelectorControl(ctx, {
+    prefsSaver,
+    label: { labelledByRow: true },
+  });
   const micKey = keyLabel(flowKeyId(prefs), status.platform);
   const dictationTest = createDictationTestBox(micKey);
-  const micSelect = select(
-    mics,
-    prefs.mic,
-    (mic) => {
-      selectedMic = mic;
-      void prefsSaver.save({
-        change: (p) => {
-          p.mic = mic;
-        },
-        rollback: (p) => {
-          selectedMic = p.mic;
-          syncSelect(micSelect, p.mic);
-        },
-        onSuccess: (p) => micTest.restartIfTesting(p.mic),
-        errorMessage:
-          "Não foi possível salvar o microfone selecionado. Tente novamente.",
-      });
-    },
-    { labelledByRow: true },
-  );
   const micCard = card(
     row(
       t("Microphone"),

@@ -86,6 +86,13 @@ impl Default for NoteCommentsSyncFileState {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum EnqueueCommentResult {
+    Enqueued,
+    Skipped,
+    ErrorRecorded,
+}
+
 pub struct NoteCommentSyncStore {
     sync_dir: PathBuf,
     notes_dir: PathBuf,
@@ -105,6 +112,10 @@ impl NoteCommentSyncStore {
             notes_dir,
             state,
         }
+    }
+
+    pub fn reload_from_disk(&mut self) {
+        *self = Self::load_at(self.sync_dir.clone(), self.notes_dir.clone());
     }
 
     pub fn persist(&self) -> Result<(), String> {
@@ -138,6 +149,11 @@ impl NoteCommentSyncStore {
     #[cfg(test)]
     pub fn tombstone(&self, comment_id: &str) -> Option<&NoteCommentTombstone> {
         self.state.tombstones.get(comment_id)
+    }
+
+    #[cfg(test)]
+    pub fn last_error(&self) -> Option<&str> {
+        self.state.last_error.as_deref()
     }
 
     /// Remove tombstones com mais de 90 dias (§9.3).
@@ -177,16 +193,15 @@ impl NoteCommentSyncStore {
         v11: &mut SyncV11Store,
         device_id: &str,
         now_ms: i64,
-    ) -> Result<bool, String> {
+    ) -> Result<EnqueueCommentResult, String> {
         if self.is_deleted(&comment.id) || self.has_known(&comment.id) {
-            return Ok(false);
+            return Ok(EnqueueCommentResult::Skipped);
         }
         let wire = match SyncNoteComment::from_local(comment, note_id, 1) {
             Ok(w) => w,
             Err(err) => {
                 self.state.last_error = Some(err.to_string());
-                self.persist()?;
-                return Ok(false);
+                return Ok(EnqueueCommentResult::ErrorRecorded);
             }
         };
         let payload = serde_json::to_value(&wire).map_err(|e| e.to_string())?;
@@ -203,16 +218,74 @@ impl NoteCommentSyncStore {
             payload,
             chunk: None,
         };
-        v11.enqueue_entity_envelopes(vec![envelope], now_ms)?;
+        v11.enqueue_entity_envelopes_in_memory(vec![envelope], now_ms);
         self.state.known_ids.insert(wire.id.clone());
         self.state
             .comment_notes
             .insert(wire.id, note_id.to_string());
-        Ok(true)
+        Ok(EnqueueCommentResult::Enqueued)
+    }
+
+    /// Versão em memória de `enqueue_existing_comments_for_notes`: retorna
+    /// `(enqueued, v11_dirty, self_dirty)`. O chamador deve persistir `v11` antes de `self`.
+    pub(crate) fn enqueue_existing_comments_for_notes_in_memory(
+        &mut self,
+        notes: &[Note],
+        note_sync: &NoteSyncStore,
+        v11: &mut SyncV11Store,
+        device_id: &str,
+        now_ms: i64,
+    ) -> Result<(usize, bool, bool), String> {
+        let mut enqueued = 0usize;
+        let mut self_dirty = false;
+        for note in notes {
+            if !note_sync.is_synced(&note.id) || note_sync.is_deleted(&note.id) {
+                continue;
+            }
+            for comment in &note.comments {
+                match self.enqueue_comment_inner(&note.id, comment, v11, device_id, now_ms)? {
+                    EnqueueCommentResult::Enqueued => {
+                        enqueued += 1;
+                        self_dirty = true;
+                    }
+                    EnqueueCommentResult::ErrorRecorded => {
+                        self_dirty = true;
+                    }
+                    EnqueueCommentResult::Skipped => {}
+                }
+            }
+        }
+        Ok((enqueued, enqueued > 0, self_dirty))
+    }
+
+    /// Enfileira os comentários existentes de um lote de notas já sincronizadas (§9.7),
+    /// persistindo `v11` e depois `self` uma única vez ao fim do lote.
+    /// Retorna quantos comentários foram enfileirados.
+    #[allow(dead_code)]
+    pub fn enqueue_existing_comments_for_notes(
+        &mut self,
+        notes: &[Note],
+        note_sync: &NoteSyncStore,
+        v11: &mut SyncV11Store,
+        device_id: &str,
+        now_ms: i64,
+    ) -> Result<usize, String> {
+        let (enqueued, v11_dirty, self_dirty) = self
+            .enqueue_existing_comments_for_notes_in_memory(
+                notes, note_sync, v11, device_id, now_ms,
+            )?;
+        if v11_dirty {
+            v11.persist()?;
+        }
+        if self_dirty {
+            self.persist()?;
+        }
+        Ok(enqueued)
     }
 
     /// Enfileira os comentários existentes de uma nota já sincronizada (§9.7).
     /// Retorna quantos comentários foram enfileirados.
+    #[allow(dead_code)]
     pub fn enqueue_existing_comments_for_note(
         &mut self,
         note: &Note,
@@ -221,19 +294,13 @@ impl NoteCommentSyncStore {
         device_id: &str,
         now_ms: i64,
     ) -> Result<usize, String> {
-        if !note_sync.is_synced(&note.id) || note_sync.is_deleted(&note.id) {
-            return Ok(0);
-        }
-        let mut enqueued = 0usize;
-        for comment in &note.comments {
-            if self.enqueue_comment_inner(&note.id, comment, v11, device_id, now_ms)? {
-                enqueued += 1;
-            }
-        }
-        if enqueued > 0 {
-            self.persist()?;
-        }
-        Ok(enqueued)
+        self.enqueue_existing_comments_for_notes(
+            std::slice::from_ref(note),
+            note_sync,
+            v11,
+            device_id,
+            now_ms,
+        )
     }
 
     /// Enfileira um comentário recém-criado no Lumen (`version: 1`), apenas se a nota
@@ -250,11 +317,18 @@ impl NoteCommentSyncStore {
         if !note_sync.is_synced(note_id) || note_sync.is_deleted(note_id) {
             return Ok(false);
         }
-        let queued = self.enqueue_comment_inner(note_id, comment, v11, device_id, now_ms)?;
-        if queued {
-            self.persist()?;
+        match self.enqueue_comment_inner(note_id, comment, v11, device_id, now_ms)? {
+            EnqueueCommentResult::Enqueued => {
+                v11.persist()?;
+                self.persist()?;
+                Ok(true)
+            }
+            EnqueueCommentResult::ErrorRecorded => {
+                self.persist()?;
+                Ok(false)
+            }
+            EnqueueCommentResult::Skipped => Ok(false),
         }
-        Ok(queued)
     }
 
     /// Enfileira a exclusão de um comentário (tombstone curto com `id`, `note_id`,
@@ -564,6 +638,10 @@ impl EntityHandler for NoteCommentSyncHandler {
             .lock()
             .map_err(|_| "falha ao acessar estado de comentários".to_string())?;
         store.apply_remote_envelope(envelope, &note_sync, now_ms)
+    }
+
+    fn reload_from_disk(&self) {
+        self.store.lock().unwrap().reload_from_disk();
     }
 }
 
@@ -990,6 +1068,8 @@ mod tests {
             .unwrap()
             .push(seal_env(&creds, &replay_env, 2));
 
+        let mut ts = TaskStore::load_at(sync_dir.clone());
+        let mut sync = SyncStore::load_at(sync_dir.clone());
         let outcome = run_sync_cycle_v11(
             &target,
             &creds,
@@ -997,12 +1077,7 @@ mod tests {
             &config,
             &registry,
             now_ms + 1_000,
-            |op| {
-                let mut ts = TaskStore::load_at(sync_dir.clone());
-                let mut sync = SyncStore::load_at(sync_dir.clone());
-                let mut v11_local = SyncV11Store::load_at(sync_dir.clone());
-                op(&mut ts, &mut sync, &mut v11_local)
-            },
+            |op| op(&mut ts, &mut sync, &mut v11),
         )
         .unwrap();
 
@@ -1376,5 +1451,121 @@ mod tests {
         assert_eq!(ids, vec!["cmt-from-phone"]);
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enqueue_existing_comments_for_notes_batches_persists_and_records_wire_errors() {
+        let dir_batch = temp_dir("comments-batch-parity");
+        let dir_single = temp_dir("comments-single-parity");
+        let now_ms: i64 = 1_766_232_000_000;
+
+        let mut notes: Vec<Note> = (0..50)
+            .map(|i| {
+                let comments: Vec<NoteComment> = (0..4)
+                    .map(|c| NoteComment {
+                        id: format!("cmt-{i:02}-{c}"),
+                        character_id: "user".to_string(),
+                        character_name: "Dono".to_string(),
+                        author_kind: "user".to_string(),
+                        content: format!("Comentario {c} da nota {i}"),
+                        reply_to_id: None,
+                        created_at: (now_ms - 10_000 + (i * 10 + c) as i64) as u64,
+                    })
+                    .collect();
+                make_note(
+                    &format!("note-c-{i:02}"),
+                    (now_ms - 86_400 * 1000) as u64,
+                    comments,
+                )
+            })
+            .collect();
+        // Adiciona um comentário inválido (`author_kind` desconhecido) na primeira nota para testar `last_error`.
+        notes[0].comments.push(NoteComment {
+            id: "cmt-invalid-author".to_string(),
+            character_id: "user".to_string(),
+            character_name: "Dono".to_string(),
+            author_kind: "invalid_author".to_string(),
+            content: "Invalido".to_string(),
+            reply_to_id: None,
+            created_at: now_ms as u64,
+        });
+
+        let mut v11_batch = SyncV11Store::load_at(dir_batch.clone());
+        let mut ns_batch = NoteSyncStore::load_at(dir_batch.clone());
+        let mut cs_batch =
+            NoteCommentSyncStore::load_at(dir_batch.clone(), dir_batch.join("notes"));
+        ns_batch
+            .queue_initial_sync(&notes, &mut v11_batch, "dev-pc-01", now_ms)
+            .unwrap();
+
+        let (count, stats) = super::super::sync_store_common::measure_persists(|| {
+            cs_batch
+                .enqueue_existing_comments_for_notes(
+                    &notes,
+                    &ns_batch,
+                    &mut v11_batch,
+                    "dev-pc-01",
+                    now_ms,
+                )
+                .unwrap()
+        });
+        assert_eq!(count, 200);
+        assert_eq!(
+            stats.writes_for(super::super::sync_v11::V11_SYNC_FILENAME),
+            1
+        );
+        assert_eq!(stats.writes_for(NOTE_COMMENTS_SYNC_FILENAME), 1);
+        assert_eq!(stats.total_writes, 2);
+
+        // Compara com enfileiramento comentário a comentário.
+        let mut v11_single = SyncV11Store::load_at(dir_single.clone());
+        let mut ns_single = NoteSyncStore::load_at(dir_single.clone());
+        let mut cs_single =
+            NoteCommentSyncStore::load_at(dir_single.clone(), dir_single.join("notes"));
+        ns_single
+            .queue_initial_sync(&notes, &mut v11_single, "dev-pc-01", now_ms)
+            .unwrap();
+        for note in &notes {
+            for comment in &note.comments {
+                let _ = cs_single
+                    .enqueue_comment_created(
+                        &note.id,
+                        comment,
+                        &ns_single,
+                        &mut v11_single,
+                        "dev-pc-01",
+                        now_ms,
+                    )
+                    .unwrap();
+            }
+        }
+
+        let cs_reloaded_batch =
+            NoteCommentSyncStore::load_at(dir_batch.clone(), dir_batch.join("notes"));
+        let cs_reloaded_single =
+            NoteCommentSyncStore::load_at(dir_single.clone(), dir_single.join("notes"));
+        assert_eq!(
+            cs_reloaded_batch.state.known_ids,
+            cs_reloaded_single.state.known_ids
+        );
+        assert_eq!(
+            cs_reloaded_batch.state.comment_notes,
+            cs_reloaded_single.state.comment_notes
+        );
+        assert!(cs_reloaded_batch.last_error().is_some());
+        assert_eq!(
+            cs_reloaded_batch.last_error(),
+            cs_reloaded_single.last_error()
+        );
+
+        let v11_reloaded_batch = SyncV11Store::load_at(dir_batch.clone());
+        let v11_reloaded_single = SyncV11Store::load_at(dir_single.clone());
+        assert_eq!(
+            v11_reloaded_batch.outbox().len(),
+            v11_reloaded_single.outbox().len()
+        );
+
+        let _ = fs::remove_dir_all(&dir_batch);
+        let _ = fs::remove_dir_all(&dir_single);
     }
 }

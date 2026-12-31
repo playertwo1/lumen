@@ -1050,3 +1050,386 @@ test("checkAdiadas mantém entrada e para a varredura quando host.alert devolve 
     Falas.current = null;
   }
 });
+
+test("checkBomDia, checkFecharDia e checkBalancoSemanal sintetizam destaques com até 4 ações preparadas", async () => {
+  const prevInvoke = internals.invoke;
+  const briefingCalls = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_em_silencio") return false;
+    if (cmd === "proativo_pode_avisar") {
+      return { allowed: true, resumeNotice: false, muted: false };
+    }
+    if (cmd === "avisos_quiet_state" || cmd === "quiet_state") {
+      return { locked: false, busy: null };
+    }
+    if (cmd === "tasks_state") {
+      return {
+        items: [
+          { ...tarefa("1", DAY), text: "Revisar minuta", rollover_count: 4 },
+        ],
+      };
+    }
+    if (cmd === "painel_board") {
+      return {
+        cards: [
+          {
+            id: "pr-1",
+            kind: "promessa",
+            title: "Enviar contrato",
+            column: "precisa",
+          },
+        ],
+      };
+    }
+    if (cmd === "notes_list") return { notes: [] };
+    if (cmd === "prepared_actions_list") return [];
+    if (cmd === "falas_briefing_sintetizar") {
+      briefingCalls.push(args);
+      return {
+        fim: "avisou",
+        destaques: [
+          `Síntese ${args.modo}: Revisar minuta foi adiada 4 vezes.`,
+          "Promessa Enviar contrato segue em aberto.",
+        ],
+        acoes: [
+          {
+            id: `pa-${args.modo}-1`,
+            decisionToken: `tok-${args.modo}-1`,
+            kind: "open_mail_draft",
+            actionLabel: "Cobrar",
+            title: "Cobrar contrato",
+            context: "Sem retorno.",
+            draftPreview: "Oi, conseguiu ver o contrato?",
+          },
+          {
+            id: `pa-${args.modo}-2`,
+            decisionToken: `tok-${args.modo}-2`,
+            kind: "create_task_proposal",
+            actionLabel: "Criar tarefa",
+            title: "Revisar minuta",
+            context: "Adiada 4 vezes.",
+            draftPreview: null,
+          },
+        ],
+      };
+    }
+    return prevInvoke(cmd, args);
+  };
+
+  try {
+    await Falas.checkBomDia(host, at(9));
+    mock.timers.tick(1500);
+    assert.equal(Falas.current?.kind, "bomDia");
+    assert.equal(
+      Falas.current?.lines[0],
+      "Síntese morning: Revisar minuta foi adiada 4 vezes.",
+    );
+    assert.equal(Falas.current?.preparedActions?.length, 2);
+    assert.ok(
+      briefingCalls.some(
+        (c) =>
+          c.modo === "morning" &&
+          String(c.contexto).includes(
+            "Tarefas adiadas: Revisar minuta (adiada 4x)",
+          ),
+      ),
+    );
+
+    Falas.aoSair();
+    Falas.current = null;
+    State.settings.falaFecharDia = true;
+    State.settings.falaFecharDiaHora = 18;
+    await Falas.checkFecharDia(host, at(19));
+    mock.timers.tick(1500);
+    assert.equal(Falas.current?.kind, "fecharDia");
+    assert.equal(
+      Falas.current?.lines[0],
+      "Síntese evening: Revisar minuta foi adiada 4 vezes.",
+    );
+    assert.equal(Falas.current?.preparedActions?.length, 2);
+
+    Falas.aoSair();
+    Falas.current = null;
+    State.settings.falaBalancoSemanal = true;
+    // Sexta, 11 de dezembro de 2026 às 19:00.
+    const sexta = new Date(2026, 11, 11, 19, 0);
+    await Falas.checkBalancoSemanal(host, sexta);
+    mock.timers.tick(1500);
+    assert.equal(Falas.current?.kind, "balancoSemanal");
+    assert.equal(
+      Falas.current?.lines[0],
+      "Síntese weekly: Revisar minuta foi adiada 4 vezes.",
+    );
+    assert.ok(
+      briefingCalls.some(
+        (c) =>
+          c.modo === "weekly" &&
+          String(c.contexto).includes("Balanço da semana:"),
+      ),
+    );
+  } finally {
+    internals.invoke = prevInvoke;
+  }
+});
+
+test("checkBomDia faz fallback determinístico limpo quando falas_briefing_sintetizar retorna sem_cota ou falha", async () => {
+  const prevInvoke = internals.invoke;
+  for (const resposta of [
+    { fim: "sem_cota", destaques: [], acoes: [] },
+    { fim: "sem_novidade", destaques: [], acoes: [] },
+    new Error("offline"),
+  ]) {
+    store.clear();
+    shown = [];
+    Falas.aoSair();
+    internals.invoke = async (cmd, args) => {
+      if (cmd === "proativo_em_silencio") return false;
+      if (cmd === "tasks_state") return { items: [tarefa("1", DAY)] };
+      if (cmd === "painel_board") return { cards: [] };
+      if (cmd === "notes_list") return { notes: [] };
+      if (cmd === "vigia_pauta_do_dia")
+        return { itens: [], indisponiveis: [], memoriaNotas: [] };
+      if (cmd === "prepared_actions_list") return [];
+      if (cmd === "falas_briefing_sintetizar") {
+        if (resposta instanceof Error) throw resposta;
+        return resposta;
+      }
+      return prevInvoke(cmd, args);
+    };
+
+    await Falas.checkBomDia(host, at(9));
+    mock.timers.tick(1500);
+    assert.equal(Falas.current?.kind, "bomDia");
+    assert.deepEqual(Falas.current?.lines, ["1 tarefa para hoje."]);
+  }
+  internals.invoke = prevInvoke;
+});
+
+test("confirmarAcao(actionId) e dispensarAcao(actionId) operam ações individuais em briefing multi-ação", async () => {
+  const prevInvoke = internals.invoke;
+  const executed = [];
+  const dismissed = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "prepared_actions_execute") {
+      executed.push(args);
+      return { ok: true, message: "Rascunho aberto." };
+    }
+    if (cmd === "prepared_actions_dismiss") {
+      dismissed.push(args);
+      return { id: args.id, state: "dismissed" };
+    }
+    return prevInvoke(cmd, args);
+  };
+
+  try {
+    Falas.current = {
+      kind: "bomDia",
+      title: "Bom dia!",
+      lines: ["Duas ações preparadas para hoje."],
+      actions: ["confirmarAcao", "perguntarLumen", "verDia", "depois"],
+      actionId: "pa-1",
+      decisionToken: "tok-1",
+      actionKind: "open_mail_draft",
+      confirmLabel: "Abrir rascunho",
+      preparedActions: [
+        {
+          id: "pa-1",
+          decisionToken: "tok-1",
+          actionKind: "open_mail_draft",
+          actionLabel: "Abrir rascunho",
+          title: "Cobrar cliente",
+        },
+        {
+          id: "pa-2",
+          decisionToken: "tok-2",
+          actionKind: "create_task_proposal",
+          actionLabel: "Criar tarefa",
+          title: "Revisar contrato",
+        },
+        {
+          id: "pa-3",
+          decisionToken: "tok-3",
+          actionKind: "open_whatsapp_draft",
+          actionLabel: "Responder",
+          title: "Responder Lia",
+        },
+      ],
+    };
+
+    // Confirmar proposta de tarefa específica abre tasks sem executar IPC de gravação.
+    const taskRes = await Falas.confirmarAcao("pa-2");
+    assert.deepEqual(taskRes, { ok: true, nextRoute: "tasks" });
+    assert.equal(executed.length, 0);
+
+    // Dispensar a primeira ação remove-a e promove a próxima ação principal.
+    const dismissRes = await Falas.dispensarAcao("pa-1");
+    assert.equal(dismissRes.ok, true);
+    assert.deepEqual(dismissed, [{ id: "pa-1", token: "tok-1" }]);
+    assert.deepEqual(
+      Falas.current?.preparedActions?.map((a) => a.id),
+      ["pa-2", "pa-3"],
+    );
+    assert.equal(Falas.current?.actionId, "pa-2");
+
+    // Confirmar a terceira ação envia o id e token exatos dela.
+    const execRes = await Falas.confirmarAcao("pa-3");
+    assert.equal(execRes.ok, true);
+    assert.deepEqual(executed, [{ id: "pa-3", token: "tok-3" }]);
+    assert.deepEqual(
+      Falas.current?.preparedActions?.map((a) => a.id),
+      ["pa-2"],
+    );
+  } finally {
+    internals.invoke = prevInvoke;
+    Falas.current = null;
+  }
+});
+
+test("checkInstrucoes e reidratarAdiada incluem cartões de e-mail abertos e e-mails não lidos restantes no retratoDoDia", async () => {
+  const prevInvoke = internals.invoke;
+  const prevMailIntegration = State.integrations.integration_mail;
+  const captured = [];
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "proativo_pode_avisar") {
+      return { allowed: true, resumeNotice: false };
+    }
+    if (cmd === "proativo_em_silencio" || cmd === "proativo_silencio_ativo") {
+      return false;
+    }
+    if (cmd === "avisos_quiet_state" || cmd === "quiet_state") {
+      return { locked: false, busy: null };
+    }
+    if (cmd === "tasks_state") return { items: [] };
+    if (cmd === "painel_board") {
+      return {
+        cards: [
+          {
+            id: "mail-1111222233334444",
+            kind: "email",
+            title: "Banco Ação",
+            summary: "Boleto vence amanhã",
+            column: "precisa",
+            mail: { sender: "Banco Ação", subject: "Fatura Disponível" },
+          },
+          {
+            id: "mail-5555666677778888",
+            kind: "email",
+            title: "Arquivo Antigo",
+            summary: "Já resolvido",
+            column: "feito",
+            mail: { sender: "Arquivo Antigo", subject: "Encerrado" },
+          },
+        ],
+      };
+    }
+    if (cmd === "notes_list") return { notes: [] };
+    if (cmd === "prepared_actions_list") return [];
+    if (cmd === "vigia_pauta_do_dia") {
+      return { itens: [], indisponiveis: [], memoriaNotas: [] };
+    }
+    if (cmd === "falas_instrucao_rodar") {
+      captured.push(String(args?.contexto ?? ""));
+      return { fim: "avisou", texto: "Há um e-mail importante." };
+    }
+    return prevInvoke(cmd, args);
+  };
+  try {
+    State.integrations.integration_mail = {
+      data: {
+        messages: [
+          {
+            senderName: "Banco Ação",
+            address: "banco@sintetico.test",
+            subject: "Fatura Disponível",
+            unread: true,
+            date: 2_000,
+          },
+          {
+            senderName: "Clara Mendes",
+            address: "clara@sintetico.test",
+            subject: "Proposta Atualizada",
+            unread: true,
+            date: 1_500,
+          },
+        ],
+      },
+    };
+    const testHost = { alert: () => true };
+    State.settings.falaInstrucoes = [
+      {
+        id: "inst-mail-1",
+        texto: "Avisar sobre e-mails importantes",
+        hora: 9,
+        minuto: 0,
+        diasUteis: false,
+        ligada: true,
+      },
+    ];
+    State.settings.falaCaladas = {};
+
+    // 1) Caminho principal: checkInstrucoes
+    await Falas.checkInstrucoes(testHost, new Date(2026, 11, 20, 9, 5, 0));
+    assert.equal(captured.length, 1);
+    assert.ok(
+      captured[0].includes(
+        "E-mails no quadro: Banco Ação: Fatura Disponível (Boleto vence amanhã)",
+      ),
+      "checkInstrucoes deve incluir cartão de e-mail aberto no retratoDoDia",
+    );
+    assert.ok(
+      !captured[0].includes("Arquivo Antigo"),
+      "cartão de e-mail na coluna feito não deve entrar no retratoDoDia",
+    );
+    assert.ok(
+      captured[0].includes(
+        "E-mails não lidos: Clara Mendes: Proposta Atualizada",
+      ),
+      "checkInstrucoes deve manter e-mails não lidos sem cartão no quadro",
+    );
+    assert.ok(
+      !captured[0]
+        .split("\n")
+        .find((l) => l.startsWith("E-mails não lidos:"))
+        ?.includes("Banco Ação"),
+      "e-mail já no quadro não deve duplicar na linha de e-mails não lidos",
+    );
+
+    // 2) Caminho re-hidratado: reidratarAdiada via checkAdiadas
+    Falas.aoSair();
+    localStorage.setItem(
+      "lumen.falas.adiadas",
+      JSON.stringify([
+        {
+          kind: "instrucao",
+          targetHash: "inst-mail-1",
+          untilMs: new Date(2026, 11, 20, 10, 0, 0).getTime(),
+          day: "2026-12-20",
+        },
+      ]),
+    );
+    await Falas.checkAdiadas(testHost, new Date(2026, 11, 20, 10, 5, 0));
+    assert.equal(captured.length, 2);
+    assert.ok(
+      captured[1].includes(
+        "E-mails no quadro: Banco Ação: Fatura Disponível (Boleto vence amanhã)",
+      ),
+      "reidratarAdiada deve incluir cartão de e-mail aberto no retratoDoDia",
+    );
+    assert.ok(
+      captured[1].includes(
+        "E-mails não lidos: Clara Mendes: Proposta Atualizada",
+      ),
+      "reidratarAdiada deve manter e-mails não lidos restantes",
+    );
+  } finally {
+    internals.invoke = prevInvoke;
+    if (prevMailIntegration === undefined) {
+      delete State.integrations.integration_mail;
+    } else {
+      State.integrations.integration_mail = prevMailIntegration;
+    }
+    State.settings.falaInstrucoes = [];
+    localStorage.removeItem("lumen.falas.adiadas");
+    Falas.current = null;
+  }
+});

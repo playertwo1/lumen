@@ -89,6 +89,10 @@ export interface FlowPrefs {
   keepDictatedCopied?: boolean;
   /** Automatic selection-aware Command Mode on the Flow hotkey. */
   commandMode?: boolean;
+  /** Global toggle for system-wide keyboard snippet auto-expansion. */
+  autoExpandSnippets?: boolean;
+  /** Process IDs or names where keyboard snippet auto-expansion is paused. */
+  excludedExpansionApps?: string[];
   /** The pill's command buttons, by id and in order; null shows them all. */
   commandButtons: string[] | null;
   /** The dictation model. */
@@ -174,6 +178,16 @@ export interface Snippet {
   trigger: string;
   text: string;
   mode?: SnippetMode;
+  /** Optional keyboard keyword for system-wide auto-expansion (e.g. "!sig"). */
+  keyword?: string | null;
+  /** When true, typing `keyword` in any desktop app expands the snippet inline. */
+  autoExpand?: boolean;
+}
+
+export interface ExpandedSnippetResult {
+  text: string;
+  cursorBack: number;
+  delivery: "pasted" | "copied" | "failed";
 }
 
 export interface AppStyle {
@@ -660,106 +674,116 @@ export const CommandButtons = {
     call<{ ok: boolean; text: string }>("mochi_button_run", { id }),
 };
 
+const flowCall = <T>(cmd: string, args?: Record<string, unknown>) =>
+  call<T>(`flow_${cmd}`, args);
+const flowCallOrThrow = <T>(cmd: string, args?: Record<string, unknown>) =>
+  callOrThrow<T>(`flow_${cmd}`, args);
+const notesCall = <T>(cmd: string, args?: Record<string, unknown>) =>
+  call<T>(`notes_${cmd}`, args);
+const notesCallOrThrow = <T>(cmd: string, args?: Record<string, unknown>) =>
+  callOrThrow<T>(`notes_${cmd}`, args);
+
 export const FlowBridge = {
-  status: () => call<FlowStatus>("flow_status"),
+  status: () => flowCall<FlowStatus>("status"),
   /** The Coucou window is on screen (shown, not minimised); `hub-visible` tells when it changes. */
   hubShown: () => call<boolean>("hub_shown"),
-  setPrefs: (prefs: FlowPrefs) =>
-    callOrThrow<void>("flow_set_prefs", { prefs }),
-  history: () => call<FlowEntry[]>("flow_history"),
-  deleteEntry: (id: string) => callOrThrow<void>("flow_delete", { id }),
+  setPrefs: (prefs: FlowPrefs) => flowCallOrThrow<void>("set_prefs", { prefs }),
+  history: () => flowCall<FlowEntry[]>("history"),
+  deleteEntry: (id: string) => flowCallOrThrow<void>("delete", { id }),
   restoreEntry: (entry: FlowEntry) =>
-    callOrThrow<void>("flow_restore_entry", { entry }),
-  purgeEntryAudio: (id: string) => call<void>("flow_purge_entry_audio", { id }),
-  entryAudio: (id: string) => callOrThrow<string>("flow_entry_audio", { id }),
+    flowCallOrThrow<void>("restore_entry", { entry }),
+  purgeEntryAudio: (id: string) => flowCall<void>("purge_entry_audio", { id }),
+  entryAudio: (id: string) => flowCallOrThrow<string>("entry_audio", { id }),
   retranscribeEntry: (
     id: string,
     opts?: { profile?: SpeechModel; style?: Style },
   ) =>
-    callOrThrow<FlowEntry>("flow_retranscribe_entry", {
+    flowCallOrThrow<FlowEntry>("retranscribe_entry", {
       id,
       profile: opts?.profile ?? null,
       style: opts?.style ?? null,
     }),
   clear: (everything: boolean) =>
-    callOrThrow<void>("flow_clear", { everything }),
-  stats: () => call<FlowStats>("flow_stats"),
+    flowCallOrThrow<void>("clear", { everything }),
+  stats: () => flowCall<FlowStats>("stats"),
   words: () =>
-    call<{ words: string[]; replacements: Replacement[] }>("flow_words"),
+    flowCall<{ words: string[]; replacements: Replacement[] }>("words"),
   setWords: (words: { words: string[]; replacements: Replacement[] }) =>
-    callOrThrow<void>("flow_set_words", { words }),
-  snippets: () => call<Snippet[]>("flow_snippets"),
+    flowCallOrThrow<void>("set_words", { words }),
+  snippets: () => flowCall<Snippet[]>("snippets"),
   setSnippets: (snippets: Snippet[]) =>
-    callOrThrow<void>("flow_set_snippets", { snippets }),
-  styles: () => call<AppStyle[]>("flow_styles"),
+    flowCallOrThrow<void>("set_snippets", { snippets }),
+  styles: () => flowCall<AppStyle[]>("styles"),
   setStyles: (styles: AppStyle[]) =>
-    callOrThrow<void>("flow_set_styles", { styles }),
-  modesList: () => call<DictationMode[]>("flow_modes_list"),
+    flowCallOrThrow<void>("set_styles", { styles }),
+  modesList: () => flowCall<DictationMode[]>("modes_list"),
   modeSave: (mode: DictationMode) =>
-    callOrThrow<DictationMode>("flow_mode_save", { mode }),
-  modeDelete: (id: string) => callOrThrow<void>("flow_mode_delete", { id }),
+    flowCallOrThrow<DictationMode>("mode_save", { mode }),
+  modeDelete: (id: string) => flowCallOrThrow<void>("mode_delete", { id }),
   modeTest: (sample: string, mode: DictationMode) =>
-    callOrThrow<string>("flow_mode_test", { sample, mode }),
+    flowCallOrThrow<string>("mode_test", { sample, mode }),
   exportAssets: (kind: FlowAssetKind, format?: "csv" | "json") =>
-    callOrThrow<FlowExportResult | null>("flow_export_assets", {
+    flowCallOrThrow<FlowExportResult | null>("export_assets", {
       kind,
       format: format ?? null,
     }),
   previewImport: (kind: FlowAssetKind) =>
-    callOrThrow<FlowImportPreview | null>("flow_preview_import", { kind }),
+    flowCallOrThrow<FlowImportPreview | null>("preview_import", { kind }),
   applyImport: (
     kind: FlowAssetKind,
     resolution: ConflictResolution,
     previewId?: string | null,
   ) =>
-    callOrThrow<FlowImportApplied>("flow_apply_import", {
+    flowCallOrThrow<FlowImportApplied>("apply_import", {
       kind,
       resolution,
       previewId: previewId ?? null,
     }),
-  cancelImport: () => callOrThrow<void>("flow_cancel_import"),
-  runningApps: () => call<{ id: string; name: string }[]>("flow_running_apps"),
-  copy: (text: string) => call<boolean>("flow_copy", { text }),
-  pasteAgain: () => call<void>("flow_paste_again"),
+  cancelImport: () => flowCallOrThrow<void>("cancel_import"),
+  runningApps: () => flowCall<{ id: string; name: string }[]>("running_apps"),
+  copy: (text: string) => flowCall<boolean>("copy", { text }),
+  expandSnippet: (text: string, paste = true) =>
+    flowCall<ExpandedSnippetResult>("expand_snippet", { text, paste }),
+  pasteAgain: () => flowCall<void>("paste_again"),
   /** The message to show when this cancel key clashes with another shortcut; null when it is fine. */
   checkCancelKey: (code: string) =>
-    call<string | null>("flow_check_cancel_key", { code }),
+    flowCall<string | null>("check_cancel_key", { code }),
   /** Starts a local-only microphone level test streaming `flow-bands` to the Hub. */
   startMicTest: (mic?: string | null) =>
-    callOrThrow<void>("flow_mic_test_start", { mic: mic ?? null }),
+    flowCallOrThrow<void>("mic_test_start", { mic: mic ?? null }),
   /** Stops any active microphone level test. */
-  stopMicTest: () => call<void>("flow_mic_test_stop"),
+  stopMicTest: () => flowCall<void>("mic_test_stop"),
   download: (model: SpeechModelWeights = "whisper") =>
-    call<void>("flow_models_download", { model }),
+    flowCall<void>("models_download", { model }),
   removeModels: (model: SpeechModelWeights = "whisper") =>
-    call<void>("flow_models_remove", { model }),
+    flowCall<void>("models_remove", { model }),
   /** Stops the download under way; its partial file stays, to resume later. */
-  cancelDownload: () => call<void>("flow_models_cancel"),
+  cancelDownload: () => flowCall<void>("models_cancel"),
   /** Copyable text about the last failed download (no secrets, no paths); null when there is none. */
-  modelsDiagnostic: () => call<string | null>("flow_models_diagnostic"),
+  modelsDiagnostic: () => flowCall<string | null>("models_diagnostic"),
   /** Privacy-safe numeric dictation telemetry summary for clipboard sharing. */
-  dictationDiagnostic: () => call<string | null>("flow_dictation_diagnostic"),
+  dictationDiagnostic: () => flowCall<string | null>("dictation_diagnostic"),
 
-  notes: () => call<NotesState>("notes_state"),
-  notesList: () => call<NotesList>("notes_list"),
-  notesListOrThrow: () => callOrThrow<NotesList>("notes_list"),
-  note: (id: string) => call<NoteSnapshot>("notes_get", { id }),
-  noteOrThrow: (id: string) => callOrThrow<NoteSnapshot>("notes_get", { id }),
+  notes: () => notesCall<NotesState>("state"),
+  notesList: () => notesCall<NotesList>("list"),
+  notesListOrThrow: () => notesCallOrThrow<NotesList>("list"),
+  note: (id: string) => notesCall<NoteSnapshot>("get", { id }),
+  noteOrThrow: (id: string) => notesCallOrThrow<NoteSnapshot>("get", { id }),
   searchNotes: (input: NotesSearchQuery) =>
-    call<NoteSearchHit[]>("notes_search", { input }),
+    notesCall<NoteSearchHit[]>("search", { input }),
   startNote: (mode: CaptureMode = "idea") =>
-    callOrThrow<string>("notes_start", { mode }),
-  stopNote: () => call<void>("notes_stop"),
+    notesCallOrThrow<string>("start", { mode }),
+  stopNote: () => notesCall<void>("stop"),
   createTextNote: (title: string | null, text: string) =>
-    callOrThrow<Note>("notes_create_text", { title, text }),
+    notesCallOrThrow<Note>("create_text", { title, text }),
   addNoteComment: (id: string, content: string, replyToId?: string | null) =>
-    callOrThrow<Note>("notes_add_comment", {
+    notesCallOrThrow<Note>("add_comment", {
       id,
       content,
       replyToId: replyToId ?? null,
     }),
   generateNoteComments: (id: string) =>
-    callOrThrow<void>("notes_generate_comments", { id }),
+    notesCallOrThrow<void>("generate_comments", { id }),
   personasState: () => call<PersonasState>("personas_state"),
   importPersonas: (raw: string) =>
     callOrThrow<PersonasState>("personas_import", { raw }),
@@ -781,24 +805,24 @@ export const FlowBridge = {
       maxCommentCharacters,
     }),
   renameNote: (id: string, title: string) =>
-    callOrThrow<void>("notes_rename", { id, title }),
+    notesCallOrThrow<void>("rename", { id, title }),
   linkNote: (sourceId: string, targetId: string) =>
-    callOrThrow<Note>("notes_link", { sourceId, targetId }),
+    notesCallOrThrow<Note>("link", { sourceId, targetId }),
   unlinkNote: (sourceId: string, targetId: string) =>
-    callOrThrow<Note>("notes_unlink", { sourceId, targetId }),
+    notesCallOrThrow<Note>("unlink", { sourceId, targetId }),
   renameSpeaker: (id: string, speaker: string, name: string) =>
-    call<void>("notes_rename_speaker", { id, speaker, name }),
+    notesCallOrThrow<void>("rename_speaker", { id, speaker, name }),
   updateNoteSummary: (id: string, summary: string) =>
-    callOrThrow<Note>("notes_update_summary", { id, summary }),
+    notesCallOrThrow<Note>("update_summary", { id, summary }),
   updateNoteKeyPoints: (id: string, keyPoints: string[]) =>
-    callOrThrow<Note>("notes_update_key_points", { id, keyPoints }),
+    notesCallOrThrow<Note>("update_key_points", { id, keyPoints }),
   addNoteTodo: (
     id: string,
     text: string,
     owner?: string | null,
     due?: string | null,
   ) =>
-    callOrThrow<Note>("notes_add_todo", {
+    notesCallOrThrow<Note>("add_todo", {
       id,
       text,
       owner: owner ?? null,
@@ -811,7 +835,7 @@ export const FlowBridge = {
     owner?: string | null,
     due?: string | null,
   ) =>
-    callOrThrow<Note>("notes_update_todo", {
+    notesCallOrThrow<Note>("update_todo", {
       id,
       todoId,
       text,
@@ -819,47 +843,46 @@ export const FlowBridge = {
       due: due ?? null,
     }),
   deleteNoteTodo: (id: string, todoId: string) =>
-    callOrThrow<Note>("notes_delete_todo", { id, todoId }),
+    notesCallOrThrow<Note>("delete_todo", { id, todoId }),
   updateNoteLine: (id: string, lineId: string, text: string) =>
-    callOrThrow<Note>("notes_update_line", { id, lineId, text }),
-  listNoteTemplates: () => call<SummaryTemplate[]>("notes_templates_list"),
+    notesCallOrThrow<Note>("update_line", { id, lineId, text }),
+  listNoteTemplates: () => notesCall<SummaryTemplate[]>("templates_list"),
   saveNoteTemplate: (template: SummaryTemplateInput) =>
-    callOrThrow<SummaryTemplate[]>("notes_templates_save", { template }),
+    notesCallOrThrow<SummaryTemplate[]>("templates_save", { template }),
   deleteNoteTemplate: (id: string) =>
-    callOrThrow<SummaryTemplate[]>("notes_templates_delete", { id }),
+    notesCallOrThrow<SummaryTemplate[]>("templates_delete", { id }),
   toggleTodo: (id: string, todo: string) =>
-    call<void>("notes_toggle_todo", { id, todo }),
+    notesCallOrThrow<void>("toggle_todo", { id, todo }),
   convertTodoToTask: (id: string, todo: string) =>
-    callOrThrow<Note>("notes_virar_tarefa", { id, todo }),
+    notesCallOrThrow<Note>("virar_tarefa", { id, todo }),
   setNoteReview: (id: string, action: ReviewAction) =>
-    callOrThrow<Note>("notes_set_review", { id, action }),
+    notesCallOrThrow<Note>("set_review", { id, action }),
   noteToTask: (id: string, title: string) =>
-    callOrThrow<Note>("notes_to_task", { id, title }),
-  deleteNote: (id: string) => callOrThrow<void>("notes_delete", { id }),
-  restoreNote: (id: string) => callOrThrow<Note>("notes_restore", { id }),
-  purgeNote: (id: string) => callOrThrow<void>("notes_purge", { id }),
-  emptyNoteTrash: () => callOrThrow<number>("notes_empty_trash"),
+    notesCallOrThrow<Note>("to_task", { id, title }),
+  deleteNote: (id: string) => notesCallOrThrow<void>("delete", { id }),
+  restoreNote: (id: string) => notesCallOrThrow<Note>("restore", { id }),
+  purgeNote: (id: string) => notesCallOrThrow<void>("purge", { id }),
+  emptyNoteTrash: () => notesCallOrThrow<number>("empty_trash"),
   deleteNoteComment: (id: string, commentId: string) =>
-    callOrThrow<Note>("notes_delete_comment", { id, commentId }),
+    notesCallOrThrow<Note>("delete_comment", { id, commentId }),
   notesOlderSyncStatus: () =>
-    call<NotesOlderSyncStatus>("notes_sync_older_status"),
-  enqueueOlderNotes: () => callOrThrow<number>("notes_enqueue_older_notes"),
+    notesCall<NotesOlderSyncStatus>("sync_older_status"),
+  enqueueOlderNotes: () => notesCallOrThrow<number>("enqueue_older_notes"),
   summarize: (
     id: string,
     templateId?: string | null,
     customInstruction?: string | null,
   ) =>
-    call<void>("notes_summarize", {
+    notesCall<void>("summarize", {
       id,
       templateId: templateId ?? null,
       customInstruction: customInstruction ?? null,
     }),
-  retryNote: (id: string) => call<void>("notes_retry", { id }),
-  markdown: (id: string) => call<string>("notes_markdown", { id }),
-  exportNote: (id: string) =>
-    callOrThrow<string | null>("notes_export", { id }),
+  retryNote: (id: string) => notesCall<void>("retry", { id }),
+  markdown: (id: string) => notesCall<string>("markdown", { id }),
+  exportNote: (id: string) => notesCallOrThrow<string | null>("export", { id }),
   importNotes: (paths?: string[] | null) =>
-    callOrThrow<NotesImportSummary | null>("notes_import_files", {
+    notesCallOrThrow<NotesImportSummary | null>("import_files", {
       paths: paths ?? null,
     }),
 

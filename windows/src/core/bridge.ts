@@ -336,6 +336,22 @@ export const Bridge = {
       dia,
       agora,
     }),
+  /** Síntese cruzada de briefing (manhã, fim do dia ou balanço semanal) sem ferramentas, com até 4 ações preparadas. */
+  falaBriefing: (
+    modo: import("./falas").BriefingModo,
+    contexto: string,
+    dia: string,
+    agora: string,
+  ) =>
+    call<import("./falas").BriefingSinteseResultado>(
+      "falas_briefing_sintetizar",
+      {
+        modo,
+        contexto,
+        dia,
+        agora,
+      },
+    ),
   /** Para só a leitura da fala (voice::voice_stop_fala); não cancela a ferramenta do chat. A fala fechada ou a vista trocada usam isto. */
   pararFala: () => call<boolean>("voice_stop_fala"),
   boot: () => call<BootInfo>("boot"),
@@ -1798,4 +1814,24 @@ export const NanobotBridge = {
     callOrThrow<NanobotStatus>("nanobot_login", { provider, model }),
   approvalDecision: (requestId: string, decision: "allow" | "deny") =>
     callOrThrow<boolean>("approval_decision", { requestId, decision }),
+};
+
+export type {
+  OpenQuicklinkResult,
+  Quicklink,
+  QuicklinkKind,
+  SaveQuicklinkInput,
+} from "./quicklinks";
+
+export const QuicklinksBridge = {
+  list: async (): Promise<import("./quicklinks").Quicklink[]> =>
+    (await call<import("./quicklinks").Quicklink[]>("list_quicklinks")) ?? [],
+  save: (input: import("./quicklinks").SaveQuicklinkInput) =>
+    callOrThrow<import("./quicklinks").Quicklink>("save_quicklink", { input }),
+  delete: (id: string) => callOrThrow<boolean>("delete_quicklink", { id }),
+  open: (id: string, query?: string | null) =>
+    callOrThrow<import("./quicklinks").OpenQuicklinkResult>("open_quicklink", {
+      id,
+      query: query ?? null,
+    }),
 };

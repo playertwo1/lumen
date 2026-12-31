@@ -78,6 +78,7 @@ mod phone_link;
 mod pipe;
 mod platform;
 mod prepared_actions;
+mod quicklinks;
 mod recap;
 mod repos_config;
 mod sealed_store;
@@ -1742,6 +1743,10 @@ pub fn run() {
             hub_sidebar_counts,
             list_monitors,
             open_url,
+            quicklinks::list_quicklinks,
+            quicklinks::save_quicklink,
+            quicklinks::delete_quicklink,
+            quicklinks::open_quicklink,
             open_gitlab,
             open_gitlab_url,
             open_gitea,
@@ -1970,6 +1975,7 @@ pub fn run() {
             avisos::silencio::proativo_silencio_definir,
             avisos::silencio::proativo_previa,
             memoria::hub::proativo_memoria,
+            memoria::hub::proativo_memoria_celular,
             memoria::hub::proativo_memoria_criar,
             memoria::hub::proativo_memoria_corrigir,
             memoria::hub::proativo_memoria_confirmar,
@@ -2041,6 +2047,7 @@ pub fn run() {
             flow::flow_cancel_import,
             flow::flow_running_apps,
             flow::flow_copy,
+            flow::flow_expand_snippet,
             flow::flow_paste_again,
             flow::flow_check_cancel_key,
             flow::flow_mic_test_start,
@@ -2106,6 +2113,7 @@ pub fn run() {
             notes::notes_export,
             notes::notes_import_files,
             tasks::tasks_state,
+            tasks::tasks_synced_conversations,
             tasks::ferramentas::chat_anexaveis,
             tasks::tasks_propose_from_text,
             tasks::tasks_voice_start,
@@ -2135,6 +2143,7 @@ pub fn run() {
             voice::voice_say_native,
             voice::voice_say_fala,
             falas::falas_instrucao_rodar,
+            falas::falas_briefing_sintetizar,
             update::update_status,
             update::update_set_consent,
             update::update_check,

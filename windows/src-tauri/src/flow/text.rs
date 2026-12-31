@@ -26,6 +26,22 @@ pub struct Snippet {
     /// Quando a frase dispara. Ausente no JSON antigo = `Inside` (comportamento antigo).
     #[serde(default)]
     pub mode: SnippetMode,
+    /// Palavra-chave opcional digitada no teclado para auto-expansão (ex.: `!sig`, `;;addr`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub keyword: Option<String>,
+    /// Quando `true`, digitar `keyword` em qualquer app substitui pelo texto expandido.
+    #[serde(default, rename = "autoExpand")]
+    pub auto_expand: bool,
+}
+
+impl Snippet {
+    /// Palavra-chave de teclado aparada, ou `None` quando ausente/vazia.
+    pub fn normalized_keyword(&self) -> Option<&str> {
+        self.keyword
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+    }
 }
 
 /// Quando uma frase-atalho dispara.
@@ -68,14 +84,39 @@ pub fn exact_key(s: &str) -> Vec<String> {
     tokens(s).into_iter().map(|t| t.to_lowercase()).collect()
 }
 
-/// Valida a lista antes de gravar: gatilho vazio e colisão no modo exato são rejeitados.
+/// Valida a lista antes de gravar: gatilho vazio, colisão no modo exato,
+/// palavra-chave de teclado duplicada e palavra-chave curta (< 2 caracteres)
+/// com auto-expansão ligada são rejeitados.
 pub fn validate_snippets(snippets: &[Snippet]) -> Result<(), String> {
     let mut seen: Vec<(Vec<String>, &str)> = Vec::new();
+    let mut seen_keywords: Vec<(String, &str)> = Vec::new();
     for s in snippets {
         let key = exact_key(&s.trigger);
         if key.is_empty() {
             return Err(
                 "Toda frase-atalho precisa de uma frase com letras ou números. Nada foi salvo."
+                    .into(),
+            );
+        }
+        if let Some(kw) = s.normalized_keyword() {
+            if s.auto_expand && kw.chars().count() < 2 {
+                return Err(
+                    "A palavra-chave de teclado precisa ter pelo menos 2 caracteres quando a auto-expansão está ligada. Nada foi salvo."
+                        .into(),
+                );
+            }
+            let kw_lower = kw.to_lowercase();
+            if let Some((_, other)) = seen_keywords.iter().find(|(k, _)| *k == kw_lower) {
+                return Err(format!(
+                    "A palavra-chave «{}» já está em uso em outro trecho («{}»). Mude uma delas. Nada foi salvo.",
+                    kw,
+                    other.trim()
+                ));
+            }
+            seen_keywords.push((kw_lower, s.trigger.as_str()));
+        } else if s.auto_expand {
+            return Err(
+                "A palavra-chave de teclado precisa ter pelo menos 2 caracteres quando a auto-expansão está ligada. Nada foi salvo."
                     .into(),
             );
         }
@@ -174,6 +215,92 @@ const KNOWN_PLACEHOLDERS: [&str; 5] = ["date", "time", "datetime", "clipboard", 
 /// Retorna `true` se algum trecho acionado contém `{clipboard}` sem escape (`{{clipboard}}`).
 pub fn snippets_need_clipboard(snippets: &BTreeMap<String, String>) -> bool {
     snippets.values().any(|body| body_needs_clipboard(body))
+}
+
+/// Retorna `true` se o corpo de um trecho contém `{clipboard}` sem escape (`{{clipboard}}`).
+pub fn snippet_body_needs_clipboard(body: &str) -> bool {
+    body_needs_clipboard(body)
+}
+
+/// Expande os placeholders dinâmicos de um único trecho usando `finish_with_context`.
+pub fn expand_single_snippet(body: &str, ctx: &PlaceholderContext) -> FinishedText {
+    let mark = "⟦1⟧".to_string();
+    let mut marks = BTreeMap::new();
+    marks.insert(mark.clone(), body.to_string());
+    finish_with_context(&mark, &marks, ctx)
+}
+
+/// Limite de caracteres mantidos em memória no buffer rolante de auto-expansão por teclado.
+pub const EXPANSION_BUFFER_MAX_CHARS: usize = 64;
+
+/// Buffer rolante limitado em memória para detectar palavras-chave digitadas.
+/// Nunca é gravado em disco nem registrado em logs.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct ExpansionBuffer {
+    buf: String,
+}
+
+impl ExpansionBuffer {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn clear(&mut self) {
+        self.buf.clear();
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        self.buf.is_empty()
+    }
+
+    #[cfg(test)]
+    pub fn as_str(&self) -> &str {
+        &self.buf
+    }
+
+    pub fn push_str(&mut self, text: &str) {
+        if text.is_empty() {
+            return;
+        }
+        self.buf.push_str(text);
+        let count = self.buf.chars().count();
+        if count > EXPANSION_BUFFER_MAX_CHARS {
+            let drop_chars = count - EXPANSION_BUFFER_MAX_CHARS;
+            if let Some((byte_idx, _)) = self.buf.char_indices().nth(drop_chars) {
+                self.buf.drain(..byte_idx);
+            }
+        }
+    }
+
+    pub fn backspace(&mut self) {
+        self.buf.pop();
+    }
+
+    /// Retorna o trecho habilitado cuja palavra-chave casa com o sufixo atual do buffer,
+    /// preferindo a palavra-chave mais longa, junto com a quantidade de caracteres a apagar.
+    pub fn match_snippet<'a>(&self, snippets: &'a [Snippet]) -> Option<(&'a Snippet, usize)> {
+        if self.buf.is_empty() {
+            return None;
+        }
+        let mut best: Option<(&'a Snippet, usize)> = None;
+        for snippet in snippets {
+            if !snippet.auto_expand || snippet.text.is_empty() {
+                continue;
+            }
+            let Some(kw) = snippet.normalized_keyword() else {
+                continue;
+            };
+            let kw_chars = kw.chars().count();
+            if kw_chars < 2 {
+                continue;
+            }
+            if self.buf.ends_with(kw) && best.is_none_or(|(_, best_len)| kw_chars > best_len) {
+                best = Some((snippet, kw_chars));
+            }
+        }
+        best
+    }
 }
 
 fn body_needs_clipboard(body: &str) -> bool {
@@ -614,6 +741,8 @@ mod tests {
             trigger: trigger.into(),
             text: text.into(),
             mode: SnippetMode::Inside,
+            keyword: None,
+            auto_expand: false,
         }
     }
 
@@ -722,6 +851,8 @@ mod tests {
             trigger: trigger.into(),
             text: text.into(),
             mode: SnippetMode::Exact,
+            keyword: None,
+            auto_expand: false,
         }
     }
 
@@ -1075,5 +1206,114 @@ mod tests {
         assert_eq!(res.text, "antes abc\r\nde fim");
         // Sufixo após primeiro {cursor}: "c\r\nde fim" -> c (1) + \r\n (1) + d (1) + e (1) + " fim" (4) = 8
         assert_eq!(res.cursor_back, 8);
+    }
+
+    fn kw_snip(trigger: &str, text: &str, keyword: Option<&str>, auto_expand: bool) -> Snippet {
+        Snippet {
+            id: new_id(),
+            trigger: trigger.into(),
+            text: text.into(),
+            mode: SnippetMode::Inside,
+            keyword: keyword.map(String::from),
+            auto_expand,
+        }
+    }
+
+    #[test]
+    fn snippet_json_defaults_keyword_and_auto_expand_for_legacy_records() {
+        let legacy: Snippet =
+            serde_json::from_str(r#"{"id":"1","trigger":"assinatura","text":"Abraços"}"#).unwrap();
+        assert_eq!(legacy.keyword, None);
+        assert!(!legacy.auto_expand);
+
+        let modern: Snippet = serde_json::from_str(
+            r#"{"id":"2","trigger":"assinatura","text":"Abraços","keyword":"!sig","autoExpand":true}"#,
+        )
+        .unwrap();
+        assert_eq!(modern.keyword.as_deref(), Some("!sig"));
+        assert!(modern.auto_expand);
+    }
+
+    #[test]
+    fn validate_snippets_rejects_duplicate_and_short_keywords_when_auto_expand_enabled() {
+        // Voice-only snippet without keyword stays valid.
+        assert!(validate_snippets(&[snip("assinatura", "Olá")]).is_ok());
+
+        // Auto-expand with 2+ char keyword is valid.
+        assert!(validate_snippets(&[kw_snip("assinatura", "Olá", Some("!sig"), true)]).is_ok());
+
+        // Auto-expand with 1-char keyword is rejected.
+        let err = validate_snippets(&[kw_snip("assinatura", "Olá", Some("!"), true)]).unwrap_err();
+        assert!(err.contains("2 caracteres"));
+
+        // Auto-expand with missing/empty keyword is rejected.
+        assert!(validate_snippets(&[kw_snip("assinatura", "Olá", None, true)]).is_err());
+        assert!(validate_snippets(&[kw_snip("assinatura", "Olá", Some(" "), true)]).is_err());
+
+        // Duplicate keywords (case-insensitive) are rejected.
+        let dup = validate_snippets(&[
+            kw_snip("assinatura", "Olá", Some("!sig"), true),
+            kw_snip("outra", "Tchau", Some(" !SIG "), true),
+        ])
+        .unwrap_err();
+        assert!(dup.contains("!SIG"));
+    }
+
+    #[test]
+    fn expansion_buffer_tracks_bound_backspace_clear_and_longest_suffix_match() {
+        let snippets = vec![
+            kw_snip("curto", "Curto", Some("sig"), true),
+            kw_snip("assinatura", "Assinatura {date}", Some("!sig"), true),
+            kw_snip("desligado", "Off", Some(";;off"), false),
+        ];
+        let mut buf = ExpansionBuffer::new();
+        buf.push_str("ola !si");
+        assert!(buf.match_snippet(&snippets).is_none());
+        buf.push_str("x");
+        buf.backspace();
+        buf.push_str("g");
+        let (matched, len) = buf.match_snippet(&snippets).expect("should match !sig");
+        assert_eq!(matched.trigger, "assinatura");
+        assert_eq!(len, 4);
+
+        // Disabled snippet does not trigger.
+        buf.clear();
+        assert!(buf.is_empty());
+        buf.push_str(";;off");
+        assert!(buf.match_snippet(&snippets).is_none());
+
+        // Rolling bound keeps only the last EXPANSION_BUFFER_MAX_CHARS characters.
+        buf.clear();
+        buf.push_str(&"a".repeat(EXPANSION_BUFFER_MAX_CHARS + 10));
+        assert_eq!(buf.as_str().chars().count(), EXPANSION_BUFFER_MAX_CHARS);
+        buf.push_str("!sig");
+        assert_eq!(buf.as_str().chars().count(), EXPANSION_BUFFER_MAX_CHARS);
+        let (matched2, len2) = buf.match_snippet(&snippets).expect("suffix still matches");
+        assert_eq!(matched2.trigger, "assinatura");
+        assert_eq!(len2, 4);
+    }
+
+    #[test]
+    fn expand_single_snippet_evaluates_all_placeholders_and_cursor() {
+        let ctx = PlaceholderContext {
+            year: 2026,
+            month: 12,
+            day: 29,
+            hour: 14,
+            minute: 30,
+            second: 0,
+            clipboard: Some("https://example.com".into()),
+        };
+        assert!(snippet_body_needs_clipboard("Link: {clipboard}"));
+        assert!(!snippet_body_needs_clipboard("Data: {date}"));
+        let res = expand_single_snippet(
+            "Hoje {date} {time} ({datetime}) {cursor}[{clipboard}]",
+            &ctx,
+        );
+        assert_eq!(
+            res.text,
+            "Hoje 2026-12-29 14:30 (2026-12-29 14:30) [https://example.com]"
+        );
+        assert_eq!(res.cursor_back, "[https://example.com]".chars().count());
     }
 }

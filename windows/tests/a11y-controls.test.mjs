@@ -512,7 +512,7 @@ test("words.ts dictionaryPage, snippetsPage, and settings/whatsapp.ts pair nativ
     ...snipPage.find("SELECT"),
     ...snipPage.find("TEXTAREA"),
   ];
-  assert.equal(snipControls.length, 3);
+  assert.equal(snipControls.length, 4);
   for (const ctrl of snipControls) {
     assert.ok(ctrl.id, "snippet control has an id");
     const paired = snipLabels.find((l) => l.getAttribute("for") === ctrl.id);

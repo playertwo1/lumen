@@ -4,7 +4,15 @@
 // snippets, dictionary) cached in memory with a short TTL.
 
 import type { HistorySession, HistoryState } from "../core/agent-usage";
-import { Bridge, TasksBridge } from "../core/bridge";
+import { Bridge, QuicklinksBridge, TasksBridge } from "../core/bridge";
+import {
+  defaultQuicklinkIcon,
+  formatQuicklinkSubtitle,
+  hasQueryPlaceholder,
+  quicklinkHost,
+  type Quicklink,
+  type QuicklinkKind,
+} from "../core/quicklinks";
 import {
   FlowBridge,
   type NoteSummary,
@@ -31,6 +39,7 @@ import {
 import { formatDueLabel, type TodoItem } from "../core/tasks";
 import { t } from "../i18n/runtime";
 import { evaluateCalculatorExpression } from "./command-calculator";
+import { previewSnippetText } from "./pages/words";
 import {
   fuzzyMatchDisplay,
   fuzzyScoreNormalized,
@@ -44,7 +53,13 @@ import {
 } from "./search";
 import type { PageId } from "./shell";
 
-export type PaletteScope = "all" | "actions" | "tasks" | "notes" | "snippets";
+export type PaletteScope =
+  | "all"
+  | "actions"
+  | "tasks"
+  | "notes"
+  | "snippets"
+  | "quicklinks";
 
 export type PaletteItemKind =
   | "action"
@@ -53,6 +68,7 @@ export type PaletteItemKind =
   | "note"
   | "snippet"
   | "clipboard"
+  | "quicklink"
   | "board-card"
   | "session"
   | "github-repo"
@@ -68,7 +84,8 @@ export type PaletteActionId =
   | "open-mail"
   | "open-shortcuts"
   | "toggle-dictation"
-  | "open-onboarding";
+  | "open-onboarding"
+  | "create-quicklink";
 
 export interface PaletteItem {
   id: string;
@@ -86,9 +103,15 @@ export interface PaletteItem {
   actionId?: PaletteActionId;
   captureText?: string;
   snippetText?: string;
+  snippetKeyword?: string;
   copyValue?: string;
   expression?: string;
   clipboardId?: number;
+  quicklinkId?: string;
+  quicklinkKind?: QuicklinkKind;
+  quicklinkTarget?: string;
+  quicklinkAlias?: string;
+  hasQueryPlaceholder?: boolean;
   url?: string;
   thumb?: string;
   keywords?: string[];
@@ -113,11 +136,12 @@ export interface PaletteLocalData {
   sessions?: HistorySession[];
   clipboardItems?: unknown[];
   githubRepos?: RepoGithub[];
+  quicklinks?: Quicklink[];
 }
 
 export interface ParsedPaletteQuery {
   effectiveScope: PaletteScope;
-  prefix: ">" | "#" | "@" | "/" | null;
+  prefix: ">" | "#" | "@" | "/" | "!" | null;
   term: string;
 }
 
@@ -168,9 +192,10 @@ const PREFIX_SCOPES: Record<string, PaletteScope> = {
   "#": "tasks",
   "@": "notes",
   "/": "snippets",
+  "!": "quicklinks",
 };
 
-/** Parses optional scope prefix (`>`, `#`, `@`, `/`) from a raw palette query. */
+/** Parses optional scope prefix (`>`, `#`, `@`, `/`, `!`) from a raw palette query. */
 export function parsePaletteQuery(
   rawQuery: string,
   explicitScope: PaletteScope,
@@ -180,7 +205,7 @@ export function parsePaletteQuery(
   if (first && first in PREFIX_SCOPES) {
     return {
       effectiveScope: PREFIX_SCOPES[first],
-      prefix: first as ">" | "#" | "@" | "/",
+      prefix: first as ">" | "#" | "@" | "/" | "!",
       term: trimmed.slice(1).trim(),
     };
   }
@@ -240,6 +265,14 @@ interface IndexedGithubRepo {
   norm: string;
 }
 
+interface IndexedQuicklink {
+  quicklink: Quicklink;
+  titleNorm: string;
+  aliasNorm: string;
+  hostNorm: string;
+  norm: string;
+}
+
 interface IndexedLocalData {
   tasks: IndexedTask[];
   notes: IndexedNote[];
@@ -250,6 +283,7 @@ interface IndexedLocalData {
   sessions: IndexedSession[];
   clipboard: IndexedClipboardItem[];
   githubRepos: IndexedGithubRepo[];
+  quicklinks: IndexedQuicklink[];
 }
 
 const ACTIVE_COLUMN_SET = new Set(ACTIVE_COLUMNS);
@@ -265,6 +299,7 @@ function emptyIndexedData(): IndexedLocalData {
     sessions: [],
     clipboard: [],
     githubRepos: [],
+    quicklinks: [],
   };
 }
 
@@ -300,12 +335,16 @@ function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
         ].join(" "),
       ),
     })),
-    snippets: data.snippets.map((snippet) => ({
-      snippet,
-      norm: normalize(
-        `${snippet.trigger} ${snippet.trigger.replace(/^\/+/, "")} ${snippet.text}`,
-      ),
-    })),
+    snippets: data.snippets.map((snippet) => {
+      const kw = snippet.keyword?.trim() ?? "";
+      const kwBare = kw.replace(/^[^a-zA-Z0-9]+/, "");
+      return {
+        snippet,
+        norm: normalize(
+          `${snippet.trigger} ${snippet.trigger.replace(/^\/+/, "")} ${kw} ${kwBare} ${snippet.text}`,
+        ),
+      };
+    }),
     words: data.words.map((word) => ({
       word,
       norm: normalize(word),
@@ -367,6 +406,27 @@ function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
         },
       ];
     }),
+    quicklinks: (data.quicklinks ?? []).map((quicklink) => {
+      const host = quicklinkHost(quicklink.target, quicklink.kind);
+      const alias = quicklink.alias?.trim() ?? "";
+      return {
+        quicklink,
+        titleNorm: normalize(quicklink.name),
+        aliasNorm: normalize(alias),
+        hostNorm: normalize(host),
+        norm: normalize(
+          [
+            quicklink.name,
+            alias,
+            host,
+            quicklink.target,
+            quicklink.kind,
+            quicklink.kind === "folder" ? "pasta folder explorer" : "",
+            "quicklink atalho link",
+          ].join(" "),
+        ),
+      };
+    }),
   };
 }
 
@@ -379,6 +439,7 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
     boardRes,
     usageRes,
     githubReposRes,
+    quicklinksRes,
   ] = await Promise.allSettled([
     TasksBridge.state(),
     FlowBridge.notesList(),
@@ -387,6 +448,7 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
     KanbanBridge.board(),
     Bridge.agentUsageRead(),
     GithubContaBridge.inventario(),
+    QuicklinksBridge.list(),
   ]);
 
   const tasksSnap = tasksRes.status === "fulfilled" ? tasksRes.value : null;
@@ -405,6 +467,8 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
     githubReposRes.value.value?.login
       ? githubReposRes.value.value
       : null;
+  const quicklinksList =
+    quicklinksRes.status === "fulfilled" ? quicklinksRes.value : null;
 
   return {
     tasks: Array.isArray(tasksSnap?.items)
@@ -422,6 +486,7 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
     sessions: Array.isArray(usageSnap?.history) ? usageSnap.history : [],
     clipboardItems: [],
     githubRepos: Array.isArray(githubInv?.repos) ? githubInv.repos : [],
+    quicklinks: Array.isArray(quicklinksList) ? quicklinksList : [],
   };
 }
 
@@ -452,6 +517,12 @@ function sanitizeStoredItem(item: PaletteItem): PaletteItem {
     taskDone: item.taskDone,
     actionId: item.actionId,
     snippetText: item.snippetText,
+    snippetKeyword: item.snippetKeyword,
+    quicklinkId: item.quicklinkId,
+    quicklinkKind: item.quicklinkKind,
+    quicklinkTarget: item.quicklinkTarget,
+    quicklinkAlias: item.quicklinkAlias,
+    hasQueryPlaceholder: item.hasQueryPlaceholder,
     url: item.url,
   };
 }
@@ -643,11 +714,6 @@ function formatSessionSubtitle(session: HistorySession): string {
     .join(" · ");
 }
 
-function scoreHaystack(qWords: string[], haystack: string): number | null {
-  if (qWords.length === 0) return 0;
-  return scoreNormalized(qWords, normalize(haystack));
-}
-
 function attachHighlights(item: PaletteItem, qWords: string[]): PaletteItem {
   if (qWords.length === 0) return item;
   const titleMatch = fuzzyMatchDisplay(qWords, item.title);
@@ -817,6 +883,25 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
           "configurar",
         ],
       },
+      {
+        id: "action.create-quicklink",
+        kind: "action",
+        actionId: "create-quicklink",
+        title: "Criar quicklink",
+        subtitle: "Salvar URL, pasta do Windows ou atalho de busca",
+        icon: "plus",
+        keywords: [
+          "criar quicklink",
+          "novo quicklink",
+          "create quicklink",
+          "quicklink",
+          "atalho",
+          "link",
+          "url",
+          "pasta",
+          "folder",
+        ],
+      },
     );
 
     return actions;
@@ -843,6 +928,17 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       s.item.score = s.totalScore;
       return attachHighlights(s.item, qWords);
     });
+  }
+
+  const staticNormCache = new Map<string, string>();
+  function cachedNormalize(text: string): string {
+    let hit = staticNormCache.get(text);
+    if (hit === undefined) {
+      hit = normalize(text);
+      if (staticNormCache.size > 128) staticNormCache.clear();
+      staticNormCache.set(text, hit);
+    }
+    return hit;
   }
 
   function matchActions(
@@ -877,14 +973,16 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         });
         continue;
       }
-      const titleScore = scoreHaystack(qWords, action.title);
+      const titleScore = scoreNormalized(qWords, cachedNormalize(action.title));
       const haystack = [
         action.title,
         action.subtitle,
         ...(action.keywords ?? []),
       ].join(" ");
       const hayScore =
-        titleScore !== null ? titleScore + 16 : scoreHaystack(qWords, haystack);
+        titleScore !== null
+          ? titleScore + 16
+          : scoreNormalized(qWords, cachedNormalize(haystack));
       if (hayScore === null) continue;
       const boost = frecencyBoost(action.id, nowMs);
       scored.push({
@@ -987,6 +1085,15 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
     return scored;
   }
 
+  function formatSnippetPreview(text: string): string {
+    const preview = previewSnippetText(text);
+    const expanded = `${preview.before}${preview.after ?? ""}`
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!expanded) return t("Paste expanded snippet");
+    return expanded.length > 96 ? `${expanded.slice(0, 95)}…` : expanded;
+  }
+
   function matchSnippets(qWords: string[], nowMs: number): ScoredItem[] {
     const scored: ScoredItem[] = [];
     for (let idx = 0; idx < indexedData.snippets.length; idx++) {
@@ -994,6 +1101,8 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       const { snippet } = entry;
       const id = `snippet.${snippet.id}`;
       const boost = frecencyBoost(id, nowMs);
+      const kw = snippet.keyword?.trim() || undefined;
+      const subtitle = formatSnippetPreview(snippet.text);
       if (qWords.length === 0) {
         scored.push({
           item: {
@@ -1002,10 +1111,12 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
             itemId: snippet.id,
             page: "snippets",
             title: snippet.trigger,
-            subtitle: t("Copy snippet to clipboard"),
+            subtitle,
             icon: "bolt",
             mono: true,
+            shortcut: kw,
             snippetText: snippet.text,
+            snippetKeyword: kw,
           },
           matchScore: 0,
           totalScore: boost,
@@ -1022,10 +1133,12 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
           itemId: snippet.id,
           page: "snippets",
           title: snippet.trigger,
-          subtitle: t("Copy snippet to clipboard"),
+          subtitle,
           icon: "bolt",
           mono: true,
+          shortcut: kw,
           snippetText: snippet.text,
+          snippetKeyword: kw,
         },
         matchScore: mScore,
         totalScore: mScore + boost,
@@ -1096,6 +1209,84 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         },
         matchScore: mScore,
         totalScore: mScore + boost,
+        tieBreak: idx,
+      });
+    }
+    return scored;
+  }
+
+  function toQuicklinkItem(quicklink: Quicklink): PaletteItem {
+    return {
+      id: `quicklink.${quicklink.id}`,
+      kind: "quicklink",
+      itemId: quicklink.id,
+      quicklinkId: quicklink.id,
+      quicklinkKind: quicklink.kind,
+      quicklinkTarget: quicklink.target,
+      quicklinkAlias: quicklink.alias?.trim() || undefined,
+      hasQueryPlaceholder: hasQueryPlaceholder(quicklink.target),
+      title: quicklink.name,
+      subtitle: formatQuicklinkSubtitle(quicklink),
+      icon: quicklink.icon?.trim() || defaultQuicklinkIcon(quicklink.kind),
+    };
+  }
+
+  function matchQuicklinks(qWords: string[], nowMs: number): ScoredItem[] {
+    if (indexedData.quicklinks.length === 0) return [];
+    const scored: ScoredItem[] = [];
+    const normTerm = qWords.join(" ");
+    for (let idx = 0; idx < indexedData.quicklinks.length; idx++) {
+      const entry = indexedData.quicklinks[idx];
+      const item = toQuicklinkItem(entry.quicklink);
+      const boost = frecencyBoost(item.id, nowMs);
+      if (qWords.length === 0) {
+        scored.push({
+          item,
+          matchScore: 0,
+          totalScore: boost,
+          tieBreak: idx,
+        });
+        continue;
+      }
+
+      let bestMatch: number | null = null;
+      if (entry.aliasNorm && normTerm === entry.aliasNorm) {
+        bestMatch = 130;
+      } else if (
+        entry.aliasNorm &&
+        qWords.length === 1 &&
+        entry.aliasNorm.startsWith(normTerm)
+      ) {
+        bestMatch = 105;
+      }
+
+      const titleScore = scoreNormalized(qWords, entry.titleNorm);
+      if (titleScore !== null) {
+        const boostedTitle = titleScore + 14;
+        bestMatch =
+          bestMatch === null ? boostedTitle : Math.max(bestMatch, boostedTitle);
+      }
+
+      const hostScore = scoreNormalized(qWords, entry.hostNorm);
+      if (hostScore !== null) {
+        const boostedHost = hostScore + 6;
+        bestMatch =
+          bestMatch === null ? boostedHost : Math.max(bestMatch, boostedHost);
+      }
+
+      if (bestMatch === null) {
+        const fullScore = scoreNormalized(qWords, entry.norm);
+        if (fullScore !== null) {
+          bestMatch = fullScore;
+        }
+      }
+
+      if (bestMatch === null) continue;
+
+      scored.push({
+        item,
+        matchScore: bestMatch,
+        totalScore: bestMatch + boost,
         tieBreak: idx,
       });
     }
@@ -1308,6 +1499,15 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         );
         return groups;
       }
+      if (effectiveScope === "quicklinks") {
+        const matched = rankScored(matchQuicklinks(qWords, nowMs), qWords, 20);
+        const createAction = buildStaticActions("").find(
+          (a) => a.actionId === "create-quicklink",
+        );
+        const items = createAction ? [...matched, createAction] : matched;
+        pushGroup("quicklinks", "Quicklinks", items);
+        return groups;
+      }
 
       // Scope: "all"
       const calcResult =
@@ -1345,6 +1545,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       }
 
       const actionsScored = matchActions(qWords, term, nowMs);
+      const quicklinksScored = matchQuicklinks(qWords, nowMs);
       const boardScored = matchBoardCards(qWords, nowMs);
       const sessionsScored = matchSessions(qWords, nowMs);
       const githubReposScored = matchGithubRepos(qWords, nowMs);
@@ -1368,6 +1569,7 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
           }
         }
       };
+      collectTop(quicklinksScored);
       collectTop(actionsScored);
       collectTop(boardScored);
       collectTop(sessionsScored);
@@ -1399,6 +1601,11 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         pushGroup("top-hits", t("Top Hits"), topHits);
       }
 
+      pushGroup(
+        "quicklinks",
+        "Quicklinks",
+        rankScored(quicklinksScored, qWords),
+      );
       pushGroup("actions", t("Actions"), rankScored(actionsScored, qWords, 20));
       pushGroup("board", t("Board"), rankScored(boardScored, qWords));
       pushGroup(

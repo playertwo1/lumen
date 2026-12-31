@@ -200,6 +200,8 @@ pub trait EntityHandler: Send + Sync {
     fn evicts_outbox_on_apply(&self) -> bool {
         false
     }
+
+    fn reload_from_disk(&self) {}
 }
 
 /// Registro de handlers por `entity_type`.
@@ -474,13 +476,13 @@ impl SyncV11Store {
         self.persist()
     }
 
-    /// Substitui todas as entradas/partes pendentes de uma entidade pelos novos envelopes
-    /// (um envelope inteiro ou o conjunto completo de partes com o mesmo `mutation_id`).
-    pub fn enqueue_entity_envelopes(
+    /// Versão em memória de `enqueue_entity_envelopes`: substitui as entradas/partes pendentes
+    /// da entidade na `outbox` sem chamar `persist()`. O chamador deve persistir ao fim do lote.
+    pub fn enqueue_entity_envelopes_in_memory(
         &mut self,
         envelopes: Vec<SyncEnvelopeV11>,
         now_ms: i64,
-    ) -> Result<(), String> {
+    ) {
         if let Some(first) = envelopes.first() {
             let et = first.entity_type.clone();
             let eid = first.entity_id.clone();
@@ -496,6 +498,16 @@ impl SyncV11Store {
                 attempts: 0,
             });
         }
+    }
+
+    /// Substitui todas as entradas/partes pendentes de uma entidade pelos novos envelopes
+    /// (um envelope inteiro ou o conjunto completo de partes com o mesmo `mutation_id`).
+    pub fn enqueue_entity_envelopes(
+        &mut self,
+        envelopes: Vec<SyncEnvelopeV11>,
+        now_ms: i64,
+    ) -> Result<(), String> {
+        self.enqueue_entity_envelopes_in_memory(envelopes, now_ms);
         self.persist()
     }
 
@@ -1369,6 +1381,8 @@ where
 
     // 3) Push v1.1 (somente depois que `task` esvaziou; respeita teto 200 msgs / 8 MiB)
     let mut v11_sent = 0usize;
+    let mut v11_sent_since_persist = 0usize;
+    let mut v11_outbox_dirty = false;
     loop {
         let mut next: Option<(OutboxV11Entry, usize, usize)> = None;
         with_local(&mut |_, sync, v11| {
@@ -1388,13 +1402,20 @@ where
         }
         let json = match serde_json::to_string(&entry.envelope) {
             Ok(j) => j,
-            Err(err) => return Err(err.to_string()),
+            Err(err) => {
+                if v11_outbox_dirty {
+                    with_local(&mut |_, _, v11| v11.persist())?;
+                }
+                return Err(err.to_string());
+            }
         };
         let chunk_index = entry.envelope.chunk.as_ref().map(|c| c.index);
         let sealed = match seal_mailbox(&km, &creds.room, MailboxRole::Phone, &json) {
             Ok(bytes) => bytes,
             Err(_) => {
                 with_local(&mut |_, _, v11| v11.drop_unsendable(&entry.envelope.mutation_id))?;
+                v11_outbox_dirty = false;
+                v11_sent_since_persist = 0;
                 continue;
             }
         };
@@ -1410,11 +1431,25 @@ where
         match transport.post(target, creds, MailboxRole::Phone, &msg_id, &sealed) {
             Ok(_) => {
                 let size = sealed.len();
+                v11_sent += 1;
+                v11_sent_since_persist += 1;
+                let mut flushed = false;
                 with_local(&mut |_, _, v11| {
                     v11.mark_sent_in_memory(&entry.envelope.mutation_id, chunk_index, now_ms, size);
-                    v11.persist()
+                    if v11_sent_since_persist >= OUTBOX_PERSIST_BATCH_SIZE_V1
+                        && v11.next_eligible_outbox(config, registry).is_some()
+                    {
+                        v11.persist()?;
+                        flushed = true;
+                    }
+                    Ok(())
                 })?;
-                v11_sent += 1;
+                if flushed {
+                    v11_outbox_dirty = false;
+                    v11_sent_since_persist = 0;
+                } else {
+                    v11_outbox_dirty = true;
+                }
             }
             Err(err) => {
                 with_local(&mut |_, _, v11| {
@@ -1436,6 +1471,9 @@ where
                 });
             }
         }
+    }
+    if v11_outbox_dirty {
+        with_local(&mut |_, _, v11| v11.persist())?;
     }
 
     // 4) Stats com confirmação v1.1 limitada a 30 dias (§9.3)
@@ -2595,6 +2633,177 @@ mod tests {
             vec![("preference".to_string(), "comment.settings".to_string())]
         );
         assert_eq!(*initial_sync_done_calls.lock().unwrap(), 1);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn step3_delivery_batches_sync_v11_persists_for_120_envelopes() {
+        let dir = temp_dir("step3-batch-120");
+        let now = 1_798_000_000_000;
+        let (target, creds) = test_creds(63);
+        let mailbox = MemMailbox::default();
+        let mut store = TaskStore::load_at(dir.clone());
+        let mut sync = SyncStore::load_at(dir.clone());
+        let mut v11 = SyncV11Store::load_at(dir.clone());
+        let config = SyncV11Config::default().with_enabled_type("note");
+        let registry = SyncHandlerRegistry::new();
+
+        // Primeiro ciclo anuncia capacidade do par para `note` e confirma `peer_info`.
+        *mailbox.pending_phone_override.lock().unwrap() = Some(0);
+        mailbox.push_for_pc_v11(
+            &creds,
+            &sample_peer_info_env("phone-01", 1, vec!["task", "note"], true, Some(true)),
+        );
+        run_v11(
+            &mut store, &mut sync, &mut v11, &target, &creds, &mailbox, &config, &registry, now,
+        );
+        mailbox.to_phone.lock().unwrap().clear();
+
+        // Enfileira 120 envelopes v1.1 em memória e persiste uma vez antes do ciclo de entrega.
+        for i in 0..120usize {
+            let env = SyncEnvelopeV11 {
+                contract_version: 1,
+                mutation_id: format!("mut-batch-{i:03}"),
+                device_id: "pc-01".to_string(),
+                origin_role: OriginRole::Pc,
+                entity_type: "note".to_string(),
+                entity_id: format!("note-{i:03}"),
+                base_version: 0,
+                new_version: 1,
+                updated_at: iso_utc(now + i as i64),
+                payload: serde_json::json!({ "id": format!("note-{i:03}"), "v": 1 }),
+                chunk: None,
+            };
+            v11.enqueue_entity_envelopes_in_memory(vec![env], now);
+        }
+        v11.persist().unwrap();
+
+        // Mantém pending_phone > 0 para que o passo 4 não confirme e reescreva `sync_v11.json`,
+        // isolando exatamente as gravações do passo 3 de entrega.
+        *mailbox.pending_phone_override.lock().unwrap() = Some(120);
+
+        let (outcome, stats) = super::super::sync_store_common::measure_persists(|| {
+            run_v11(
+                &mut store,
+                &mut sync,
+                &mut v11,
+                &target,
+                &creds,
+                &mailbox,
+                &config,
+                &registry,
+                now + 1_000,
+            )
+        });
+
+        assert_eq!(outcome.v11_sent, 120);
+        assert!(
+            stats.writes_for(V11_SYNC_FILENAME) <= 3,
+            "esperado no máximo 3 gravações de sync_v11.json para 120 envelopes, obtido {}",
+            stats.writes_for(V11_SYNC_FILENAME)
+        );
+        assert_eq!(mailbox.to_phone.lock().unwrap().len(), 120);
+
+        // Recarrega do disco e verifica que outbox está vazia e in_flight tem os 120 itens.
+        let reloaded = SyncV11Store::load_at(dir.clone());
+        assert!(reloaded.outbox().is_empty());
+        assert_eq!(reloaded.in_flight().len(), 120);
+
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn step3_mid_batch_crash_recovery_replays_idempotently_without_duplicates() {
+        let dir = temp_dir("step3-crash-recovery");
+        let now = 1_798_000_000_000;
+        let (target, creds) = test_creds(64);
+        let mailbox = MemMailbox::default();
+        let mut store = TaskStore::load_at(dir.clone());
+        let mut sync = SyncStore::load_at(dir.clone());
+        let mut v11 = SyncV11Store::load_at(dir.clone());
+        let config = SyncV11Config::default().with_enabled_type("note");
+        let registry = SyncHandlerRegistry::new();
+
+        *mailbox.pending_phone_override.lock().unwrap() = Some(0);
+        mailbox.push_for_pc_v11(
+            &creds,
+            &sample_peer_info_env("phone-01", 1, vec!["task", "note"], true, Some(true)),
+        );
+        run_v11(
+            &mut store, &mut sync, &mut v11, &target, &creds, &mailbox, &config, &registry, now,
+        );
+        mailbox.to_phone.lock().unwrap().clear();
+
+        let total = 65usize;
+        for i in 0..total {
+            let env = SyncEnvelopeV11 {
+                contract_version: 1,
+                mutation_id: format!("mut-crash-{i:03}"),
+                device_id: "pc-01".to_string(),
+                origin_role: OriginRole::Pc,
+                entity_type: "note".to_string(),
+                entity_id: format!("note-crash-{i:03}"),
+                base_version: 0,
+                new_version: 1,
+                updated_at: iso_utc(now + i as i64),
+                payload: serde_json::json!({ "id": format!("note-crash-{i:03}"), "v": 1 }),
+                chunk: None,
+            };
+            v11.enqueue_entity_envelopes_in_memory(vec![env], now);
+        }
+        v11.persist().unwrap();
+
+        // Simula envio de 25 envelopes seguido de queda antes do flush do lote de 50:
+        // o relay já recebeu esses 25 `msg_id`s, mas `sync_v11.json` em disco ainda os tem em `outbox`.
+        let km = k_mailbox(&creds.key);
+        let mut relay_dedup: BTreeSet<String> = BTreeSet::new();
+        for entry in v11.outbox().iter().take(25) {
+            let json = serde_json::to_string(&entry.envelope).unwrap();
+            let sealed = seal_mailbox(&km, &creds.room, MailboxRole::Phone, &json).unwrap();
+            mailbox
+                .post(
+                    &target,
+                    &creds,
+                    MailboxRole::Phone,
+                    &entry.envelope.mutation_id,
+                    &sealed,
+                )
+                .unwrap();
+            relay_dedup.insert(entry.envelope.mutation_id.clone());
+        }
+
+        // Recarrega stores do disco após a queda simulada e executa o ciclo normal.
+        let mut store_reloaded = TaskStore::load_at(dir.clone());
+        let mut sync_reloaded = SyncStore::load_at(dir.clone());
+        let mut v11_reloaded = SyncV11Store::load_at(dir.clone());
+        assert_eq!(v11_reloaded.outbox().len(), total);
+
+        *mailbox.pending_phone_override.lock().unwrap() = Some(total as u64);
+        let outcome = run_v11(
+            &mut store_reloaded,
+            &mut sync_reloaded,
+            &mut v11_reloaded,
+            &target,
+            &creds,
+            &mailbox,
+            &config,
+            &registry,
+            now + 2_000,
+        );
+        assert_eq!(outcome.v11_sent, total);
+        assert!(v11_reloaded.outbox().is_empty());
+        assert_eq!(v11_reloaded.in_flight().len(), total);
+
+        // Deduplicando por `msg_id` (como faz o relay/celular), todos os 65 envelopes foram
+        // entregues exatamente uma vez, sem perda nem duplicação.
+        for (msg_id, _) in mailbox.to_phone.lock().unwrap().iter() {
+            relay_dedup.insert(msg_id.clone());
+        }
+        assert_eq!(relay_dedup.len(), total);
+        for i in 0..total {
+            assert!(relay_dedup.contains(&format!("mut-crash-{i:03}")));
+        }
 
         let _ = fs::remove_dir_all(dir);
     }

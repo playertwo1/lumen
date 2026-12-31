@@ -1791,6 +1791,45 @@ Never say you created a task, reminder or event unless a tool confirmed it.";
         assert!(com_memoria.ends_with(bloco));
     }
 
+    #[test]
+    fn system_prompt_for_query_suppresses_memoria_pessoal_in_private_mode() {
+        use crate::memoria::{Duracao, Memoria, Origem};
+
+        let item = Memoria {
+            id: "chat-priv-1".into(),
+            fonte: "hub".into(),
+            categoria: "contato".into(),
+            sujeito: "Carla Mendes".into(),
+            valor: "prefere respostas diretas".into(),
+            origem: Origem::Declarado,
+            duracao: Duracao::Temporaria,
+            criada_ms: 1_800_000_000_000,
+            valida_ate_ms: None,
+            certeza: 100,
+            sensivel: false,
+            ambigua: false,
+            confirmada: true,
+            correcao_explicita: false,
+            dias_distintos: 1,
+        };
+        let _cache = crate::memoria::hub::recall_cache_test_guard(vec![item]);
+        let mut privado = crate::avisos::silencio::privado_test_guard(false);
+
+        let antes = system_prompt_for_query(false, Some("Carla Mendes"));
+        assert!(antes.contains("<memoria_pessoal>"));
+        assert!(antes.contains("prefere respostas diretas"));
+
+        privado.set(true);
+        let durante = system_prompt_for_query(false, Some("Carla Mendes"));
+        assert!(!durante.contains("<memoria_pessoal>"));
+        assert!(!durante.contains("prefere respostas diretas"));
+
+        privado.set(false);
+        let depois = system_prompt_for_query(false, Some("Carla Mendes"));
+        assert!(depois.contains("<memoria_pessoal>"));
+        assert!(depois.contains("prefere respostas diretas"));
+    }
+
     #[tokio::test]
     async fn search_threads_async_yields_to_runtime_while_cold_search_runs() {
         let dir =

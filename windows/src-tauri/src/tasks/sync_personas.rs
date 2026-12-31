@@ -131,6 +131,10 @@ impl PersonaSyncStore {
         }
     }
 
+    pub fn reload_from_disk(&mut self) {
+        *self = Self::load_at(self.sync_dir.clone(), self.personas_dir.clone());
+    }
+
     pub fn persist(&self) -> Result<(), String> {
         persist_json_state(&self.sync_dir, PERSONAS_SYNC_FILENAME, &self.state)?;
         let guards = PersonaSyncGuards {
@@ -624,6 +628,14 @@ impl EntityHandler for PersonaSyncHandler {
             guard.apply_remote_envelope_inner(envelope, now_ms, self.on_rename.as_ref())?;
         Ok(applied)
     }
+
+    fn reload_from_disk(&self) {
+        self.store.lock().unwrap().reload_from_disk();
+    }
+
+    fn evicts_outbox_on_apply(&self) -> bool {
+        true
+    }
 }
 
 #[cfg(test)]
@@ -1082,5 +1094,236 @@ mod tests {
         assert_eq!(local_renamed.name, "Local Seis");
         assert!(store.is_local_only(&rename.new_id));
         assert!(!store.is_synced_from_phone(&rename.new_id));
+    }
+
+    #[test]
+    fn winning_remote_update_evicts_outbox_while_losing_update_preserves_it() {
+        use super::super::store::TaskStore;
+        use super::super::sync::SyncStore;
+        use super::super::sync_v11::{
+            replay_quarantine_for_handlers, SyncHandlerRegistry, SyncV11Config,
+        };
+
+        let dirs = TestDirs::new("evict-outbox-update");
+        let _ = load_personas_in(&dirs.personas_dir);
+        let persona_store = Arc::new(Mutex::new(PersonaSyncStore::load_at(
+            dirs.sync_dir.clone(),
+            dirs.personas_dir.clone(),
+        )));
+        persona_store
+            .lock()
+            .unwrap()
+            .ensure_room("room-test-evict-update")
+            .unwrap();
+
+        let mut task_store = TaskStore::load_at(dirs.sync_dir.clone());
+        let mut sync_store = SyncStore::load_at(dirs.sync_dir.clone());
+        let mut v11 = SyncV11Store::load_at(dirs.sync_dir.clone());
+        let mut registry = SyncHandlerRegistry::new();
+        registry.register(PersonaSyncHandler::new(persona_store.clone()));
+        let config = SyncV11Config::default().with_enabled_type("persona");
+
+        assert!(registry
+            .get("persona")
+            .expect("handler de persona registrado")
+            .evicts_outbox_on_apply());
+
+        // Primeiro encontro com `socio_tecnico` em t=10:00Z, enabled=true, versão 1.
+        persona_store
+            .lock()
+            .unwrap()
+            .apply_remote_envelope(
+                &phone_persona_env(
+                    "mut-p-evict-init",
+                    "socio_tecnico",
+                    "Sócio técnico",
+                    "Voz base.",
+                    true,
+                    true,
+                    1,
+                    "2026-12-25T10:00:00Z",
+                ),
+                1_798_000_000_000,
+            )
+            .unwrap();
+
+        // Após `initial_sync_done: true`, toggle local entra na outbox v1.1.
+        set_peer_initial_sync_done(&mut v11, true);
+        let pc_ts_ms = rfc3339_ms(Some("2026-12-25T10:10:00Z")).unwrap();
+        let queued = persona_store
+            .lock()
+            .unwrap()
+            .set_enabled_and_enqueue(&mut v11, "dev-pc-01", "socio_tecnico", false, pc_ts_ms)
+            .unwrap()
+            .expect("toggle local deve enfileirar envelope na outbox");
+        assert_eq!(v11.outbox().len(), 1);
+        assert_eq!(v11.outbox()[0].envelope.mutation_id, queued.mutation_id);
+
+        // Envelope remoto perdedor (mesma versão do celular e timestamp mais antigo) retorna
+        // `applied == false` e mantém a entrada local pendente na outbox.
+        let losing_env = phone_persona_env(
+            "mut-p-evict-stale",
+            "socio_tecnico",
+            "Sócio técnico",
+            "Voz base.",
+            true,
+            true,
+            1,
+            "2026-12-25T10:05:00Z",
+        );
+        sync_store.push_quarantine_without_applied(
+            1,
+            Some(&losing_env.mutation_id),
+            serde_json::to_value(&losing_env).unwrap(),
+            pc_ts_ms + 1_000,
+        );
+        let losing_outcome = replay_quarantine_for_handlers(
+            &mut task_store,
+            &mut sync_store,
+            &mut v11,
+            &config,
+            &registry,
+            pc_ts_ms + 1_000,
+        )
+        .unwrap();
+        assert!(losing_outcome.applied_entities.is_empty());
+        assert_eq!(v11.outbox().len(), 1);
+        assert_eq!(v11.outbox()[0].envelope.mutation_id, queued.mutation_id);
+        assert_eq!(v11.outbox()[0].envelope.entity_id, "socio_tecnico");
+
+        // Envelope remoto vencedor (versão 2, timestamp mais recente) retorna `applied == true`
+        // em `apply_v11_handler_envelope` e remove a entrada local suplantada da outbox.
+        let winning_env = phone_persona_env(
+            "mut-p-evict-win",
+            "socio_tecnico",
+            "Sócio técnico (celular)",
+            "Voz atualizada no celular.",
+            true,
+            true,
+            2,
+            "2026-12-25T10:15:00Z",
+        );
+        sync_store.push_quarantine_without_applied(
+            2,
+            Some(&winning_env.mutation_id),
+            serde_json::to_value(&winning_env).unwrap(),
+            pc_ts_ms + 2_000,
+        );
+        let winning_outcome = replay_quarantine_for_handlers(
+            &mut task_store,
+            &mut sync_store,
+            &mut v11,
+            &config,
+            &registry,
+            pc_ts_ms + 2_000,
+        )
+        .unwrap();
+        assert_eq!(
+            winning_outcome.applied_entities,
+            vec![("persona".to_string(), "socio_tecnico".to_string())]
+        );
+        assert!(v11.outbox().is_empty());
+
+        let after = load_personas_in(&dirs.personas_dir);
+        let socio = after.iter().find(|p| p.id == "socio_tecnico").unwrap();
+        assert!(socio.enabled);
+        assert_eq!(socio.name, "Sócio técnico (celular)");
+    }
+
+    #[test]
+    fn winning_remote_tombstone_evicts_outbox_through_notifying_handler() {
+        use super::super::store::TaskStore;
+        use super::super::sync::SyncStore;
+        use super::super::sync_v11::replay_quarantine_for_handlers;
+        use super::super::SyncV11Bundle;
+
+        let dirs = TestDirs::new("evict-outbox-tombstone");
+        let notes_dir = dirs.root.join("Notes");
+        fs::create_dir_all(&notes_dir).unwrap();
+        let _ = load_personas_in(&dirs.personas_dir);
+
+        let bundle = SyncV11Bundle::load_at(
+            dirs.sync_dir.clone(),
+            dirs.sync_dir.clone(),
+            dirs.personas_dir.clone(),
+            notes_dir,
+        );
+        bundle
+            .persona_store
+            .lock()
+            .unwrap()
+            .ensure_room("room-test-evict-tombstone")
+            .unwrap();
+
+        // Em produção, `NotifyingHandler` envolve `PersonaSyncHandler` e deve repassar `true`.
+        assert!(bundle
+            .registry
+            .get("persona")
+            .expect("persona handler registrado no bundle")
+            .evicts_outbox_on_apply());
+
+        let mut task_store = TaskStore::load_at(dirs.sync_dir.clone());
+        let mut sync_store = SyncStore::load_at(dirs.sync_dir.clone());
+        let mut v11 = SyncV11Store::load_at(dirs.sync_dir.clone());
+
+        bundle
+            .persona_store
+            .lock()
+            .unwrap()
+            .apply_remote_envelope(
+                &phone_persona_env(
+                    "mut-p-tomb-init",
+                    "revisor_chato",
+                    "Revisor Chato",
+                    "Revisa tudo.",
+                    true,
+                    false,
+                    1,
+                    "2026-12-25T10:00:00Z",
+                ),
+                1_798_000_000_000,
+            )
+            .unwrap();
+
+        set_peer_initial_sync_done(&mut v11, true);
+        let pc_ts_ms = rfc3339_ms(Some("2026-12-25T10:10:00Z")).unwrap();
+        bundle
+            .persona_store
+            .lock()
+            .unwrap()
+            .set_enabled_and_enqueue(&mut v11, "dev-pc-01", "revisor_chato", false, pc_ts_ms)
+            .unwrap()
+            .expect("toggle local deve enfileirar envelope na outbox");
+        assert_eq!(v11.outbox().len(), 1);
+
+        // Tombstone remoto vencedor aplicado via `NotifyingHandler` + `apply_v11_handler_envelope`
+        // deve remover o toggle local obsoleto da outbox.
+        let tombstone_env =
+            phone_tombstone_env("mut-p-tomb-win", "revisor_chato", 2, "2026-12-25T10:15:00Z");
+        sync_store.push_quarantine_without_applied(
+            1,
+            Some(&tombstone_env.mutation_id),
+            serde_json::to_value(&tombstone_env).unwrap(),
+            pc_ts_ms + 2_000,
+        );
+        let outcome = replay_quarantine_for_handlers(
+            &mut task_store,
+            &mut sync_store,
+            &mut v11,
+            &bundle.config,
+            &bundle.registry,
+            pc_ts_ms + 2_000,
+        )
+        .unwrap();
+        assert_eq!(
+            outcome.applied_entities,
+            vec![("persona".to_string(), "revisor_chato".to_string())]
+        );
+        assert!(v11.outbox().is_empty());
+        assert!(bundle
+            .persona_store
+            .lock()
+            .unwrap()
+            .is_deleted("revisor_chato"));
     }
 }

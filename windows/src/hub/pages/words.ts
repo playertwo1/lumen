@@ -817,9 +817,8 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     mountFlowAssetChrome(page, ctx, {
       kind: "snippets",
       title: t("Snippets"),
-      subtitle: t(
-        "Say the trigger while dictating: Coucou pastes the whole text in its place.",
-      ),
+      subtitle:
+        "Expanda textos salvos digitando uma palavra-chave em qualquer app ou falando o gatilho durante o ditado.",
       onImported: async () => {
         snippets = (await FlowBridge.snippets()) ?? [];
         draw();
@@ -834,12 +833,254 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     return true;
   };
 
+  const makeSwitch = (
+    initial: boolean,
+    ariaLabel: string,
+    onToggle: (next: boolean) => void | Promise<void>,
+  ) => {
+    let checked = initial;
+    const thumb = h("span", { class: "hub-snippet-switch-thumb" });
+    const btn = h(
+      "button",
+      {
+        type: "button",
+        role: "switch",
+        class: checked ? "hub-snippet-switch is-on" : "hub-snippet-switch",
+        "aria-checked": checked ? "true" : "false",
+        "aria-label": ariaLabel,
+        onclick: () => {
+          checked = !checked;
+          btn.setAttribute("aria-checked", checked ? "true" : "false");
+          btn.classList.toggle("is-on", checked);
+          void onToggle(checked);
+        },
+      },
+      thumb,
+    ) as HTMLButtonElement;
+    return {
+      btn,
+      get: () => checked,
+      set: (value: boolean) => {
+        checked = value;
+        btn.setAttribute("aria-checked", checked ? "true" : "false");
+        btn.classList.toggle("is-on", checked);
+      },
+    };
+  };
+
+  let globalAutoExpand = ctx.status.prefs.autoExpandSnippets !== false;
+  let excludedApps: string[] = [
+    ...(ctx.status.prefs.excludedExpansionApps ?? []),
+  ];
+  let excludedOpen = false;
+
+  const persistPrefs = async (
+    mutate: (prefs: typeof ctx.status.prefs) => void,
+  ) => {
+    if (typeof ctx.setPrefs === "function") {
+      await ctx.setPrefs(mutate);
+    } else {
+      mutate(ctx.status.prefs);
+    }
+  };
+
+  const globalSwitch = makeSwitch(
+    globalAutoExpand,
+    "Auto-expansão por teclado",
+    async (next) => {
+      globalAutoExpand = next;
+      await persistPrefs((p) => {
+        p.autoExpandSnippets = next;
+      });
+      draw();
+    },
+  );
+
+  const excludedBtnLabel = h("span", {
+    text: `Apps excluídos (${excludedApps.length})`,
+  });
+  const excludedBtn = h(
+    "button",
+    {
+      type: "button",
+      class: "hub-btn small hub-snippet-excluded-btn",
+      "aria-expanded": "false",
+      onclick: () => {
+        excludedOpen = !excludedOpen;
+        excludedBtn.setAttribute(
+          "aria-expanded",
+          excludedOpen ? "true" : "false",
+        );
+        void drawExcludedPanel();
+      },
+    },
+    excludedBtnLabel,
+  ) as HTMLButtonElement;
+
+  const headerControls = h(
+    "div",
+    { class: "hub-snippet-header-controls" },
+    h(
+      "div",
+      { class: "hub-snippet-switch-wrap" },
+      h("span", {
+        class: "hub-snippet-switch-label",
+        text: "Auto-expansão por teclado",
+      }),
+      globalSwitch.btn,
+    ),
+    excludedBtn,
+  );
+  page.append(headerControls);
+
+  const excludedPanel = h("div", {
+    class: "hub-card hub-snippet-excluded-card",
+  });
+  excludedPanel.hidden = true;
+
+  const updateExcludedCount = () => {
+    excludedBtnLabel.textContent = `Apps excluídos (${excludedApps.length})`;
+  };
+
+  const saveExcludedApps = async (next: string[]) => {
+    excludedApps = next;
+    updateExcludedCount();
+    await persistPrefs((p) => {
+      p.excludedExpansionApps = [...next];
+    });
+    await drawExcludedPanel();
+  };
+
+  const drawExcludedPanel = async () => {
+    clear(excludedPanel);
+    if (!excludedOpen) {
+      excludedPanel.hidden = true;
+      return;
+    }
+    excludedPanel.hidden = false;
+    const appInput = h("input", {
+      class: "hub-input",
+      placeholder: "Nome do app ou processo (ex.: windowsterminal, 1password)",
+      "aria-label": "Adicionar app excluído",
+    }) as HTMLInputElement;
+    const addExcluded = async (raw: string) => {
+      const clean = raw.trim().replace(/\.exe$/i, "");
+      if (!clean) return;
+      if (excludedApps.some((a) => a.toLowerCase() === clean.toLowerCase())) {
+        appInput.value = "";
+        return;
+      }
+      appInput.value = "";
+      await saveExcludedApps([...excludedApps, clean]);
+    };
+    const addBtn = button(
+      "Adicionar",
+      () => {
+        void addExcluded(appInput.value);
+      },
+      "",
+      true,
+    );
+    appInput.addEventListener("keydown", (e: Event) => {
+      const ke = e as KeyboardEvent;
+      if (ke.key === "Enter") {
+        ke.preventDefault();
+        void addExcluded(appInput.value);
+      }
+    });
+
+    const chips = h("div", { class: "hub-chips" });
+    if (excludedApps.length === 0) {
+      chips.append(
+        h("span", {
+          class: "hub-note",
+          text: "Nenhum app excluído ainda.",
+        }),
+      );
+    } else {
+      for (const appName of excludedApps) {
+        const removeBtn = h("button", {
+          type: "button",
+          class: "hub-chip-remove",
+          text: "×",
+          "aria-label": `Remover app excluído: ${appName}`,
+          onclick: () => {
+            void saveExcludedApps(
+              excludedApps.filter(
+                (a) => a.toLowerCase() !== appName.toLowerCase(),
+              ),
+            );
+          },
+        });
+        chips.append(
+          h(
+            "span",
+            { class: "hub-chip" },
+            h("span", { text: appName }),
+            removeBtn,
+          ),
+        );
+      }
+    }
+
+    const runningRow = h("div", { class: "hub-placeholder-bar" });
+    const running = (await FlowBridge.runningApps()) ?? [];
+    const available = running.filter(
+      (app) =>
+        !excludedApps.some(
+          (ex) =>
+            ex.toLowerCase() === app.id.toLowerCase() ||
+            ex.toLowerCase() === app.name.toLowerCase(),
+        ),
+    );
+    if (available.length > 0) {
+      runningRow.append(
+        h("span", { class: "hub-note", text: "Apps abertos:" }),
+        ...available.slice(0, 6).map((app) =>
+          h("button", {
+            type: "button",
+            class: "hub-placeholder-chip",
+            text: `+ ${app.name}`,
+            onclick: () => {
+              void addExcluded(app.id);
+            },
+          }),
+        ),
+      );
+    }
+
+    excludedPanel.append(
+      h("div", {
+        class: "hub-snippet-form-title",
+        text: "Apps excluídos da auto-expansão",
+      }),
+      h("div", {
+        class: "hub-note",
+        text: "A auto-expansão por teclado fica pausada automaticamente nestes apps (como terminais ou gerenciadores de senhas).",
+      }),
+      chips,
+      h("div", { class: "hub-row" }, appInput, addBtn),
+      available.length > 0 ? runningRow : "",
+    );
+  };
+
   let editing: Snippet | null = null;
   const formTitle = h("div", { class: "hub-snippet-form-title" });
   const trigger = h("input", {
+    id: "snippet-voice-trigger",
     class: "hub-input hub-snippet-trigger-input",
     placeholder: tl("What you say, e.g. my signature"),
   }) as HTMLInputElement;
+  const keywordInput = h("input", {
+    id: "snippet-keyboard-keyword",
+    class: "hub-input hub-snippet-keyword-input",
+    placeholder: "!sig, ;;addr, /meet",
+    autocomplete: "off",
+    spellcheck: "false",
+  }) as HTMLInputElement;
+  const autoExpandSwitch = makeSwitch(false, "Auto-expandir ao digitar", () => {
+    clearError();
+  });
   const textField = textArea(tl("The text Coucou pastes"), {
     placeholder: tl("Write the text to paste here…"),
   });
@@ -940,6 +1181,8 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     async () => {
       const tr = trigger.value.trim();
       const tx = text.value;
+      const kw = keywordInput.value.trim();
+      const autoExpand = autoExpandSwitch.get();
       if (!tr) {
         showNotice("");
         showError("Escreva a frase que você vai dizer. Nada foi salvo.", {
@@ -958,14 +1201,51 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
         });
         return;
       }
+      if (autoExpand && [...kw].length < 2) {
+        showNotice("");
+        showError(
+          "A palavra-chave de teclado precisa ter pelo menos 2 caracteres quando a auto-expansão está ligada. Nada foi salvo.",
+          {
+            controls: keywordInput,
+            focusFirst: true,
+            clearOnInput: true,
+          },
+        );
+        return;
+      }
       const currentEditing = editing;
+      if (kw) {
+        const kwLower = kw.toLowerCase();
+        const clash = snippets.find(
+          (s) =>
+            s.id !== currentEditing?.id &&
+            (s.keyword ?? "").trim().toLowerCase() === kwLower,
+        );
+        if (clash) {
+          showNotice("");
+          showError(
+            `A palavra-chave «${kw}» já está em uso em «${clash.trigger}». Escolha outra. Nada foi salvo.`,
+            {
+              controls: keywordInput,
+              focusFirst: true,
+              clearOnInput: true,
+            },
+          );
+          return;
+        }
+      }
+      const updatedFields = {
+        trigger: tr,
+        text: tx,
+        mode,
+        ...(kw ? { keyword: kw } : { keyword: undefined }),
+        autoExpand: kw ? autoExpand : false,
+      };
       const next = currentEditing
         ? snippets.map((s) =>
-            s.id === currentEditing.id
-              ? { ...s, trigger: tr, text: tx, mode }
-              : s,
+            s.id === currentEditing.id ? { ...s, ...updatedFields } : s,
           )
-        : [...snippets, { id: newId(), trigger: tr, text: tx, mode }];
+        : [...snippets, { id: newId(), ...updatedFields }];
       if (await save(next)) edit(null);
     },
     "primary",
@@ -974,18 +1254,54 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     editing = s;
     formTitle.textContent = s ? t("Edit the snippet") : t("New snippet");
     trigger.value = s?.trigger ?? "";
+    keywordInput.value = s?.keyword ?? "";
+    autoExpandSwitch.set(Boolean(s?.autoExpand));
     text.value = s?.text ?? "";
     mode = s?.mode ?? "inside";
     modeSelect.value = mode;
     cancel.style.display = s ? "" : "none";
     updatePreview();
   };
+  const triggerGrid = h(
+    "div",
+    { class: "hub-snippet-trigger-grid" },
+    h(
+      "div",
+      { class: "hub-snippet-field" },
+      h("label", {
+        class: "hub-note",
+        for: "snippet-voice-trigger",
+        text: tl("You say"),
+      }),
+      trigger,
+    ),
+    h(
+      "div",
+      { class: "hub-snippet-field" },
+      h("label", {
+        class: "hub-note",
+        for: "snippet-keyboard-keyword",
+        text: "Palavra-chave de teclado",
+      }),
+      h(
+        "div",
+        { class: "hub-snippet-keyword-row" },
+        keywordInput,
+        h(
+          "div",
+          { class: "hub-snippet-switch-wrap" },
+          autoExpandSwitch.btn,
+          h("span", {
+            class: "hub-note",
+            text: "Auto-expandir ao digitar",
+          }),
+        ),
+      ),
+    ),
+  );
   const formCard = card(
     formTitle,
-    fieldRow(tl("You say"), trigger, {
-      labelClass: "hub-note",
-      labelStyle: "width:80px",
-    }),
+    triggerGrid,
     fieldRow("Disparar", modeSelect, {
       labelClass: "hub-note",
       labelStyle: "width:80px",
@@ -1000,6 +1316,7 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
       saveButton,
     ),
   );
+  formCard.classList.add("hub-snippet-editor-card");
   formCard.addEventListener("keydown", (e: Event) => {
     const ke = e as KeyboardEvent;
     if (ke.key !== "Escape" || !editing) return;
@@ -1008,6 +1325,7 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     cancelEdit();
   });
   page.append(formCard);
+  page.append(excludedPanel);
   edit(null);
 
   const list = h("div", { class: "hub-snippets-list" });
@@ -1071,6 +1389,30 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
           });
           setContextualLabel(deleteBtn, t("Delete"), s.trigger);
           deleteBtn.setAttribute("data-focus-key", `snippet-delete-${s.id}`);
+          const kw = s.keyword?.trim();
+          const rowHead = h(
+            "div",
+            { class: "hub-snippet-row-head" },
+            h("span", {
+              class: "hub-snippet-trigger",
+              text: `« ${s.trigger} »${s.mode === "exact" ? " · só a frase inteira" : ""}`,
+            }),
+            kw
+              ? h("span", {
+                  class:
+                    s.autoExpand && globalAutoExpand
+                      ? "hub-snippet-keyword-badge"
+                      : "hub-snippet-keyword-badge is-paused",
+                  text: kw,
+                  title:
+                    s.autoExpand && globalAutoExpand
+                      ? `Auto-expansão ativa para ${kw}`
+                      : !globalAutoExpand
+                        ? "Auto-expansão global pausada"
+                        : "Auto-expansão desativada para este trecho",
+                })
+              : "",
+          );
           list.append(
             h(
               "div",
@@ -1078,10 +1420,7 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
               h(
                 "div",
                 { class: "grow" },
-                h("div", {
-                  class: "hub-snippet-trigger",
-                  text: `« ${s.trigger} »${s.mode === "exact" ? " · só a frase inteira" : ""}`,
-                }),
+                rowHead,
                 h("div", { class: "hub-snippet-text", text: s.text }),
               ),
               editBtn,

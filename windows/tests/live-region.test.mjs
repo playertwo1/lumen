@@ -5,8 +5,8 @@ import path from "node:path";
 import { beforeEach, mock, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { installFakeDom } from "./fakedom.mjs";
-import { tick } from "./helpers.mjs";
 import { calls, emit, internals } from "./tauri.mjs";
+import { tick } from "./helpers.mjs";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -568,7 +568,7 @@ test("Hub mounts live regions at boot, renders native button .hub-status, announ
   // Subsequent status transition announces once via centralized polite channel.
   emit("flow-prefs", { enabled: true, key: "right_ctrl" });
   emit("speech-models", { parakeet: { state: "ready" } });
-  await wait();
+  await waitFor(() => polite.textContent !== "", 10_000);
   const updatedStatusText = statusLine.querySelector(".hub-status-text");
   assert.ok(updatedStatusText);
   assert.equal(updatedStatusText.getAttribute("aria-live"), null);
@@ -587,25 +587,43 @@ test("Hub mounts live regions at boot, renders native button .hub-status, announ
   const searchInput = docA.body.querySelector(".hub-palette-input");
   assert.ok(searchInput);
 
-  // Empty search result announces politely after debounce (use # scope to omit contextual new-task row)
-  searchInput.value = "#zzzz-nonexistent-task-xyz";
-  searchInput.fire("input");
-  await waitFor(() => {
-    const el = docA.body.querySelector(".hub-palette-empty");
-    return el && polite.textContent === el.textContent;
-  });
-  const emptyEl = docA.body.querySelector(".hub-palette-empty");
-  assert.ok(emptyEl);
-  assert.equal(emptyEl.getAttribute("role"), "status");
-  assert.equal(emptyEl.getAttribute("aria-live"), "off");
-  assert.equal(polite.textContent, emptyEl.textContent);
+  // Controlled clock: 200 ms debounce, then the region clears and settles for 50 ms.
+  mock.timers.enable({ apis: ["setTimeout", "Date"] });
+  try {
+    // Two searches inside the debounce window: only the last one is announced.
+    const beforeSearch = polite.textContent;
+    assert.notEqual(beforeSearch, "");
+    searchInput.value = "Claude";
+    searchInput.fire("input");
+    mock.timers.tick(150);
+    // Empty search result (use # scope to omit contextual new-task row)
+    searchInput.value = "#zzzz-nonexistent-task-xyz";
+    searchInput.fire("input");
+    mock.timers.tick(199);
+    assert.equal(polite.textContent, beforeSearch, "superseded or early");
+    mock.timers.tick(1);
+    assert.equal(polite.textContent, "");
+    mock.timers.tick(50);
+    const emptyEl = docA.body.querySelector(".hub-palette-empty");
+    assert.ok(emptyEl);
+    assert.equal(emptyEl.getAttribute("role"), "status");
+    assert.equal(emptyEl.getAttribute("aria-live"), "off");
+    assert.match(polite.textContent, /No results found/);
+    assert.equal(polite.textContent, emptyEl.textContent);
 
-  // Matching search result announces result count politely after debounce
-  searchInput.value = "Claude";
-  searchInput.fire("input");
-  await waitFor(() => /\d+ results? found/.test(polite.textContent));
-  assert.match(polite.textContent, /\d+ results? found/);
-  searchInput.fire("keydown", { key: "Escape" });
+    // Matching search result announces result count politely after the same debounce
+    searchInput.value = "Claude";
+    searchInput.fire("input");
+    mock.timers.tick(199);
+    assert.equal(polite.textContent, emptyEl.textContent);
+    mock.timers.tick(1);
+    assert.equal(polite.textContent, "");
+    mock.timers.tick(50);
+    assert.match(polite.textContent, /\d+ results? found/);
+    searchInput.fire("keydown", { key: "Escape" });
+  } finally {
+    mock.timers.reset();
+  }
 });
 
 test("liveBannerSlot sets aria-live=off, routes speech via announce, supports children/dedupe/force/silent/clear", async () => {

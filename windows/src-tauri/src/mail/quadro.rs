@@ -523,6 +523,12 @@ fn draft_memory_query(sender: &str, subject: &str) -> String {
         .join(" ")
 }
 
+fn build_draft_prompt_with_memory(sender: &str, subject: &str, reason: &str) -> String {
+    let consulta = draft_memory_query(sender, subject);
+    let memoria = crate::memoria::hub::bloco_para_consulta(&consulta);
+    cartoes::draft_prompt(sender, subject, reason, memoria.as_deref())
+}
+
 /// Prepara um rascunho de resposta (TTL 24 h) para um cartão de e-mail pessoal (`importante` ou `conta`),
 /// respeitando o corte de 10 % de cota (`LOW_QUOTA_PCT`). Nunca envia e-mail nem grava rascunho em log.
 pub async fn prepare_draft_for_card(
@@ -562,14 +568,8 @@ pub async fn prepare_draft_for_card(
             })
         }
         Ok(engine) => {
-            let consulta = draft_memory_query(&sender, &item.message.subject);
-            let memoria = crate::memoria::hub::bloco_para_consulta(&consulta);
-            let prompt = cartoes::draft_prompt(
-                &sender,
-                &item.message.subject,
-                &item.reason,
-                memoria.as_deref(),
-            );
+            let prompt =
+                build_draft_prompt_with_memory(&sender, &item.message.subject, &item.reason);
             let generated = brain
                 .complete(engine, DRAFT_SYSTEM, &prompt)
                 .await
@@ -926,6 +926,55 @@ mod tests {
             bloco_vazio.as_deref(),
         );
         assert!(!prompt_sem.contains("<memoria_pessoal>"));
+    }
+
+    #[test]
+    fn build_draft_prompt_with_memory_suppresses_memoria_pessoal_in_private_mode() {
+        let item = Memoria {
+            id: "mail-priv-1".into(),
+            fonte: "hub".into(),
+            sujeito: "Carla Mendes".into(),
+            categoria: "contato".into(),
+            valor: "prefere resposta curta com assinatura formal".into(),
+            origem: Origem::Declarado,
+            certeza: 100,
+            duracao: Duracao::Temporaria,
+            valida_ate_ms: None,
+            criada_ms: 1_800_000_000_000,
+            sensivel: false,
+            ambigua: false,
+            confirmada: true,
+            correcao_explicita: false,
+            dias_distintos: 1,
+        };
+        let _cache = crate::memoria::hub::recall_cache_test_guard(vec![item]);
+        let mut privado = crate::avisos::silencio::privado_test_guard(false);
+
+        let antes = build_draft_prompt_with_memory(
+            "Carla Mendes",
+            "Renovação de contrato",
+            "pede confirmação",
+        );
+        assert!(antes.contains("<memoria_pessoal>"));
+        assert!(antes.contains("assinatura formal"));
+
+        privado.set(true);
+        let durante = build_draft_prompt_with_memory(
+            "Carla Mendes",
+            "Renovação de contrato",
+            "pede confirmação",
+        );
+        assert!(!durante.contains("<memoria_pessoal>"));
+        assert!(!durante.contains("assinatura formal"));
+
+        privado.set(false);
+        let depois = build_draft_prompt_with_memory(
+            "Carla Mendes",
+            "Renovação de contrato",
+            "pede confirmação",
+        );
+        assert!(depois.contains("<memoria_pessoal>"));
+        assert!(depois.contains("assinatura formal"));
     }
 
     #[test]

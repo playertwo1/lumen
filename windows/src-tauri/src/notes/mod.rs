@@ -15,6 +15,7 @@ pub mod import;
 pub mod personas;
 pub mod proactive_cues;
 pub mod templates;
+pub mod wikilinks;
 
 use crate::sync_ext::LockExt;
 use std::collections::{HashMap, HashSet};
@@ -723,22 +724,270 @@ fn apply_change(
     )
 }
 
+const TRASH_LOCKED_ERR: &str =
+    "Esta nota está na Lixeira. Restaure antes de editar, vincular ou comentar.";
+const TRASH_LINK_TARGET_ERR: &str = "Não é possível vincular uma nota que está na Lixeira.";
+
+/// Extrai todos os alvos de wikilinks (`[[Nota]]`, `[[Nota|Apelido]]`) presentes
+/// no resumo, pontos principais e trechos de transcrição de uma nota.
+fn collect_note_wikilink_targets(note: &Note) -> Vec<String> {
+    let mut targets = Vec::new();
+    if let Some(summary) = note.summary.as_deref() {
+        for token in wikilinks::extract_wikilinks(summary) {
+            targets.push(token.target);
+        }
+    }
+    for point in &note.key_points {
+        for token in wikilinks::extract_wikilinks(point) {
+            targets.push(token.target);
+        }
+    }
+    for line in &note.lines {
+        for token in wikilinks::extract_wikilinks(&line.text) {
+            targets.push(token.target);
+        }
+    }
+    targets
+}
+
+/// Sincroniza wikilinks inline da nota com `note.linked_note_ids` de forma aditiva,
+/// preservando vínculos manuais criados no painel Conexões. Devolve os IDs recém-adicionados.
+fn sync_note_wikilinks(note: &mut Note, all_notes: &[Note]) -> Vec<String> {
+    let targets = collect_note_wikilink_targets(note);
+    if targets.is_empty() {
+        return Vec::new();
+    }
+    let mut title_to_id: HashMap<String, String> = HashMap::new();
+    for candidate in all_notes {
+        if candidate.id == note.id || candidate.deleted_at.is_some() {
+            continue;
+        }
+        let key = wikilinks::normalize_wikilink_key(&candidate.title);
+        if !key.is_empty() {
+            title_to_id
+                .entry(key)
+                .or_insert_with(|| candidate.id.clone());
+        }
+    }
+    let mut added = Vec::new();
+    for target in targets {
+        let key = wikilinks::normalize_wikilink_key(&target);
+        if let Some(target_id) = title_to_id.get(&key) {
+            if !note.linked_note_ids.iter().any(|id| id == target_id) {
+                note.linked_note_ids.push(target_id.clone());
+                added.push(target_id.clone());
+            }
+        }
+    }
+    added
+}
+
+/// Resolve wikilinks de um lote importado contra notas já existentes e contra o
+/// próprio lote (por título normalizado ou file stem). Devolve IDs de notas
+/// existentes que passaram a receber backlinks do lote.
+fn resolve_import_batch_wikilinks(
+    existing: &[Note],
+    batch: &mut [(Note, Option<String>, Vec<String>)],
+) -> Vec<String> {
+    let mut key_to_id: HashMap<String, String> = HashMap::new();
+    let mut existing_ids: HashSet<String> = HashSet::new();
+
+    for note in existing {
+        if note.deleted_at.is_some() {
+            continue;
+        }
+        existing_ids.insert(note.id.clone());
+        let key = wikilinks::normalize_wikilink_key(&note.title);
+        if !key.is_empty() {
+            key_to_id.entry(key).or_insert_with(|| note.id.clone());
+        }
+    }
+
+    for (note, file_stem, _) in batch.iter() {
+        let title_key = wikilinks::normalize_wikilink_key(&note.title);
+        if !title_key.is_empty() {
+            key_to_id
+                .entry(title_key)
+                .or_insert_with(|| note.id.clone());
+        }
+        if let Some(stem) = file_stem.as_deref() {
+            let stem_key = wikilinks::normalize_wikilink_key(stem);
+            if !stem_key.is_empty() {
+                key_to_id.entry(stem_key).or_insert_with(|| note.id.clone());
+            }
+        }
+    }
+
+    let mut touched_existing: Vec<String> = Vec::new();
+    let mut seen_touched: HashSet<String> = HashSet::new();
+
+    for (note, _, links) in batch.iter_mut() {
+        for target in links.iter() {
+            let key = wikilinks::normalize_wikilink_key(target);
+            if let Some(target_id) = key_to_id.get(&key) {
+                if target_id == &note.id {
+                    continue;
+                }
+                if !note.linked_note_ids.iter().any(|id| id == target_id) {
+                    note.linked_note_ids.push(target_id.clone());
+                    if existing_ids.contains(target_id) && seen_touched.insert(target_id.clone()) {
+                        touched_existing.push(target_id.clone());
+                    }
+                }
+            }
+        }
+    }
+
+    touched_existing
+}
+
 /// Como `apply_change`, mas valida e pode abortar antes de tocar no disco.
+#[cfg(test)]
 fn apply_change_checked(
     notes: &mut [Note],
     id: &str,
     f: impl FnOnce(&mut Note) -> Result<(), String>,
     save: impl FnOnce(&Note) -> Result<(), String>,
 ) -> Result<Note, String> {
-    let slot = notes
-        .iter_mut()
-        .find(|n| n.id == id)
-        .ok_or_else(|| "Nota não encontrada.".to_string())?;
+    apply_change_checked_with_trash(notes, &[], id, f, save)
+}
+
+/// Como `apply_change_checked`, mas devolve erro específico quando a nota está na Lixeira.
+fn apply_change_checked_with_trash(
+    notes: &mut [Note],
+    trashed: &[Note],
+    id: &str,
+    f: impl FnOnce(&mut Note) -> Result<(), String>,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
+    let slot = match notes.iter_mut().find(|n| n.id == id) {
+        Some(slot) => slot,
+        None if trashed.iter().any(|n| n.id == id) => return Err(TRASH_LOCKED_ERR.to_string()),
+        None => return Err("Nota não encontrada.".to_string()),
+    };
     let mut draft = slot.clone();
     f(&mut draft)?;
     save(&draft)?;
     *slot = draft.clone();
     Ok(draft)
+}
+
+/// Como `apply_change_checked`, mas também sincroniza wikilinks inline da nota
+/// editada contra as demais notas ativas antes de salvar.
+#[cfg(test)]
+fn apply_change_with_wikilink_sync(
+    notes: &mut [Note],
+    id: &str,
+    f: impl FnOnce(&mut Note) -> Result<(), String>,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<(Note, Vec<String>), String> {
+    apply_change_with_wikilink_sync_with_trash(notes, &[], id, f, save)
+}
+
+/// Como `apply_change_with_wikilink_sync`, devolvendo erro específico para notas na Lixeira.
+fn apply_change_with_wikilink_sync_with_trash(
+    notes: &mut [Note],
+    trashed: &[Note],
+    id: &str,
+    f: impl FnOnce(&mut Note) -> Result<(), String>,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<(Note, Vec<String>), String> {
+    let idx = match notes.iter().position(|n| n.id == id) {
+        Some(idx) => idx,
+        None if trashed.iter().any(|n| n.id == id) => return Err(TRASH_LOCKED_ERR.to_string()),
+        None => return Err("Nota não encontrada.".to_string()),
+    };
+    let mut draft = notes[idx].clone();
+    f(&mut draft)?;
+    let newly_linked = sync_note_wikilinks(&mut draft, notes);
+    save(&draft)?;
+    notes[idx] = draft.clone();
+    Ok((draft, newly_linked))
+}
+
+/// Renomeia uma nota e propaga a mudança para wikilinks `[[Old Title]]` e
+/// `[[Old Title|Alias]]` no resumo, pontos principais e transcrição das outras notas.
+#[cfg(test)]
+fn apply_rename_note(
+    notes: &mut [Note],
+    id: &str,
+    new_title: &str,
+    save: impl FnMut(&Note) -> Result<(), String>,
+) -> Result<(Note, Vec<String>), String> {
+    apply_rename_note_with_trash(notes, &[], id, new_title, save)
+}
+
+/// Como `apply_rename_note`, devolvendo erro específico quando a nota está na Lixeira.
+fn apply_rename_note_with_trash(
+    notes: &mut [Note],
+    trashed: &[Note],
+    id: &str,
+    new_title: &str,
+    mut save: impl FnMut(&Note) -> Result<(), String>,
+) -> Result<(Note, Vec<String>), String> {
+    let idx = match notes.iter().position(|n| n.id == id) {
+        Some(idx) => idx,
+        None if trashed.iter().any(|n| n.id == id) => return Err(TRASH_LOCKED_ERR.to_string()),
+        None => return Err("Nota não encontrada.".to_string()),
+    };
+    let old_title = notes[idx].title.clone();
+    let mut renamed = notes[idx].clone();
+    renamed.title = new_title.to_string();
+    renamed.title_edited = true;
+    save(&renamed)?;
+    notes[idx] = renamed.clone();
+
+    let mut updated_referencing_ids = Vec::new();
+    if old_title.trim() != new_title.trim() && !old_title.trim().is_empty() {
+        for other in notes.iter_mut() {
+            if other.id == id {
+                continue;
+            }
+            let mut draft = other.clone();
+            let mut changed = false;
+
+            if let Some(summary) = draft.summary.as_deref() {
+                let (next, did_change) =
+                    wikilinks::rewrite_wikilinks(summary, &old_title, new_title);
+                if did_change {
+                    draft.summary = Some(next);
+                    changed = true;
+                }
+            }
+            for point in &mut draft.key_points {
+                let (next, did_change) = wikilinks::rewrite_wikilinks(point, &old_title, new_title);
+                if did_change {
+                    *point = next;
+                    changed = true;
+                }
+            }
+            for line in &mut draft.lines {
+                let (next, did_change) =
+                    wikilinks::rewrite_wikilinks(&line.text, &old_title, new_title);
+                if did_change {
+                    line.text = next;
+                    changed = true;
+                }
+            }
+
+            if changed {
+                match save(&draft) {
+                    Ok(()) => {
+                        let other_id = draft.id.clone();
+                        *other = draft;
+                        updated_referencing_ids.push(other_id);
+                    }
+                    Err(err) => {
+                        crate::log::line(format!(
+                            "notes: could not save renamed wikilink update: {err}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok((renamed, updated_referencing_ids))
 }
 
 /// Os WAVs só saem depois que a transcrição foi confirmada no disco.
@@ -790,6 +1039,10 @@ impl NoteTaker {
         })
     }
 
+    fn is_trashed(&self, id: &str) -> bool {
+        self.trashed.lock_or_recover().iter().any(|n| n.id == id)
+    }
+
     fn try_change_checked(
         &self,
         app: &AppHandle,
@@ -798,12 +1051,38 @@ impl NoteTaker {
     ) -> Result<Note, String> {
         let updated = {
             let mut notes = self.notes.lock_or_recover();
-            apply_change_checked(&mut notes, id, f, |n| self.save(n))?
+            let trashed = self.trashed.lock_or_recover();
+            apply_change_checked_with_trash(&mut notes, &trashed, id, f, |n| self.save(n))?
         };
         if updated.status == Status::Ready {
             crate::tasks::sync_hook_note_upsert(app, &updated);
         }
         let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated.id);
+        Ok(updated)
+    }
+
+    fn try_change_with_wikilink_sync(
+        &self,
+        app: &AppHandle,
+        id: &str,
+        f: impl FnOnce(&mut Note) -> Result<(), String>,
+    ) -> Result<Note, String> {
+        let (updated, newly_linked) = {
+            let mut notes = self.notes.lock_or_recover();
+            let trashed = self.trashed.lock_or_recover();
+            apply_change_with_wikilink_sync_with_trash(&mut notes, &trashed, id, f, |n| {
+                self.save(n)
+            })?
+        };
+        if updated.status == Status::Ready {
+            crate::tasks::sync_hook_note_upsert(app, &updated);
+        }
+        let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated.id);
+        for target_id in newly_linked {
+            if target_id != updated.id {
+                let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &target_id);
+            }
+        }
         Ok(updated)
     }
 
@@ -3154,15 +3433,25 @@ pub fn notes_rename(
 ) -> Result<(), String> {
     let title = title.trim().to_string();
     if title.is_empty() {
+        if taker.is_trashed(&id) {
+            return Err(TRASH_LOCKED_ERR.to_string());
+        }
         return Ok(());
     }
-    taker
-        .try_change(&app, &id, |n| {
-            n.title = title;
-            n.title_edited = true;
-        })
-        .map(|_| ())
-        .map_err(|e| format!("Não foi possível salvar o título ({e})."))
+    let (renamed, referencing_ids) = {
+        let mut notes = taker.notes.lock_or_recover();
+        let trashed = taker.trashed.lock_or_recover();
+        apply_rename_note_with_trash(&mut notes, &trashed, &id, &title, |n| taker.save(n))
+            .map_err(|e| format!("Não foi possível salvar o título ({e})."))?
+    };
+    if renamed.status == Status::Ready {
+        crate::tasks::sync_hook_note_upsert(&app, &renamed);
+    }
+    let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &renamed.id);
+    for ref_id in referencing_ids {
+        let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &ref_id);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -3172,25 +3461,39 @@ pub fn notes_rename_speaker(
     id: String,
     speaker: String,
     name: String,
-) {
+) -> Result<(), String> {
     let name = name.trim().to_string();
     if name.is_empty() {
-        return;
-    }
-    taker.change(&app, &id, |n| {
-        if let Some(s) = n.speakers.iter_mut().find(|s| s.id == speaker) {
-            s.name = name;
+        if taker.is_trashed(&id) {
+            return Err(TRASH_LOCKED_ERR.to_string());
         }
-    });
+        return Ok(());
+    }
+    taker
+        .try_change(&app, &id, |n| {
+            if let Some(s) = n.speakers.iter_mut().find(|s| s.id == speaker) {
+                s.name = name;
+            }
+        })
+        .map(|_| ())
+        .map_err(|e| format!("Não foi possível renomear o participante ({e})."))
 }
 
 #[tauri::command]
-pub fn notes_toggle_todo(app: AppHandle, taker: State<Arc<NoteTaker>>, id: String, todo: String) {
-    taker.change(&app, &id, |n| {
-        if let Some(t) = n.todos.iter_mut().find(|t| t.id == todo) {
-            t.done = !t.done;
-        }
-    });
+pub fn notes_toggle_todo(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+    todo: String,
+) -> Result<(), String> {
+    taker
+        .try_change(&app, &id, |n| {
+            if let Some(t) = n.todos.iter_mut().find(|t| t.id == todo) {
+                t.done = !t.done;
+            }
+        })
+        .map(|_| ())
+        .map_err(|e| format!("Não foi possível atualizar a ação ({e})."))
 }
 
 /// Um resumo regerado troca os ids dos itens: o item com o mesmo texto (sem acento nem caixa)
@@ -3207,16 +3510,28 @@ pub fn carry_task_links(old: &[Todo], mut new: Vec<Todo>) -> Vec<Todo> {
 }
 
 /// "Virar tarefa": cria uma tarefa por item, no máximo. Um item que já tem `task_id` só devolve a nota.
+#[cfg(test)]
 fn virar_tarefa(
     notes: &mut [Note],
     id: &str,
     todo_id: &str,
     create: impl FnOnce(String) -> Result<String, String>,
 ) -> Result<Note, String> {
-    let note = notes
-        .iter_mut()
-        .find(|n| n.id == id)
-        .ok_or("Nota não encontrada.")?;
+    virar_tarefa_with_trash(notes, &[], id, todo_id, create)
+}
+
+fn virar_tarefa_with_trash(
+    notes: &mut [Note],
+    trashed: &[Note],
+    id: &str,
+    todo_id: &str,
+    create: impl FnOnce(String) -> Result<String, String>,
+) -> Result<Note, String> {
+    let note = match notes.iter_mut().find(|n| n.id == id) {
+        Some(note) => note,
+        None if trashed.iter().any(|n| n.id == id) => return Err(TRASH_LOCKED_ERR.to_string()),
+        None => return Err("Nota não encontrada.".to_string()),
+    };
     let item = note
         .todos
         .iter_mut()
@@ -3278,7 +3593,8 @@ pub fn notes_virar_tarefa(
     // Segura o lock das notas durante a criação: dois cliques seguidos não criam duas tarefas.
     let note = {
         let mut notes = taker.notes.lock_or_recover();
-        virar_tarefa(&mut notes, &id, &todo, |text| {
+        let trashed = taker.trashed.lock_or_recover();
+        virar_tarefa_with_trash(&mut notes, &trashed, &id, &todo, |text| {
             crate::tasks::create_plain(&app, text).map(|item| item.id)
         })?
     };
@@ -3307,8 +3623,21 @@ pub fn notes_set_review(
 /// Cria uma tarefa por nota, no máximo. Se a nota já tem `task_id` só devolve a nota;
 /// se uma tarefa com origem nesta nota já existe (falha entre criar e gravar), adota
 /// essa em vez de criar outra. A nota só sai de Revisar depois de gravada com o vínculo.
+#[cfg(test)]
 fn note_to_task(
     notes: &mut [Note],
+    id: &str,
+    title: &str,
+    find_existing: impl FnOnce() -> Option<String>,
+    create: impl FnOnce(String) -> Result<String, String>,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
+    note_to_task_with_trash(notes, &[], id, title, find_existing, create, save)
+}
+
+fn note_to_task_with_trash(
+    notes: &mut [Note],
+    trashed: &[Note],
     id: &str,
     title: &str,
     find_existing: impl FnOnce() -> Option<String>,
@@ -3322,10 +3651,11 @@ fn note_to_task(
     if title.chars().count() > 200 {
         return Err("O título da tarefa passa de 200 caracteres.".into());
     }
-    let slot = notes
-        .iter_mut()
-        .find(|n| n.id == id)
-        .ok_or_else(|| "Nota não encontrada.".to_string())?;
+    let slot = match notes.iter_mut().find(|n| n.id == id) {
+        Some(slot) => slot,
+        None if trashed.iter().any(|n| n.id == id) => return Err(TRASH_LOCKED_ERR.to_string()),
+        None => return Err("Nota não encontrada.".to_string()),
+    };
     if matches!(slot.status, Status::Recording | Status::Processing) {
         return Err("Espere a nota terminar de ser gravada e transcrita.".into());
     }
@@ -3357,8 +3687,10 @@ pub fn notes_to_task(
         // Ordem de locks: `notes` -> `tasks.local`. O módulo de tarefas nunca toca em `notes`
         // (nem os eventos que ele emite têm ouvinte em Rust), então não há inversão nem reentrada.
         let mut notes = taker.notes.lock_or_recover();
-        note_to_task(
+        let trashed = taker.trashed.lock_or_recover();
+        note_to_task_with_trash(
             &mut notes,
+            &trashed,
             &id,
             &title,
             || crate::tasks::find_by_source(&app, &id, NOTE_TASK_ITEM),
@@ -3376,8 +3708,19 @@ pub fn notes_to_task(
 /// `item_id` da origem das tarefas criadas a partir da nota inteira.
 const NOTE_TASK_ITEM: &str = "note";
 
+#[cfg(test)]
 fn apply_link_note(
     notes: &mut [Note],
+    source_id: &str,
+    target_id: &str,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
+    apply_link_note_with_trash(notes, &[], source_id, target_id, save)
+}
+
+fn apply_link_note_with_trash(
+    notes: &mut [Note],
+    trashed: &[Note],
     source_id: &str,
     target_id: &str,
     save: impl FnOnce(&Note) -> Result<(), String>,
@@ -3390,11 +3733,21 @@ fn apply_link_note(
     if source_id == target_id {
         return Err("Não é possível vincular uma nota a ela mesma.".into());
     }
+    if !notes.iter().any(|n| n.id == source_id) {
+        if trashed.iter().any(|n| n.id == source_id) {
+            return Err(TRASH_LOCKED_ERR.to_string());
+        }
+        return Err("Nota não encontrada.".into());
+    }
     if !notes.iter().any(|n| n.id == target_id) {
+        if trashed.iter().any(|n| n.id == target_id) {
+            return Err(TRASH_LINK_TARGET_ERR.to_string());
+        }
         return Err("Nota de destino não encontrada.".into());
     }
-    apply_change_checked(
+    apply_change_checked_with_trash(
         notes,
+        trashed,
         source_id,
         |n| {
             if !n.linked_note_ids.iter().any(|id| id == target_id) {
@@ -3406,8 +3759,19 @@ fn apply_link_note(
     )
 }
 
+#[cfg(test)]
 fn apply_unlink_note(
     notes: &mut [Note],
+    source_id: &str,
+    target_id: &str,
+    save: impl FnOnce(&Note) -> Result<(), String>,
+) -> Result<Note, String> {
+    apply_unlink_note_with_trash(notes, &[], source_id, target_id, save)
+}
+
+fn apply_unlink_note_with_trash(
+    notes: &mut [Note],
+    trashed: &[Note],
     source_id: &str,
     target_id: &str,
     save: impl FnOnce(&Note) -> Result<(), String>,
@@ -3417,8 +3781,9 @@ fn apply_unlink_note(
     if source_id.is_empty() || target_id.is_empty() {
         return Err("Informe as notas de origem e destino.".into());
     }
-    apply_change_checked(
+    apply_change_checked_with_trash(
         notes,
+        trashed,
         source_id,
         |n| {
             n.linked_note_ids.retain(|id| id != target_id);
@@ -3437,7 +3802,10 @@ pub fn notes_link(
 ) -> Result<Note, String> {
     let updated = {
         let mut notes = taker.notes.lock_or_recover();
-        apply_link_note(&mut notes, &source_id, &target_id, |n| taker.save(n))?
+        let trashed = taker.trashed.lock_or_recover();
+        apply_link_note_with_trash(&mut notes, &trashed, &source_id, &target_id, |n| {
+            taker.save(n)
+        })?
     };
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated.id);
     let trimmed_target = target_id.trim();
@@ -3456,7 +3824,10 @@ pub fn notes_unlink(
 ) -> Result<Note, String> {
     let updated = {
         let mut notes = taker.notes.lock_or_recover();
-        apply_unlink_note(&mut notes, &source_id, &target_id, |n| taker.save(n))?
+        let trashed = taker.trashed.lock_or_recover();
+        apply_unlink_note_with_trash(&mut notes, &trashed, &source_id, &target_id, |n| {
+            taker.save(n)
+        })?
     };
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &updated.id);
     let trimmed_target = target_id.trim();
@@ -3854,7 +4225,10 @@ pub fn notes_update_summary(
     summary: String,
 ) -> Result<Note, String> {
     taker
-        .try_change(&app, &id, |n| apply_update_summary(n, &summary))
+        .try_change_with_wikilink_sync(&app, &id, |n| {
+            apply_update_summary(n, &summary);
+            Ok(())
+        })
         .map_err(|e| format!("Não foi possível salvar o resumo ({e})."))
 }
 
@@ -3866,7 +4240,10 @@ pub fn notes_update_key_points(
     key_points: Vec<String>,
 ) -> Result<Note, String> {
     taker
-        .try_change(&app, &id, |n| apply_update_key_points(n, key_points))
+        .try_change_with_wikilink_sync(&app, &id, |n| {
+            apply_update_key_points(n, key_points);
+            Ok(())
+        })
         .map_err(|e| format!("Não foi possível salvar os pontos principais ({e})."))
 }
 
@@ -3922,7 +4299,7 @@ pub fn notes_update_line(
     text: String,
 ) -> Result<Note, String> {
     taker
-        .try_change_checked(&app, &id, |n| apply_update_line(n, &line_id, &text))
+        .try_change_with_wikilink_sync(&app, &id, |n| apply_update_line(n, &line_id, &text))
         .map_err(|e| format!("Não foi possível salvar o trecho da transcrição ({e})."))
 }
 
@@ -3983,7 +4360,7 @@ pub fn notes_create_text(
     let app_name = crate::flow::os::foreground_app()
         .filter(|(pid, _)| !crate::flow::is_shell(pid))
         .map(|(_, name)| name);
-    let note = create_text_note_record(
+    let mut note = create_text_note_record(
         id.clone(),
         title.as_deref(),
         &trimmed,
@@ -3992,15 +4369,25 @@ pub fn notes_create_text(
         t("Me"),
         app_name,
     );
-    // Só confirma a nota (lista, evento, resumo) depois de gravada no disco.
-    taker.save(&note).map_err(|e| {
-        format!(
-            "Não foi possível salvar a anotação ({e}). O texto continua no campo: tente de novo."
-        )
-    })?;
-    taker.notes.lock_or_recover().insert(0, note.clone());
+    // Resolve wikilinks inline contra as notas ativas e confirma no disco antes de publicar.
+    let newly_linked = {
+        let mut notes = taker.notes.lock_or_recover();
+        let added = sync_note_wikilinks(&mut note, &notes);
+        taker.save(&note).map_err(|e| {
+            format!(
+                "Não foi possível salvar a anotação ({e}). O texto continua no campo: tente de novo."
+            )
+        })?;
+        notes.insert(0, note.clone());
+        added
+    };
     crate::tasks::sync_hook_note_upsert(&app, &note);
     let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &id);
+    for target_id in newly_linked {
+        if target_id != id {
+            let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &target_id);
+        }
+    }
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "note-created", &id);
 
     let bg_app = app.clone();
@@ -4040,11 +4427,9 @@ pub fn notes_add_comment(
         created_at: now_ms(),
     };
     let comment_for_sync = comment.clone();
-    let updated = taker
-        .change(&app, &id, |n| {
-            n.comments.push(comment);
-        })
-        .ok_or_else(|| "Nota não encontrada.".to_string())?;
+    let updated = taker.try_change(&app, &id, |n| {
+        n.comments.push(comment);
+    })?;
     crate::tasks::sync_hook_comment_created(&app, &id, &comment_for_sync);
 
     let bg_app = app.clone();
@@ -4109,7 +4494,14 @@ pub fn notes_delete_comment(
 }
 
 #[tauri::command]
-pub fn notes_generate_comments(app: AppHandle, id: String) -> Result<(), String> {
+pub fn notes_generate_comments(
+    app: AppHandle,
+    taker: State<Arc<NoteTaker>>,
+    id: String,
+) -> Result<(), String> {
+    if taker.is_trashed(&id) {
+        return Err(TRASH_LOCKED_ERR.to_string());
+    }
     if personas::load_personas().into_iter().all(|p| !p.enabled) {
         return Err("Importe ou ative ao menos uma persona para comentar.".into());
     }
@@ -4310,20 +4702,34 @@ pub async fn notes_import_files(
     .map_err(|error| error.to_string())?;
 
     let me_name = t("Me");
-    let mut saved_notes: Vec<Note> = Vec::with_capacity(parsed_files.len());
-    let mut imported: Vec<import::ImportedNoteInfo> = Vec::with_capacity(parsed_files.len());
-    let mut ai_candidates: Vec<(String, usize)> = Vec::new();
-
+    let mut prepared: Vec<(Note, Option<String>, Vec<String>)> =
+        Vec::with_capacity(parsed_files.len());
+    let mut prepared_meta: Vec<(String, usize)> = Vec::with_capacity(parsed_files.len());
     for parsed in parsed_files {
         let id = crate::flow::text::new_id();
         let body_chars = parsed.body.chars().count();
-        let note = create_imported_note_record(id.clone(), &parsed, me_name.clone());
+        let note = create_imported_note_record(id, &parsed, me_name.clone());
+        prepared.push((note, parsed.file_stem, parsed.wikilinks));
+        prepared_meta.push((parsed.file_name, body_chars));
+    }
+
+    let touched_existing = {
+        let existing = taker.notes.lock_or_recover();
+        resolve_import_batch_wikilinks(&existing, &mut prepared)
+    };
+
+    let mut saved_notes: Vec<Note> = Vec::with_capacity(prepared.len());
+    let mut imported: Vec<import::ImportedNoteInfo> = Vec::with_capacity(prepared.len());
+    let mut ai_candidates: Vec<(String, usize)> = Vec::new();
+
+    for ((note, _, _), (file_name, body_chars)) in prepared.into_iter().zip(prepared_meta) {
+        let id = note.id.clone();
         match taker.save(&note) {
             Ok(()) => {
                 imported.push(import::ImportedNoteInfo {
                     id: id.clone(),
                     title: note.title.clone(),
-                    file_name: parsed.file_name,
+                    file_name,
                     tags: note.tags.clone(),
                 });
                 ai_candidates.push((id, body_chars));
@@ -4331,7 +4737,7 @@ pub async fn notes_import_files(
             }
             Err(_) => {
                 skipped.push(import::SkippedImportFile {
-                    file_name: parsed.file_name,
+                    file_name,
                     reason: "não foi possível salvar a nota".to_string(),
                 });
             }
@@ -4339,17 +4745,18 @@ pub async fn notes_import_files(
     }
 
     if !saved_notes.is_empty() {
-        let changed_payload = if saved_notes.len() == 1 {
+        let changed_payload = if saved_notes.len() == 1 && touched_existing.is_empty() {
             saved_notes[0].id.clone()
         } else {
             String::new()
         };
         {
             let mut notes = taker.notes.lock_or_recover();
-            for note in saved_notes.into_iter().rev() {
-                notes.insert(0, note);
+            for note in saved_notes.iter().rev() {
+                notes.insert(0, note.clone());
             }
         }
+        crate::tasks::sync_hook_notes_imported(&app, &saved_notes);
         let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", &changed_payload);
 
         if import::should_trigger_import_auto_ai(ai_candidates.len()) {
@@ -6010,6 +6417,90 @@ mod search_tests {
     }
 
     #[test]
+    fn imported_notes_with_recent_and_historical_frontmatter_enqueue_in_sync_batch() {
+        let dir = std::env::temp_dir().join(format!(
+            "lumen-notes-import-sync-test-{}-{}",
+            std::process::id(),
+            crate::flow::text::new_id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let now_ms = 1_766_000_000_000i64;
+        let now_u64 = now_ms as u64;
+        let recent_parsed = import::parse_markdown_content(
+            std::path::Path::new("reuniao-hoje.md"),
+            "---\ntitle: Reunião de hoje\ndate: 2025-12-17 10:00\n---\n\nResumo recente.",
+            now_u64,
+            "2025-12-17 10:00",
+        )
+        .unwrap();
+        let historical_date_parsed = import::parse_markdown_content(
+            std::path::Path::new("arquivo-2023.md"),
+            "---\ntitle: Arquivo de 2023\ndate: 2023-05-10 09:30\n---\n\nRegistro histórico por date.",
+            now_u64,
+            "2025-12-17 10:00",
+        )
+        .unwrap();
+        let historical_created_parsed = import::parse_markdown_content(
+            std::path::Path::new("arquivo-2022.md"),
+            "---\ntitle: Arquivo de 2022\ncreated: 2022-08-20 15:45\n---\n\nRegistro histórico por created.",
+            now_u64,
+            "2025-12-17 10:00",
+        )
+        .unwrap();
+
+        let recent_note =
+            create_imported_note_record("imp-sync-recent".into(), &recent_parsed, "Eu".into());
+        let historical_date_note = create_imported_note_record(
+            "imp-sync-old-date".into(),
+            &historical_date_parsed,
+            "Eu".into(),
+        );
+        let historical_created_note = create_imported_note_record(
+            "imp-sync-old-created".into(),
+            &historical_created_parsed,
+            "Eu".into(),
+        );
+
+        // Datas históricas do frontmatter são preservadas em `note.start` e estão fora da janela de 30 dias.
+        assert_eq!(historical_date_note.start, historical_date_parsed.start_ms);
+        assert_eq!(
+            historical_created_note.start,
+            historical_created_parsed.start_ms
+        );
+        assert!(!crate::tasks::sync_notes::is_within_initial_window(
+            historical_date_note.start,
+            now_ms
+        ));
+        assert!(!crate::tasks::sync_notes::is_within_initial_window(
+            historical_created_note.start,
+            now_ms
+        ));
+
+        let mut v11 = crate::tasks::sync_v11::SyncV11Store::load_at(dir.clone());
+        let mut note_store = crate::tasks::sync_notes::NoteSyncStore::load_at(dir.clone());
+
+        let batch = vec![recent_note, historical_date_note, historical_created_note];
+        let enqueued = note_store
+            .enqueue_imported_notes(&batch, &mut v11, "dev-pc-01", now_ms)
+            .unwrap();
+        assert_eq!(enqueued, 3);
+        assert!(note_store.is_synced("imp-sync-recent"));
+        assert!(note_store.is_synced("imp-sync-old-date"));
+        assert!(note_store.is_synced("imp-sync-old-created"));
+        assert_eq!(v11.outbox().len(), 3);
+
+        // Deduplicação em lote: reenviar o mesmo lote não cria novas entradas.
+        let duplicate = note_store
+            .enqueue_imported_notes(&batch, &mut v11, "dev-pc-01", now_ms)
+            .unwrap();
+        assert_eq!(duplicate, 0);
+        assert_eq!(v11.outbox().len(), 3);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn matches_terms_spread_across_different_fields_and_picks_highest_tier() {
         // Termo 1 no título (parcial 83), termo 2 apenas no falante (20).
         let mut n_title_speaker = mk("ts1", "Planejamento anual", 1000, "2026-12-20 10:00");
@@ -7037,6 +7528,220 @@ mod trash_tests {
 
         drop(aberto);
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn trashed_note_mutations_return_trash_locked_error_without_modifying_note() {
+        let mut active_note = sample_note("n-active", "Ativa", Status::Ready);
+        active_note.linked_note_ids.clear();
+        let mut active = vec![active_note];
+        let mut trashed_note = sample_note("n-trash", "Na lixeira", Status::Ready);
+        trashed_note.deleted_at = Some(1_750_000_000_000);
+        trashed_note.todos.push(Todo {
+            id: "t1".into(),
+            text: "Ação".into(),
+            owner: None,
+            due: None,
+            done: false,
+            task_id: None,
+        });
+        let trashed = vec![trashed_note];
+
+        // 1) apply_change_checked_with_trash rejects trashed IDs with TRASH_LOCKED_ERR.
+        let mut saved = false;
+        let err = apply_change_checked_with_trash(
+            &mut active,
+            &trashed,
+            "n-trash",
+            |n| {
+                n.title = "Mutado".into();
+                Ok(())
+            },
+            |_| {
+                saved = true;
+                Ok(())
+            },
+        )
+        .unwrap_err();
+        assert_eq!(err, TRASH_LOCKED_ERR);
+        assert!(!saved);
+
+        // Missing IDs still return generic not-found error.
+        let err_missing = apply_change_checked_with_trash(
+            &mut active,
+            &trashed,
+            "n-missing",
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(err_missing, "Nota não encontrada.");
+
+        // 2) Linking from a trashed note returns TRASH_LOCKED_ERR.
+        let err_link_src =
+            apply_link_note_with_trash(&mut active, &trashed, "n-trash", "n-active", |_| Ok(()))
+                .unwrap_err();
+        assert_eq!(err_link_src, TRASH_LOCKED_ERR);
+
+        // 3) Linking to a trashed note returns TRASH_LINK_TARGET_ERR.
+        let err_link_dst =
+            apply_link_note_with_trash(&mut active, &trashed, "n-active", "n-trash", |_| Ok(()))
+                .unwrap_err();
+        assert_eq!(err_link_dst, TRASH_LINK_TARGET_ERR);
+        assert!(active[0].linked_note_ids.is_empty());
+
+        // 4) Unlinking from a trashed note returns TRASH_LOCKED_ERR.
+        let err_unlink =
+            apply_unlink_note_with_trash(&mut active, &trashed, "n-trash", "n-active", |_| Ok(()))
+                .unwrap_err();
+        assert_eq!(err_unlink, TRASH_LOCKED_ERR);
+
+        // 5) virar_tarefa_with_trash and note_to_task_with_trash reject trashed notes.
+        let err_todo_task = virar_tarefa_with_trash(&mut active, &trashed, "n-trash", "t1", |_| {
+            Ok("task-1".into())
+        })
+        .unwrap_err();
+        assert_eq!(err_todo_task, TRASH_LOCKED_ERR);
+
+        let err_note_task = note_to_task_with_trash(
+            &mut active,
+            &trashed,
+            "n-trash",
+            "Nova tarefa",
+            || None,
+            |_| Ok("task-2".into()),
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(err_note_task, TRASH_LOCKED_ERR);
+
+        // 6) Wikilink sync and rename helpers also reject trashed notes with TRASH_LOCKED_ERR.
+        let err_wikilink = apply_change_with_wikilink_sync_with_trash(
+            &mut active,
+            &trashed,
+            "n-trash",
+            |_| Ok(()),
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(err_wikilink, TRASH_LOCKED_ERR);
+
+        let err_rename =
+            apply_rename_note_with_trash(&mut active, &trashed, "n-trash", "Novo título", |_| {
+                Ok(())
+            })
+            .unwrap_err();
+        assert_eq!(err_rename, TRASH_LOCKED_ERR);
+    }
+
+    #[test]
+    fn wikilink_sync_preserves_manual_links_and_deduplicates() {
+        let mut src = sample_note("n-src", "Planejamento Q4", Status::Ready);
+        src.linked_note_ids = vec!["n-manual".to_string()];
+        let target = sample_note("n-sync", "Arquitetura Sync", Status::Ready);
+        let manual = sample_note("n-manual", "Manual", Status::Ready);
+        let mut notes = vec![src, target, manual];
+
+        let (updated, added) = apply_change_with_wikilink_sync(
+            &mut notes,
+            "n-src",
+            |n| {
+                apply_update_summary(
+                    n,
+                    "Ver [[Arquitetura Sync]] e [[arquitetura sync|Sync]] e `[[Manual]]`.",
+                );
+                Ok(())
+            },
+            |_| Ok(()),
+        )
+        .unwrap();
+
+        assert_eq!(added, vec!["n-sync".to_string()]);
+        assert_eq!(
+            updated.linked_note_ids,
+            vec!["n-manual".to_string(), "n-sync".to_string()]
+        );
+    }
+
+    #[test]
+    fn import_batch_resolves_intra_batch_and_existing_wikilinks_by_title_and_stem() {
+        let existing = vec![sample_note("n-exist", "Arquitetura Sync", Status::Ready)];
+
+        let parsed_a = import::parse_markdown_content(
+            std::path::Path::new("planejamento-q4.md"),
+            "# Planejamento Q4\n\nDepende de [[Arquitetura Sync]] e [[roadmap-mobile|Mobile]].",
+            1000,
+            "2026-12-28 14:30",
+        )
+        .unwrap();
+        let parsed_b = import::parse_markdown_content(
+            std::path::Path::new("roadmap-mobile.md"),
+            "# Roadmap Mobile\n\nParte de [[Planejamento Q4]].",
+            1000,
+            "2026-12-28 14:30",
+        )
+        .unwrap();
+
+        let note_a = create_imported_note_record("n-a".into(), &parsed_a, "Eu".into());
+        let note_b = create_imported_note_record("n-b".into(), &parsed_b, "Eu".into());
+        let mut batch = vec![
+            (note_a, parsed_a.file_stem, parsed_a.wikilinks),
+            (note_b, parsed_b.file_stem, parsed_b.wikilinks),
+        ];
+
+        let touched = resolve_import_batch_wikilinks(&existing, &mut batch);
+        assert_eq!(touched, vec!["n-exist".to_string()]);
+        assert_eq!(
+            batch[0].0.linked_note_ids,
+            vec!["n-exist".to_string(), "n-b".to_string()]
+        );
+        assert_eq!(batch[1].0.linked_note_ids, vec!["n-a".to_string()]);
+    }
+
+    #[test]
+    fn rename_note_propagates_wikilinks_in_summary_key_points_and_lines_preserving_aliases() {
+        let target = sample_note("n-target", "Arquitetura Sync", Status::Ready);
+        let mut ref_note = sample_note("n-ref", "Planejamento Q4", Status::Ready);
+        ref_note.summary = Some(
+            "Baseado em [[Arquitetura Sync]] e [[arquitetura sync|Sync]] e `[[Arquitetura Sync]]`."
+                .to_string(),
+        );
+        ref_note.key_points = vec!["Alinhar com [[Arquitetura Sync]]".to_string()];
+        ref_note.lines = vec![Line {
+            id: "l1".to_string(),
+            speaker: builder::ME.to_string(),
+            start: 0.0,
+            end: 1.0,
+            text: "Discutimos [[Arquitetura Sync|o sync]] na call.".to_string(),
+        }];
+
+        let mut notes = vec![target, ref_note];
+        let mut saved_ids: Vec<String> = Vec::new();
+        let (renamed, updated_refs) =
+            apply_rename_note(&mut notes, "n-target", "Sync Local-First", |n| {
+                saved_ids.push(n.id.clone());
+                Ok(())
+            })
+            .unwrap();
+
+        assert_eq!(renamed.title, "Sync Local-First");
+        assert!(renamed.title_edited);
+        assert_eq!(updated_refs, vec!["n-ref".to_string()]);
+        assert_eq!(saved_ids, vec!["n-target".to_string(), "n-ref".to_string()]);
+
+        let updated_ref = &notes[1];
+        assert_eq!(
+            updated_ref.summary.as_deref(),
+            Some("Baseado em [[Sync Local-First]] e [[Sync Local-First|Sync]] e `[[Arquitetura Sync]]`.")
+        );
+        assert_eq!(
+            updated_ref.key_points,
+            vec!["Alinhar com [[Sync Local-First]]".to_string()]
+        );
+        assert_eq!(
+            updated_ref.lines[0].text,
+            "Discutimos [[Sync Local-First|o sync]] na call."
+        );
     }
 }
 
