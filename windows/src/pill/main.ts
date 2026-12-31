@@ -645,18 +645,6 @@ function noteClock(): HTMLElement {
   return span;
 }
 
-/** Quem o botão de voz da pílula atende enquanto ouve, ou null (ditado mãos-livres). */
-function agenteLabel(): string | null {
-  switch (state.agente) {
-    case "pc":
-      return t("Talking to the PC agent");
-    case "web":
-      return t("Talking to web browsing");
-    default:
-      return null;
-  }
-}
-
 function toolbarLabel(l: Look): string | null {
   switch (l) {
     case "toolbar":
@@ -666,12 +654,9 @@ function toolbarLabel(l: Look): string | null {
     case "edgeMenu":
       return t("Move pill");
     case "handsFree":
-      return (
-        agenteLabel() ??
-        (state.commandMode
-          ? t("Hands-free command mode")
-          : t("Hands-free dictation"))
-      );
+      return state.commandMode
+        ? t("Hands-free command mode")
+        : t("Hands-free dictation");
     case "note":
       return LUMEN_WINDOWS
         ? state.noteMode === "idea"
@@ -837,11 +822,11 @@ function content(l: Look): HTMLElement {
         barsEl,
         pillButton(
           "check",
-          state.agente ? t("Send") : t("Paste · or press {0}", { 0: key }),
+          t("Paste · or press {0}", { 0: key }),
           () => runPillAction("finish"),
           {
             id: "pill-btn-finish",
-            label: state.agente ? t("Send") : t("Paste"),
+            label: t("Paste"),
             small: true,
             filled: true,
           },
@@ -1062,16 +1047,10 @@ function activityAnnouncement(): { key: string; text: string } | null {
         : { key: "phase:listening", text: t("Listening") };
     case "locked":
       return {
-        key: state.agente
-          ? `phase:locked:${state.agente}`
-          : state.commandMode
-            ? "phase:locked:command"
-            : "phase:locked",
-        text:
-          agenteLabel() ??
-          (state.commandMode
-            ? "Modo Comando: mãos livres"
-            : t("Hands-free dictation")),
+        key: state.commandMode ? "phase:locked:command" : "phase:locked",
+        text: state.commandMode
+          ? "Modo Comando: mãos livres"
+          : t("Hands-free dictation"),
       };
     case "thinking":
       return state.commandMode
@@ -1258,7 +1237,7 @@ function render() {
     resetBarStyles();
   }
   lastVertical = isVertical;
-  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.agente ?? ""}|${state.commandMode ? 1 : 0}|${state.activeModeName ?? ""}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
+  const key = `${l}|${commandButtons.map((b) => b.id + b.available).join(",")}|${state.edge}|${state.phase}|${state.commandMode ? 1 : 0}|${state.activeModeName ?? ""}|${state.key}|${state.noteStartedAt}|${platform}|${state.voice?.phase ?? ""}|${state.micOpen ? 1 : 0}`;
   const active = document.activeElement as HTMLElement | null;
   const hadFocusInAnnounce = Boolean(
     active && announceBubble?.contains(active),

@@ -7778,7 +7778,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     true,
   );
   // Esc em fase de bolha: controles internos do chat (edição inline, histórico,
-  // modelos, fazer por mim) e diálogos tratam Esc primeiro; o painel só fecha o
+  // modelos) e diálogos tratam Esc primeiro; o painel só fecha o
   // que restar quando o evento chega sem defaultPrevented.
   window.addEventListener("keydown", (e) => {
     if (!shown || e.defaultPrevented || e.key !== "Escape") return;
