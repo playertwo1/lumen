@@ -47,7 +47,6 @@ mod git;
 mod github;
 mod github_conta;
 mod github_drafts;
-mod github_prs;
 mod github_triagem;
 mod google;
 mod herdr;
@@ -1840,9 +1839,6 @@ pub fn run() {
             github_conta::github_conta_usar_gh,
             github_conta::github_conta_desconectar,
             github_conta::github_conta_entrar,
-            github_prs::github_prs_abertas,
-            github_prs::github_pr_pasta,
-            github_prs::github_pr_agente,
             github_triagem::github_triagem_ler,
             mc_quadro::mc_quadro_ler,
             mc_quadro::mc_quadro_salvar_projeto,

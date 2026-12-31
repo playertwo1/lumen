@@ -441,79 +441,6 @@ const ajudantesRepos = [
   },
 ];
 
-const prsAbertas = {
-  prs: [
-    {
-      id: "pr-1",
-      repo: "exemplo/app-desktop-principal-com-nome-longo",
-      number: 418,
-      title:
-        "Corrigir contraste dos textos secundários e alinhamento em janelas estreitas de 1000px",
-      url: "https://github.com/exemplo/app-desktop-principal-com-nome-longo/pull/418",
-      ci: "failure",
-      conflito: false,
-      isDraft: false,
-      review: "changesRequested",
-      autor: "marina-exemplo",
-      atualizadaEm: new Date(agora - 35 * min).toISOString(),
-    },
-    {
-      id: "pr-2",
-      repo: "exemplo/app-desktop-principal-com-nome-longo",
-      number: 415,
-      title: "Simplificar filtro de tarefas por data",
-      url: "https://github.com/exemplo/app-desktop-principal-com-nome-longo/pull/415",
-      ci: "success",
-      conflito: false,
-      isDraft: false,
-      review: "approved",
-      autor: "diego-exemplo",
-      atualizadaEm: new Date(agora - 3 * hora).toISOString(),
-    },
-    {
-      id: "pr-3",
-      repo: "exemplo/cli-utilitario",
-      number: 89,
-      title: "Atualizar leitura de argumentos de saída em formato JSON",
-      url: "https://github.com/exemplo/cli-utilitario/pull/89",
-      ci: "success",
-      conflito: true,
-      isDraft: false,
-      review: "pending",
-      autor: "ana-exemplo",
-      atualizadaEm: new Date(agora - 7 * hora).toISOString(),
-    },
-    {
-      id: "pr-4",
-      repo: "exemplo/documentacao-publica",
-      number: 12,
-      title: "Adicionar guia rápido de atalhos de teclado",
-      url: "https://github.com/exemplo/documentacao-publica/pull/12",
-      ci: "pending",
-      conflito: false,
-      isDraft: true,
-      review: "pending",
-      autor: "rafa-exemplo",
-      atualizadaEm: new Date(agora - 1 * dia).toISOString(),
-    },
-    {
-      id: "pr-5",
-      repo: "exemplo/cli-utilitario",
-      number: 84,
-      title: "Ajustar exemplos do arquivo README",
-      url: "https://github.com/exemplo/cli-utilitario/pull/84",
-      ci: "none",
-      conflito: false,
-      isDraft: false,
-      review: "pending",
-      autor: "lucas-exemplo",
-      atualizadaEm: new Date(agora - 2 * dia).toISOString(),
-    },
-  ],
-  total: 12,
-  aviso: null,
-};
-
 export default {
   vigia_view: vigiaView,
   vigia_interesses: interessesLista,
@@ -573,11 +500,6 @@ export default {
     "exemplo/biblioteca-componentes-ui",
     "exemplo/agenda-local",
   ],
-  github_prs_abertas: prsAbertas,
-  github_pr_pasta: (args: { repo?: string } = {}) =>
-    args.repo === "exemplo/app-desktop-principal-com-nome-longo"
-      ? "C:\\repos\\app-desktop"
-      : null,
   computador_config: {
     ligado: true,
     apps: ["Notepad", "Visual Studio Code", "Planilha"],

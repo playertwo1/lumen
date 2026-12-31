@@ -1228,7 +1228,6 @@ test("shared control primitives and Hub/Companion Popover interactive controls u
     ".kb-task-check",
     ".kb-tool-btn",
     ".kb-draft-edit",
-    ".pr-filter",
   ];
   for (const sel of auditedHubSelectors) {
     const escaped = sel.replace(/\./g, "\\.");
