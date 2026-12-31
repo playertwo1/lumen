@@ -5362,7 +5362,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
               kanban: () => select("whatsapp"),
               tasks: () => select("dia"),
               agenda: () => void Bridge.openSettingsWindow("agenda"),
-              vigia: () => void Bridge.openSettingsWindow("vigia"),
+              vigia: () => void Bridge.openSettingsWindow("avisos"),
               integrations: () =>
                 void Bridge.openSettingsWindow("integrations"),
             });

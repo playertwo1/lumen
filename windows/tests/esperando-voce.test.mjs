@@ -1945,14 +1945,14 @@ test("Dynamic Island exibe erro sem recolher e roteia vigia e tasks em buildFala
     assert.equal(errEl.hidden, false);
     assert.equal(errEl.textContent, "O token já foi usado. Nada foi feito.");
 
-    // Rota "vigia": abre Ajustes na página vigia e recolhe a ilha.
+    // Rota "vigia" (removida na F3): cai em "avisos" e recolhe a ilha.
     Falas.confirmarAcao = async () => ({ ok: true, nextRoute: "vigia" });
     view.el
       .find("button")
       .find((b) => b.textContent === "Confirmar")
       .fire("click");
     await flush();
-    assert.deepEqual(openedSettings, ["vigia"]);
+    assert.deepEqual(openedSettings, ["avisos"]);
     assert.equal(collapsed.length, 1);
 
     // Rota "tasks": abre o painel em Meu dia, onde fica o cartão que confirma a tarefa.
@@ -2070,7 +2070,7 @@ test("Painel grande roteia nextRoute vigia para open_settings_window", async () 
       .find((b) => b.textContent === "Abrir vigia")
       .fire("click");
     await flush();
-    assert.deepEqual(openedSettings, ["vigia"]);
+    assert.deepEqual(openedSettings, ["avisos"]);
   } finally {
     painel.setShown(false);
   }

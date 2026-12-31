@@ -169,7 +169,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
           tasks: () => actions.openPainelAt("dia"),
           agenda: () => actions.setView("agenda"),
           vigia: () => {
-            actions.openSettingsWindow("vigia");
+            actions.openSettingsWindow("avisos");
             actions.collapse();
           },
           integrations: () => {

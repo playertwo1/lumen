@@ -10926,9 +10926,6 @@
     "Link copied": {
       "pt-BR": "Link copiado"
     },
-    "Alert when CI fails": {
-      "pt-BR": "Avisar quando o CI falhar"
-    },
     "Back to inbox": {
       "pt-BR": "Voltar à caixa"
     },
@@ -13037,8 +13034,8 @@
     "While on, notices are discarded and do not come back later.": {
       "pt-BR": "Enquanto estiver ligada, os avisos são descartados e não voltam depois."
     },
-    "Pause all notices, routines and active desktop actions? Notices that arrive while it is on are discarded.": {
-      "pt-BR": "Pausar todos os avisos, rotinas e ações ativas na tela? Os avisos que chegarem enquanto a pausa estiver ligada são descartados."
+    "Pause all notices? Notices that arrive while it is on are discarded.": {
+      "pt-BR": "Pausar todos os avisos? Os avisos que chegarem enquanto a pausa estiver ligada são descartados."
     },
     "Confirm pause": {
       "pt-BR": "Confirmar pausa"
@@ -13562,8 +13559,8 @@
     "Channel approval permissions": {
       "pt-BR": "Permissões de aprovação por canal"
     },
-    "Choose which channels can approve or reject mission prompts. Only the island and the Hub can approve.": {
-      "pt-BR": "Escolha quais canais podem aprovar ou recusar pedidos de missão. Só a ilha e o Hub podem aprovar."
+    "Choose which channels can approve or reject requests. Only the island and the Hub can approve.": {
+      "pt-BR": "Escolha quais canais podem aprovar ou recusar pedidos. Só a ilha e o Hub podem aprovar."
     },
     "Windows notifications": {
       "pt-BR": "Notificações do Windows"
@@ -16504,9 +16501,6 @@
     },
     "Clone command copied": {
       "pt-BR": "Comando clone copiado"
-    },
-    "Ask an agent": {
-      "pt-BR": "Pedir a um agente"
     },
     "Open session": {
       "pt-BR": "Abrir sessão",

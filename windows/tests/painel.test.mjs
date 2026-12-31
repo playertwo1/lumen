@@ -3419,7 +3419,7 @@ test("o chip 'há X min' aparece no detalhe da sessão quando ela tem uma hora c
   painel.setShown(false);
 });
 
-test("Copiar link põe o link do PR na área de transferência e avisa; Avisar quando o CI falhar abre o vigia", async (t) => {
+test("Copiar link põe o link do PR na área de transferência e avisa; botão do vigia de CI foi removido", async (t) => {
   finish(t);
   setLanguage("pt-BR");
   const copied = [];
@@ -3449,16 +3449,16 @@ test("Copiar link põe o link do PR na área de transferência e avisa; Avisar q
   await flush();
   assert.deepEqual(copied, ["https://github.com/sint/app/pull/12"]);
   assert.match(page.textContent, /Link copiado/);
-  // O repositório do CI: o vigia de CI é a página Vigia do Hub.
+  // O repositório do CI não oferece mais "Avisar quando o CI falhar" (vigia removido na F3).
   const repoRow = page
     .find(".pn-row")
     .find((b) => b.textContent.includes("main"));
   repoRow?.fire("click");
   await flush();
-  button(page, "Avisar quando o CI falhar").fire("click");
-  await flush();
-  assert.ok(
+  assert.equal(button(page, "Avisar quando o CI falhar"), undefined);
+  assert.equal(
     sent.some(([c, a]) => c === "open_settings_window" && a?.page === "vigia"),
+    false,
   );
   painel.setShown(false);
 });

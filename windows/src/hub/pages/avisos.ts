@@ -127,7 +127,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
         class: "hub-note",
         id: "av-permissoes-dica",
         text: t(
-          "Choose which channels can approve or reject mission prompts. Only the island and the Hub can approve.",
+          "Choose which channels can approve or reject requests. Only the island and the Hub can approve.",
         ),
       }),
       permissoesMsg.el,
@@ -920,7 +920,7 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
           () =>
             silenceConfirm.open({
               message: t(
-                "Pause all notices, routines and active desktop actions? Notices that arrive while it is on are discarded.",
+                "Pause all notices? Notices that arrive while it is on are discarded.",
               ),
               trigger: turnOn,
               host: pauseConfirmSlot,
