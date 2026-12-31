@@ -1034,7 +1034,7 @@ fn validate_id_token(
         .claims;
     if claims.sub.is_empty()
         || claims.sub.len() > 512
-        || !constant_eq(claims.nonce.as_bytes(), nonce.as_bytes())
+        || !oauth_loopback::constant_time_eq(&claims.nonce, nonce)
     {
         return Err(
             "A identidade devolvida pelo serviço não corresponde a esta tentativa de login.".into(),
