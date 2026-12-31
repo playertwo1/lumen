@@ -4,7 +4,7 @@
 //!
 //! Mantém o formato e as regras de serialização existentes em `ajudantes.json`.
 
-#![allow(dead_code)] // F3a: preservado para repos_config/github_prs/mc_*
+#![allow(dead_code)] // F3a: preservado para repos_config/mc_*
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 

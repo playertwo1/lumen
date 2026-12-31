@@ -2352,7 +2352,6 @@ test("static busy-disabled guard: Hub pages must not pair aria-busy with native 
     "ajudantes.ts",
     "flowsettings.ts",
     "mail.ts",
-    "prs.ts",
     "rotinas.ts",
     "styles.ts",
   ]);

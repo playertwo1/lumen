@@ -2,8 +2,6 @@
 //! Mantém o arquivo e as regras de serialização existentes em `ajudantes.json`.
 #[path = "repos_config_data.rs"]
 pub mod config;
-#[path = "repos_pastas.rs"]
-pub mod pastas;
 
 pub use config::{limpar_repo, RepoConfig};
 
