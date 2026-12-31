@@ -17,6 +17,7 @@ import { clear, h } from "../../views/dom";
 import {
   type MicTestController,
   createDictationTestBox,
+  createMicSelectorControl,
   createMicTestControl,
   hasMicTested,
 } from "../mic-sandbox";
@@ -33,15 +34,7 @@ import {
 } from "../onboarding-state";
 import { createPrefsSaver } from "../prefs-save";
 import type { HubContext, PageId } from "../shell";
-import {
-  button,
-  icon,
-  keyLabel,
-  select,
-  syncSelect,
-  syncToggle,
-  toggle,
-} from "../ui";
+import { button, icon, keyLabel, syncToggle, toggle } from "../ui";
 import { modelsControl } from "./flowsettings";
 
 interface StepMeta {
@@ -341,25 +334,6 @@ export async function onboardingPage(
     const keyText = keyLabel(flowKeyId(status.prefs), status.platform);
     const whisperMb = status.models?.whisperMb ?? 1066;
 
-    const mics: [string, string][] = [
-      ["", t("System default")],
-      ...status.mics.map((m): [string, string] => [m.name, m.name]),
-    ];
-    if (status.prefs.mic && !mics.some(([id]) => id === status.prefs.mic)) {
-      mics.push([status.prefs.mic, status.prefs.mic]);
-    }
-    let selectedMic = status.prefs.mic;
-    const micTest = createMicTestControl(
-      ctx,
-      () => selectedMic,
-      () => {
-        if (left) return;
-        syncLiveCompletion();
-        renderStepper();
-      },
-    );
-    activeMicTest = micTest;
-
     const prefsError = liveBannerSlot({
       class: "hub-note ac-error ob-prefs-error",
       politeness: "assertive",
@@ -369,6 +343,17 @@ export async function onboardingPage(
       errorSlot: prefsError,
       isDisposed: () => left,
     });
+
+    const { micSelect, micTest } = createMicSelectorControl(ctx, {
+      prefsSaver,
+      selectClass: "ob-mic-select",
+      onTested: () => {
+        if (left) return;
+        syncLiveCompletion();
+        renderStepper();
+      },
+    });
+    activeMicTest = micTest;
 
     const enableSwitch = toggle(
       status.prefs.enabled,
@@ -388,28 +373,6 @@ export async function onboardingPage(
       },
       "Ativar ditado",
     );
-
-    const micSelect = select(
-      mics,
-      status.prefs.mic,
-      (mic) => {
-        selectedMic = mic;
-        void prefsSaver.save({
-          change: (p) => {
-            p.mic = mic;
-          },
-          rollback: (p) => {
-            selectedMic = p.mic;
-            syncSelect(micSelect, p.mic);
-          },
-          onSuccess: (p) => micTest.restartIfTesting(p.mic),
-          errorMessage:
-            "Não foi possível salvar o microfone selecionado. Tente novamente.",
-        });
-      },
-      t("Microphone"),
-    );
-    micSelect.classList.add("ob-mic-select");
 
     const modelControls = modelsControl(
       ctx,
