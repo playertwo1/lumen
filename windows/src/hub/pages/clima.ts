@@ -5,24 +5,32 @@
 // Frases em português puro, escritas direto (sem passar por `t`).
 
 import {
+  IlhaBridge,
+  type Weather,
+  type WeatherCity,
+  type WeatherConfig,
+  type WeatherDay,
+  weatherEmoji,
+  weatherLine,
+} from "../../core/ilha-info";
+import {
   announce,
   type LiveBannerSlot,
   liveBannerSlot,
-  statusBanner,
 } from "../../core/live-region";
 import { redrawPreservingFocus } from "../../views/a11y";
 import { h } from "../../views/dom";
-import {
-  IlhaBridge,
-  weatherEmoji,
-  weatherLine,
-  type Weather,
-  type WeatherDay,
-  type WeatherCity,
-  type WeatherConfig,
-} from "../../core/ilha-info";
 import type { HubContext } from "../shell";
-import { button, card, row, segmented, setContextualLabel } from "../ui";
+import {
+  button,
+  card,
+  emptyState,
+  errorState,
+  loadingState,
+  row,
+  segmented,
+  setContextualLabel,
+} from "../ui";
 
 const SEARCH_DELAY_MS = 400;
 const WEEKDAYS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
@@ -102,23 +110,64 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
   );
 
   let config: WeatherConfig = { city: null, unit: "c" };
+  let configError: string | null = null;
   let timer: number | null = null;
   let token = 0;
   let forecastToken = 0;
   let left = false;
 
+  async function loadConfig() {
+    const loadingCard = loadingState("Carregando clima…");
+    loadingCard.classList.add("hub-state-compact");
+    loadingCard.append(
+      h("div", {
+        class: "hub-sk",
+        "aria-hidden": "true",
+        style: "height:12px;width:52%;margin-top:6px",
+      }),
+    );
+    current.replaceChildren(loadingCard);
+    const loaded = await IlhaBridge.weatherConfig();
+    if (left) return;
+    if (!loaded.ok) {
+      configError = loaded.error;
+      await drawCurrent();
+      return;
+    }
+    configError = null;
+    if (loaded.value && typeof loaded.value === "object") {
+      config = {
+        city: loaded.value.city ?? null,
+        unit: loaded.value.unit === "f" ? "f" : "c",
+      };
+    }
+    await drawCurrent();
+  }
+
   async function drawCurrent() {
     let preview: LiveBannerSlot | null = null;
+    let forecastSkeleton: HTMLElement | null = null;
     redrawPreservingFocus(
       current,
       () => {
-        if (!config.city) {
-          current.append(
-            row(
-              "Clima desligado",
-              "Nenhuma conexão é feita enquanto não houver uma cidade escolhida.",
-            ),
+        if (configError) {
+          const errCard = errorState(
+            "Não foi possível carregar o clima",
+            configError,
+            () => void loadConfig(),
+            "Tentar de novo",
           );
+          errCard.classList.add("hub-state-compact");
+          current.append(errCard);
+          return;
+        }
+        if (!config.city) {
+          const empty = emptyState(
+            "Clima desligado",
+            "Nenhuma conexão é feita enquanto não houver uma cidade escolhida.",
+          );
+          empty.classList.add("hub-state-compact");
+          current.append(empty);
           return;
         }
         const city = config.city;
@@ -175,27 +224,37 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
         const slot = liveBannerSlot({ class: "detail", politeness: "polite" });
         slot.show("Lendo a previsão…", { silent: true });
         preview = slot;
+        const sk = h(
+          "div",
+          {
+            class: "hub-state hub-state-loading hub-state-compact",
+            "aria-hidden": "true",
+          },
+          h("div", { class: "hub-sk", style: "height:12px;width:60%" }),
+        );
+        forecastSkeleton = sk;
         current.append(
           row("Cidade escolhida", label, unit, off),
           h("div", { class: "hub-row" }, slot.el),
+          sk,
         );
       },
       { fallback: () => input },
     );
-    if (!config.city || !preview) return;
+    if (configError || !config.city || !preview) return;
     const mineForecast = ++forecastToken;
     const forecast = await IlhaBridge.weather();
     if (left || mineForecast !== forecastToken) return;
+    (forecastSkeleton as HTMLElement | null)?.remove();
+    const weather =
+      forecast.ok && forecast.value ? (forecast.value as Weather) : null;
     (preview as LiveBannerSlot).show(
-      forecast.ok && forecast.value
-        ? weatherLine(forecast.value as Weather, Date.now())
+      weather
+        ? weatherLine(weather, Date.now())
         : "Sem previsão agora. A ilha tenta de novo mais tarde.",
       { politeness: "polite" },
     );
-    const days =
-      forecast.ok && forecast.value
-        ? ((forecast.value as Weather).days ?? [])
-        : [];
+    const days = weather ? (weather.days ?? []) : [];
     if (days.length) {
       current.append(
         h(
@@ -213,15 +272,17 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
         ),
       );
     }
-    if (!forecast.ok || !forecast.value) {
-      const retry = button(
-        "Tentar de novo",
+    if (!weather) {
+      const errCard = errorState(
+        "Sem previsão agora",
+        "A ilha tenta de novo mais tarde.",
         () => void drawCurrent(),
-        "",
-        true,
+        "Tentar de novo",
       );
-      retry.setAttribute("data-focus-key", "clima-retry");
-      current.append(h("div", { class: "hub-row" }, retry));
+      errCard.classList.add("hub-state-compact");
+      const retryBtn = errCard.querySelector("button");
+      retryBtn?.setAttribute("data-focus-key", "clima-retry");
+      current.append(errCard);
     }
   }
 
@@ -231,12 +292,15 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
       () => {
         results.hidden = false;
         if (!list.length) {
-          results.append(
-            statusBanner({
-              class: "hub-note",
-              text: "Nenhuma cidade encontrada. Tente só o nome da cidade.",
-            }),
+          announce("Nenhuma cidade encontrada. Tente só o nome da cidade.", {
+            politeness: "polite",
+          });
+          const empty = emptyState(
+            "Nenhuma cidade encontrada",
+            "Tente só o nome da cidade.",
           );
+          empty.classList.add("hub-state-compact");
+          results.append(empty);
           return;
         }
         announce(
@@ -319,12 +383,5 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
     token++;
     forecastToken++;
   };
-  const loaded = await IlhaBridge.weatherConfig();
-  if (loaded.ok && loaded.value && typeof loaded.value === "object") {
-    config = {
-      city: loaded.value.city ?? null,
-      unit: loaded.value.unit === "f" ? "f" : "c",
-    };
-  }
-  await drawCurrent();
+  await loadConfig();
 }

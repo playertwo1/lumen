@@ -51,6 +51,9 @@ import {
   cardHeading,
   contextualButton,
   contextualLabel,
+  emptyState,
+  errorState,
+  loadingState,
   sectionHeading,
   segmented,
   anchor as setAnchor,
@@ -325,6 +328,8 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   let view: AgendaView | null = null;
   /** O app respondeu, mas sem nenhuma fonte de agenda (diferente de falhar). */
   let noSources = false;
+  let loadError: string | null = null;
+  let isLoading = true;
   let plan: PlanView | null = null;
   let blocks: PlanBlock[] = [];
   let busy = false;
@@ -517,28 +522,50 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
   function drawEvents() {
     clear(days);
     if (!view) {
-      if (!noSources) return;
-      days.append(
-        h(
-          "section",
-          { class: "ag-day", "aria-label": t("Agenda") },
-          sectionHeading(t("Agenda"), "ag-day-title"),
-          h("div", {
-            class: "hub-note",
-            text: t(
-              "Your day and week with Google Calendar and Cal.com together. Nothing is created without your click.",
-            ),
-          }),
+      if (isLoading) {
+        const loadingCard = loadingState(t("Loading…"));
+        loadingCard.append(
           h(
             "div",
-            { class: "ag-actions" },
+            {
+              "aria-hidden": "true",
+              style:
+                "width:100%;max-width:480px;display:flex;flex-direction:column;gap:8px;margin-top:8px",
+            },
+            h("div", { class: "hub-sk", style: "height:14px;width:62%" }),
+            h("div", { class: "hub-sk", style: "height:12px;width:44%" }),
+            h("div", { class: "hub-sk", style: "height:14px;width:54%" }),
+          ),
+        );
+        days.append(loadingCard);
+        return;
+      }
+      if (loadError) {
+        days.append(
+          errorState(
+            t("Could not reach the app."),
+            loadError,
+            () => void load(),
+            t("Try again"),
+          ),
+        );
+        return;
+      }
+      if (!noSources) return;
+      days.append(
+        emptyState(
+          t("Agenda"),
+          t(
+            "Your day and week with Google Calendar and Cal.com together. Nothing is created without your click.",
+          ),
+          [
             button(
               "Conectar Google Agenda",
               () => void openGoogleWizard(),
               "primary",
               true,
             ),
-          ),
+          ],
         ),
       );
       return;
@@ -547,10 +574,11 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     for (const date of visibleDays(mode, anchor)) {
       const list = eventsOfDay(view.events, date);
       const body = h("div", { class: "ag-events" });
-      if (list.length === 0)
-        body.append(
-          h("div", { class: "hub-note", text: t("Nothing scheduled") }),
-        );
+      if (list.length === 0) {
+        const empty = emptyState(t("Nothing scheduled"));
+        empty.classList.add("hub-state-compact");
+        body.append(empty);
+      }
       for (const e of list) {
         const title = e.title || t("(no title)");
         const link = e.link?.trim();
@@ -632,17 +660,27 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
 
   async function load(porTimer = false) {
     drawBar();
+    if (!view && !porTimer) {
+      isLoading = true;
+      loadError = null;
+      drawEvents();
+    }
     const r = await AgendaBridge.view(mode, anchor);
     if (left) return;
+    isLoading = false;
     if (r.ok && r.value && Array.isArray(r.value.sources)) {
       view = r.value;
+      noSources = false;
+      loadError = null;
       message.clear();
       atualizarReleitura(r.value, porTimer);
     } else if (!r.ok) {
+      loadError = view ? null : r.error;
       message.show(r.error, { politeness: "assertive", force: true });
     } else {
       view = null;
       noSources = true;
+      loadError = null;
       message.clear();
     }
     drawDays();

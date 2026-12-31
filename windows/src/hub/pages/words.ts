@@ -1,29 +1,32 @@
 // Dictionary (names Coucou always spells right, and replacements) and
 // Snippets (say a short phrase, paste a whole text). Port of FlowHubWords.swift.
 
-import { redrawPreservingFocus } from "../../views/a11y";
-import { h, clear } from "../../views/dom";
-import { t, tl } from "../../i18n/runtime";
-import { liveBannerSlot } from "../../core/live-region";
 import {
+  canMatchOffline,
   FlowBridge,
+  matchesSearch,
   type Replacement,
   type Snippet,
   type SnippetMode,
-  canMatchOffline,
-  matchesSearch,
 } from "../../core/flow";
-import type { HubContext } from "../shell";
+import { liveBannerSlot } from "../../core/live-region";
+import { userErrorText } from "../../core/user-error";
+import { t, tl } from "../../i18n/runtime";
+import { redrawPreservingFocus } from "../../views/a11y";
+import { clear, h } from "../../views/dom";
 import { mountFlowAssetChrome } from "../flow-transfer";
+import type { HubContext } from "../shell";
 import {
   button,
   card,
   createInlineEditorScope,
   emptyState,
+  errorState,
   fieldRow,
   icon,
   iconButton,
   label,
+  loadingState,
   select,
   setContextualLabel,
   statusBadge,
@@ -195,9 +198,29 @@ function newId(): string {
 }
 
 export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
-  const data = (await FlowBridge.words()) ?? { words: [], replacements: [] };
-  let words = data.words;
-  let replacements: Replacement[] = data.replacements;
+  const loading = loadingState(t("Loading dictionary…"));
+  page.append(loading);
+  let data: Awaited<ReturnType<typeof FlowBridge.words>>;
+  try {
+    data = await FlowBridge.words();
+  } catch (err) {
+    const detail = userErrorText(
+      err,
+      t("Could not load the dictionary. Try again."),
+      { context: "hub.dictionary.load" },
+    );
+    page.replaceChildren(
+      errorState(t("Could not load the dictionary"), detail, () => {
+        page.replaceChildren();
+        void dictionaryPage(page, ctx);
+      }),
+    );
+    return;
+  }
+  loading.remove();
+  const resolvedData = data ?? { words: [], replacements: [] };
+  let words = resolvedData.words;
+  let replacements: Replacement[] = resolvedData.replacements;
   let wordQuery = "";
   let replacementQuery = "";
   let editingReplacementId: string | null = null;
@@ -235,7 +258,7 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
     });
   };
 
-  const save = async (next: typeof data, okMessage = "") => {
+  const save = async (next: typeof resolvedData, okMessage = "") => {
     showNotice("");
     if ((await write(() => FlowBridge.setWords(next))) !== "saved")
       return false;
@@ -770,7 +793,26 @@ export async function dictionaryPage(page: HTMLElement, ctx: HubContext) {
 }
 
 export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
-  let snippets: Snippet[] = (await FlowBridge.snippets()) ?? [];
+  const loading = loadingState(t("Loading snippets…"));
+  page.append(loading);
+  let snippets: Snippet[];
+  try {
+    snippets = (await FlowBridge.snippets()) ?? [];
+  } catch (err) {
+    const detail = userErrorText(
+      err,
+      t("Could not load snippets. Try again."),
+      { context: "hub.snippets.load" },
+    );
+    page.replaceChildren(
+      errorState(t("Could not load snippets"), detail, () => {
+        page.replaceChildren();
+        void snippetsPage(page, ctx);
+      }),
+    );
+    return;
+  }
+  loading.remove();
   const { write, showError, clearError, undo, showNotice } =
     mountFlowAssetChrome(page, ctx, {
       kind: "snippets",

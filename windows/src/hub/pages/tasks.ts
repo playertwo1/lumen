@@ -3,41 +3,30 @@
 // painel inspetor dedicado para propostas da IA ("IA propõe, usuário confirma") e
 // edição completa de tarefas sem vazar controles comprimidos da Ilha.
 
-import { clear, h, scrollableRegion } from "../../views/dom";
+import {
+  type GoogleAgendaSnapshot,
+  GoogleBridge,
+  type GoogleCalendarEvent,
+  type GoogleStatus,
+  IS_TAURI,
+  onEvent,
+  TasksBridge,
+} from "../../core/bridge";
 import {
   alertBanner,
   liveBannerSlot,
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
-import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
-import {
-  createModalHost,
-  isBlockedByOpenOverlay,
-  trapFocus,
-} from "../../views/a11y";
-import { t } from "../../i18n/runtime";
-import {
-  GoogleBridge,
-  IS_TAURI,
-  TasksBridge,
-  onEvent,
-  type GoogleAgendaSnapshot,
-  type GoogleCalendarEvent,
-  type GoogleStatus,
-} from "../../core/bridge";
 import { Sound } from "../../core/sound";
 import {
-  DATE_SHORTCUT_LABELS,
-  DEFAULT_SHORTCUT_SETTINGS,
-  PRE_ALERT_OPTIONS,
-  PRIORITY_LABELS,
-  PRIORITY_ORDER,
-  RECURRENCE_OPTIONS,
+  type BulkRescheduleEntry,
   buildRecurrence,
   buildUnambiguousConfirmInput,
   collectTagCounts,
+  DATE_SHORTCUT_LABELS,
+  DEFAULT_SHORTCUT_SETTINGS,
   dateForShortcut,
   formatCalendarButtonLabel,
   formatClockButtonLabel,
@@ -49,34 +38,46 @@ import {
   isUnambiguousProposal,
   MAX_TODO_TAGS,
   normalizeTags,
+  PRE_ALERT_OPTIONS,
+  PRIORITY_LABELS,
+  PRIORITY_ORDER,
+  RECURRENCE_OPTIONS,
   recurrenceLabel,
   runVoiceToggle,
   searchTodos,
-  timeChipLabel,
-  todayIsoLocal,
-  type BulkRescheduleEntry,
   type TaskSyncState,
-  type TaskUndoAction,
   type TasksSnapshot,
+  type TaskUndoAction,
   type TodoBucket,
   type TodoDateShortcut,
   type TodoItem,
   type TodoPriority,
   type TodoProposal,
   type TodoShortcutSettings,
+  timeChipLabel,
+  todayIsoLocal,
 } from "../../core/tasks";
-import type { HubContext } from "../shell";
+import { userErrorText } from "../../core/user-error";
+import { t } from "../../i18n/runtime";
+import {
+  createModalHost,
+  isBlockedByOpenOverlay,
+  trapFocus,
+} from "../../views/a11y";
+import { clear, h, scrollableRegion } from "../../views/dom";
 import { createDraftRecoveryStrip, hubDrafts } from "../drafts";
+import { createCalendarPopover, createClockPopover } from "../schedule-picker";
+import type { HubContext } from "../shell";
 import {
   button,
   emptyState,
   errorState,
   fieldRow,
   icon,
+  loadingState,
   segmented,
   select,
 } from "../ui";
-import { createCalendarPopover, createClockPopover } from "../schedule-picker";
 
 const TASKS_CAPTURE_DRAFT_KEY = "tasks.capture";
 const TASKS_EDIT_DRAFT_PREFIX = "tasks.edit.";
@@ -897,6 +898,23 @@ export async function tasksPage(
   let hasLoaded = !IS_TAURI;
   let snap: TasksSnapshot = emptySnapshot();
   if (IS_TAURI) {
+    const loadingCard = loadingState("Carregando lembretes…");
+    loadingCard.append(
+      h(
+        "div",
+        {
+          class: "hub-sk-list",
+          "aria-hidden": "true",
+          style:
+            "width:100%;max-width:520px;display:flex;flex-direction:column;gap:8px;margin-top:8px",
+        },
+        h("div", { class: "hub-sk", style: "height:14px;width:68%" }),
+        h("div", { class: "hub-sk", style: "height:12px;width:48%" }),
+        h("div", { class: "hub-sk", style: "height:14px;width:58%" }),
+      ),
+    );
+    clear(container);
+    container.append(loadingCard);
     try {
       snap = completeSnapshot(await TasksBridge.stateOrThrow());
       hasLoaded = true;

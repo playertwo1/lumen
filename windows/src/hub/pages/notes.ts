@@ -1,28 +1,15 @@
 // Anotador: captura de ideias e pensamentos por voz (microfone) ou texto rápido,
 // com resumo pelo provedor ativo e comentários das personas configuradas.
 
-import { redrawPreservingFocus, wireListbox } from "../../views/a11y";
-import {
-  disclosureButton,
-  h,
-  scrollableRegion,
-  setExpanded,
-} from "../../views/dom";
-import { t, tl, LUMEN_WINDOWS } from "../../i18n/runtime";
+import { AgendaBridge } from "../../core/agenda";
 import { IS_TAURI, onDragDrop, onEvent } from "../../core/bridge";
-import { userErrorText } from "../../core/user-error";
 import {
-  FlowBridge,
-  clock,
-  foldSearch,
-  matchesSearch,
-  noteMatches,
-  notesForView,
-  reviewCount,
-  speakerColor,
-  trashCount,
   type CaptureMode,
   type CommentSettings,
+  clock,
+  FlowBridge,
+  foldSearch,
+  matchesSearch,
   type Note,
   type NoteLine,
   type NoteLinkRef,
@@ -34,13 +21,33 @@ import {
   type NotesOlderSyncStatus,
   type NotesOriginFilter,
   type NotesView,
-  type ReviewAction,
+  noteMatches,
+  notesForView,
   type PersonasState,
+  type ReviewAction,
+  reviewCount,
   type SummaryTemplate,
+  speakerColor,
+  trashCount,
 } from "../../core/flow";
-import type { HubContext } from "../shell";
+import {
+  alertBanner,
+  announce,
+  liveBannerSlot,
+  statusBanner,
+} from "../../core/live-region";
+import { userErrorText } from "../../core/user-error";
+import { LUMEN_WINDOWS, t, tl } from "../../i18n/runtime";
+import { redrawPreservingFocus, wireListbox } from "../../views/a11y";
+import {
+  disclosureButton,
+  h,
+  scrollableRegion,
+  setExpanded,
+} from "../../views/dom";
 import { createDraftRecoveryStrip, hubDrafts } from "../drafts";
 import { glowCard } from "../hero";
+import type { HubContext } from "../shell";
 import {
   button,
   contextualButton,
@@ -52,15 +59,8 @@ import {
   loadingState,
   segmented,
 } from "../ui";
-import { modelsControl } from "./flowsettings";
-import { AgendaBridge } from "../../core/agenda";
-import {
-  alertBanner,
-  announce,
-  liveBannerSlot,
-  statusBanner,
-} from "../../core/live-region";
 import { proposalCard } from "./agenda";
+import { modelsControl } from "./flowsettings";
 
 const NOTES_QUICK_DRAFT_KEY = "notes.quick";
 
@@ -2709,12 +2709,12 @@ export async function notesPage(page: HTMLElement, ctx: HubContext) {
     }
 
     if (personasState.personas.length === 0) {
-      detail.append(
-        h("div", {
-          class: "hub-note",
-          text: "Nenhuma persona importada ainda.",
-        }),
+      const emptyCard = emptyState(
+        "Nenhuma persona importada ainda.",
+        "Importe um arquivo de personas ou conecte o celular para receber comentários nas suas notas.",
       );
+      emptyCard.classList.add("hub-state-compact");
+      detail.append(emptyCard);
     } else {
       const grid = h("div", { class: "notes-personas-grid" });
       for (const p of personasState.personas) {

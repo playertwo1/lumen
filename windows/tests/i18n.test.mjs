@@ -1901,6 +1901,7 @@ const NOT_TEXT = new Set([
   "Resend", // the service's name (the Mac's "Resend" is a button: send again)
   "Stop", // Claude Code's hook event (the Mac's "Stop" is a button)
   "running", // the phase of a mail plan (src/views/mailplan.ts)
+  "failed", // a WhatsApp link state (src/views/whatsapp.ts)
 ]);
 
 test("no known user-facing English literal outside t() in the views and settings", () => {

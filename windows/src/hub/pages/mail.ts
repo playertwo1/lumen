@@ -2,48 +2,29 @@
 // leitura, resumo da caixa e preparo de rascunhos sem envio automático, além
 // de regras, palavras proibidas, VIPs e diário de triagem.
 
-import {
-  armedActionButton,
-  type ArmedActionButtonHandle,
-  clear,
-  describeControl,
-  disclosureButton,
-  h,
-  scrollableRegion,
-  setExpanded,
-} from "../../views/dom";
-import { redrawPreservingFocus, wirePopupMenu } from "../../views/a11y";
-import { scrollIntoViewRespectingMotion } from "../../core/motion";
+import { IS_TAURI } from "../../core/bridge";
 import {
   alertBanner,
   announce,
   fieldErrorSlot,
+  type LiveBannerSlot,
   liveBannerSlot,
   statusBanner,
-  type LiveBannerSlot,
 } from "../../core/live-region";
-import { formatUserError, userErrorText } from "../../core/user-error";
-import { parseMarkdown, parseInline, type Inline } from "../../views/markdown";
-import { IS_TAURI } from "../../core/bridge";
-import { t, LUMEN_WINDOWS } from "../../i18n/runtime";
 import {
-  MAIL_FIELDS,
-  MailBridge,
+  CATEGORY_ORDER,
+  type ClassifiedMail,
   fieldTitle,
   journalLine,
-  nameOf,
-  reasonLine,
-  ruleLine,
-  ruleName,
-  type ClassifiedMail,
+  MAIL_FIELDS,
   type MailAction,
   type MailBackend,
-  CATEGORY_ORDER,
+  MailBridge,
   type MailCategory,
+  type MailContasEstado,
   type MailCraftConfig,
   type MailCraftMode,
   type MailCraftStatus,
-  type MailContasEstado,
   type MailField,
   type MailRule,
   type MailRuleProposal,
@@ -51,9 +32,28 @@ import {
   type NewsletterCapability,
   type NewsletterSender,
   type NewsletterUndo,
+  nameOf,
+  reasonLine,
+  ruleLine,
+  ruleName,
   type TriageView,
   type UnsubscribeOutcome,
 } from "../../core/mail";
+import { scrollIntoViewRespectingMotion } from "../../core/motion";
+import { formatUserError, userErrorText } from "../../core/user-error";
+import { LUMEN_WINDOWS, t } from "../../i18n/runtime";
+import { redrawPreservingFocus, wirePopupMenu } from "../../views/a11y";
+import {
+  type ArmedActionButtonHandle,
+  armedActionButton,
+  clear,
+  describeControl,
+  disclosureButton,
+  h,
+  scrollableRegion,
+  setExpanded,
+} from "../../views/dom";
+import { type Inline, parseInline, parseMarkdown } from "../../views/markdown";
 import type { HubContext, PageId } from "../shell";
 import {
   button,
@@ -65,6 +65,7 @@ import {
   icon,
   iconButton,
   label,
+  loadingState,
   row,
   select,
   statusBadge,
@@ -587,6 +588,8 @@ function mailCraftTriageCard(
     politeness: "polite",
   });
   let items = initial.slice();
+  let running = false;
+  let triageError: string | null = null;
   let filter: TriageFilter | null = null;
   const collapsedGroups = new Set<MailCategory>(["promocao", "spam"]);
   let rows = new Map<ClassifiedMail, HTMLElement>();
@@ -1099,26 +1102,46 @@ function mailCraftTriageCard(
     rows = new Map();
     visibleRows = [];
     shortcutHints.classList.toggle("is-empty", items.length === 0);
+    if (running) {
+      cursorKey = null;
+      const loadingCard = loadingState(
+        "Lendo e classificando mensagens da caixa de entrada…",
+      );
+      loadingCard.classList.add("hub-state-compact");
+      list.append(loadingCard);
+      return;
+    }
+    if (items.length === 0 && triageError) {
+      cursorKey = null;
+      const errCard = errorState(
+        "Não foi possível fazer a triagem",
+        triageError,
+        () => runBtn.click(),
+      );
+      errCard.classList.add("hub-state-compact");
+      list.append(errCard);
+      return;
+    }
     if (items.length === 0) {
       cursorKey = null;
-      list.append(
-        h("div", {
-          class: "mail-section-sub",
-          text: "Clique em Fazer triagem para o Lumen analisar as mensagens da caixa de entrada.",
-        }),
+      const emptyCard = emptyState(
+        "Nenhuma mensagem triada",
+        "Clique em Fazer triagem para o Lumen analisar as mensagens da caixa de entrada. Nada sai sem o seu clique.",
       );
+      emptyCard.classList.add("hub-state-compact");
+      list.append(emptyCard);
       return;
     }
     const active = TRIAGE_FILTERS.find((f) => f.id === filter);
     const shown = active ? items.filter(active.has) : items;
     if (shown.length === 0) {
       cursorKey = null;
-      list.append(
-        h("div", {
-          class: "mail-section-sub mail-triage-empty",
-          text: "Nada nesta seleção agora.",
-        }),
+      const emptyCard = emptyState(
+        "Nada nesta seleção agora",
+        "Escolha outro filtro para ver as mensagens classificadas.",
       );
+      emptyCard.classList.add("hub-state-compact", "mail-triage-empty");
+      list.append(emptyCard);
       return;
     }
 
@@ -1586,15 +1609,16 @@ function mailCraftTriageCard(
     redrawPreservingFocus(list, renderList);
   };
 
-  let running = false;
   const runBtn = button(
     "Fazer triagem",
     () => {
       if (running) return;
       running = true;
+      triageError = null;
       runBtn.disabled = true;
       runBtn.setAttribute("aria-busy", "true");
       runBtn.textContent = "Analisando caixa…";
+      drawList();
       status.show(
         "Lendo e classificando todas as mensagens da caixa de entrada…",
         { class: "mail-status-line", politeness: "polite", force: true },
@@ -1602,6 +1626,7 @@ function mailCraftTriageCard(
       void MailBridge.classify(200)
         .then((res) => {
           items = res.items.slice();
+          triageError = null;
           setFilter(null);
           const capNote =
             res.totalReported && res.totalReported > res.items.length
@@ -1618,12 +1643,20 @@ function mailCraftTriageCard(
             },
           );
         })
-        .catch(showError)
+        .catch((err) => {
+          triageError = userErrorText(
+            err,
+            "Não foi possível concluir a triagem da caixa.",
+            { context: "hub.mail.triage" },
+          );
+          showError(err);
+        })
         .finally(() => {
           running = false;
           runBtn.disabled = false;
           runBtn.removeAttribute("aria-busy");
           runBtn.textContent = "Fazer triagem";
+          drawList();
         });
     },
     "primary",
@@ -1803,6 +1836,7 @@ export function newslettersCard(): HTMLElement {
   let loading = false;
   let busy = false;
   let scanned = false;
+  let loadError: string | null = null;
 
   const status = liveBannerSlot({
     class: "mail-status-line",
@@ -2055,23 +2089,32 @@ export function newslettersCard(): HTMLElement {
 
   const renderList = () => {
     if (loading) {
-      listHost.append(
-        h("div", {
-          class: "mail-section-sub",
-          text: "Agrupando remetentes recorrentes e cabeçalhos de descadastro…",
-        }),
+      const loadingCard = loadingState(
+        "Agrupando remetentes recorrentes e cabeçalhos de descadastro…",
       );
+      loadingCard.classList.add("hub-state-compact");
+      listHost.append(loadingCard);
+      return;
+    }
+    if (loadError && senders.length === 0) {
+      const errCard = errorState(
+        "Não foi possível listar as newsletters",
+        loadError,
+        () => void refreshList(true),
+      );
+      errCard.classList.add("hub-state-compact");
+      listHost.append(errCard);
       return;
     }
     if (senders.length === 0) {
-      listHost.append(
-        h("div", {
-          class: "mail-section-sub",
-          text: scanned
-            ? "Nenhum remetente recorrente ou newsletter encontrado nas mensagens recentes."
-            : "Clique em Analisar remetentes para agrupar newsletters por endereço sem enviar nem abrir links.",
-        }),
+      const emptyCard = emptyState(
+        scanned ? "Nenhuma newsletter encontrada" : "Remetentes sob demanda",
+        scanned
+          ? "Nenhum remetente recorrente ou newsletter encontrado nas mensagens recentes."
+          : "Clique em Analisar remetentes para agrupar newsletters por endereço sem enviar nem abrir links.",
       );
+      emptyCard.classList.add("hub-state-compact");
+      listHost.append(emptyCard);
       return;
     }
 
@@ -2218,6 +2261,7 @@ export function newslettersCard(): HTMLElement {
     refreshBtn.disabled = true;
     refreshBtn.setAttribute("aria-busy", "true");
     refreshBtn.textContent = "Analisando…";
+    loadError = null;
     drawList();
     try {
       const res = await MailBridge.newsletters(100);
@@ -2228,6 +2272,7 @@ export function newslettersCard(): HTMLElement {
         return;
       }
       scanned = true;
+      loadError = null;
       senders = res.senders;
       pendingUndo = res.pendingUndo;
       const alive = new Set(
@@ -2241,17 +2286,20 @@ export function newslettersCard(): HTMLElement {
         );
       }
     } catch (err) {
+      const msg = userErrorText(
+        err,
+        "Não foi possível listar as newsletters.",
+        {
+          context: "hub.mail.newsletters.list",
+        },
+      );
       if (announceResult) {
-        status.show(
-          userErrorText(err, "Não foi possível listar as newsletters.", {
-            context: "hub.mail.newsletters.list",
-          }),
-          {
-            class: "mail-status-line err",
-            politeness: "assertive",
-            force: true,
-          },
-        );
+        loadError = msg;
+        status.show(msg, {
+          class: "mail-status-line err",
+          politeness: "assertive",
+          force: true,
+        });
       }
     } finally {
       loading = false;
@@ -2372,10 +2420,14 @@ async function contasConectadasCard(
           ),
         )
       : [
-          h("p", {
-            class: "mail-summary-empty-hint",
-            text: "Nenhuma conta conectada ainda.",
-          }),
+          (() => {
+            const emptyCard = emptyState(
+              "Nenhuma conta conectada ainda",
+              "Conecte o Outlook pessoal ou o Gmail para ler, resumir e salvar rascunhos. Nada é enviado sem o seu clique.",
+            );
+            emptyCard.classList.add("hub-state-compact");
+            return emptyCard;
+          })(),
         ];
 
     const clientInput = input(
@@ -2877,14 +2929,12 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
     politeness: "polite",
   });
   summaryMeta.show("Ainda não gerado nesta sessão", { silent: true });
-  const summaryBody = h(
-    "div",
-    { class: "mail-summary-body" },
-    h("p", {
-      class: "mail-summary-empty-hint",
-      text: "Clique em Resumir caixa agora para ver prioridades, pendências e avisos de toda a caixa de entrada sem enviar ou apagar nada.",
-    }),
+  const summaryEmpty = emptyState(
+    "Resumo sob demanda",
+    "Clique em Resumir caixa agora para ver prioridades, pendências e avisos de toda a caixa de entrada sem enviar ou apagar nada.",
   );
+  summaryEmpty.classList.add("hub-state-compact");
+  const summaryBody = h("div", { class: "mail-summary-body" }, summaryEmpty);
   summaryWrap.append(summaryMeta.el, summaryBody);
 
   let summarizing = false;
@@ -2900,7 +2950,9 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
       politeness: "polite",
       force: true,
     });
-    renderSummaryBody(summaryBody, "Preparando resumo com o provedor ativo.");
+    const loadingCard = loadingState("Preparando resumo com o provedor ativo…");
+    loadingCard.classList.add("hub-state-compact");
+    summaryBody.replaceChildren(loadingCard);
     void MailBridge.summarizeInbox(200)
       .then((res) => {
         summaryMeta.show(
@@ -2920,12 +2972,15 @@ export async function mailOverviewPage(page: HTMLElement, ctx: HubContext) {
           politeness: "assertive",
           force: true,
         });
-        renderSummaryBody(
-          summaryBody,
+        const errCard = errorState(
+          "Não foi possível resumir a caixa",
           userErrorText(err, "Não foi possível resumir a caixa de e-mail.", {
             context: "hub.mail.summary",
           }),
+          () => summarizeBtn.click(),
         );
+        errCard.classList.add("hub-state-compact");
+        summaryBody.replaceChildren(errCard);
       })
       .finally(() => {
         summarizing = false;

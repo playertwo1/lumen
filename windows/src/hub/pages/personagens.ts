@@ -1,24 +1,25 @@
-import {
-  ALL_MASCOT_IDS,
-  MASCOT_REGISTRY,
-  getMascotPreferences,
-  isMascotStaticMotion,
-  resetMascotPreferences,
-  resolveClipFrame,
-  setMascotPreferences,
-  subscribeMascotPreferences,
-  type AraraStyle,
-  type MascotMotionMode,
-  type MascotPreferences,
-  type MascotStyle,
-} from "../../lumen/mascots/index";
 import { onEvent } from "../../core/bridge";
 import {
   type LiveBannerShowOptions,
   liveBannerSlot,
 } from "../../core/live-region";
+import { onReducedMotionChange } from "../../core/motion";
+import {
+  ALL_MASCOT_IDS,
+  type AraraStyle,
+  getMascotPreferences,
+  isMascotStaticMotion,
+  MASCOT_REGISTRY,
+  type MascotMotionMode,
+  type MascotPreferences,
+  type MascotStyle,
+  resetMascotPreferences,
+  resolveClipFrame,
+  setMascotPreferences,
+  subscribeMascotPreferences,
+} from "../../lumen/mascots/index";
 import type { HubContext } from "../shell";
-import { anchor, sectionHeading } from "../ui";
+import { anchor, emptyState, sectionHeading } from "../ui";
 
 type PreviewClip = "idle" | "working" | "finished" | "error" | "characteristic";
 type BadgeTone = "success" | "fail" | "pending" | "unknown";
@@ -464,11 +465,18 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     }
   });
 
+  const unlistenReducedMotion = onReducedMotionChange(() => {
+    if (left) return;
+    startMs = performance.now();
+    syncLoop();
+  });
+
   let unsubscribePrefs: (() => void) | null = null;
   const prevLeave = ctx.onLeave;
   ctx.onLeave = () => {
     left = true;
     stopLoop();
+    unlistenReducedMotion();
     document.removeEventListener?.("visibilitychange", onVisibilityChange);
     if (unlistenHubVisible) {
       const off = unlistenHubVisible;
@@ -483,9 +491,18 @@ export function personagensPage(container: HTMLElement, ctx: HubContext): void {
     prevLeave?.();
   };
 
+  galleryCard.append(toolbar);
+  if (ALL_MASCOT_IDS.length === 0) {
+    const emptyCard = emptyState(
+      "Nenhum personagem disponível",
+      "A galeria será exibida quando os mascotes estiverem carregados.",
+    );
+    emptyCard.classList.add("hub-state-compact");
+    galleryCard.append(emptyCard);
+  } else {
+    galleryCard.append(grid);
+  }
   galleryCard.append(
-    toolbar,
-    grid,
     el(
       "p",
       "hub-note",

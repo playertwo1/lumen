@@ -10,31 +10,32 @@ function nomeDaPasta(pasta: string): string {
 import { Bridge } from "../../core/bridge";
 import { safeGitHubUrl, shortRepo } from "../../core/github";
 import { liveBannerSlot } from "../../core/live-region";
-import { userErrorText } from "../../core/user-error";
 import {
   AGENTES_PR,
-  MAX_EXTRA,
-  PrsBridge,
-  SITUACOES,
-  TAREFAS,
-  contarPrs,
-  filtrarPrs,
-  reposDasPrs,
-  situacao,
-  tarefaSugerida,
   type AgentePr,
+  contarPrs,
   type FiltroPr,
+  filtrarPrs,
+  MAX_EXTRA,
   type PrAberta,
   type PrsAbertas,
+  PrsBridge,
+  reposDasPrs,
+  SITUACOES,
+  situacao,
+  TAREFAS,
   type TarefaPr,
+  tarefaSugerida,
 } from "../../core/prs";
 import { timeAgo } from "../../core/time-ago";
+import { userErrorText } from "../../core/user-error";
 import { redrawPreservingFocus } from "../../views/a11y";
 import { h, setExpanded } from "../../views/dom";
 import {
   button,
   contextualButton,
   createInlineEditorScope,
+  emptyState,
   errorState,
   loadingState,
   sectionNoticeSlot,
@@ -473,10 +474,10 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
       const dados = guardada?.dados;
       if (semConta) {
         corpo.append(
-          h("p", {
-            class: "hub-note",
-            text: "Conecte o GitHub no cartão abaixo para ver suas PRs aqui.",
-          }),
+          emptyState(
+            "Conecte o GitHub no cartão abaixo para ver suas PRs aqui.",
+            "Depois da conexão, suas PRs abertas aparecem aqui.",
+          ),
         );
         return;
       }
@@ -502,15 +503,18 @@ export function prsSection(): { el: HTMLElement; leave(): void } {
             : "";
       if (nota) corpo.append(h("p", { class: "hub-note", text: nota }));
       if (!dados.prs.length) {
-        corpo.append(h("p", { class: "hub-note", text: "Nenhuma PR aberta." }));
+        corpo.append(
+          emptyState(
+            "Nenhuma PR aberta",
+            "Suas PRs abertas vão aparecer aqui.",
+          ),
+        );
         return;
       }
       corpo.append(filtros(dados.prs));
       const lista = filtrarPrs(dados.prs, filtro, repo);
       if (!lista.length) {
-        corpo.append(
-          h("p", { class: "hub-note", text: "Nenhuma PR nesta situação." }),
-        );
+        corpo.append(emptyState("Nenhuma PR nesta situação."));
         return;
       }
       const ul = h("ul", { class: "pr-list" });
