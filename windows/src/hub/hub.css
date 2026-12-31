@@ -8497,7 +8497,6 @@ button.hub-icon.tasks-cal-close {
   word-break: break-word;
 }
 
-.tasks-google-confirm,
 .tasks-calendar-confirm-host {
   display: flex;
   flex-direction: column;
@@ -11237,12 +11236,6 @@ ol.av-context, ul.av-context { margin: 0; padding-inline-start: 28px; }
 }
 .ff-status-text { color: var(--hub-body); }
 .hub-confirm-group { display: flex; flex-direction: column; gap: 8px; }
-.av-settings { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
-.av-limits { display: flex; flex-direction: column; gap: 6px; }
-.av-limit { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.av-limit .hub-input { width: 84px; }
-.av-feedback:empty { display: none; }
-.av-rules { display: flex; flex-direction: column; gap: 6px; }
 .av-rule { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 8px 10px; border: 1px solid var(--hub-line); border-radius: 8px; background: var(--hub-surface); }
 .av-rule-text { flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
 .av-rule > .hub-confirm-slot { flex: 1 0 100%; }

@@ -9735,20 +9735,8 @@
     "Notices": {
       "pt-BR": "Avisos"
     },
-    "What Lumen noticed on its own: conversations waiting, promises and suggestions. It only proposes; nothing is sent or saved without your click.": {
-      "pt-BR": "O que o Lumen notou por conta própria: conversas esperando, promessas e sugestões. Ele só propõe; nada é enviado nem gravado sem o seu clique."
-    },
-    "Open the board": {
-      "pt-BR": "Abrir o quadro"
-    },
-    "Open the Agenda": {
-      "pt-BR": "Abrir a Agenda"
-    },
     "Follow up": {
       "pt-BR": "Cobrar"
-    },
-    "Create routine": {
-      "pt-BR": "Criar rotina"
     },
     "{name} has not replied yet": {
       "pt-BR": "{name} ainda não respondeu"
@@ -9759,23 +9747,11 @@
     "A follow-up draft is ready on the board. Nothing is sent without your click.": {
       "pt-BR": "Há um rascunho de cobrança pronto no quadro. Nada é enviado sem o seu clique."
     },
-    "Follow-up limit (days)": {
-      "pt-BR": "Limite para cobrar resposta (dias)"
-    },
-    "Conversations where you sent the last message become a follow-up notice after this many days. The default is {days}.": {
-      "pt-BR": "Conversas em que você falou por último viram aviso de cobrança depois destes dias. O padrão é {days}."
-    },
     "1 day": {
       "pt-BR": "1 dia"
     },
     "{count} days": {
       "pt-BR": "{count} dias"
-    },
-    "Save date": {
-      "pt-BR": "Salvar data"
-    },
-    "You made a promise": {
-      "pt-BR": "Você fez uma promessa"
     },
     "Quiet schedule": {
       "pt-BR": "Horário de silêncio"
@@ -9819,41 +9795,14 @@
     "Windows return: {text}": {
       "pt-BR": "Retorno do Windows: {text}"
     },
-    "Waiting limit per conversation": {
-      "pt-BR": "Limite de espera por conversa"
-    },
-    "A conversation without your reply becomes a notice after this many hours. The default is {hours}.": {
-      "pt-BR": "Uma conversa sem resposta sua vira aviso depois destas horas. O padrão é {hours}."
-    },
-    "Both subscriptions are under 10%: Lumen stopped analysing.": {
-      "pt-BR": "As duas assinaturas estão abaixo de 10%: o Lumen parou de analisar."
-    },
-    "Quiet hours now: notices wait.": {
-      "pt-BR": "Agora é horário de silêncio: os avisos esperam."
-    },
-    "No notices right now.": {
-      "pt-BR": "Nenhum aviso no momento."
-    },
-    "Held notices": {
-      "pt-BR": "Avisos segurados"
-    },
-    "Notify now": {
-      "pt-BR": "Avisar agora"
-    },
     "Proactive notices paused": {
       "pt-BR": "Avisos pausados"
     },
     "I stopped notifying because nothing was opened for 5 days. Turn back on?": {
       "pt-BR": "Parei de avisar porque nada foi aberto nos últimos 5 dias. Religar?"
     },
-    "Turn back on": {
-      "pt-BR": "Religar"
-    },
     "Your promises": {
       "pt-BR": "Suas promessas"
-    },
-    "No promises found in your conversations.": {
-      "pt-BR": "Nenhuma promessa encontrada nas suas conversas."
     },
     "Lumen notice": {
       "pt-BR": "Aviso do Lumen"
@@ -10287,26 +10236,11 @@
     "Keep the promise": {
       "pt-BR": "Cumprir promessa"
     },
-    "Make it a task": {
-      "pt-BR": "Virar tarefa"
-    },
-    "Task title": {
-      "pt-BR": "Título da tarefa"
-    },
     "Confirm task": {
       "pt-BR": "Confirmar tarefa"
     },
-    "Write the task title first.": {
-      "pt-BR": "Escreva o título da tarefa antes."
-    },
     "Task saved.": {
       "pt-BR": "Tarefa salva."
-    },
-    "The task was not saved.": {
-      "pt-BR": "A tarefa não foi salva."
-    },
-    "Task proposal": {
-      "pt-BR": "Proposta de tarefa"
     },
     "Only a Lumen screen capture can be sent with a question.": {
       "pt-BR": "Só uma captura de tela do Lumen pode seguir com a pergunta."
@@ -12062,9 +11996,6 @@
     "Confirm deletion": {
       "pt-BR": "Confirmar exclusão"
     },
-    "Delete learned rule “{name}”?": {
-      "pt-BR": "Apagar a regra aprendida “{name}”?"
-    },
     "Delete persona “{name}”? This cannot be undone.": {
       "pt-BR": "Excluir a persona “{name}”? Esta ação não pode ser desfeita."
     },
@@ -12563,33 +12494,6 @@
       "ko": "Stripe, GitHub, Vercel, Notion 그리고 친구들.",
       "ja": "Stripe、GitHub、Vercel、Notion など。"
     },
-    "Observing": {
-      "pt-BR": "Observando"
-    },
-    "Observation started": {
-      "pt-BR": "Observação iniciada"
-    },
-    "Observation paused": {
-      "pt-BR": "Observação pausada"
-    },
-    "Observation resumed": {
-      "pt-BR": "Observação retomada"
-    },
-    "Observation ended": {
-      "pt-BR": "Observação encerrada"
-    },
-    "Observing since {time}": {
-      "pt-BR": "Observando desde {time}"
-    },
-    "Observation paused since {time}": {
-      "pt-BR": "Observação pausada desde {time}"
-    },
-    "Stop observing": {
-      "pt-BR": "Encerrar observação"
-    },
-    "Ends the observation. Nothing else is read from the window.": {
-      "pt-BR": "Encerra a observação. Nada mais é lido da janela."
-    },
     "Silence": {
       "pt-BR": "Silêncio"
     },
@@ -12827,12 +12731,6 @@
     "Kept, not used: the account is not in the latest reading.": {
       "pt-BR": "Guardada, sem uso: a conta não aparece na leitura atual."
     },
-    "Only the island and the Hub can approve.": {
-      "pt-BR": "Só a ilha e o Hub podem aprovar."
-    },
-    "Could not save the permission.": {
-      "pt-BR": "Não foi possível gravar a permissão."
-    },
     "Unknown quota: not chosen": {
       "pt-BR": "Cota desconhecida: não escolhida"
     },
@@ -12970,66 +12868,6 @@
       "tr": "Öğrenilen kurallar",
       "ko": "학습된 규칙",
       "ja": "学習したルール"
-    },
-    "No learned rules yet.": {
-      "zh-Hans": "暂无已学习规则。",
-      "hi": "अभी तक कोई सीखा गया नियम नहीं है।",
-      "es": "Todavía no hay reglas aprendidas.",
-      "ar": "لا توجد قواعد متعلّمة بعد.",
-      "fr": "Aucune règle apprise pour le moment.",
-      "bn": "এখনো কোনো শেখা নিয়ম নেই।",
-      "pt-BR": "Nenhuma regra aprendida ainda.",
-      "ru": "Изученных правил пока нет.",
-      "id": "Belum ada aturan yang dipelajari.",
-      "de": "Noch keine gelernten Regeln.",
-      "tr": "Henüz öğrenilen kural yok.",
-      "ko": "아직 학습된 규칙이 없습니다.",
-      "ja": "学習したルールはまだありません。"
-    },
-    "When you mark a notice as useful or mute a topic, Lumen records your preference here.": {
-      "zh-Hans": "当你将提醒标记为有用或静音某个主题时，Lumen 会在此记录你的偏好。",
-      "hi": "जब आप किसी सूचना को उपयोगी चिह्नित करते हैं या किसी विषय को म्यूट करते हैं, तो Lumen आपकी प्राथमिकता यहाँ सहेजता है।",
-      "es": "Cuando marcas un aviso como útil o silencias un tema, Lumen guarda tu preferencia aquí.",
-      "ar": "عندما تميّز إشعارًا كمفيد أو تكتم موضوعًا، يسجّل Lumen تفضيلك هنا.",
-      "fr": "Lorsque vous marquez un avis comme utile ou coupez un sujet, Lumen enregistre votre préférence ici.",
-      "bn": "আপনি কোনো বিজ্ঞপ্তি উপকারী হিসেবে চিহ্নিত করলে বা কোনো বিষয় নীরব করলে, Lumen এখানে আপনার পছন্দ সংরক্ষণ করে।",
-      "pt-BR": "Quando você marcar um aviso como útil ou silenciar um tipo de assunto, o Lumen registra sua preferência aqui.",
-      "ru": "Когда вы отмечаете уведомление как полезное или отключаете тему, Lumen сохраняет ваше предпочтение здесь.",
-      "id": "Saat Anda menandai pemberitahuan sebagai berguna atau membisukan topik, Lumen mencatat preferensi Anda di sini.",
-      "de": "Wenn du einen Hinweis als hilfreich markierst oder ein Thema stummschaltest, speichert Lumen deine Vorliebe hier.",
-      "tr": "Bir bildirimi yararlı olarak işaretlediğinizde veya bir konuyu sessize aldığınızda Lumen tercihinizi buraya kaydeder.",
-      "ko": "알림을 유용함으로 표시하거나 주제를 음소거하면 Lumen이 여기에 선호도를 기록합니다.",
-      "ja": "通知を有用とマークしたりトピックをミュートすると、Lumen がここに設定を記録します。"
-    },
-    "Manage memory and learned rules in General settings.": {
-      "zh-Hans": "在“通用”设置中管理记忆与已学习规则。",
-      "hi": "सामान्य सेटिंग्स में मेमोरी और सीखे गए नियम प्रबंधित करें।",
-      "es": "Administra la memoria y las reglas aprendidas en General.",
-      "ar": "أدِر الذاكرة والقواعد المتعلّمة في الإعدادات العامة.",
-      "fr": "Gérez la mémoire et les règles apprises dans Général.",
-      "bn": "সাধারণ সেটিংসে মেমোরি ও শেখা নিয়ম পরিচালনা করুন।",
-      "pt-BR": "Gerencie a memória pessoal e as regras aprendidas em Geral.",
-      "ru": "Управляйте памятью и изученными правилами в разделе «Общие».",
-      "id": "Kelola memori dan aturan yang dipelajari di pengaturan Umum.",
-      "de": "Verwalte Erinnerung und gelernte Regeln unter Allgemein.",
-      "tr": "Belleği ve öğrenilen kuralları Genel ayarlarda yönetin.",
-      "ko": "일반 설정에서 기억과 학습된 규칙을 관리하세요.",
-      "ja": "メモリと学習したルールは一般設定で管理します。"
-    },
-    "Open General settings": {
-      "zh-Hans": "打开通用设置",
-      "hi": "सामान्य सेटिंग्स खोलें",
-      "es": "Abrir General",
-      "ar": "فتح الإعدادات العامة",
-      "fr": "Ouvrir Général",
-      "bn": "সাধারণ সেটিংস খুলুন",
-      "pt-BR": "Abrir Geral",
-      "ru": "Открыть «Общие»",
-      "id": "Buka Umum",
-      "de": "Allgemein öffnen",
-      "tr": "Genel ayarları aç",
-      "ko": "일반 설정 열기",
-      "ja": "一般設定を開く"
     },
     "Reserve": {
       "zh-Hans": "预留额度",
@@ -13171,21 +13009,6 @@
     },
     "E.g., deliver the project review": {
       "pt-BR": "Ex.: entregar revisão do projeto"
-    },
-    "Reject": {
-      "pt-BR": "Recusar"
-    },
-    "Channel approval permissions": {
-      "pt-BR": "Permissões de aprovação por canal"
-    },
-    "Choose which channels can approve or reject requests. Only the island and the Hub can approve.": {
-      "pt-BR": "Escolha quais canais podem aprovar ou recusar pedidos. Só a ilha e o Hub podem aprovar."
-    },
-    "Windows notifications": {
-      "pt-BR": "Notificações do Windows"
-    },
-    "Self chat (WhatsApp)": {
-      "pt-BR": "Chat próprio (WhatsApp)"
     },
     "Choose a profile to preview": {
       "pt-BR": "Escolha um perfil para simular"

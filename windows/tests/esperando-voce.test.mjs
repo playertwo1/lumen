@@ -45,7 +45,6 @@ const { avisosPage } = await import("../src/hub/pages/avisos.ts");
 const { falaDaInstrucao, rotuloAcaoProposta } = await import(
   "../src/core/falas.ts"
 );
-const { AvisosBridge } = await import("../src/core/avisos.ts");
 const { setLanguage } = await import("../src/i18n/i18n.ts");
 setLanguage("pt-BR");
 const makeCtx = makeCtxFor(root);
@@ -296,7 +295,6 @@ test("pontes Tauri chamam os comandos corretos com token de uso único", async (
         draft: null,
         draftExpiresAt: null,
       };
-    if (cmd === "proativo_promise_prepare_reply") return { avisos: [] };
     return null;
   };
 
@@ -310,7 +308,6 @@ test("pontes Tauri chamam os comandos corretos com token de uso único", async (
     due_date: "2026-12-20",
   });
   await EsperandoVoceBridge.prepareMailDraft("m-1");
-  await AvisosBridge.preparePromiseReply("pr-1");
 
   assert.deepEqual(invoked, [
     ["prepared_actions_list", {}],
@@ -326,7 +323,6 @@ test("pontes Tauri chamam os comandos corretos com token de uso único", async (
       },
     ],
     ["kanban_mail_prepare_draft", { id: "m-1" }],
-    ["proativo_promise_prepare_reply", { id: "pr-1" }],
   ]);
 });
 

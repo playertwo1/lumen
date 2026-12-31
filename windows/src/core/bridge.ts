@@ -845,152 +845,12 @@ export const Bridge = {
   /** Opens the folder of the image saved last. */
   recapRevealSaved: () => call<void>("recap_reveal_saved"),
 
-  // ── Mochi on the desktop (src-tauri/src/desktop.rs) ───────────────────────
-  desktopInfo: () => call<DesktopInfo>("desktop_mochi_info"),
-  /** Dragged out of the island: (x, y) is the pointer in island-window coordinates. */
-  desktopPickUp: (x: number, y: number) =>
-    call<boolean>("desktop_mochi_pick_up", { x, y }),
-  /** Linux: the pointer moved during that drag (Windows carries him from Rust). */
-  desktopCarry: (x: number, y: number) =>
-    call<void>("desktop_mochi_carry", { x, y }),
-  desktopCarryEnd: (x: number, y: number) =>
-    call<void>("desktop_mochi_carry_end", { x, y }),
-  /** A drag started on the desktop Mochi; resolves to his top-left corner. */
-  desktopDragBegin: () =>
-    call<[number, number] | null>("desktop_mochi_drag_begin"),
-  /** From the island to his spot. False: no spot on any connected display.
-   *  `anywhere`: the first-visit corner then, rather than staying home. */
-  desktopFlyOut: (anywhere = false) =>
-    call<boolean>("desktop_mochi_fly_out", { anywhere }),
-  /** To the island, then hidden. `forget`: he lives in the island again. */
-  desktopFlyHome: (forget: boolean) =>
-    call<boolean>("desktop_mochi_fly_home", { forget }),
-  /** Asleep, the cursor poll stops. */
-  desktopSetAsleep: (asleep: boolean) =>
-    call<void>("desktop_mochi_set_asleep", { asleep }),
-  /** Keyboard / single-pointer step or corner move for the desktop companion. */
-  desktopMoveStep: (dx: number, dy: number, corner?: string) =>
-    call<[number, number] | null>("desktop_mochi_move_step", {
-      dx,
-      dy,
-      corner: corner ?? null,
-    }),
-  /** Expands or restores the desktop companion window bounds for its action popover. */
-  desktopSetPopoverOpen: (open: boolean) =>
-    call<{
-      companionX: number;
-      companionY: number;
-      popoverSide: "left" | "right";
-    } | null>("desktop_mochi_set_popover_open", { open }),
-
   /** The "Note an idea" shortcut: starts the one-voice note, or stops it. */
   noteIdea: () => call<void>("notes_idea"),
   /** Tela bloqueada, apresentação, tela cheia ou "não perturbe", na hora em que se pergunta. */
   quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
   /** O silêncio do dono (J6: 22h às 7h por padrão) vale agora? `null` quando não deu para perguntar. */
   proativoEmSilencio: () => call<boolean>("proativo_em_silencio"),
-  /** AP03: situação da observação supervisionada e desde quando. Nunca o que foi lido. */
-  proativoObservacao: () =>
-    call<{ situacao: "observando" | "pausada" | "encerrada"; desdeMs: number }>(
-      "proativo_observacao",
-    ),
-  /** AP03: o clique do indicador da ilha. Encerra a observação e toda leitura contextual. */
-  proativoObservacaoEncerrar: () =>
-    call<{ situacao: "observando" | "pausada" | "encerrada"; desdeMs: number }>(
-      "proativo_observacao_encerrar",
-    ),
-  /** AP03: revalida o clique em "Abrir pauta" no backend antes de abrir a agenda do Hub. */
-  proativoObservacaoAbrirPauta: async (ofertaId: string): Promise<void> => {
-    if (!IS_TAURI) return;
-    await invoke<void>("proativo_observacao_abrir_pauta", { ofertaId });
-  },
-  /** Registra um resultado opaco (nunca texto livre) no registro local do Rust. */
-  proativoRegistrar: (
-    alertType: string,
-    outcome: "mostrou" | "clicou" | "dispensou" | "pulou" | "calou" | "adiou",
-    targetHash?: string | null,
-    snoozeMs?: number | null,
-  ) =>
-    call<void>("proativo_registrar", {
-      alertType,
-      outcome,
-      targetHash: targetHash ?? null,
-      ...(snoozeMs != null ? { snoozeMs } : {}),
-    }),
-  /** Lista promessas em aberto (WhatsApp e e-mail) sem trechos de conversa, acessível à ilha e ao Hub. */
-  proativoOpenPromisesSummary: (showNames = false) =>
-    call<OpenPromiseSummary[]>("proativo_open_promises_summary", {
-      showNames,
-    }),
-  /** Confere a política adaptativa antes de abrir uma fala e se há aviso único de pausa automática. */
-  proativoPodeAvisar: (alertType: string, targetHash?: string | null) =>
-    call<{ allowed: boolean; resumeNotice: boolean; muted?: boolean }>(
-      "proativo_pode_avisar",
-      {
-        alertType,
-        ...(targetHash != null ? { targetHash } : {}),
-      },
-    ),
-  /** Lista regras ativas (manuais e aprendidas) para Ajustes → Ilha. */
-  proativoRegras: () =>
-    call<
-      {
-        id: string;
-        kind: "mute" | "backoff" | "autoPause" | "snooze";
-        alertType?: string;
-        untilMs?: number;
-        description: string;
-      }[]
-    >("proativo_regras"),
-  /** Resumo local dos últimos 7 dias por tipo de alerta (somente leitura, sem PII). */
-  proativoOutcomeSummary7d: () =>
-    call<{
-      fromDay: string;
-      toDay: string;
-      totals: {
-        mostrou: number;
-        clicou: number;
-        dispensou: number;
-        adiou: number;
-        pulou: number;
-        calou: number;
-      };
-      byType: Record<
-        string,
-        {
-          mostrou: number;
-          clicou: number;
-          dispensou: number;
-          adiou: number;
-          pulou: number;
-          calou: number;
-        }
-      >;
-    }>("proativo_outcome_summary_7d"),
-  /** Apaga uma regra ativa em Ajustes e devolve a lista atualizada. */
-  proativoApagarRegra: (id: string) =>
-    call<
-      {
-        id: string;
-        kind: "mute" | "backoff" | "autoPause" | "snooze";
-        alertType?: string;
-        untilMs?: number;
-        description: string;
-      }[]
-    >("proativo_apagar_regra", { id }),
-  /** Encerra a pausa automática global e restaura os avisos proativos. */
-  proativoReligar: () => call<unknown>("proativo_religar"),
-  /** O resumo/bom-dia já foi entregue neste dia (`aaaa-mm-dd`) pelo broker Rust? */
-  proativoBriefingEntregue: (day: string) =>
-    call<boolean>("proativo_briefing_entregue", { day }),
-  /** Registra no broker Rust que o bom-dia foi exibido neste dia (`aaaa-mm-dd`). */
-  proativoMarcarBriefing: (day: string) =>
-    call<void>("proativo_marcar_briefing", { day }),
-  /** Confirma ao broker Rust se o aviso `proativo-aviso` foi exibido, silenciado ou suprimido. */
-  proativoConfirmarEntrega: (
-    deliveryId: string,
-    status: "displayed" | "suppressed" | "muted",
-  ) => call<void>("proativo_confirmar_entrega", { deliveryId, status }),
 
   // ── Perfis por app (src-tauri/src/app_profiles.rs) ─────────────────────────
   /** Os apps com janela aberta e os que passaram pela frente há pouco, para escolher com cliques. */
@@ -1178,15 +1038,6 @@ export interface ShortcutsReport {
   }[];
   /** Reason no global shortcuts could be registered, when blocked. */
   blocked: string | null;
-}
-
-/** How the desktop Mochi's window works here (platform::DesktopMode). */
-export type DesktopMode = "poll" | "window" | "layer" | "off";
-
-export interface DesktopInfo {
-  mode: DesktopMode;
-  /** He was on the desktop when the app last quit. */
-  onDesktop: boolean;
 }
 
 /** Broadcasts an event to all open windows. Never throws. */
@@ -1505,26 +1356,6 @@ export interface GoogleStatus {
   lastBackupError: string | null;
 }
 
-export interface GoogleBackupStatus {
-  driveFolder: string;
-  fileId: string;
-  createdAt: string;
-  createdAtMs: number;
-  sha256: string;
-  notesCount: number;
-  tasksIncluded: boolean;
-}
-
-export interface GoogleRestoreSummary {
-  backupCreatedAt: string;
-  sha256: string;
-  tasksRestored: boolean;
-  notesRestored: number;
-  personasRestored: boolean;
-  settingsRestored: boolean;
-  safetySnapshot: string;
-}
-
 export interface GoogleCalendarEvent {
   id: string;
   summary: string;
@@ -1575,11 +1406,6 @@ export const GoogleBridge = {
     callOrThrow<GoogleStatus>("google_clear_client_config"),
   signIn: () => callOrThrow<GoogleStatus>("google_sign_in"),
   signOut: () => callOrThrow<GoogleStatus>("google_sign_out"),
-  setWeeklyBackup: (enabled: boolean) =>
-    callOrThrow<GoogleStatus>("google_set_weekly_backup", { enabled }),
-  backupNow: () => callOrThrow<GoogleBackupStatus>("google_backup_now"),
-  restoreBackup: () =>
-    callOrThrow<GoogleRestoreSummary>("google_restore_backup"),
   agendaSnapshot: (opts?: { timeMin?: string; timeMax?: string }) =>
     callOrThrow<GoogleAgendaSnapshot>("google_agenda_snapshot", {
       timeMin: opts?.timeMin ?? null,

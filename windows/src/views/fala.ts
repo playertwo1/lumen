@@ -135,10 +135,6 @@ export function buildFalaView(actions: ViewActions): ViewHost {
       Falas.menosDisso();
       return actions.collapse();
     }
-    if (acao === "religar") {
-      Falas.religar();
-      return actions.collapse();
-    }
     if (acao === "confirmarAcao") {
       if (confirming) return;
       const version = Falas.version;

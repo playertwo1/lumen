@@ -70,7 +70,6 @@ import {
   paneLoading,
   paneReady,
 } from "../core/async-pane";
-import { AvisosBridge } from "../core/avisos";
 import {
   BALANCO_CARD_DISMISSED_KEY,
   balancoSemanalDevido,
@@ -5120,16 +5119,15 @@ export function buildPainel(actions: PainelActions): PainelHandle {
       !st.balancoLoading
     ) {
       st.balancoLoading = true;
-      void Promise.all([
-        IlhaInfo.pastWeekEvents(nowDate).catch(() => null),
-        Bridge.proativoOpenPromisesSummary(true).catch(() => null),
-      ]).then(([pastEvents, openPromises]) => {
-        st.balancoLoading = false;
-        st.balancoWeekKeyLoaded = balancoWeek;
-        st.balancoPastEvents = pastEvents;
-        st.balancoOpenPromises = openPromises;
-        draw();
-      });
+      void IlhaInfo.pastWeekEvents(nowDate)
+        .catch(() => null)
+        .then((pastEvents) => {
+          st.balancoLoading = false;
+          st.balancoWeekKeyLoaded = balancoWeek;
+          st.balancoPastEvents = pastEvents;
+          st.balancoOpenPromises = null;
+          draw();
+        });
     }
     const balancoEvents =
       st.balancoWeekKeyLoaded === balancoWeek && st.balancoPastEvents != null
@@ -5262,31 +5260,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             );
           return;
         }
-        void AvisosBridge.closePromise(promise.id, true)
-          .then((res) => {
-            if (!res.ok) {
-              setFlash(
-                userErrorText(res.error, "Não deu para atualizar a promessa."),
-              );
-              return;
-            }
-            setFlash("Promessa marcada como resolvida.");
-            st.balancoOpenPromises = (st.balancoOpenPromises ?? []).filter(
-              (p) => p.id !== promise.id,
-            );
-            draw();
-            void Bridge.proativoOpenPromisesSummary(true)
-              .then((fresh) => {
-                if (fresh) {
-                  st.balancoOpenPromises = fresh;
-                  draw();
-                }
-              })
-              .catch(() => {});
-          })
-          .catch((e) =>
-            setFlash(userErrorText(e, "Não deu para atualizar a promessa.")),
-          );
+        setFlash(
+          "As promessas do módulo proativo foram removidas neste Lumen.",
+        );
       },
       agenda: agendaHoje(IlhaInfo.events, now, tarefasAtivasDia),
       agendaState,
@@ -6882,7 +6858,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     } else if (acao.area === "email") {
       void cobrarPautaItem(item);
     } else if (acao.area === "promessa") {
-      void AvisosBridge.openPromise(acao.promessaId);
+      setFlash("As promessas do módulo proativo foram removidas neste Lumen.");
     } else {
       st.waSelected = acao.cartaoId;
       select("whatsapp");

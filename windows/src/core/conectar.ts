@@ -1,7 +1,7 @@
-// Conectar o Orbit e o Google Agenda só com cliques (a parte pura e as pontes). As telas
+// Conectar o Google Agenda só com cliques (a parte pura e as pontes). As telas
 // (hub/conectar.ts) desenham o que estas funções projetam. Nenhum caminho, JSON ou token é digitado:
-// a pasta vem da detecção ou do seletor do sistema, e o arquivo do Google é lido pelo Rust, que o
-// guarda no cofre do sistema. O conteúdo do arquivo nunca passa por aqui.
+// o arquivo do Google é lido pelo Rust, que o guarda no cofre do sistema. O conteúdo do arquivo nunca
+// passa por aqui.
 // Frases em português puro, escritas direto (sem passar por `t`).
 
 import { ask, type AskResult } from "./ask";
@@ -97,34 +97,7 @@ export function friendlyError(err: unknown): string {
   return formatted.text;
 }
 
-// ── Orbit ─────────────────────────────────────────────────────────────────────
-
-/** O que a área do Orbit mostra: conectado, achei uma pasta, ou nada achado. */
-export type OrbitConnectView =
-  | { kind: "connected"; root: string }
-  | { kind: "found"; root: string }
-  | { kind: "missing" };
-
-export function orbitConnectView(
-  connected: boolean,
-  configuredRoot: string,
-  detected: string | null,
-): OrbitConnectView {
-  if (connected) return { kind: "connected", root: configuredRoot };
-  if (detected) return { kind: "found", root: detected };
-  return { kind: "missing" };
-}
-
-/** O erro do Orbit em português simples (o Rust já escreve assim; aqui só o que sobra). */
-export function orbitError(error: string): string {
-  return (
-    error.trim() || "Não consegui conectar o Orbit. Escolha a pasta de novo."
-  );
-}
-
 export const ConectarBridge = {
-  /** Procura a pasta do Orbit; `null` quando não achou. Não grava nada. */
-  detectOrbit: () => ask<string | null>("orbit_detect"),
   /** O seletor de pasta do sistema; `null` quando o dono cancela. */
   pickFolder: async (): Promise<AskResult<string | null>> =>
     ask<string | null>("pick_folder", { start: null }),

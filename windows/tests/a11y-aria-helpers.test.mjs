@@ -68,7 +68,6 @@ const buildAvisosWindowsCard = () => ({
   sync() {},
 });
 const { createClockPopover } = await import("../src/hub/schedule-picker.ts");
-const { avisosPage } = await import("../src/hub/pages/avisos.ts");
 const { State, DEFAULT_SETTINGS } = await import("../src/core/state.ts");
 const Spotify = { state: { running: false, playing: false, track: null } };
 const AvisosWindows = {
@@ -507,91 +506,6 @@ test.skip("tasks.ts, dictate.ts, agenda-ilha.ts, spotify.ts, avisos-windows.ts, 
   digits[1].fire("click");
   assert.equal(digits[0].getAttribute("aria-pressed"), "false");
   assert.equal(digits[1].getAttribute("aria-pressed"), "true");
-});
-
-test("hub/pages/avisos.ts wires aria-expanded and aria-controls on 'Não foi útil' and 'Make it a task'", async () => {
-  const prevInvoke = internals.invoke;
-  internals.invoke = async (cmd) => {
-    if (cmd === "proativo_view") {
-      return {
-        avisos: [
-          {
-            id: "av-1",
-            kind: "waiting",
-            chat: "Ana",
-            text: "Oi, tudo bem?",
-            at: Date.now() - 3600_000,
-          },
-        ],
-        held: [],
-        promises: [
-          {
-            id: "pr-1",
-            name: "Ana",
-            said: "Envio amanhã",
-            date: "2026-12-15",
-            state: "open",
-            context: [],
-          },
-        ],
-        chats: [],
-        rules: [],
-        quietStart: 22,
-        quietEnd: 8,
-        isQuiet: false,
-        autoPaused: false,
-        defaultHours: 4,
-        groupHours: 12,
-        followupDays: 3,
-        defaultFollowupDays: 3,
-        brain: "ok",
-      };
-    }
-    return { ok: true, value: null };
-  };
-  try {
-    const page = h("div");
-    await avisosPage(page, {
-      hero: (_id, title) => h("header", { text: title }),
-      navigate: () => {},
-      refresh: async () => ({}),
-      setPrefs: async () => {},
-      status: { platform: "windows", prefs: {} },
-    });
-    await flush();
-
-    const notUseful = page
-      .find("BUTTON")
-      .find((b) => b.textContent === "Não foi útil");
-    assert.ok(notUseful);
-    assert.equal(notUseful.getAttribute("aria-expanded"), "false");
-    const fbId = notUseful.getAttribute("aria-controls");
-    assert.ok(fbId);
-    const fbSlot = page.querySelector(`#${fbId}`);
-    assert.ok(fbSlot);
-
-    notUseful.fire("click");
-    assert.equal(notUseful.getAttribute("aria-expanded"), "true");
-    fbSlot.fire("keydown", { key: "Escape" });
-    assert.equal(notUseful.getAttribute("aria-expanded"), "false");
-
-    const makeTask = page
-      .find("BUTTON")
-      .find((b) => b.textContent === t("Make it a task"));
-    assert.ok(makeTask);
-    assert.equal(makeTask.getAttribute("aria-expanded"), "false");
-    const draftId = makeTask.getAttribute("aria-controls");
-    assert.ok(draftId);
-    const draftSlot = page.querySelector(`#${draftId}`);
-    assert.ok(draftSlot);
-
-    makeTask.fire("click");
-    assert.equal(makeTask.getAttribute("aria-expanded"), "true");
-    draftSlot.fire("keydown", { key: "Escape" });
-    assert.equal(makeTask.getAttribute("aria-expanded"), "false");
-  } finally {
-    internals.invoke = prevInvoke;
-  }
 });
 
 test("agenda-ilha.ts preserves focus across redraws and renders native away-month reset button", async (t) => {

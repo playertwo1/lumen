@@ -292,19 +292,11 @@ test("style.css shares .island-status-pill positioning and flips stacking above 
   assert.match(css, /\.island-status-pill\s*\{/);
   assert.match(
     css,
-    /#observacao-indicator\s*\{\s*--status-pill-offset:\s*12px;\s*\}/,
+    /#concentracao-indicator\s*\{\s*--status-pill-offset:\s*12px;\s*\}/,
   );
   assert.match(
     css,
-    /#vitals-line\.on\s*~\s*#observacao-indicator\s*\{\s*--status-pill-offset:\s*40px;\s*\}/,
-  );
-  assert.match(
-    css,
-    /#concentracao-indicator\s*\{\s*--status-pill-offset:\s*40px;\s*\}/,
-  );
-  assert.match(
-    css,
-    /#vitals-line\.on\s*~\s*#concentracao-indicator\s*\{\s*--status-pill-offset:\s*68px;\s*\}/,
+    /#vitals-line\.on\s*~\s*#concentracao-indicator\s*\{\s*--status-pill-offset:\s*40px;\s*\}/,
   );
   assert.match(
     css,
@@ -314,8 +306,8 @@ test("style.css shares .island-status-pill positioning and flips stacking above 
   assert.match(css, /#island\[data-edge="right"\]\s+\.island-status-pill/);
 });
 
-/** Mirrors the CSS dock-edge placement of #observacao-indicator around the island. */
-function placeObservacao(dock, island, vitalsOn, w = 110, h = 24) {
+/** Mirrors the CSS dock-edge placement of #concentracao-indicator around the island. */
+function placeConcentracao(dock, island, vitalsOn, w = 110, h = 24) {
   const offset = vitalsOn ? 40 : 12;
   const above =
     dock.edge === "bottom" ||
@@ -335,13 +327,13 @@ function placeObservacao(dock, island, vitalsOn, w = 110, h = 24) {
   return { x, y, w, h };
 }
 
-test("clickAreaWith covers #observacao-indicator on top, bottom, left, and right dock edges", () => {
+test("clickAreaWith covers #concentracao-indicator on top, bottom, left, and right dock edges", () => {
   for (const dock of DOCKS) {
     const islandH = 160;
     const at = dockOffset(dock, PANEL_W, PANEL_H, ISLAND_W, islandH);
     const island = { x: at.x, y: at.y, w: ISLAND_W, h: islandH };
     for (const vitalsOn of [false, true]) {
-      const obs = placeObservacao(dock, island, vitalsOn);
+      const obs = placeConcentracao(dock, island, vitalsOn);
       const area = clickAreaWith(island, obs);
       const label = `${dock.edge}/${dock.along} vitals=${vitalsOn}`;
       assert.ok(
@@ -366,7 +358,7 @@ test("clickAreaWith covers #observacao-indicator on top, bottom, left, and right
   }
 });
 
-test("clickAreaWith does not expand clickBox when #observacao-indicator is hidden or collapsed", () => {
+test("clickAreaWith does not expand clickBox when #concentracao-indicator is hidden or collapsed", () => {
   const island = { x: 40, y: 0, w: 640, h: 160 };
   assert.deepEqual(clickAreaWith(island, null), island);
   assert.deepEqual(clickAreaWith(island, undefined), island);

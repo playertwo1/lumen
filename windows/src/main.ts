@@ -2,7 +2,6 @@
 
 import "./style.css";
 import scopedI18n from "virtual:i18n-scope/island";
-import type { IslandNotice } from "./core/avisos";
 import { Bridge, IS_TAURI, onEvent } from "./core/bridge";
 import { IlhaInfo } from "./core/ilha-info";
 import { ensureLiveRegions } from "./core/live-region";
@@ -396,17 +395,6 @@ async function main() {
   await onEvent<PlanProvider>("plan-toast-open", (provider) => {
     if (!State.paused) island.openPlan(provider);
   });
-  // J6: o aviso pró-ativo chega só como contagem; nome e texto de conversa ficam no Hub.
-  await onEvent<IslandNotice>("proativo-aviso", async (notice) => {
-    const { handleProativoAviso } = await loadBomDia();
-    await handleProativoAviso(island, notice);
-  });
-
-  await onEvent("proativo-pausa", async () => {
-    const { Falas } = await loadBomDia();
-    await Falas.receberAutoPausa(island);
-  });
-
   island.launch();
 
   // In a plain browser there is no wake strip behind the cursor: make the whole

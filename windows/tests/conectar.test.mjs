@@ -106,23 +106,11 @@ test("a projeção: fase do assistente, rótulos, nome do arquivo e erros em por
     conectar.fileName("/home/ana/Downloads/client_secret_1.json"),
     "client_secret_1.json",
   );
-  assert.deepEqual(conectar.orbitConnectView(true, "C:\\orbit-pj", null), {
-    kind: "connected",
-    root: "C:\\orbit-pj",
-  });
-  assert.deepEqual(conectar.orbitConnectView(false, "", "C:\\orbit-pj"), {
-    kind: "found",
-    root: "C:\\orbit-pj",
-  });
-  assert.deepEqual(conectar.orbitConnectView(false, "", null), {
-    kind: "missing",
-  });
   assert.match(
     conectar.friendlyError("Login Google recusado (access_denied: x)."),
     /Usuários de teste/,
   );
   assert.match(conectar.friendlyError(new Error("")), /Tente de novo/);
-  assert.match(conectar.orbitError(" "), /Escolha a pasta/);
   assert.deepEqual(
     conectar.GOOGLE_STEPS.map((s) => s.url),
     [

@@ -230,16 +230,10 @@ body {
 
 .island-status-pill .dot { width: 6px; height: 6px; border-radius: 50%; }
 
-/* AP03: indicador da observação, no mesmo estilo da linha de sinais; desloca para baixo quando
+/* AP05: indicador da concentração, no mesmo estilo da linha de sinais; desloca para baixo quando
    a linha de sinais está visível. Some com hidden; o botão nativo herda o anel de foco global. */
-#observacao-indicator { --status-pill-offset: 12px; }
-#vitals-line.on ~ #observacao-indicator { --status-pill-offset: 40px; }
-#observacao-indicator .dot { background: var(--hub-accent); }
-#observacao-indicator[data-situacao="pausada"] .dot { background: var(--hub-secondary); }
-
-/* AP05: indicador da concentração, logo abaixo do da observação e no mesmo estilo. Some com hidden. */
-#concentracao-indicator { --status-pill-offset: 40px; }
-#vitals-line.on ~ #concentracao-indicator { --status-pill-offset: 68px; }
+#concentracao-indicator { --status-pill-offset: 12px; }
+#vitals-line.on ~ #concentracao-indicator { --status-pill-offset: 40px; }
 #concentracao-indicator .dot { background: var(--hub-accent); }
 
 /* The vitals line and status pills hang off the island on the side away from the

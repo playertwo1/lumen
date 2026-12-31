@@ -75,13 +75,14 @@ globalThis.__LUMEN_WINDOWS__ = true;
 
 let doc = setupDom();
 
-const { setLanguage, t } = await import("../src/i18n/i18n.ts");
+const { setLanguage } = await import("../src/i18n/i18n.ts");
 const { configureSettingsForTest, renderNotch } = await import(
   "../src/settings/main.ts"
 );
 const { settingsState } = await import("../src/settings/context.ts");
-const { generalSection, memoryAndPreferencesSection, mochiPermissionsRows } =
-  await import("../src/settings/page-general.ts");
+const { generalSection, mochiPermissionsRows } = await import(
+  "../src/settings/page-general.ts"
+);
 
 beforeEach(() => {
   resetCalls();
@@ -300,20 +301,7 @@ test("page-general.ts instrucoesRows: deleting an instruction moves focus to adj
   container.remove();
 });
 
-test("page-general.ts caladasRow: async delete uses aria-disabled, preserves focus to next item and fallback, and background load is a no-op", async () => {
-  const initialLoad = deferred();
-  const deleteCall = deferred();
-  let deleteCalls = 0;
-
-  internals.invoke = async (cmd, args) => {
-    if (cmd === "proativo_regras") return initialLoad.promise;
-    if (cmd === "proativo_apagar_regra") {
-      deleteCalls += 1;
-      return deleteCall.promise;
-    }
-    return plainInvoke(cmd, args);
-  };
-
+test("page-general.ts caladasRow: reactivating last local mute hides caladasRow and moves focus to Cutucadas fallback", () => {
   const futureMs = Date.now() + 86_400_000;
   const container = doc.createElement("div");
   const outsideBtn = doc.createElement("button");
@@ -329,49 +317,12 @@ test("page-general.ts caladasRow: async delete uses aria-disabled, preserves foc
   const section = generalSection();
   container.append(section);
 
-  // 1. Background async load of proativoRegras must not steal focus
-  outsideBtn.focus();
-  initialLoad.resolve([
-    {
-      id: "r1",
-      kind: "autoPause",
-      description: "Avisos pausados automaticamente.",
-    },
-  ]);
-  await flush();
-
-  assert.equal(
-    document.activeElement,
-    outsideBtn,
-    "initial proativoRegras load does not steal focus from outside",
+  const vivaBtn = section.querySelector(
+    '[data-focus-key="calada-viva-bomDia"]',
   );
-
-  // 2. Activating async regra button sets aria-disabled="true" (not disabled) and guards re-entry
-  const regraBtn = section.querySelector('[data-focus-key="calada-regra-r1"]');
-  assert.ok(regraBtn);
-  regraBtn.focus();
-  regraBtn.fire("click");
-  assert.equal(regraBtn.getAttribute("aria-disabled"), "true");
-  assert.notEqual(
-    regraBtn.disabled,
-    true,
-    "must not set disabled=true before redraw",
-  );
-  // Second click while pending is ignored
-  regraBtn.fire("click");
-  assert.equal(deleteCalls, 1, "aria-disabled guards against re-entry");
-
-  deleteCall.resolve([]);
-  await flush();
-
-  assert.equal(
-    document.activeElement.getAttribute("data-focus-key"),
-    "calada-viva-bomDia",
-    "deleting regra moves focus to remaining viva button",
-  );
-
-  // 3. Reactivating last viva entry hides caladasRow and moves focus to Cutucadas fallback
-  document.activeElement.fire("click");
+  assert.ok(vivaBtn);
+  vivaBtn.focus();
+  vivaBtn.fire("click");
   assert.notEqual(
     document.activeElement,
     document.body,
@@ -505,105 +456,6 @@ test("page-general.ts mochiPermissionsRows: revoke/reset use aria-disabled, pres
     unhealthyBox,
     "resetting fail-closed permissions keeps focus on section anchor",
   );
-
-  container.remove();
-  outsideBtn.remove();
-});
-
-test("page-general.ts memoryAndPreferencesSection: confirming learned rule deletion moves focus to neighbor then rulesContainer anchor, and background load is a no-op", async () => {
-  const initialView = deferred();
-  let rules = [
-    {
-      id: "rule-1",
-      kind: "muteChat",
-      name: "Newsletter",
-    },
-    {
-      id: "rule-2",
-      kind: "muteSuggestionAgenda",
-    },
-  ];
-
-  internals.invoke = async (cmd, args) => {
-    if (cmd === "memoria_listar") {
-      return { bloqueada: false, itens: [] };
-    }
-    if (cmd === "proativo_view") {
-      return initialView.settled
-        ? { rules, chats: [], items: [] }
-        : initialView.promise;
-    }
-    if (cmd === "proativo_apagar_regra") {
-      rules = rules.filter((r) => r.id !== args.id);
-      return [];
-    }
-    return plainInvoke(cmd, args);
-  };
-
-  const container = doc.createElement("div");
-  const outsideBtn = doc.createElement("button");
-  outsideBtn.textContent = "Outside";
-  doc.body.append(container, outsideBtn);
-
-  configureSettingsForTest({ container, page: "general" });
-  const section = memoryAndPreferencesSection();
-  container.append(section);
-
-  // 1. Background AvisosBridge.view() load does not steal focus
-  outsideBtn.focus();
-  initialView.settled = true;
-  initialView.resolve({ rules, chats: [], items: [] });
-  await flush();
-
-  assert.equal(
-    document.activeElement,
-    outsideBtn,
-    "initial AvisosBridge.view() load does not steal focus",
-  );
-
-  // 2. Open inline confirm for rule-1, confirm deletion -> focus moves to rule-2 delete button
-  const deleteRule1 = section.querySelector(
-    '[data-focus-key="learned-rule-delete-rule-1"]',
-  );
-  assert.ok(deleteRule1);
-  deleteRule1.focus();
-  deleteRule1.fire("click");
-
-  const confirmBtn1 = section
-    .find("button")
-    .find((b) => b.textContent === t("Confirm deletion"));
-  assert.ok(confirmBtn1, "inline confirmation banner renders confirm button");
-  confirmBtn1.focus();
-  confirmBtn1.fire("click");
-  await flush();
-  await flush();
-
-  assert.equal(
-    document.activeElement.getAttribute("data-focus-key"),
-    "learned-rule-delete-rule-2",
-    "confirming deletion of first learned rule moves focus to remaining rule delete button",
-  );
-
-  // 3. Confirm deletion of last learned rule -> focus moves to rulesContainer anchor (not document.body)
-  document.activeElement.fire("click");
-  const confirmBtn2 = section
-    .find("button")
-    .find((b) => b.textContent === t("Confirm deletion"));
-  assert.ok(confirmBtn2);
-  confirmBtn2.focus();
-  confirmBtn2.fire("click");
-  await flush();
-  await flush();
-
-  const rulesContainer = section.querySelectorAll(".av-list").at(-1);
-  assert.ok(rulesContainer);
-  assert.equal(
-    document.activeElement,
-    rulesContainer,
-    "confirming deletion of last learned rule moves focus to rulesContainer anchor",
-  );
-  assert.equal(rulesContainer.getAttribute("tabindex"), "-1");
-  assert.notEqual(document.activeElement, document.body);
 
   container.remove();
   outsideBtn.remove();

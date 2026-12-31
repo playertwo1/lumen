@@ -167,28 +167,6 @@ test("sem nenhuma fonte lida não há bom dia: nem mostra nem marca; a próxima 
   assert.deepEqual(shown, ["fala"]);
 });
 
-test("aoSair registra dispensou uma única vez ao sair por Escape, fechar ou recolhimento automático", () => {
-  const fala = {
-    kind: "fecharDia",
-    title: "Fechando o dia",
-    lines: ["Ficaram 2 tarefas de hoje."],
-    actions: ["adiarTudo", "verDia", "depois", "menosDisso"],
-  };
-
-  Falas.show(host, fala);
-  calls.length = 0;
-
-  // Primeiro aoSair (ex.: Escape, botão fechar do cabeçalho ou recolhimento automático) registra dispensou.
-  Falas.aoSair();
-  assert.deepEqual(sent("proativo_registrar"), [
-    { alertType: "fecharDia", outcome: "dispensou", targetHash: null },
-  ]);
-
-  // Chamadas seguintes de syncDom()/aoSair() não duplicam a dispensa.
-  Falas.aoSair();
-  assert.equal(sent("proativo_registrar").length, 1);
-});
-
 test("aoSair ignora falas não silenciáveis (adiadas e autoPausa)", () => {
   Falas.show(host, adiadas(2, 0, 0));
   calls.length = 0;
@@ -199,70 +177,6 @@ test("aoSair ignora falas não silenciáveis (adiadas e autoPausa)", () => {
   calls.length = 0;
   Falas.aoSair();
   assert.deepEqual(sent("proativo_registrar"), []);
-});
-
-test("aoSair nunca duplica contagem depois de clicou, calou ou depois", () => {
-  const fala = {
-    kind: "bomDia",
-    title: "Bom dia!",
-    lines: ["1 tarefa para hoje."],
-    actions: ["verDia", "abrirChat", "depois", "menosDisso"],
-  };
-
-  // Depois de clicou
-  Falas.show(host, fala);
-  calls.length = 0;
-  Falas.registrarResultado("clicou");
-  Falas.aoSair();
-  assert.deepEqual(sent("proativo_registrar"), [
-    { alertType: "bomDia", outcome: "clicou", targetHash: null },
-  ]);
-
-  // Depois de calou (Menos disso)
-  Falas.show(host, fala);
-  calls.length = 0;
-  Falas.menosDisso();
-  Falas.aoSair();
-  assert.deepEqual(sent("proativo_registrar"), [
-    { alertType: "bomDia", outcome: "calou", targetHash: null },
-  ]);
-
-  // Depois de depois (dispensou explícito)
-  Falas.show(host, fala);
-  calls.length = 0;
-  Falas.registrarResultado("dispensou");
-  Falas.aoSair();
-  assert.deepEqual(sent("proativo_registrar"), [
-    { alertType: "bomDia", outcome: "dispensou", targetHash: null },
-  ]);
-});
-
-test("trocar uma fala ativa por outra via show() limpa a pendência anterior sem contar dispensa", () => {
-  const primeira = {
-    kind: "bomDia",
-    title: "Bom dia!",
-    lines: ["1 tarefa para hoje."],
-    actions: ["verDia", "depois", "menosDisso"],
-  };
-  const segunda = {
-    kind: "fecharDia",
-    title: "Fechando o dia",
-    lines: ["Ficou 1 tarefa de hoje."],
-    actions: ["adiarTudo", "verDia", "depois", "menosDisso"],
-  };
-
-  Falas.show(host, primeira);
-  calls.length = 0;
-  Falas.show(host, segunda);
-  assert.deepEqual(sent("proativo_registrar"), [
-    { alertType: "fecharDia", outcome: "mostrou", targetHash: null },
-  ]);
-
-  Falas.aoSair();
-  assert.deepEqual(sent("proativo_registrar"), [
-    { alertType: "fecharDia", outcome: "mostrou", targetHash: null },
-    { alertType: "fecharDia", outcome: "dispensou", targetHash: null },
-  ]);
 });
 
 test("checkBomDia lê promessas, conversas aguardando retorno e ação daily_briefing para confirmar em um clique", async () => {
@@ -506,70 +420,6 @@ test("confirmarAcao propaga erro em pt-BR e trata checagem agendada criar_tarefa
   assert.match(execErr.error, /expir/i);
 });
 
-test("permitidoPelaPolitica encaminha instrucaoId e targetHash para proativo_pode_avisar", async () => {
-  const prevInvoke = internals.invoke;
-  const policyCalls = [];
-  internals.invoke = async (cmd, args) => {
-    if (cmd === "proativo_pode_avisar") {
-      policyCalls.push(args);
-      return { allowed: false, resumeNotice: false };
-    }
-    if (cmd === "proativo_silencio_ativo") return false;
-    if (cmd === "quiet_state") return { locked: false, busy: null };
-    return prevInvoke(cmd, args);
-  };
-  try {
-    const host = {
-      open: () => {},
-      close: () => {},
-      push: () => {},
-      alert: () => true,
-    };
-    State.settings.falaInstrucoes = [
-      {
-        id: "inst-42",
-        texto: "Checar pendências",
-        hora: 9,
-        minuto: 0,
-        diasUteis: false,
-        ligada: true,
-      },
-    ];
-    State.settings.falaCaladas = {};
-    const now = new Date(2026, 11, 20, 9, 5, 0);
-    await Falas.checkInstrucoes(host, now);
-    assert.ok(
-      policyCalls.some(
-        (c) => c.alertType === "instrucao" && c.targetHash === "inst-42",
-      ),
-      "checkInstrucoes deve encaminhar devida.id como targetHash",
-    );
-
-    // Snoozed re-delivery encaminha item.targetHash
-    policyCalls.length = 0;
-    Falas.show(host, {
-      kind: "instrucao",
-      instrucaoId: "inst-42",
-      title: "O Lumen deu uma olhada",
-      lines: ["Aviso adiado"],
-      actions: ["depois"],
-    });
-    const snoozeStart = new Date(2026, 11, 20, 10, 0, 0);
-    Falas.adiarDepois(snoozeStart, 60 * 60 * 1000);
-    const afterSnooze = new Date(2026, 11, 20, 11, 5, 0);
-    await Falas.checkAdiadas(host, afterSnooze);
-    assert.ok(
-      policyCalls.some(
-        (c) => c.alertType === "instrucao" && c.targetHash === "inst-42",
-      ),
-      "checkAdiadas deve encaminhar item.targetHash para proativo_pode_avisar",
-    );
-  } finally {
-    internals.invoke = prevInvoke;
-    State.settings.falaInstrucoes = [];
-  }
-});
-
 test("reidratarAdiada de instrucao envia waitingOther e promises no retratoDoDia", async () => {
   const prevInvoke = internals.invoke;
   let capturedContexto = "";
@@ -745,131 +595,6 @@ test("confirmarAcao bloqueia cliques concorrentes enquanto a execução está em
   assert.equal(Falas.busy, false);
 });
 
-test("checkAdiadas remove instrucao silenciada (muted) e entrega bomDia vencido na mesma passada", async () => {
-  const prevInvoke = internals.invoke;
-  const shownCards = [];
-  internals.invoke = async (cmd, args) => {
-    if (cmd === "avisos_quiet_state") return { locked: false, busy: null };
-    if (cmd === "proativo_em_silencio") return false;
-    if (cmd === "proativo_pode_avisar") {
-      if (
-        args?.alertType === "instrucao" &&
-        args?.targetHash === "inst-muted"
-      ) {
-        return { allowed: false, resumeNotice: false, muted: true };
-      }
-      return { allowed: true, resumeNotice: false, muted: false };
-    }
-    return prevInvoke(cmd, args);
-  };
-  try {
-    const testHost = {
-      alert: () => {
-        shownCards.push(Falas.current);
-        return true;
-      },
-    };
-    const t0 = new Date(2026, 11, 20, 9, 0, 0);
-    Falas.show(testHost, {
-      kind: "instrucao",
-      instrucaoId: "inst-muted",
-      title: "O Lumen deu uma olhada",
-      lines: ["Checagem silenciada."],
-      actions: ["depois", "menosDisso"],
-    });
-    Falas.adiarDepois(t0, 15 * 60 * 1000);
-
-    Falas.show(testHost, {
-      kind: "bomDia",
-      title: "Bom dia!",
-      lines: ["1 tarefa para hoje."],
-      actions: ["verDia", "depois"],
-    });
-    Falas.adiarDepois(t0, 30 * 60 * 1000);
-    shownCards.length = 0;
-
-    await Falas.checkAdiadas(testHost, new Date(2026, 11, 20, 9, 35, 0));
-
-    assert.equal(shownCards.length, 1);
-    assert.equal(shownCards[0].kind, "bomDia");
-    assert.equal(
-      Falas.adiadasEmMemoria.length,
-      0,
-      "instrucao silenciada e bomDia entregue devem sair da memória",
-    );
-    assert.equal(
-      localStorage.getItem("lumen.falas.adiadas"),
-      null,
-      "instrucao silenciada e bomDia entregue devem sair do armazenamento persistido",
-    );
-  } finally {
-    internals.invoke = prevInvoke;
-    Falas.current = null;
-  }
-});
-
-test("checkAdiadas mantém entrada em backoff temporário na fila e entrega outra categoria liberada", async () => {
-  const prevInvoke = internals.invoke;
-  const shownCards = [];
-  internals.invoke = async (cmd, args) => {
-    if (cmd === "avisos_quiet_state") return { locked: false, busy: null };
-    if (cmd === "proativo_em_silencio") return false;
-    if (cmd === "proativo_pode_avisar") {
-      if (
-        args?.alertType === "instrucao" &&
-        args?.targetHash === "inst-backoff"
-      ) {
-        return { allowed: false, resumeNotice: false, muted: false };
-      }
-      return { allowed: true, resumeNotice: false, muted: false };
-    }
-    return prevInvoke(cmd, args);
-  };
-  try {
-    const testHost = {
-      alert: () => {
-        shownCards.push(Falas.current);
-        return true;
-      },
-    };
-    const t0 = new Date(2026, 11, 20, 9, 0, 0);
-    Falas.show(testHost, {
-      kind: "instrucao",
-      instrucaoId: "inst-backoff",
-      title: "O Lumen deu uma olhada",
-      lines: ["Em recuo temporário."],
-      actions: ["depois"],
-    });
-    Falas.adiarDepois(t0, 15 * 60 * 1000);
-
-    Falas.show(testHost, {
-      kind: "bomDia",
-      title: "Bom dia!",
-      lines: ["Resumo da manhã."],
-      actions: ["verDia", "depois"],
-    });
-    Falas.adiarDepois(t0, 30 * 60 * 1000);
-    shownCards.length = 0;
-
-    await Falas.checkAdiadas(testHost, new Date(2026, 11, 20, 9, 35, 0));
-
-    assert.equal(shownCards.length, 1);
-    assert.equal(shownCards[0].kind, "bomDia");
-    assert.equal(Falas.adiadasEmMemoria.length, 1);
-    assert.equal(Falas.adiadasEmMemoria[0].fala.kind, "instrucao");
-    assert.equal(Falas.adiadasEmMemoria[0].targetHash, "inst-backoff");
-    const persisted = JSON.parse(
-      localStorage.getItem("lumen.falas.adiadas") ?? "[]",
-    );
-    assert.equal(persisted.length, 1);
-    assert.equal(persisted[0].kind, "instrucao");
-    assert.equal(persisted[0].targetHash, "inst-backoff");
-  } finally {
-    internals.invoke = prevInvoke;
-    Falas.current = null;
-  }
-});
-
 test("checkAdiadas interrompe o laço no silêncio global do OS sem descartar entradas válidas", async () => {
   const prevInvoke = internals.invoke;
   const shownCards = [];
@@ -928,19 +653,12 @@ test("checkAdiadas interrompe o laço no silêncio global do OS sem descartar en
   }
 });
 
-test("checkAdiadas ordena vencidas por untilMs crescente, entrega no máximo uma e respeita resumeNotice", async () => {
+test("checkAdiadas ordena vencidas por untilMs crescente e entrega no máximo uma", async () => {
   const prevInvoke = internals.invoke;
   const shownCards = [];
-  let resumeNoticeMode = false;
   internals.invoke = async (cmd, args) => {
     if (cmd === "avisos_quiet_state") return { locked: false, busy: null };
     if (cmd === "proativo_em_silencio") return false;
-    if (cmd === "proativo_pode_avisar") {
-      if (resumeNoticeMode) {
-        return { allowed: false, resumeNotice: true, muted: false };
-      }
-      return { allowed: true, resumeNotice: false, muted: false };
-    }
     return prevInvoke(cmd, args);
   };
   try {
@@ -970,16 +688,7 @@ test("checkAdiadas ordena vencidas por untilMs crescente, entrega no máximo uma
     Falas.adiarDepois(t0, 15 * 60 * 1000);
     shownCards.length = 0;
 
-    // Com resumeNotice, mostra autoPausa e sai sem remover as adiadas.
-    resumeNoticeMode = true;
-    await Falas.checkAdiadas(testHost, new Date(2026, 11, 20, 9, 35, 0));
-    assert.equal(shownCards.length, 1);
-    assert.equal(shownCards[0].kind, "autoPausa");
-    assert.equal(Falas.adiadasEmMemoria.length, 2);
-
-    // Sem resumeNotice, entrega primeiro a de menor untilMs e deixa a segunda para o próximo ciclo.
-    resumeNoticeMode = false;
-    shownCards.length = 0;
+    // Entrega primeiro a de menor untilMs e deixa a segunda para o próximo ciclo.
     await Falas.checkAdiadas(testHost, new Date(2026, 11, 20, 9, 35, 0));
     assert.equal(shownCards.length, 1);
     assert.equal(shownCards[0].kind, "instrucao");

@@ -67,7 +67,6 @@ const { dictationPage, isDictationReady } = await import(
   "../src/hub/pages/dictation.ts"
 );
 const { dictionaryPage } = await import("../src/hub/pages/words.ts");
-const { avisosPage } = await import("../src/hub/pages/avisos.ts");
 const { ONBOARDING_MIC_TESTED_KEY } = await import("../src/hub/mic-sandbox.ts");
 
 const originalInvoke = internals.invoke;
@@ -355,43 +354,4 @@ test("all five Hub pages render actionable emptyState cards instead of plain hub
   assert.ok(addWordEmptyBtn);
   addWordEmptyBtn.fire("click");
   assert.equal(wordFocused, true);
-
-  // 5. Notices (avisos.ts)
-  internals.invoke = async (cmd) => {
-    if (cmd === "proativo_view") {
-      return {
-        brain: "ok",
-        isQuiet: false,
-        autoPaused: false,
-        avisos: [],
-        held: [],
-        promises: [],
-        rules: [],
-        chats: [],
-        quietFrom: 22,
-        quietTo: 7,
-        followupDays: 3,
-        defaultFollowupDays: 3,
-      };
-    }
-    return undefined;
-  };
-  const avisosNav = [];
-  const avisosEl = root();
-  const avisosCtx = {
-    ...makeCtx(),
-    navigate: (id) => avisosNav.push(id),
-  };
-  await avisosPage(avisosEl, avisosCtx);
-  await flush();
-  const avisosEmpties = avisosEl.find(".hub-state-empty");
-  assert.equal(
-    avisosEmpties.length,
-    2,
-    "notices and promises each render an emptyState card",
-  );
-  avisosEmpties[0].find("button")[0].fire("click");
-  avisosEmpties[1].find("button")[0].fire("click");
-  assert.deepEqual(avisosNav, ["kanban", "integrations"]);
-  avisosCtx.onLeave?.();
 });

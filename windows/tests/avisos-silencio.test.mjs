@@ -388,17 +388,19 @@ test("página Avisos mostra um único Horário de silêncio com âncora avisos.q
     quietAnchor.textContent,
     /Horário de silêncio das 22:00 às 07:00\./,
   );
+  const strip = page.querySelector('[data-kind="silence-strip"]');
+  assert.ok(strip, "faixa superior de silêncio presente");
   assert.match(
-    page.textContent,
-    /Agora é horário de silêncio: os avisos esperam\./,
+    strip.textContent,
+    /Horário de silêncio das 22:00 às 07:00\./,
     "faixa superior visível enquanto o horário está ativo",
   );
 
   botao(page, "Desligar horário de silêncio").fire("click");
   await flush();
   assert.doesNotMatch(
-    page.textContent,
-    /Agora é horário de silêncio: os avisos esperam\./,
+    strip.textContent,
+    /Horário de silêncio das 22:00 às 07:00\./,
     "desligar o horário limpa a faixa superior",
   );
 });

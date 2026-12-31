@@ -1,6 +1,5 @@
 // Notch Settings -> General page (lazy-loaded).
 
-import { AvisosBridge, type AvisosView, ruleSentence } from "../core/avisos";
 import { Bridge, type MochiAuditEntry, MochiBridge } from "../core/bridge";
 import { closedIsland } from "../core/closed";
 import {
@@ -17,23 +16,12 @@ import { clampIslandZoom, ISLAND_ZOOM_MIN } from "../core/state";
 import { showUserErrorInSlot, userErrorText } from "../core/user-error";
 import { resetOnboardingState } from "../hub/onboarding-state";
 import { memoriaSecao } from "../hub/pages/memoria";
-import {
-  anchor,
-  button,
-  contextualButton,
-  createInlineConfirmScope,
-  createInlineEditorScope,
-  emptyState,
-  sectionHeading,
-  sectionNoticeSlot,
-  setContextualLabel,
-} from "../hub/ui";
+import { anchor, createInlineEditorScope, setContextualLabel } from "../hub/ui";
 import { LANGUAGES, LUMEN_WINDOWS, N_, t, tn } from "../i18n/runtime";
 import { redrawPreservingFocus } from "../views/a11y";
 import { clear, h } from "../views/dom";
 import { applyLanguage, save, settingsState, toggle } from "./context";
 import {
-  createSettingsEventScope,
   labeledRow,
   rowLabel,
   rowLabelSpacer,
@@ -897,44 +885,13 @@ function fecharDiaRows(): HTMLElement[] {
   ];
 }
 
-type ProativoRegra = {
-  id: string;
-  kind: "mute" | "backoff" | "autoPause" | "snooze";
-  alertType?: string;
-  untilMs?: number;
-  description: string;
-};
-
-type ProativoOutcomeCounts = {
-  mostrou: number;
-  clicou: number;
-  dispensou: number;
-  adiou: number;
-  pulou: number;
-  calou: number;
-};
-
-type ProativoOutcomeSummary7d = {
-  fromDay: string;
-  toDay: string;
-  totals: ProativoOutcomeCounts;
-  byType: Record<string, ProativoOutcomeCounts>;
-};
-
 const PROATIVO_ALERT_LABELS: Record<string, string> = {
   bomDia: "Bom dia",
   fecharDia: "Fechar o dia",
+  balancoSemanal: "Balanço da semana",
   instrucao: "Checagens com IA",
   compromisso: "Compromisso daqui a pouco",
   conversa: "Conversa esperando (ilha)",
-  waiting: "Conversa esperando (avisos)",
-  promise: "Promessas do dia",
-  suggestion: "Sugestões",
-  quota: "Aviso de cota baixa",
-  followUp: "Cobrança de conversa",
-  vigia: "Vigias",
-  resumo: "Resumo do dia",
-  antes: "Aviso antes do compromisso",
 };
 
 function proativoAlertLabel(alertType: string): string {
@@ -942,57 +899,14 @@ function proativoAlertLabel(alertType: string): string {
   return PROATIVO_ALERT_LABELS[alertType] ?? alertType;
 }
 
-function formatDayShortPtBr(isoDay: string): string {
-  const parts = isoDay.split("-");
-  if (parts.length !== 3) return isoDay;
-  return `${parts[2]}/${parts[1]}`;
-}
-
-function formatOutcomeCountsPtBr(counts: ProativoOutcomeCounts): string {
-  const plural = (n: number, singular: string, pluralWord: string) =>
-    `${n} ${n === 1 ? singular : pluralWord}`;
-  return [
-    plural(counts.mostrou, "mostrado", "mostrados"),
-    plural(counts.clicou, "clicado", "clicados"),
-    plural(counts.adiou, "adiado", "adiados"),
-    plural(counts.dispensou, "dispensado", "dispensados"),
-    plural(counts.pulou, "pulado", "pulados"),
-  ].join(" · ");
-}
-
-function totalOutcomeActivity(counts: ProativoOutcomeCounts): number {
-  return (
-    counts.mostrou +
-    counts.clicou +
-    counts.adiou +
-    counts.dispensou +
-    counts.pulou +
-    counts.calou
-  );
-}
-
 /**
- * Regras ativas (manuais e aprendidas) e resumo local dos últimos 7 dias por categoria
- * em Ajustes → Ilha, sincronizados sob demanda e via `proativo-changed`.
+ * Categorias silenciadas localmente por "Menos disso" (`falaCaladas`) em Ajustes → Ilha.
  */
 function caladasRow(
   fallback?: HTMLElement | null | (() => HTMLElement | null),
 ): { els: HTMLElement[]; draw: () => void } {
   const box = h("div", { class: "row" });
-  const summaryBox = h("div", {
-    class: "proativo-summary",
-    "data-proativo-summary": "7d",
-  });
   const INSTRUCAO_PREFIX = "instrucao:";
-  let regras: ProativoRegra[] = [];
-  let summary: ProativoOutcomeSummary7d | null = null;
-  let summaryLoaded = false;
-  const regraConfirm = createInlineConfirmScope();
-  const events = createSettingsEventScope({
-    cleanups: settingsState.pageCleanups,
-    isDisconnected: () =>
-      box.isConnected === false && summaryBox.isConnected === false,
-  });
 
   const clearLegacyMute = (alertType?: string) => {
     const current = settingsState.settings.falaCaladas;
@@ -1016,57 +930,18 @@ function caladasRow(
     void save();
   };
 
-  const refreshSummary = async () => {
-    const nextSummary = await Bridge.proativoOutcomeSummary7d().catch(
-      () => null,
-    );
-    if (events.isDisposed()) return;
-    if (nextSummary) {
-      summary = nextSummary;
-      summaryLoaded = true;
-      drawSummary();
-    }
-  };
-
-  const refresh = async () => {
-    const [nextRegras, nextSummary] = await Promise.all([
-      Bridge.proativoRegras().catch(() => null),
-      Bridge.proativoOutcomeSummary7d().catch(() => null),
-    ]);
-    if (events.isDisposed()) return;
-    if (nextRegras) regras = nextRegras;
-    if (nextSummary) {
-      summary = nextSummary;
-      summaryLoaded = true;
-    }
-    draw();
-  };
-
-  const findActiveRuleForCategory = (
-    alertType: string,
-  ): ProativoRegra | undefined =>
-    regras.find((r) => r.alertType === alertType && r.kind === "mute") ??
-    regras.find((r) => r.alertType === alertType);
-
-  const drawRules = () => {
+  const draw = () => {
     redrawPreservingFocus(
       box,
       () => {
         const now = Date.now();
         const instrucoes = settingsState.settings.falaInstrucoes ?? [];
-        const cobertos = new Set(
-          regras
-            .filter((r) => r.kind === "mute" && r.alertType)
-            .map((r) => r.alertType as string),
-        );
         const vivas: { kind: string; ate: number; label: string }[] = [];
         for (const [kind, ate] of Object.entries(
           settingsState.settings.falaCaladas ?? {},
         )) {
-          if (typeof ate !== "number" || ate <= now || cobertos.has(kind))
-            continue;
+          if (typeof ate !== "number" || ate <= now) continue;
           if (kind.startsWith(INSTRUCAO_PREFIX)) {
-            if (cobertos.has("instrucao")) continue;
             const id = kind.slice(INSTRUCAO_PREFIX.length);
             const inst = instrucoes.find((i) => i.id === id);
             if (!inst) continue;
@@ -1083,52 +958,9 @@ function caladasRow(
             });
           }
         }
-        const total = regras.length + vivas.length;
-        box.style.display = total > 0 ? "" : "none";
-        if (total === 0) return;
-        box.append(rowLabel("O que o Lumen aprendeu"));
-        for (const regra of regras) {
-          const actionText = regra.kind === "autoPause" ? "Reativar" : "Apagar";
-          const btn = h("button", {
-            type: "button",
-            text: actionText,
-            "data-focus-key": `calada-regra-${regra.id}`,
-          }) as HTMLButtonElement;
-          setContextualLabel(btn, actionText, regra.description);
-          const removeRegra = async () => {
-            if (btn.getAttribute("aria-disabled") === "true") return;
-            btn.setAttribute("aria-disabled", "true");
-            try {
-              const nextRegras = await Bridge.proativoApagarRegra(regra.id);
-              if (events.isDisposed()) return;
-              regras = nextRegras ?? regras.filter((r) => r.id !== regra.id);
-              clearLegacyMute(regra.alertType);
-              draw();
-              void refreshSummary();
-            } catch {
-              btn.removeAttribute("aria-disabled");
-            }
-          };
-          const hint = h("span", {
-            class: "hint",
-            text: regra.description,
-          });
-          if (regra.kind === "autoPause") {
-            btn.addEventListener("click", () => void removeRegra());
-            box.append(hint, btn);
-          } else {
-            // "Apagar" pede confirmação; "Reativar" (pausa automática) segue direto.
-            const confirmSlot = h("div", { class: "hub-confirm-slot" });
-            wireDestructiveAction(btn, {
-              scope: regraConfirm,
-              host: confirmSlot,
-              message: `Apagar a regra “${regra.description}”?`,
-              confirmLabel: "Apagar regra",
-              onConfirm: removeRegra,
-            });
-            box.append(hint, btn, confirmSlot);
-          }
-        }
+        box.style.display = vivas.length > 0 ? "" : "none";
+        if (vivas.length === 0) return;
+        box.append(rowLabel("Categorias silenciadas"));
         for (const { kind, ate, label } of vivas) {
           const dia = new Date(ate).toLocaleDateString("pt-BR", {
             day: "2-digit",
@@ -1157,129 +989,8 @@ function caladasRow(
     );
   };
 
-  const drawSummary = () => {
-    redrawPreservingFocus(
-      summaryBox,
-      () => {
-        if (!summaryLoaded || !summary) {
-          summaryBox.style.display = "none";
-          return;
-        }
-        summaryBox.style.display = "";
-        const periodo =
-          summary.fromDay && summary.toDay
-            ? ` (${formatDayShortPtBr(summary.fromDay)} a ${formatDayShortPtBr(summary.toDay)})`
-            : "";
-        summaryBox.append(
-          h(
-            "div",
-            { class: "row" },
-            rowLabel("Resumo dos últimos 7 dias"),
-            h("span", {
-              class: "hint proativo-summary-totals",
-              text: `Total${periodo}: ${formatOutcomeCountsPtBr(summary.totals)}`,
-            }),
-          ),
-        );
-
-        const categories = Object.entries(summary.byType).sort(
-          ([a, ca], [b, cb]) => {
-            const diff = totalOutcomeActivity(cb) - totalOutcomeActivity(ca);
-            if (diff !== 0) return diff;
-            const la = proativoAlertLabel(a);
-            const lb = proativoAlertLabel(b);
-            return la.localeCompare(lb, "pt-BR");
-          },
-        );
-
-        if (categories.length === 0) {
-          summaryBox.append(
-            h("div", {
-              class: "hint",
-              text: "Nenhum aviso proativo registrado nos últimos 7 dias.",
-            }),
-          );
-          return;
-        }
-
-        const list = h("div", { class: "proativo-summary-list" });
-        for (const [alertType, counts] of categories) {
-          const label = proativoAlertLabel(alertType);
-          const activeRule = findActiveRuleForCategory(alertType);
-          const actionBtn = activeRule
-            ? (h("button", {
-                type: "button",
-                text: "Reativar",
-                "data-focus-key": `proativo-summary-action-${alertType}`,
-              }) as HTMLButtonElement)
-            : (h("button", {
-                type: "button",
-                text: "Silenciar 7 dias",
-                "data-focus-key": `proativo-summary-action-${alertType}`,
-              }) as HTMLButtonElement);
-          setContextualLabel(
-            actionBtn,
-            activeRule ? "Reativar" : "Silenciar 7 dias",
-            label,
-          );
-          actionBtn.addEventListener("click", async () => {
-            if (actionBtn.getAttribute("aria-disabled") === "true") return;
-            actionBtn.setAttribute("aria-disabled", "true");
-            try {
-              if (activeRule) {
-                const nextRegras = await Bridge.proativoApagarRegra(
-                  activeRule.id,
-                );
-                if (events.isDisposed()) return;
-                if (nextRegras) regras = nextRegras;
-                clearLegacyMute(alertType);
-              } else {
-                await Bridge.proativoRegistrar(alertType, "calou");
-                if (events.isDisposed()) return;
-              }
-              await refresh();
-            } catch {
-              actionBtn.removeAttribute("aria-disabled");
-            }
-          });
-
-          list.append(
-            h(
-              "div",
-              {
-                class: "row proativo-summary-item",
-                "data-alert-type": alertType,
-              },
-              h(
-                "div",
-                { class: "proativo-summary-meta" },
-                h("span", { class: "proativo-summary-name", text: label }),
-                h("span", {
-                  class: "hint proativo-summary-counts",
-                  text: formatOutcomeCountsPtBr(counts),
-                }),
-              ),
-              actionBtn,
-            ),
-          );
-        }
-        summaryBox.append(list);
-      },
-      { fallback },
-    );
-  };
-
-  const draw = () => {
-    drawRules();
-    drawSummary();
-  };
-
   draw();
-  void refresh();
-  events.listen<unknown>("proativo-changed", () => {
-    void refresh();
-  });
-  return { els: [box, summaryBox], draw };
+  return { els: [box], draw };
 }
 
 function recapRows(): HTMLElement[] {
@@ -1576,167 +1287,7 @@ export function memoryAndPreferencesSection(): HTMLElement {
   });
 
   const memoria = memoriaSecao(() => active);
-  const rulesContainer = h("div", { class: "av-list", tabindex: "-1" });
-  const rulesNotice = sectionNoticeSlot();
-  const ruleDeleteConfirm = createInlineConfirmScope();
-
-  function drawRulesLoadError(errorText: string) {
-    if (!active) return;
-    redrawPreservingFocus(
-      rulesContainer,
-      () => {
-        ruleDeleteConfirm.close(false);
-        const retryBtn = button(
-          t("Try again"),
-          () => {
-            if (retryBtn.getAttribute("aria-disabled") === "true") return;
-            retryBtn.setAttribute("aria-disabled", "true");
-            loadRules();
-          },
-          "",
-          true,
-        );
-        retryBtn.setAttribute("data-focus-key", "learned-rules-retry");
-        rulesContainer.append(
-          sectionHeading(t("Learned rules"), "av-title"),
-          rulesNotice.el,
-          retryBtn,
-        );
-        rulesNotice.show(errorText, { force: true });
-      },
-      { fallback: () => rulesContainer },
-    );
-  }
-
-  function drawRules(view: AvisosView | null) {
-    if (!active) return;
-    redrawPreservingFocus(
-      rulesContainer,
-      () => {
-        ruleDeleteConfirm.close(false);
-        const rules = view?.rules ?? [];
-        rulesContainer.append(
-          sectionHeading(t("Learned rules"), "av-title"),
-          rulesNotice.el,
-        );
-        if (rules.length === 0) {
-          const emptyCard = emptyState(
-            t("No learned rules yet."),
-            t(
-              "When you mark a notice as useful or mute a topic, Lumen records your preference here.",
-            ),
-            [],
-          );
-          emptyCard.classList.add("hub-state-compact");
-          rulesContainer.append(emptyCard);
-          return;
-        }
-        const rulesBox = h("div", { class: "av-rules" });
-        for (const r of rules) {
-          const sentence = ruleSentence(r);
-          const confirmSlot = h("div", { class: "hub-confirm-slot" });
-          const deleteBtn = contextualButton(
-            t("Delete"),
-            sentence,
-            () => {
-              ruleDeleteConfirm.open({
-                message: t("Delete learned rule “{name}”?", {
-                  name: sentence,
-                }),
-                trigger: deleteBtn,
-                host: confirmSlot,
-                onConfirm: () => {
-                  if (deleteBtn.getAttribute("aria-disabled") === "true")
-                    return;
-                  deleteBtn.setAttribute("aria-disabled", "true");
-                  deleteBtn.focus();
-                  void AvisosBridge.deleteRule(r.id)
-                    .then((res) => {
-                      if (!active) return;
-                      if (res.ok) {
-                        rulesNotice.clear();
-                        drawRules(res.value);
-                        return;
-                      }
-                      deleteBtn.removeAttribute("aria-disabled");
-                      rulesNotice.show(
-                        userErrorText(
-                          res.error,
-                          "Não foi possível apagar a regra aprendida.",
-                          { context: "settings.general.learnedRulesDelete" },
-                        ),
-                        { force: true },
-                      );
-                    })
-                    .catch((err) => {
-                      if (!active) return;
-                      deleteBtn.removeAttribute("aria-disabled");
-                      rulesNotice.show(
-                        userErrorText(
-                          err,
-                          "Não foi possível apagar a regra aprendida.",
-                          { context: "settings.general.learnedRulesDelete" },
-                        ),
-                        { force: true },
-                      );
-                    });
-                },
-              });
-            },
-            "",
-            true,
-          );
-          deleteBtn.setAttribute(
-            "data-focus-key",
-            `learned-rule-delete-${r.id}`,
-          );
-          rulesBox.append(
-            h(
-              "div",
-              { class: "av-rule" },
-              h("span", { class: "av-rule-text", text: sentence }),
-              deleteBtn,
-              confirmSlot,
-            ),
-          );
-        }
-        rulesContainer.append(rulesBox);
-      },
-      { fallback: () => rulesContainer },
-    );
-  }
-
-  function loadRules() {
-    void AvisosBridge.view()
-      .then((res) => {
-        if (!active) return;
-        if (!res.ok) {
-          drawRulesLoadError(
-            userErrorText(
-              res.error,
-              "Não foi possível carregar as regras aprendidas.",
-              { context: "settings.general.learnedRulesLoad" },
-            ),
-          );
-          return;
-        }
-        rulesNotice.clear();
-        drawRules(res.value);
-      })
-      .catch((err) => {
-        if (!active) return;
-        drawRulesLoadError(
-          userErrorText(
-            err,
-            "Não foi possível carregar as regras aprendidas.",
-            { context: "settings.general.learnedRulesLoad" },
-          ),
-        );
-      });
-  }
-
   void memoria.reload();
-  loadRules();
 
   return anchor(
     "general.memoria",
@@ -1745,7 +1296,6 @@ export function memoryAndPreferencesSection(): HTMLElement {
       { "data-kind": "memory-preferences" },
       h("h2", { text: t("Memory and preferences") }),
       memoria.el,
-      rulesContainer,
     ),
   );
 }

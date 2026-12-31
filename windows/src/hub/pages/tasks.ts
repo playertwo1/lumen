@@ -1036,10 +1036,8 @@ export async function tasksPage(
   let googleStatus: GoogleStatus | null = null;
   let googleAgenda: GoogleAgendaSnapshot | null = null;
   let googleEvents: GoogleCalendarEvent[] = [];
-  let googleBusy = false;
-  let googleNotice = "";
+  const googleBusy = false;
   let googleErr = "";
-  let googleConfirmRestore = false;
 
   function formatCalendarTime(ev: GoogleCalendarEvent): string {
     const zone = ev.timeZone ? ` · ${ev.timeZone}` : "";
@@ -1077,7 +1075,7 @@ export async function tasksPage(
       h(
         "div",
         { class: "tasks-google-title-wrap" },
-        h("h2", { text: "Google Calendar e Backup" }),
+        h("h2", { text: "Google Calendar" }),
         headBadge,
       ),
     );
@@ -1088,8 +1086,8 @@ export async function tasksPage(
         h("p", {
           class: "tasks-privacy-caption",
           text: googleStatus.configured
-            ? "Projeto OAuth configurado. Entre com sua conta Google em Ajustes → Integrações para ver sua agenda e ativar backup."
-            : "Configure sua conta Google em Ajustes → Integrações para ver eventos do Calendar e fazer backup em Segunda Mente/Lumen-PC.",
+            ? "Projeto OAuth configurado. Entre com sua conta Google em Ajustes → Integrações para ver sua agenda."
+            : "Configure sua conta Google em Ajustes → Integrações para ver eventos do Calendar.",
         }),
       );
       return;
@@ -1101,51 +1099,8 @@ export async function tasksPage(
       () => void refreshGoogleState(),
     );
     refreshEventsBtn.disabled = googleBusy;
-    const backupBtn = button(
-      googleBusy ? "Sincronizando…" : "Fazer backup agora",
-      () => {
-        void (async () => {
-          googleBusy = true;
-          googleErr = "";
-          googleNotice = "";
-          googleConfirmRestore = false;
-          renderGooglePanel();
-          try {
-            const res = await GoogleBridge.backupNow();
-            googleStatus = await GoogleBridge.status();
-            googleNotice = `Backup salvo em ${res.driveFolder} (${res.notesCount} notas).`;
-          } catch (err) {
-            googleErr = userErrorText(
-              err,
-              "Não foi possível fazer o backup no Google Drive.",
-              { context: "hub.tasks.googleBackup" },
-            );
-          } finally {
-            googleBusy = false;
-            renderGooglePanel();
-          }
-        })();
-      },
-    );
-    backupBtn.disabled = googleBusy;
-
-    const restoreBtn = button("Restaurar backup", () => {
-      googleConfirmRestore = true;
-      googleNotice = "";
-      googleErr = "";
-      renderGooglePanel();
-    });
-    restoreBtn.disabled = googleBusy;
-    actions.append(refreshEventsBtn, backupBtn, restoreBtn);
+    actions.append(refreshEventsBtn);
     head.append(actions);
-
-    const lastBakLabel = googleStatus.lastBackupAt
-      ? new Date(googleStatus.lastBackupAt).toLocaleString("pt-BR")
-      : "Ainda não realizado";
-    const metaRow = h("div", {
-      class: "tasks-privacy-caption",
-      text: `Drive: ${googleStatus.driveFolder} · Backup semanal: ${googleStatus.weeklyBackupEnabled ? "ativado" : "desativado"} · Último backup: ${lastBakLabel}`,
-    });
 
     const eventsWrap = h("div", { class: "tasks-google-events" });
     const agendaState = googleAgenda?.state ?? "offline";
@@ -1198,80 +1153,15 @@ export async function tasksPage(
       }
     }
 
-    let confirmRestoreBox: HTMLElement | null = null;
-    if (googleConfirmRestore) {
-      const confirmBtn = button(
-        "Confirmar restauração",
-        () => {
-          void (async () => {
-            googleBusy = true;
-            googleErr = "";
-            googleNotice = "";
-            renderGooglePanel();
-            try {
-              const res = await GoogleBridge.restoreBackup();
-              googleConfirmRestore = false;
-              await reload();
-              googleStatus = await GoogleBridge.status();
-              googleNotice = `Backup restaurado (${res.notesRestored} notas). Snapshot local salvo antes.`;
-            } catch (err) {
-              googleErr = userErrorText(
-                err,
-                "Não foi possível restaurar o backup do Google Drive.",
-                { context: "hub.tasks.googleRestore" },
-              );
-            } finally {
-              googleBusy = false;
-              renderGooglePanel();
-            }
-          })();
-        },
-        "primary",
-      );
-      confirmBtn.disabled = googleBusy;
-      const cancelBtn = button("Cancelar", () => {
-        googleConfirmRestore = false;
-        renderGooglePanel();
-      });
-      cancelBtn.disabled = googleBusy;
-      confirmRestoreBox = h(
-        "div",
-        { class: "tasks-google-confirm" },
-        h("span", {
-          class: "tasks-privacy-caption",
-          text: "Restaurar sobrescreve tarefas, notas (.json) e personas com a cópia da nuvem (um snapshot de segurança será gravado antes).",
-        }),
-        h("div", { class: "tasks-google-actions" }, confirmBtn, cancelBtn),
-      );
-    }
-
-    const noticeEl = googleNotice
-      ? statusBanner({
-          class: "tasks-banner info",
-          text: googleNotice,
-          dedupeKey: "tasks-google-notice",
-        })
-      : null;
-    if (!googleNotice) resetBannerDedupe("tasks-google-notice", "polite");
-    const persistedBackupErr = googleStatus.lastBackupError
-      ? userErrorText(
-          googleStatus.lastBackupError,
-          "Falha no último backup automático do Google Drive.",
-          { context: "hub.tasks.googleBackupPersisted", silent: true },
-        )
-      : "";
-    const effectiveGoogleErr = googleErr || persistedBackupErr;
-    const errEl = effectiveGoogleErr
+    const errEl = googleErr
       ? alertBanner({
           class: "tasks-banner warn",
-          text: effectiveGoogleErr,
+          text: googleErr,
           dedupeKey: "tasks-google-err",
         })
       : null;
-    if (!effectiveGoogleErr) resetBannerDedupe("tasks-google-err", "assertive");
-    googleSlot.append(head, metaRow, eventsWrap);
-    if (confirmRestoreBox) googleSlot.append(confirmRestoreBox);
-    if (noticeEl) googleSlot.append(noticeEl);
+    if (!googleErr) resetBannerDedupe("tasks-google-err", "assertive");
+    googleSlot.append(head, eventsWrap);
     if (errEl) googleSlot.append(errEl);
   }
 
@@ -3647,7 +3537,6 @@ export async function tasksPage(
     "google-backup-failed",
     (err) => {
       if (disposed) return;
-      googleNotice = "";
       googleErr = userErrorText(
         err,
         "Não foi possível concluir o backup automático do Google Drive.",

@@ -929,24 +929,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           "quiet schedule",
         ],
       },
-      {
-        id: "avisos.permissoes",
-        title: N_("Channel approval permissions"),
-        terms: [
-          N_("Channel approval permissions"),
-          N_("Approve"),
-          N_("Reject"),
-        ],
-        keywords: [
-          "permissoes",
-          "canais",
-          "aprovar",
-          "recusar",
-          "permissions",
-          "channels",
-          "approval",
-        ],
-      },
     ],
   },
   // ── Pilot (flag-gated) ──

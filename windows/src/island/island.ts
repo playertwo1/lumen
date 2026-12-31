@@ -158,14 +158,6 @@ import {
   shouldReleaseOverlayFocus,
   unionClickBoxes,
 } from "./menu-fit";
-import {
-  abrirOfertaPauta,
-  type IndicadorObservacao,
-  montarIndicadorObservacao,
-  type OfertaPautaObservacao,
-  textoOfertaPauta,
-  type VisaoObservacao,
-} from "./observacao";
 import type { ViewCommand } from "./shortcuts";
 import { resolveStatusPillFallback } from "./status-pill";
 
@@ -312,8 +304,6 @@ export class Island {
   private collapsedTo = { w: 0, h: 0 };
   private countdown!: HTMLElement;
   private vitalsLine!: HTMLElement;
-  /** AP03: o indicador da observação supervisionada (só situação e desde quando). */
-  private observacao!: IndicadorObservacao;
   /** AP05: o indicador da concentração (aparece só com ela em curso). */
   private concentracaoEl!: HTMLButtonElement;
   /** Mounted Island status pills participating in hit-testing and focus recovery. */
@@ -469,7 +459,6 @@ export class Island {
       this.ensureRunning();
     });
     this.refreshVitalsSampling();
-    void this.iniciarObservacao();
     void iniciarConcentracao();
     void onEvent<PreparedActionChatContext>(
       "prepared-action-chat-handoff",
@@ -479,43 +468,6 @@ export class Island {
         }
       },
     );
-  }
-
-  /**
-   * AP03: lê a situação da observação ao abrir a ilha e acompanha as mudanças. Sem Tauri ou sem
-   * resposta, o indicador fica escondido. Só a situação chega aqui, nunca o que foi lido.
-   */
-  private async iniciarObservacao() {
-    const visao = await Bridge.proativoObservacao();
-    this.observacao.atualizar(visao, { silent: true });
-    await onEvent<VisaoObservacao>("proativo-observacao-changed", (v) =>
-      this.observacao.atualizar(v),
-    );
-    await onEvent<OfertaPautaObservacao>("proativo-oferta-pauta", (oferta) => {
-      if (State.paused || State.pendingApproval) return;
-      if (State.mode === "hidden") this.revealSilently();
-      this.pushCompactNotice(
-        textoOfertaPauta(oferta),
-        "var(--hub-accent)",
-        { kind: "ofertaPauta", ofertaId: oferta.ofertaId },
-        12_000,
-        false,
-        "alert",
-      );
-      this.ensureRunning();
-    });
-  }
-
-  /**
-   * O clique do indicador: encerra a observação. Se o comando falhar, o indicador continua como
-   * estava, porque a sessão pode seguir aberta.
-   */
-  private async encerrarObservacao() {
-    const visao = await Bridge.proativoObservacaoEncerrar();
-    if (visao) {
-      this.observacao.atualizar(visao);
-      this.applyGeometry();
-    }
   }
 
   /** The request has its answer: the card goes and the session carries on. */
@@ -898,22 +850,12 @@ export class Island {
       this.vitalsDot,
       this.vitalsText,
     );
-    this.observacao = montarIndicadorObservacao(
-      () => {
-        void this.encerrarObservacao();
-      },
-      {
-        resolveFallbackFocus: () =>
-          this.resolveStatusPillFallbackTarget(this.observacao.el),
-        onVisibilityChange: () => this.applyGeometry(),
-      },
-    );
     this.concentracaoEl = montarIndicadorConcentracao({
       resolveFallbackFocus: () =>
         this.resolveStatusPillFallbackTarget(this.concentracaoEl),
       onVisibilityChange: () => this.applyGeometry(),
     });
-    this.statusPills = [this.observacao.el, this.concentracaoEl];
+    this.statusPills = [this.concentracaoEl];
     this.compactPlanDot = h("i", { class: "compact-plan-dot" });
     this.compactPlanLabel = h("span", { class: "compact-plan-label" });
     this.compactPlan = h(
@@ -1058,7 +1000,6 @@ export class Island {
       this.closedEl,
       this.countdown,
       this.vitalsLine,
-      this.observacao.el,
       this.concentracaoEl,
     );
 
@@ -2156,31 +2097,8 @@ export class Island {
         void this.openPainelAt(action.area);
         break;
       case "hubPage":
-        if (action.page === "vigia") {
-          void Bridge.proativoRegistrar("vigia", "clicou");
-        }
         void Bridge.openSettingsWindow(action.page);
         this.collapse();
-        break;
-      case "ofertaPauta":
-        void abrirOfertaPauta(action.ofertaId, {
-          revalidar: (id) => Bridge.proativoObservacaoAbrirPauta(id),
-          abrirAgenda: () => {
-            void Bridge.openSettingsWindow("agenda");
-            this.collapse();
-          },
-          mostrarErro: (mensagem) => {
-            this.pushCompactNotice(
-              mensagem,
-              "var(--hub-red)",
-              null,
-              8_000,
-              false,
-              "alert",
-            );
-            this.ensureRunning();
-          },
-        });
         break;
       case "view":
         this.fsm.forceHome();
@@ -3197,7 +3115,7 @@ export class Island {
           : this.vitalsMood.full > 0 || (this.vitalsMood.disk ?? 0) > 0
             ? "var(--amber)"
             : "var(--hub-green)";
-    if (changed && !this.observacao.el.hasAttribute("hidden")) {
+    if (changed && !this.concentracaoEl.hasAttribute("hidden")) {
       this.applyGeometry();
     }
   }

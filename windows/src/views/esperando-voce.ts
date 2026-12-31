@@ -22,7 +22,6 @@ import {
   type PreparedActionView,
   type SourceFilter,
 } from "../core/esperando-voce";
-import { Bridge } from "../core/bridge";
 import { alertBanner, fieldErrorSlot, statusBanner } from "../core/live-region";
 const nomeFerramenta = (id: string) => id;
 import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../core/snooze";
@@ -535,11 +534,6 @@ function buildActionCard(
         ...(busy ? { "aria-disabled": "true" } : {}),
         onclick: () => {
           if (busy) return;
-          void Bridge.proativoRegistrar(
-            "integracao",
-            "calou",
-            item.draftPreview ?? item.id,
-          );
           opts.onDismiss(item);
         },
       }) as HTMLButtonElement;
