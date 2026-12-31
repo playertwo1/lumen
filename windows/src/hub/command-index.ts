@@ -786,16 +786,6 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
           "paste",
         ],
       },
-      {
-        id: "action.open-chat",
-        kind: "action",
-        actionId: "open-chat",
-        title: t("Open Chat"),
-        subtitle: t("Chat with the assistant in the Island"),
-        icon: "chat",
-        shortcut: resolveShortcut("openChat"),
-        keywords: ["chat", "conversa", "assistente", "ia", "claude"],
-      },
     );
 
     if (visiblePages.has("mailOverview")) {

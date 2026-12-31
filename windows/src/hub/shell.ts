@@ -167,7 +167,7 @@ export const NOTCH_PAGES: PageDef[] = [
     title: () => t("Chat"),
     subtitle: () => t("The AI of the island's chat, with your own keys."),
   },
-  { id: "voice", icon: "wave", title: () => `OK ${PRODUCT_NAME}` },
+  { id: "voice", icon: "wave", title: () => t("Voice") },
   {
     id: "integrations",
     icon: "puzzle",

@@ -98,7 +98,6 @@ mod update;
 mod uso_agentes;
 mod vitals;
 mod voice;
-pub mod voice_control;
 mod webview_drop;
 mod webview_memory;
 mod webview_window;
@@ -234,6 +233,7 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
 
 /// Reloads `settings.json` from disk into `Shared.settings`, synchronizes dependent
 /// subsystems, and broadcasts `settings-changed` to all windows (used after Drive restore).
+#[allow(dead_code)]
 pub(crate) fn reload_settings_from_disk(app: &AppHandle) {
     let Some(shared) = app.try_state::<Shared>() else {
         return;
@@ -1102,6 +1102,7 @@ pub(crate) async fn chat_answer_turn(app: &AppHandle, answer: String) -> Result<
 
 /// J14.1: um pedido falado é um turno do chat do Lumen, igual ao digitado: o mesmo `chat_send_with_mochi`,
 /// com as mesmas ferramentas, permissões e cartões. Não há caminho próprio para a voz.
+#[allow(dead_code)]
 pub(crate) async fn chat_voice_turn(app: &AppHandle, text: String) -> Result<ChatReply, String> {
     let shared = app.state::<Shared>();
     let chat = app.state::<Chat>();
@@ -1315,9 +1316,6 @@ fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> 
     }
     let before = (key == "github-token").then(|| secrets::get(&key));
     secrets::set(&key, &value)?;
-    if key == claude::KEY {
-        voice::sync(&app);
-    }
     let github_changed = before.is_some_and(|prev| secrets::get(&key) != prev);
     if key != "github-token" || github_changed {
         integrations::credentials_changed(&app, &key);
@@ -1334,9 +1332,6 @@ fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> 
 fn secret_clear(app: AppHandle, key: String) -> Result<(), String> {
     let had = key == "github-token" && secrets::present(&key);
     secrets::clear(&key)?;
-    if key == claude::KEY {
-        voice::sync(&app);
-    }
     if key != "github-token" || had {
         integrations::credentials_changed(&app, &key);
     }
@@ -1630,7 +1625,7 @@ fn open_hub_palette(app: AppHandle) {
 }
 
 fn allows_triggered_shortcut(action: &str) -> bool {
-    matches!(action, "openMeuDia" | "openPalette" | "openChat")
+    matches!(action, "openMeuDia" | "openPalette")
 }
 
 #[tauri::command]
@@ -1638,29 +1633,6 @@ fn trigger_shortcut(app: AppHandle, action: String) {
     if allows_triggered_shortcut(action.as_str()) {
         shortcuts::dispatch(&app, &action);
     }
-}
-
-#[tauri::command]
-fn open_chat_with_prompt(
-    app: AppHandle,
-    window: tauri::WebviewWindow,
-    prompt: String,
-) -> Result<(), String> {
-    window_guard::only_any(&window, &[HUB_LABEL, island::WINDOW_LABEL])?;
-    // A pausa global não é levantada por este pedido: com a Lúmen pausada, o chat não abre.
-    if pausa_global::is_paused() {
-        return Err("A Lúmen está em pausa. Retome para abrir o chat.".into());
-    }
-    let trimmed = prompt.trim();
-    if trimmed.is_empty() || trimmed.chars().count() > 4000 {
-        return Err("pedido inválido".into());
-    }
-    let _ = app.emit_to(
-        island::WINDOW_LABEL,
-        "open-chat-prompt",
-        trimmed.to_string(),
-    );
-    Ok(())
 }
 
 pub fn run() {
@@ -1833,9 +1805,6 @@ pub fn run() {
             google::google_clear_client_config,
             google::google_sign_in,
             google::google_sign_out,
-            google::google_set_weekly_backup,
-            google::google_backup_now,
-            google::google_restore_backup,
             google::google_agenda_snapshot,
             google::google_calendar_create_from_task,
             claude_api_models,
@@ -1906,7 +1875,6 @@ pub fn run() {
             take_pending_hub_page,
             open_hub_palette,
             trigger_shortcut,
-            open_chat_with_prompt,
             set_paused,
             shortcuts_status,
             shortcuts_suspend,
@@ -2162,7 +2130,6 @@ pub fn run() {
             tasks::tasks_sync_now,
             tasks::tasks_resolve_conflict,
             voice::voice_done,
-            voice::command::voice_command,
             voice::voice_stop,
             voice::voice_stop_fala,
             voice::voice_say_native,
@@ -2440,7 +2407,7 @@ mod tests {
         assert!(super::allows_triggered_shortcut("openMeuDia"));
         assert!(!super::allows_triggered_shortcut("clipboardHistory"));
         assert!(super::allows_triggered_shortcut("openPalette"));
-        assert!(super::allows_triggered_shortcut("openChat"));
+        assert!(!super::allows_triggered_shortcut("openChat"));
         assert!(!super::allows_triggered_shortcut(""));
         assert!(!super::allows_triggered_shortcut("unknownAction"));
         assert!(!super::allows_triggered_shortcut("open-chat"));
@@ -2554,26 +2521,5 @@ mod tests {
         ];
 
         assert_eq!(crate::tasks::count_pending_tasks(&items, "2026-12-14"), 3);
-    }
-
-    #[test]
-    fn open_chat_with_prompt_respeita_pausa_global_sem_levantar_a_pausa() {
-        let codigo = include_str!("lib.rs");
-        let prod = codigo.split("#[cfg(test)]").next().unwrap_or(codigo);
-        let corpo = prod
-            .split("fn open_chat_with_prompt(")
-            .nth(1)
-            .expect("comando open_chat_with_prompt presente")
-            .split("\npub fn run()")
-            .next()
-            .unwrap_or_default();
-        assert!(
-            corpo.contains("pausa_global::is_paused()"),
-            "open_chat_with_prompt deve recusar com a Lúmen pausada"
-        );
-        assert!(
-            !corpo.contains("set_paused"),
-            "open_chat_with_prompt não pode levantar a pausa global"
-        );
     }
 }

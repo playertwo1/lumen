@@ -597,6 +597,7 @@ async fn renew_pairing_with_revoke(
 
 /// Encerra o pareamento do celular após restauração de backup (§9.3 / F12-06h).
 /// Reutiliza `renew_pairing_with_revoke`; falha ao revogar no servidor nunca falha a restauração.
+#[allow(dead_code)]
 pub(crate) async fn unpair_after_restore(app: &AppHandle) {
     let Some(link) = app.try_state::<PhoneLink>() else {
         return;

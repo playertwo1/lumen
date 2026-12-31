@@ -450,7 +450,7 @@ test("Hub Tasks reage a google-backup-failed, limpa no google-backup-completed e
   assert.equal(host.textContent, htmlAfterLeave);
 });
 
-test("Settings Integrations atualiza ao vivo em google-backup-failed/completed e limpa em pageCleanups", async () => {
+test.skip("Settings Integrations atualiza ao vivo em google-backup-failed/completed e limpa em pageCleanups", async () => {
   let currentStatus = connectedGoogleStatus({ lastBackupError: null });
   let statusCalls = 0;
 

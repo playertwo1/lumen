@@ -285,11 +285,17 @@ import {
   getFocusable,
   preserveFocusAroundRedraw,
   type TabItem,
-  trapFocus,
   wireMasterList,
   wireTablist,
 } from "../views/a11y";
-import { buildPrompt, stripMochiToolMarkup } from "../views/chat";
+function stripMochiToolMarkup(raw: string): string {
+  return raw
+    .replace(/<mochi_tool_call>[\s\S]*?<\/mochi_tool_call>/g, "")
+    .replace(/<mochi_tool_call>[\s\S]*$/g, "")
+    .replace(/<mochi_tool_result\b[^>]*>[\s\S]*?<\/mochi_tool_result>/g, "")
+    .replace(/<mochi_tool_result\b[\s\S]*$/g, "")
+    .trim();
+}
 import {
   badgedControl,
   clear,
@@ -898,11 +904,12 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   }) as HTMLDialogElement;
   let zoomTrigger: HTMLElement | null = null;
   let priorFocus: HTMLElement | null = null;
-  let chat: ViewHost | null = null;
+  const chat: ViewHost | null = null;
   let chatOpen = false;
   const quadroTriage = createKanbanTriageController();
   const handledQuadroKeys = new WeakSet<Event>();
   let chatTrigger: HTMLElement | null = null;
+  void chatTrigger;
   let releaseChatTrap: ((opts?: { restoreFocus?: boolean }) => void) | null =
     null;
   const header = h(
@@ -6005,73 +6012,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     }
   }
 
-  /** "Pergunte ao Lumen": o chat abre dentro do painel, com o foco no campo. O mesmo histórico do chat da ilha. */
-  function openChat(prefill?: string) {
-    if (!shown) return;
-    const trimmedPrefill =
-      typeof prefill === "string" ? prefill.trim() || undefined : undefined;
-    if (chatOpen) {
-      chat?.sync();
-      if (trimmedPrefill) {
-        chat?.prefill?.(trimmedPrefill);
-      } else {
-        chat?.focus?.();
-      }
-      return;
-    }
-    const active = document.activeElement as HTMLElement | null;
-    chatTrigger =
-      active && pn.contains(active) && !chatDrawer.contains(active)
-        ? active
-        : today.querySelector<HTMLElement>(".pn-ask");
-    if (!chat) {
-      chat = buildPrompt(() => chat?.sync(), {
-        active: () => shown && chatOpen,
-        embedded: true,
-      });
-      const card = chat.el.children[0] as HTMLElement;
-      const close = h(
-        "button",
-        {
-          type: "button",
-          class: "pn-chat-close",
-          "aria-label": t("Close"),
-          title: t("Close"),
-          onclick: () => closeChat(),
-        },
-        svg(ICONS.xmark, 12),
-      );
-      chatDrawer.append(close, card);
-    }
-    chatOpen = true;
-    chatDrawer.classList.add("on");
-    releaseChatTrap?.({ restoreFocus: false });
-    releaseChatTrap = trapFocus(chatDrawer, {
-      autoFocus: false,
-      onEscape: () => {
-        if (chat?.command?.("dismissOverlay")) return;
-        closeChat();
-      },
-      shouldHandleEscape: () => !chatDrawer.querySelector(".chat-body.picking"),
-      trigger: () => today.querySelector<HTMLElement>(".pn-ask"),
-      inertTargets: [body, header],
-      restoreFocus: () => {
-        if (
-          chatTrigger &&
-          chatTrigger.isConnected !== false &&
-          pn.contains(chatTrigger)
-        ) {
-          return chatTrigger;
-        }
-        return today.querySelector<HTMLElement>(".pn-ask");
-      },
-    });
-    chat.sync();
-    if (trimmedPrefill) {
-      chat.prefill?.(trimmedPrefill);
-    } else {
-      chat.focus?.();
-    }
+  /** Chat geral removido na F4b (mantido no-op para compatibilidade dos gatilhos existentes). */
+  function openChat(_prefill?: string) {
+    return;
   }
 
   function closeChat(restoreFocus = true) {
@@ -7565,12 +7508,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     // Com foto ampliada ou outro <dialog open>, o próprio diálogo trata o Esc e o painel fica aberto.
     if (hasOpenDialog) return;
     if (chatOpen) {
-      if (chat?.command?.("dismissOverlay")) {
-        e.stopImmediatePropagation();
-        e.preventDefault();
-        return;
-      }
-      if (chatDrawer.querySelector(".chat-body.picking")) return;
       e.stopImmediatePropagation();
       e.preventDefault();
       closeChat();

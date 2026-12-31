@@ -110,7 +110,6 @@ test("collectGraphFiles follows dynamic import() only when followDynamic is true
   const withDynamic = collectGraphFiles(islandEntry, { followDynamic: true });
 
   const recapFile = join(WINDOWS, "src/recap/recap.ts");
-  const chatViewFile = join(WINDOWS, "src/views/chat.ts");
   assert.equal(
     staticOnly.includes(recapFile),
     false,
@@ -120,11 +119,6 @@ test("collectGraphFiles follows dynamic import() only when followDynamic is true
     withDynamic.includes(recapFile),
     true,
     "followDynamic traversal must include dynamically imported src/recap/recap.ts",
-  );
-  assert.equal(
-    withDynamic.includes(chatViewFile),
-    true,
-    "followDynamic traversal must include transitively dynamically imported src/views/chat.ts",
   );
 
   // Type-only import() expressions (e.g. `import("../pill/mascot").PillMascot`) must not be followed.

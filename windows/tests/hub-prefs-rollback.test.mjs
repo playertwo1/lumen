@@ -437,7 +437,7 @@ test("flowsettings.ts rolls back controls and eager derived UI (edge notice, mas
   page.remove();
 });
 
-test("voice.ts rolls back wake, voiceViaChat, voiceOutput, and voiceGender on failure", async () => {
+test("voice.ts rolls back voiceOutput and voiceGender on failure", async () => {
   const status = makeStatus({
     voice: false,
     voiceViaChat: false,
@@ -451,16 +451,6 @@ test("voice.ts rolls back wake, voiceViaChat, voiceOutput, and voiceGender on fa
   });
   await voicePage(page, ctx);
   await flush();
-
-  const wake = page.querySelector('[data-focus-key="voice-wake-toggle"]');
-  wake.fire("click");
-  await flush();
-  assert.equal(
-    page
-      .querySelector('[data-focus-key="voice-wake-toggle"]')
-      .getAttribute("aria-checked"),
-    "false",
-  );
 
   const maleBtn = page.querySelector('[data-focus-key="voice-gender-male"]');
   const femaleBtn = page.querySelector(

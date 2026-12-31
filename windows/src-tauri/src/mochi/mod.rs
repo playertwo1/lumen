@@ -502,6 +502,7 @@ impl MochiRuntime {
     }
 
     /// J14.2: há um cartão esperando o clique do dono. Quem fala não aprova: a voz só consulta isto.
+    #[allow(dead_code)]
     pub fn has_pending_approval(&self) -> bool {
         let active_pending = self
             .active_run

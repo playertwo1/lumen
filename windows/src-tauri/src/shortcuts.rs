@@ -61,7 +61,6 @@ const fn action(id: &'static str, keys: &'static str, on: bool, ported: bool) ->
 /// Same order as `ShortcutAction.allCases`.
 pub const ACTIONS: &[ActionDef] = &[
     action("toggleIsland", "Ctrl+Alt+N", false, true),
-    action("openChat", "Ctrl+Alt+Space", true, true),
     action("goToAlert", "Ctrl+Alt+A", true, true),
     action("jumpToTerminal", "Ctrl+Alt+T", true, true),
     action("attachFrontWindow", "Ctrl+Alt+F", true, true),
@@ -76,8 +75,6 @@ pub const ACTIONS: &[ActionDef] = &[
     action("captureTask", "Ctrl+Alt+K", true, true),
     // Off until a person turns it on. P is not an AltGr character on the checked layouts.
     action("captureScreen", "Ctrl+Alt+P", false, true),
-    // Comando de voz (M2b): "brilho a 20%", "tirar som". V de voz, livre nos layouts AltGr verificados.
-    action("voiceCommand", "Ctrl+Alt+V", true, true),
     // Histórico da área de transferência e "Copiar texto da tela". H e O não são caracteres AltGr nos layouts verificados.
     action("clipboardHistory", "Ctrl+Alt+H", true, true),
     action("ocrScreen", "Ctrl+Alt+O", true, true),
@@ -540,9 +537,8 @@ fn typed_character(shortcut: &Shortcut) -> Option<String> {
 mod tests {
     use super::*;
 
-    const MAC_IDS: [&str; 21] = [
+    const MAC_IDS: [&str; 19] = [
         "toggleIsland",
-        "openChat",
         "goToAlert",
         "jumpToTerminal",
         "attachFrontWindow",
@@ -555,7 +551,6 @@ mod tests {
         "noteIdea",
         "captureTask",
         "captureScreen",
-        "voiceCommand",
         "clipboardHistory",
         "ocrScreen",
         "openMeuDia",
@@ -734,7 +729,7 @@ mod tests {
     fn stored_bindings_override_the_defaults_and_the_rest_fall_back() {
         let mut stored = Bindings::new();
         stored.insert(
-            "openChat".into(),
+            "openMeuDia".into(),
             Binding {
                 keys: "Ctrl+Shift+K".into(),
                 enabled: true,
@@ -747,7 +742,7 @@ mod tests {
                 enabled: true,
             },
         );
-        let chat = effective(find("openChat").unwrap(), &stored);
+        let chat = effective(find("openMeuDia").unwrap(), &stored);
         assert_eq!(chat.keys, "Ctrl+Shift+K");
         let alert = effective(find("goToAlert").unwrap(), &stored);
         assert_eq!(
@@ -791,8 +786,8 @@ mod tests {
     fn the_command_line_names_an_action() {
         let args = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(
-            from_args(&args(&["coucou", "--shortcut", "openChat"])),
-            Some("openChat")
+            from_args(&args(&["coucou", "--shortcut", "openMeuDia"])),
+            Some("openMeuDia")
         );
         assert_eq!(
             from_args(&args(&["coucou", "--shortcut", "wardrobeToggle"])),

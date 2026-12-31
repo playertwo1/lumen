@@ -512,12 +512,8 @@ export const Bridge = {
   openHubPalette: () => call<void>("open_hub_palette"),
 
   triggerShortcut: (
-    action: "openMeuDia" | "clipboardHistory" | "openPalette" | "openChat",
+    action: "openMeuDia" | "clipboardHistory" | "openPalette",
   ) => call<void>("trigger_shortcut", { action }),
-
-  /** Abre o chat do Lumen com um rascunho pré-preenchido no campo (nunca envia sozinho). */
-  openChatWithPrompt: (prompt: string) =>
-    callOrThrow<void>("open_chat_with_prompt", { prompt }),
 
   /** Writes to %LOCALAPPDATA%\Coucou\coucou.log, next to the Rust lines. */
   log: (message: string) => call<void>("log_line", { message }),
@@ -873,7 +869,6 @@ export const Bridge = {
 
   /** The "Note an idea" shortcut: starts the one-voice note, or stops it. */
   noteIdea: () => call<void>("notes_idea"),
-  voiceCommand: () => call<void>("voice_command"),
   /** Tela bloqueada, apresentação, tela cheia ou "não perturbe", na hora em que se pergunta. */
   quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
   /** O silêncio do dono (J6: 22h às 7h por padrão) vale agora? `null` quando não deu para perguntar. */

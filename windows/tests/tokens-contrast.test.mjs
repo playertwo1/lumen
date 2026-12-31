@@ -736,11 +736,6 @@ test("tokens.css defines --popover-shadow and Hub/Settings avoid undefined --hub
     "page-integrations.ts authRow divider must use divider-top class",
   );
   assert.match(
-    pageIntegrationsTs,
-    /const\s+driveBox\s*=\s*h\([\s\S]*?divider-top/,
-    "page-integrations.ts driveBox divider must use divider-top class",
-  );
-  assert.match(
     stripComments(settingsCss),
     /\.divider-top\s*\{[^}]*border-top:\s*1px solid var\(--hub-line\)/,
     "settings.css .divider-top must use var(--hub-line)",
@@ -980,13 +975,9 @@ test("tokens.css defines --accent and --hub-surface-2 and picker styles include 
   );
 });
 
-test("launch.ts, chat.ts, and hub/hero.ts drop off-palette indigo/purple and THEMES covers every ctx.hero() key", () => {
+test("launch.ts and hub/hero.ts drop off-palette indigo/purple and THEMES covers every ctx.hero() key", () => {
   const launchTs = readFileSync(
     new URL("../src/views/launch.ts", import.meta.url),
-    "utf8",
-  );
-  const chatTs = readFileSync(
-    new URL("../src/views/chat.ts", import.meta.url),
     "utf8",
   );
   const heroTs = readFileSync(
@@ -998,24 +989,6 @@ test("launch.ts, chat.ts, and hub/hero.ts drop off-palette indigo/purple and THE
     launchTs,
     /#818cf8/i,
     "launch.ts must not hardcode indigo #818CF8",
-  );
-  assert.doesNotMatch(
-    chatTs,
-    /rgba\(\s*99\s*,\s*102\s*,\s*241\b/,
-    "chat.ts must not hardcode indigo rgba(99,102,241,...)",
-  );
-  assert.match(
-    chatTs,
-    /washRGBA\(\s*["']amber["']\s*\)/,
-    'chat.ts must use washRGBA("amber") for .chat-card wash',
-  );
-  const providerAccentOverrides = [
-    ...chatTs.matchAll(/style:\s*`--accent:\$\{p\.accent\}`/g),
-  ];
-  assert.equal(
-    providerAccentOverrides.length,
-    2,
-    "chat.ts must keep both per-provider inline --accent overrides",
   );
 
   const heroColorsBlock =

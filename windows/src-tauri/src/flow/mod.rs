@@ -620,7 +620,6 @@ pub fn setup(app: &AppHandle) {
         }
         // A janela pode ter pedido o estado antes desta leitura e recebido as opções vazias.
         let _ = app.emit("flow-prefs", &prefs);
-        crate::voice::sync(&app);
         if prefs.open_at_launch && !crate::launched_at_login() {
             let hub_app = app.clone();
             let _ = app.run_on_main_thread(move || crate::show_hub(&hub_app, None));
@@ -692,7 +691,7 @@ fn disable(app: &AppHandle, flow: &Arc<Flow>) {
         s.enabled = false;
         s.phase = "idle".into();
     });
-    if !crate::notes::is_recording(app) && !crate::voice::is_listening() {
+    if !crate::notes::is_recording(app) {
         speech::unload();
     }
 }
@@ -2321,16 +2320,8 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
             speech::preload_profile(profile);
         }
     }
-    if before.voice != prefs.voice
-        || before.voice_via_chat != prefs.voice_via_chat
-        || before.mic != prefs.mic
-    {
-        if before.mic != prefs.mic {
-            stop_mic_test(&app, &flow);
-            crate::voice::restart(&app);
-        } else {
-            crate::voice::sync(&app);
-        }
+    if before.mic != prefs.mic {
+        stop_mic_test(&app, &flow);
     }
     let _ = app.emit("flow-prefs", &prefs);
 }

@@ -508,6 +508,7 @@ pub fn para_anexo(app: &AppHandle, id: &str) -> Option<(String, String)> {
 }
 
 /// Busca local e somente leitura nas notas em memória (por título, resumo, pontos ou falas).
+#[allow(dead_code)]
 pub fn buscar_titulos_em_notas(notes: &[Note], query: &str, limite: usize) -> Vec<String> {
     let needle = crate::text_fold::normalize_utterance(query);
     if needle.is_empty() || limite == 0 {
@@ -535,6 +536,7 @@ pub fn buscar_titulos_em_notas(notes: &[Note], query: &str, limite: usize) -> Ve
 }
 
 /// Busca notas locais pelo termo pedido por voz, sem rede nem LLM.
+#[allow(dead_code)]
 pub fn buscar_locais(app: &AppHandle, query: &str, limite: usize) -> Vec<String> {
     let Some(taker) = get(app) else {
         return Vec::new();
@@ -551,6 +553,7 @@ pub fn is_recording(app: &AppHandle) -> bool {
     get(app).is_some_and(|n| n.recording.lock_or_recover().is_some())
 }
 
+#[allow(dead_code)]
 pub fn ensure_idle_for_restore(app: &AppHandle) -> Result<(), String> {
     let Some(taker) = get(app) else {
         return Ok(());
@@ -569,6 +572,7 @@ pub fn ensure_idle_for_restore(app: &AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+#[allow(dead_code)]
 pub fn reload_from_disk(app: &AppHandle) -> Result<(), String> {
     ensure_idle_for_restore(app)?;
     let Some(taker) = get(app) else {

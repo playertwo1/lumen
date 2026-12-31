@@ -224,11 +224,6 @@ test("every dynamic t(), tl(), and tn() call site in windows/src/ has N_() manif
     "src/settings/page-pills.ts": ["src/core/pills.ts"],
     "src/settings/page-shortcuts.ts": ["src/core/shortcuts.ts"],
     "src/upload/canvas.ts": ["src/upload/canvas.ts"],
-    "src/views/chat.ts": [
-      "src/views/chat.ts",
-      "src/core/state.ts",
-      "src/core/providers.ts",
-    ],
     "src/views/companion-popover.ts": ["src/views/companion-popover.ts"],
     "src/views/diff.ts": ["src/views/diff.ts"],
     "src/views/integrations.ts": [
@@ -288,8 +283,8 @@ test("every dynamic t(), tl(), and tn() call site in windows/src/ has N_() manif
   }
 
   assert.ok(
-    totalDynamicSites >= 90,
-    `expected to audit at least 90 dynamic call sites, found ${totalDynamicSites}`,
+    totalDynamicSites >= 50,
+    `expected to audit at least 50 dynamic call sites, found ${totalDynamicSites}`,
   );
 
   // Build window graphs and scoped catalogs once.

@@ -619,7 +619,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           "PostHog",
           "Twilio",
           "Google",
-          "Google Drive",
           "Google Calendar",
           "Backup",
         ],
@@ -666,11 +665,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "elevenlabs",
     ],
     sections: [
-      {
-        id: "voice.wake",
-        title: N_("Listen for « OK Coucou »"),
-        terms: [N_("Enable voice command"), N_("Spoken requests use the chat")],
-      },
       {
         id: "voice.tts",
         title: N_("System voice"),

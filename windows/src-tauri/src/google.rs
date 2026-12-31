@@ -1,10 +1,10 @@
 // Integração Google pessoal no Lumen (L7):
 // - L7.1: Login OAuth 2.0 PKCE com credenciais próprias fora do repositório (D-055)
 //   e tokens isolados no Windows Credential Manager.
-// - L7.2: Backup semanal em `Segunda Mente/Lumen-PC` no Google Drive (D-054, D21)
-//   e restauração segura validada por SHA-256 + snapshot pré-restauração.
+// - L7.2: Backup semanal em `Segunda Mente/Lumen-PC` no Google Drive (removido na F4b).
 // - L7.3: Leitura e criação explícita no Google Calendar (somente após confirmação,
 //   sem convidados de terceiros e sem edição/remoção automática).
+#![allow(dead_code)]
 
 use std::collections::HashMap;
 use std::fs;
@@ -57,7 +57,7 @@ const DRIVE_FILES_URL: &str = "https://www.googleapis.com/drive/v3/files";
 const DRIVE_UPLOAD_URL: &str = "https://www.googleapis.com/upload/drive/v3/files";
 const CALENDAR_EVENTS_URL: &str = "https://www.googleapis.com/calendar/v3/calendars/primary/events";
 
-const OAUTH_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/calendar.events";
+const OAUTH_SCOPES: &str = "openid email profile https://www.googleapis.com/auth/calendar.events";
 /// Gmail (e-mail nativo, spec 2026-12-12): pedido só quando o dono liga o Gmail, somado aos
 /// escopos de cima pelo login incremental (`include_granted_scopes`).
 pub const GMAIL_SCOPE: &str = "https://www.googleapis.com/auth/gmail.modify";
@@ -365,12 +365,8 @@ pub fn shutdown(app: &AppHandle) {
     }
 }
 
-pub fn wake_scheduler(app: &AppHandle) {
-    if let Some(rt) = app.try_state::<GoogleRuntime>() {
-        rt.wake.notify_one();
-    }
-    ensure_scheduler(app);
-}
+/// Backup semanal no Google Drive removido na F4b (mantido no-op para compatibilidade).
+pub fn wake_scheduler(_app: &AppHandle) {}
 
 fn has_connected_weekly_backup(store: &impl CredentialStore) -> bool {
     if resolve_client_config(store).is_none() || read_account_meta(store).is_none() {
@@ -392,20 +388,8 @@ fn has_connected_weekly_backup(store: &impl CredentialStore) -> bool {
     read_backup_meta(store).weekly_enabled
 }
 
-fn ensure_scheduler(app: &AppHandle) {
-    let Some(rt) = app.try_state::<GoogleRuntime>() else {
-        return;
-    };
-    if rt.stop_flag.load(Ordering::Relaxed) || rt.running.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    let app_handle = app.clone();
-    let stop_flag = rt.stop_flag.clone();
-    let running = rt.running.clone();
-    let wake = rt.wake.clone();
-    tauri::async_runtime::spawn(async move {
-        weekly_backup_loop(app_handle, wake, stop_flag, running).await;
-    });
+fn ensure_scheduler(_app: &AppHandle) {
+    // Backup semanal no Google Drive removido na F4b.
 }
 
 async fn weekly_backup_loop(

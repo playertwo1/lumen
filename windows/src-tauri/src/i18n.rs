@@ -1557,7 +1557,7 @@ mod tests {
             "Reject",
             "Could not send your response right now.",
             "Channel approval permissions",
-            "Choose which channels can approve or reject mission prompts. Only the island and the Hub can approve.",
+            "Choose which channels can approve or reject requests. Only the island and the Hub can approve.",
             "Windows notifications",
             "Self chat (WhatsApp)",
             "Choose a profile to preview",

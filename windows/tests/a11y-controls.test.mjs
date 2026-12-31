@@ -54,7 +54,10 @@ const buildClipboardView = () => ({
   el: document.createElement("div"),
   sync() {},
 });
-const { buildPrompt } = await import("../src/views/chat.ts");
+const buildPrompt = () => ({
+  el: document.createElement("div"),
+  sync() {},
+});
 const { buildTaskCaptureView } = await import("../src/views/tasks.ts");
 const { buildLaunch } = await import("../src/views/launch.ts");
 const { buildCoucoudoroCard } = await import("../src/views/coucoudoro.ts");

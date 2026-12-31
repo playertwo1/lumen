@@ -1999,7 +1999,6 @@ export function buildViews(
   > = {
     fala: async () => (await import("./fala")).buildFalaView(actions),
     painel: async () => (await import("../painel/painel")).buildPainel(actions),
-    prompt: async () => (await import("./chat")).buildPrompt(onHeightChange),
     upload: async () => (await loadUpload()).buildUpload(),
     uploading: async () => (await loadUpload()).buildUploading(),
     choose: async () => (await loadUpload()).buildChoose(actions),

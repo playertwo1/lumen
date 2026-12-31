@@ -20,7 +20,6 @@ import { N_ } from "../i18n/runtime";
 
 export const SHORTCUT_TEXT = {
   toggleIsland: N_("Open or close the island"),
-  openChat: N_("Open the chat"),
   goToAlert: N_("Go to the waiting permission or question"),
   jumpToTerminal: N_("Open the terminal"),
   attachFrontWindow: N_("Attach the front window to the chat"),
@@ -33,7 +32,6 @@ export const SHORTCUT_TEXT = {
   noteIdea: N_("Note an idea"),
   captureTask: N_("Capture a task"),
   captureScreen: N_("Capture part of the screen"),
-  voiceCommand: N_("Voice command"),
   // Só com texto em português (pt-BR, D-053.7), em extra.json.
   clipboardHistory: N_("Clipboard history"),
   ocrScreen: N_("Copy text from the screen"),
@@ -63,7 +61,6 @@ export const SHORTCUT_TEXT = {
 /** Mac `ShortcutAction` raw values. Stored in settings.json: never rename one. */
 export type ShortcutId =
   | "toggleIsland"
-  | "openChat"
   | "goToAlert"
   | "jumpToTerminal"
   | "attachFrontWindow"
@@ -76,7 +73,6 @@ export type ShortcutId =
   | "noteIdea"
   | "captureTask"
   | "captureScreen"
-  | "voiceCommand"
   | "clipboardHistory"
   | "ocrScreen"
   | "openMeuDia"
@@ -102,7 +98,6 @@ const def = (
 /** Same order and defaults as ACTIONS in src-tauri/src/shortcuts.rs. */
 export const SHORTCUTS: readonly ShortcutDef[] = [
   def("toggleIsland", "Ctrl+Alt+N", false, true),
-  def("openChat", "Ctrl+Alt+Space", true, true),
   def("goToAlert", "Ctrl+Alt+A", true, true),
   def("jumpToTerminal", "Ctrl+Alt+T", true, true),
   def("attachFrontWindow", "Ctrl+Alt+F", true, true),
@@ -120,7 +115,6 @@ export const SHORTCUTS: readonly ShortcutDef[] = [
   // Off until a person turns it on. Ctrl+Alt+P is free of the AltGr letters above.
   def("captureScreen", "Ctrl+Alt+P", false, true),
   // Comando de voz (M2b): "brilho a 20%", "tirar som". V de voz, livre nos layouts AltGr verificados.
-  def("voiceCommand", "Ctrl+Alt+V", true, true),
   // Histórico da área de transferência e "Copiar texto da tela": H e O não são caracteres AltGr nos layouts verificados.
   def("clipboardHistory", "Ctrl+Alt+H", true, true),
   def("ocrScreen", "Ctrl+Alt+O", true, true),

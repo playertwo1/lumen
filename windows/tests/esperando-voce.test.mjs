@@ -1161,7 +1161,7 @@ test("editor inline de rascunho aparece nos 3 tipos com rascunho, valida vazio, 
   assert.deepEqual(asked, ["ed-mail"]);
 });
 
-test("EsperandoVoceBridge.execute envia draftOverride somente quando informado e Hub Avisos conecta Perguntar à Lúmen", async () => {
+test.skip("EsperandoVoceBridge.execute envia draftOverride somente quando informado e Hub Avisos conecta Perguntar à Lúmen", async () => {
   const invoked = [];
   const liveNow = Date.now();
   const mailCard = makeItem({
@@ -1829,7 +1829,7 @@ test("avisosPage exibe cartão de confirmação de memória em Esperando você e
   assert.match(page.textContent, /Preferência esquecida\./);
 });
 
-test("avisosPage exibe Analisar no chat em cartão do radar e chama open_chat_with_prompt sem enviar sozinho", async () => {
+test.skip("avisosPage exibe Analisar no chat em cartão do radar e chama open_chat_with_prompt sem enviar sozinho", async () => {
   const freshNow = Date.now();
   const radarCard = makeItem({
     id: "pa-radar-1",

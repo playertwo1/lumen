@@ -56,7 +56,6 @@ import {
 import { State } from "../../core/state";
 import { statusBanner } from "../../core/live-region";
 import { createMemoryQueueHandlers } from "../../core/memoria";
-import { userErrorText } from "../../core/user-error";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { t } from "../../i18n/runtime";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
@@ -447,7 +446,6 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
                 "prepared-action-chat-handoff",
                 handoff,
               );
-              void Bridge.triggerShortcut("openChat");
             },
             onDismiss: (item) => {
               if (
@@ -552,16 +550,10 @@ export async function avisosPage(page: HTMLElement, ctx: HubContext) {
               },
               draw: drawEsperando,
             }),
-            onAskRadarLumen: (prompt) => {
-              // Erro (ex.: pausa ligada) aparece no aviso da fila, não some em silêncio.
-              Bridge.openChatWithPrompt(prompt).catch((err: unknown) => {
-                if (left) return;
-                preparedFeedback = userErrorText(
-                  err,
-                  "Não foi possível abrir o chat com este cartão.",
-                );
-                drawEsperando();
-              });
+            onAskRadarLumen: () => {
+              if (left) return;
+              preparedFeedback = "O chat geral foi removido nesta versão.";
+              drawEsperando();
             },
           }),
         );

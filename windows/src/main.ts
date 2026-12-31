@@ -42,7 +42,6 @@ import { registerPauseSync } from "./island/pause";
 import { registerPhoneLink } from "./island/phone-link";
 import { registerShortcutHandlers } from "./island/shortcuts";
 import { Updates } from "./island/update";
-import { registerVoiceHandlers } from "./island/voice";
 import { registerWhatsAppHandlers } from "./island/whatsapp";
 import { registerPlanAlertSink, startPlanAlertPolling } from "./views/usage";
 
@@ -299,7 +298,6 @@ async function main() {
   registerPhoneLink(island);
   registerIntegrationHandlers(island);
   registerShortcutHandlers(island, () => setPaused(false));
-  registerVoiceHandlers();
   registerCoucoudoro(island);
   void onEvent<boolean>("meeting", (on) => {
     State.meeting = on;

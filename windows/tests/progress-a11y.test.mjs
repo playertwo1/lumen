@@ -315,7 +315,6 @@ test("modelsControl updates progress in place, retains focus on Cancelar downloa
   for (const file of [
     "flowsettings.ts",
     "onboarding.ts",
-    "voice.ts",
     "notes.ts",
     "dictation.ts",
   ]) {

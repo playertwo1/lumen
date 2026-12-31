@@ -752,10 +752,6 @@ export function createCommandPalette(
           void Bridge.triggerShortcut("clipboardHistory");
           break;
         }
-        case "open-chat": {
-          void Bridge.triggerShortcut("openChat");
-          break;
-        }
         case "open-mail": {
           // Safety guardrail: open the Mail page only; never send emails automatically.
           opts.navigate("mailOverview");

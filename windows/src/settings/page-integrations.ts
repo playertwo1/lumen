@@ -203,13 +203,6 @@ const INTEGRATIONS: IntegrationDef[] = [
   },
 ];
 
-function formatGoogleTimestamp(iso: string | null): string {
-  if (!iso) return "Nunca";
-  const parsed = new Date(iso);
-  if (Number.isNaN(parsed.getTime())) return iso;
-  return parsed.toLocaleString("pt-BR");
-}
-
 export function googleSection(
   initial: GoogleStatus | null,
   initialError: string | null,
@@ -218,10 +211,10 @@ export function googleSection(
   const section = h(
     "section",
     {},
-    h("h2", {}, h("span", { text: "Google (Drive e Calendar)" })),
+    h("h2", {}, h("span", { text: "Google (Calendar e Gmail)" })),
     h("div", {
       class: "hint",
-      text: "Credenciais próprias do seu projeto no Google Cloud (uso pessoal) guardadas apenas no cofre do sistema. O backup do PC usa a subpasta isolada Segunda Mente/Lumen-PC e eventos no Calendar nunca convidam terceiros.",
+      text: "Credenciais próprias do seu projeto no Google Cloud (uso pessoal) guardadas apenas no cofre do sistema. Eventos no Calendar nunca convidam terceiros.",
     }),
     body,
   );
@@ -523,104 +516,6 @@ export function googleSection(
         }
         body.append(authRow, signOutConfirmHost);
 
-        // 3) Backup semanal e restauração no Google Drive (`Segunda Mente/Lumen-PC`)
-        const driveBox = h("div", { class: "stack-8 divider-top" });
-        const backupSwitch = toggle(status.weeklyBackupEnabled, (enabled) => {
-          if (busy) {
-            setSwitch(backupSwitch, status?.weeklyBackupEnabled ?? false);
-            return;
-          }
-          void runAction(
-            async () => {
-              status = await GoogleBridge.setWeeklyBackup(enabled);
-              notice = enabled
-                ? "Backup semanal no Google Drive ativado."
-                : "Backup semanal automático desativado.";
-            },
-            { fallbackFocusKey: "google-weekly-backup" },
-          );
-        });
-        backupSwitch.setAttribute("data-focus-key", "google-weekly-backup");
-        markBusy(backupSwitch);
-        driveBox.append(
-          labeledRow("Backup semanal automático", backupSwitch),
-          h("div", {
-            class: "hint",
-            text: `Destino no Drive: ${status.driveFolder} · Último backup: ${formatGoogleTimestamp(status.lastBackupAt)} · Última restauração: ${formatGoogleTimestamp(status.lastRestoreAt)}`,
-          }),
-        );
-
-        if (status.lastBackupError) {
-          driveBox.append(
-            alertBanner({
-              class: "notice err",
-              text: `Último erro de backup: ${userErrorText(
-                status.lastBackupError,
-                "Não foi possível concluir o backup automático do Google Drive.",
-                {
-                  context: "settings.integrations.googleBackupError",
-                  silent: true,
-                },
-              )}`,
-            }),
-          );
-        }
-
-        if (status.connected) {
-          const backupBtn = h("button", {
-            "data-focus-key": "google-backup-now",
-            text: busy ? "Processando…" : "Fazer backup agora",
-          });
-          markBusy(backupBtn);
-          backupBtn.addEventListener("click", () => {
-            if (busy) return;
-            void runAction(
-              async () => {
-                const summary = await GoogleBridge.backupNow();
-                notice = `Backup enviado para ${summary.driveFolder} (${summary.notesCount} notas).`;
-              },
-              { fallbackFocusKey: "google-backup-now" },
-            );
-          });
-
-          const restoreConfirmHost = h("div", {
-            class: "hub-confirm-slot",
-          });
-          const restoreBtn = h("button", {
-            "data-focus-key": "google-restore",
-            text: "Restaurar backup",
-          });
-          markBusy(restoreBtn);
-          restoreBtn.addEventListener("click", () => {
-            if (busy) return;
-            restoreConfirm.open({
-              message:
-                "Atenção: isso substituirá tarefas, notas (.json), personas e preferências pelos dados do Drive (um backup local de segurança será gravado antes).",
-              trigger: restoreBtn,
-              host: restoreConfirmHost,
-              confirmLabel: "Confirmar restauração",
-              cancelLabel: "Cancelar",
-              className: "notice warn",
-              onConfirm: () => {
-                restoreBtn.focus();
-                return runAction(
-                  async () => {
-                    const res = await GoogleBridge.restoreBackup();
-                    notice = `Backup de ${formatGoogleTimestamp(res.backupCreatedAt)} restaurado (${res.notesRestored} notas). Snapshot pré-restauração salvo.`;
-                  },
-                  { fallbackFocusKey: "google-restore" },
-                );
-              },
-            });
-          });
-
-          driveBox.append(
-            h("div", { class: "row" }, backupBtn, restoreBtn),
-            restoreConfirmHost,
-          );
-        }
-
-        body.append(driveBox);
         if (error)
           body.append(alertBanner({ class: "notice err", text: error }));
         if (notice) body.append(statusBanner({ class: "hint", text: notice }));
@@ -630,51 +525,12 @@ export function googleSection(
   };
 
   draw();
-  let eventSeq = 0;
   const scope = createSettingsEventScope({
     cleanups: settingsState.pageCleanups,
     isDisconnected: () => section.isConnected === false,
     onDispose: () => restoreConfirm.close(false),
   });
-
-  scope.listen<string>("google-backup-failed", (rawErr) => {
-    const seq = ++eventSeq;
-    const formatted = userErrorText(
-      rawErr,
-      "Não foi possível concluir o backup automático do Google Drive.",
-      { context: "settings.integrations.googleBackupFailed" },
-    );
-    notice = "";
-    if (status) {
-      status = { ...status, lastBackupError: rawErr || formatted };
-      error = null;
-    } else {
-      error = formatted;
-    }
-    draw();
-    void GoogleBridge.status()
-      .then((fresh) => {
-        if (seq !== eventSeq || !scope.isAlive()) return;
-        status = fresh.lastBackupError
-          ? fresh
-          : { ...fresh, lastBackupError: rawErr || formatted };
-        error = null;
-        draw();
-      })
-      .catch(() => {});
-  });
-
-  scope.listen("google-backup-completed", () => {
-    const seq = ++eventSeq;
-    error = null;
-    void GoogleBridge.status()
-      .then((fresh) => {
-        if (seq !== eventSeq || !scope.isAlive()) return;
-        status = fresh;
-        draw();
-      })
-      .catch(() => {});
-  });
+  void scope;
 
   return section;
 }

@@ -218,9 +218,13 @@ pub(crate) struct SyncV11Bundle {
     pub config: SyncV11Config,
     pub registry: SyncHandlerRegistry,
     dirty: Arc<Mutex<SyncV11DirtyFlags>>,
+    #[allow(dead_code)]
     sync_dir: PathBuf,
+    #[allow(dead_code)]
     todo_dir: PathBuf,
+    #[allow(dead_code)]
     personas_dir: PathBuf,
+    #[allow(dead_code)]
     notes_dir: PathBuf,
 }
 
@@ -296,6 +300,7 @@ impl SyncV11Bundle {
         }
     }
 
+    #[allow(dead_code)]
     pub(crate) fn reload_from_disk(&self) {
         *self.pref_store.lock().unwrap() = PreferenceSyncStore::load_at(
             self.sync_dir.clone(),
@@ -330,11 +335,13 @@ impl SyncGate {
     }
 
     /// Barra novos ciclos e espera terminar o que estiver em curso.
+    #[allow(dead_code)]
     fn pause(&self) {
         self.paused.store(true, Ordering::SeqCst);
         drop(self.exec.lock().unwrap());
     }
 
+    #[allow(dead_code)]
     fn resume(&self) {
         self.paused.store(false, Ordering::SeqCst);
     }
@@ -345,6 +352,7 @@ impl SyncGate {
 }
 
 /// Mantém o sync pausado; ao sair de escopo, libera e acorda o ciclo.
+#[allow(dead_code)]
 pub(crate) struct SyncPause(Arc<TaskManager>);
 
 impl Drop for SyncPause {
@@ -354,6 +362,7 @@ impl Drop for SyncPause {
     }
 }
 
+#[allow(dead_code)]
 pub(crate) async fn pause_sync_for_restore(app: &AppHandle) -> Option<SyncPause> {
     let mgr = get(app)?;
     let pause = SyncPause(mgr.clone());
@@ -870,6 +879,7 @@ pub fn get_item(app: &AppHandle, id: &str) -> Option<TodoItem> {
         .cloned()
 }
 
+#[allow(dead_code)]
 pub fn reload_from_disk(app: &AppHandle) {
     let Some(mgr) = get(app) else { return };
     let dir = folder();

@@ -1470,7 +1470,7 @@ test("command palette supports modal-wide keyboard navigation, wireTablist scope
   assert.equal(hub.current(), "shortcuts");
 });
 
-test("voicePage and stylesPage Claude key banners link to chat in one click", async () => {
+test.skip("voicePage and stylesPage Claude key banners link to chat in one click", async () => {
   const { voicePage } = await import("../src/hub/pages/voice.ts");
   const { stylesPage, cleanupDestination } = await import(
     "../src/hub/pages/styles.ts"

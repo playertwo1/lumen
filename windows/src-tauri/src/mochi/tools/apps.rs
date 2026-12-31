@@ -452,6 +452,7 @@ fn casar(atalhos: Vec<Atalho>, pedido: &str) -> Vec<Atalho> {
 
 /// Caminho compartilhado para a voz legada (`voice::open_app`): reutiliza `abrir`
 /// (Menu Iniciar, Bloco de Notas, Store, apelidos, Claude Code CLI e App Paths/PATH).
+#[allow(dead_code)]
 pub(crate) fn open_app_for_voice_with(backend: &dyn AppBackend, name: &str) -> (String, bool) {
     let wanted = normalize_wake(name);
     if wanted.is_empty() {
@@ -480,6 +481,7 @@ pub(crate) fn open_app_for_voice_with(backend: &dyn AppBackend, name: &str) -> (
 }
 
 #[cfg_attr(not(windows), allow(dead_code))]
+#[allow(dead_code)]
 pub(crate) fn open_app_for_voice(name: &str) -> (String, bool) {
     let wanted = normalize_wake(name);
     if wanted.is_empty() {
