@@ -327,16 +327,6 @@ impl ToolRegistry {
         crate::tasks::ferramentas::register(&mut registry);
         // J11.1: `delegar_codigo`. Risco médio fixo; só no chat do Lumen (capacidade própria).
         crate::delegar::register(&mut registry);
-        // J15 (M5.2): `ler_tela`. Risco baixo, só leitura; só no chat do Lumen (capacidade própria).
-        crate::computer_use::leitura::register(&mut registry);
-        // J15 (M5.4 a M5.7): `agir_na_tela`. Risco médio fixo, cartão e clique do dono; só no chat do Lumen.
-        crate::computer_use::acao::register(&mut registry);
-        // J16 (M6.3): `ler_pagina`, risco baixo, só em site da lista; só no chat do Lumen (capacidade própria).
-        crate::web::leitura::register(&mut registry);
-        // J16 (M6.4): `agir_na_pagina` (risco médio) e `enviar_formulario` (risco alto, clique toda vez); só no chat.
-        crate::web::acao::register(&mut registry);
-        // J16 (M6.5): `baixar_arquivo`, risco alto; só no chat do Lumen (mesma capacidade das ações na web).
-        crate::web::download::register(&mut registry);
         // J16.a: `ler_mais`, as páginas de um resultado grande que ficou só na memória; só no chat do Lumen.
         super::previa::register(&mut registry);
         // Memória pessoal declarada: risco médio fixo, confirmação explícita; só no chat do Lumen.

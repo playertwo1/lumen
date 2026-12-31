@@ -295,7 +295,7 @@ test("async TYPING_VIEWS view focuses cleanly after mounting and receives viewCo
   }
 });
 
-test("hub/pages.ts has no static imports of ./pages/* and FLOW_PAGE_RENDERERS covers all 23 Flow pages", () => {
+test("hub/pages.ts has no static imports of ./pages/* and FLOW_PAGE_RENDERERS covers all 21 Flow pages", () => {
   const src = readFileSync(resolve(windowsRoot, "src/hub/pages.ts"), "utf8");
   assert.doesNotMatch(
     src,
@@ -329,8 +329,6 @@ test("hub/pages.ts has no static imports of ./pages/* and FLOW_PAGE_RENDERERS co
     "vigia",
     "rotinas",
     "ajudantes",
-    "computador",
-    "navegacaoWeb",
     "clima",
   ];
   for (const id of expectedPages) {

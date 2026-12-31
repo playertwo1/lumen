@@ -18,8 +18,8 @@ use serde_json::{json, Value};
 
 use super::audit::{AuditDecision, AuditLog, AuditResult};
 use super::chat_bridge::{
-    extract_tool_call, format_tool_result_xml, run_tool_loop_with_model, MemoryRunStateSink,
-    ModelTurnRequest, ToolLoopModel,
+    extract_tool_call, run_tool_loop_with_model, MemoryRunStateSink, ModelTurnRequest,
+    ToolLoopModel,
 };
 use super::permissions::{
     ApprovalFuture, ApprovalPromptRequest, ApprovalRequester, PermissionEngine, UserApprovalReply,
@@ -417,100 +417,5 @@ fn j17_segredo_nos_argumentos_nao_e_gravado_no_registro() {
             !tudo.contains(segredo),
             "o registro não pode guardar o segredo"
         );
-    }
-}
-
-// ── M10.3: Agent Desktop e Agent Browser ausentes ──────────────────────────
-
-mod ausentes {
-    use super::*;
-    // O Agent Browser usa os mesmos traits do Agent Desktop (`web::adaptador` os reaproveita).
-    use crate::computer_use::adaptador::{Localizador, Processo, Saida};
-    use std::path::{Path, PathBuf};
-
-    struct SemExecutavel;
-    impl Localizador for SemExecutavel {
-        fn executavel(&self) -> Option<PathBuf> {
-            None
-        }
-    }
-    /// Se alguém tentar rodar um processo, o teste falha: sem executável, nada é aberto.
-    struct NuncaRoda;
-    impl Processo for NuncaRoda {
-        fn rodar(&self, _: &Path, _: &[String], _: Duration) -> Result<Saida, String> {
-            panic!("não deveria rodar processo algum")
-        }
-        fn rodar_com_entrada(
-            &self,
-            _: &Path,
-            _: &[String],
-            _: &str,
-            _: Duration,
-        ) -> Result<Saida, String> {
-            panic!("não deveria rodar processo algum")
-        }
-    }
-
-    #[test]
-    fn j17_ler_tela_e_ler_pagina_sem_os_programas_dao_erro_claro_e_o_chat_continua() {
-        let tela = crate::computer_use::leitura::executar(
-            &crate::computer_use::leitura::Pedido::Elementos {
-                app: "Notepad".into(),
-                janela: None,
-            },
-            &crate::computer_use::autorizacao::Config {
-                ligado: true,
-                apps: vec!["Notepad".into()],
-                ..Default::default()
-            },
-            &SemExecutavel,
-            &NuncaRoda,
-        )
-        .unwrap_err();
-        let pagina = crate::web::leitura::executar(
-            "https://exemplo.test/pagina",
-            &crate::web::autorizacao::Config {
-                ligado: true,
-                dominios: vec!["exemplo.test".into()],
-                ..Default::default()
-            },
-            &SemExecutavel,
-            &NuncaRoda,
-            Path::new("perfil-sintetico"),
-        )
-        .unwrap_err();
-        let msg_tela = tela.to_string();
-        let msg_pagina = pagina.to_string();
-        assert!(
-            matches!(tela, ToolError::PrerequisiteMissing(_))
-                && msg_tela.contains("Agent Desktop não está instalado"),
-            "{msg_tela}"
-        );
-        assert!(
-            matches!(pagina, ToolError::PrerequisiteMissing(_))
-                && msg_pagina.contains("Agent Browser não está instalado"),
-            "{msg_pagina}"
-        );
-
-        // O que o modelo recebe de volta é a falha em texto claro; o laço segue e o `ping` ainda responde.
-        let xml = format_tool_result_xml("ler_tela", &Err(tela));
-        assert!(
-            xml.contains("ok=\"false\"") && xml.contains("não está instalado"),
-            "{xml}"
-        );
-        let (_p, rt) = runtime("ausentes", ToolRegistry::with_default_tools());
-        let dono = Dono {
-            resposta: UserApprovalReply::AllowOnce,
-            chamadas: Arc::new(AtomicUsize::new(0)),
-        };
-        let mut modelo = Roteiro::novo(&[
-            &chamada("ping", json!({})),
-            "Tudo certo, sem leitura de tela.",
-        ]);
-        assert_eq!(
-            rodar(&rt, dono, &mut modelo),
-            "Tudo certo, sem leitura de tela."
-        );
-        assert!(modelo.visto[1].contains("tool=\"ping\" ok=\"true\""));
     }
 }

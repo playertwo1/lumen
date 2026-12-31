@@ -525,29 +525,3 @@ test("Ilha: Escape em editor inline, busca do histórico, botões de histórico/
   );
   assert.ok(sent("chat_threads_list").length >= 1);
 });
-
-test("Chat: painel Fazer por mim fecha com Escape a partir de botão interno e devolve foco ao gatilho", () => {
-  const view = buildPrompt(() => {});
-  view.sync();
-  document.body.append(view.el);
-
-  const fazerBtn = view.el.querySelector(".fazer-por-mim-btn");
-  if (!fazerBtn) return; // Somente Windows exibe Fazer por mim
-
-  fazerBtn.fire("click");
-  const panel = view.el.querySelector(".fazer-por-mim-panel");
-  assert.ok(panel && !panel.hidden, "painel Fazer por mim deve abrir");
-
-  const innerBtn = panel.find("button")[0];
-  assert.ok(innerBtn, "botão interno no painel Fazer por mim");
-  innerBtn.focus();
-
-  const ev = dispatchKeydown(innerBtn, { key: "Escape" });
-  assert.equal(ev.defaultPrevented, true);
-  assert.equal(panel.hidden, true, "Escape fecha o painel Fazer por mim");
-  assert.equal(
-    document.activeElement,
-    fazerBtn,
-    "foco retorna ao botão Fazer por mim",
-  );
-});

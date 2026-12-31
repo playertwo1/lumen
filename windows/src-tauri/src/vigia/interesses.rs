@@ -24,6 +24,7 @@ use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, WebviewWindow};
 
+use super::web_radar::{ClasseFonte, Resultado};
 use crate::agenda::plano::Quiet;
 use crate::i18n::{t, tf};
 use crate::proativo::dose::{Clock, Doser, SystemClock};
@@ -34,7 +35,6 @@ use crate::vigia::radar::{
     avaliar as avaliar_radar, soltar_com_preferencia as soltar_radar_com_preferencia, Ambiente,
     Desfecho, EstadoRadar, Interesse, Motivo, Mudanca, MAX_VISTAS,
 };
-use crate::web::radar::{ClasseFonte, Resultado};
 
 const ARQUIVO_RADAR: &str = "radar.json";
 /// Quantos interesses o radar guarda, no máximo.

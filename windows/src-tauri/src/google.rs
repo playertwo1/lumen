@@ -2323,6 +2323,7 @@ fn remember_agenda(
 
 /// Próxima reunião conhecida no cache em memória da agenda Google (sem rede nem timer):
 /// devolve `(chave_opaca, inicio_ms, pauta_disponivel)`.
+#[allow(dead_code)]
 pub(crate) fn proxima_reuniao_em_cache(agora_ms: i64) -> Option<(String, i64, bool)> {
     let slot = AGENDA_CACHE.lock().ok()?;
     let entry = slot.as_ref()?;

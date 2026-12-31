@@ -1615,39 +1615,11 @@ pub fn proativo_observacao(window: WebviewWindow) -> Result<observacao::Visao, S
 /// "Todos os apps"): só eles podem ser lidos. Sem lista, não liga.
 #[tauri::command]
 pub fn proativo_observacao_ligar(
-    app: AppHandle,
+    _app: AppHandle,
     window: WebviewWindow,
 ) -> Result<observacao::Visao, String> {
     crate::window_guard::only_hub(&window)?;
-    let autorizados =
-        crate::computer_use::autorizacao::carregar_de(&crate::computer_use::autorizacao::arquivo())
-            .apps;
-    let mut apps: Vec<String> = autorizados
-        .iter()
-        .map(|nome| crate::computer_use::autorizacao::chave_app(nome))
-        .collect();
-    apps.sort();
-    apps.dedup();
-    if apps.is_empty() {
-        return Err(
-            "Nenhum aplicativo na lista de Controle do PC. Autorize um app ali antes de observar."
-                .into(),
-        );
-    }
-    let visao = {
-        let mut obs = observacao_guard();
-        *obs = obs.aplicar(
-            observacao::Evento::LigarManual { apps },
-            SystemClock.now_ms(),
-        );
-        if obs.sessao.estado != observacao::Estado::Ativa {
-            return Err("A observação não pode começar agora.".into());
-        }
-        observacao_vigia::garantir_rodando(app.clone());
-        obs.visao()
-    };
-    let _ = app.emit("proativo-observacao-changed", visao);
-    Ok(visao)
+    Err("Controle do PC foi removido.".into())
 }
 
 /// O clique do indicador da ilha ou o botão "Encerrar" do Hub: encerra a sessão, e com ela toda leitura

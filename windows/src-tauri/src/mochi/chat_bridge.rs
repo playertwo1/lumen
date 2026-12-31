@@ -1846,10 +1846,6 @@ pub async fn chat_send_with_mochi(
         .await
         .with_capability(ASK_CAPABILITY)
         .with_capability(crate::delegar::CAPABILITY)
-        .with_capability(crate::computer_use::leitura::CAPABILITY)
-        .with_capability(crate::computer_use::acao::CAPABILITY)
-        .with_capability(crate::web::leitura::CAPABILITY)
-        .with_capability(crate::web::acao::CAPABILITY)
         .with_capability(super::previa::CAPABILITY)
         .with_capability(crate::memoria::hub::CHAT_CAPABILITY);
     let app_for_req = app.clone();
@@ -1981,10 +1977,6 @@ pub async fn answer_parked_question(
         .await
         .with_capability(ASK_CAPABILITY)
         .with_capability(crate::delegar::CAPABILITY)
-        .with_capability(crate::computer_use::leitura::CAPABILITY)
-        .with_capability(crate::computer_use::acao::CAPABILITY)
-        .with_capability(crate::web::leitura::CAPABILITY)
-        .with_capability(crate::web::acao::CAPABILITY)
         .with_capability(super::previa::CAPABILITY);
     let app_for_req = app.clone();
     let runtime_for_req = runtime.clone();

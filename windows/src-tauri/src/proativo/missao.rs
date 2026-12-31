@@ -932,10 +932,7 @@ pub fn ficha_publica(r: &Registro) -> FichaPublica {
 fn so_le(ferramenta: &str) -> bool {
     matches!(
         ferramenta,
-        "ping"
-            | crate::tasks::ferramentas::BUSCAR_ID
-            | crate::computer_use::leitura::ID
-            | crate::web::leitura::ID
+        "ping" | crate::tasks::ferramentas::BUSCAR_ID | "ler_tela" | "ler_pagina"
     )
 }
 
@@ -971,7 +968,7 @@ fn missao_de_rotina(rotina: &Rotina, registro: &ToolRegistry) -> Result<Missao, 
             risco,
             destino: format!("{prefixo}local"),
             exclusivo_do_chat: false,
-            envia_a_terceiros: p.ferramenta == crate::web::acao::ID_ENVIO,
+            envia_a_terceiros: p.ferramenta == "enviar_formulario",
             argumentos: p.argumentos.clone(),
         });
     }

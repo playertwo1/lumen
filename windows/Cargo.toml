@@ -1,5 +1,5 @@
 [workspace]
-members = ["src-tauri", "hook", "firefox-host"]
+members = ["src-tauri", "hook"]
 resolver = "2"
 
 [workspace.package]

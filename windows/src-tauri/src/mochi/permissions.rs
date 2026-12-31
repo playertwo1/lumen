@@ -183,7 +183,7 @@ impl PermissionEngine {
         Self {
             config_path,
             state: Mutex::new(initial),
-            dispensa: crate::computer_use::acao::dispensa_cartao,
+            dispensa: |_| false,
         }
     }
 

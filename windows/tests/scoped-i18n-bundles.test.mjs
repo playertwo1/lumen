@@ -164,8 +164,8 @@ test("every n_() command button key in src-tauri/src/mochi/buttons.rs is in both
   ];
 
   assert.ok(
-    rustKeys.length >= 14,
-    `expected at least 14 n_() keys in buttons.rs, got ${rustKeys.length}`,
+    rustKeys.length >= 12,
+    `expected at least 12 n_() keys in buttons.rs, got ${rustKeys.length}`,
   );
 
   for (const [name, entryRel, followDynamic] of [

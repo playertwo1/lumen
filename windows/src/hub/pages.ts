@@ -94,14 +94,6 @@ export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
     () => import("./pages/ajudantes"),
     (m) => m.ajudantesPage,
   ),
-  computador: lazy(
-    () => import("./pages/computador"),
-    (m) => m.computadorPage,
-  ),
-  navegacaoWeb: lazy(
-    () => import("./pages/navegacaoweb"),
-    (m) => m.navegacaoWebPage,
-  ),
   clima: lazy(
     () => import("./pages/clima"),
     (m) => m.climaPage,

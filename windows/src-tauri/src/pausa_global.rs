@@ -55,7 +55,6 @@ struct TauriPauseEffects<'a> {
 
 impl PauseEffects for TauriPauseEffects<'_> {
     fn on_pause(&mut self) {
-        crate::computer_use::acao::esquecer_plano();
         crate::chat_proprio::clear_queue();
         let visao =
             crate::proativo::pausar_observacao_por_pausa_global(crate::whatsapp::gateway::now_ms());

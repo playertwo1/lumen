@@ -1043,54 +1043,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       },
     ],
   },
-  computador: {
-    synonyms: [
-      "computador",
-      "pc",
-      "pc control",
-      "controle do pc",
-      "desktop",
-      "agent desktop",
-      "acessibilidade",
-      "accessibility",
-      "automacao",
-    ],
-    sections: [
-      {
-        id: "computador.control",
-        title: N_("PC control"),
-        terms: [
-          N_("Can control this PC"),
-          N_("Authorized apps"),
-          N_("Approval"),
-        ],
-      },
-    ],
-  },
-  navegacaoWeb: {
-    synonyms: [
-      "navegacao",
-      "navegacao web",
-      "web",
-      "browsing",
-      "web browsing",
-      "browser",
-      "navegador",
-      "chrome",
-      "edge",
-      "dominios",
-      "domains",
-      "agent browser",
-    ],
-    sections: [
-      {
-        id: "navegacaoWeb.browser",
-        title: N_("Web browsing"),
-        terms: [N_("Can browse the web"), N_("Allowed domains")],
-      },
-    ],
-  },
-
   // ── Pilot (flag-gated) ──
   actionCards: {
     synonyms: [

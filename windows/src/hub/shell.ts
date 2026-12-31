@@ -118,8 +118,6 @@ export type PageId =
   | "vigia"
   | "rotinas"
   | "ajudantes"
-  | "computador"
-  | "navegacaoWeb"
   | "onboarding";
 
 interface PageDef {
@@ -218,8 +216,6 @@ export const ASSISTANT_PAGES: PageDef[] = [
   { id: "vigia", icon: "eye", title: () => t("Summary and watchers") },
   { id: "rotinas", icon: "clock", title: () => t("Routines") },
   { id: "ajudantes", icon: "branch", title: () => t("Repository helpers") },
-  { id: "computador", icon: "monitor", title: () => t("PC control") },
-  { id: "navegacaoWeb", icon: "globe", title: () => t("Web browsing") },
 ];
 
 /** Dedicated first-run onboarding guide (routed on clean profiles and reopenable anytime). */
@@ -272,7 +268,7 @@ export const SIDEBAR_GROUPS: {
   {
     id: "automation",
     title: () => t("Automation"),
-    pages: ["rotinas", "vigia", "ajudantes", "computador", "navegacaoWeb"],
+    pages: ["rotinas", "vigia", "ajudantes"],
   },
   {
     id: "connections",

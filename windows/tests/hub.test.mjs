@@ -1845,9 +1845,9 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
           },
         ]),
       ),
-      computador: async (container, ctx) => {
+      rotinas: async (container, ctx) => {
         ctx.onLeave = () => {
-          events.push("computador:initial");
+          events.push("rotinas:initial");
         };
         await new Promise((resolve) => {
           releaseHelper = resolve;
@@ -1856,9 +1856,9 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
         staleReadBeforeAssign = anterior;
         ctx.onLeave = () => {
           anterior?.();
-          events.push("computador:observacao");
+          events.push("rotinas:observacao");
         };
-        container.append(h("h1", { text: "Computador" }));
+        container.append(h("h1", { text: "Rotinas" }));
       },
       notes: (container, ctx) => {
         ctx.onLeave = () => {
@@ -1876,23 +1876,23 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
   // 1. Superseded before chained helper finishes:
   // initial cleanup runs once on switch; late getter returns undefined;
   // late setter runs only the helper cleanup without touching notes.
-  hub.navigate("computador");
+  hub.navigate("rotinas");
   await settle();
   hub.navigate("notes");
   await settle();
-  assert.deepEqual(events, ["computador:initial"]);
+  assert.deepEqual(events, ["rotinas:initial"]);
 
   releaseHelper();
   await settle();
   assert.equal(staleReadBeforeAssign, undefined);
-  assert.deepEqual(events, ["computador:initial", "computador:observacao"]);
+  assert.deepEqual(events, ["rotinas:initial", "rotinas:observacao"]);
 
   // Notes cleanup is still intact and runs when leaving notes.
   hub.navigate("vigia");
   await settle();
   assert.deepEqual(events, [
-    "computador:initial",
-    "computador:observacao",
+    "rotinas:initial",
+    "rotinas:observacao",
     "notes:leave",
   ]);
 
@@ -1900,7 +1900,7 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
   events.length = 0;
   releaseHelper = null;
   staleReadBeforeAssign = "not-checked";
-  hub.navigate("computador");
+  hub.navigate("rotinas");
   await settle();
   releaseHelper();
   await settle();
@@ -1909,7 +1909,7 @@ test("chained ctx.onLeave helpers isolate disposed navigations from active pages
 
   hub.navigate("vigia");
   await settle();
-  assert.deepEqual(events, ["computador:initial", "computador:observacao"]);
+  assert.deepEqual(events, ["rotinas:initial", "rotinas:observacao"]);
 });
 
 test("stale renderNotch cleanup runs immediately upon resolution without overwriting active page cleanup", async () => {

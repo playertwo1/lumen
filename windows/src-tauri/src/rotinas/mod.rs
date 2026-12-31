@@ -2100,8 +2100,8 @@ mod tests {
                 .iter()
                 .any(|f| f.id == crate::tasks::ferramentas::BUSCAR_ID
                     || f.id == crate::orbit::TOOL_COMPLETE
-                    || f.id == crate::web::leitura::ID
-                    || f.id == crate::computer_use::leitura::ID
+                    || f.id == "ler_pagina"
+                    || f.id == "ler_tela"
                     || f.id == crate::delegar::ID),
             "sem capacidades de rotina, ferramentas de assistente devem ficar ocultas"
         );
@@ -2118,12 +2118,6 @@ mod tests {
             (crate::orbit::TOOL_CREATE, RiskLevel::Medium),
             (crate::orbit::TOOL_COMPLETE, RiskLevel::Medium),
             (crate::orbit::TOOL_RESCHEDULE, RiskLevel::Medium),
-            (crate::web::leitura::ID, RiskLevel::Low),
-            (crate::web::acao::ID, RiskLevel::Medium),
-            (crate::web::acao::ID_ENVIO, RiskLevel::High),
-            (crate::web::download::ID, RiskLevel::High),
-            (crate::computer_use::leitura::ID, RiskLevel::Low),
-            (crate::computer_use::acao::ID, RiskLevel::Medium),
             (crate::delegar::ID, RiskLevel::Medium),
         ] {
             let item = por_id

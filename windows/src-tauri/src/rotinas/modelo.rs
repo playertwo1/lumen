@@ -249,17 +249,11 @@ pub fn categoria_na_rotina(id: &str) -> Option<CategoriaRotina> {
     }
     if matches!(
         id,
-        crate::web::leitura::ID
-            | crate::web::acao::ID
-            | crate::web::acao::ID_ENVIO
-            | crate::web::download::ID
+        "ler_pagina" | "agir_na_pagina" | "enviar_formulario" | "baixar_arquivo"
     ) {
         return Some(CategoriaRotina::Web);
     }
-    if matches!(
-        id,
-        crate::computer_use::leitura::ID | crate::computer_use::acao::ID
-    ) {
+    if matches!(id, "ler_tela" | "agir_na_tela") {
         return Some(CategoriaRotina::Tela);
     }
     if id == crate::delegar::ID {
@@ -1149,32 +1143,6 @@ mod tests {
                 CategoriaRotina::Orbit,
             ),
             (
-                crate::web::leitura::ID,
-                json!({ "url": "https://status.example.com" }),
-                CategoriaRotina::Web,
-            ),
-            (
-                crate::web::acao::ID,
-                json!({
-                    "url": "https://status.example.com",
-                    "passos": [{ "acao": "clicar", "elemento": { "nome": "Atualizar" } }]
-                }),
-                CategoriaRotina::Web,
-            ),
-            (
-                crate::computer_use::leitura::ID,
-                json!({ "acao": "janelas" }),
-                CategoriaRotina::Tela,
-            ),
-            (
-                crate::computer_use::acao::ID,
-                json!({
-                    "app": "notepad",
-                    "passos": [{ "acao": "clicar", "elemento": { "nome": "OK" } }]
-                }),
-                CategoriaRotina::Tela,
-            ),
-            (
                 crate::delegar::ID,
                 json!({ "projeto": "demo", "pedido": "Rodar testes" }),
                 CategoriaRotina::Delegacao,
@@ -1202,29 +1170,10 @@ mod tests {
     #[test]
     fn high_risk_tools_are_rejected_on_unattended_triggers_but_allowed_manually() {
         let reg = ToolRegistry::with_default_tools();
-        let high_steps = [
-            Passo {
-                ferramenta: crate::web::acao::ID_ENVIO.into(),
-                argumentos: json!({
-                    "url": "https://status.example.com",
-                    "formulario": "Contato",
-                    "campos": [],
-                    "enviar": { "nome": "Enviar" }
-                }),
-            },
-            Passo {
-                ferramenta: crate::web::download::ID.into(),
-                argumentos: json!({
-                    "url": "https://status.example.com",
-                    "link": { "nome": "Relatorio" },
-                    "arquivo": "relatorio.pdf"
-                }),
-            },
-            Passo {
-                ferramenta: "desligar".into(),
-                argumentos: json!({}),
-            },
-        ];
+        let high_steps = [Passo {
+            ferramenta: "desligar".into(),
+            argumentos: json!({}),
+        }];
         let horario = Some(Horario {
             hora: 8,
             minuto: 30,

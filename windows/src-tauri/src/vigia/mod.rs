@@ -23,6 +23,7 @@ pub mod pauta;
 pub mod radar;
 pub mod resumo;
 pub mod teste;
+pub(crate) mod web_radar;
 
 use std::collections::{BTreeSet, HashMap};
 use std::sync::atomic::Ordering;
@@ -50,9 +51,9 @@ use crate::proativo::dose::{Clock, Doser, SystemClock};
 use crate::proativo::estado::hash_id;
 use crate::proativo::silencio::{Contexto, Modos};
 use crate::tasks::model::{bucket_for, local_parts_at, TodoBucket, TODO_TIME_ZONE};
-use crate::web::radar::{ClasseFonte, Decisao, Leitura, Referencia, Resultado};
 use crate::whatsapp::kanban::{self, Column};
 use crate::whatsapp::resposta::{self, Effective};
+use web_radar::{ClasseFonte, Decisao, Leitura, Referencia, Resultado};
 
 const ZONE: &str = TODO_TIME_ZONE;
 /// AP01: a pauta do dia vai no fim do resumo. Desligado, o resumo volta a ser só o da J9.
@@ -485,6 +486,7 @@ pub fn prepared_watcher_specs() -> Vec<crate::prepared_actions::PreparedActionSp
 
 /// Próxima reunião conhecida no cache em memória do vigia (sem rede nem timer):
 /// devolve `(chave_opaca, inicio_ms, pauta_disponivel)`.
+#[allow(dead_code)]
 pub(crate) fn proxima_reuniao_em_cache(agora_ms: i64) -> Option<(String, i64, bool)> {
     let rt = runtime();
     rt.events
@@ -1253,23 +1255,23 @@ pub(crate) fn processar_leitura_radar_com_trecho(
             );
         }
         Decisao::Ler {
-            perfil: crate::web::radar::Perfil::Pessoal,
+            perfil: web_radar::Perfil::Pessoal,
         } => (ClasseFonte::Autorizada, false),
         Decisao::Ler {
-            perfil: crate::web::radar::Perfil::Isolado,
+            perfil: web_radar::Perfil::Isolado,
         } => (ClasseFonte::Desconhecida, true),
         Decisao::Ler {
-            perfil: crate::web::radar::Perfil::SemCredenciais,
+            perfil: web_radar::Perfil::SemCredenciais,
         } => (ClasseFonte::Publica, false),
     };
 
-    let resultado = crate::web::radar::comparar(anterior.as_ref(), leitura, ignorar, now_ms);
-    let trecho = crate::web::radar::extrair_trecho_mudanca(
+    let resultado = web_radar::comparar(anterior.as_ref(), leitura, ignorar, now_ms);
+    let trecho = web_radar::extrair_trecho_mudanca(
         anterior_texto,
         leitura,
         &resultado,
         ignorar,
-        crate::web::radar::MAX_TRECHO_MUDANCA,
+        web_radar::MAX_TRECHO_MUDANCA,
     );
     match resultado {
         Resultado::ReferenciaInicial(ref_boa) => (
@@ -1513,20 +1515,20 @@ async fn read_radar(v: &Vigia, now: i64) -> (Reading, String) {
             "Alvo do radar inválido".into(),
         );
     };
-    let web_cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
+    let web_cfg = crate::prepared_actions::carregar_web_link_config();
     let bloqueios = web_cfg.bloqueios;
     let ignorar = web_cfg.radar_ignorar;
     let url_for_read = url.clone();
     let trecho_for_read = v.radar_trecho.clone();
     let read_res = tokio::task::spawn_blocking(move || {
-        crate::web::leitura::ler_para_radar(&url_for_read, trecho_for_read.as_deref(), &bloqueios)
+        web_radar::ler_para_radar(&url_for_read, trecho_for_read.as_deref(), &bloqueios)
     })
     .await;
     let (decisao, leitura) = match read_res {
         Ok(pair) => pair,
         Err(_) => (
             Decisao::Ler {
-                perfil: crate::web::radar::Perfil::Pessoal,
+                perfil: web_radar::Perfil::Pessoal,
             },
             Leitura::Falha,
         ),
@@ -2412,9 +2414,9 @@ fn alert_lines_with_watchers_from_parts(
                             } else {
                                 tema.clone()
                             };
-                            let noticias: Vec<crate::web::radar::Noticia> = items
+                            let noticias: Vec<web_radar::Noticia> = items
                                 .iter()
-                                .map(|it| crate::web::radar::Noticia {
+                                .map(|it| web_radar::Noticia {
                                     fonte: it.source_url.clone(),
                                     titulo: tema.clone(),
                                     fato: fato_key.clone(),
@@ -2427,9 +2429,7 @@ fn alert_lines_with_watchers_from_parts(
                                 .map(|it| it.publicada_ms)
                                 .min()
                                 .unwrap_or(p.at_ms);
-                            if let Some(rel) = crate::web::radar::agrupar(&noticias, &[])
-                                .into_iter()
-                                .next()
+                            if let Some(rel) = web_radar::agrupar(&noticias, &[]).into_iter().next()
                             {
                                 // A preferência aprendida vai para a fonte que o cartão abre.
                                 if let Some(it) =
@@ -3953,7 +3953,7 @@ fn amostra_de_leitura(decisao: &Decisao, leitura: &Leitura) -> RadarAmostra {
     let isolado = matches!(
         decisao,
         Decisao::Ler {
-            perfil: crate::web::radar::Perfil::Isolado
+            perfil: web_radar::Perfil::Isolado
         }
     );
     match decisao {
@@ -4011,17 +4011,16 @@ pub async fn vigia_radar_amostra(
     crate::window_guard::only_hub(&window)?;
     let clean_url = estado::clean_radar_url(&url).map_err(String::from)?;
     let clean_trecho = estado::clean_radar_trecho(trecho.as_deref());
-    let bloqueios =
-        crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo()).bloqueios;
+    let bloqueios = crate::prepared_actions::carregar_web_link_config().bloqueios;
     let read_res = tokio::task::spawn_blocking(move || {
-        crate::web::leitura::ler_para_radar(&clean_url, clean_trecho.as_deref(), &bloqueios)
+        web_radar::ler_para_radar(&clean_url, clean_trecho.as_deref(), &bloqueios)
     })
     .await;
     let (decisao, leitura) = match read_res {
         Ok(pair) => pair,
         Err(_) => (
             Decisao::Ler {
-                perfil: crate::web::radar::Perfil::Pessoal,
+                perfil: web_radar::Perfil::Pessoal,
             },
             Leitura::Falha,
         ),
@@ -4462,9 +4461,9 @@ pub async fn vigia_test(
         ),
         Kind::Radar => {
             let (_, url) = estado::parse_radar_target(&clean).map_err(String::from)?;
-            let cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
-            let (classe, na_lista) = crate::web::radar::classificar_para_config(&url, &cfg);
-            let dec = crate::web::radar::decidir_acesso(
+            let cfg = crate::prepared_actions::carregar_web_link_config();
+            let (classe, na_lista) = web_radar::classificar_para_config(&url, &cfg);
+            let dec = web_radar::decidir_acesso(
                 &url,
                 classe,
                 na_lista,
@@ -6190,7 +6189,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         use crate::agenda::plano::QUIET;
         use crate::proativo::dose::Doser;
         use crate::vigia::interesses::{Acao, PedidoInteresse, Radar};
-        use crate::web::radar::Perfil;
+        use web_radar::Perfil;
 
         let now = crate::tasks::model::utc_ms_from_local(2026, 12, 15, 10, 0, ZONE);
         let mut radar = Radar::default();
@@ -7091,7 +7090,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
 
     #[test]
     fn radar_stamps_canonical_watcher_hash_and_never_uses_radsrc() {
-        use crate::web::radar::Perfil;
+        use web_radar::Perfil;
 
         let now = 1_796_000_000_000;
         let mut radar = interesses::Radar::default();
@@ -7099,7 +7098,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
         let target =
             estado::format_radar_target(&interest_id, "https://docs.example.test/parser").unwrap();
         let Resultado::ReferenciaInicial(ref_inicial) =
-            crate::web::radar::comparar(None, &Leitura::Ok("Versão 1.0".into()), &[], now - 60_000)
+            web_radar::comparar(None, &Leitura::Ok("Versão 1.0".into()), &[], now - 60_000)
         else {
             panic!("esperava referência inicial");
         };
@@ -7559,7 +7558,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
 
     #[test]
     fn radar_amostra_validates_url_sanitizes_600_chars_and_reports_clear_reasons() {
-        use crate::web::radar::Perfil;
+        use web_radar::Perfil;
 
         assert!(estado::clean_radar_url("http://127.0.0.1/painel").is_err());
         assert!(estado::clean_radar_url("javascript:alert(1)").is_err());
@@ -7636,7 +7635,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
     #[test]
     fn radar_preservada_seletor_ausente_login_vencido_e_adiamento_nao_trocam_ref_nem_avisam() {
         use crate::vigia::interesses::Radar;
-        use crate::web::radar::Perfil;
+        use web_radar::Perfil;
 
         let now = crate::tasks::model::utc_ms_from_local(2026, 12, 15, 10, 0, ZONE);
         let mut radar = Radar::default();
@@ -7870,7 +7869,7 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
     fn radar_duas_fontes_mesmo_interesse_ciclo_e_silencio_com_persistencia_agrupam_sem_colapsar() {
         use crate::agenda::plano::QUIET;
         use crate::vigia::interesses::{carregar_de, salvar_em, Acao, PedidoInteresse, Radar};
-        use crate::web::radar::Perfil;
+        use web_radar::Perfil;
 
         let dir = std::env::temp_dir().join(format!(
             "lumen-vigia-radar-duas-fontes-{}",

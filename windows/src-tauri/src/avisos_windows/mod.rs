@@ -518,6 +518,7 @@ pub(crate) fn ocupado() -> Option<&'static str> {
 }
 
 /// O Windows está em apresentação agora (SHQueryUserNotificationState). Usado pela observação (AP03).
+#[allow(dead_code)]
 pub(crate) fn apresentacao() -> bool {
     sys::ocupado() == Some("apresentacao")
 }

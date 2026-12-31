@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 // Coordenador pró-ativo de runtime: conecta observação de janela (`observacao_vigia`),
 // máquina de estados de missões (`missao`), portões de clique/decisão (`broker`) e execução
 // de ferramentas (`rotinas::executor`).

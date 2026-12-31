@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 // AP03: a leitura da janela em primeiro plano, só enquanto a observação está `Ativa`.
 //
 // O laço é uma thread que dorme 5 s entre as leituras e existe só com a sessão ativa. Quando ela pausa,
@@ -17,7 +18,72 @@ use tauri::{AppHandle, Emitter};
 
 use super::dose::{Clock, SystemClock};
 use super::observacao::{aceitar_resultado, Estado, Evento, Observacao, Resultado};
-use crate::computer_use::bloqueio::janela_bloqueada;
+/// Bloqueio de janela sensível (cópia mínima mantida só para `observacao_vigia`, removida na F3).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Bloqueio {
+    Credenciais,
+    Elevacao,
+    Administrador,
+}
+
+const APPS_BLOQUEADOS: &[(&str, Bloqueio)] = &[
+    ("consent", Bloqueio::Elevacao),
+    ("consent.exe", Bloqueio::Elevacao),
+    ("credentialuibroker", Bloqueio::Credenciais),
+    ("credentialuibroker.exe", Bloqueio::Credenciais),
+    ("credwiz", Bloqueio::Credenciais),
+    ("credwiz.exe", Bloqueio::Credenciais),
+    ("logonui", Bloqueio::Credenciais),
+    ("logonui.exe", Bloqueio::Credenciais),
+    ("winlogon", Bloqueio::Elevacao),
+    ("winlogon.exe", Bloqueio::Elevacao),
+    ("lockapp", Bloqueio::Credenciais),
+    ("lockapp.exe", Bloqueio::Credenciais),
+    ("securityhealthsystray", Bloqueio::Credenciais),
+    ("windows security", Bloqueio::Credenciais),
+    ("segurança do windows", Bloqueio::Credenciais),
+];
+
+const TITULOS_DE_ELEVACAO: &[&str] = &[
+    "controle de conta de usuário",
+    "user account control",
+    "secure desktop",
+    "área de trabalho segura",
+];
+
+const TITULOS_DE_CREDENCIAL: &[&str] = &[
+    "credenciais",
+    "credentials",
+    "gerenciador de credenciais",
+    "credential manager",
+    "segurança do windows",
+    "windows security",
+    "windows hello",
+    "insira o pin",
+    "enter your pin",
+    "digite sua senha",
+    "enter your password",
+    "entrar na conta",
+];
+
+fn janela_bloqueada(app: &str, titulo: &str, elevada: bool) -> Option<Bloqueio> {
+    let a = app.trim().to_lowercase();
+    let app_bloq = APPS_BLOQUEADOS
+        .iter()
+        .find(|(n, _)| *n == a)
+        .map(|(_, b)| *b);
+    let t = titulo.to_lowercase();
+    let tit_bloq = if TITULOS_DE_ELEVACAO.iter().any(|p| t.contains(p)) {
+        Some(Bloqueio::Elevacao)
+    } else if TITULOS_DE_CREDENCIAL.iter().any(|p| t.contains(p)) {
+        Some(Bloqueio::Credenciais)
+    } else {
+        None
+    };
+    app_bloq
+        .or(tit_bloq)
+        .or(elevada.then_some(Bloqueio::Administrador))
+}
 
 /// Intervalo entre duas leituras com a sessão ativa.
 pub const INTERVALO: Duration = Duration::from_secs(5);
@@ -611,9 +677,9 @@ mod tests {
             "o ligar precisa ser só do Hub"
         );
         assert!(!corpo.contains("only_any"), "a ilha não liga a observação");
-        // Nenhum outro lugar do app manda LigarManual; o núcleo só recebe dele aqui.
+        // F2: Controle do PC removido, então nenhum lugar aplica LigarManual.
         let ligacoes = src.matches("Evento::LigarManual").count();
-        assert_eq!(ligacoes, 1, "só o comando do Hub aplica LigarManual");
+        assert_eq!(ligacoes, 0, "sem Controle do PC não há LigarManual");
     }
 
     #[test]

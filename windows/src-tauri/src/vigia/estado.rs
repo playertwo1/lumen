@@ -129,9 +129,9 @@ pub fn clean_target(kind: Kind, raw: &str) -> Result<String, &'static str> {
 
 /// Valida e normaliza a URL de uma fonte do radar (`http`/`https`, fora da rede local).
 pub fn clean_radar_url(raw: &str) -> Result<String, &'static str> {
-    let alvo = crate::web::autorizacao::analisar_url(raw.trim())
+    let alvo = crate::prepared_actions::analisar_url(raw.trim())
         .map_err(|_| "endereço da fonte inválido")?;
-    if crate::web::autorizacao::e_rede_local(&alvo.host) {
+    if crate::prepared_actions::e_rede_local(&alvo.host) {
         return Err("endereço local não permitido");
     }
     Ok(alvo.url)

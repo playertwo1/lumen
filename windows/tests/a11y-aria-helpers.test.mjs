@@ -50,7 +50,6 @@ const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
 const { buildViews } = await import("../src/views/views.ts");
 const { buildPrompt } = await import("../src/views/chat.ts");
 const { attachPicker } = await import("../src/views/attach.ts");
-const { fazerPorMim } = await import("../src/views/fazer-por-mim.ts");
 const { buildTaskCaptureView } = await import("../src/views/tasks.ts");
 const { dictateButton } = await import("../src/views/dictate.ts");
 const { buildAgendaView } = await import("../src/views/agenda-ilha.ts");
@@ -325,7 +324,7 @@ test("views.ts buildQuestion syncs aria-pressed on multi-select options and nati
   assert.equal(doneAfter.classList.contains("off"), false);
 });
 
-test("chat.ts modelBtn, attach.ts, and fazer-por-mim.ts sync aria-expanded and aria-controls on open, close, and Escape", () => {
+test("chat.ts modelBtn and attach.ts sync aria-expanded and aria-controls on open, close, and Escape", () => {
   // 1. chat.ts modelBtn
   const chat = buildPrompt(() => {});
   const modelBtn = chat.el.querySelector(".model-btn");
@@ -366,22 +365,6 @@ test("chat.ts modelBtn, attach.ts, and fazer-por-mim.ts sync aria-expanded and a
   });
   assert.equal(attach.button.getAttribute("aria-expanded"), "false");
   assert.equal(attach.menu.hidden, true);
-
-  // 3. fazer-por-mim.ts
-  const fazer = fazerPorMim({
-    onChange: () => {},
-    enviar: () => {},
-    ocupado: () => false,
-  });
-  assert.equal(fazer.button.getAttribute("aria-expanded"), "false");
-  assert.ok(fazer.panel.id);
-  assert.equal(fazer.button.getAttribute("aria-controls"), fazer.panel.id);
-  fazer.button.fire("click");
-  assert.equal(fazer.button.getAttribute("aria-expanded"), "true");
-  assert.equal(fazer.panel.hidden, false);
-  fazer.close();
-  assert.equal(fazer.button.getAttribute("aria-expanded"), "false");
-  assert.equal(fazer.panel.hidden, true);
 });
 
 test("tasks.ts, dictate.ts, agenda-ilha.ts, spotify.ts, avisos-windows.ts, companion-popover.ts, and schedule-picker.ts expose ARIA state and Label in Name", async () => {

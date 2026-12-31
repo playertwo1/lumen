@@ -20,6 +20,7 @@
 // Privacidade (D2, D24): a fila guarda só chaves em hash e o id opaco do assunto. Nenhum texto de
 // página, endereço ou tema legível sai daqui.
 
+use super::web_radar::{ClasseFonte, Resultado};
 use crate::agenda::plano::Quiet;
 use crate::proativo::dose::{Doser, Due, Kind as DoseKind};
 use crate::proativo::estado::hash_id;
@@ -28,7 +29,6 @@ use crate::proativo::silencio::{
     decidir, id_do_assunto, Aviso, Contexto, Modos, Prioridade, Veredito,
 };
 use crate::text_fold::fold_pt_trimmed;
-use crate::web::radar::{ClasseFonte, Resultado};
 
 /// Quantas mudanças já tratadas guardamos para não repetir. As mais antigas saem primeiro.
 pub const MAX_VISTAS: usize = 60;
@@ -277,11 +277,11 @@ where
 
 #[cfg(test)]
 mod tests {
+    use super::super::web_radar::{comparar, Leitura};
     use super::*;
     use crate::agenda::plano::QUIET;
     use crate::proativo::dose::tests::{FakeClock, ZONE};
     use crate::proativo::dose::Clock;
-    use crate::web::radar::{comparar, Leitura};
 
     const TEMA: &str = "Lançamento do Parser";
     const FONTE: &str = "f-sintetica-1";

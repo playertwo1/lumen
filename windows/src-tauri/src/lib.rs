@@ -36,7 +36,6 @@ mod click_hold;
 mod clima;
 mod clipboard;
 mod codex_plan;
-mod computer_use;
 mod config_file;
 mod cotas;
 mod cotas_openusage;
@@ -46,7 +45,6 @@ mod delegar_quadro;
 mod desktop;
 mod falas;
 mod files;
-mod firefox_instalar;
 mod flow;
 mod fullscreen;
 mod git;
@@ -112,7 +110,6 @@ mod vigia;
 mod vitals;
 mod voice;
 pub mod voice_control;
-mod web;
 mod webview_drop;
 mod webview_memory;
 mod webview_window;
@@ -1821,34 +1818,6 @@ pub fn run() {
             launch::launch_agents,
             launch::launch_session,
             delegar::delegar_projetos_sincronizar,
-            computer_use::computador_config,
-            computer_use::computador_estado,
-            computer_use::computador_ligar,
-            computer_use::computador_apps,
-            computer_use::computador_todos_apps,
-            computer_use::computador_aprovacao,
-            computer_use::computador_shift_direito,
-            computer_use::computador_atalho_agente,
-            computer_use::computador_modo_agente,
-            computer_use::computador_diagnostico,
-            web::web_config,
-            web::web_estado,
-            web::web_ligar,
-            web::web_atalho_definir,
-            web::web_modo_atalho_definir,
-            web::web_dominios,
-            web::web_todos_sites,
-            web::web_radar_config,
-            web::web_radar_config_salvar,
-            web::web_diagnostico,
-            web::web_abrir_navegador,
-            web::web_navegador,
-            web::web_navegador_definir,
-            web::web_abrir_inspecao,
-            web::web_firefox_conectar,
-            web::web_firefox_estado,
-            web::web_firefox_permitir,
-            web::web_firefox_instalar,
             ajudantes::ajudantes_listar,
             ajudantes::ajudantes_gravar,
             ajudantes::ajudantes_remover,
@@ -2418,7 +2387,6 @@ pub fn run() {
             // AP02: os interesses do radar (e a fila retida) voltam na partida.
             vigia::interesses::carregar_na_partida();
             // NW-A.8: com o Firefox escolhido e o host registrado, o canal do Firefox volta sem UI.
-            web::firefox_na_partida();
             // Uma vez: tira do cofre o que a placa ESP32 (removida) deixou. Fora da abertura, sem atrasá-la.
             std::thread::spawn(secrets::clear_esp32_leftovers_once);
             app.manage(phone_link::PhoneLink::new(handle.clone()));
@@ -2483,7 +2451,6 @@ pub fn run() {
             mochi::setup(&handle);
             rotinas::start(&handle);
             delegar::setup(&handle);
-            computer_use::acao::setup(&handle);
             uso_agentes::setup(&handle);
             clipboard::setup(&handle);
             {

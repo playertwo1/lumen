@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 use serde::Serialize;
 
 // A observação supervisionada (AP03): a sessão em que o Lumen pode ler a janela de um app

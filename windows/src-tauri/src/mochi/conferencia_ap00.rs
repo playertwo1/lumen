@@ -20,7 +20,7 @@ use super::MochiRuntime;
 
 /// Inventário esperado do registro padrão, conferido com o código da M2, da M5 a M11 e do Orbit.
 /// `bloquear_tela` só aparece no Windows (ver `disponivel` em `mochi/tools/power.rs`).
-const TABELA: [(&str, RiskLevel); 29] = [
+const TABELA: [(&str, RiskLevel); 23] = [
     ("ping", RiskLevel::Low),
     ("janelas", RiskLevel::Low),
     ("audio", RiskLevel::Low),
@@ -42,18 +42,12 @@ const TABELA: [(&str, RiskLevel); 29] = [
     ("tarefas_propor", RiskLevel::Low),
     ("tarefas_concluir", RiskLevel::Medium),
     ("delegar_codigo", RiskLevel::Medium),
-    ("ler_tela", RiskLevel::Low),
-    ("agir_na_tela", RiskLevel::Medium),
-    ("ler_pagina", RiskLevel::Low),
-    ("agir_na_pagina", RiskLevel::Medium),
-    ("enviar_formulario", RiskLevel::High),
-    ("baixar_arquivo", RiskLevel::High),
     ("ler_mais", RiskLevel::Low),
     ("lembrar_memoria", RiskLevel::Medium),
 ];
 
 /// Todas as capacidades que as ferramentas do registro padrão consultam.
-const CAPACIDADES: [&str; 19] = [
+const CAPACIDADES: [&str; 15] = [
     "display",
     "audio_endpoint",
     "internal_display",
@@ -67,10 +61,6 @@ const CAPACIDADES: [&str; 19] = [
     "orbit_card_click",
     "perguntar",
     "delegar_codigo",
-    "computer_use",
-    "computer_use_acao",
-    "web_leitura",
-    "web_acao",
     "previa",
     "memoria_chat",
 ];

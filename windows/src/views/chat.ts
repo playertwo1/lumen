@@ -70,7 +70,6 @@ import { splitReceipt, splitTodoProposal } from "../core/tasks";
 import { chatTodoListCard, chatTodoProposalCard } from "./tasks";
 import { attachPicker } from "./attach";
 import { buildHistoryDrawer } from "./chat-history";
-import { fazerPorMim, type MensagemFazerPorMim } from "./fazer-por-mim";
 import {
   formatPreparedActionPrompt,
   sourceLabel,
@@ -739,16 +738,6 @@ export function buildPrompt(
     modelBtn,
   );
   if (HOST_OS === "windows") modelRow.prepend(mailBtn);
-  // O agente de desktop e o de navegador só existem no Windows. A tarefa vai ao chat pelo mesmo `submit`.
-  const fazer =
-    HOST_OS === "windows"
-      ? fazerPorMim({
-          onChange: () => onHeightChange(),
-          enviar: (texto) => void submit(texto),
-          ocupado: () => sending,
-        })
-      : null;
-  if (fazer) modelRow.prepend(fazer.button);
 
   const runStatus = liveBannerSlot({
     tag: "span",
@@ -866,7 +855,6 @@ export function buildPrompt(
     modelRow,
   );
   if (attach) body.append(attach.menu, attach.chipRow);
-  if (fazer) body.append(fazer.panel);
   body.append(queueStrip, bar);
   void loadSubscriptions().then(() => drawModelButton());
 
@@ -1395,7 +1383,6 @@ export function buildPrompt(
   async function sendPayload(payload: FailedSubmission) {
     if (sending) return;
     if (picker.isOpen) picker.close();
-    fazer?.close();
     clearErrorState();
     sending = true;
     // O cartão preparado vale só para esta pergunta: enviada, o chip sai (Tentar de novo leva o próprio payload).
@@ -1592,14 +1579,9 @@ export function buildPrompt(
     await sendPayload(retry);
   }
 
-  /** `texto` vem do "Fazer por mim": vai como se o dono tivesse digitado, sem tocar no que ele já escrevia. */
-  async function submit(texto?: string | MensagemFazerPorMim) {
-    const display = (
-      typeof texto === "string" ? texto : texto ? texto.display : input.value
-    ).trim();
-    const prompt = (
-      typeof texto === "string" ? texto : texto ? texto.prompt : input.value
-    ).trim();
+  async function submit(texto?: string) {
+    const display = (typeof texto === "string" ? texto : input.value).trim();
+    const prompt = display;
     if (!display || !prompt) return;
     const fromInput = texto === undefined;
     if (fromInput) input.value = "";
@@ -1678,11 +1660,6 @@ export function buildPrompt(
     if (picker.isOpen) {
       picker.close();
       if (active()) modelBtn.focus();
-      return true;
-    }
-    if (fazer?.isOpen) {
-      fazer.close(active());
-      onHeightChange();
       return true;
     }
     return false;
@@ -1773,7 +1750,6 @@ export function buildPrompt(
       // Leaving the chat folds the picker and history drawer away.
       if (!active() && picker.isOpen) picker.close();
       if (!active() && historyDrawer.isOpen) historyDrawer.close(false);
-      if (!active()) fazer?.close();
       drawModelButton();
       syncControls();
       renderDeferredOutcome();

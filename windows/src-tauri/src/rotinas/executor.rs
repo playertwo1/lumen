@@ -281,7 +281,7 @@ pub(crate) fn resumo_leitura(ferramenta: &str, saida: &Value) -> Option<String> 
                 ))
             }
         }
-        crate::web::leitura::ID => {
+        "ler_pagina" => {
             let fonte = saida
                 .get("fonte")
                 .and_then(Value::as_str)
@@ -297,7 +297,7 @@ pub(crate) fn resumo_leitura(ferramenta: &str, saida: &Value) -> Option<String> 
                 None => Some(format!("ler_pagina (dado externo): {trecho}")),
             }
         }
-        crate::computer_use::leitura::ID => {
+        "ler_tela" => {
             if let Some(janelas) = saida.get("janelas").and_then(Value::as_array) {
                 return Some(format!(
                     "ler_tela (dado externo): {} janela(s).",
@@ -1108,7 +1108,7 @@ mod tests {
         assert!(!tarefas.contains('\n'), "{tarefas}");
 
         let pagina = resumo_leitura(
-            crate::web::leitura::ID,
+            "ler_pagina",
             &json!({
                 "ok": true,
                 "fonte": "https://status.example.com",
@@ -1124,7 +1124,7 @@ mod tests {
         assert!(!pagina.contains('\n'), "{pagina}");
 
         let tela = resumo_leitura(
-            crate::computer_use::leitura::ID,
+            "ler_tela",
             &json!({
                 "ok": true,
                 "janelas": [{ "id": "1" }, { "id": "2" }]

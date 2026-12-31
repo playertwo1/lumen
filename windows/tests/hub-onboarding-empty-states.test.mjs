@@ -68,8 +68,6 @@ const { dictationPage, isDictationReady } = await import(
 );
 const { dictionaryPage } = await import("../src/hub/pages/words.ts");
 const { ajudantesPage } = await import("../src/hub/pages/ajudantes.ts");
-const { navegacaoWebPage } = await import("../src/hub/pages/navegacaoweb.ts");
-const { computadorPage } = await import("../src/hub/pages/computador.ts");
 const { avisosPage } = await import("../src/hub/pages/avisos.ts");
 const { ONBOARDING_MIC_TESTED_KEY } = await import("../src/hub/mic-sandbox.ts");
 
@@ -385,72 +383,6 @@ test("all five Hub pages render actionable emptyState cards instead of plain hub
   assert.ok(addRepoEmptyBtn);
   addRepoEmptyBtn.fire("click");
   assert.equal(repoFocused, true);
-
-  // 3. Web browsing (navegacaoweb.ts)
-  internals.invoke = async (cmd) => {
-    if (cmd === "web_config") return { ligado: false, dominios: [] };
-    if (cmd === "web_diagnostico")
-      return {
-        instalado: false,
-        caminho: null,
-        navegadorDoDono: null,
-        erro: null,
-      };
-    return undefined;
-  };
-  const webEl = root();
-  await navegacaoWebPage(webEl, makeCtx());
-  await flush();
-  assert.equal(webEl.find(".hub-state-empty").length, 1);
-  const domainInput = webEl
-    .find("input")
-    .find((i) => i.getAttribute("aria-label") === "Domínio");
-  assert.ok(domainInput);
-  let domainFocused = false;
-  domainInput.focus = () => {
-    domainFocused = true;
-  };
-  const addDomainEmptyBtn = webEl
-    .find(".hub-state-empty")[0]
-    .find("button")
-    .find((b) => b.textContent === "Adicionar domínio");
-  assert.ok(addDomainEmptyBtn);
-  addDomainEmptyBtn.fire("click");
-  assert.equal(domainFocused, true);
-
-  // 4. PC control (computador.ts)
-  internals.invoke = async (cmd) => {
-    if (cmd === "computador_config")
-      return {
-        ligado: false,
-        todosApps: false,
-        aprovacao: "cada",
-        shiftDireito: false,
-        apps: [],
-      };
-    if (cmd === "computador_diagnostico")
-      return { instalado: false, caminho: null, erro: null };
-    return undefined;
-  };
-  const pcEl = root();
-  await computadorPage(pcEl, makeCtx());
-  await flush();
-  assert.equal(pcEl.find(".hub-state-empty").length, 1);
-  const appInput = pcEl
-    .find("input")
-    .find((i) => i.getAttribute("aria-label") === "Nome do aplicativo");
-  assert.ok(appInput);
-  let appFocused = false;
-  appInput.focus = () => {
-    appFocused = true;
-  };
-  const addAppEmptyBtn = pcEl
-    .find(".hub-state-empty")[0]
-    .find("button")
-    .find((b) => b.textContent === "Autorizar aplicativo");
-  assert.ok(addAppEmptyBtn);
-  addAppEmptyBtn.fire("click");
-  assert.equal(appFocused, true);
 
   // 5. Notices (avisos.ts)
   internals.invoke = async (cmd) => {

@@ -1109,7 +1109,7 @@ test("launch.ts, chat.ts, and hub/hero.ts drop off-palette indigo/purple and THE
       heroKeys.add(match[1]);
     }
   }
-  assert.ok(heroKeys.size >= 20, "expected Hub pages to call ctx.hero()");
+  assert.ok(heroKeys.size >= 18, "expected Hub pages to call ctx.hero()");
 
   const missing = [...heroKeys].filter((k) => !themeKeys.has(k)).sort();
   assert.deepEqual(

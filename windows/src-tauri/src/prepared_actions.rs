@@ -399,18 +399,291 @@ pub fn policy_alert_type(source: ActionSource, kind: PreparedActionKind) -> Aler
     }
 }
 
+/// Endereço já conferido: `http` ou `https`, sem usuário nem senha, com o servidor em minúsculas.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Alvo {
+    pub host: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Recusa {
+    Invalido(&'static str),
+}
+
+impl Recusa {
+    pub fn explicacao(&self) -> String {
+        match self {
+            Recusa::Invalido(m) => format!("endereço recusado: {m}"),
+        }
+    }
+}
+
+const MAX_DOMINIO_URL: usize = 253;
+const MAX_URL_LEN: usize = 2000;
+const SEGUNDO_NIVEL: &[&str] = &[
+    "com", "net", "org", "gov", "edu", "co", "ac", "mil", "gob", "or", "ne", "go",
+];
+
+fn host_valido(h: &str) -> bool {
+    if h.is_empty() || h.len() > MAX_DOMINIO_URL {
+        return false;
+    }
+    h.split('.').all(|l| {
+        !l.is_empty()
+            && l.len() <= 63
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    })
+}
+
+fn numerico_disfarcado(h: &str) -> bool {
+    let ultimo = h.rsplit('.').next().unwrap_or("");
+    let numero = !ultimo.is_empty() && ultimo.chars().all(|c| c.is_ascii_digit());
+    let hex = ultimo.len() > 2
+        && ultimo.starts_with("0x")
+        && ultimo[2..].chars().all(|c| c.is_ascii_hexdigit());
+    (numero || hex) && h.parse::<std::net::Ipv4Addr>().is_err()
+}
+
+fn porta_valida(p: &str) -> bool {
+    !p.is_empty()
+        && p.len() <= 5
+        && p.chars().all(|c| c.is_ascii_digit())
+        && p.parse::<u32>().is_ok_and(|n| (1..=65535).contains(&n))
+}
+
+fn separar_host(autoridade: &str) -> Result<String, &'static str> {
+    if let Some(resto) = autoridade.strip_prefix('[') {
+        let (dentro, depois) = resto.split_once(']').ok_or("endereço IPv6 incompleto")?;
+        if !(depois.is_empty() || depois.strip_prefix(':').is_some_and(porta_valida)) {
+            return Err("porta inválida");
+        }
+        Ok(dentro.to_string())
+    } else {
+        match autoridade.rsplit_once(':') {
+            Some((h, p)) => {
+                if h.contains(':') {
+                    return Err("IPv6 sem colchetes");
+                }
+                if !porta_valida(p) {
+                    return Err("porta inválida");
+                }
+                Ok(h.to_string())
+            }
+            None => Ok(autoridade.to_string()),
+        }
+    }
+}
+
+/// Confere um endereço de página. Só `http` e `https`, sem usuário e senha, com servidor válido.
+pub(crate) fn analisar_url(bruto: &str) -> Result<Alvo, Recusa> {
+    let bruto = bruto.trim();
+    if bruto.is_empty() || bruto.len() > MAX_URL_LEN {
+        return Err(Recusa::Invalido("vazio ou grande demais"));
+    }
+    if !bruto.chars().all(|c| c.is_ascii_graphic()) || bruto.contains('\\') {
+        return Err(Recusa::Invalido("tem espaço, controle ou barra invertida"));
+    }
+    let (esquema, resto) = bruto
+        .split_once("://")
+        .ok_or(Recusa::Invalido("só http e https"))?;
+    let esquema = esquema.to_ascii_lowercase();
+    if esquema != "http" && esquema != "https" {
+        return Err(Recusa::Invalido("só http e https"));
+    }
+    let fim = resto.find(['/', '?', '#']).unwrap_or(resto.len());
+    let (autoridade, depois) = resto.split_at(fim);
+    if autoridade.contains('@') {
+        return Err(Recusa::Invalido("endereço com usuário e senha"));
+    }
+    let host = separar_host(autoridade).map_err(Recusa::Invalido)?;
+    let host = host.to_ascii_lowercase();
+    let host = host.strip_suffix('.').unwrap_or(&host).to_string();
+    if host.contains(':') {
+        host.parse::<std::net::Ipv6Addr>()
+            .map_err(|_| Recusa::Invalido("endereço IPv6 inválido"))?;
+    } else if !host_valido(&host) {
+        return Err(Recusa::Invalido("servidor inválido"));
+    } else if numerico_disfarcado(&host) {
+        return Err(Recusa::Invalido("endereço numérico fora do padrão"));
+    }
+    let autoridade = autoridade.to_ascii_lowercase();
+    Ok(Alvo {
+        url: format!("{esquema}://{autoridade}{depois}"),
+        host,
+    })
+}
+
+/// `localhost`, endereços do próprio computador, da rede local e nomes locais.
+pub(crate) fn e_rede_local(host: &str) -> bool {
+    if host == "localhost"
+        || host.ends_with(".localhost")
+        || host.ends_with(".local")
+        || host.ends_with(".internal")
+        || host.ends_with(".lan")
+        || host.ends_with(".home.arpa")
+    {
+        return true;
+    }
+    host.parse::<std::net::IpAddr>()
+        .ok()
+        .is_some_and(crate::net::is_private_or_special_ip)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub(crate) struct WebLinkConfig {
+    pub ligado: bool,
+    pub dominios: Vec<String>,
+    pub bloqueios: Vec<String>,
+    pub radar_ignorar: Vec<String>,
+}
+
+impl WebLinkConfig {
+    pub fn na_lista(&self, host: &str) -> bool {
+        let host = host.trim().to_ascii_lowercase();
+        self.dominios.iter().any(|d| {
+            let d = d.trim().trim_start_matches("*.").to_ascii_lowercase();
+            !d.is_empty() && (host == d || host.ends_with(&format!(".{d}")))
+        })
+    }
+}
+
+pub(crate) fn carregar_web_link_config() -> WebLinkConfig {
+    let path = crate::platform::config_dir().join("navegacao-web.json");
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|s| serde_json::from_str::<WebLinkConfig>(&s).ok())
+        .unwrap_or_default()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClasseFonte {
+    Publica,
+    Autorizada,
+    #[allow(dead_code)]
+    Desconhecida,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Perfil {
+    Pessoal,
+    Isolado,
+    SemCredenciais,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Decisao {
+    Ler { perfil: Perfil },
+    Adiar { motivo: String },
+    Bloquear { motivo: String },
+}
+
+fn bloqueado(host: &str, bloqueios: &[String]) -> bool {
+    bloqueios
+        .iter()
+        .map(|b| b.trim().trim_start_matches("*.").to_ascii_lowercase())
+        .filter(|b| !b.is_empty())
+        .any(|b| host == b || host.ends_with(&format!(".{b}")))
+}
+
+fn dominio_registravel(host: &str) -> String {
+    if host.parse::<std::net::IpAddr>().is_ok() || !host.contains('.') {
+        return host.to_string();
+    }
+    let rotulos: Vec<&str> = host.split('.').collect();
+    let n = rotulos.len();
+    let composto = n >= 3 && rotulos[n - 1].len() == 2 && SEGUNDO_NIVEL.contains(&rotulos[n - 2]);
+    let tamanho = if composto { 3 } else { 2 };
+    rotulos[n.saturating_sub(tamanho)..].join(".")
+}
+
+fn mesmo_dominio(a: &str, b: &str) -> bool {
+    a == b || dominio_registravel(a) == dominio_registravel(b)
+}
+
+pub(crate) fn decidir_acesso(
+    url: &str,
+    classe: ClasseFonte,
+    na_lista: bool,
+    bloqueios: &[String],
+    isolamento_disponivel: bool,
+    cadeia_redirecionamento: &[String],
+) -> Decisao {
+    let inicial = match analisar_url(url) {
+        Ok(a) => a,
+        Err(r) => {
+            return Decisao::Bloquear {
+                motivo: r.explicacao(),
+            }
+        }
+    };
+    let mut hosts = vec![inicial.host.clone()];
+    for destino in cadeia_redirecionamento {
+        match analisar_url(destino) {
+            Ok(a) => hosts.push(a.host),
+            Err(r) => {
+                return Decisao::Bloquear {
+                    motivo: format!("redirecionamento recusado: {}", r.explicacao()),
+                }
+            }
+        }
+    }
+    for host in &hosts {
+        if e_rede_local(host) {
+            return Decisao::Bloquear {
+                motivo: format!("\"{host}\" é rede local ou do próprio computador"),
+            };
+        }
+        if bloqueado(host, bloqueios) {
+            return Decisao::Bloquear {
+                motivo: format!("\"{host}\" está na lista de bloqueios"),
+            };
+        }
+    }
+
+    if classe == ClasseFonte::Autorizada && na_lista {
+        let base = &inicial.host;
+        if let Some(outro) = hosts.iter().skip(1).find(|h| !mesmo_dominio(base, h)) {
+            return Decisao::Bloquear {
+                motivo: format!(
+                    "site autorizado redirecionou para \"{outro}\", outro domínio; o perfil pessoal não vai para outro domínio"
+                ),
+            };
+        }
+        return Decisao::Ler {
+            perfil: Perfil::Pessoal,
+        };
+    }
+
+    match classe {
+        ClasseFonte::Publica => Decisao::Ler {
+            perfil: Perfil::SemCredenciais,
+        },
+        ClasseFonte::Autorizada | ClasseFonte::Desconhecida => {
+            if isolamento_disponivel {
+                Decisao::Ler {
+                    perfil: Perfil::Isolado,
+                }
+            } else {
+                Decisao::Adiar {
+                    motivo: "sem ambiente isolado: a leitura espera e o perfil pessoal não é usado"
+                        .into(),
+                }
+            }
+        }
+    }
+}
+
 /// Clique do dono num aviso: abre qualquer site público no navegador dele, dentro ou fora da lista.
 /// A chave geral, a rede local e os bloqueios continuam valendo.
-fn url_externa_para_abrir(
-    target: &str,
-    cfg: &crate::web::autorizacao::Config,
-) -> Result<String, String> {
-    use crate::web::radar::{decidir_acesso, ClasseFonte, Decisao};
+fn url_externa_para_abrir(target: &str, cfg: &WebLinkConfig) -> Result<String, String> {
     if !cfg.ligado {
         return Err("Navegação web desligada nos Ajustes. Nada foi aberto.".to_string());
     }
-    let alvo = crate::web::autorizacao::analisar_url(target)
-        .map_err(|r| format!("{}. Nada foi aberto.", r.explicacao()))?;
+    let alvo = analisar_url(target).map_err(|r| format!("{}. Nada foi aberto.", r.explicacao()))?;
     match decidir_acesso(
         &alvo.url,
         ClasseFonte::Publica,
@@ -2760,7 +3033,7 @@ pub async fn prepared_actions_execute(
         }
         PreparedPayload::InspectTarget { target, route } => {
             if route == "external_url" {
-                let cfg = crate::web::autorizacao::carregar_de(&crate::web::autorizacao::arquivo());
+                let cfg = carregar_web_link_config();
                 match url_externa_para_abrir(&target, &cfg) {
                     Ok(url) => {
                         crate::platform::open_url(&url);
@@ -3143,7 +3416,7 @@ mod tests {
 
     #[test]
     fn url_externa_abre_site_publico_e_recusa_rede_local_bloqueio_e_endereco_invalido() {
-        let cfg = crate::web::autorizacao::Config {
+        let cfg = WebLinkConfig {
             ligado: true,
             dominios: vec!["lista.test".to_string()],
             bloqueios: vec!["bloqueado.test".to_string()],
@@ -3154,7 +3427,7 @@ mod tests {
         assert!(url_externa_para_abrir("https://lista.test/", &cfg).is_ok());
 
         // Chave geral desligada recusa até um site da lista.
-        let desligado = crate::web::autorizacao::Config {
+        let desligado = WebLinkConfig {
             ligado: false,
             dominios: vec!["lista.test".to_string()],
             ..Default::default()

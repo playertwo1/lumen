@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! AP02 "Radar": o núcleo puro de pesquisa e acompanhamento de mudanças na internet. Sem E/S, sem
 //! navegador, sem modelo e sem agendador: recebe leituras já feitas e devolve decisões. Quem lê a página,
 //! guarda a referência e chama o modelo fica para as fatias seguintes (spec
@@ -6,7 +7,20 @@
 use std::collections::BTreeMap;
 use std::net::IpAddr;
 
-use super::autorizacao::{analisar_url, e_rede_local, Config};
+use crate::prepared_actions::{analisar_url, e_rede_local, WebLinkConfig as Config};
+
+pub fn ler_para_radar(
+    _url: &str,
+    _trecho: Option<&str>,
+    _bloqueios: &[String],
+) -> (Decisao, Leitura) {
+    (
+        Decisao::Adiar {
+            motivo: "Navegação web removida na F2.".into(),
+        },
+        Leitura::ForaDoEscopo,
+    )
+}
 
 /// Quantos caracteres uma consulta à pesquisa pode ter.
 #[allow(dead_code)] // AP02.6/AP02.7: pesquisa proativa

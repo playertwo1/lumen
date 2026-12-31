@@ -180,11 +180,11 @@ test("SettingsSearch - SETTINGS_ENTRIES integrity and completeness", () => {
   }
 });
 
-test("SettingsSearch - PAGE_SEARCH_META covers all 32 PageIds with zero raw dotted keys or Mac-only strings", () => {
+test("SettingsSearch - PAGE_SEARCH_META covers all 30 PageIds with zero raw dotted keys or Mac-only strings", () => {
   const allIds = ALL_PAGES.map((p) => p.id).sort();
   const metaIds = Object.keys(PAGE_SEARCH_META).sort();
   assert.deepEqual(metaIds, allIds, "PAGE_SEARCH_META must cover every PageId");
-  assert.equal(allIds.length, 32, "Hub defines 32 pages");
+  assert.equal(allIds.length, 30, "Hub defines 30 pages");
 
   const forbiddenMacStrings = [
     "Launch at Mac startup",
@@ -339,8 +339,6 @@ test("SettingsSearch - all 11 previously omitted pages are discoverable in both 
     ["vigia", "vigia"],
     ["rotinas", "rotinas"],
     ["ajudantes", "ajudantes"],
-    ["computador", "computador"],
-    ["navegacaoWeb", "navegacao"],
     ["clima", "clima"],
     ["actionCards", "cartoes de acao"],
     ["shortcuts", "atalhos"],
@@ -391,13 +389,13 @@ test("SettingsSearch - pilot filtering hides unavailable pages and includes Wind
   const windowsEntries = buildSettingsEntries("windows");
   assert.ok(windowsEntries.some((e) => e.id === "general.vitals"));
 
-  // Windows without pilot hides actionCards, with pilot includes all 31 pages.
-  assert.equal(winNoPilot.size, 30);
+  // Windows without pilot hides actionCards, with pilot includes all 29 pages.
+  assert.equal(winNoPilot.size, 28);
   assert.ok(!winNoPilot.has("actionCards"));
   const winPilot = new Set(
     visibleSearchPages("windows", true).map((p) => p.id),
   );
-  assert.equal(winPilot.size, 31);
+  assert.equal(winPilot.size, 29);
   assert.ok(winPilot.has("actionCards"));
 });
 
@@ -2064,73 +2062,6 @@ test("SettingsSearch - every section in PAGE_SEARCH_META resolves to a rendered 
         document.activeElement,
         el,
         `${anchorId} must receive keyboard focus`,
-      );
-    }
-
-    // 2. Diagnostic redraw preservation: computador.control and navegacaoWeb.browser
-    // keep .hub-card-glowing and focus when diagnostico() resolves after initial mount.
-    for (const [query, pageId, anchorId, setDeferred] of [
-      [
-        "PC control",
-        "computador",
-        "computador.control",
-        (p) => (deferredComputadorDiag = p),
-      ],
-      [
-        "Web browsing",
-        "navegacaoWeb",
-        "navegacaoWeb.browser",
-        (p) => (deferredWebDiag = p),
-      ],
-    ]) {
-      let resolveDiag;
-      setDeferred(
-        new Promise((res) => {
-          resolveDiag = res;
-        }),
-      );
-      trigger.fire("click");
-      const scrim = await waitFor(
-        () => document.body.querySelector(".hub-palette-scrim"),
-        `palette open for "${query}"`,
-      );
-      const input = scrim.querySelector(".hub-palette-input");
-      input.value = query;
-      input.fire("input");
-      const settingRow = await waitFor(() => {
-        const rows = scrim.querySelectorAll(".hub-palette-row");
-        if (rows.length === 0) return null;
-        return (
-          rows.find(
-            (r) =>
-              (r.querySelector(".hub-palette-row-title")?.textContent ?? "") ===
-                query &&
-              (r.querySelector(".hub-palette-row-subtitle")?.textContent ??
-                "") === query,
-          ) ?? rows[rows.length - 1]
-        );
-      }, `palette setting row "${query}"`);
-      settingRow.fire("click");
-
-      const el = await waitFor(() => {
-        if (hub.current() !== pageId) return null;
-        const panel = root.querySelector("#hub-main");
-        const found = panel?.querySelector(`[data-anchor="${anchorId}"]`);
-        return found?.classList.contains("hub-card-glowing") ? found : null;
-      }, `glowing anchor ${anchorId} before diagnostico`);
-      assert.equal(document.activeElement, el);
-
-      // Now let diagnostico() resolve and redraw inner cards.
-      resolveDiag();
-      await new Promise((r) => setTimeout(r, 20));
-      assert.ok(
-        el.classList.contains("hub-card-glowing"),
-        `${anchorId} must keep .hub-card-glowing across diagnostico redraw`,
-      );
-      assert.equal(
-        document.activeElement,
-        el,
-        `${anchorId} must keep focus across diagnostico redraw`,
       );
     }
 

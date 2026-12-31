@@ -293,7 +293,7 @@ fn radar_source_label(url: &str) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
-    if let Ok(alvo) = crate::web::autorizacao::analisar_url(trimmed) {
+    if let Ok(alvo) = crate::prepared_actions::analisar_url(trimmed) {
         let host = short(&alvo.host, 80);
         if !host.is_empty() {
             return Some(host);
@@ -687,7 +687,7 @@ fn push_radar_prepared_actions(
     let tema_s = short(tema, 80);
     let src_label = primary_url.and_then(radar_source_label);
     let consulta = (!tema_s.is_empty())
-        .then(|| crate::web::radar::montar_consulta(&tema_s, termos_privados).ok())
+        .then(|| super::web_radar::montar_consulta(&tema_s, termos_privados).ok())
         .flatten();
     let card_title = if tema_s.is_empty() {
         "Revisar mudança detectada pelo radar".to_string()
@@ -723,7 +723,7 @@ fn push_radar_prepared_actions(
         policy_target: policy_target.clone(),
     });
     if let Some(url) = primary_url
-        .and_then(|u| crate::web::autorizacao::analisar_url(u).ok())
+        .and_then(|u| crate::prepared_actions::analisar_url(u).ok())
         .map(|a| a.url)
     {
         let inspect_title = if !tema_s.is_empty() {
@@ -934,7 +934,7 @@ fn prepared_actions_for_alert_targets(
                 let tema_s = short(tema, 80);
                 let src_label = source_url.as_deref().and_then(radar_source_label);
                 let max_ex = if !tema_s.is_empty()
-                    && crate::web::radar::montar_consulta(&tema_s, termos_privados).is_ok()
+                    && super::web_radar::montar_consulta(&tema_s, termos_privados).is_ok()
                 {
                     110
                 } else {

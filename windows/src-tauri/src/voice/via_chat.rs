@@ -112,6 +112,7 @@ pub fn final_utterance(text: impl Into<String>, destination: VoiceDestination) -
 }
 
 /// Como envolver o texto quando a rota encaminha o pedido ao chat.
+#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromptWrapper {
     /// Texto falado direto (wake word / tecla de comando).
@@ -124,9 +125,7 @@ pub enum PromptWrapper {
 
 pub fn aplicar_wrapper(prompt: &str, wrapper: PromptWrapper) -> String {
     match wrapper {
-        PromptWrapper::Direto => prompt.to_string(),
-        PromptWrapper::Pc { todos_apps } => crate::flow::agente::mensagem_pc(todos_apps, prompt),
-        PromptWrapper::Web => crate::flow::agente::mensagem_web(prompt),
+        PromptWrapper::Direto | PromptWrapper::Pc { .. } | PromptWrapper::Web => prompt.to_string(),
     }
 }
 
@@ -858,7 +857,7 @@ mod tests {
             panic!("esperava EnviarChat");
         };
         assert_eq!(t1, 1);
-        assert!(prompt.starts_with("No PC: crie uma tarefa amanhã às 14h"));
+        assert_eq!(prompt, "crie uma tarefa amanhã às 14h");
 
         let web_utt = final_utterance("pesquise previsão do tempo", VoiceDestination::Navigate);
         let AcaoVoz::EnviarChat {
@@ -869,7 +868,7 @@ mod tests {
             panic!("esperava EnviarChat para Navigate");
         };
         assert!(t2 > t1);
-        assert!(prompt.starts_with("Na web: pesquise previsão do tempo"));
+        assert_eq!(prompt, "pesquise previsão do tempo");
 
         // Resposta tardia do turno 1 é descartada após o turno 2 substituí-lo.
         let late = finalizar_resposta_turno(
@@ -1092,7 +1091,6 @@ mod tests {
                     prompt.contains("pesquise telas AMOLED + filtro: apenas de hoje"),
                     "prompt não preservou effective_intent: {prompt}"
                 );
-                assert!(prompt.starts_with("No PC: "));
             }
             other => panic!("esperava EnviarChat refinado, veio {other:?}"),
         }
@@ -1119,7 +1117,6 @@ mod tests {
                     ),
                     "prompt ExternalAppPlan não preservou effective_intent: {prompt}"
                 );
-                assert!(prompt.starts_with("Na web: "));
             }
             other => panic!("esperava EnviarChat refinado para ExternalAppPlan, veio {other:?}"),
         }
