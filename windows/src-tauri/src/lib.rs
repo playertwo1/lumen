@@ -78,7 +78,6 @@ mod phone_link;
 mod pipe;
 mod platform;
 mod prepared_actions;
-mod quicklinks;
 mod recap;
 mod repos_config;
 mod sealed_store;
@@ -1743,10 +1742,6 @@ pub fn run() {
             hub_sidebar_counts,
             list_monitors,
             open_url,
-            quicklinks::list_quicklinks,
-            quicklinks::save_quicklink,
-            quicklinks::delete_quicklink,
-            quicklinks::open_quicklink,
             open_gitlab,
             open_gitlab_url,
             open_gitea,

@@ -86,10 +86,6 @@ export const FLOW_PAGE_RENDERERS: Partial<Record<PageId, FlowPageRenderer>> = {
     () => import("./pages/clima"),
     (m) => m.climaPage,
   ),
-  quicklinks: lazy(
-    () => import("./pages/quicklinks"),
-    (m) => m.quicklinksPage,
-  ),
   onboarding: lazy(
     () => import("./pages/onboarding"),
     (m) => m.onboardingPage,

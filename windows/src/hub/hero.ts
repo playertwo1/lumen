@@ -808,10 +808,6 @@ export const THEMES: Record<string, Theme> = {
     color: "#F5A524",
     cast: hexCast(),
   },
-  quicklinks: {
-    color: "#E99A3D",
-    cast: hexCast(),
-  },
 };
 
 /** The band itself: title, line, actions, and the Mochis. */
