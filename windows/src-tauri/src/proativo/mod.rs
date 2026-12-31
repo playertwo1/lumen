@@ -317,10 +317,8 @@ fn conversas_da_pauta_with_state_and_policy(
         .collect()
 }
 
-/// Se o horário de silêncio AP05 configurado pelo dono vale agora (fonte única em `SILENCIO`).
-pub(crate) fn is_quiet_now() -> bool {
-    silencio::em_horario_no_app(SystemClock.now_ms())
-}
+/// Se o horário de silêncio AP05 configurado pelo dono vale agora (fonte única em `crate::avisos::silencio`).
+pub(crate) use crate::avisos::is_quiet_now;
 
 /// Detalhe estruturado em memória de uma promessa em aberto para briefings de reunião (zero PII em log/disco).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -3282,7 +3280,7 @@ mod tests {
             ("dose", include_str!("dose.rs")),
             ("estado", include_str!("estado.rs")),
             ("missao", include_str!("missao.rs")),
-            ("memoria", include_str!("memoria.rs")),
+            ("memoria", include_str!("../memoria/mod.rs")),
             ("canais", include_str!("canais.rs")),
             ("proposta", include_str!("proposta.rs")),
             ("escolha", include_str!("../cotas/escolha.rs")),
@@ -3292,7 +3290,7 @@ mod tests {
             ("politica", include_str!("politica.rs")),
             ("promessa", include_str!("promessa.rs")),
             ("permissoes", include_str!("permissoes.rs")),
-            ("silencio", include_str!("silencio.rs")),
+            ("silencio", include_str!("../avisos/silencio.rs")),
             ("sugestao", include_str!("sugestao.rs")),
         ] {
             let code = src.split("#[cfg(test)]").next().unwrap();

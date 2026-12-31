@@ -28,7 +28,7 @@ use super::motor::{day_string, Released};
 use super::permissoes;
 use super::politica::{self, AlertType, Outcome, PolicyState};
 use super::silencio::{self, Prioridade, PREFIXO_PROATIVO, PREFIXO_VIGIA};
-use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
+use crate::tasks::model::TODO_TIME_ZONE;
 use crate::vigia::estado::{Pend, What};
 
 const ZONE: &str = TODO_TIME_ZONE;
@@ -91,30 +91,12 @@ pub(crate) fn situacao_atual(agora_ms: i64) -> canais::Situacao {
     )
 }
 
-/// Superfície escolhida para entregar um aviso (no máximo uma por ciclo, sem duplicar).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Surface {
-    Island,
-    SelfChat,
-    Toast,
-}
-
-impl Surface {
-    /// Superfícies desktop interativas onde o dono pode clicar no aviso (contam para pausa automática).
-    pub fn is_interactive_desktop(self) -> bool {
-        matches!(self, Surface::Island | Surface::Toast)
-    }
-}
-
-/// Quais superfícies estão disponíveis neste momento.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct SurfaceAvailability {
-    pub island_available: bool,
-    pub toast_available: bool,
-    pub self_chat_enabled: bool,
-    /// O Windows reporta tela bloqueada, tela cheia, apresentação ou "não perturbe".
-    pub os_quiet: bool,
-}
+#[cfg_attr(not(test), allow(unused_imports))]
+pub(crate) use crate::avisos::direct_surface_for_app;
+pub(crate) use crate::avisos::{availability, availability_with_os_quiet, minuto_do_dia};
+#[cfg_attr(not(test), allow(unused_imports))]
+pub use crate::avisos::{island_is_available, pick_direct_surface};
+pub use crate::avisos::{Surface, SurfaceAvailability};
 
 /// Origem do aviso na ilha: permite texto específico e abrir a página certa no Hub.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -1616,35 +1598,6 @@ pub fn is_muted(caladas: &BTreeMap<String, i64>, category: &str, now_ms: i64) ->
         .is_some_and(|&until_ms| until_ms > now_ms)
 }
 
-/// A ilha só está disponível como superfície de entrega quando a janela está visível,
-/// não minimizada e não escondida por tela cheia ou perfil "Esconder a ilha".
-pub fn island_is_available(
-    window_visible: bool,
-    window_minimized: bool,
-    fullscreen_or_profile_hidden: bool,
-) -> bool {
-    window_visible && !window_minimized && !fullscreen_or_profile_hidden
-}
-
-/// Escolhe uma única superfície para alertas diretos (tarefas e cotas), respeitando pausa,
-/// horário de silêncio e estado silencioso do Windows, evitando disparo duplicado (Ilha + Toast).
-pub fn pick_direct_surface(
-    avail: SurfaceAvailability,
-    paused: bool,
-    quiet: bool,
-) -> Option<Surface> {
-    if paused || quiet || avail.os_quiet {
-        return None;
-    }
-    if avail.island_available {
-        Some(Surface::Island)
-    } else if avail.toast_available {
-        Some(Surface::Toast)
-    } else {
-        None
-    }
-}
-
 /// Escolhe uma única superfície para `proativo`: ilha primeiro (cartão interativo), depois chat
 /// próprio, por último Windows Toast. No silêncio do Windows, superfícies desktop ficam bloqueadas.
 pub fn pick_proativo_surface(
@@ -2279,43 +2232,6 @@ fn current_caladas(app: &AppHandle) -> BTreeMap<String, i64> {
     }
 }
 
-fn availability_with_os_quiet(app: &AppHandle, os_quiet: bool) -> SurfaceAvailability {
-    let (window_visible, window_minimized) = app
-        .get_webview_window(crate::island::WINDOW_LABEL)
-        .map(|win| {
-            (
-                win.is_visible().unwrap_or(false),
-                win.is_minimized().unwrap_or(false),
-            )
-        })
-        .unwrap_or((false, false));
-    let fullscreen_hidden = app
-        .try_state::<crate::fullscreen::FullscreenControl>()
-        .is_some_and(|fc| fc.is_hidden());
-    let island_available = island_is_available(window_visible, window_minimized, fullscreen_hidden);
-    let self_chat_enabled = crate::chat_proprio::enabled();
-    let toast_available = app
-        .try_state::<crate::permission_notifications::PermissionToasts>()
-        .is_some();
-    SurfaceAvailability {
-        island_available,
-        toast_available,
-        self_chat_enabled,
-        os_quiet,
-    }
-}
-
-fn availability(app: &AppHandle) -> SurfaceAvailability {
-    availability_with_os_quiet(app, crate::avisos_windows::is_os_quiet())
-}
-
-/// Superfície única para alertas diretos (tarefas e cotas), aplicando pausa e horário de silêncio.
-pub(crate) fn direct_surface_for_app(app: &AppHandle) -> Option<Surface> {
-    let paused = crate::integrations::PAUSED.load(Ordering::Relaxed);
-    let quiet = super::is_quiet_now();
-    pick_direct_surface(availability(app), paused, quiet)
-}
-
 fn emit_island(app: &AppHandle, notice: IslandNotice) -> bool {
     app.emit_to(crate::island::WINDOW_LABEL, "proativo-aviso", notice)
         .is_ok()
@@ -2525,11 +2441,6 @@ fn confirm_island_delivery(app: &AppHandle, delivery_id: &str, outcome: IslandAc
 // AP05.3). Pausa global descarta. Os ids guardados não levam texto nem chat real.
 
 /// Minuto do dia no fuso do dono, para a janela de silêncio do núcleo.
-pub(super) fn minuto_do_dia(now_ms: i64) -> u32 {
-    let (_, _, _, hora, minuto) = local_parts_at(now_ms, ZONE);
-    (hora * 60 + minuto) as u32
-}
-
 /// Aviso do silêncio para um item do `proativo`. Id, assunto e alvo saem com hash (sem chat real no disco).
 fn aviso_proativo(aviso: &estado::Aviso, prioridade: Prioridade) -> silencio::Aviso {
     let chave = if aviso.chat_id.is_empty() {

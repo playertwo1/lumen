@@ -133,7 +133,7 @@ pub fn set_paused(app: &AppHandle, paused: bool) -> bool {
     let mut effects = TauriPauseEffects { app };
     apply_transition(
         paused,
-        |on| crate::proativo::silencio::definir_pausa_global(PauseWriteToken(()), on),
+        |on| crate::avisos::silencio::definir_pausa_global(PauseWriteToken(()), on),
         |on| crate::integrations::set_paused_from_controller(PauseWriteToken(()), on),
         &mut effects,
     )
@@ -142,8 +142,8 @@ pub fn set_paused(app: &AppHandle, paused: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::avisos::silencio::{self, Silencio};
     use crate::proativo::dose::tests::FakeClock;
-    use crate::proativo::silencio::{self, Silencio};
     use std::sync::atomic::Ordering;
 
     #[derive(Default)]
