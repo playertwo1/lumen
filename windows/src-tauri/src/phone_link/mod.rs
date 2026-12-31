@@ -595,37 +595,6 @@ async fn renew_pairing_with_revoke(
     rotate_pairing_secrets(token, store)
 }
 
-/// Encerra o pareamento do celular após restauração de backup (§9.3 / F12-06h).
-/// Reutiliza `renew_pairing_with_revoke`; falha ao revogar no servidor nunca falha a restauração.
-#[allow(dead_code)]
-pub(crate) async fn unpair_after_restore(app: &AppHandle) {
-    let Some(link) = app.try_state::<PhoneLink>() else {
-        return;
-    };
-    // Sem sala de sync não há o que encerrar (e não se cria um pareamento novo à toa).
-    if relay_client::existing_credentials(&*link.store).is_none() {
-        return;
-    }
-    let shared = {
-        let running = link.running.lock().unwrap();
-        running.as_ref().map(|r| r.shared.clone())
-    };
-    if let Some(old) = link.relay.lock().unwrap().take() {
-        old.stop();
-    }
-    let relay_url = app
-        .try_state::<Shared>()
-        .map(|s| s.settings.lock().unwrap().phone_relay_url.clone());
-    let fallback_token = Mutex::new(String::new());
-    let token_ref = shared.as_ref().map(|s| &s.token).unwrap_or(&fallback_token);
-    if let Err(err) =
-        renew_pairing_with_revoke(&link.hub, token_ref, &*link.store, relay_url.as_deref()).await
-    {
-        log::line(format!("phone link: unpair after restore skipped: {err}"));
-    }
-    link.sync_relay();
-}
-
 /// A new pairing code: the phone that had the old one is disconnected and must
 /// pair again. Revokes the prior mailbox room on the relay before generating new keys.
 #[tauri::command]

@@ -1432,35 +1432,6 @@ export class Island {
     this.ensureRunning();
   }
 
-  cloudBackup() {
-    const compass = this.engine as BotEngine & {
-      triggerCloudBackup?: (duration?: number) => void;
-    };
-    if (compass.triggerCloudBackup) compass.triggerCloudBackup();
-    else this.engine.triggerEmote("happy", 1.4);
-    this.pushCompactNotice("Backup concluído", "var(--hub-green)");
-    this.ensureRunning();
-  }
-
-  cloudBackupFailed(rawError?: string) {
-    const notice = userErrorText(
-      rawError,
-      "Falha no backup automático do Google Drive.",
-      { context: "island.googleBackupFailed" },
-    );
-    this.engine.triggerEmote("surprised", 1.4);
-    this.pushCompactNotice(
-      notice,
-      "var(--hub-red)",
-      null,
-      10_000,
-      true,
-      "alert",
-      "google-backup-failed",
-    );
-    this.ensureRunning();
-  }
-
   async refreshTasks() {
     const snap = await TasksBridge.state();
     if (!snap) return;

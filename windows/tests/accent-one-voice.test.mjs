@@ -481,11 +481,6 @@ test("island.ts compact notices and vitalsDot ban sky-blue, blue, and purple acc
   );
   assert.match(
     islandTs,
-    /pushCompactNotice\(\s*"Backup concluído",\s*"var\(--hub-green\)"/,
-    "cloudBackup must use var(--hub-green)",
-  );
-  assert.match(
-    islandTs,
     /vitalsDot\.style\.backgroundColor\s*=[\s\S]*?var\(--hub-accent\)[\s\S]*?var\(--amber\)/,
     "vitalsDot must use approved design tokens",
   );

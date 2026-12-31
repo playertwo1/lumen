@@ -1037,7 +1037,7 @@ export async function tasksPage(
   let googleAgenda: GoogleAgendaSnapshot | null = null;
   let googleEvents: GoogleCalendarEvent[] = [];
   const googleBusy = false;
-  let googleErr = "";
+  const googleErr = "";
 
   function formatCalendarTime(ev: GoogleCalendarEvent): string {
     const zone = ev.timeZone ? ` · ${ev.timeZone}` : "";
@@ -3528,24 +3528,6 @@ export async function tasksPage(
     }
   });
   const offDismiss = await onEvent<string>("task-dismiss", () => void reload());
-  const offGoogleBackup = await onEvent("google-backup-completed", () => {
-    if (disposed) return;
-    googleErr = "";
-    void refreshGoogleState();
-  });
-  const offGoogleBackupFailed = await onEvent<string>(
-    "google-backup-failed",
-    (err) => {
-      if (disposed) return;
-      googleErr = userErrorText(
-        err,
-        "Não foi possível concluir o backup automático do Google Drive.",
-        { context: "hub.tasks.googleBackupFailed" },
-      );
-      renderGooglePanel();
-      void refreshGoogleState();
-    },
-  );
   void refreshGoogleState();
   activeCleanup = () => {
     disposed = true;
@@ -3566,8 +3548,6 @@ export async function tasksPage(
     offVoice();
     offFocus();
     offDismiss();
-    offGoogleBackup();
-    offGoogleBackupFailed();
   };
   if (_ctx)
     _ctx.onLeave = () => {

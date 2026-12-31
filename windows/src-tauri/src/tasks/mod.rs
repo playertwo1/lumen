@@ -370,26 +370,6 @@ impl SyncGate {
     }
 }
 
-/// Mantém o sync pausado; ao sair de escopo, libera e acorda o ciclo.
-#[allow(dead_code)]
-pub(crate) struct SyncPause(Arc<TaskManager>);
-
-impl Drop for SyncPause {
-    fn drop(&mut self) {
-        self.0.sync_gate.resume();
-        let _ = self.0.sync_wake_tx.send(());
-    }
-}
-
-#[allow(dead_code)]
-pub(crate) async fn pause_sync_for_restore(app: &AppHandle) -> Option<SyncPause> {
-    let mgr = get(app)?;
-    let pause = SyncPause(mgr.clone());
-    // O ciclo em curso pode estar na rede: espera fora do executor assíncrono.
-    let _ = tokio::task::spawn_blocking(move || mgr.sync_gate.pause()).await;
-    Some(pause)
-}
-
 /// Executa um ciclo completo de sync v1.1 usando a mesma montagem de config/registro/stores
 /// da produção (testável sem `AppHandle`). `publish` recebe o que cada lote aplicou, sem trava
 /// presa e antes do `ack`: a memória das notas não fica atrás do disco enquanto o ciclo usa a rede.

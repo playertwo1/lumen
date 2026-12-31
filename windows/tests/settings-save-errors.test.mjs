@@ -484,11 +484,7 @@ test("googleSection guarda a credencial num bloco fechado quando a conta já est
     clientIdPreview: "0000…test",
     email: "teste@example.com",
     displayName: null,
-    weeklyBackupEnabled: false,
-    driveFolder: "Segunda Mente/Lumen-PC",
-    lastBackupAt: null,
-    lastRestoreAt: null,
-    lastBackupError: null,
+    scopes: [],
   };
   const box = googleSection(status, null).find("DETAILS")[0];
   assert.ok(box.querySelector('[data-focus-key="google-client-id"]'));
@@ -512,11 +508,7 @@ test("googleSection empty Client ID validation preserves secretInput, links aria
       clientIdPreview: null,
       email: null,
       displayName: null,
-      weeklyBackupEnabled: false,
-      driveFolder: "Segunda Mente/Lumen-PC",
-      lastBackupAt: null,
-      lastRestoreAt: null,
-      lastBackupError: null,
+      scopes: [],
     },
     null,
   );

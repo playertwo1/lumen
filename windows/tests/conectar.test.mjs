@@ -33,12 +33,6 @@ const gs = (over = {}) => ({
   email: null,
   displayName: null,
   scopes: [],
-  driveFolder: "",
-  weeklyBackupEnabled: false,
-  lastBackupAt: null,
-  lastBackupAtMs: null,
-  lastRestoreAt: null,
-  lastBackupError: null,
   ...over,
 });
 const ob = (over = {}) => ({
