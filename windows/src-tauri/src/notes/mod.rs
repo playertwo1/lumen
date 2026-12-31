@@ -13,7 +13,6 @@ pub mod default_personas;
 mod export;
 pub mod import;
 pub mod personas;
-pub mod proactive_cues;
 pub mod templates;
 pub mod wikilinks;
 
@@ -6038,7 +6037,7 @@ mod links_tests {
     }
 
     #[test]
-    fn link_todo_in_slice_sets_task_id_once_and_removes_from_post_meeting_and_pauta_cues() {
+    fn link_todo_in_slice_sets_task_id_once() {
         let event_start = 1_765_000_000_000_i64;
         let event_end = event_start + 30 * 60_000;
         let mut note = synthetic(1);
@@ -6058,22 +6057,6 @@ mod links_tests {
         let note_id = note.id.clone();
         let mut notes = vec![note];
 
-        // Antes do vínculo, aparece em `post_meeting_notes_from_slice` e em `pauta_cues_from_slice`.
-        let before_post = proactive_cues::post_meeting_notes_from_slice(
-            &notes,
-            &["sprint".into()],
-            event_start,
-            event_end,
-            false,
-            5,
-        );
-        assert_eq!(before_post.len(), 1);
-        assert_eq!(before_post[0].open_todos.len(), 1);
-        assert_eq!(
-            proactive_cues::pauta_cues_from_slice(&notes, false).len(),
-            1
-        );
-
         // Primeiro vínculo grava `task_id` e devolve a nota atualizada.
         let linked = link_todo_in_slice(&mut notes, &note_id, "todo-1", "task-99")
             .expect("primeira vinculação deve atualizar a nota");
@@ -6082,19 +6065,6 @@ mod links_tests {
         // Segunda tentativa não sobrescreve vínculo existente.
         assert!(link_todo_in_slice(&mut notes, &note_id, "todo-1", "task-100").is_none());
         assert_eq!(notes[0].todos[0].task_id.as_deref(), Some("task-99"));
-
-        // Depois do vínculo, deixa de aparecer como pendência aberta em pós-reunião e Pauta do dia.
-        let after_post = proactive_cues::post_meeting_notes_from_slice(
-            &notes,
-            &["sprint".into()],
-            event_start,
-            event_end,
-            false,
-            5,
-        );
-        assert_eq!(after_post.len(), 1);
-        assert!(after_post[0].open_todos.is_empty());
-        assert!(proactive_cues::pauta_cues_from_slice(&notes, false).is_empty());
     }
 }
 

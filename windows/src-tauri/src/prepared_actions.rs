@@ -3769,11 +3769,13 @@ mod tests {
                 "Outcome::Pulou não entra no anel de engajamento"
             );
             assert_eq!(p.skip_counts.get(&AlertType::Mail).copied(), Some(1));
-            let summary = p.outcome_summary_7d(t_exp, "America/Sao_Paulo");
-            assert_eq!(
-                summary.by_type.get(&AlertType::Mail).map(|c| c.pulou),
-                Some(1)
-            );
+            let pulou_total: u64 = p
+                .daily_rollups
+                .values()
+                .filter_map(|by_type| by_type.get(&AlertType::Mail))
+                .map(|c| c.pulou)
+                .sum();
+            assert_eq!(pulou_total, 1);
         }
 
         // Re-propor a mesma chave (sync_live_sources) não duplica o recibo expirado.
@@ -3933,7 +3935,15 @@ mod tests {
             .expect("propose before mute");
         assert_eq!(store.list(now).len(), 1);
 
-        policy.lock().unwrap().mute_chat(muted_chat, now + 1);
+        policy.lock().unwrap().rules.push(politica::Rule {
+            id: format!("mute:chat:{muted_chat}"),
+            kind: politica::RuleKind::Mute,
+            alert_type: None,
+            target_hash: Some(muted_chat.to_string()),
+            created_at_ms: now + 1,
+            until_ms: None,
+            level: None,
+        });
         assert!(store.list(now + 2).is_empty());
         assert_eq!(
             store.propose(
@@ -3951,7 +3961,7 @@ mod tests {
             .first()
             .map(|r| r.id.clone())
             .expect("mute rule");
-        policy.lock().unwrap().delete_rule(&rule_id, now + 3);
+        policy.lock().unwrap().rules.retain(|r| r.id != rule_id);
         let listed = store.list(now + 4);
         assert_eq!(listed.len(), 1);
         assert_eq!(listed[0].id, card.id);
@@ -4759,7 +4769,7 @@ mod tests {
                 );
             }
             p.rules.push(politica::Rule {
-                id: politica::AUTO_PAUSE_RULE_ID.to_string(),
+                id: "auto-pause".to_string(),
                 kind: politica::RuleKind::AutoPause,
                 alert_type: None,
                 target_hash: None,
@@ -4772,7 +4782,10 @@ mod tests {
                 .iter()
                 .any(|r| r.kind == politica::RuleKind::Backoff
                     && r.alert_type == Some(AlertType::Mail)));
-            assert!(p.is_auto_paused(t0 + 40));
+            assert!(p
+                .rules
+                .iter()
+                .any(|r| r.kind == politica::RuleKind::AutoPause && r.is_active(t0 + 40)));
         }
 
         let failed = store
@@ -4798,7 +4811,9 @@ mod tests {
                 "CardState::Failed não deve limpar RuleKind::Backoff ativo"
             );
             assert!(
-                p.is_auto_paused(t0 + 60),
+                p.rules
+                    .iter()
+                    .any(|r| r.kind == politica::RuleKind::AutoPause && r.is_active(t0 + 60)),
                 "CardState::Failed não deve limpar RuleKind::AutoPause ativo"
             );
         }
@@ -4861,17 +4876,25 @@ mod tests {
                 Some(2),
                 "propose bloqueado deve registrar Outcome::Pulou"
             );
-            let summary = p.outcome_summary_7d(t0 + 80, "America/Sao_Paulo");
-            let mail_counts = summary.by_type.get(&AlertType::Mail).expect("mail summary");
-            assert_eq!(mail_counts.mostrou, 1);
-            assert_eq!(mail_counts.pulou, 2);
-            assert_eq!(mail_counts.calou, 1);
+            let mut mostrou = 0u64;
+            let mut pulou = 0u64;
+            let mut calou = 0u64;
+            for by_type in p.daily_rollups.values() {
+                if let Some(c) = by_type.get(&AlertType::Mail) {
+                    mostrou += c.mostrou;
+                    pulou += c.pulou;
+                    calou += c.calou;
+                }
+            }
+            assert_eq!(mostrou, 1);
+            assert_eq!(pulou, 2);
+            assert_eq!(calou, 1);
         }
 
         // 4) Cartão que já foi mostrado não duplica Mostrou se a regra for removida depois.
         {
             let mut p = policy.lock().unwrap();
-            p.delete_rule("mute:mail", t0 + 90);
+            p.rules.retain(|r| r.id != "mute:mail");
         }
         let restored = store.list(t0 + 100);
         assert_eq!(restored.len(), 1);
@@ -4884,38 +4907,6 @@ mod tests {
                 .filter(|e| e.alert_type == AlertType::Mail && e.outcome == Outcome::Mostrou)
                 .count();
             assert_eq!(shown_count, 1);
-        }
-    }
-
-    #[test]
-    fn ignored_prepared_actions_across_five_local_days_trigger_auto_pause() {
-        let policy = std::sync::Arc::new(Mutex::new(politica::PolicyState::default()));
-        let store = PreparedActionStore::with_test_policy(None, policy.clone());
-        let base_day_ms = 1_700_050_000_000; // 2023-11-15 (horário estável no meio do dia)
-
-        for day in 0..politica::AUTO_PAUSE_DAYS {
-            let ts = base_day_ms + (day as i64) * politica::DAY_MS;
-            store
-                .propose(sample_spec(&format!("mail:ignored-day-{day}"), None), ts)
-                .expect("propose");
-            let listed = store.list(ts + 1_000);
-            assert!(!listed.is_empty());
-
-            let mut p = policy.lock().unwrap();
-            let triggered = p.evaluate_auto_pause(ts + 2_000, "America/Sao_Paulo");
-            if day + 1 < politica::AUTO_PAUSE_DAYS {
-                assert!(
-                    !triggered,
-                    "pausa automática não deve disparar antes de 5 dias ativos (dia {})",
-                    day + 1
-                );
-            } else {
-                assert!(
-                    triggered,
-                    "pausa automática deve disparar após 5 dias ativos com ações preparadas ignoradas"
-                );
-                assert!(p.is_auto_paused(ts + 2_000));
-            }
         }
     }
 

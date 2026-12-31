@@ -1,19 +1,17 @@
-#![allow(dead_code)] // F3b: helpers de silêncio sem chamador após remoção de proativo; poda final na F5.
-                     // AP05 · Silêncio, ensaio e retomada.
-                     //
-                     // Decide, para um aviso, se ele sai (`Entregar`), espera (`Segurar`) ou morre (`Bloquear`). As regras
-                     // de decisão são puras: as funções recebem o tempo de fora (`agora_ms`, `minuto_do_dia`) e nada lê o
-                     // relógio. O ensaio usa exatamente a mesma `decidir` da execução e não tem efeito. A persistência
-                     // (`salvar_em`, `carregar_de`) fica no fim do arquivo e é a única parte com E/S. O estado vivo
-                     // (`Silencio`) é carregado na partida (`carregar_na_partida`) e cada mudança de modo sai por um
-                     // gravador em segundo plano, sem bloquear a UI.
-                     //
-                     // Regra de ordem (fixa, ver docs/superpowers/specs/2026-12-15-ap05-silencio.md):
-                     // pausa global -> privado (não muda nada) -> resolvido/vencido -> concentração absoluta ->
-                     // janela de silêncio -> contexto de interrupção (regra do app, exceções, preferência) -> padrão.
-                     //
-                     // Aprovação pendente nunca é aceita por silêncio: `SILENCIO_APROVA` é `false` e nenhum veredito
-                     // resolve um pedido de aprovação.
+// AP05 · Silêncio, ensaio e retomada.
+//
+// Decide, para um aviso, se ele sai (`Entregar`), espera (`Segurar`) ou morre (`Bloquear`). As regras
+// de decisão são puras: as funções recebem o tempo de fora (`agora_ms`, `minuto_do_dia`) e nada lê o
+// relógio. O ensaio usa exatamente a mesma `decidir` da execução e não tem efeito. A persistência
+// (`salvar_em`, `carregar_de`) fica no fim do arquivo e é a única parte com E/S. O estado vivo
+// (`Silencio`) é carregado na partida (`carregar_na_partida`) e cada mudança de modo sai por um
+// gravador em segundo plano, sem bloquear a UI.
+//
+// Regra de ordem (fixa, ver docs/superpowers/specs/2026-12-15-ap05-silencio.md):
+// pausa global -> privado (não muda nada) -> resolvido/vencido -> concentração absoluta ->
+// janela de silêncio -> contexto de interrupção (regra do app, exceções, preferência) -> padrão.
+//
+// Aprovação pendente nunca é aceita por silêncio: nenhum veredito resolve um pedido de aprovação.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -28,24 +26,8 @@ use crate::cotas::{Clock, SystemClock};
 use crate::sealed_store::hash_id;
 use crate::tasks::model::{local_parts_at, TODO_TIME_ZONE};
 
-/// Silêncio nunca aceita um pedido de aprovação. Constante de contrato, não configurável.
-#[cfg(test)]
-pub const SILENCIO_APROVA: bool = false;
-
-/// Quantas sugestões ignoradas seguidas reduzem a frequência de avisos de baixa prioridade.
-#[cfg(test)]
-pub const IGNORADAS_PARA_REDUZIR: u32 = 3;
-
 /// Minutos num dia: janela de silêncio com horários fora dessa faixa é ignorada.
 const MINUTOS_DO_DIA: u32 = 1440;
-
-/// Prefixo do id de cada origem no mesmo arquivo. Assim cada entrega libera só os seus retidos.
-pub const PREFIXO_PROATIVO: &str = "pro:";
-#[allow(dead_code)]
-pub const PREFIXO_VIGIA: &str = "vig:";
-
-/// Teto de avisos retidos. Passando disso, sai o mais antigo.
-pub(crate) const MAX_RETIDOS: usize = 200;
 
 /// Prazo máximo que o dono pode pedir para uma concentração absoluta.
 pub const CONCENTRACAO_MAX_MS: i64 = 24 * 3_600_000;
@@ -110,19 +92,6 @@ pub struct Aviso {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Contexto {
     Normal,
-    Reuniao,
-    Foco,
-    Jogo,
-    Apresentacao,
-    Programacao,
-    CompartilhandoTela,
-}
-
-/// Regra explícita do dono para um contexto. Prevalece sobre a preferência inferida.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RegraApp {
-    pub contexto: Contexto,
-    pub permite: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -132,9 +101,6 @@ pub struct Modos {
     pub pausa_global: bool,
     pub silencio_inicio_min: Option<u32>,
     pub silencio_fim_min: Option<u32>,
-    /// Assuntos críticos que o dono permitiu interromper.
-    pub excecoes_criticas: Vec<String>,
-    pub regra_do_app: Option<RegraApp>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -142,20 +108,6 @@ pub enum Veredito {
     Entregar { canais: Vec<Canal> },
     Segurar { motivo: String },
     Bloquear { motivo: String },
-}
-
-/// Um grupo por assunto (id opaco), com a maior prioridade do grupo.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Grupo {
-    pub assunto: String,
-    pub avisos: Vec<String>,
-    pub prioridade: Prioridade,
-}
-
-#[cfg(test)]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FrequenciaSugestoes {
-    pub ignoradas_seguidas: u32,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -186,40 +138,10 @@ pub fn canais_padrao(prioridade: Prioridade) -> Vec<Canal> {
     }
 }
 
-/// Contextos em que o dono pode estar sendo interrompido.
-fn e_contexto_de_interrupcao(contexto: Contexto) -> bool {
-    matches!(
-        contexto,
-        Contexto::Reuniao
-            | Contexto::Foco
-            | Contexto::Jogo
-            | Contexto::Apresentacao
-            | Contexto::CompartilhandoTela
-    )
-}
-
 fn concentracao_ativa(modos: &Modos, agora_ms: i64) -> bool {
     modos
         .concentracao_absoluta_ate_ms
         .is_some_and(|ate| agora_ms < ate)
-}
-
-/// Os retidos só saem quando não há pausa global, retenção por prazo (concentração ou horário
-/// de silêncio) nem contexto de interrupção ativo no instante atual.
-fn aberto(modos: &Modos, contexto: Contexto, agora_ms: i64) -> bool {
-    if e_contexto_de_interrupcao(contexto) {
-        return false;
-    }
-    let minuto = super::minuto_do_dia(agora_ms);
-    !modos.pausa_global && proximo_fim_do_segurar(modos, agora_ms, minuto).is_none()
-}
-
-/// Instante em que a retenção por prazo termina: o fim da concentração ou o início do minuto em
-/// que a janela de silêncio fecha, o que vier por último. `None` quando nada segura por prazo.
-/// Pausa global e modo privado não têm instante: saem quando o dono os muda, e o tick seguinte
-/// (até 60 s) libera. `aberto` é `true` exatamente a partir deste instante.
-pub fn proximo_fim_do_segurar(modos: &Modos, agora_ms: i64, minuto_do_dia: u32) -> Option<i64> {
-    fim_da_retencao(modos, agora_ms, minuto_do_dia).map(|(ms, _)| ms)
 }
 
 /// Janela de silêncio em minutos do dia. Pode cruzar a meia-noite (22h às 7h). Início igual ao fim
@@ -263,12 +185,6 @@ fn nome_prioridade(prioridade: Prioridade) -> &'static str {
 fn nome_contexto(contexto: Contexto) -> &'static str {
     match contexto {
         Contexto::Normal => "uso normal",
-        Contexto::Reuniao => "reunião",
-        Contexto::Foco => "foco",
-        Contexto::Jogo => "jogo",
-        Contexto::Apresentacao => "apresentação",
-        Contexto::Programacao => "programação",
-        Contexto::CompartilhandoTela => "compartilhamento de tela",
     }
 }
 
@@ -286,11 +202,11 @@ fn lista_canais(canais: &[Canal]) -> String {
 /// distinto de concentração e de pausa. `reduzir_frequencia` não entra aqui de propósito.
 pub fn decidir(
     aviso: &Aviso,
-    contexto: Contexto,
+    _contexto: Contexto,
     modos: &Modos,
     agora_ms: i64,
     minuto_do_dia: u32,
-    preferencia_inferida_permite: Option<bool>,
+    _preferencia_inferida_permite: Option<bool>,
 ) -> Veredito {
     // 1. Pausa global vale para todos, inclusive crítico.
     if modos.pausa_global {
@@ -321,96 +237,10 @@ pub fn decidir(
             motivo: "horário de silêncio".into(),
         };
     }
-    // 6. Contextos de interrupção. "Interromper" aqui é tocar som ou toast; a ilha é passiva.
-    if e_contexto_de_interrupcao(contexto) {
-        if let Some(regra) = modos.regra_do_app.filter(|r| r.contexto == contexto) {
-            return if !regra.permite {
-                Veredito::Segurar {
-                    motivo: format!("regra do app: {} não permite", nome_contexto(contexto)),
-                }
-            } else if aviso.prioridade == Prioridade::Informativa {
-                Veredito::Entregar {
-                    canais: vec![Canal::Resumo],
-                }
-            } else {
-                Veredito::Entregar {
-                    canais: vec![Canal::Ilha],
-                }
-            };
-        }
-        let assunto_aviso = normalizar_assunto(&aviso.assunto);
-        let excecao = modos
-            .excecoes_criticas
-            .iter()
-            .any(|a| normalizar_assunto(a) == assunto_aviso);
-        return match aviso.prioridade {
-            Prioridade::Critica if excecao => Veredito::Entregar {
-                canais: canais_padrao(Prioridade::Critica),
-            },
-            Prioridade::Alta if preferencia_inferida_permite == Some(true) => Veredito::Entregar {
-                canais: vec![Canal::Ilha],
-            },
-            Prioridade::Informativa => Veredito::Entregar {
-                canais: vec![Canal::Resumo],
-            },
-            _ => Veredito::Segurar {
-                motivo: format!(
-                    "prioridade {} em {}",
-                    nome_prioridade(aviso.prioridade),
-                    nome_contexto(contexto)
-                ),
-            },
-        };
-    }
-    // 7. Uso normal e programação seguem a tabela da prioridade.
+    // 6. Uso normal segue a tabela da prioridade.
     Veredito::Entregar {
         canais: canais_padrao(aviso.prioridade),
     }
-}
-
-/// Ao expirar um período, descarta resolvidos e vencidos, agrupa por assunto e ordena:
-/// maior prioridade primeiro, depois a criação mais antiga. Cada grupo sai uma vez.
-pub fn liberar(retidos: &[Aviso], agora_ms: i64) -> Vec<Grupo> {
-    let mut validos: Vec<&Aviso> = retidos.iter().filter(|a| vigente(a, agora_ms)).collect();
-    validos.sort_by(|a, b| {
-        a.prioridade
-            .cmp(&b.prioridade)
-            .then(a.criado_ms.cmp(&b.criado_ms))
-            .then(a.id.cmp(&b.id))
-    });
-    let mut grupos: Vec<(String, Grupo)> = Vec::new();
-    for aviso in validos {
-        let chave = normalizar_assunto(&aviso.assunto);
-        // Como a lista já está em ordem de prioridade, o primeiro aviso de cada assunto é o maior.
-        match grupos.iter_mut().find(|(k, _)| *k == chave) {
-            Some((_, grupo)) => {
-                if e_hash_de_assunto(&grupo.assunto) && !e_hash_de_assunto(&aviso.assunto) {
-                    grupo.assunto = aviso.assunto.clone();
-                }
-                grupo.avisos.push(aviso.id.clone());
-            }
-            None => grupos.push((
-                chave,
-                Grupo {
-                    assunto: aviso.assunto.clone(),
-                    avisos: vec![aviso.id.clone()],
-                    prioridade: aviso.prioridade,
-                },
-            )),
-        }
-    }
-    grupos.into_iter().map(|(_, g)| g).collect()
-}
-
-/// Ignorar sugestões reduz a frequência só para prioridades baixas. Crítica e alta nunca.
-/// Não altera `decidir`: é um sinal para o chamador, que não substitui regra explícita.
-#[cfg(test)]
-pub fn reduzir_frequencia(f: &FrequenciaSugestoes, prioridade: Prioridade) -> bool {
-    f.ignoradas_seguidas >= IGNORADAS_PARA_REDUZIR
-        && matches!(
-            prioridade,
-            Prioridade::Baixa | Prioridade::Informativa | Prioridade::Media
-        )
 }
 
 /// Ensaia cada evento com a mesma `decidir` da execução. Não grava, não envia, não muda `ensaio`.
@@ -462,130 +292,6 @@ fn explicar(veredito: &Veredito, aviso: &Aviso, contexto: Contexto) -> (String, 
             format!("sairia por {}", lista_canais(&padrao)),
         ),
     }
-}
-
-/// Uma prévia só vale para a versão da regra em que foi feita.
-#[cfg(test)]
-pub fn previa_valida(previa_versao: u64, versao_regra_atual: u64) -> bool {
-    previa_versao == versao_regra_atual
-}
-
-/// Ao voltar da suspensão do Windows, só libera o que ainda é válido. Não libera nada se a pausa
-/// global, a concentração absoluta, o horário de silêncio ou um contexto de interrupção continuam
-/// valendo; o chamador mantém os retidos.
-#[cfg(test)]
-pub fn retorno_do_windows(
-    retidos: &[Aviso],
-    modos: &Modos,
-    contexto: Contexto,
-    agora_ms: i64,
-) -> Vec<Grupo> {
-    if !aberto(modos, contexto, agora_ms) {
-        return Vec::new();
-    }
-    liberar(retidos, agora_ms)
-}
-
-/// Item liberado por `triar` junto com os canais permitidos por `decidir`.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Entregavel<T> {
-    pub item: T,
-    pub canais: Vec<Canal>,
-}
-
-/// Resultado de `triar`: o que sai agora (com seus canais permitidos) e o que a concentração ou o
-/// contexto segura. O resto é descartado.
-#[derive(Debug)]
-pub struct Triagem<T> {
-    pub entregar: Vec<Entregavel<T>>,
-    pub retidos: Vec<Aviso>,
-}
-
-/// Classifica o contexto atual a partir dos sinais do Windows e da janela ativa (puro, sem disco nem log).
-pub fn detectar_contexto(
-    os_ocupado: Option<&str>,
-    app_ativo: Option<&str>,
-    titulo_ativo: Option<&str>,
-) -> Contexto {
-    if os_ocupado == Some("apresentacao") {
-        return Contexto::Apresentacao;
-    }
-    if os_ocupado == Some("nao-perturbe") {
-        return Contexto::Foco;
-    }
-    let app = app_ativo.unwrap_or("").trim().to_ascii_lowercase();
-    let titulo = titulo_ativo.unwrap_or("").trim().to_ascii_lowercase();
-    if titulo.contains("compartilhando tela")
-        || titulo.contains("screen sharing")
-        || titulo.contains("sharing your screen")
-        || titulo.contains("apresentando")
-    {
-        return Contexto::CompartilhandoTela;
-    }
-    let em_reuniao = matches!(
-        app.as_str(),
-        "teams" | "ms-teams" | "msteams" | "zoom" | "webex" | "ciscowebex" | "skype"
-    ) || titulo.contains("google meet")
-        || titulo.contains("microsoft teams")
-        || titulo.contains("zoom meeting")
-        || (app == "discord" && (titulo.contains("chamada") || titulo.contains("voice")));
-    if em_reuniao {
-        return Contexto::Reuniao;
-    }
-    if os_ocupado == Some("tela-cheia") {
-        return Contexto::Jogo;
-    }
-    if matches!(
-        app.as_str(),
-        "code"
-            | "cursor"
-            | "windsurf"
-            | "idea64"
-            | "rustrover"
-            | "devenv"
-            | "zed"
-            | "nvim"
-            | "vim"
-            | "windowsterminal"
-            | "wt"
-    ) {
-        return Contexto::Programacao;
-    }
-    Contexto::Normal
-}
-
-/// Lê os sinais locais sob demanda (sem timer e sem gravar texto) para classificar o contexto atual.
-pub fn contexto_atual() -> Contexto {
-    let os_ocupado = crate::avisos::os_quiet::ocupado();
-    let (programa, _) = crate::flow::os::foreground_target();
-    let app = programa.as_ref().map(|(id, _)| id.as_str());
-    detectar_contexto(os_ocupado, app, None)
-}
-
-/// Passa um lote pela mesma `decidir` da execução, com o contexto de interrupção atual e a
-/// preferência inferida local por item. `Entregar` sai; `Segurar` vira aviso retido; `Bloquear`
-/// (pausa global, resolvido ou vencido) some. Sem modo ativo em contexto normal, tudo sai.
-pub fn triar<T>(
-    itens: Vec<T>,
-    contexto: Contexto,
-    modos: &Modos,
-    agora_ms: i64,
-    minuto_do_dia: u32,
-    como_aviso: impl Fn(&T) -> Aviso,
-    preferencia: impl Fn(&T) -> Option<bool>,
-) -> Triagem<T> {
-    let mut entregar = Vec::new();
-    let mut retidos = Vec::new();
-    for item in itens {
-        let aviso = como_aviso(&item);
-        let pref = preferencia(&item);
-        match decidir(&aviso, contexto, modos, agora_ms, minuto_do_dia, pref) {
-            Veredito::Entregar { canais } => entregar.push(Entregavel { item, canais }),
-            Veredito::Segurar { .. } => retidos.push(aviso),
-            Veredito::Bloquear { .. } => {}
-        }
-    }
-    Triagem { entregar, retidos }
 }
 
 // ── Persistência: silêncio sobrevive ao reinício ─────────────────────────────
@@ -778,7 +484,6 @@ pub fn carregar_de(dir: &Path, relogio: &dyn Clock) -> EstadoSilencio {
         pausa_global: lido.pausa_global,
         silencio_inicio_min: horario.map(|(inicio, _)| inicio),
         silencio_fim_min: horario.map(|(_, fim)| fim),
-        ..Modos::default()
     };
     if migrou_legado {
         let _ = salvar_com(dir, &modos, &retidos, &do_privado);
@@ -874,78 +579,6 @@ impl Silencio {
     #[cfg(test)]
     pub fn definir_retidos(&mut self, retidos: Vec<Aviso>) -> Option<Foto> {
         self.mudar(|_, atuais, _| *atuais = retidos)
-    }
-
-    /// Acrescenta avisos segurados, sem repetir id. Passando do teto, sai o mais antigo. Com o modo
-    /// privado ligado, os que entram ficam marcados para sair da fila ao desligar o privado.
-    pub fn reter(&mut self, novos: Vec<Aviso>) -> Option<Foto> {
-        if novos.is_empty() {
-            return None;
-        }
-        self.mudar(|modos, retidos, do_privado| {
-            for aviso in novos {
-                if !retidos.iter().any(|r| r.id == aviso.id) {
-                    if modos.privado {
-                        do_privado.push(aviso.id.clone());
-                    }
-                    retidos.push(aviso);
-                }
-            }
-            if retidos.len() > MAX_RETIDOS {
-                let excedente = retidos.len() - MAX_RETIDOS;
-                let saindo: Vec<String> = retidos.drain(..excedente).map(|a| a.id).collect();
-                do_privado.retain(|id| !saindo.contains(id));
-            }
-        })
-    }
-
-    /// Ao fim do modo ou do contexto de interrupção, tira de `retidos` os avisos com o prefixo da
-    /// origem e devolve os válidos agrupados por `liberar`. Com pausa global, concentração,
-    /// horário de silêncio ou contexto de interrupção ativo, não tira nada.
-    pub fn retorno(
-        &mut self,
-        agora_ms: i64,
-        prefixo: &str,
-        contexto: Contexto,
-    ) -> (Vec<Aviso>, Option<Foto>) {
-        if !aberto(&self.estado.modos, contexto, agora_ms) {
-            return (Vec::new(), None);
-        }
-        // Os retidos do privado não são liberados: ficam na fila até o privado ser desligado.
-        let do_privado = self.estado.do_privado.clone();
-        let (da_origem, outros): (Vec<Aviso>, Vec<Aviso>) =
-            std::mem::take(&mut self.estado.retidos)
-                .into_iter()
-                .partition(|a| a.id.starts_with(prefixo) && !do_privado.contains(&a.id));
-        self.estado.retidos = outros;
-        if da_origem.is_empty() {
-            return (Vec::new(), None);
-        }
-        // Liberar só aceita avisos válidos: os resolvidos e vencidos saem aqui, sem voltar.
-        let ordem: Vec<String> = liberar(&da_origem, agora_ms)
-            .into_iter()
-            .flat_map(|g| g.avisos)
-            .collect();
-        let liberados: Vec<Aviso> = ordem
-            .iter()
-            .filter_map(|id| da_origem.iter().find(|a| &a.id == id).cloned())
-            .collect();
-        let foto = self.foto();
-        (liberados, Some(foto))
-    }
-
-    /// Há retidos da origem que um retorno pode liberar? Os do privado não contam: saem ao desligá-lo.
-    pub fn tem_retidos_da_origem(&self, prefixo: &str) -> bool {
-        self.estado
-            .retidos
-            .iter()
-            .any(|a| a.id.starts_with(prefixo) && !self.estado.do_privado.contains(&a.id))
-    }
-
-    /// O tick do ciclo só chama `retorno` quando há retidos da origem e nenhum modo ou contexto
-    /// de interrupção segura agora. Assim uma origem sem nada a liberar não acorda o broker a cada minuto.
-    pub fn liberacao_devida(&self, prefixo: &str, agora_ms: i64, contexto: Contexto) -> bool {
-        self.tem_retidos_da_origem(prefixo) && aberto(&self.estado.modos, contexto, agora_ms)
     }
 
     /// Visão sem conteúdo: só modos e a contagem de retidos.
@@ -1133,50 +766,6 @@ pub(crate) fn definir_pausa_global(
     mudou
 }
 
-/// Acrescenta avisos que o broker segurou por concentração.
-pub fn reter_no_app(novos: Vec<Aviso>) {
-    alterar_no_app(|s| s.reter(novos));
-}
-
-/// Retorno do modo para a origem dada (`PREFIXO_PROATIVO` ou `PREFIXO_VIGIA`).
-pub fn retorno_no_app(agora_ms: i64, prefixo: &str) -> Vec<Aviso> {
-    let contexto = contexto_atual();
-    let mut liberados = Vec::new();
-    alterar_no_app(|s| {
-        let (lista, foto) = s.retorno(agora_ms, prefixo, contexto);
-        liberados = lista;
-        foto
-    });
-    liberados
-}
-
-/// Chamado pelos ticks do app (ciclo de 60 s do `proativo` e do agendador do `vigia`): a origem tem
-/// retidos e nenhum modo ou contexto de interrupção segura agora. Quem chama então roda `deliver_*`,
-/// que chama `retorno_no_app`.
-pub fn liberacao_devida_no_app(prefixo: &str, agora_ms: i64) -> bool {
-    let contexto = contexto_atual();
-    SILENCIO
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .liberacao_devida(prefixo, agora_ms, contexto)
-}
-
-/// Há retidos da origem que o agendador deve acompanhar? Usado para manter o laço do `vigia` vivo
-/// até o retorno, mesmo com o vigia desligado.
-#[allow(dead_code)]
-pub fn tem_retidos_no_app(prefixo: &str) -> bool {
-    SILENCIO
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .tem_retidos_da_origem(prefixo)
-}
-
-/// Se o silêncio configurado no app está aberto para liberar avisos retidos neste instante.
-pub(crate) fn aberto_no_app(agora_ms: i64) -> bool {
-    let modos = modos_no_app();
-    aberto(&modos, contexto_atual(), agora_ms)
-}
-
 /// Cópia dos modos atuais, para o broker decidir um lote.
 pub fn modos_no_app() -> Modos {
     #[cfg(not(test))]
@@ -1201,19 +790,6 @@ pub fn modos_no_app() -> Modos {
     }
 }
 
-/// Se o instante `now_ms` (no fuso `zone`) cai dentro da janela de silêncio de `modos`.
-pub fn esta_em_horario_de_silencio(modos: &Modos, now_ms: i64, zone: &str) -> bool {
-    let (_, _, _, hour, min) = local_parts_at(now_ms, zone);
-    let minuto = (hour.max(0) as u32) * 60 + (min.max(0) as u32);
-    janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min)
-}
-
-/// Se o horário de silêncio configurado no app (`Silencio`) vale agora.
-pub fn em_silencio_agora(now_ms: i64, zone: &str) -> bool {
-    let modos = modos_no_app();
-    esta_em_horario_de_silencio(&modos, now_ms, zone)
-}
-
 /// Se o horário de silêncio AP05 está ativo neste instante. Fonte única para `is_quiet_now()` e `View.is_quiet`.
 pub fn em_horario_no_app(agora_ms: i64) -> bool {
     let modos = modos_no_app();
@@ -1221,52 +797,6 @@ pub fn em_horario_no_app(agora_ms: i64) -> bool {
     janela_de_silencio(minuto, modos.silencio_inicio_min, modos.silencio_fim_min)
 }
 
-/// Par `(inicio_min, fim_min)` do horário de silêncio atual, ou `None` quando desligado.
-pub fn horario_no_app() -> Option<(u32, u32)> {
-    let modos = modos_no_app();
-    match (modos.silencio_inicio_min, modos.silencio_fim_min) {
-        (Some(i), Some(f)) if i < MINUTOS_DO_DIA && f < MINUTOS_DO_DIA && i != f => Some((i, f)),
-        _ => None,
-    }
-}
-
-/// Migra `quiet_start` / `quiet_end` legados para `Silencio` uma única vez.
-/// Só preenche `Silencio` se ainda não houver horário configurado e o par legado for válido.
-/// Sempre limpa os campos legados para não reaplicar em cargas futuras.
-/// Devolve `(state_changed, foto_silencio)`.
-pub fn migrar_horario_legado(
-    state: &mut LegacyQuietState,
-    silencio: &mut Silencio,
-) -> (bool, Option<Foto>) {
-    if state.quiet_start.is_none() && state.quiet_end.is_none() {
-        return (false, None);
-    }
-    let legado = horario_de_legado(state.quiet_start, state.quiet_end);
-    state.quiet_start = None;
-    state.quiet_end = None;
-    let ja_tem_horario = silencio.modos().silencio_inicio_min.is_some()
-        || silencio.modos().silencio_fim_min.is_some();
-    let foto = if !ja_tem_horario {
-        legado.and_then(|par| silencio.definir_horario(Some(par)))
-    } else {
-        None
-    };
-    (true, foto)
-}
-
-/// Executa a migração única do horário legado contra o `Silencio` do app.
-pub fn migrar_horario_legado_no_app(state: &mut LegacyQuietState) -> bool {
-    if state.quiet_start.is_none() && state.quiet_end.is_none() {
-        return false;
-    }
-    let mut state_changed = false;
-    alterar_no_app(|silencio| {
-        let (changed, foto) = migrar_horario_legado(state, silencio);
-        state_changed = changed;
-        foto
-    });
-    state_changed
-}
 /// Visão sem conteúdo do silêncio, para a ilha e o Hub.
 pub fn estado_no_app(agora_ms: i64) -> EstadoPublico {
     SILENCIO
@@ -1774,19 +1304,8 @@ mod tests {
         let t = agora();
         let modos = com_concentracao(t);
         let critica = aviso("c", "pagamento", Prioridade::Critica);
-        for contexto in [Contexto::Normal, Contexto::Programacao, Contexto::Reuniao] {
-            let v = decidir(&critica, contexto, &modos, t, MEIO_DIA, Some(true));
-            assert!(matches!(v, Veredito::Segurar { .. }), "{contexto:?}: {v:?}");
-        }
-        // A exceção do dono não fura a concentração: continua segurada.
-        let com_excecao = Modos {
-            excecoes_criticas: vec!["pagamento".into()],
-            ..modos.clone()
-        };
-        assert!(matches!(
-            decidir(&critica, Contexto::Normal, &com_excecao, t, MEIO_DIA, None),
-            Veredito::Segurar { .. }
-        ));
+        let v = decidir(&critica, Contexto::Normal, &modos, t, MEIO_DIA, Some(true));
+        assert!(matches!(v, Veredito::Segurar { .. }), "{v:?}");
         // Depois do fim, a crítica volta a sair pela ilha, som e toast.
         let depois = Modos {
             concentracao_absoluta_ate_ms: Some(t),
@@ -1813,7 +1332,6 @@ mod tests {
 
     #[test]
     fn aprovacao_pendente_nunca_e_aceita_por_silencio() {
-        const { assert!(!SILENCIO_APROVA) };
         let t = agora();
         let mut pedido = aviso("ap", "instalar", Prioridade::Critica);
         pedido.e_pedido_de_aprovacao = true;
@@ -1825,9 +1343,6 @@ mod tests {
         ));
         // Ao expirar, ele só volta como pendente; nunca como resolvido.
         let depois = Modos::default();
-        let liberados = liberar(&[pedido.clone()], t);
-        assert_eq!(liberados.len(), 1);
-        assert_eq!(liberados[0].avisos, vec!["ap".to_string()]);
         assert!(!pedido.resolvido, "silêncio não resolve o pedido");
         assert!(matches!(
             decidir(&pedido, Contexto::Normal, &depois, t, MEIO_DIA, None),
@@ -1842,153 +1357,6 @@ mod tests {
                 motivo: "já resolvido ou vencido".into()
             }
         );
-        assert!(liberar(&[vencido], t).is_empty());
-    }
-
-    #[test]
-    fn ao_expirar_descarta_resolvidos_e_vencidos_e_agrupa() {
-        let t = agora();
-        let mut resolvido = aviso("r", "x", Prioridade::Alta);
-        resolvido.resolvido = true;
-        let mut vencido = aviso("v", "x", Prioridade::Media);
-        vencido.vence_ms = Some(t);
-        let mut baixa = aviso("c", "x", Prioridade::Baixa);
-        baixa.criado_ms = 2;
-        let mut critica = aviso("d", "y", Prioridade::Critica);
-        critica.criado_ms = 1;
-        let mut alta = aviso("e", "x", Prioridade::Alta);
-        alta.criado_ms = 1;
-        let retidos = [resolvido, vencido, baixa, critica, alta];
-
-        let grupos = liberar(&retidos, t);
-        assert_eq!(grupos.len(), 2);
-        assert_eq!(grupos[0].assunto, id_do_assunto("y"));
-        assert_eq!(grupos[0].prioridade, Prioridade::Critica);
-        assert_eq!(grupos[1].assunto, id_do_assunto("x"));
-        assert_eq!(grupos[1].prioridade, Prioridade::Alta);
-        assert_eq!(grupos[1].avisos, vec!["e".to_string(), "c".to_string()]);
-    }
-
-    #[test]
-    fn mesmo_evento_em_programacao_jogo_e_compartilhamento_decide_conforme_contexto() {
-        let t = agora();
-        let modos = Modos::default();
-        let alta = aviso("a", "build", Prioridade::Alta);
-        let critica = aviso("c", "build", Prioridade::Critica);
-        assert_eq!(
-            decidir(&alta, Contexto::Programacao, &modos, t, MEIO_DIA, None),
-            Veredito::Entregar {
-                canais: vec![Canal::Ilha, Canal::Toast]
-            }
-        );
-        assert!(matches!(
-            decidir(&alta, Contexto::Jogo, &modos, t, MEIO_DIA, None),
-            Veredito::Segurar { .. }
-        ));
-        assert!(matches!(
-            decidir(
-                &alta,
-                Contexto::CompartilhandoTela,
-                &modos,
-                t,
-                MEIO_DIA,
-                None
-            ),
-            Veredito::Segurar { .. }
-        ));
-        assert!(matches!(
-            decidir(&critica, Contexto::Jogo, &modos, t, MEIO_DIA, None),
-            Veredito::Segurar { .. }
-        ));
-        assert!(matches!(
-            decidir(&critica, Contexto::Programacao, &modos, t, MEIO_DIA, None),
-            Veredito::Entregar { .. }
-        ));
-    }
-
-    #[test]
-    fn regra_explicita_do_app_prevalece_sobre_preferencia_inferida() {
-        let t = agora();
-        let alta = aviso("a", "build", Prioridade::Alta);
-        let nao_no_jogo = Modos {
-            regra_do_app: Some(RegraApp {
-                contexto: Contexto::Jogo,
-                permite: false,
-            }),
-            ..Modos::default()
-        };
-        // Preferência inferida diz sim, a regra do dono diz não.
-        assert!(matches!(
-            decidir(&alta, Contexto::Jogo, &nao_no_jogo, t, MEIO_DIA, Some(true)),
-            Veredito::Segurar { .. }
-        ));
-        let sim_no_jogo = Modos {
-            regra_do_app: Some(RegraApp {
-                contexto: Contexto::Jogo,
-                permite: true,
-            }),
-            ..Modos::default()
-        };
-        // Preferência inferida diz não, a regra do dono diz sim.
-        assert_eq!(
-            decidir(
-                &alta,
-                Contexto::Jogo,
-                &sim_no_jogo,
-                t,
-                MEIO_DIA,
-                Some(false)
-            ),
-            Veredito::Entregar {
-                canais: vec![Canal::Ilha]
-            }
-        );
-    }
-
-    #[test]
-    fn reuniao_so_interrompe_excecoes_criticas_do_dono() {
-        let t = agora();
-        let modos = Modos {
-            excecoes_criticas: vec!["pagamento".into()],
-            ..Modos::default()
-        };
-        // Interromper = som ou toast. Ilha é passiva.
-        for p in todas() {
-            for pref in [None, Some(false), Some(true)] {
-                for assunto in ["pagamento", "outro"] {
-                    let a = aviso("x", assunto, p);
-                    let v = decidir(&a, Contexto::Reuniao, &modos, t, MEIO_DIA, pref);
-                    let interrompe = match &v {
-                        Veredito::Entregar { canais } => {
-                            canais.contains(&Canal::Som) || canais.contains(&Canal::Toast)
-                        }
-                        _ => false,
-                    };
-                    let excecao_critica = p == Prioridade::Critica && assunto == "pagamento";
-                    assert_eq!(
-                        interrompe, excecao_critica,
-                        "{p:?} {assunto} {pref:?}: {v:?}"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn depois_da_reuniao_entrega_uma_vez_por_assunto() {
-        let t = agora();
-        let retidos = [
-            aviso("1", "pauta", Prioridade::Alta),
-            aviso("2", "pauta", Prioridade::Media),
-            aviso("3", "pauta", Prioridade::Baixa),
-            aviso("4", "ci", Prioridade::Informativa),
-        ];
-        let grupos = liberar(&retidos, t);
-        assert_eq!(grupos.len(), 2);
-        assert_eq!(grupos[0].assunto, id_do_assunto("pauta"));
-        assert_eq!(grupos[1].assunto, id_do_assunto("ci"));
-        assert_eq!(grupos[0].avisos.len(), 3);
-        assert_eq!(grupos[0].prioridade, Prioridade::Alta);
     }
 
     #[test]
@@ -1996,32 +1364,18 @@ mod tests {
         let t = agora();
         let modos = Modos {
             pausa_global: true,
-            regra_do_app: Some(RegraApp {
-                contexto: Contexto::Normal,
-                permite: true,
-            }),
-            excecoes_criticas: vec!["pagamento".into()],
             ..Modos::default()
         };
         for p in todas() {
-            for contexto in [Contexto::Normal, Contexto::Reuniao, Contexto::Programacao] {
-                let a = aviso("p", "pagamento", p);
-                assert!(
-                    matches!(
-                        decidir(&a, contexto, &modos, t, MEIO_DIA, Some(true)),
-                        Veredito::Bloquear { .. }
-                    ),
-                    "{p:?} {contexto:?}"
-                );
-            }
+            let a = aviso("p", "pagamento", p);
+            assert!(
+                matches!(
+                    decidir(&a, Contexto::Normal, &modos, t, MEIO_DIA, Some(true)),
+                    Veredito::Bloquear { .. }
+                ),
+                "{p:?}"
+            );
         }
-        assert!(retorno_do_windows(
-            &[aviso("p", "x", Prioridade::Critica)],
-            &modos,
-            Contexto::Normal,
-            t
-        )
-        .is_empty());
     }
 
     #[test]
@@ -2033,19 +1387,12 @@ mod tests {
             ..Modos::default()
         };
         for p in todas() {
-            for contexto in [
-                Contexto::Normal,
-                Contexto::Reuniao,
-                Contexto::Jogo,
-                Contexto::Programacao,
-            ] {
-                let a = aviso("q", "x", p);
-                assert_eq!(
-                    decidir(&a, contexto, &privado, t, MEIO_DIA, Some(true)),
-                    decidir(&a, contexto, &publico, t, MEIO_DIA, Some(true)),
-                    "{p:?} {contexto:?}"
-                );
-            }
+            let a = aviso("q", "x", p);
+            assert_eq!(
+                decidir(&a, Contexto::Normal, &privado, t, MEIO_DIA, Some(true)),
+                decidir(&a, Contexto::Normal, &publico, t, MEIO_DIA, Some(true)),
+                "{p:?}"
+            );
         }
         // Privado sozinho não é pausa: a crítica normal sai.
         assert!(matches!(
@@ -2129,53 +1476,13 @@ mod tests {
     }
 
     #[test]
-    fn ignorar_sugestoes_reduz_frequencia_sem_silenciar_critica() {
-        let poucas = FrequenciaSugestoes {
-            ignoradas_seguidas: 2,
-        };
-        let muitas = FrequenciaSugestoes {
-            ignoradas_seguidas: 3,
-        };
-        assert!(!reduzir_frequencia(&poucas, Prioridade::Baixa));
-        assert!(reduzir_frequencia(&muitas, Prioridade::Baixa));
-        assert!(reduzir_frequencia(&muitas, Prioridade::Informativa));
-        assert!(reduzir_frequencia(&muitas, Prioridade::Media));
-        // Crítica e alta nunca são reduzidas.
-        assert!(!reduzir_frequencia(&muitas, Prioridade::Critica));
-        assert!(!reduzir_frequencia(&muitas, Prioridade::Alta));
-        // A redução não muda a decisão: crítica normal continua saindo.
-        let t = agora();
-        assert!(matches!(
-            decidir(
-                &aviso("c", "x", Prioridade::Critica),
-                Contexto::Normal,
-                &Modos::default(),
-                t,
-                MEIO_DIA,
-                None
-            ),
-            Veredito::Entregar { .. }
-        ));
-    }
-
-    #[test]
     fn ensaio_decide_igual_a_execucao() {
         let t = agora();
-        let modos = Modos {
-            regra_do_app: Some(RegraApp {
-                contexto: Contexto::Jogo,
-                permite: true,
-            }),
-            ..Modos::default()
-        };
+        let modos = Modos::default();
         let eventos: Vec<(Aviso, Contexto)> = todas()
             .into_iter()
             .enumerate()
-            .flat_map(|(i, p)| {
-                [Contexto::Normal, Contexto::Jogo]
-                    .into_iter()
-                    .map(move |c| (aviso(&format!("e{i}-{c:?}"), "x", p), c))
-            })
+            .map(|(i, p)| (aviso(&format!("e{i}"), "x", p), Contexto::Normal))
             .collect();
         let ensaio = Ensaio {
             eventos: eventos.clone(),
@@ -2199,7 +1506,7 @@ mod tests {
     fn ensaio_nao_tem_efeitos_e_e_deterministico() {
         let t = agora();
         let ensaio = Ensaio {
-            eventos: vec![(aviso("a", "x", Prioridade::Alta), Contexto::Foco)],
+            eventos: vec![(aviso("a", "x", Prioridade::Alta), Contexto::Normal)],
             modos: com_concentracao(t),
             minuto_do_dia: MEIO_DIA,
             agora_ms: t,
@@ -2212,62 +1519,6 @@ mod tests {
         assert_eq!(ensaio, antes, "ensaiar não pode mudar o ensaio");
         assert!(matches!(primeira[0].veredito, Veredito::Segurar { .. }));
         assert_eq!(primeira[0].o_que_foi_impedido, "sairia por ilha, toast");
-    }
-
-    #[test]
-    fn editar_a_regra_invalida_a_previa() {
-        let t = agora();
-        let aviso_jogo = aviso("j", "build", Prioridade::Alta);
-        let versao_1 = Ensaio {
-            eventos: vec![(aviso_jogo.clone(), Contexto::Jogo)],
-            modos: Modos::default(),
-            minuto_do_dia: MEIO_DIA,
-            agora_ms: t,
-            versao_regra: 1,
-        };
-        let previa = ensaiar(&versao_1, Some(true));
-        assert!(previa_valida(versao_1.versao_regra, 1));
-        // O dono edita a regra: a versão sobe e a prévia antiga deixa de valer.
-        let mut editada = versao_1.clone();
-        editada.modos.regra_do_app = Some(RegraApp {
-            contexto: Contexto::Jogo,
-            permite: false,
-        });
-        editada.versao_regra = 2;
-        assert!(!previa_valida(versao_1.versao_regra, editada.versao_regra));
-        let nova = ensaiar(&editada, Some(true));
-        assert_ne!(previa[0].veredito, nova[0].veredito);
-    }
-
-    #[test]
-    fn retorno_do_windows_nao_repete_e_respeita_pausa() {
-        let t = agora();
-        let retidos = [
-            aviso("a", "x", Prioridade::Alta),
-            aviso("b", "y", Prioridade::Informativa),
-        ];
-        let primeiro = retorno_do_windows(&retidos, &Modos::default(), Contexto::Normal, t);
-        assert_eq!(primeiro.len(), 2);
-        // Depois de entregue, o chamador marca os avisos como resolvidos: nada se repete.
-        let entregues: Vec<Aviso> = retidos
-            .iter()
-            .cloned()
-            .map(|mut a| {
-                a.resolvido = true;
-                a
-            })
-            .collect();
-        assert!(retorno_do_windows(&entregues, &Modos::default(), Contexto::Normal, t).is_empty());
-        // Pausa global segue ligada: volta vazio.
-        let pausado = Modos {
-            pausa_global: true,
-            ..Modos::default()
-        };
-        assert!(retorno_do_windows(&retidos, &pausado, Contexto::Normal, t).is_empty());
-        // Concentração ainda ativa também não libera.
-        assert!(retorno_do_windows(&retidos, &com_concentracao(t), Contexto::Normal, t).is_empty());
-        // Entrada inalterada: o retorno é só leitura.
-        assert!(!retidos[0].resolvido);
     }
 
     fn pasta_de_teste(nome: &str) -> PathBuf {
@@ -2319,96 +1570,6 @@ mod tests {
         let raw = std::fs::read_to_string(dir.join(ARQUIVO_SILENCIO)).unwrap();
         assert!(raw.contains(&esperado));
         assert!(!raw.contains("pagamento"));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn aviso_novo_com_mesmo_assunto_agrupa_com_retido_recarregado() {
-        let dir = pasta_de_teste("agrupa-recarregado");
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let t = relogio.now_ms();
-        let mut retido = aviso("r1", "pagamento", Prioridade::Alta);
-        retido.vence_ms = Some(t + 86_400_000);
-        assert!(salvar_em(&dir, &Modos::default(), &[retido]));
-        // Regrava o que foi carregado e carrega de novo, como numa partida seguinte.
-        let recarregado = carregar_de(&dir, &relogio).retidos;
-        assert!(salvar_em(&dir, &Modos::default(), &recarregado));
-        let recarregado = carregar_de(&dir, &relogio).retidos;
-
-        let mut todos = recarregado;
-        todos.push(aviso("n1", "pagamento", Prioridade::Media));
-        let grupos = liberar(&todos, t);
-        assert_eq!(grupos.len(), 1, "aviso novo abriu grupo à parte");
-        assert_eq!(grupos[0].assunto, id_do_assunto("pagamento"));
-        assert_eq!(grupos[0].avisos, vec!["r1".to_string(), "n1".to_string()]);
-        assert_eq!(grupos[0].prioridade, Prioridade::Alta);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn retido_gerado_no_privado_sai_ao_desligar_e_nao_e_liberado() {
-        let dir = pasta_de_teste("privado-descarta");
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let t = relogio.now_ms();
-        let mut s = Silencio::carregar(dir.clone(), &relogio);
-        // Concentração ativa: o que chega fica retido. O de antes do privado fica; o do privado sai.
-        s.definir_concentracao(Some(t + 3_600_000));
-        s.reter(vec![aviso("antes", "x", Prioridade::Alta)]);
-        s.definir_privado(true);
-        s.reter(vec![aviso("no-privado", "y", Prioridade::Alta)]);
-        assert_eq!(s.retidos().len(), 2);
-
-        assert!(s.definir_privado(false).is_some());
-        let ids: Vec<&str> = s.retidos().iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, vec!["antes"]);
-
-        // A concentração acaba: só o de antes é liberado. O do privado nunca sai como aviso.
-        let (liberados, _) = s.retorno(t + 3_600_000, "", Contexto::Normal);
-        let ids: Vec<&str> = liberados.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, vec!["antes"]);
-        assert!(s.retidos().is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn retido_do_privado_sobrevive_a_reiniciar_e_sai_ao_desligar() {
-        let dir = pasta_de_teste("privado-reinicio");
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let t = relogio.now_ms();
-        let mut s = Silencio::carregar(dir.clone(), &relogio);
-        s.definir_concentracao(Some(t + 3_600_000));
-        s.definir_privado(true);
-        let foto = s
-            .reter(vec![aviso("no-privado", "y", Prioridade::Alta)])
-            .expect("reter muda a fila");
-        assert!(foto.gravar());
-
-        // Partida seguinte: o retido e a marca do privado voltam do disco.
-        let mut volta = Silencio::carregar(dir.clone(), &relogio);
-        assert_eq!(volta.retidos().len(), 1);
-        assert!(volta.definir_privado(false).is_some());
-        assert!(
-            volta.retidos().is_empty(),
-            "o retido do privado sai ao desligar, mesmo depois de reiniciar"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn sem_privado_retidos_seguem_como_antes() {
-        let dir = pasta_de_teste("sem-privado");
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let t = relogio.now_ms();
-        let mut s = Silencio::carregar(dir.clone(), &relogio);
-        // Desligar o que já estava desligado não muda nem grava.
-        assert!(s.definir_privado(false).is_none());
-        s.definir_concentracao(Some(t + 3_600_000));
-        s.reter(vec![aviso("a", "x", Prioridade::Alta)]);
-        assert!(s.definir_privado(false).is_none());
-        assert_eq!(s.retidos().len(), 1);
-
-        let (liberados, _) = s.retorno(t + 3_600_000, "", Contexto::Normal);
-        assert_eq!(liberados.len(), 1, "sem privado, o retido sai normalmente");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2523,9 +1684,6 @@ mod tests {
                 "{p:?}"
             );
         }
-        // Enquanto a pausa existir, nem o retorno do Windows libera.
-        let retido = [aviso("r", "x", Prioridade::Critica)];
-        assert!(retorno_do_windows(&retido, &volta.modos, Contexto::Normal, t).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2686,198 +1844,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // ── Portão do broker, retorno e comandos ─────────────────────────────────
-
-    #[test]
-    fn sem_modo_ativo_o_lote_inteiro_sai_sem_reter() {
-        let itens = vec![
-            aviso("a", "x", Prioridade::Critica),
-            aviso("b", "y", Prioridade::Informativa),
-        ];
-        let t = triar(
-            itens.clone(),
-            Contexto::Normal,
-            &Modos::default(),
-            agora(),
-            MEIO_DIA,
-            |a| a.clone(),
-            |_| None,
-        );
-        let entregues: Vec<Aviso> = t.entregar.into_iter().map(|e| e.item).collect();
-        assert_eq!(entregues, itens);
-        assert!(t.retidos.is_empty());
-    }
-
-    #[test]
-    fn pausa_global_descarta_o_lote_sem_reter_nada() {
-        let modos = Modos {
-            pausa_global: true,
-            ..Modos::default()
-        };
-        let itens: Vec<Aviso> = todas()
-            .into_iter()
-            .enumerate()
-            .map(|(i, p)| aviso(&format!("p{i}"), "x", p))
-            .collect();
-        let t = triar(
-            itens,
-            Contexto::Normal,
-            &modos,
-            agora(),
-            MEIO_DIA,
-            |a| a.clone(),
-            |_| None,
-        );
-        assert!(t.entregar.is_empty());
-        assert!(t.retidos.is_empty());
-    }
-
-    #[test]
-    fn concentracao_segura_o_lote_e_libera_agrupado_ao_expirar_com_relogio_falso() {
-        let dir = pasta_de_teste("concentracao-libera");
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let t0 = relogio.now_ms();
-        let mut s = Silencio::carregar(dir.clone(), &relogio);
-        s.definir_concentracao(Some(t0 + 60 * 60_000));
-
-        let mut vencido = aviso("a4", "conversa-2", Prioridade::Alta);
-        vencido.vence_ms = Some(t0 + 30 * 60_000);
-        let lote = vec![
-            aviso("a1", "conversa-1", Prioridade::Alta),
-            aviso("a2", "conversa-1", Prioridade::Media),
-            aviso("a3", "conversa-2", Prioridade::Alta),
-            vencido,
-        ];
-        let tri = triar(
-            lote,
-            Contexto::Normal,
-            s.modos(),
-            t0,
-            MEIO_DIA,
-            |a| a.clone(),
-            |_| None,
-        );
-        assert!(tri.entregar.is_empty(), "concentração segura tudo");
-        assert_eq!(tri.retidos.len(), 4);
-        s.reter(tri.retidos);
-
-        // Durante a concentração, o retorno não solta nada e mantém os retidos.
-        let (durante, _) = s.retorno(t0 + 10 * 60_000, "", Contexto::Normal);
-        assert!(durante.is_empty());
-        assert_eq!(s.retidos().len(), 4);
-
-        // Expirada a concentração: sai o que ainda vale, por prioridade e antiguidade; o vencido não.
-        relogio.advance_min(61);
-        let (liberados, foto) = s.retorno(relogio.now_ms(), "", Contexto::Normal);
-        assert!(foto.is_some());
-        let ids: Vec<&str> = liberados.iter().map(|a| a.id.as_str()).collect();
-        assert_eq!(ids, vec!["a1", "a2", "a3"]);
-        assert!(s.retidos().is_empty());
-
-        // Sem repetição: uma segunda liberação não devolve nada.
-        let (depois, _) = s.retorno(relogio.now_ms(), "", Contexto::Normal);
-        assert!(depois.is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn pausa_global_nao_libera_retidos_mesmo_com_concentracao_expirada() {
-        let dir = pasta_de_teste("pausa-nao-libera");
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let t0 = relogio.now_ms();
-        let mut s = Silencio::carregar(dir.clone(), &relogio);
-        s.definir_concentracao(Some(t0 + 60 * 60_000));
-        s.reter(vec![aviso("a1", "x", Prioridade::Alta)]);
-        s.definir_pausa_global(true);
-        relogio.advance_min(120);
-        let (liberados, foto) = s.retorno(relogio.now_ms(), "", Contexto::Normal);
-        assert!(liberados.is_empty() && foto.is_none());
-        assert_eq!(s.retidos().len(), 1);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn pedido_de_aprovacao_nunca_e_aceito_por_silencio() {
-        // Constante de contrato: se alguém a virar `true`, isto não compila.
-        const _: () = assert!(!SILENCIO_APROVA);
-        let dir = pasta_de_teste("aprovacao");
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let t0 = relogio.now_ms();
-        let mut s = Silencio::carregar(dir.clone(), &relogio);
-        s.definir_concentracao(Some(t0 + 60 * 60_000));
-        let mut pedido = aviso("ap", "x", Prioridade::Alta);
-        pedido.e_pedido_de_aprovacao = true;
-
-        // Segurado pela concentração, continua pedido e não resolvido.
-        let tri = triar(
-            vec![pedido.clone()],
-            Contexto::Normal,
-            s.modos(),
-            t0,
-            MEIO_DIA,
-            |a| a.clone(),
-            |_| None,
-        );
-        assert_eq!(tri.retidos.len(), 1);
-        s.reter(tri.retidos);
-        relogio.advance_min(61);
-        let (liberados, _) = s.retorno(relogio.now_ms(), "", Contexto::Normal);
-        assert_eq!(liberados.len(), 1);
-        assert!(liberados[0].e_pedido_de_aprovacao);
-        assert!(!liberados[0].resolvido);
-
-        // Com pausa global, o pedido é descartado, nunca aceito.
-        let pausa = Modos {
-            pausa_global: true,
-            ..Modos::default()
-        };
-        let t = triar(
-            vec![pedido],
-            Contexto::Normal,
-            &pausa,
-            t0,
-            MEIO_DIA,
-            |a| a.clone(),
-            |_| None,
-        );
-        assert!(t.entregar.is_empty() && t.retidos.is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn retorno_libera_so_a_origem_pedida() {
-        let dir = pasta_de_teste("origem");
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let t0 = relogio.now_ms();
-        let mut s = Silencio::carregar(dir.clone(), &relogio);
-        s.definir_concentracao(Some(t0 + 60 * 60_000));
-        s.reter(vec![
-            aviso("pro:p1", "x", Prioridade::Alta),
-            aviso("vig:v1", "y", Prioridade::Alta),
-        ]);
-        relogio.advance_min(61);
-        let (vigia, _) = s.retorno(relogio.now_ms(), "vig:", Contexto::Normal);
-        assert_eq!(vigia.len(), 1);
-        assert_eq!(vigia[0].id, "vig:v1");
-        // O do proativo continua guardado para a sua própria liberação.
-        assert_eq!(s.retidos().len(), 1);
-        assert_eq!(s.retidos()[0].id, "pro:p1");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn retidos_passam_do_teto_e_saem_os_mais_antigos() {
-        let dir = pasta_de_teste("teto");
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let mut s = Silencio::carregar(dir.clone(), &relogio);
-        let muitos: Vec<Aviso> = (0..MAX_RETIDOS + 5)
-            .map(|i| aviso(&format!("r{i}"), "x", Prioridade::Media))
-            .collect();
-        s.reter(muitos);
-        assert_eq!(s.retidos().len(), MAX_RETIDOS);
-        assert_eq!(s.retidos()[0].id, "r5");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+    // ── Comandos e estado público ────────────────────────────────────────────
 
     #[test]
     fn estado_publico_so_traz_modos_e_contagem() {
@@ -2886,7 +1853,7 @@ mod tests {
         let t0 = relogio.now_ms();
         let mut s = Silencio::carregar(dir.clone(), &relogio);
         s.definir_concentracao(Some(t0 + 60 * 60_000));
-        s.reter(vec![aviso("r1", "conversa-secreta", Prioridade::Alta)]);
+        s.definir_retidos(vec![aviso("r1", "conversa-secreta", Prioridade::Alta)]);
         let e = s.publico(t0);
         assert_eq!(
             e,
@@ -2970,28 +1937,12 @@ mod tests {
         }
     }
 
-    /// O que o caminho real faz com o mesmo aviso: `triar`, o mesmo que `broker` chama.
-    fn classe_do_caminho_real(
-        aviso: &Aviso,
-        modos: &Modos,
-        agora_ms: i64,
-        minuto: u32,
-    ) -> &'static str {
-        let triagem = triar(
-            vec![aviso.clone()],
-            Contexto::Normal,
-            modos,
-            agora_ms,
-            minuto,
-            |a| a.clone(),
-            |_| None,
-        );
-        if triagem.entregar.len() == 1 {
-            "entregar"
-        } else if triagem.retidos.len() == 1 {
-            "segurar"
-        } else {
-            "descartar"
+    /// O que `decidir` faz com o mesmo aviso.
+    fn classe_da_decisao(aviso: &Aviso, modos: &Modos, agora_ms: i64, minuto: u32) -> &'static str {
+        match decidir(aviso, Contexto::Normal, modos, agora_ms, minuto, None) {
+            Veredito::Entregar { .. } => "entregar",
+            Veredito::Segurar { .. } => "segurar",
+            Veredito::Bloquear { .. } => "descartar",
         }
     }
 
@@ -3031,7 +1982,7 @@ mod tests {
                     let aviso = aviso_do_exemplo(ex.id, t);
                     assert_eq!(
                         classe_previa(ex.acao),
-                        classe_do_caminho_real(&aviso, &modos, t, minuto),
+                        classe_da_decisao(&aviso, &modos, t, minuto),
                         "{} com {modos:?} às {minuto}",
                         ex.id
                     );
@@ -3106,7 +2057,7 @@ mod tests {
         let t = relogio.now_ms();
         let mut silencio = Silencio::carregar(dir.clone(), &relogio);
         silencio.definir_concentracao(Some(t + 3_600_000));
-        silencio.reter(vec![aviso("pro:x", "conversa", Prioridade::Alta)]);
+        silencio.definir_retidos(vec![aviso("pro:x", "conversa", Prioridade::Alta)]);
         let retidos_antes = silencio.retidos().to_vec();
         let modos_antes = silencio.modos().clone();
         let versao_antes = silencio.versao();
@@ -3135,16 +2086,16 @@ mod tests {
         let t = relogio.now_ms();
         let mut silencio = Silencio::carregar(pasta_de_teste("previa-versao"), &relogio);
         let antes = previa_do_silencio(&silencio, t, MEIO_DIA);
-        assert!(previa_valida(antes.versao_regra, silencio.versao()));
+        assert_eq!(antes.versao_regra, silencio.versao());
 
         silencio.definir_concentracao(Some(t + 3_600_000));
-        assert!(!previa_valida(antes.versao_regra, silencio.versao()));
+        assert_ne!(antes.versao_regra, silencio.versao());
         let depois = previa_do_silencio(&silencio, t, MEIO_DIA);
         assert_ne!(antes.exemplos[0].acao, depois.exemplos[0].acao);
 
-        // Segurar um aviso não muda os modos, então a versão e a prévia continuam valendo.
+        // Alterar retidos não muda os modos, então a versão continua igual.
         let versao = silencio.versao();
-        silencio.reter(vec![aviso("pro:y", "conversa", Prioridade::Alta)]);
+        silencio.definir_retidos(vec![aviso("pro:y", "conversa", Prioridade::Alta)]);
         assert_eq!(silencio.versao(), versao);
     }
 
@@ -3249,71 +2200,6 @@ mod tests {
         assert!(silencio.definir_horario(None).is_some());
         assert_eq!(silencio.modos().silencio_inicio_min, None);
         assert_eq!(silencio.modos().silencio_fim_min, None);
-    }
-
-    #[test]
-    fn triar_respeita_o_horario_de_silencio() {
-        let modos = horario(22 * 60, 7 * 60);
-        let critica = aviso("c", "pagamento", Prioridade::Critica);
-        let dentro = triar(
-            vec![critica.clone()],
-            Contexto::Normal,
-            &modos,
-            agora(),
-            23 * 60,
-            |a| a.clone(),
-            |_| None,
-        );
-        assert!(dentro.entregar.is_empty(), "nada sai no meio do horário");
-        assert_eq!(dentro.retidos.len(), 1, "a crítica também fica retida");
-        let fora = triar(
-            vec![critica],
-            Contexto::Normal,
-            &modos,
-            agora(),
-            MEIO_DIA,
-            |a| a.clone(),
-            |_| None,
-        );
-        assert_eq!(fora.entregar.len(), 1);
-        assert!(fora.retidos.is_empty());
-    }
-
-    #[test]
-    fn retorno_nao_libera_dentro_do_horario_e_libera_depois() {
-        let modos = horario(22 * 60, 7 * 60);
-        let retido = aviso("r", "conversa", Prioridade::Alta);
-        let dentro = FakeClock::at(2026, 12, 15, 23, 0).now_ms();
-        assert!(retorno_do_windows(
-            std::slice::from_ref(&retido),
-            &modos,
-            Contexto::Normal,
-            dentro
-        )
-        .is_empty());
-        let depois = FakeClock::at(2026, 12, 16, 7, 30).now_ms();
-        assert_eq!(
-            retorno_do_windows(&[retido], &modos, Contexto::Normal, depois).len(),
-            1
-        );
-    }
-
-    #[test]
-    fn vencimento_durante_o_silencio_nao_sai_depois_do_fim() {
-        let modos = horario(22 * 60, 7 * 60);
-        let t23 = FakeClock::at(2026, 12, 15, 23, 0).now_ms();
-        let mut vencimento = aviso("v", "tarefa", Prioridade::Media);
-        vencimento.vence_ms = Some(t23 + 20 * 60_000);
-        assert!(matches!(
-            decidir(&vencimento, Contexto::Normal, &modos, t23, 23 * 60, None),
-            Veredito::Segurar { .. }
-        ));
-        // Depois do fim do silêncio, o aviso já venceu: não sai.
-        let depois = FakeClock::at(2026, 12, 16, 7, 30).now_ms();
-        assert!(
-            retorno_do_windows(&[vencimento], &Modos::default(), Contexto::Normal, depois)
-                .is_empty()
-        );
     }
 
     #[test]
@@ -3438,125 +2324,6 @@ mod tests {
     }
 
     #[test]
-    fn excecao_critica_casa_com_aviso_recarregado_e_com_assunto_cru() {
-        let dir = pasta_de_teste("excecao-recarregado");
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let t = relogio.now_ms();
-        let aviso_cru = Aviso {
-            id: "c1".into(),
-            assunto: "pagamento-urgente".into(),
-            prioridade: Prioridade::Critica,
-            e_pedido_de_aprovacao: false,
-            vence_ms: Some(t + 86_400_000),
-            resolvido: false,
-            criado_ms: 1,
-            tipo_alerta: None,
-            alvo_opaco: None,
-        };
-        assert!(salvar_em(
-            &dir,
-            &Modos::default(),
-            std::slice::from_ref(&aviso_cru)
-        ));
-        let recarregado = carregar_de(&dir, &relogio).retidos.pop().unwrap();
-        assert_eq!(recarregado.assunto, hash_id("as", "pagamento-urgente"));
-
-        let modos_cru = Modos {
-            excecoes_criticas: vec!["pagamento-urgente".into()],
-            ..Modos::default()
-        };
-        let modos_hash = Modos {
-            excecoes_criticas: vec![hash_id("as", "pagamento-urgente")],
-            ..Modos::default()
-        };
-        let esperado = Veredito::Entregar {
-            canais: canais_padrao(Prioridade::Critica),
-        };
-        assert_eq!(
-            decidir(
-                &recarregado,
-                Contexto::Reuniao,
-                &modos_cru,
-                t,
-                MEIO_DIA,
-                None
-            ),
-            esperado
-        );
-        assert_eq!(
-            decidir(
-                &recarregado,
-                Contexto::Reuniao,
-                &modos_hash,
-                t,
-                MEIO_DIA,
-                None
-            ),
-            esperado
-        );
-        assert_eq!(
-            decidir(&aviso_cru, Contexto::Reuniao, &modos_cru, t, MEIO_DIA, None),
-            esperado
-        );
-        assert_eq!(
-            decidir(
-                &aviso_cru,
-                Contexto::Reuniao,
-                &modos_hash,
-                t,
-                MEIO_DIA,
-                None
-            ),
-            esperado
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn liberar_agrupa_recarregado_com_cru_e_prefere_rotulo_cru() {
-        let dir = pasta_de_teste("liberar-misto");
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let t = relogio.now_ms();
-        let mut retido = aviso("r1", "pagamento", Prioridade::Alta);
-        retido.vence_ms = Some(t + 86_400_000);
-        retido.criado_ms = 1;
-        assert!(salvar_em(&dir, &Modos::default(), &[retido]));
-        let recarregado = carregar_de(&dir, &relogio).retidos.pop().unwrap();
-
-        let cru = Aviso {
-            id: "n1".into(),
-            assunto: "pagamento".into(),
-            prioridade: Prioridade::Media,
-            e_pedido_de_aprovacao: false,
-            vence_ms: None,
-            resolvido: false,
-            criado_ms: 2,
-            tipo_alerta: None,
-            alvo_opaco: None,
-        };
-
-        // Mesmo com o recarregado tendo maior prioridade e entrando primeiro, o grupo prefere o rótulo cru.
-        let grupos = liberar(&[recarregado.clone(), cru.clone()], t);
-        assert_eq!(grupos.len(), 1);
-        assert_eq!(grupos[0].assunto, "pagamento");
-        assert_eq!(grupos[0].prioridade, Prioridade::Alta);
-        assert_eq!(grupos[0].avisos, vec!["r1".to_string(), "n1".to_string()]);
-
-        // Com o cru entrando primeiro, também agrupa e mantém o rótulo cru.
-        let mut cru_critico = cru;
-        cru_critico.prioridade = Prioridade::Critica;
-        let grupos_inv = liberar(&[recarregado, cru_critico], t);
-        assert_eq!(grupos_inv.len(), 1);
-        assert_eq!(grupos_inv[0].assunto, "pagamento");
-        assert_eq!(grupos_inv[0].prioridade, Prioridade::Critica);
-        assert_eq!(
-            grupos_inv[0].avisos,
-            vec!["n1".to_string(), "r1".to_string()]
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn alterar_concorrente_mantem_ordem_e_shutdown_drena_disco() {
         let dir = pasta_de_teste("concorrente-ordem");
         let relogio = FakeClock::at(2026, 12, 15, 12, 0);
@@ -3626,425 +2393,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // ── AP05.3: liberação no primeiro tick depois do fim (relógio falso, sem timer) ──
-
-    const P: &str = PREFIXO_PROATIVO;
-
-    /// Um tick do app para a origem: o que `proativo::after_cycle` faz quando `liberacao_devida`.
-    fn tick_da_origem(s: &mut Silencio, prefixo: &str, agora: i64) -> Vec<String> {
-        if !s.liberacao_devida(prefixo, agora, Contexto::Normal) {
-            return Vec::new();
-        }
-        s.retorno(agora, prefixo, Contexto::Normal)
-            .0
-            .into_iter()
-            .map(|a| a.id)
-            .collect()
-    }
-
-    #[test]
-    fn concentracao_libera_no_primeiro_tick_depois_do_fim_e_nao_antes() {
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let t0 = relogio.now_ms();
-        let mut s = Silencio::carregar(pasta_de_teste("tick-concentracao"), &relogio);
-        // O fim cai em 12:25:30: nenhum tick de minuto cheio cai exatamente nele.
-        let ate = t0 + 25 * 60_000 + 30_000;
-        s.definir_concentracao(Some(ate));
-        s.reter(vec![aviso("pro:a1", "conversa", Prioridade::Alta)]);
-        assert_eq!(proximo_fim_do_segurar(s.modos(), t0, MEIO_DIA), Some(ate));
-        assert!(
-            !s.liberacao_devida(P, ate - 1, Contexto::Normal),
-            "um milissegundo antes segura"
-        );
-        assert!(
-            s.liberacao_devida(P, ate, Contexto::Normal),
-            "no instante do fim, libera"
-        );
-
-        let mut liberado_em = None;
-        for _ in 0..30 {
-            relogio.advance_min(1);
-            let agora = relogio.now_ms();
-            let saiu = tick_da_origem(&mut s, P, agora);
-            if !saiu.is_empty() {
-                liberado_em = Some((agora - t0) / 60_000);
-                assert_eq!(saiu, vec!["pro:a1".to_string()]);
-                break;
-            }
-        }
-        // O tick de 12:25 ainda segura; o de 12:26 é o primeiro depois do fim.
-        assert_eq!(liberado_em, Some(26));
-        assert!(s.retidos().is_empty());
-        // Nada se repete: o tick seguinte não devolve nada.
-        relogio.advance_min(1);
-        assert!(!s.liberacao_devida(P, relogio.now_ms(), Contexto::Normal));
-        assert!(tick_da_origem(&mut s, P, relogio.now_ms()).is_empty());
-    }
-
-    #[test]
-    fn horario_de_silencio_libera_no_primeiro_tick_depois_do_fim_da_janela() {
-        let relogio = FakeClock::at(2026, 12, 15, 22, 0);
-        // 22:00:30: o relógio não cai no minuto cheio, como um tick real.
-        relogio.0.set(relogio.0.get() + 30_000);
-        let mut s = Silencio::carregar(pasta_de_teste("tick-horario"), &relogio);
-        s.definir_horario(Some((22 * 60, 7 * 60)));
-        s.reter(vec![aviso("pro:h1", "conversa", Prioridade::Alta)]);
-
-        // A janela fecha no início de 07:00 (não 30 s depois, como um cálculo por "agora + minutos").
-        let antes_do_fim = FakeClock::at(2026, 12, 16, 6, 59).now_ms() + 30_000;
-        let fim = FakeClock::at(2026, 12, 16, 7, 0).now_ms();
-        let minuto = crate::avisos::minuto_do_dia;
-        assert_eq!(
-            proximo_fim_do_segurar(s.modos(), antes_do_fim, minuto(antes_do_fim)),
-            Some(fim)
-        );
-        assert!(
-            !s.liberacao_devida(P, fim - 1, Contexto::Normal),
-            "6:59:59,999 ainda segura"
-        );
-        assert!(
-            s.liberacao_devida(P, fim, Contexto::Normal),
-            "7:00:00 já não segura"
-        );
-
-        let mut liberado_em = None;
-        for _ in 0..600 {
-            relogio.advance_min(1);
-            let agora = relogio.now_ms();
-            if !tick_da_origem(&mut s, P, agora).is_empty() {
-                liberado_em = Some(agora);
-                break;
-            }
-        }
-        // O primeiro tick depois de 7:00 é 7:00:30. O de 6:59:30 ainda não libera.
-        assert_eq!(liberado_em, Some(fim + 30_000));
-    }
-
-    #[test]
-    fn pausa_desligada_libera_no_proximo_tick_e_pausa_ligada_segura() {
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let mut s = Silencio::carregar(pasta_de_teste("tick-pausa"), &relogio);
-        s.reter(vec![aviso("pro:p1", "conversa", Prioridade::Alta)]);
-        s.definir_pausa_global(true);
-        assert_eq!(
-            proximo_fim_do_segurar(s.modos(), relogio.now_ms(), MEIO_DIA),
-            None
-        );
-        relogio.advance_min(5);
-        assert!(
-            tick_da_origem(&mut s, P, relogio.now_ms()).is_empty(),
-            "pausa segura"
-        );
-        assert_eq!(s.retidos().len(), 1);
-
-        s.definir_pausa_global(false);
-        relogio.advance_min(1);
-        assert_eq!(
-            tick_da_origem(&mut s, P, relogio.now_ms()),
-            vec!["pro:p1".to_string()]
-        );
-    }
-
-    #[test]
-    fn privado_descarta_em_vez_de_liberar_quando_a_concentracao_acaba() {
-        let relogio = FakeClock::at(2026, 12, 15, 12, 0);
-        let t0 = relogio.now_ms();
-        let mut s = Silencio::carregar(pasta_de_teste("tick-privado"), &relogio);
-        s.definir_concentracao(Some(t0 + 10 * 60_000));
-        // Retido de antes do privado: segue a regra normal e sai no tick.
-        s.reter(vec![aviso("pro:comum", "conversa-1", Prioridade::Alta)]);
-        s.definir_privado(true);
-        // Retido com o privado ligado: não sai no fim da concentração.
-        s.reter(vec![aviso("pro:priv", "conversa-2", Prioridade::Alta)]);
-
-        relogio.advance_min(11);
-        let agora = relogio.now_ms();
-        assert_eq!(
-            tick_da_origem(&mut s, P, agora),
-            vec!["pro:comum".to_string()]
-        );
-        assert_eq!(s.retidos().len(), 1, "o do privado fica na fila");
-        assert!(
-            !s.liberacao_devida(P, agora, Contexto::Normal),
-            "só o do privado sobrou: nada a liberar"
-        );
-
-        // Ao desligar o privado, ele sai da fila sem ser liberado.
-        let (liberados, foto) = s.retorno(agora, P, Contexto::Normal);
-        assert!(liberados.is_empty() && foto.is_none());
-        s.definir_privado(false);
-        assert!(s.retidos().is_empty());
-        assert!(tick_da_origem(&mut s, P, agora).is_empty());
-    }
-
-    #[test]
-    fn ensaio_e_execucao_decidem_igual_em_concentracao_privado_e_pausa() {
-        let t = agora();
-        let casos = [
-            ("concentracao", com_concentracao(t)),
-            (
-                "privado",
-                Modos {
-                    privado: true,
-                    ..Modos::default()
-                },
-            ),
-            (
-                "pausa",
-                Modos {
-                    pausa_global: true,
-                    ..Modos::default()
-                },
-            ),
-        ];
-        for (nome, modos) in casos {
-            for prioridade in todas() {
-                for contexto in [Contexto::Normal, Contexto::Reuniao] {
-                    let a = aviso("x", "assunto", prioridade);
-                    let direta = decidir(&a, contexto, &modos, t, MEIO_DIA, None);
-                    let ensaio = Ensaio {
-                        eventos: vec![(a.clone(), contexto)],
-                        modos: modos.clone(),
-                        minuto_do_dia: MEIO_DIA,
-                        agora_ms: t,
-                        versao_regra: 1,
-                    };
-                    let previa = ensaiar(&ensaio, None);
-                    assert_eq!(
-                        previa[0].veredito, direta,
-                        "{nome} {prioridade:?} {contexto:?}"
-                    );
-                    if contexto == Contexto::Normal {
-                        // O caminho real (`triar`, que o broker chama) sai pelo mesmo veredito.
-                        let triagem = triar(
-                            vec![a],
-                            Contexto::Normal,
-                            &modos,
-                            t,
-                            MEIO_DIA,
-                            |x| x.clone(),
-                            |_| None,
-                        );
-                        let real = match direta {
-                            Veredito::Entregar { .. } => (1, 0),
-                            Veredito::Segurar { .. } => (0, 1),
-                            Veredito::Bloquear { .. } => (0, 0),
-                        };
-                        assert_eq!(
-                            (triagem.entregar.len(), triagem.retidos.len()),
-                            real,
-                            "{nome} {prioridade:?}"
-                        );
-                    }
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn ensaiar_e_triar_chamam_a_mesma_decidir() {
-        // Lê o código de produção (antes do bloco de testes). Normaliza CRLF para não depender do
-        // fim de linha do checkout.
-        let fonte = include_str!("silencio.rs").replace("\r\n", "\n");
-        let codigo = fonte.split("#[cfg(test)]\nmod tests {").next().unwrap();
-        let corpo = |assinatura: &str| {
-            let inicio = codigo.find(assinatura).expect("função presente");
-            let resto = &codigo[inicio..];
-            let fim = resto.find("\n}\n").expect("fim da função");
-            resto[..fim].to_string()
-        };
-        assert!(corpo("pub fn ensaiar(").contains("decidir("));
-        assert!(corpo("pub fn triar<T>(").contains("decidir("));
-        assert_eq!(
-            codigo.matches("fn decidir(").count(),
-            1,
-            "uma só regra de decisão"
-        );
-    }
-
-    #[test]
-    fn detectar_contexto_classifica_foco_reuniao_apresentacao_e_programacao() {
-        assert_eq!(
-            detectar_contexto(Some("apresentacao"), Some("teams"), Some("Reunião")),
-            Contexto::Apresentacao
-        );
-        assert_eq!(
-            detectar_contexto(Some("nao-perturbe"), Some("code"), None),
-            Contexto::Foco
-        );
-        assert_eq!(
-            detectar_contexto(None, Some("chrome"), Some("Compartilhando tela - Meet")),
-            Contexto::CompartilhandoTela
-        );
-        assert_eq!(
-            detectar_contexto(None, Some("ms-teams"), Some("Alinhamento")),
-            Contexto::Reuniao
-        );
-        assert_eq!(
-            detectar_contexto(None, Some("chrome"), Some("Google Meet - Projeto")),
-            Contexto::Reuniao
-        );
-        assert_eq!(
-            detectar_contexto(Some("tela-cheia"), Some("game"), None),
-            Contexto::Jogo
-        );
-        assert_eq!(
-            detectar_contexto(None, Some("code"), Some("lumen")),
-            Contexto::Programacao
-        );
-        assert_eq!(
-            detectar_contexto(None, Some("notepad"), None),
-            Contexto::Normal
-        );
-    }
-
-    #[test]
-    fn triar_usa_contexto_de_interrupcao_e_preferencia_inferida() {
-        let alta_util = aviso("a-util", "conversa-1", Prioridade::Alta);
-        let alta_baixa_util = aviso("a-ignorado", "conversa-2", Prioridade::Alta);
-        let media = aviso("m-1", "promessa", Prioridade::Media);
-        let modos = Modos::default();
-
-        // Em reunião: só `Prioridade::Alta` com preferência inferida `Some(true)` passa; o resto fica retido.
-        let tri_reuniao = triar(
-            vec![alta_util.clone(), alta_baixa_util.clone(), media.clone()],
-            Contexto::Reuniao,
-            &modos,
-            agora(),
-            MEIO_DIA,
-            |a| a.clone(),
-            |a| match a.id.as_str() {
-                "a-util" => Some(true),
-                "a-ignorado" => Some(false),
-                _ => None,
-            },
-        );
-        assert_eq!(tri_reuniao.entregar.len(), 1);
-        assert_eq!(tri_reuniao.entregar[0].item.id, "a-util");
-        assert_eq!(tri_reuniao.entregar[0].canais, vec![Canal::Ilha]);
-        assert_eq!(tri_reuniao.retidos.len(), 2);
-
-        // Em foco sem preferência positiva: tudo de alta/média fica retido.
-        let tri_foco = triar(
-            vec![alta_util, media],
-            Contexto::Foco,
-            &modos,
-            agora(),
-            MEIO_DIA,
-            |a| a.clone(),
-            |_| None,
-        );
-        assert!(tri_foco.entregar.is_empty());
-        assert_eq!(tri_foco.retidos.len(), 2);
-    }
-
-    #[test]
-    fn liberacao_e_retorno_mantem_retidos_durante_contextos_de_interrupcao() {
-        let dir = pasta_de_teste("retidos-interrupcao");
-        let relogio = FakeClock::at(2026, 12, 15, 14, 0);
-        let t = relogio.now_ms();
-        let mut s = Silencio::carregar(dir.clone(), &relogio);
-        let retido = aviso("pro:ctx1", "conversa", Prioridade::Alta);
-        s.reter(vec![retido.clone()]);
-
-        for contexto in [
-            Contexto::Reuniao,
-            Contexto::Foco,
-            Contexto::Jogo,
-            Contexto::Apresentacao,
-            Contexto::CompartilhandoTela,
-        ] {
-            assert!(
-                !s.liberacao_devida(P, t, contexto),
-                "liberacao_devida deve segurar em {contexto:?}"
-            );
-            let (liberados, foto) = s.retorno(t, P, contexto);
-            assert!(
-                liberados.is_empty() && foto.is_none(),
-                "retorno não deve drenar em {contexto:?}"
-            );
-            assert_eq!(s.retidos().len(), 1);
-            assert!(
-                retorno_do_windows(
-                    std::slice::from_ref(&retido),
-                    &Modos::default(),
-                    contexto,
-                    t
-                )
-                .is_empty(),
-                "retorno_do_windows deve segurar em {contexto:?}"
-            );
-        }
-
-        // Em Programação, o contexto não é de interrupção: libera normalmente.
-        assert!(s.liberacao_devida(P, t, Contexto::Programacao));
-        assert_eq!(
-            retorno_do_windows(
-                std::slice::from_ref(&retido),
-                &Modos::default(),
-                Contexto::Programacao,
-                t
-            )
-            .len(),
-            1
-        );
-        let (liberados_prog, foto_prog) = s.retorno(t, P, Contexto::Programacao);
-        assert!(foto_prog.is_some());
-        assert_eq!(liberados_prog.len(), 1);
-        assert_eq!(liberados_prog[0].id, "pro:ctx1");
-        assert!(s.retidos().is_empty());
-
-        // Em Normal também libera.
-        s.reter(vec![retido.clone()]);
-        assert!(s.liberacao_devida(P, t, Contexto::Normal));
-        let (liberados_norm, foto_norm) = s.retorno(t, P, Contexto::Normal);
-        assert!(foto_norm.is_some());
-        assert_eq!(liberados_norm.len(), 1);
-        assert!(s.retidos().is_empty());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn triar_preserva_canais_retornados_por_decidir() {
-        let informativa = aviso("info-1", "resumo", Prioridade::Informativa);
-        let alta = aviso("alta-1", "conversa", Prioridade::Alta);
-        let modos = Modos::default();
-
-        // Em contexto de interrupção: alta com preferência positiva só ganha Canal::Ilha;
-        // informativa só ganha Canal::Resumo. Nenhum recebe Canal::Toast.
-        let tri_interrupcao = triar(
-            vec![alta.clone(), informativa.clone()],
-            Contexto::Foco,
-            &modos,
-            agora(),
-            MEIO_DIA,
-            |a| a.clone(),
-            |a| (a.id == "alta-1").then_some(true),
-        );
-        assert_eq!(tri_interrupcao.entregar.len(), 2);
-        assert_eq!(tri_interrupcao.entregar[0].item.id, "alta-1");
-        assert_eq!(tri_interrupcao.entregar[0].canais, vec![Canal::Ilha]);
-        assert_eq!(tri_interrupcao.entregar[1].item.id, "info-1");
-        assert_eq!(tri_interrupcao.entregar[1].canais, vec![Canal::Resumo]);
-
-        // Em contexto normal: alta recebe os canais padrão (inclui Toast); informativa só Resumo.
-        let tri_normal = triar(
-            vec![alta, informativa],
-            Contexto::Normal,
-            &modos,
-            agora(),
-            MEIO_DIA,
-            |a| a.clone(),
-            |_| None,
-        );
-        assert_eq!(tri_normal.entregar.len(), 2);
-        assert_eq!(
-            tri_normal.entregar[0].canais,
-            canais_padrao(Prioridade::Alta)
-        );
-        assert_eq!(tri_normal.entregar[1].canais, vec![Canal::Resumo]);
-    }
-
     #[test]
     fn persistencia_preserva_metadados_opacos_sem_gravar_texto_cru() {
         let dir = pasta_de_teste("metadados-opacos");
@@ -4064,82 +2412,6 @@ mod tests {
         assert_eq!(carregado[0].tipo_alerta, Some(AlertType::Waiting));
         assert_eq!(carregado[0].alvo_opaco, esperado);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn migrar_horario_legado_copia_uma_vez_e_limpa_state() {
-        let mut state = LegacyQuietState {
-            quiet_start: Some(22),
-            quiet_end: Some(7),
-        };
-        let dir = std::env::temp_dir().join("lumen-mig-quiet-1");
-        let _ = std::fs::remove_dir_all(&dir);
-        let clock = FakeClock::at(2026, 12, 15, 12, 0);
-        let mut silencio = Silencio::carregar(dir, &clock);
-        let (state_changed, foto) = migrar_horario_legado(&mut state, &mut silencio);
-        assert!(state_changed);
-        assert!(foto.is_some());
-        assert_eq!(state.quiet_start, None);
-        assert_eq!(state.quiet_end, None);
-        assert_eq!(silencio.modos().silencio_inicio_min, Some(22 * 60));
-        assert_eq!(silencio.modos().silencio_fim_min, Some(7 * 60));
-
-        // Segunda chamada não faz nada porque os campos legados já foram limpos.
-        let (second_changed, second_foto) = migrar_horario_legado(&mut state, &mut silencio);
-        assert!(!second_changed);
-        assert!(second_foto.is_none());
-    }
-
-    #[test]
-    fn migrar_horario_legado_nao_sobrescreve_silencio_existente_e_converte_24h() {
-        let clock = FakeClock::at(2026, 12, 15, 12, 0);
-        // Se Silencio já tem horário, mantém o do Silencio e só limpa State.
-        let mut state = LegacyQuietState {
-            quiet_start: Some(23),
-            quiet_end: Some(6),
-        };
-        let dir2 = std::env::temp_dir().join("lumen-mig-quiet-2");
-        let _ = std::fs::remove_dir_all(&dir2);
-        let mut silencio = Silencio::carregar(dir2, &clock);
-        silencio.definir_horario(Some((21 * 60, 8 * 60)));
-        let (state_changed, foto) = migrar_horario_legado(&mut state, &mut silencio);
-        assert!(state_changed);
-        assert!(foto.is_none());
-        assert_eq!(state.quiet_start, None);
-        assert_eq!(state.quiet_end, None);
-        assert_eq!(silencio.modos().silencio_inicio_min, Some(21 * 60));
-        assert_eq!(silencio.modos().silencio_fim_min, Some(8 * 60));
-
-        // 24h vira 00:00 (0 min).
-        let mut state_24 = LegacyQuietState {
-            quiet_start: Some(24),
-            quiet_end: Some(6),
-        };
-        let dir3 = std::env::temp_dir().join("lumen-mig-quiet-3");
-        let _ = std::fs::remove_dir_all(&dir3);
-        let mut silencio_vazio = Silencio::carregar(dir3, &clock);
-        let (changed_24, foto_24) = migrar_horario_legado(&mut state_24, &mut silencio_vazio);
-        assert!(changed_24);
-        assert!(foto_24.is_some());
-        assert_eq!(silencio_vazio.modos().silencio_inicio_min, Some(0));
-        assert_eq!(silencio_vazio.modos().silencio_fim_min, Some(6 * 60));
-    }
-
-    #[test]
-    fn esta_em_horario_de_silencio_respeita_modos_ligado_e_desligado() {
-        let mut modos = Modos {
-            silencio_inicio_min: Some(22 * 60),
-            silencio_fim_min: Some(7 * 60),
-            ..Default::default()
-        };
-        let noite = FakeClock::at(2026, 12, 15, 23, 30).now_ms();
-        let dia = FakeClock::at(2026, 12, 15, 10, 0).now_ms();
-        assert!(esta_em_horario_de_silencio(&modos, noite, TODO_TIME_ZONE));
-        assert!(!esta_em_horario_de_silencio(&modos, dia, TODO_TIME_ZONE));
-
-        modos.silencio_inicio_min = None;
-        modos.silencio_fim_min = None;
-        assert!(!esta_em_horario_de_silencio(&modos, noite, TODO_TIME_ZONE));
     }
 
     #[test]
