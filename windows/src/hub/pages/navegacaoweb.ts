@@ -9,6 +9,7 @@ import {
   resetBannerDedupe,
   statusBanner,
 } from "../../core/live-region";
+import { setBusyButtonState } from "../../views/a11y";
 import { h } from "../../views/dom";
 import { opcoesDeModo, type ModoAgente } from "../../core/computador";
 import {
@@ -308,11 +309,7 @@ export async function navegacaoWebPage(page: HTMLElement, ctx: HubContext) {
       true,
     );
     saveBtn.setAttribute("data-focus-key", "navegacaoweb-radar-save");
-    saveBtn.disabled = salvandoRadar;
-    if (salvandoRadar) {
-      saveBtn.setAttribute("aria-busy", "true");
-      saveBtn.setAttribute("aria-disabled", "true");
-    }
+    setBusyButtonState(saveBtn, salvandoRadar);
 
     const children: (HTMLElement | null | false)[] = [
       h("div", {
