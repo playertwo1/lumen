@@ -2,23 +2,20 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use std::time::{Duration, Instant as WallInstant, SystemTime, UNIX_EPOCH};
 
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
-use base64::Engine;
 use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{decode, decode_header, Algorithm, DecodingKey, Validation};
 use ring::digest;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use subtle::ConstantTimeEq;
 use tauri::{AppHandle, Emitter};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::Mutex as AsyncMutex;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::Instant;
 
 use crate::chat::{self, Chat, ChatContext, ChatReply, ModelInfo};
 use crate::island::WINDOW_LABEL;
+use crate::oauth_loopback::{self, CallbackAction, LoopbackConfig};
 use crate::openai_compat;
 use crate::{net, platform, secrets};
 
@@ -35,7 +32,6 @@ const RESOURCE: &str = "https://api.openai.com/v1";
 const SCOPES: &str =
     "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct";
 const CALLBACK_PATH: &str = "/auth/callback";
-const MAX_HTTP_REQUEST: usize = 16 * 1024;
 const MAX_OAUTH_RESPONSE: usize = 64 * 1024;
 const MAX_INDEX_BYTES: usize = 2048;
 const MAX_SSE_LINE: usize = 1024 * 1024;
@@ -323,19 +319,17 @@ pub async fn sign_in(profile_id: Option<String>) -> Result<AccountStatus, String
     };
 
     let host_id = ensure_host_id(&store)?;
-    let listener = TcpListener::bind(("127.0.0.1", 0))
+    let (listener, port) = oauth_loopback::bind_loopback()
         .await
         .map_err(|_| "Não foi possível abrir o retorno local do login.".to_string())?;
-    let port = listener
-        .local_addr()
-        .map_err(|_| "Não foi possível abrir o retorno local do login.".to_string())?
-        .port();
     let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
-    let state = random_url_token(32)?;
-    let nonce = random_url_token(32)?;
-    let verifier = random_url_token(32)?;
-    let challenge =
-        URL_SAFE_NO_PAD.encode(digest::digest(&digest::SHA256, verifier.as_bytes()).as_ref());
+    let state = oauth_loopback::random_base64url(32)
+        .map_err(|_| "Não foi possível preparar o login seguro.".to_string())?;
+    let nonce = oauth_loopback::random_base64url(32)
+        .map_err(|_| "Não foi possível preparar o login seguro.".to_string())?;
+    let verifier = oauth_loopback::random_base64url(32)
+        .map_err(|_| "Não foi possível preparar o login seguro.".to_string())?;
+    let challenge = oauth_loopback::pkce_challenge(&verifier);
 
     let client_id = existing
         .as_ref()
@@ -901,14 +895,6 @@ fn token_key(profile_id: &str, generation: &str, kind: &str) -> String {
     format!("siwc-profile-{profile_id}-{generation}-{kind}")
 }
 
-fn random_url_token(size: usize) -> Result<String, String> {
-    let mut bytes = vec![0u8; size];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| "Não foi possível preparar o login seguro.")?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
-}
-
 fn random_hex(size: usize) -> Result<String, String> {
     let mut bytes = vec![0u8; size];
     SystemRandom::new()
@@ -1048,7 +1034,7 @@ fn validate_id_token(
         .claims;
     if claims.sub.is_empty()
         || claims.sub.len() > 512
-        || !constant_eq(claims.nonce.as_bytes(), nonce.as_bytes())
+        || !oauth_loopback::constant_time_eq(&claims.nonce, nonce)
     {
         return Err(
             "A identidade devolvida pelo serviço não corresponde a esta tentativa de login.".into(),
@@ -1101,46 +1087,31 @@ fn parse_callback_target(
     state: &str,
     expected_client_id: Option<&str>,
 ) -> CallbackParse {
-    let Ok(url) = reqwest::Url::parse(&format!("http://127.0.0.1{target}")) else {
+    let Some(parsed) = oauth_loopback::parse_target(target) else {
         return CallbackParse::Invalid;
     };
-    if url.path() != CALLBACK_PATH {
+    if parsed.path != CALLBACK_PATH {
         return CallbackParse::NotForUs;
     }
-    let mut values = std::collections::HashMap::<String, Vec<String>>::new();
-    for (key, value) in url.query_pairs() {
-        values
-            .entry(key.into_owned())
-            .or_default()
-            .push(value.into_owned());
-    }
-    let one = |name: &str| -> Option<&str> {
-        values
-            .get(name)
-            .and_then(|v| (v.len() == 1).then(|| v[0].as_str()))
-    };
-    let Some(returned_state) = one("state") else {
-        return CallbackParse::Invalid;
-    };
-    if !constant_eq(returned_state.as_bytes(), state.as_bytes()) {
+    if !parsed.params.state_matches(state) {
         return CallbackParse::Invalid;
     }
-    if values.get("error").is_some_and(|v| v.len() != 1) {
+    if parsed.params.has_duplicate("error") {
         return CallbackParse::Invalid;
     }
-    if one("error").is_some() {
+    if parsed.params.one("error").is_some() {
         return CallbackParse::Failed("A autorização no navegador foi cancelada ou recusada.");
     }
-    let Some(code) = one("code") else {
+    let Some(code) = parsed.params.one("code") else {
         return CallbackParse::Failed("O serviço não devolveu um código de autorização válido.");
     };
     if code.is_empty() || code.len() > 4096 || code.chars().any(char::is_control) {
         return CallbackParse::Failed("O serviço não devolveu um código de autorização válido.");
     }
-    if values.get("client_id").is_some_and(|v| v.len() != 1) {
+    if parsed.params.has_duplicate("client_id") {
         return CallbackParse::Failed("O serviço devolveu um cadastro de conta inválido.");
     }
-    let returned_client = one("client_id");
+    let returned_client = parsed.params.one("client_id");
     let client_id = match expected_client_id {
         Some(expected) => {
             if returned_client.is_some_and(|returned| returned != expected) {
@@ -1168,94 +1139,43 @@ fn parse_callback_target(
     })
 }
 
-fn constant_eq(left: &[u8], right: &[u8]) -> bool {
-    left.len() == right.len() && bool::from(left.ct_eq(right))
-}
-
 async fn wait_for_callback(
     listener: TcpListener,
     state: &str,
     expected_client_id: Option<&str>,
 ) -> Result<Callback, String> {
-    let deadline = Instant::now() + AUTH_TIMEOUT;
-    loop {
-        let (mut stream, peer) = timeout_at(deadline, listener.accept())
-            .await
-            .map_err(|_| "O login expirou. Tente conectar novamente.".to_string())?
-            .map_err(|_| "Não foi possível receber o retorno do login.".to_string())?;
-        if !peer.ip().is_loopback() {
-            continue;
-        }
-        let target = read_request_target(&mut stream, deadline).await;
-        let parsed = match target {
-            Ok(target) => parse_callback_target(&target, state, expected_client_id),
-            Err(()) => CallbackParse::Invalid,
-        };
-        match parsed {
-            CallbackParse::NotForUs => {
-                respond(&mut stream, 404).await;
-            }
-            CallbackParse::Invalid => {
-                respond(&mut stream, 400).await;
-            }
-            CallbackParse::Failed(error) => {
-                respond(&mut stream, 200).await;
-                return Err(error.into());
-            }
-            CallbackParse::Accepted(callback) => {
-                respond(&mut stream, 200).await;
-                return Ok(callback);
-            }
-        }
-    }
-}
-
-async fn read_request_target(stream: &mut TcpStream, deadline: Instant) -> Result<String, ()> {
-    let mut request = Vec::with_capacity(1024);
-    let mut chunk = [0u8; 2048];
-    loop {
-        let size = timeout_at(deadline, stream.read(&mut chunk))
-            .await
-            .map_err(|_| ())?
-            .map_err(|_| ())?;
-        if size == 0 || request.len() + size > MAX_HTTP_REQUEST {
-            return Err(());
-        }
-        request.extend_from_slice(&chunk[..size]);
-        if request.windows(4).any(|window| window == b"\r\n\r\n") {
-            break;
-        }
-    }
-    let first = std::str::from_utf8(&request)
-        .map_err(|_| ())?
-        .split("\r\n")
-        .next()
-        .ok_or(())?;
-    let mut parts = first.split_ascii_whitespace();
-    if parts.next() != Some("GET") {
-        return Err(());
-    }
-    let target = parts.next().ok_or(())?;
-    if !target.starts_with('/') || target.starts_with("//") {
-        return Err(());
-    }
-    Ok(target.to_string())
-}
-
-async fn respond(stream: &mut TcpStream, status: u16) {
-    let (label, body) = if status == 200 {
-        ("OK", "<!doctype html><meta charset=utf-8><meta name=referrer content=no-referrer><title>Lumen</title><p>Você pode voltar ao Lumen.</p><script>history.replaceState(null,'','/auth/callback')</script>")
-    } else if status == 404 {
-        ("Not Found", "Retorno não encontrado.")
-    } else {
-        ("Bad Request", "Não foi possível validar este retorno.")
-    };
-    let response = format!(
-        "HTTP/1.1 {status} {label}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = stream.write_all(response.as_bytes()).await;
-    let _ = stream.shutdown().await;
+    oauth_loopback::wait_for_callback(
+        listener,
+        LoopbackConfig {
+            deadline: Instant::now() + AUTH_TIMEOUT,
+            timeout_error: "O login expirou. Tente conectar novamente.",
+            accept_error: "Não foi possível receber o retorno do login.",
+            html_title: "Lumen",
+            bad_request_message: "Não foi possível validar este retorno.",
+            replace_state_path: Some(CALLBACK_PATH),
+        },
+        |target| match parse_callback_target(target, state, expected_client_id) {
+            CallbackParse::NotForUs => CallbackAction::Continue {
+                status: "404 Not Found",
+                message: "Retorno não encontrado.",
+            },
+            CallbackParse::Invalid => CallbackAction::Continue {
+                status: "400 Bad Request",
+                message: "Não foi possível validar este retorno.",
+            },
+            CallbackParse::Failed(error) => CallbackAction::FinishErr {
+                status: "200 OK",
+                message: "Você pode voltar ao Lumen.",
+                error: error.into(),
+            },
+            CallbackParse::Accepted(callback) => CallbackAction::FinishOk {
+                status: "200 OK",
+                message: "Você pode voltar ao Lumen.",
+                value: callback,
+            },
+        },
+    )
+    .await
 }
 
 struct ActiveSession {
@@ -1946,10 +1866,12 @@ async fn send_with_endpoints(
 mod tests {
     use super::*;
     use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+    use base64::Engine;
     use jsonwebtoken::{encode, EncodingKey, Header};
     use serde::Serialize;
     use std::collections::HashMap;
     use std::sync::Mutex;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     #[derive(Serialize)]
     struct TestClaims<'a> {

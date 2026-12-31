@@ -6,7 +6,6 @@
 //   sem convidados de terceiros e sem edição/remoção automática).
 #![allow(dead_code)]
 
-use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -17,17 +16,15 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine;
 use reqwest::Url;
 use ring::digest::{self, SHA256};
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
-use subtle::ConstantTimeEq;
 use tauri::{AppHandle, Emitter, Manager};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
+use tokio::net::TcpListener;
 use tokio::sync::Mutex as AsyncMutex;
-use tokio::time::{timeout_at, Instant};
+use tokio::time::Instant;
 
 use crate::net;
+use crate::oauth_loopback::{self, CallbackAction, LoopbackConfig};
 use crate::secrets::{clear_internal, read_internal, set_internal};
 use crate::tasks::model::{
     civil_from_days, days_from_civil, effective_offset_minutes, format_date, is_valid_date,
@@ -64,7 +61,6 @@ pub const GMAIL_SCOPE: &str = "https://www.googleapis.com/auth/gmail.modify";
 const CALLBACK_PATH: &str = "/oauth2callback";
 const AUTH_TIMEOUT: Duration = Duration::from_secs(300);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(20);
-const MAX_HTTP_REQUEST: usize = 16 * 1024;
 const MAX_OAUTH_RESPONSE: usize = 64 * 1024;
 const MAX_BACKUP_BYTES: usize = 16 * 1024 * 1024;
 const TOKEN_REFRESH_SKEW_MS: i64 = 60_000;
@@ -1012,19 +1008,6 @@ fn build_status(store: &impl CredentialStore) -> Result<GoogleStatus, String> {
     })
 }
 
-fn random_base64url(len_bytes: usize) -> Result<String, String> {
-    let mut buf = vec![0u8; len_bytes];
-    SystemRandom::new()
-        .fill(&mut buf)
-        .map_err(|_| "Não foi possível gerar entropy segura para o login Google.".to_string())?;
-    Ok(URL_SAFE_NO_PAD.encode(&buf))
-}
-
-fn pkce_challenge(verifier: &str) -> String {
-    let hash = digest::digest(&SHA256, verifier.as_bytes());
-    URL_SAFE_NO_PAD.encode(hash.as_ref())
-}
-
 fn sha256_hex(bytes: &[u8]) -> String {
     let hash = digest::digest(&SHA256, bytes);
     hash.as_ref()
@@ -1064,138 +1047,75 @@ async fn read_callback_code(
     expected_state: String,
     deadline: Instant,
 ) -> Result<String, String> {
-    loop {
-        let accept = timeout_at(deadline, listener.accept()).await.map_err(|_| {
-            "Tempo esgotado aguardando confirmação do login Google no navegador.".to_string()
-        })?;
-        let (mut stream, _) =
-            accept.map_err(|_| "Falha ao receber retorno local do login Google.".to_string())?;
-        let Some(target) = read_http_request_target(&mut stream).await else {
-            let _ = write_http_html(
-                &mut stream,
-                "400 Bad Request",
-                "Requisição inválida no retorno OAuth.",
-            )
-            .await;
-            continue;
-        };
-        let path_only = target.split('?').next().unwrap_or("");
-        if path_only != CALLBACK_PATH {
-            let _ = write_http_html(&mut stream, "404 Not Found", "Não encontrado.").await;
-            continue;
-        }
-        let parsed = Url::parse(&format!("http://127.0.0.1{target}"))
-            .map_err(|_| "Retorno OAuth do Google malformado.".to_string())?;
-        let params: HashMap<String, String> = parsed
-            .query_pairs()
-            .map(|(k, v)| (k.into_owned(), v.into_owned()))
-            .collect();
-
-        if let Some(err) = params.get("error") {
-            let desc = params
-                .get("error_description")
-                .map(String::as_str)
-                .unwrap_or("autorização cancelada");
-            let _ = write_http_html(
-                &mut stream,
-                "400 Bad Request",
-                "Autorização Google não concluída. Você pode fechar esta aba e voltar ao Lumen.",
-            )
-            .await;
-            return Err(format!("Login Google recusado ({err}: {desc})."));
-        }
-
-        let got_state = params.get("state").map(String::as_str).unwrap_or("");
-        let state_ok = got_state.len() == expected_state.len()
-            && got_state
-                .as_bytes()
-                .ct_eq(expected_state.as_bytes())
-                .unwrap_u8()
-                == 1;
-        if !state_ok {
-            let _ = write_http_html(
-                &mut stream,
-                "400 Bad Request",
-                "Estado OAuth inválido. Tente iniciar o login novamente pelo Lumen.",
-            )
-            .await;
-            return Err("Parâmetro state OAuth inválido na resposta do Google.".into());
-        }
-
-        let code = params
-            .get("code")
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .ok_or_else(|| "O Google não retornou o código de autorização.".to_string())?;
-
-        let _ = write_http_html(
-            &mut stream,
-            "200 OK",
-            "Conta Google conectada ao Lumen. Você pode fechar esta aba e voltar ao aplicativo.",
-        )
-        .await;
-        return Ok(code);
-    }
-}
-
-async fn read_http_request_target(stream: &mut TcpStream) -> Option<String> {
-    let mut buf = Vec::with_capacity(2048);
-    let mut chunk = [0u8; 1024];
-    loop {
-        let n = tokio::time::timeout(Duration::from_secs(5), stream.read(&mut chunk))
-            .await
-            .ok()?
-            .ok()?;
-        if n == 0 {
-            break;
-        }
-        if buf.len() + n > MAX_HTTP_REQUEST {
-            return None;
-        }
-        buf.extend_from_slice(&chunk[..n]);
-        if buf.windows(4).any(|w| w == b"\r\n\r\n") {
-            break;
-        }
-    }
-    let text = String::from_utf8_lossy(&buf);
-    let first_line = text.lines().next()?;
-    let mut parts = first_line.split_ascii_whitespace();
-    let method = parts.next()?;
-    if method != "GET" {
-        return None;
-    }
-    let target = parts.next()?;
-    if !target.starts_with('/') {
-        return None;
-    }
-    Some(target.to_string())
-}
-
-async fn write_http_html(
-    stream: &mut TcpStream,
-    status: &str,
-    message: &str,
-) -> Result<(), String> {
-    let escaped = html_escape(message);
-    let body = format!(
-        "<!DOCTYPE html><html lang=\"pt-BR\"><head><meta charset=\"utf-8\"><title>Lumen — Google</title><style>body{{font-family:system-ui,sans-serif;background:#111214;color:#F3F4F6;display:grid;place-items:center;min-height:100vh;margin:0}}main{{max-width:440px;padding:28px;border:1px solid #2A2C32;border-radius:14px;background:#181A1F;text-align:center}}h1{{font-size:18px;margin:0 0 10px}}p{{font-size:14px;color:#A1A1AA;line-height:1.5;margin:0}}</style></head><body><main><h1>Lumen</h1><p>{escaped}</p></main></body></html>"
-    );
-    let reply = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n{body}",
-        body.len()
-    );
-    let _ = stream.write_all(reply.as_bytes()).await;
-    let _ = stream.shutdown().await;
-    Ok(())
-}
-
-fn html_escape(input: &str) -> String {
-    input
-        .replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
-        .replace('\'', "&#39;")
+    oauth_loopback::wait_for_callback(
+        listener,
+        LoopbackConfig {
+            deadline,
+            timeout_error: "Tempo esgotado aguardando confirmação do login Google no navegador.",
+            accept_error: "Falha ao receber retorno local do login Google.",
+            html_title: "Lumen — Google",
+            bad_request_message: "Requisição inválida no retorno OAuth.",
+            replace_state_path: None,
+        },
+        |target| {
+            let Some(parsed) = oauth_loopback::parse_target(target) else {
+                return CallbackAction::FinishErr {
+                    status: "400 Bad Request",
+                    message: "Requisição inválida no retorno OAuth.",
+                    error: "Retorno OAuth do Google malformado.".into(),
+                };
+            };
+            if parsed.path != CALLBACK_PATH {
+                return CallbackAction::Continue {
+                    status: "404 Not Found",
+                    message: "Não encontrado.",
+                };
+            }
+            if let Some(err) = parsed.params.one("error") {
+                let desc = parsed
+                    .params
+                    .one("error_description")
+                    .unwrap_or("autorização cancelada");
+                return CallbackAction::FinishErr {
+                    status: "400 Bad Request",
+                    message: "Autorização Google não concluída. Você pode fechar esta aba e voltar ao Lumen.",
+                    error: format!("Login Google recusado ({err}: {desc})."),
+                };
+            }
+            if parsed.params.has_duplicate("error") {
+                return CallbackAction::FinishErr {
+                    status: "400 Bad Request",
+                    message: "Autorização Google não concluída. Você pode fechar esta aba e voltar ao Lumen.",
+                    error: "Login Google recusado (parâmetro error duplicado).".into(),
+                };
+            }
+            if !parsed.params.state_matches(&expected_state) {
+                return CallbackAction::FinishErr {
+                    status: "400 Bad Request",
+                    message: "Estado OAuth inválido. Tente iniciar o login novamente pelo Lumen.",
+                    error: "Parâmetro state OAuth inválido na resposta do Google.".into(),
+                };
+            }
+            match parsed
+                .params
+                .one("code")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                Some(code) => CallbackAction::FinishOk {
+                    status: "200 OK",
+                    message: "Conta Google conectada ao Lumen. Você pode fechar esta aba e voltar ao aplicativo.",
+                    value: code.to_string(),
+                },
+                None => CallbackAction::FinishErr {
+                    status: "400 Bad Request",
+                    message: "Autorização Google não concluída. Você pode fechar esta aba e voltar ao Lumen.",
+                    error: "O Google não retornou o código de autorização.".into(),
+                },
+            }
+        },
+    )
+    .await
 }
 
 #[derive(Deserialize)]
@@ -1318,17 +1238,13 @@ where
     let cfg = resolve_client_config(store).ok_or_else(|| {
         "Configure primeiro o Client ID OAuth do seu projeto no Google Cloud (D-055).".to_string()
     })?;
-    let state = random_base64url(24)?;
-    let verifier = random_base64url(48)?;
-    let challenge = pkce_challenge(&verifier);
+    let state = oauth_loopback::random_base64url(24)?;
+    let verifier = oauth_loopback::random_base64url(48)?;
+    let challenge = oauth_loopback::pkce_challenge(&verifier);
 
-    let listener = TcpListener::bind(("127.0.0.1", 0))
+    let (listener, port) = oauth_loopback::bind_loopback()
         .await
         .map_err(|_| "Não foi possível abrir o retorno local do login Google.".to_string())?;
-    let port = listener
-        .local_addr()
-        .map_err(|_| "Não foi possível obter a porta local do retorno OAuth.".to_string())?
-        .port();
     let redirect_uri = format!("http://127.0.0.1:{port}{CALLBACK_PATH}");
     let auth_url = build_authorize_url(
         endpoints,
@@ -1905,7 +1821,7 @@ async fn run_backup_inner(
         )
     };
     let meta_bytes = serde_json::to_vec(&meta).map_err(|e| e.to_string())?;
-    let boundary = format!("lumen_backup_{}", random_base64url(12)?);
+    let boundary = format!("lumen_backup_{}", oauth_loopback::random_base64url(12)?);
     let boundary_for_body = boundary.clone();
     let multipart_body = tokio::task::spawn_blocking(move || {
         build_multipart_related(&boundary_for_body, &meta_bytes, &package_bytes)
@@ -2824,7 +2740,10 @@ pub async fn agenda_in_range(time_min: &str, time_max: &str) -> GoogleAgendaSnap
 mod tests {
     use super::*;
     use crate::tasks::model::TodoPriority;
+    use std::collections::HashMap;
     use std::sync::atomic::AtomicUsize;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpStream;
 
     #[derive(Clone, Default)]
     struct MemoryStore {
@@ -2855,7 +2774,7 @@ mod tests {
             "lumen-google-test-{}-{}-{}",
             tag,
             std::process::id(),
-            random_base64url(6).unwrap()
+            oauth_loopback::random_base64url(6).unwrap()
         ));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
