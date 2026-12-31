@@ -5,19 +5,10 @@
 // O cartão de proposta (`proposalCard`) é o mesmo que o "Virar evento" do Anotador abre (J4.6).
 // Todo texto de conversa, e-mail e evento entra na tela como texto (textContent), nunca como HTML.
 
-import { Bridge, onEvent } from "../../core/bridge";
-import { scrollIntoViewRespectingMotion } from "../../core/motion";
-import {
-  alertBanner,
-  liveBannerSlot,
-  resetBannerDedupe,
-  statusBanner,
-} from "../../core/live-region";
-import { preserveFocusAroundRedraw } from "../../views/a11y";
-import { clear, h } from "../../views/dom";
 import {
   AgendaBridge,
-  OWNER_ZONE,
+  type AgendaEvent,
+  type AgendaView,
   addDays,
   ambiguityNote,
   blockLabel,
@@ -27,28 +18,34 @@ import {
   dateIn,
   dayTitle,
   eventsOfDay,
+  OWNER_ZONE,
   originLabel,
+  type PlanBlock,
+  type PlanView,
+  type Proposal,
   parseGuests,
   shiftBlock,
   sourceName,
   sourceNote,
   visibleDays,
   whenLabel,
-  type AgendaEvent,
-  type AgendaView,
-  type PlanBlock,
-  type PlanView,
-  type Proposal,
 } from "../../core/agenda";
-import { ConectarBridge } from "../../core/conectar";
+import { Bridge, onEvent } from "../../core/bridge";
 import { FlowBridge } from "../../core/flow";
-import { OrbitBridge, connected as orbitIsOn } from "../../core/orbit";
+import {
+  alertBanner,
+  liveBannerSlot,
+  resetBannerDedupe,
+  statusBanner,
+} from "../../core/live-region";
+import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { userErrorText } from "../../core/user-error";
 import { t } from "../../i18n/runtime";
-import { googleWizard, orbitConnector } from "../conectar";
+import { preserveFocusAroundRedraw } from "../../views/a11y";
+import { clear, h } from "../../views/dom";
+import { googleWizard } from "../conectar";
 import type { HubContext } from "../shell";
 import {
-  anchor as setAnchor,
   assistantCard,
   button,
   cardHeading,
@@ -56,6 +53,7 @@ import {
   contextualLabel,
   sectionHeading,
   segmented,
+  anchor as setAnchor,
   setContextualLabel,
 } from "../ui";
 
@@ -409,8 +407,6 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     ) {
       return { label: "Conectar Google Agenda", run: openGoogleWizard };
     }
-    if (s.id === "orbit" && s.state === "not_connected")
-      return { label: "Conectar o Orbit", run: connectOrbit };
     return null;
   }
 
@@ -427,25 +423,6 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
     });
     connectBox.append(wizard.el);
     await wizard.start();
-  }
-
-  /** Orbit: se a pasta é achada sozinha, conecta direto; senão abre a escolha. */
-  async function connectOrbit() {
-    clear(connectBox);
-    const found = await ConectarBridge.detectOrbit();
-    if (found.ok && found.value) {
-      const r = await OrbitBridge.setRoot(found.value);
-      if (r.ok && orbitIsOn(r.value)) {
-        await load();
-        return;
-      }
-    }
-    const panel = orbitConnector(plainButton, () => {
-      clear(connectBox);
-      void load();
-    });
-    connectBox.append(panel.el);
-    await panel.update(null);
   }
 
   // Cada faixa refaz o próprio conteúdo preservando o foco: uma releitura não tira o foco do teclado.
@@ -561,7 +538,6 @@ export async function agendaPage(page: HTMLElement, ctx: HubContext) {
               "primary",
               true,
             ),
-            button("Conectar o Orbit", () => void connectOrbit(), "", true),
           ),
         ),
       );

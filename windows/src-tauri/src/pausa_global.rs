@@ -113,7 +113,6 @@ impl PauseEffects for TauriPauseEffects<'_> {
     fn on_resume(&mut self) {
         // Não religa a observação supervisionada ao retomar: o dono precisa ligar de novo.
         crate::tasks::wake_sync(self.app);
-        crate::orbit::ponte::wake();
         crate::google::wake_scheduler(self.app);
     }
 

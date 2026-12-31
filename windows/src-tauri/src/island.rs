@@ -285,6 +285,7 @@ impl PollGate {
         self.cv.notify_all();
     }
 
+    #[allow(dead_code)]
     pub(crate) fn wait_until_active(&self) {
         let mut guard = self.active.lock().unwrap();
         while !*guard {

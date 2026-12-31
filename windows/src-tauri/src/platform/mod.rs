@@ -52,6 +52,7 @@ pub enum DesktopMode {
 }
 
 impl DesktopMode {
+    #[allow(dead_code)]
     pub fn as_str(self) -> &'static str {
         match self {
             DesktopMode::Poll => "poll",
@@ -63,6 +64,7 @@ impl DesktopMode {
 
     /// The space a saved spot is measured in. A spot from another space (the
     /// same machine once on X11, once on Wayland) is not trusted.
+    #[allow(dead_code)]
     pub fn space(self) -> &'static str {
         match self {
             // Physical pixels of the whole desktop, as the OS reports monitors.

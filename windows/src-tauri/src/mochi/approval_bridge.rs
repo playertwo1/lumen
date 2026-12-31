@@ -24,6 +24,7 @@ pub struct TauriApprovalRequester {
 }
 
 impl TauriApprovalRequester {
+    #[allow(dead_code)]
     pub fn new(app: AppHandle) -> Self {
         Self {
             app,

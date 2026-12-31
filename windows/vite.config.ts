@@ -14,10 +14,6 @@ const SCOPED_I18N_ENTRIES: Record<
     entry: resolve(__dirname, "src/pill/main.ts"),
     followDynamic: false,
   },
-  "virtual:i18n-scope/lumen": {
-    entry: resolve(__dirname, "src/desktop/main.ts"),
-    followDynamic: false,
-  },
   "virtual:i18n-scope/island": {
     entry: resolve(__dirname, "src/main.ts"),
     followDynamic: true,
@@ -100,7 +96,6 @@ export default defineConfig({
       input: {
         island: resolve(__dirname, "index.html"),
         settings: resolve(__dirname, "settings.html"),
-        lumen: resolve(__dirname, "lumen.html"),
         pill: resolve(__dirname, "pill.html"),
       },
       output: {
@@ -110,7 +105,6 @@ export default defineConfig({
         manualChunks(id) {
           const normalized = id.replace(/\\/g, "/");
           if (normalized === "\0virtual:i18n-scope/pill") return "i18n-pill";
-          if (normalized === "\0virtual:i18n-scope/lumen") return "i18n-lumen";
           if (normalized === "\0virtual:i18n-scope/island")
             return "i18n-island";
           if (normalized === "\0virtual:i18n-scope/settings")

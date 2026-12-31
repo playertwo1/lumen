@@ -3,33 +3,45 @@
 // acordar a ilha ou pelo heartbeat "falas-tick" do vigia (para disparar no horário configurado mesmo sem o
 // usuário encostar na ilha). O dia em que ele saiu fica no armazenamento da janela da ilha.
 
-import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
-import { FlowBridge } from "./flow";
-import { EsperandoVoceBridge, isActionPending } from "./esperando-voce";
-import type { RolloverSnapshot, TodoItem } from "./tasks";
+import { LUMEN_WINDOWS } from "../i18n/runtime";
+import {
+  emSilencioOs,
+  emSilencioProativo,
+  estaBloqueada,
+  ilhaQuieta,
+  portao,
+} from "../island/atencao";
+import { NOMES_FONTE } from "./atencao";
+import { type IslandNotice, islandText } from "./avisos";
 import {
   balancoSemanalDevido,
   calcularBalancoSemanal,
   semanaDoBalanco,
 } from "./balanco-semanal";
-import { islandText, type IslandNotice } from "./avisos";
-import type { CompactNoticePriority } from "./compact-queue";
-import type { IslandViewName } from "./layout";
-import { State } from "./state";
-import { IlhaInfo } from "./ilha-info";
-import { MAIL_ID, type MailCardData } from "./mail";
-import { PainelBridge, mailCards, unreadMails, whatsappCards } from "./painel";
+import { registerFalaLeaveHandler } from "./bom-dia-slot";
+import { Bridge, IS_TAURI, TasksBridge } from "./bridge";
 import { dayKey } from "./calendar";
+import type { CompactNoticePriority } from "./compact-queue";
+import { EsperandoVoceBridge, isActionPending } from "./esperando-voce";
 import {
+  type Adiamento,
   adiadas,
   agoraEmPalavras,
   bomDia,
   bomDiaDevido,
+  type ContagemDoDia,
+  type Cutucada,
   calada,
   calar,
   contarCutucada,
   cutucadaCompromisso,
   cutucadaConversa,
+  depoisDaTentativa,
+  type Fala,
+  type FalaInstrucaoResultado,
+  type FalaKind,
+  type FalaSilenciavel,
+  type FecharDiaContexto,
   falaAutoPausa,
   falaBalancoSemanal,
   falaDaInstrucao,
@@ -40,33 +52,21 @@ import {
   planoDeAdiar,
   podeCutucar,
   podeFalar,
-  retratoDoDia,
-  textoParaFalar,
   recorrentesDeHoje,
+  retratoDoDia,
   semLeituraDeTarefas,
-  depoisDaTentativa,
-  type Adiamento,
-  type ContagemDoDia,
-  type Cutucada,
-  type Fala,
-  type FalaInstrucaoResultado,
-  type FalaKind,
-  type FalaSilenciavel,
-  type FecharDiaContexto,
   type TentativaInstrucao,
+  textoParaFalar,
 } from "./falas";
-import { popAllowed } from "./music";
-import { NOMES_FONTE } from "./atencao";
-import {
-  emSilencioOs,
-  emSilencioProativo,
-  estaBloqueada,
-  ilhaQuieta,
-  portao,
-} from "../island/atencao";
-import { LUMEN_WINDOWS } from "../i18n/runtime";
-import { registerFalaLeaveHandler } from "./bom-dia-slot";
+import { FlowBridge } from "./flow";
+import { IlhaInfo } from "./ilha-info";
+import type { IslandViewName } from "./layout";
+import { MAIL_ID, type MailCardData } from "./mail";
+import { mailCards, PainelBridge, unreadMails, whatsappCards } from "./painel";
+import { popAllowed } from "./quiet-app";
 import { clampSnoozeMs, DEFAULT_SNOOZE_MS } from "./snooze";
+import { State } from "./state";
+import type { RolloverSnapshot, TodoItem } from "./tasks";
 
 export interface FalaHost {
   /** Abre a vista; `false` quando o perfil "só avisos importantes" barrou a abertura. */

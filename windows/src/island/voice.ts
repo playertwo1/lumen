@@ -4,17 +4,16 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { Bridge, IS_TAURI, onEvent } from "../core/bridge";
-import { userErrorText } from "../core/user-error";
 import {
-  MAX_DECLARED,
   availablePills,
   chooseMainPill,
+  MAX_DECLARED,
   pillDefinition,
   sanitizeDeclared,
   toggleDeclared,
 } from "../core/pills";
-import { Spotify } from "../core/spotify";
 import { State } from "../core/state";
+import { userErrorText } from "../core/user-error";
 import { serviceCards } from "./phone-services";
 
 interface Ask {
@@ -126,16 +125,11 @@ function info(): string {
       fiveHourPercent: p.fiveHour?.usedPct ?? null,
       weekPercent: p.sevenDay?.usedPct ?? null,
     };
-  const s = Spotify.state;
   return JSON.stringify({
     pills: JSON.parse(describe()),
     sessions,
     claudePlan: plan(State.planUsage),
     codexPlan: plan(State.codexPlanUsage),
-    spotify:
-      s.running && s.track
-        ? { playing: s.playing, title: s.track.title, artist: s.track.artist }
-        : null,
     services: serviceCards().map((c) => ({
       service: c.title,
       headline: c.headline,

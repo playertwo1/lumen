@@ -901,7 +901,7 @@ pub async fn falas_instrucao_rodar(
     };
     let pausado = crate::integrations::PAUSED.load(Ordering::Relaxed);
     let silencio_horario = crate::avisos::is_quiet_now();
-    let silencio_os = crate::avisos_windows::is_os_quiet();
+    let silencio_os = crate::avisos::os_quiet::is_os_quiet();
     if let Some(fim) =
         parar_por_silencio_ou_estado(pausado, silencio_horario, silencio_os, ligada, &uso, &dia)
     {

@@ -1,10 +1,8 @@
 // Testes do Notch Aberto (5ª aba icônica de Tarefas, captura rápida e pílulas)
 // e do Notch Compacto (Modo 2A adaptativo + Centro Contextual dinâmico).
 
-import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { setupDom } from "./helpers.mjs";
-import { internals } from "./tauri.mjs";
+import { afterEach, beforeEach, test } from "node:test";
 import {
   compactCenter,
   countOverdueTodos,
@@ -12,13 +10,15 @@ import {
   focusTargetLabel,
   resolveJumpTarget,
 } from "../src/core/compact.ts";
-import { PILL_CATALOG } from "../src/core/pills.ts";
 import {
-  COMPACT_W,
-  NOTCH_H,
   botPosition,
+  COMPACT_W,
   compactWidth,
+  NOTCH_H,
 } from "../src/core/layout.ts";
+import { PILL_CATALOG } from "../src/core/pills.ts";
+import { setupDom } from "./helpers.mjs";
+import { internals } from "./tauri.mjs";
 
 Object.defineProperty(globalThis, "navigator", {
   configurable: true,
@@ -34,7 +34,7 @@ const { buildTaskCaptureView } = await import("../src/views/tasks.ts");
 const { buildMailCard } = await import("../src/views/mail.ts");
 const { renderIntegrationCard } = await import("../src/views/integrations.ts");
 const { Island } = await import("../src/island/island.ts");
-const { Spotify } = await import("../src/core/spotify.ts");
+const Spotify = { state: { running: false, playing: false, track: null } };
 
 const defaultInvoke = internals.invoke;
 
@@ -296,12 +296,6 @@ test("header do Notch aberto tem 4 abas primárias icônicas e menu Mais com uti
   header.sync();
   assert.equal(tasksTab.classList.contains("on"), false);
   assert.equal(tabs[0].classList.contains("on"), true);
-
-  const clipboardItem = header.menuEl.querySelector(
-    '[data-mais-action="clipboard"]',
-  );
-  clipboardItem.fire("click", { stopPropagation() {} });
-  assert.equal(State.view, "clipboard");
 
   const ocrItem = header.menuEl.querySelector('[data-mais-action="ocr"]');
   assert.match(ocrItem.textContent, /Copiar texto da tela/);
@@ -1242,10 +1236,7 @@ test("openTarget na Island despacha IPC correto para GitLab, Gitea, Git e ignora
       clickFor("integration_whatsapp").map((c) => c.cmd),
       ["whatsapp_open_app"],
     );
-    assert.deepEqual(
-      clickFor("integration_spotify").map((c) => c.cmd),
-      ["spotify_open"],
-    );
+    assert.deepEqual(clickFor("integration_spotify"), []);
     assert.deepEqual(
       clickFor("agent_codex").map((c) => c.cmd),
       ["open_focus_target"],

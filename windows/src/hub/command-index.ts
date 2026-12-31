@@ -4,14 +4,6 @@
 // snippets, dictionary) cached in memory with a short TTL.
 
 import type { HistorySession, HistoryState } from "../core/agent-usage";
-import {
-  CLIPBOARD_KIND_FILES,
-  ClipboardBridge,
-  detalhe,
-  resumoArquivos,
-  umaLinha,
-  type ClipboardItem,
-} from "../core/area-transferencia";
 import { Bridge, TasksBridge } from "../core/bridge";
 import {
   FlowBridge,
@@ -30,10 +22,10 @@ import {
   type KanbanKind,
 } from "../core/kanban";
 import {
-  SHORTCUTS,
+  type Bindings,
   displayKeys,
   effective,
-  type Bindings,
+  SHORTCUTS,
   type ShortcutId,
 } from "../core/shortcuts";
 import { formatDueLabel, type TodoItem } from "../core/tasks";
@@ -46,9 +38,9 @@ import {
 } from "./fuzzy";
 import {
   normalize,
+  type PageSearchDescriptor,
   searchSettings,
   words,
-  type PageSearchDescriptor,
 } from "./search";
 import type { PageId } from "./shell";
 
@@ -127,7 +119,7 @@ export interface PaletteLocalData {
   replacements: Replacement[];
   boardCards?: KanbanCard[];
   sessions?: HistorySession[];
-  clipboardItems?: ClipboardItem[];
+  clipboardItems?: unknown[];
   githubRepos?: RepoGithub[];
 }
 
@@ -245,7 +237,7 @@ interface IndexedSession {
 }
 
 interface IndexedClipboardItem {
-  item: ClipboardItem;
+  item: unknown;
   title: string;
   icon: string;
   norm: string;
@@ -283,24 +275,6 @@ function emptyIndexedData(): IndexedLocalData {
     clipboard: [],
     githubRepos: [],
   };
-}
-
-function clipboardTitle(item: ClipboardItem): string {
-  if (item.kind === "image") {
-    const app = item.sourceApp?.trim();
-    return app ? `Imagem · ${app}` : "Imagem";
-  }
-  if (item.kind === CLIPBOARD_KIND_FILES) {
-    return resumoArquivos(item.files ?? []);
-  }
-  return umaLinha(item.snippet || item.preview) || "(só espaços)";
-}
-
-function clipboardIcon(item: ClipboardItem, title: string): string {
-  if (item.pinned) return "pin";
-  if (item.kind === CLIPBOARD_KIND_FILES) return "folder";
-  if (item.kind === "text" && /^https?:\/\//i.test(title)) return "link";
-  return "copy";
 }
 
 function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
@@ -381,25 +355,7 @@ function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
         ].join(" "),
       ),
     })),
-    clipboard: (data.clipboardItems ?? []).map((item) => {
-      const title = clipboardTitle(item);
-      return {
-        item,
-        title,
-        icon: clipboardIcon(item, title),
-        norm: normalize(
-          [
-            title,
-            item.preview,
-            item.snippet ?? "",
-            item.sourceApp ?? "",
-            item.sourceAppId ?? "",
-            ...(item.files ?? []),
-            item.kind === "image" ? `imagem ${item.width}x${item.height}` : "",
-          ].join(" "),
-        ),
-      };
-    }),
+    clipboard: [],
     githubRepos: (data.githubRepos ?? []).flatMap((repo) => {
       const url = safeGitHubUrl(repo.url);
       if (!url) return [];
@@ -431,7 +387,6 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
     wordsRes,
     boardRes,
     usageRes,
-    clipboardRes,
     githubReposRes,
   ] = await Promise.allSettled([
     TasksBridge.state(),
@@ -440,7 +395,6 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
     FlowBridge.words(),
     KanbanBridge.board(),
     Bridge.agentUsageRead(),
-    ClipboardBridge.search({ query: "", kind: "all", pinnedOnly: false }),
     GithubContaBridge.inventario(),
   ]);
 
@@ -454,8 +408,6 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
       ? boardRes.value.value
       : null;
   const usageSnap = usageRes.status === "fulfilled" ? usageRes.value : null;
-  const clipboardSnap =
-    clipboardRes.status === "fulfilled" ? clipboardRes.value : null;
   const githubInv =
     githubReposRes.status === "fulfilled" &&
     githubReposRes.value?.ok &&
@@ -477,9 +429,7 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
       ? boardSnap.cards.filter((card) => ACTIVE_COLUMN_SET.has(card.column))
       : [],
     sessions: Array.isArray(usageSnap?.history) ? usageSnap.history : [],
-    clipboardItems: Array.isArray(clipboardSnap?.items)
-      ? clipboardSnap.items
-      : [],
+    clipboardItems: [],
     githubRepos: Array.isArray(githubInv?.repos) ? githubInv.repos : [],
   };
 }
@@ -522,7 +472,7 @@ export function computeFrecencyScore(
   const count = Math.max(0, Number.isFinite(entry.count) ? entry.count : 0);
   if (count === 0) return 0;
   const ageMs = Math.max(0, nowMs - entry.lastUsedAt);
-  const decay = Math.pow(0.5, ageMs / FRECENCY_HALF_LIFE_MS);
+  const decay = 0.5 ** (ageMs / FRECENCY_HALF_LIFE_MS);
   return Math.log2(count + 1) * 24 * decay;
 }
 
@@ -1120,25 +1070,8 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
     return scored;
   }
 
-  function matchClipboard(qWords: string[]): PaletteItem[] {
-    const results: PaletteItem[] = [];
-    const ts = now();
-    for (const entry of indexedData.clipboard) {
-      if (qWords.length === 0 || scoreNormalized(qWords, entry.norm) !== null) {
-        const { item } = entry;
-        results.push({
-          id: `clipboard.${item.id}`,
-          kind: "clipboard",
-          clipboardId: item.id,
-          title: entry.title,
-          subtitle: detalhe(item, ts),
-          icon: entry.icon,
-          thumb: item.kind === "image" && item.thumb ? item.thumb : undefined,
-        });
-        if (results.length >= MAX_PER_GROUP) break;
-      }
-    }
-    return results;
+  function matchClipboard(_qWords: string[]): PaletteItem[] {
+    return [];
   }
 
   function matchBoardCards(qWords: string[], nowMs: number): ScoredItem[] {

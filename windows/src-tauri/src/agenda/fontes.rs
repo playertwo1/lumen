@@ -19,6 +19,7 @@ use crate::tasks::model::{days_from_civil, parse_date, utc_ms_from_local, TODO_T
 
 pub const SOURCE_GOOGLE: &str = "google";
 pub const SOURCE_CALCOM: &str = "calcom";
+#[allow(dead_code)]
 pub const SOURCE_ORBIT: &str = "orbit";
 
 /// Participante de um compromisso (somente em memória; nunca serializado em disco nem em IPC).

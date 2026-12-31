@@ -714,7 +714,7 @@ pub async fn voice_say_fala(app: AppHandle, text: String) -> bool {
             pill::dictating(&app),
             crate::notes::is_recording(&app),
             crate::avisos::is_quiet_now(),
-            crate::avisos_windows::is_os_quiet(),
+            crate::avisos::os_quiet::is_os_quiet(),
         )
     {
         return false;
@@ -1040,20 +1040,11 @@ fn music(app: &AppHandle, input: &Value) -> (String, bool) {
         }
         _ => return ("unknown action".into(), false),
     };
-    let app2 = app.clone();
-    let done = tauri::async_runtime::block_on(crate::spotify::spotify_control(
-        app2,
-        control.into(),
-        value,
-    ));
-    if done {
-        ("done".into(), true)
-    } else {
-        (
-            "Spotify is not running or not playing: tell the user to open it.".into(),
-            false,
-        )
-    }
+    let _ = (app, control, value);
+    (
+        "Spotify integration has been removed from Lumen.".into(),
+        false,
+    )
 }
 
 /// Opens an app whose name matches using the unified `mochi::tools::apps`

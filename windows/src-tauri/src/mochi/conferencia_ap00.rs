@@ -20,7 +20,7 @@ use super::MochiRuntime;
 
 /// Inventário esperado do registro padrão, conferido com o código da M2, da M5 a M11 e do Orbit.
 /// `bloquear_tela` só aparece no Windows (ver `disponivel` em `mochi/tools/power.rs`).
-const TABELA: [(&str, RiskLevel); 22] = [
+const TABELA: [(&str, RiskLevel); 19] = [
     ("ping", RiskLevel::Low),
     ("janelas", RiskLevel::Low),
     ("audio", RiskLevel::Low),
@@ -33,9 +33,6 @@ const TABELA: [(&str, RiskLevel); 22] = [
     ("desligar", RiskLevel::High),
     ("whatsapp_aprovar_resposta", RiskLevel::High),
     ("whatsapp_preparar_rascunho", RiskLevel::Low),
-    ("orbit_criar_pendencia", RiskLevel::Medium),
-    ("orbit_concluir_pendencia", RiskLevel::Medium),
-    ("orbit_remarcar_pendencia", RiskLevel::Medium),
     ("perguntar_ao_dono", RiskLevel::Low),
     ("tarefas_buscar", RiskLevel::Low),
     ("tarefas_propor", RiskLevel::Low),
@@ -46,7 +43,7 @@ const TABELA: [(&str, RiskLevel); 22] = [
 ];
 
 /// Todas as capacidades que as ferramentas do registro padrão consultam.
-const CAPACIDADES: [&str; 15] = [
+const CAPACIDADES: [&str; 14] = [
     "display",
     "audio_endpoint",
     "internal_display",
@@ -57,7 +54,6 @@ const CAPACIDADES: [&str; 15] = [
     "shutdown_privilege",
     "whatsapp_card_click",
     "whatsapp_store",
-    "orbit_card_click",
     "perguntar",
     "delegar_codigo",
     "previa",

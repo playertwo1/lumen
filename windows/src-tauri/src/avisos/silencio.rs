@@ -556,7 +556,7 @@ pub fn detectar_contexto(
 
 /// Lê os sinais locais sob demanda (sem timer e sem gravar texto) para classificar o contexto atual.
 pub fn contexto_atual() -> Contexto {
-    let os_ocupado = crate::avisos_windows::ocupado();
+    let os_ocupado = crate::avisos::os_quiet::ocupado();
     let (programa, _) = crate::flow::os::foreground_target();
     let app = programa.as_ref().map(|(id, _)| id.as_str());
     detectar_contexto(os_ocupado, app, None)

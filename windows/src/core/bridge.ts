@@ -5,18 +5,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import type { Settings } from "./state";
 import type { RecapHistory, RecapPrefs } from "../recap/summary";
-import type { SpotifyState } from "./spotify";
-import type { LyricLine, MusicState } from "./music";
-import type { UpdateStatus } from "./update";
-import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
-import type { CotasOpenUsage } from "./openusage-cotas";
-import type { AvisosIslandView, AvisosSettingsView } from "./avisos-windows";
+import { type AgentUsageSnapshot, syntheticAgentUsage } from "./agent-usage";
 import type { EstadoSilencio } from "./atencao";
-import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
 import type { ChatProprioView } from "./chat-proprio";
 import type { LaunchAgent, LaunchAgentStatus, LaunchResult } from "./launch";
+import type { CotasOpenUsage } from "./openusage-cotas";
+import type { Settings } from "./state";
 import type {
   BulkRescheduleEntry,
   ConfirmProposalInput,
@@ -28,7 +23,9 @@ import type {
   UndoCompleteOutcome,
   UpdateTaskInput,
 } from "./tasks";
-import { syntheticAgentUsage, type AgentUsageSnapshot } from "./agent-usage";
+import type { UpdateStatus } from "./update";
+import type { WaIslandView, WaSettingsView, WaTestResult } from "./whatsapp";
+import type { PessoalLink, PessoalQr, PessoalView } from "./whatsapp-pessoal";
 
 export interface OpenPromiseSummary {
   id: string;
@@ -874,40 +871,9 @@ export const Bridge = {
       popoverSide: "left" | "right";
     } | null>("desktop_mochi_set_popover_open", { open }),
 
-  // ── Spotify (src-tauri/src/spotify.rs) ────────────────────────────────────
-  /** Reads the player again (the card came on screen) and reports it. */
-  spotifyRefresh: () => call<SpotifyState | null>("spotify_refresh"),
-  /** True when Spotify took it. `value`: seconds for seek, 0/1 for shuffle and repeat, 0…100 for volume. */
-  spotifyControl: (action: SpotifyAction, value?: number) =>
-    call<boolean>("spotify_control", { action, value: value ?? null }),
-  /** Brings Spotify forward or starts it; without it, its download page. */
-  spotifyOpen: () => call<boolean>("spotify_open"),
   /** The "Note an idea" shortcut: starts the one-voice note, or stops it. */
   noteIdea: () => call<void>("notes_idea"),
   voiceCommand: () => call<void>("voice_command"),
-  /** Whether there is a Spotify to launch (Settings). */
-  spotifyInstalled: () => call<boolean>("spotify_installed"),
-
-  // ── Avisos do Windows (src-tauri/src/avisos_windows) ──────────────────────
-  /** A lista da ilha, pedida uma vez ao começar (depois vem o evento "avisos-windows"). Só a ilha. */
-  avisosWindowsIsland: () => call<AvisosIslandView>("avisos_windows_island"),
-  /** As escolhas e os apps, para os Ajustes. */
-  avisosWindowsSettings: () =>
-    call<AvisosSettingsView>("avisos_windows_settings"),
-  /** O botão "Permitir": o Windows pergunta (ou, se já negou, abre a página de privacidade). */
-  avisosWindowsRequestAccess: () =>
-    callOrThrow<void>("avisos_windows_request_access"),
-  avisosWindowsOpenPrivacy: () => call<void>("avisos_windows_open_privacy"),
-  avisosWindowsSetOptions: (enabled: boolean, skipCovered: boolean) =>
-    callOrThrow<void>("avisos_windows_set_options", { enabled, skipCovered }),
-  avisosWindowsSetApp: (app: string, on: boolean) =>
-    callOrThrow<void>("avisos_windows_set_app", { app, on }),
-  /** O "x" de um aviso; id vazio limpa todos. */
-  avisosWindowsDismiss: (id: string) =>
-    call<void>("avisos_windows_dismiss", { id }),
-  /** "Copiar código": só no clique. */
-  avisosWindowsCopy: (text: string) =>
-    call<boolean>("avisos_windows_copy", { text }),
   /** Tela bloqueada, apresentação, tela cheia ou "não perturbe", na hora em que se pergunta. */
   quietState: () => call<EstadoSilencio>("avisos_quiet_state"),
   /** O silêncio do dono (J6: 22h às 7h por padrão) vale agora? `null` quando não deu para perguntar. */
@@ -1014,27 +980,6 @@ export const Bridge = {
     deliveryId: string,
     status: "displayed" | "suppressed" | "muted",
   ) => call<void>("proativo_confirmar_entrega", { deliveryId, status }),
-  // ── Player de música de qualquer app (src-tauri/src/music.rs) ──────────────
-  /** Lê a sessão atual de novo (o cartão apareceu) e avisa. */
-  musicRefresh: () => call<MusicState | null>("music_refresh"),
-  /** `seek`: segundos. True quando o player aceitou. */
-  musicControl: (
-    action: "playPause" | "next" | "previous" | "seek",
-    value?: number,
-  ) => call<boolean>("music_control", { action, value: value ?? null }),
-  /** A letra sincronizada (disco ou LRCLIB). Só com "Mostrar letra" ligado; sem isso, nada vai à rede. */
-  musicLyrics: (
-    artist: string,
-    title: string,
-    album: string,
-    duration: number,
-  ) =>
-    call<{ lines: LyricLine[] } | null>("music_lyrics", {
-      artist,
-      title,
-      album,
-      duration,
-    }),
 
   // ── Perfis por app (src-tauri/src/app_profiles.rs) ─────────────────────────
   /** Os apps com janela aberta e os que passaram pela frente há pouco, para escolher com cliques. */

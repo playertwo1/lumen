@@ -80,7 +80,6 @@ test("static HTML boot files declare lang='pt-BR', Lumen titles, and no Coucou/M
     "settings.html": "Lumen",
     "pill.html": "Lumen - Ditado",
     "index.html": "Lumen - Ilha",
-    "lumen.html": "Lumen",
   };
 
   for (const [file, title] of Object.entries(expectedTitles)) {

@@ -1,9 +1,7 @@
 // Auxiliar compartilhado para janelas ocultas Win32 (registro, criação, laço GetMessageW e encerramento).
 //
 // Usado pelos listeners em thread dedicada que precisam de um HWND próprio:
-// - `clipboard::watch` (message-only, reiniciável)
 // - `platform::lifecycle` (top-level oculta WS_OVERLAPPED para broadcasts do sistema, reiniciável)
-// - `avisos_windows::sys` (message-only, iniciado uma única vez via OnceLock)
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 
@@ -20,6 +18,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WindowKind {
     /// Janela message-only (`HWND_MESSAGE`, `WINDOW_STYLE(0)`): não recebe broadcasts top-level.
+    #[allow(dead_code)]
     MessageOnly,
     /// Janela top-level oculta (`parent: None`, `WS_OVERLAPPED`): recebe `WM_POWERBROADCAST` e `WM_DISPLAYCHANGE`.
     HiddenTopLevel,

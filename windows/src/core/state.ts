@@ -1,32 +1,31 @@
 // App state — mirror of AppState.swift (the parts the island needs).
 
+import { N_ } from "../i18n/runtime";
+import type { EyeShape } from "../lumen/compass-engine";
+import type { FileDiff } from "./diff";
+import type { PreparedActionChatContext } from "./esperando-voce";
 import type {
   BotEmoteName,
   BotStateName,
   IslandMode,
   IslandViewName,
 } from "./layout";
-import type { EyeShape } from "../lumen/compass-engine";
+import { pillColor } from "./pill-colors";
 import {
+  availablePills,
   DEFAULT_MAIN_PILL,
   HOST_OS,
-  availablePills,
+  type HostOs,
   orderPills,
+  type PillDefinition,
   pillDefinition,
   sanitizeDeclared,
   toggleDeclared,
-  type HostOs,
-  type PillDefinition,
 } from "./pills";
 import type { CodexPlanUsage, PlanUsage } from "./plan";
 import type { ProviderId } from "./providers";
-import type { PreparedActionChatContext } from "./esperando-voce";
-import type { FileDiff } from "./diff";
 import type { SessionTrack } from "./session-mood";
 import type { Bindings } from "./shortcuts";
-import { pillColor } from "./pill-colors";
-import { Spotify, musicPlaying } from "./spotify";
-import { N_ } from "../i18n/runtime";
 
 export type MochiRunPhase =
   | "thinking"
@@ -670,12 +669,9 @@ class AppState {
     return this.meeting && own === "idle" ? "thinking" : own;
   }
 
-  /** Spotify plays on a declared pill: Mochi dances (Linux; never on Windows yet). */
+  /** Spotify integration removed in F4a. */
   get spotifyPlaying(): boolean {
-    return musicPlaying(
-      Spotify.state,
-      sanitizeDeclared(this.settings, this.os).activeIntegrations,
-    );
+    return false;
   }
 
   get otherTasks(): AgentTask[] {

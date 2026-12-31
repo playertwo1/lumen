@@ -1,6 +1,5 @@
 // Notch Settings -> Integrations page (lazy-loaded).
 
-import { AVISOS_WINDOWS_ID } from "../core/avisos-windows-id";
 import { Bridge, GoogleBridge, type GoogleStatus } from "../core/bridge";
 import {
   alertBanner,
@@ -8,8 +7,8 @@ import {
   fieldErrorSlot,
   statusBanner,
 } from "../core/live-region";
-import { userErrorBanner, userErrorText } from "../core/user-error";
 import { availablePills } from "../core/pills";
+import { userErrorBanner, userErrorText } from "../core/user-error";
 import { WHATSAPP_ID } from "../core/whatsapp";
 import { googleWizard } from "../hub/conectar";
 import { anchor, createInlineConfirmScope } from "../hub/ui";
@@ -762,15 +761,6 @@ export function integrationsSection(
         lyricsHint,
       );
     }
-    if (def.id === "integration_spotify") {
-      // As on the Mac's row: said only when there is no Spotify to launch.
-      const hint = h("div", { class: "hint hint-top-5" });
-      rows.append(hint);
-      void Bridge.spotifyInstalled().then((ok) => {
-        hint.textContent = ok === false ? t("Not installed") : "";
-      });
-    }
-
     list.append(
       h(
         "fieldset",
@@ -808,34 +798,6 @@ export function integrationsSection(
     ),
   );
 }
-
-// Ponte do Orbit com a placa pelo relay (src-tauri/src/orbit/ponte.rs). Só pt-BR (D-053.7).
-const PONTE_ORBIT_FIELDS: IntegrationDef["fields"] = [
-  {
-    key: "orbit-ponte-relay-url",
-    label: "Relay (URL)",
-    placeholder: "https://…/v1/orbit/sua-sala",
-    secret: false,
-  },
-  {
-    key: "orbit-ponte-relay-key",
-    label: "Chave do relay",
-    placeholder: "…",
-    secret: true,
-  },
-  {
-    key: "orbit-ponte-orbit-url",
-    label: "Orbit (URL)",
-    placeholder: "http://127.0.0.1:8090",
-    secret: false,
-  },
-  {
-    key: "orbit-ponte-orbit-key",
-    label: "Chave do Orbit",
-    placeholder: "orbd_…",
-    secret: true,
-  },
-];
 
 export function secretFieldRow(
   field: IntegrationDef["fields"][number],
@@ -910,32 +872,6 @@ export function secretFieldRow(
   );
 }
 
-export function ponteOrbitSection(
-  present: Record<string, boolean>,
-): HTMLElement {
-  const serviceName = "Ponte Orbit";
-  const rows = h("div", { class: "stack-6" });
-  for (const field of PONTE_ORBIT_FIELDS) {
-    rows.append(secretFieldRow(field, present, "Salvar", serviceName));
-  }
-  const hint = h("div", {
-    class: "hint",
-    text: "Leva o Orbit à placa em qualquer rede, pela Cloudflare. Com os quatro campos salvos, o Lumen envia os dados do Orbit ao relay a cada 15 s e repassa as ações da placa. Os dados vão sem cifra para a sua conta da Cloudflare. Salvar um campo vazio desliga a ponte.",
-  });
-  return h(
-    "section",
-    {},
-    h("h2", {}, h("span", { text: "Ponte do Orbit com a placa" })),
-    hint,
-    h(
-      "fieldset",
-      { class: "integration-group" },
-      h("legend", { text: serviceName }),
-      rows,
-    ),
-  );
-}
-
 /** WhatsApp (experimental), under the other integrations: its pill is turned on from its own switch. */
 function whatsappSections(
   whatsappSection: typeof import("./whatsapp").whatsappSection | null,
@@ -976,48 +912,6 @@ function whatsappSections(
   ];
 }
 
-/** Avisos do Windows: a pílula liga com a leitura, como a do WhatsApp. */
-function avisosWindowsSections(
-  avisosWindowsSection:
-    | typeof import("./avisos-windows").avisosWindowsSection
-    | null,
-): HTMLElement[] {
-  if (
-    !avisosWindowsSection ||
-    !availablePills().some((p) => p.id === AVISOS_WINDOWS_ID)
-  )
-    return [];
-  return [
-    avisosWindowsSection({
-      toggle,
-      pillActive: () =>
-        settingsState.settings.activeIntegrations.includes(AVISOS_WINDOWS_ID),
-      setPill: (on) => {
-        const has =
-          settingsState.settings.activeIntegrations.includes(AVISOS_WINDOWS_ID);
-        if (
-          on &&
-          !has &&
-          settingsState.settings.activeIntegrations.length < MAX_ACTIVE
-        ) {
-          settingsState.settings.activeIntegrations = [
-            ...settingsState.settings.activeIntegrations,
-            AVISOS_WINDOWS_ID,
-          ];
-        } else if (!on && has) {
-          settingsState.settings.activeIntegrations =
-            settingsState.settings.activeIntegrations.filter(
-              (x) => x !== AVISOS_WINDOWS_ID,
-            );
-        } else {
-          return;
-        }
-        declaredChanged();
-      },
-    }),
-  ];
-}
-
 // ── General section ───────────────────────────────────────────────────────────
 
 export async function buildIntegrationsPage(
@@ -1035,59 +929,46 @@ export async function buildIntegrationsPage(
     "resend-api-key",
     "notion-api-key",
     "calcom-api-key",
-    ...PONTE_ORBIT_FIELDS.map((f) => f.key),
   ];
   const hasWhatsAppPill = availablePills().some((p) => p.id === WHATSAPP_ID);
-  const hasAvisosPill = availablePills().some(
-    (p) => p.id === AVISOS_WINDOWS_ID,
-  );
-  const [
-    presentEntries,
-    google,
-    githubMod,
-    whatsappMod,
-    whatsappPessoalMod,
-    avisosMod,
-  ] = await Promise.all([
-    Promise.all(
-      keys.map(
-        async (k) => [k, (await Bridge.secretPresent(k)) ?? false] as const,
+  const [presentEntries, google, githubMod, whatsappMod, whatsappPessoalMod] =
+    await Promise.all([
+      Promise.all(
+        keys.map(
+          async (k) => [k, (await Bridge.secretPresent(k)) ?? false] as const,
+        ),
       ),
-    ),
-    LUMEN_WINDOWS
-      ? GoogleBridge.status()
-          .then((status) => ({
-            status,
-            error: null as string | null,
-          }))
-          .catch((err) => ({
+      LUMEN_WINDOWS
+        ? GoogleBridge.status()
+            .then((status) => ({
+              status,
+              error: null as string | null,
+            }))
+            .catch((err) => ({
+              status: null as GoogleStatus | null,
+              error: userErrorText(
+                err,
+                "Não foi possível verificar o status da conta Google.",
+                { context: "settings.integrations.googleStatus" },
+              ),
+            }))
+        : Promise.resolve({
             status: null as GoogleStatus | null,
-            error: userErrorText(
-              err,
-              "Não foi possível verificar o status da conta Google.",
-              { context: "settings.integrations.googleStatus" },
-            ),
-          }))
-      : Promise.resolve({
-          status: null as GoogleStatus | null,
-          error: null as string | null,
-        }),
-    LUMEN_WINDOWS ? import("./github-conta") : Promise.resolve(null),
-    hasWhatsAppPill ? import("./whatsapp") : Promise.resolve(null),
-    import("./whatsapp-pessoal"),
-    hasAvisosPill ? import("./avisos-windows") : Promise.resolve(null),
-  ]);
+            error: null as string | null,
+          }),
+      LUMEN_WINDOWS ? import("./github-conta") : Promise.resolve(null),
+      hasWhatsAppPill ? import("./whatsapp") : Promise.resolve(null),
+      import("./whatsapp-pessoal"),
+    ]);
   if (settingsState.root !== container) return null;
   const present: Record<string, boolean> = Object.fromEntries(presentEntries);
   return () => [
     ...(LUMEN_WINDOWS ? [googleSection(google.status, google.error)] : []),
     ...(githubMod ? [githubMod.githubContaSection()] : []),
     integrationsSection(present),
-    ponteOrbitSection(present),
     ...whatsappSections(
       whatsappMod?.whatsappSection ?? null,
       whatsappPessoalMod.whatsappPessoalSection,
     ),
-    ...avisosWindowsSections(avisosMod?.avisosWindowsSection ?? null),
   ];
 }

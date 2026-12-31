@@ -1276,6 +1276,7 @@ impl MochiRuntime {
     }
 
     /// Executa a ferramenta usando `TauriApprovalRequester` conectado ao `AppHandle` para confirmações.
+    #[allow(dead_code)]
     pub async fn invoke_tool_with_app(
         &self,
         app: &tauri::AppHandle,
@@ -1321,6 +1322,7 @@ impl MochiRuntime {
 }
 
 /// Cria um solicitante de aprovação conectado à ilha e às notificações do `AppHandle`.
+#[allow(dead_code)]
 pub fn approval_requester(app: &tauri::AppHandle) -> TauriApprovalRequester {
     TauriApprovalRequester::new(app.clone())
 }

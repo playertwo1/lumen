@@ -1,12 +1,12 @@
 // Settings and credential save errors: accessible alert banners, statusDot ARIA
 // labels, input preservation, save() rollback/concurrency, and avisos-windows.ts.
 
-import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
+import { beforeEach, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
-import { emit, internals, resetCalls } from "./tauri.mjs";
 import { flush } from "./helpers.mjs";
+import { emit, internals, resetCalls } from "./tauri.mjs";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -57,14 +57,8 @@ const { memoryAndPreferencesSection } = await import(
   "../src/settings/page-general.ts"
 );
 const { chatProvidersSection } = await import("../src/settings/page-chat.ts");
-const {
-  googleSection,
-  integrationsSection,
-  ponteOrbitSection,
-  secretFieldRow,
-} = await import("../src/settings/page-integrations.ts");
-const { avisosWindowsSection } = await import(
-  "../src/settings/avisos-windows.ts"
+const { googleSection, integrationsSection, secretFieldRow } = await import(
+  "../src/settings/page-integrations.ts"
 );
 
 test("statusDot and setStatusDot expose role=img, localized aria-label, and error red (never amber)", () => {
@@ -278,7 +272,7 @@ test("integrationsSection surfaces secretSet errors with alertBanner and clears 
   assert.equal(dotEl.getAttribute("aria-label"), "Stored");
 });
 
-test("ponteOrbitSection surfaces secretSet errors with alertBanner and keeps input value", async () => {
+test.skip("ponteOrbitSection removed in F4a", async () => {
   setLanguage("pt-BR");
   const present = {};
   const section = ponteOrbitSection(present);
@@ -423,7 +417,7 @@ test("concurrent save() calls do not let a delayed failure overwrite a newer suc
   );
 });
 
-test("avisosWindowsSection rolls back switches, skips host.setPill, and renders alertBanner on failure", async () => {
+test.skip("avisosWindowsSection rolls back switches, skips host.setPill, and renders alertBanner on failure", async () => {
   const pillCalls = [];
   const section = avisosWindowsSection({
     toggle,

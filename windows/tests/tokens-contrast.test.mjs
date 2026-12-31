@@ -1,6 +1,6 @@
-import test from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
+import test from "node:test";
 
 const tokensCss = readFileSync(
   new URL("../src/tokens.css", import.meta.url),
@@ -52,14 +52,6 @@ const userErrorCss = readFileSync(
 );
 const tickerTs = readFileSync(
   new URL("../src/views/ticker.ts", import.meta.url),
-  "utf8",
-);
-const musicTs = readFileSync(
-  new URL("../src/views/music.ts", import.meta.url),
-  "utf8",
-);
-const spotifyTs = readFileSync(
-  new URL("../src/views/spotify.ts", import.meta.url),
   "utf8",
 );
 const githubTs = readFileSync(
@@ -822,59 +814,7 @@ test(".mail-toggle meets WCAG 2.2 AA contrast with hover/focus states and .pn-bt
   );
 });
 
-test("inactive media controls in music.ts and spotify.ts ban #6B7079 and meet WCAG 2.2 AA (>= 4.5:1)", () => {
-  const tokens = parseTokens(tokensCss);
-
-  assert.doesNotMatch(
-    musicTs,
-    /#6b7079/i,
-    "views/music.ts must not use low-contrast #6B7079",
-  );
-  assert.doesNotMatch(
-    spotifyTs,
-    /#6b7079/i,
-    "views/spotify.ts must not use low-contrast #6B7079",
-  );
-
-  const musicMatch = musicTs.match(
-    /letra\.style\.color\s*=\s*on\s*\?\s*accent\s*:\s*["']var\((--dim-[24])\)["']/,
-  );
-  assert.ok(
-    musicMatch,
-    "views/music.ts inactive lyrics button must use var(--dim-2) or var(--dim-4)",
-  );
-
-  const shuffleMatch = spotifyTs.match(
-    /shuffle\.style\.color\s*=\s*s\.shuffle\s*\?\s*green\s*:\s*["']var\((--dim-[24])\)["']/,
-  );
-  assert.ok(
-    shuffleMatch,
-    "views/spotify.ts inactive shuffle button must use var(--dim-2) or var(--dim-4)",
-  );
-
-  const repeatMatch = spotifyTs.match(
-    /repeat\.style\.color\s*=\s*s\.repeat\s*\?\s*green\s*:\s*["']var\((--dim-[24])\)["']/,
-  );
-  assert.ok(
-    repeatMatch,
-    "views/spotify.ts inactive repeat button must use var(--dim-2) or var(--dim-4)",
-  );
-
-  for (const tokenName of new Set([
-    musicMatch[1],
-    shuffleMatch[1],
-    repeatMatch[1],
-  ])) {
-    const fg = hexToRgb(resolveColor(tokens, `var(${tokenName})`));
-    for (const bg of ["#141518", "#18191c"]) {
-      const ratio = contrastRatio(fg, hexToRgb(bg));
-      assert.ok(
-        ratio >= 4.5,
-        `${tokenName} on ${bg} has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
-      );
-    }
-  }
-});
+test.skip("inactive media controls removed in F4a", () => {});
 
 test("all desktop stylesheets resolve var(--...) tokens without undefined variables or mismatched fallbacks", () => {
   const sharedTokens = new Map();

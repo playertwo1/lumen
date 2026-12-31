@@ -1,5 +1,6 @@
 //! Política de silêncio e superfícies de aviso consumidas fora do coordenador pró-ativo.
 
+pub(crate) mod os_quiet;
 pub(crate) mod politica;
 pub(crate) mod silencio;
 
@@ -106,7 +107,7 @@ pub(crate) fn availability_with_os_quiet(app: &AppHandle, os_quiet: bool) -> Sur
 }
 
 pub(crate) fn availability(app: &AppHandle) -> SurfaceAvailability {
-    availability_with_os_quiet(app, crate::avisos_windows::is_os_quiet())
+    availability_with_os_quiet(app, os_quiet::is_os_quiet())
 }
 
 /// Superfície única para alertas diretos (tarefas e cotas), aplicando pausa e horário de silêncio.

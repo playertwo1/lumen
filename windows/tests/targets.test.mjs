@@ -1,7 +1,7 @@
-import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import test from "node:test";
 
 const src = resolve(import.meta.dirname, "../src");
 const read = (rel) => readFileSync(resolve(src, rel), "utf8");
@@ -93,21 +93,6 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     );
   }
   assert.match(
-    read("views/now-playing.ts"),
-    /class:\s*["']np-bar hit-target["']/,
-    "now-playing.ts NowPlayingBar should reuse .hit-target",
-  );
-  assert.match(
-    css,
-    /\.np-controls\s*\{[^}]*padding-top:\s*8px\s*;/s,
-    ".np-controls must leave 8px top padding so seekbar ::before clears controls ::before",
-  );
-  assert.match(
-    read("views/spotify.ts"),
-    /class:\s*["']np-pill-btn hit-target["']/,
-    "spotify.ts pillButton should reuse .hit-target",
-  );
-  assert.match(
     read("views/whatsapp.ts"),
     /class:\s*["']wa-send hit-target["']/,
     "whatsapp.ts sendBtn should reuse .hit-target",
@@ -117,17 +102,6 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     (mailTs.match(/class:\s*["']mail-icon hit-target["']/g) ?? []).length,
     2,
     "mail.ts closeSearch and searchBtn should reuse .hit-target",
-  );
-  const cbTs = read("views/area-transferencia.ts");
-  assert.match(
-    cbTs,
-    /cb-limit-btn hit-target/,
-    "area-transferencia.ts limit buttons should reuse .hit-target",
-  );
-  assert.match(
-    cbTs,
-    /class:\s*["']cb-icon cb-preview-close hit-target["']/,
-    "area-transferencia.ts previewClose should reuse .hit-target",
   );
   assert.match(
     css,

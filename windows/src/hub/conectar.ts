@@ -4,179 +4,28 @@
 // pura e as pontes estão em core/conectar.ts. Segredo nenhum passa por aqui: o Rust lê o arquivo e
 // guarda no cofre do sistema. Texto de erro e de caminho entra na tela como texto.
 
+import type { GoogleStatus } from "../core/bridge";
+import {
+  ConectarBridge,
+  fileName,
+  friendlyError,
+  GOOGLE_STEPS,
+  googleStateLabel,
+  UNVERIFIED_NOTE,
+  wizardPhase,
+} from "../core/conectar";
 import {
   alertBanner,
   resetBannerDedupe,
   statusBanner,
 } from "../core/live-region";
 import { clear, h } from "../views/dom";
-import {
-  ConectarBridge,
-  GOOGLE_STEPS,
-  UNVERIFIED_NOTE,
-  fileName,
-  friendlyError,
-  googleStateLabel,
-  orbitConnectView,
-  orbitError,
-  wizardPhase,
-} from "../core/conectar";
-import {
-  OrbitBridge,
-  connected as orbitConnected,
-  type OrbitBoard,
-} from "../core/orbit";
-import type { GoogleStatus } from "../core/bridge";
 
 export type MakeButton = (
   text: string,
   onclick: () => void,
   kind?: "" | "primary" | "danger",
 ) => HTMLButtonElement;
-
-/** Um botão discreto, em forma de link ("Trocar pasta"). */
-function linkButton(text: string, onclick: () => void): HTMLButtonElement {
-  return h("button", {
-    type: "button",
-    class: "hub-link gw-link",
-    text,
-    onclick,
-  }) as HTMLButtonElement;
-}
-
-// ── Orbit ─────────────────────────────────────────────────────────────────────
-
-export interface OrbitConnector {
-  el: HTMLElement;
-  /** Desenha de novo com o quadro mais recente (e procura a pasta se ainda não conectou). */
-  update(board: OrbitBoard | null): Promise<void>;
-}
-
-/**
- * "Conectado / Não conectado", com "Encontrei o Orbit em <pasta>" e "Conectar" (um clique), ou
- * "Escolher pasta…" quando não achou. Depois de conectado fica o link "Trocar pasta".
- * `onBoard` recebe o quadro novo depois de conectar.
- */
-export function orbitConnector(
-  btn: MakeButton,
-  onBoard: (board: OrbitBoard) => void,
-): OrbitConnector {
-  const el = h("div", { class: "gw gw-orbit" });
-  let board: OrbitBoard | null = null;
-  let detected: string | null = null;
-  let searched = false;
-  let busy = false;
-  let message = "";
-
-  const off = (b: HTMLButtonElement) => {
-    b.disabled = busy;
-    return b;
-  };
-
-  function draw() {
-    clear(el);
-    const isOn = orbitConnected(board);
-    const view = orbitConnectView(isOn, board?.root ?? "", detected);
-    const row = h("div", { class: "gw-row" });
-    if (view.kind === "connected") {
-      row.append(
-        h("strong", {
-          class: "gw-state",
-          "data-state": "on",
-          text: "Conectado",
-        }),
-        h("span", { class: "hub-note", text: view.root }),
-        off(linkButton("Trocar pasta", () => void choose())),
-      );
-    } else if (view.kind === "found") {
-      row.append(
-        h("strong", {
-          class: "gw-state",
-          "data-state": "off",
-          text: "Não conectado",
-        }),
-        h("span", {
-          class: "hub-note",
-          text: `Encontrei o Orbit em ${view.root}`,
-        }),
-        off(btn("Conectar", () => void connect(view.root), "primary")),
-        off(linkButton("Escolher outra pasta…", () => void choose())),
-      );
-    } else {
-      row.append(
-        h("strong", {
-          class: "gw-state",
-          "data-state": "off",
-          text: "Não conectado",
-        }),
-        h("span", {
-          class: "hub-note",
-          text: "Não encontrei o Orbit neste computador.",
-        }),
-        off(btn("Escolher pasta…", () => void choose(), "primary")),
-      );
-    }
-    el.append(row);
-    if (message) {
-      el.append(
-        alertBanner({
-          class: "hub-note gw-error",
-          text: message,
-          dedupeKey: "conectar-orbit-err",
-        }),
-      );
-    } else {
-      resetBannerDedupe("conectar-orbit-err", "assertive");
-    }
-  }
-
-  async function connect(root: string) {
-    if (busy) return;
-    busy = true;
-    message = "";
-    draw();
-    const r = await OrbitBridge.setRoot(root);
-    busy = false;
-    if (!r.ok) {
-      message = orbitError(r.error);
-    } else {
-      board = r.value;
-      if (orbitConnected(board)) {
-        detected = null;
-        onBoard(board);
-      } else {
-        message =
-          "Não consegui abrir o Orbit nessa pasta. Confira se o Deno está instalado e tente de novo.";
-      }
-    }
-    draw();
-  }
-
-  async function choose() {
-    if (busy) return;
-    const r = await ConectarBridge.pickFolder();
-    if (!r.ok) {
-      message = orbitError(r.error);
-      draw();
-      return;
-    }
-    if (r.value) await connect(r.value);
-  }
-
-  async function update(next: OrbitBoard | null) {
-    board = next;
-    // A busca roda uma vez, e só enquanto o Orbit não está conectado.
-    if (!orbitConnected(board) && !searched) {
-      searched = true;
-      const r = await ConectarBridge.detectOrbit();
-      detected = r.ok ? r.value : null;
-    }
-    draw();
-  }
-
-  draw();
-  return { el, update };
-}
 
 // ── Google Agenda ─────────────────────────────────────────────────────────────
 

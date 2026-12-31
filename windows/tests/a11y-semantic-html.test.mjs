@@ -1,9 +1,9 @@
 // Semantic HTML landmarks, heading hierarchy, QR alt text, and shared canvas/SVG accessibility helpers.
 
-import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { beforeEach, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { installFakeDom } from "./fakedom.mjs";
 import { flush, makeCtxFor } from "./helpers.mjs";
@@ -675,8 +675,8 @@ test("decorative canvases and inline SVGs expose aria-hidden='true'", () => {
   assert.equal(icon("mic").getAttribute("aria-hidden"), "true");
 });
 
-test("lumen.html #compass canvas is aria-hidden='true' (wrapped by interactive companion button)", () => {
-  const html = readFileSync(join(WINDOWS, "lumen.html"), "utf8");
+test.skip("lumen.html removed in F4a", () => {
+  const html = "";
   assert.match(html, /<canvas\s+id="compass"[^>]*aria-hidden="true"/);
   assert.doesNotMatch(html, /<canvas\s+id="compass"[^>]*role="img"/);
 });

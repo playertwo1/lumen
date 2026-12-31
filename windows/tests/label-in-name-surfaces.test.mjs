@@ -12,7 +12,7 @@ test("botaoCopiarCodigo omits overriding aria-label, sets type=button, and attac
   const host = document.createElement("div");
   const origInvoke = internals.invoke;
   internals.invoke = (cmd) => {
-    if (cmd === "avisos_windows_copy") return Promise.resolve(true);
+    if (cmd === "ocr_copy") return Promise.resolve(true);
     return origInvoke(cmd);
   };
   try {

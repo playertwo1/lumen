@@ -43,7 +43,7 @@ pub fn suppress_watch() -> WatchSuppression {
 }
 
 /// Whether one or more clipboard transactions currently suppress the watcher.
-#[cfg_attr(not(any(windows, test)), allow(dead_code))]
+#[allow(dead_code)]
 pub fn is_watch_suppressed() -> bool {
     WATCH_SUPPRESSED.load(Ordering::SeqCst) > 0
 }
@@ -79,6 +79,7 @@ pub fn remember_target_window() {
 
 /// A janela externa guardada por `remember_target_window`, se houver.
 #[cfg(windows)]
+#[allow(dead_code)]
 pub(crate) fn target_window() -> Option<u64> {
     *TARGET_WINDOW.lock().unwrap_or_else(|e| e.into_inner())
 }

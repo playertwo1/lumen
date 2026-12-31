@@ -20,7 +20,6 @@ mod agy_rules;
 mod agy_t3;
 mod app_profiles;
 mod avisos;
-mod avisos_windows;
 mod backup;
 mod calcom;
 mod capture;
@@ -33,7 +32,6 @@ mod claude_code;
 mod cli_relay;
 mod click_hold;
 mod clima;
-mod clipboard;
 mod codex_plan;
 mod config_file;
 mod cotas;
@@ -41,7 +39,6 @@ mod cotas_openusage;
 mod delegar;
 mod delegar_contas;
 mod delegar_quadro;
-mod desktop;
 mod falas;
 mod files;
 mod flow;
@@ -68,13 +65,11 @@ mod mc_fila;
 mod mc_quadro;
 mod memoria;
 mod mochi;
-mod music;
 mod nanobot;
 mod net;
 mod notes;
 mod ocr;
 mod openai_compat;
-mod orbit;
 mod orca;
 mod painel;
 mod pausa_global;
@@ -91,10 +86,8 @@ mod sessao_agente;
 mod session_window;
 mod settings;
 mod shortcuts;
-mod smtc;
 mod sounds;
 mod speech;
-mod spotify;
 mod sync_contract;
 mod sync_ext;
 mod tasks;
@@ -226,8 +219,6 @@ fn save_settings(app: AppHandle, shared: State<Shared>, settings: Settings) {
         island::refresh_click_through(&app, &shared.gate);
     }
     integrations::settings_saved(&app, &settings.active_integrations);
-    spotify::sync(&app, &settings.active_integrations);
-    music::sync(&app, &settings.active_integrations);
     app_profiles::sync(&app, &settings.app_profiles);
     click_hold::sync(&app, settings.click_through_hold);
     whatsapp::sync(&settings.active_integrations);
@@ -274,8 +265,6 @@ pub(crate) fn reload_settings_from_disk(app: &AppHandle) {
         island::refresh_click_through(app, &shared.gate);
     }
     integrations::settings_saved(app, &settings.active_integrations);
-    spotify::sync(app, &settings.active_integrations);
-    music::sync(app, &settings.active_integrations);
     app_profiles::sync(app, &settings.app_profiles);
     click_hold::sync(app, settings.click_through_hold);
     whatsapp::sync(&settings.active_integrations);
@@ -1333,9 +1322,6 @@ fn secret_set(app: AppHandle, key: String, value: String) -> Result<(), String> 
     if key != "github-token" || github_changed {
         integrations::credentials_changed(&app, &key);
     }
-    if orbit::ponte::is_config_key(&key) {
-        orbit::ponte::wake();
-    }
     let _ = app.emit_to(
         island::WINDOW_LABEL,
         "secrets-changed",
@@ -1353,9 +1339,6 @@ fn secret_clear(app: AppHandle, key: String) -> Result<(), String> {
     }
     if key != "github-token" || had {
         integrations::credentials_changed(&app, &key);
-    }
-    if orbit::ponte::is_config_key(&key) {
-        orbit::ponte::wake();
     }
     let _ = app.emit_to(
         island::WINDOW_LABEL,
@@ -1647,10 +1630,7 @@ fn open_hub_palette(app: AppHandle) {
 }
 
 fn allows_triggered_shortcut(action: &str) -> bool {
-    matches!(
-        action,
-        "openMeuDia" | "clipboardHistory" | "openPalette" | "openChat"
-    )
+    matches!(action, "openMeuDia" | "openPalette" | "openChat")
 }
 
 #[tauri::command]
@@ -1741,19 +1721,6 @@ pub fn run() {
             capture_cancel,
             capture_copy,
             capture_paste,
-            clipboard::clipboard_search,
-            clipboard::clipboard_get_item,
-            clipboard::clipboard_get_image,
-            clipboard::clipboard_copy,
-            clipboard::clipboard_paste,
-            clipboard::clipboard_pin,
-            clipboard::clipboard_delete,
-            clipboard::clipboard_undo_delete,
-            clipboard::clipboard_clear,
-            clipboard::clipboard_clear_unpinned,
-            clipboard::clipboard_set_enabled,
-            clipboard::clipboard_get_prefs,
-            clipboard::clipboard_set_prefs,
             ocr::ocr_begin,
             ocr::ocr_copy,
             mail::mail_refresh,
@@ -1980,36 +1947,11 @@ pub fn run() {
             recap::recap_clear,
             recap::recap_save_png,
             recap::recap_reveal_saved,
-            desktop::desktop_mochi_info,
-            desktop::desktop_mochi_pick_up,
-            desktop::desktop_mochi_carry,
-            desktop::desktop_mochi_carry_end,
-            desktop::desktop_mochi_drag_begin,
-            desktop::desktop_mochi_fly_out,
-            desktop::desktop_mochi_fly_home,
-            desktop::desktop_mochi_set_asleep,
-            desktop::desktop_mochi_move_step,
-            desktop::desktop_mochi_set_popover_open,
             sounds::custom_sounds,
             sounds::custom_sound,
             sounds::reveal_sounds_folder,
             sounds::reload_sounds,
-            spotify::spotify_refresh,
-            spotify::spotify_control,
-            spotify::spotify_open,
-            spotify::spotify_installed,
-            avisos_windows::avisos_windows_island,
-            avisos_windows::avisos_windows_settings,
-            avisos_windows::avisos_windows_request_access,
-            avisos_windows::avisos_windows_open_privacy,
-            avisos_windows::avisos_windows_set_options,
-            avisos_windows::avisos_windows_set_app,
-            avisos_windows::avisos_windows_dismiss,
-            avisos_windows::avisos_windows_copy,
-            avisos_windows::avisos_quiet_state,
-            music::music_refresh,
-            music::music_control,
-            music::music_lyrics,
+            avisos::os_quiet::avisos_quiet_state,
             app_profiles::app_profiles_candidates,
             whatsapp::whatsapp_island,
             whatsapp::whatsapp_open,
@@ -2055,13 +1997,6 @@ pub fn run() {
             agenda::agenda_create,
             agenda::agenda_plan,
             agenda::agenda_plan_accept,
-            orbit::orbit_board,
-            orbit::orbit_set_root,
-            orbit::orbit_detect,
-            orbit::orbit_clients,
-            orbit::orbit_open,
-            orbit::orbit_complete,
-            orbit::orbit_create,
             avisos::silencio::proativo_em_silencio,
             avisos::silencio::proativo_silencio_estado,
             avisos::silencio::proativo_silencio_definir,
@@ -2099,9 +2034,6 @@ pub fn run() {
             painel::painel_wa_generate,
             painel::painel_approve,
             painel::painel_move,
-            painel::painel_orbit_cards,
-            painel::painel_orbit_complete,
-            painel::painel_orbit_reschedule,
             mail::painel::painel_mail_state,
             mail::painel::painel_mail_detail,
             mail::painel::painel_mail_reply,
@@ -2302,8 +2234,7 @@ pub fn run() {
             tray::build(&handle)?;
             // Before the island: see create_settings_window.
             create_settings_window(&handle);
-            // Same rule for Mochi's desktop window and the dictation pill.
-            desktop::setup(&handle);
+            // Same rule for the dictation pill.
             flow::pill::setup(&handle);
 
             if let Some(win) = island::window(&handle) {
@@ -2352,7 +2283,6 @@ pub fn run() {
             mochi::setup(&handle);
             delegar::setup(&handle);
             uso_agentes::setup(&handle);
-            clipboard::setup(&handle);
             {
                 let hook_handle = handle.clone();
                 tauri::async_runtime::spawn_blocking(move || hooks::ensure_hook_exe(&hook_handle));
@@ -2361,16 +2291,10 @@ pub fn run() {
             phone_link::start_if_enabled(&handle);
             integrations::start(handle.clone());
             mail::start(handle.clone());
-            // Ponte do Orbit com a placa pelo relay: só trabalha com as quatro chaves salvas.
-            orbit::ponte::start();
-            spotify::sync(&handle, &loaded.active_integrations);
-            music::sync(&handle, &loaded.active_integrations);
             app_profiles::sync(&handle, &loaded.app_profiles);
             click_hold::sync(&handle, loaded.click_through_hold);
             // WhatsApp (experimental): nothing runs unless it is turned on and its pill is active.
             whatsapp::start(&handle, &loaded.active_integrations);
-            // Avisos do Windows: só lê depois do "Permitir" e com a leitura ligada; parado não gasta CPU.
-            avisos_windows::start(&handle);
             shortcuts::apply(&handle, &loaded.shortcuts);
             // Hooks nativos do Windows (energia/wake, display/DPI e rede).
             platform::lifecycle::start(handle.clone());
@@ -2412,7 +2336,6 @@ pub fn run() {
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
                 mail::shutdown();
-                clipboard::shutdown();
                 avisos::silencio::shutdown();
                 log::flush();
             }
@@ -2515,7 +2438,7 @@ mod tests {
     #[test]
     fn allows_triggered_shortcut_accepts_allowlisted_actions_and_rejects_unknown() {
         assert!(super::allows_triggered_shortcut("openMeuDia"));
-        assert!(super::allows_triggered_shortcut("clipboardHistory"));
+        assert!(!super::allows_triggered_shortcut("clipboardHistory"));
         assert!(super::allows_triggered_shortcut("openPalette"));
         assert!(super::allows_triggered_shortcut("openChat"));
         assert!(!super::allows_triggered_shortcut(""));

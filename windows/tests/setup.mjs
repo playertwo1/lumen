@@ -16,10 +16,6 @@ const SCOPED_I18N_ENTRIES = {
     entry: join(WINDOWS_DIR, "src/pill/main.ts"),
     followDynamic: false,
   },
-  "virtual:i18n-scope/lumen": {
-    entry: join(WINDOWS_DIR, "src/desktop/main.ts"),
-    followDynamic: false,
-  },
   "virtual:i18n-scope/island": {
     entry: join(WINDOWS_DIR, "src/main.ts"),
     followDynamic: true,

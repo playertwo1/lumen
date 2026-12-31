@@ -1,12 +1,12 @@
-import { beforeEach, mock, test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { registerHooks } from "node:module";
+import path from "node:path";
+import { beforeEach, mock, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { installFakeDom } from "./fakedom.mjs";
-import { calls, emit, internals } from "./tauri.mjs";
 import { tick } from "./helpers.mjs";
+import { calls, emit, internals } from "./tauri.mjs";
 
 registerHooks({
   resolve(specifier, context, nextResolve) {
@@ -1004,7 +1004,6 @@ test("Boot-time mounting guard: all window entrypoints call ensureLiveRegions() 
     "main.ts",
     "settings/main.ts",
     "pill/main.ts",
-    "desktop/main.ts",
     "hub/shell.ts",
   ];
   for (const rel of entrypoints) {

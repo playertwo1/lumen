@@ -1,8 +1,8 @@
 // Regression tests for per-tab IPC scoping, parallelization, deduplication,
 // error fallbacks, and stale-tab race protection in src/settings/main.ts.
 
-import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { afterEach, beforeEach, test } from "node:test";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, internals, resetCalls } from "./tauri.mjs";
 
@@ -252,15 +252,15 @@ test("chat tab issues 5 to 7 blocking IPC calls in parallel with no repeated AI 
   }
 });
 
-test("integrations tab issues 15 to 16 blocking IPC calls concurrently without duplicate keys", async () => {
+test("integrations tab issues 11 to 12 blocking IPC calls concurrently without duplicate keys", async () => {
   const tracker = instrumentInvoke({ delayMs: 5 });
   const container = makeRoot();
   await renderNotch("integrations", container);
   const { blocking, maxConcurrent } = tracker.snapshot();
 
   assert.ok(
-    blocking.length >= 15 && blocking.length <= 16,
-    `integrations tab must issue 15-16 blocking IPCs, got ${blocking.length}`,
+    blocking.length >= 11 && blocking.length <= 12,
+    `integrations tab must issue 11-12 blocking IPCs, got ${blocking.length}`,
   );
   assert.ok(
     maxConcurrent > 1,
@@ -270,10 +270,10 @@ test("integrations tab issues 15 to 16 blocking IPC calls concurrently without d
   const secretKeys = blocking
     .filter(([cmd]) => cmd === "secret_present")
     .map(([, args]) => args?.key);
-  assert.equal(secretKeys.length, 15);
+  assert.equal(secretKeys.length, 11);
   assert.equal(
     new Set(secretKeys).size,
-    15,
+    11,
     `integrations tab must not repeat secret_present keys: ${JSON.stringify(secretKeys)}`,
   );
   assert.ok(

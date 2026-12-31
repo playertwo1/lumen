@@ -50,15 +50,11 @@ fn gate() -> std::sync::MutexGuard<'static, Gate> {
     GATE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// As fontes de compromissos. A agenda do Orbit (J5.2) é a terceira linha; a visão, o plano e as
-/// propostas não mudam. Sem o Orbit configurado ou fora do ar ela responde "não conectada".
+/// As fontes de compromissos.
 fn sources(app: &AppHandle) -> Vec<Box<dyn AgendaSource>> {
     vec![
         Box::new(GoogleSource),
         Box::new(CalcomSource { app: app.clone() }),
-        Box::new(crate::orbit::OrbitSource {
-            app: Some(app.clone()),
-        }),
     ]
 }
 

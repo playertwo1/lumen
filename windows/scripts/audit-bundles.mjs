@@ -6,12 +6,11 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const WINDOWS_DIR = join(dirname(fileURLToPath(import.meta.url)), "..");
-const ENTRYPOINTS = ["index.html", "settings.html", "lumen.html", "pill.html"];
+const ENTRYPOINTS = ["index.html", "settings.html", "pill.html"];
 
 export const BASELINE_EAGER_BYTES = {
   "index.html": 767149,
   "settings.html": 588287,
-  "lumen.html": 367043,
   "pill.html": 383179,
 };
 

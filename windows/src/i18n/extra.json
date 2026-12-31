@@ -9840,33 +9840,6 @@
     "Turn off Orbit": {
       "pt-BR": "Desligar o Orbit"
     },
-    "Orbit not connected. Choose the Orbit folder to see your work pendencies here.": {
-      "pt-BR": "Orbit não conectado. Escolha a pasta do Orbit para ver aqui as pendências do trabalho."
-    },
-    "Orbit not connected: it could not be opened or did not answer. The rest of the board keeps working.": {
-      "pt-BR": "Orbit não conectado: não foi possível abri-lo ou ele não respondeu. O resto do quadro segue funcionando."
-    },
-    "Due {date}": {
-      "pt-BR": "Prazo {date}"
-    },
-    "Overdue": {
-      "pt-BR": "Atrasada"
-    },
-    "{title}, already done": {
-      "pt-BR": "{title}, já concluída"
-    },
-    "{title}, due {date}": {
-      "pt-BR": "{title}, prazo {date}"
-    },
-    "{title}, no due date": {
-      "pt-BR": "{title}, sem prazo"
-    },
-    "This item changed in Orbit. Nothing was written. It is now: {state}": {
-      "pt-BR": "Este item mudou no Orbit. Nada foi gravado. Agora está: {state}"
-    },
-    "This item changed in Orbit and is no longer on the board. Nothing was written.": {
-      "pt-BR": "Este item mudou no Orbit e não está mais no quadro. Nada foi gravado."
-    },
     "Complete in Orbit": {
       "pt-BR": "Concluir no Orbit"
     },
@@ -11961,12 +11934,6 @@
     "Clipboard short": {
       "pt-BR": "Área de transf."
     },
-    "Copied to clipboard": {
-      "pt-BR": "Copiado para a área de transferência"
-    },
-    "Could not copy clipboard item": {
-      "pt-BR": "Não foi possível copiar o item"
-    },
     "Enter · Copy": {
       "pt-BR": "Enter · Copiar"
     },
@@ -12389,36 +12356,6 @@
       "ko": "분류 필터",
       "ja": "トリアージのフィルター"
     },
-    "Lumen on desktop": {
-      "zh-Hans": "桌面上的 Lumen",
-      "hi": "डेस्कटॉप पर Lumen",
-      "es": "Lumen en el escritorio",
-      "ar": "Lumen على سطح المكتب",
-      "fr": "Lumen sur le bureau",
-      "bn": "ডেস্কটপে Lumen",
-      "pt-BR": "Lumen na área de trabalho",
-      "ru": "Lumen на рабочем столе",
-      "id": "Lumen di desktop",
-      "de": "Lumen auf dem Desktop",
-      "tr": "Masaüstünde Lumen",
-      "ko": "바탕화면의 Lumen",
-      "ja": "デスクトップのLumen"
-    },
-    "Companion actions": {
-      "zh-Hans": "伙伴操作",
-      "hi": "साथी क्रियाएँ",
-      "es": "Acciones del compañero",
-      "ar": "إجراءات الرفيق",
-      "fr": "Actions du compagnon",
-      "bn": "সঙ্গীর ক্রিয়া",
-      "pt-BR": "Ações do companheiro",
-      "ru": "Действия компаньона",
-      "id": "Tindakan pendamping",
-      "de": "Begleiter-Aktionen",
-      "tr": "Yoldaş eylemleri",
-      "ko": "컴패니언 동작",
-      "ja": "コンパニオンの操作"
-    },
     "Lumen actions": {
       "zh-Hans": "Lumen 操作",
       "hi": "Lumen क्रियाएँ",
@@ -12433,21 +12370,6 @@
       "tr": "Lumen eylemleri",
       "ko": "Lumen 동작",
       "ja": "Lumenの操作"
-    },
-    "Poke": {
-      "zh-Hans": "戳一下",
-      "hi": "टोकें",
-      "es": "Tocar",
-      "ar": "نكز",
-      "fr": "Taquiner",
-      "bn": "খোঁচা দিন",
-      "pt-BR": "Cutucar",
-      "ru": "Ткнуть",
-      "id": "Colek",
-      "de": "Anstupsen",
-      "tr": "Dürt",
-      "ko": "콕 찌르기",
-      "ja": "つつく"
     },
     "Return to Island": {
       "zh-Hans": "返回灵动岛",
@@ -12643,36 +12565,6 @@
       "tr": "Köşeler",
       "ko": "모서리",
       "ja": "角"
-    },
-    "Shuffle": {
-      "zh-Hans": "随机播放",
-      "hi": "शफ़ल",
-      "es": "Aleatorio",
-      "ar": "تشغيل عشوائي",
-      "fr": "Aléatoire",
-      "bn": "শাফল",
-      "pt-BR": "Ordem aleatória",
-      "ru": "Перемешать",
-      "id": "Acak",
-      "de": "Zufallswiedergabe",
-      "tr": "Karıştır",
-      "ko": "셔플",
-      "ja": "シャッフル"
-    },
-    "Repeat": {
-      "zh-Hans": "重复播放",
-      "hi": "दोहराएं",
-      "es": "Repetir",
-      "ar": "تكرار",
-      "fr": "Répéter",
-      "bn": "পুনরাবৃত্তি",
-      "pt-BR": "Repetir",
-      "ru": "Повтор",
-      "id": "Ulangi",
-      "de": "Wiederholen",
-      "tr": "Yinele",
-      "ko": "반복",
-      "ja": "リピート"
     },
     "Top Hits": {
       "zh-Hans": "最佳匹配",

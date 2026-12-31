@@ -102,6 +102,7 @@ pub enum CardKind {
     Session,
     /// Uma pendência do Orbit em modo somente leitura (J5.2, exibida no painel da Ilha).
     #[serde(rename = "orbit")]
+    #[allow(dead_code)]
     Orbit,
 }
 
