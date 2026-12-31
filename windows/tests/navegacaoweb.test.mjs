@@ -1774,3 +1774,82 @@ test("Navegação web: leitura inicial tardia de web_radar_config não sobrescre
   assert.ok(page.textContent.includes("Configuração do radar salva."));
   ctx.onLeave?.();
 });
+
+test("radar: Salvar mantém foco durante web_radar_config_salvar e após redesenho sem native disabled, ignorando clique duplo", async () => {
+  const chamadas = [];
+  let resolveSalvar;
+  internals.invoke = async (cmd, args) => {
+    if (cmd.startsWith("plugin:")) return undefined;
+    chamadas.push([cmd, args]);
+    if (cmd === "web_config") {
+      return {
+        ligado: true,
+        dominios: [],
+        todosSites: false,
+        navegador: "janela_propria",
+        atalhoWeb: [],
+        modoWeb: "segurar",
+      };
+    }
+    if (cmd === "web_diagnostico") {
+      return { estado: "ausente", versao: null, aberto: false };
+    }
+    if (cmd === "web_radar_config") {
+      return { bloqueios: [], ignorar: [] };
+    }
+    if (cmd === "web_radar_config_salvar") {
+      return await new Promise((resolve) => {
+        resolveSalvar = () =>
+          resolve({
+            bloqueios: [...args.bloqueios],
+            ignorar: [...args.ignorar],
+          });
+      });
+    }
+    return undefined;
+  };
+
+  const page = root();
+  document.body.append(page);
+  const ctx = makeCtxFor(root)();
+  await navegacaoWebPage(page, ctx);
+  await flush();
+
+  const saveBtn = () =>
+    page.querySelector('[data-focus-key="navegacaoweb-radar-save"]');
+  saveBtn().focus();
+  saveBtn().fire("click");
+  await flush();
+
+  assert.equal(Boolean(saveBtn().disabled), false);
+  assert.equal(saveBtn().hasAttribute("disabled"), false);
+  assert.equal(saveBtn().getAttribute("aria-busy"), "true");
+  assert.equal(saveBtn().getAttribute("aria-disabled"), "true");
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "navegacaoweb-radar-save",
+    "foco permanece no botão Salvar durante gravação",
+  );
+
+  // Clique duplicado enquanto ocupado é ignorado.
+  saveBtn().fire("click");
+  assert.equal(
+    chamadas.filter((c) => c[0] === "web_radar_config_salvar").length,
+    1,
+  );
+
+  resolveSalvar();
+  await flush();
+
+  assert.equal(Boolean(saveBtn().disabled), false);
+  assert.equal(saveBtn().hasAttribute("disabled"), false);
+  assert.equal(saveBtn().getAttribute("aria-busy"), null);
+  assert.equal(saveBtn().getAttribute("aria-disabled"), null);
+  assert.equal(
+    document.activeElement?.getAttribute("data-focus-key"),
+    "navegacaoweb-radar-save",
+    "foco permanece no botão Salvar após conclusão",
+  );
+  assert.ok(page.textContent.includes("Configuração do radar salva."));
+  ctx.onLeave?.();
+});
