@@ -4037,6 +4037,31 @@ button.hub-btn.small.danger.notes-empty-trash-btn {
   cursor: default;
 }
 
+.hub-speaker-readonly {
+  cursor: default;
+}
+
+.notes-readonly-prose {
+  cursor: default;
+}
+
+.notes-todo-row-readonly {
+  cursor: default;
+}
+
+.notes-todo-readonly-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  margin-top: 8px;
+  border-radius: 50%;
+  background: var(--hub-muted);
+}
+
+.notes-todo-readonly-dot.done {
+  background: var(--hub-green);
+}
+
 .notes-export-status {
   overflow-wrap: anywhere;
 }

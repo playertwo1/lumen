@@ -55,6 +55,7 @@ const toSummary = (n) => ({
   review: n.review,
   origin: n.origin ?? null,
   commentCount: n.comments?.length ?? 0,
+  deletedAt: n.deletedAt ?? null,
 });
 
 function buildSnapshot(notes, id) {
@@ -360,4 +361,28 @@ test("excluir nota de destino exibe Nota removida com botão Desvincular funcion
     page.querySelector(".notes-connections").textContent,
     /Nota removida/,
   );
+});
+
+test("seletor Vincular nota exclui notas na Lixeira da lista de candidatos", async (t) => {
+  const now = Date.now();
+  const notes = [
+    mkNote("n-active-1", { title: "Nota ativa principal", start: now }),
+    mkNote("n-active-2", { title: "Nota ativa elegível", start: now - 5_000 }),
+    mkNote("n-trashed-1", {
+      title: "Nota excluída na Lixeira",
+      start: now - 10_000,
+      deletedAt: now - 2_000,
+    }),
+  ];
+
+  const { page } = await mountWithNotes(t, notes);
+  const trigger = page.querySelector(".notes-link-trigger");
+  click(trigger);
+  await flush();
+
+  const candidateIds = page
+    .find(".notes-link-candidate")
+    .map((el) => el.getAttribute("data-link-candidate-id"));
+  assert.deepEqual(candidateIds, ["n-active-2"]);
+  assert.doesNotMatch(page.textContent, /Nota excluída na Lixeira/);
 });

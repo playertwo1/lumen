@@ -965,7 +965,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Remove watcher “{name}”? Its run history will also be erased.",
   "Delete learned rule “{name}”?",
   "Delete persona “{name}”? This cannot be undone.",
-  "Delete note “{name}” and its comments?",
   "Open Chat",
   "{badge} unread in the Island (inbox: {inbox})",
   "Clear unread notification from the Island",

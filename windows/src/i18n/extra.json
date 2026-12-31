@@ -13571,9 +13571,6 @@
     "Delete persona “{name}”? This cannot be undone.": {
       "pt-BR": "Excluir a persona “{name}”? Esta ação não pode ser desfeita."
     },
-    "Delete note “{name}” and its comments?": {
-      "pt-BR": "Excluir a anotação “{name}” e seus comentários?"
-    },
     "Inbox filters": {
       "zh-Hans": "收件箱筛选",
       "hi": "इनबॉक्स फ़िल्टर",
