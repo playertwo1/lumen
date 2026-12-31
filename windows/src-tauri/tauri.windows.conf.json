@@ -37,8 +37,6 @@
     ],
     "resources": {
       "../target/release/coucou-hook.exe": "lumen-hook.exe",
-      "../target/release/agent-desktop.exe": "agent-desktop.exe",
-      "../target/release/agent-desktop-LICENSE.txt": "licenses/agent-desktop-LICENSE.txt",
       "../../THIRD-PARTY-NOTICES.md": "licenses/THIRD-PARTY-NOTICES.md",
       "../../THIRD-PARTY-LICENSES.txt": "licenses/THIRD-PARTY-LICENSES.txt"
     },

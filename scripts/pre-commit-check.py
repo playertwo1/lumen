@@ -211,8 +211,6 @@ SYNTHETIC_HOST_PREFIX = "windows/synthetic/host/"
 SYNTHETIC_DIST_DIR = "windows/synthetic/dist"
 TAURI_CLIPPY_PREREQUISITES_WINDOWS = (
     "windows/target/release/coucou-hook.exe",
-    "windows/target/release/agent-desktop.exe",
-    "windows/target/release/agent-desktop-LICENSE.txt",
 )
 
 
@@ -1177,9 +1175,8 @@ def format_tauri_prerequisite_message(missing: list[str]) -> str:
         "pre-push: missing Tauri build prerequisites required by windows/src-tauri/build.rs "
         "before running cargo clippy:\n"
         f"{missing_list}\n"
-        "Run these commands in windows/ first:\n"
-        "  cargo build --release -p coucou-hook\n"
-        "  ./scripts/fetch-agent-desktop.ps1"
+        "Run this command in windows/ first:\n"
+        "  cargo build --release -p coucou-hook"
     )
 
 
