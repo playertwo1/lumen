@@ -31,7 +31,11 @@ import {
 import { AvisosBridge } from "../../core/avisos";
 import { scrollIntoViewRespectingMotion } from "../../core/motion";
 import { SNOOZE_PRESETS, snoozePresetDurationMs } from "../../core/snooze";
-import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
+import {
+  getFocusable,
+  redrawPreservingFocus,
+  setBusyButtonState,
+} from "../../views/a11y";
 import { clear, h, setExpanded } from "../../views/dom";
 import { Bridge, onEvent } from "../../core/bridge";
 import { formatUserError } from "../../core/user-error";
@@ -1419,6 +1423,16 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           text: "Lido sem a sua conta",
         }),
       );
+    } else {
+      box.append(
+        statusBanner({
+          class: "hub-note",
+          dedupeKey: `${dedupeScope}:ready`,
+          text: data.amostra
+            ? "Amostra carregada."
+            : "Nenhum texto encontrado na página.",
+        }),
+      );
     }
     box.append(
       h("pre", {
@@ -1447,6 +1461,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
     resetBannerDedupe(`${opts.dedupeScope}:error`, "assertive");
     resetBannerDedupe(`${opts.dedupeScope}:motivo`, "polite");
     resetBannerDedupe(`${opts.dedupeScope}:isolado`, "polite");
+    resetBannerDedupe(`${opts.dedupeScope}:ready`, "polite");
     const problem = validarUrlRadar(url);
     if (problem) {
       opts.setState({
@@ -2338,11 +2353,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
           "data-focus-key",
           `vigia-${w.id}-edit-radar-sample`,
         );
-        sampleBtn.disabled = editSample.busy;
-        if (editSample.busy) {
-          sampleBtn.setAttribute("aria-busy", "true");
-          sampleBtn.setAttribute("aria-disabled", "true");
-        }
+        setBusyButtonState(sampleBtn, editSample.busy);
         editRow.append(interestSelect, urlInput, trechoField.el, sampleBtn);
       } else {
         const placeholder =
@@ -2374,10 +2385,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
         true,
       );
       saveBtn.setAttribute("data-focus-key", `vigia-${w.id}-edit-save`);
-      saveBtn.disabled = savingEdit;
-      if (savingEdit) {
-        saveBtn.setAttribute("aria-busy", "true");
-      }
+      setBusyButtonState(saveBtn, savingEdit);
       const testEditBtn = contextualButton(
         "Testar",
         context,
@@ -2496,10 +2504,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       true,
     );
     checkBtn.setAttribute("data-focus-key", `vigia-${w.id}-check`);
-    checkBtn.disabled = checkingId === w.id;
-    if (checkingId === w.id) {
-      checkBtn.setAttribute("aria-busy", "true");
-    }
+    setBusyButtonState(checkBtn, checkingId === w.id);
     actionBtns.append(checkBtn, removeBtn);
     card.append(
       h(
@@ -2808,11 +2813,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
             true,
           );
           sampleBtn.setAttribute("data-focus-key", "vigia-add-radar-sample");
-          sampleBtn.disabled = addSample.busy;
-          if (addSample.busy) {
-            sampleBtn.setAttribute("aria-busy", "true");
-            sampleBtn.setAttribute("aria-disabled", "true");
-          }
+          setBusyButtonState(sampleBtn, addSample.busy);
           addBox.append(
             h(
               "div",
@@ -2876,10 +2877,7 @@ export async function vigiaPage(page: HTMLElement, ctx: HubContext) {
       }
       const addBtn = button(t("Add watcher"), add, "", true);
       addBtn.setAttribute("data-focus-key", "vigia-add-submit");
-      addBtn.disabled = addingWatcher;
-      if (addingWatcher) {
-        addBtn.setAttribute("aria-busy", "true");
-      }
+      setBusyButtonState(addBtn, addingWatcher);
       addBox.append(
         h(
           "div",
