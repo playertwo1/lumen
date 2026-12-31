@@ -402,7 +402,7 @@ pub fn system_prompt_for_query(web_search: bool, query: Option<&str>) -> String 
         offset,
         location.as_deref(),
     );
-    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(query.unwrap_or(""));
+    let memoria = crate::memoria::hub::bloco_para_consulta(query.unwrap_or(""));
     base = with_memory_block(base, memoria.as_deref());
     // The chat's Mail switch is on for this turn: how to write a mail plan.
     if crate::mail::MAIL_TURN.load(std::sync::atomic::Ordering::Relaxed) {

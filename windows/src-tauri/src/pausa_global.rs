@@ -28,7 +28,7 @@ pub fn is_paused() -> bool {
         return false;
     }
     crate::integrations::PAUSED.load(Ordering::Relaxed)
-        || crate::proativo::silencio::modos_no_app().pausa_global
+        || crate::avisos::silencio::modos_no_app().pausa_global
 }
 
 /// Restaura na partida o espelho em memória (`integrations::PAUSED`) a partir do silêncio salvo.
@@ -36,7 +36,7 @@ pub fn restore_on_startup() -> bool {
     let _guard = TRANSITION_LOCK
         .lock()
         .unwrap_or_else(PoisonError::into_inner);
-    let persisted = crate::proativo::silencio::modos_no_app().pausa_global;
+    let persisted = crate::avisos::silencio::modos_no_app().pausa_global;
     let _ = crate::integrations::set_paused_from_controller(PauseWriteToken(()), persisted);
     persisted
 }
@@ -192,14 +192,14 @@ mod tests {
         let mut effects = RecordingEffects::default();
 
         assert!(!is_paused());
-        assert!(!crate::proativo::pausa_global_ativa());
+        assert!(!crate::pausa_global::is_paused());
 
         // Transição false -> true
         assert!(set_in_memory_for_test(true, &mut effects));
         assert!(silencio::modos_no_app().pausa_global);
         assert!(crate::integrations::PAUSED.load(Ordering::Relaxed));
         assert!(is_paused());
-        assert!(crate::proativo::pausa_global_ativa());
+        assert!(crate::pausa_global::is_paused());
         assert_eq!(effects.pause_calls, 1);
         assert_eq!(effects.resume_calls, 0);
         assert_eq!(effects.tray_updates, vec![true]);
@@ -219,7 +219,7 @@ mod tests {
         assert!(!silencio::modos_no_app().pausa_global);
         assert!(!crate::integrations::PAUSED.load(Ordering::Relaxed));
         assert!(!is_paused());
-        assert!(!crate::proativo::pausa_global_ativa());
+        assert!(!crate::pausa_global::is_paused());
         assert_eq!(effects.pause_calls, 1);
         assert_eq!(effects.resume_calls, 1);
         assert_eq!(effects.tray_updates, vec![true, false]);
@@ -243,13 +243,13 @@ mod tests {
         // Simula o cenário anterior em que só silencio.pausa_global estava ligado.
         assert!(silencio::definir_pausa_global_em_memoria_para_teste(true));
         assert!(!crate::integrations::PAUSED.load(Ordering::Relaxed));
-        assert!(crate::proativo::pausa_global_ativa());
+        assert!(crate::pausa_global::is_paused());
 
         // Retomar pelo controlador limpa ambos os sinalizadores e destrava pausa_global_ativa().
         assert!(set_in_memory_for_test(false, &mut effects));
         assert!(!silencio::modos_no_app().pausa_global);
         assert!(!crate::integrations::PAUSED.load(Ordering::Relaxed));
-        assert!(!crate::proativo::pausa_global_ativa());
+        assert!(!crate::pausa_global::is_paused());
         assert_eq!(effects.resume_calls, 1);
         assert_eq!(effects.tray_updates, vec![false]);
         assert_eq!(effects.mochi_paused_events, vec![false]);

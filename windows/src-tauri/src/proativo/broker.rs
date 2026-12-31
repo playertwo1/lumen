@@ -3286,7 +3286,7 @@ async fn tentar_entregar_rotina(
     is_failure: bool,
     quantidade: usize,
 ) -> bool {
-    if crate::proativo::pausa_global_ativa() || msg.trim().is_empty() {
+    if crate::pausa_global::is_paused() || msg.trim().is_empty() {
         return false;
     }
     let now_ms = SystemClock.now_ms();
@@ -3348,7 +3348,7 @@ async fn deliver_routine_text(
     if tentar_entregar_rotina(app, routine_name, msg, is_failure, 1).await {
         return true;
     }
-    if !crate::proativo::pausa_global_ativa() {
+    if !crate::pausa_global::is_paused() {
         lock().hold_routine_notice(HeldRoutineNotice {
             routine_name: routine_name.to_string(),
             msg: msg.to_string(),
@@ -3390,7 +3390,7 @@ pub(crate) async fn flush_held_routine_notices(app: &AppHandle) -> usize {
     registrar_app(app);
     let now_ms = SystemClock.now_ms();
     if !pode_liberar_retidos_de_rotina(
-        crate::proativo::pausa_global_ativa(),
+        crate::pausa_global::is_paused(),
         silencio::aberto_no_app(now_ms),
     ) {
         return 0;
@@ -3412,7 +3412,7 @@ pub(crate) async fn flush_held_routine_notices(app: &AppHandle) -> usize {
         }
     })
     .await;
-    if !voltar.is_empty() && !crate::proativo::pausa_global_ativa() {
+    if !voltar.is_empty() && !crate::pausa_global::is_paused() {
         let mut l = lock();
         for aviso in voltar {
             l.hold_routine_notice(aviso);

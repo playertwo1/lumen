@@ -2128,7 +2128,7 @@ fn exec(args: Value, ctx: ExecutionContext) -> ToolFuture {
                 &bloqueio::CofreReal,
                 &TRAVA,
                 &FALHAS,
-                &|| ctx.is_cancelled() || crate::proativo::pausa_global_ativa(),
+                &|| ctx.is_cancelled() || crate::pausa_global::is_paused(),
             )
         })
         .await
@@ -4362,7 +4362,7 @@ mod tests {
             &sem_cofre(),
             &Trava::nova(),
             &Falhas::nova(),
-            &|| crate::proativo::pausa_global_ativa(),
+            &|| crate::pausa_global::is_paused(),
             &f,
         );
         assert!(matches!(r, Err(ToolError::Cancelled)), "{r:?}");

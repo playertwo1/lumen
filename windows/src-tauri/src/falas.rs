@@ -23,7 +23,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use serde::{Deserialize, Serialize};
 use tauri::AppHandle;
 
-use crate::whatsapp::resposta::{Brain, Engine, EngineState, Engines, SystemBrain, LOW_QUOTA_PCT};
+pub use crate::whatsapp::resposta::{escolher_motor, SemMotor};
+use crate::whatsapp::resposta::{Brain, SystemBrain};
 
 /// O tamanho de uma instrução.
 pub const MAX_TEXTO: usize = 300;
@@ -270,7 +271,7 @@ pub fn user_prompt_com_memoria(
         escapar(&cortar(agora.trim(), 80)),
         escapar(&cortar(contexto.trim(), MAX_CONTEXTO)),
     );
-    if let Some(bloco) = crate::proativo::memoria_hub::normalizar_bloco_memoria(memoria) {
+    if let Some(bloco) = crate::memoria::hub::normalizar_bloco_memoria(memoria) {
         prompt.push_str("\n\n");
         prompt.push_str(&bloco);
     }
@@ -866,53 +867,6 @@ pub fn parar_por_silencio_ou_estado(
     )
 }
 
-/// Por que nenhum motor pôde ser escolhido para a checagem.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SemMotor {
-    /// Nenhum cérebro pronto (ainda não carregou ou nenhuma assinatura conectada).
-    SemCerebro,
-    /// Há motor pronto, mas nenhuma cota foi lida ainda (`remaining: None` em todos os prontos).
-    CotaIndisponivel,
-    /// Cota conhecida abaixo de `LOW_QUOTA_PCT` (10 %) ou inválida.
-    SemCota,
-}
-
-/// A escolha do motor para a checagem. Diferente do WhatsApp (`pick_engine`, que vale 50 % quando a cota não
-/// foi lida), aqui sem cota lida e fresca ninguém é chamado: falha fechado (D23). Quando todos os motores
-/// prontos estão com `remaining: None`, devolve `SemMotor::CotaIndisponivel` para que a ilha possa tentar de
-/// novo dentro da janela sem cancelar o dia inteiro.
-pub fn escolher_motor(engines: Engines) -> Result<Engine, SemMotor> {
-    let prontos: Vec<(Engine, EngineState)> = [
-        (Engine::Claude, engines.claude),
-        (Engine::ChatGpt, engines.chatgpt),
-    ]
-    .into_iter()
-    .filter(|(_, s)| s.ready)
-    .collect();
-    if prontos.is_empty() {
-        return Err(SemMotor::SemCerebro);
-    }
-    if let Some((e, _)) = prontos
-        .iter()
-        .filter_map(|(e, s)| {
-            s.remaining
-                .filter(|r| r.is_finite() && *r >= LOW_QUOTA_PCT)
-                .map(|r| (*e, r))
-        })
-        .fold(None::<(Engine, f64)>, |best, c| match best {
-            Some(b) if b.1 >= c.1 => Some(b),
-            _ => Some(c),
-        })
-    {
-        return Ok(e);
-    }
-    if prontos.iter().all(|(_, s)| s.remaining.is_none()) {
-        Err(SemMotor::CotaIndisponivel)
-    } else {
-        Err(SemMotor::SemCota)
-    }
-}
-
 // ── O comando ─────────────────────────────────────────────────────────────────
 
 /// Roda a instrução `id` com o retrato que a ilha montou. `dia` é o dia local (`aaaa-mm-dd`) e `agora`,
@@ -946,7 +900,7 @@ pub async fn falas_instrucao_rodar(
         },
     };
     let pausado = crate::integrations::PAUSED.load(Ordering::Relaxed);
-    let silencio_horario = crate::proativo::is_quiet_now();
+    let silencio_horario = crate::avisos::is_quiet_now();
     let silencio_os = crate::avisos_windows::is_os_quiet();
     if let Some(fim) =
         parar_por_silencio_ou_estado(pausado, silencio_horario, silencio_os, ligada, &uso, &dia)
@@ -957,7 +911,7 @@ pub async fn falas_instrucao_rodar(
         return Resultado::fim("desligada");
     };
     let consulta_memoria = consulta_memoria_checagem(&instrucao.texto, &contexto);
-    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
+    let memoria = crate::memoria::hub::bloco_para_consulta(&consulta_memoria);
     // Retrato vazio ou igual ao da última chamada que respondeu: nada novo, sem chamar nem contar (L-MB1).
     let contexto_para_resumo = match memoria.as_deref() {
         Some(bloco) => format!("{contexto}\n{bloco}"),
@@ -1044,6 +998,7 @@ pub async fn falas_instrucao_rodar(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::whatsapp::resposta::{Engine, EngineState, Engines};
 
     #[test]
     fn quiet_answers_stay_quiet() {
@@ -1556,10 +1511,10 @@ mod tests {
 
     #[test]
     fn consulta_memoria_checagem_recalls_contact_from_retrato_and_keeps_dedup_deterministic() {
-        use crate::proativo::memoria::{Duracao, Memoria, Origem};
-        use crate::proativo::memoria_hub::{
+        use crate::memoria::hub::{
             formatar_bloco_memoria, selecionar_para_recall, RECALL_MAX_CHARS,
         };
+        use crate::memoria::{Duracao, Memoria, Origem};
 
         let instrucao = "Me avise se houver resposta urgente de cliente.";
         let retrato = "\

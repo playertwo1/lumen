@@ -363,7 +363,7 @@ impl MochiRuntime {
 
     /// Informa se a execução está bloqueada pela pausa global ou do contexto.
     pub fn is_paused(&self, ctx: &ToolContext) -> bool {
-        ctx.paused || crate::proativo::pausa_global_ativa()
+        ctx.paused || crate::pausa_global::is_paused()
     }
 
     /// Inicia o rastreamento de uma execução cancelável e devolve `(run_id, cancel_rx)`.

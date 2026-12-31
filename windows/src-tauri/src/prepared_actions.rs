@@ -2510,7 +2510,7 @@ fn sync_live_sources(now: i64) {
     for spec in routine_step_specs {
         let _ = global_store().propose(spec, now);
     }
-    let memory_specs = crate::proativo::memoria_hub::prepared_memory_confirmation_specs(now);
+    let memory_specs = crate::memoria::hub::prepared_memory_confirmation_specs(now);
     let pending_memory_ids: std::collections::HashSet<String> = memory_specs
         .iter()
         .filter_map(|spec| match &spec.payload {
@@ -2583,7 +2583,7 @@ pub async fn prepared_actions_execute(
     let editado = validated_override.is_some();
     let now = now_ms();
     // Pausa global: o passo de rotina não gasta o token nem a chave, e o cartão segue em "Esperando você".
-    if crate::proativo::pausa_global_ativa() && global_store().e_passo_de_rotina(&id) {
+    if crate::pausa_global::is_paused() && global_store().e_passo_de_rotina(&id) {
         return Err("O Lumen está em pausa. Nada foi executado.".into());
     }
     // Cartões de rotina (passo ou recuperação) chamam `begin_run` e cancelariam a resposta do chat
@@ -2821,7 +2821,7 @@ pub async fn prepared_actions_execute(
             .await
         }
         PreparedPayload::ConfirmMemory { memory_id, .. } => {
-            match crate::proativo::memoria_hub::confirmar_no_app(&memory_id) {
+            match crate::memoria::hub::confirmar_no_app(&memory_id) {
                 Ok(_) => (
                     CardState::Confirmed,
                     "Memória confirmada.".to_string(),
@@ -3018,8 +3018,8 @@ pub fn prepared_actions_snooze(
     let card = global_store()
         .snooze(&id, &token, duration, now)
         .map_err(|e| e.to_string())?;
-    let sinal = crate::proativo::memoria_hub::sinal_adiamento(duration, now);
-    let _ = crate::proativo::memoria_hub::registrar_inferencia_no_app(sinal, now);
+    let sinal = crate::memoria::hub::sinal_adiamento(duration, now);
+    let _ = crate::memoria::hub::registrar_inferencia_no_app(sinal, now);
     if card.source_notice_id.is_some() {
         let _ = app.emit_to(crate::HUB_LABEL, "proativo-changed", ());
     }
@@ -3124,8 +3124,8 @@ pub fn prepared_actions_confirm_task(
         || crate::tasks::confirm_proposal_with_manager(&app, &mgr, input),
         |item| Some(item.id.clone()),
     )?;
-    let sinal = crate::proativo::memoria_hub::sinal_edicao_tarefa(was_edited, now);
-    let _ = crate::proativo::memoria_hub::registrar_inferencia_no_app(sinal, now);
+    let sinal = crate::memoria::hub::sinal_edicao_tarefa(was_edited, now);
+    let _ = crate::memoria::hub::registrar_inferencia_no_app(sinal, now);
     if let Some(task_draft) = card.task_draft.as_ref() {
         if let (Some(note_id), Some(todo_id)) =
             (task_draft.note_id.as_deref(), task_draft.todo_id.as_deref())
@@ -4951,7 +4951,7 @@ mod tests {
             .next()
             .unwrap_or(trecho);
         assert!(
-            ramo.contains("crate::proativo::memoria_hub::confirmar_no_app(&memory_id)"),
+            ramo.contains("crate::memoria::hub::confirmar_no_app(&memory_id)"),
             "ConfirmMemory deve persistir confirmação em memoria_hub"
         );
     }
@@ -5031,7 +5031,7 @@ mod tests {
             .next()
             .expect("claim_for_execution_with_draft presente em prepared_actions_execute");
         let guarda_chat = antes_do_claim
-            .split("pausa_global_ativa()")
+            .split("pausa_global::is_paused()")
             .nth(1)
             .expect("guarda de pausa presente antes do claim");
         assert!(

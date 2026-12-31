@@ -935,7 +935,7 @@ pub(crate) async fn executar_recuperacao_rotina(
 ) {
     use crate::action_cards::CardState;
 
-    let pausado = crate::proativo::pausa_global_ativa();
+    let pausado = crate::pausa_global::is_paused();
     let hoje = modelo::dia_de(now_ms());
     let validacao = {
         let l = loja();
@@ -1499,7 +1499,7 @@ pub(crate) async fn executar_passo_preparado(
     use crate::action_cards::CardState;
 
     let _em_execucao = agendador::marcar_em_execucao(&routine_id);
-    let pausado = crate::proativo::pausa_global_ativa();
+    let pausado = crate::pausa_global::is_paused();
     let agora_inicio = now_ms();
     let validacao = {
         let l = loja();
@@ -1525,7 +1525,7 @@ pub(crate) async fn executar_passo_preparado(
             None,
         );
     };
-    let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
+    let tool_ctx = crate::mochi::host::context(crate::pausa_global::is_paused())
         .await
         .with_routine_capabilities();
     let execucao = executar_passo_e_retomar_com_runtime(
@@ -1648,7 +1648,7 @@ pub async fn rodar_rotina_desacompanhada(
     };
     let _em_execucao = agendador::marcar_em_execucao(id);
     let impressao_inicial = rotina.impressao();
-    let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
+    let tool_ctx = crate::mochi::host::context(crate::pausa_global::is_paused())
         .await
         .with_routine_capabilities();
     let relato = executor::executar_desacompanhada(
@@ -1696,7 +1696,7 @@ pub async fn rodar_rotina(app: &AppHandle, runtime: &MochiRuntime, id: &str) -> 
             Relato::nao_rodou("a rotina não existe mais.".into()),
         );
     };
-    let tool_ctx = crate::mochi::host::context(crate::proativo::pausa_global_ativa())
+    let tool_ctx = crate::mochi::host::context(crate::pausa_global::is_paused())
         .await
         .with_routine_capabilities();
     let app_for_requester = app.clone();
@@ -1831,7 +1831,7 @@ pub async fn disparar_por_vigia(app: &AppHandle, vigia_id: &str) -> usize {
     let Some(runtime) = app.try_state::<MochiRuntime>() else {
         return 0;
     };
-    let livre = !runtime.has_active_run() && !crate::proativo::pausa_global_ativa();
+    let livre = !runtime.has_active_run() && !crate::pausa_global::is_paused();
     let snapshot = loja().clone();
     let escopo = format!("vigia:{vigia_id}:{}", modelo::dia_de(now_ms()));
     let relatos = gatilho::disparar(livre, vigia_id, &snapshot, |id| {
@@ -1965,7 +1965,7 @@ async fn rodar_agendada(app: &AppHandle, id: &str, hoje: &str) -> ResultadoAgend
         return ResultadoAgendada::Adiada;
     };
     // Outra execução em andamento ou pausa global: não atropela; a janela de 5 minutos segue valendo.
-    if runtime.has_active_run() || crate::proativo::pausa_global_ativa() {
+    if runtime.has_active_run() || crate::pausa_global::is_paused() {
         return ResultadoAgendada::Adiada;
     }
     let (nome, relato) = rodar_rotina_desacompanhada(
@@ -3201,7 +3201,7 @@ mod tests {
         let fp = rotina.impressao();
 
         crate::proativo::silencio::definir_pausa_global_em_memoria_para_teste(true);
-        let pausado = crate::proativo::pausa_global_ativa();
+        let pausado = crate::pausa_global::is_paused();
         assert!(pausado);
         let res = validar_passo_preparado(pausado, Some(rotina), &fp, 0, "ping");
         assert!(

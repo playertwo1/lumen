@@ -17,6 +17,7 @@
 
 pub mod cartoes;
 pub mod classify;
+pub mod followup;
 pub mod limpeza;
 pub mod mailcraft;
 pub mod nativo;

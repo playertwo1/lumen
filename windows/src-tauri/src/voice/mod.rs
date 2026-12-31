@@ -713,7 +713,7 @@ pub async fn voice_say_fala(app: AppHandle, text: String) -> bool {
             ativo(),
             pill::dictating(&app),
             crate::notes::is_recording(&app),
-            crate::proativo::is_quiet_now(),
+            crate::avisos::is_quiet_now(),
             crate::avisos_windows::is_os_quiet(),
         )
     {

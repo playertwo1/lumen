@@ -388,7 +388,7 @@ fn memory_query(messages: &[StoredMessage], last: usize) -> String {
 
 pub fn summary_prompt(messages: &[StoredMessage], memoria: Option<&str>) -> (&'static str, String) {
     let mut user = frame_conversation(messages, PROMPT_MESSAGES);
-    if let Some(bloco) = crate::proativo::memoria_hub::normalizar_bloco_memoria(memoria) {
+    if let Some(bloco) = crate::memoria::hub::normalizar_bloco_memoria(memoria) {
         user.push_str("\n\n");
         user.push_str(&bloco);
     }
@@ -440,7 +440,7 @@ pub fn stored_for_prompt(m: &super::model::Message) -> StoredMessage {
 /// O pedido ao modelo: as regras como sistema, as últimas mensagens como dado delimitado.
 pub fn reply_prompt(messages: &[StoredMessage], memoria: Option<&str>) -> (&'static str, String) {
     let mut user = frame_conversation(messages, REPLY_MESSAGES);
-    if let Some(bloco) = crate::proativo::memoria_hub::normalizar_bloco_memoria(memoria) {
+    if let Some(bloco) = crate::memoria::hub::normalizar_bloco_memoria(memoria) {
         user.push_str("\n\n");
         user.push_str(&bloco);
     }
@@ -472,7 +472,7 @@ pub async fn generate_reply<B: Brain>(
             ),
         };
     let consulta = memory_query(messages, REPLY_MESSAGES);
-    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta);
+    let memoria = crate::memoria::hub::bloco_para_consulta(&consulta);
     let (system, user) = reply_prompt(messages, memoria.as_deref());
     let reply = brain
         .complete(engine, system, &user)
@@ -612,6 +612,48 @@ pub struct EngineState {
 pub struct Engines {
     pub claude: EngineState,
     pub chatgpt: EngineState,
+}
+
+/// Por que nenhum motor pôde ser escolhido para uma checagem de instrução.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SemMotor {
+    SemCerebro,
+    CotaIndisponivel,
+    SemCota,
+}
+
+/// Seleção fechada: uma instrução não chama motor sem uma leitura fresca de cota.
+pub fn escolher_motor(engines: Engines) -> Result<Engine, SemMotor> {
+    let prontos: Vec<(Engine, EngineState)> = [
+        (Engine::Claude, engines.claude),
+        (Engine::ChatGpt, engines.chatgpt),
+    ]
+    .into_iter()
+    .filter(|(_, state)| state.ready)
+    .collect();
+    if prontos.is_empty() {
+        return Err(SemMotor::SemCerebro);
+    }
+    if let Some((engine, _)) = prontos
+        .iter()
+        .filter_map(|(engine, state)| {
+            state
+                .remaining
+                .filter(|value| value.is_finite() && *value >= LOW_QUOTA_PCT)
+                .map(|remaining| (*engine, remaining))
+        })
+        .fold(None::<(Engine, f64)>, |best, candidate| match best {
+            Some(current) if current.1 >= candidate.1 => Some(current),
+            _ => Some(candidate),
+        })
+    {
+        return Ok(engine);
+    }
+    if prontos.iter().all(|(_, state)| state.remaining.is_none()) {
+        Err(SemMotor::CotaIndisponivel)
+    } else {
+        Err(SemMotor::SemCota)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -799,7 +841,7 @@ pub async fn execute<B: Brain>(brain: &B, engine: Engine, job: &Job) -> Outcome 
         }
     }
     let consulta = memory_query(&job.messages, PROMPT_MESSAGES);
-    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta);
+    let memoria = crate::memoria::hub::bloco_para_consulta(&consulta);
     let (system, user) = summary_prompt(&job.messages, memoria.as_deref());
     out.calls += 1;
     match brain.complete(engine, system, &user).await {

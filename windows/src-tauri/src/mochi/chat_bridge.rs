@@ -1851,7 +1851,7 @@ pub async fn chat_send_with_mochi(
         .with_capability(crate::web::leitura::CAPABILITY)
         .with_capability(crate::web::acao::CAPABILITY)
         .with_capability(super::previa::CAPABILITY)
-        .with_capability(crate::proativo::memoria_hub::CHAT_CAPABILITY);
+        .with_capability(crate::memoria::hub::CHAT_CAPABILITY);
     let app_for_req = app.clone();
     let runtime_for_req = runtime.clone();
     let end = run_tool_loop_configured(

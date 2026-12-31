@@ -265,7 +265,7 @@ impl PermissionEngine {
             risk,
             summary,
             requester,
-            crate::proativo::pausa_global_ativa,
+            crate::pausa_global::is_paused,
             None,
         )
         .await

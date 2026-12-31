@@ -1003,7 +1003,7 @@ fn scheduler_loop(
 
         purge_tombstones_if_due(&app, &mgr, now, false);
         let paused = crate::integrations::PAUSED.load(Ordering::Relaxed);
-        let quiet = crate::proativo::is_quiet_now();
+        let quiet = crate::avisos::is_quiet_now();
         if !paused && !quiet {
             let due_list = collect_due_alarms(&mgr, now, grace_ms);
             for (item, trigger_ms) in due_list {
@@ -1248,7 +1248,7 @@ fn format_reminder_subtitle(item: &TodoItem) -> String {
 }
 
 fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
-    let Some(surface) = crate::proativo::broker::direct_surface_for_app(app) else {
+    let Some(surface) = crate::avisos::direct_surface_for_app(app) else {
         return false;
     };
 
@@ -1262,12 +1262,12 @@ fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
     };
 
     match surface {
-        crate::proativo::broker::Surface::Island => {
+        crate::avisos::Surface::Island => {
             let _ = app.emit_to(crate::island::WINDOW_LABEL, "task-reminder", &payload);
             let _ = app.emit_to(crate::HUB_LABEL, "task-reminder", &payload);
             true
         }
-        crate::proativo::broker::Surface::Toast => {
+        crate::avisos::Surface::Toast => {
             let shown = if let Some(toasts) =
                 app.try_state::<crate::permission_notifications::PermissionToasts>()
             {
@@ -1287,7 +1287,7 @@ fn dispatch_reminder(app: &AppHandle, item: &TodoItem) -> bool {
             }
             shown
         }
-        crate::proativo::broker::Surface::SelfChat => false,
+        crate::avisos::Surface::SelfChat => false,
     }
 }
 

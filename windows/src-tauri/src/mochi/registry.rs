@@ -341,7 +341,7 @@ impl ToolRegistry {
         super::previa::register(&mut registry);
         // Memória pessoal declarada: risco médio fixo, confirmação explícita; só no chat do Lumen.
         registry
-            .register_and_enable(crate::proativo::memoria_hub::lembrar_tool())
+            .register_and_enable(crate::memoria::hub::lembrar_tool())
             .expect("definição de lembrar memória deve ser válida");
         registry
     }

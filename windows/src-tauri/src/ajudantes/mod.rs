@@ -10,7 +10,9 @@
 
 pub mod abrir_pr;
 mod comum;
-pub mod config;
+pub mod config {
+    pub use crate::repos_config::config::*;
+}
 pub mod conserta;
 pub mod descoberta;
 pub mod executor;

@@ -559,7 +559,7 @@ pub async fn prepare_draft_for_card(
         }
         Ok(engine) => {
             let consulta = draft_memory_query(&sender, &item.message.subject);
-            let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta);
+            let memoria = crate::memoria::hub::bloco_para_consulta(&consulta);
             let prompt = cartoes::draft_prompt(
                 &sender,
                 &item.message.subject,
@@ -871,10 +871,8 @@ pub async fn kanban_mail_undo(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::proativo::memoria::{Duracao, Memoria, Origem};
-    use crate::proativo::memoria_hub::{
-        formatar_bloco_memoria, selecionar_para_recall, RECALL_MAX_CHARS,
-    };
+    use crate::memoria::hub::{formatar_bloco_memoria, selecionar_para_recall, RECALL_MAX_CHARS};
+    use crate::memoria::{Duracao, Memoria, Origem};
 
     #[test]
     fn draft_memory_query_combines_sender_and_subject_for_recall_and_falls_back_when_empty() {
