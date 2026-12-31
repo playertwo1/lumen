@@ -789,7 +789,7 @@ export const FlowBridge = {
   unlinkNote: (sourceId: string, targetId: string) =>
     callOrThrow<Note>("notes_unlink", { sourceId, targetId }),
   renameSpeaker: (id: string, speaker: string, name: string) =>
-    call<void>("notes_rename_speaker", { id, speaker, name }),
+    callOrThrow<void>("notes_rename_speaker", { id, speaker, name }),
   updateNoteSummary: (id: string, summary: string) =>
     callOrThrow<Note>("notes_update_summary", { id, summary }),
   updateNoteKeyPoints: (id: string, keyPoints: string[]) =>
@@ -830,7 +830,7 @@ export const FlowBridge = {
   deleteNoteTemplate: (id: string) =>
     callOrThrow<SummaryTemplate[]>("notes_templates_delete", { id }),
   toggleTodo: (id: string, todo: string) =>
-    call<void>("notes_toggle_todo", { id, todo }),
+    callOrThrow<void>("notes_toggle_todo", { id, todo }),
   convertTodoToTask: (id: string, todo: string) =>
     callOrThrow<Note>("notes_virar_tarefa", { id, todo }),
   setNoteReview: (id: string, action: ReviewAction) =>

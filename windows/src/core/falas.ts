@@ -94,6 +94,37 @@ export interface FalaInstrucaoResultado {
   decisionToken?: string | null;
 }
 
+/** Máximo de ações preparadas exibidas em um cartão de briefing (alinhado com `MAX_DAILY_BRIEFING_ACTIONS`). */
+export const MAX_BRIEFING_ACTIONS = 4;
+
+/** Modos suportados pela síntese cruzada de briefing no backend Rust. */
+export type BriefingModo = "morning" | "evening" | "weekly";
+
+/** Ação preparada devolvida por `falas_briefing_sintetizar` com token de uso único. */
+export interface BriefingAcaoPreparada {
+  id: string;
+  decisionToken: string;
+  actionLabel: string;
+  title: string;
+  context: string;
+  draftPreview?: string | null;
+  actionKind: PreparedActionKind;
+  acao?: AcaoFalaProposta;
+}
+
+/** Resultado retornado pelo comando Rust `falas_briefing_sintetizar`. */
+export interface BriefingSinteseResultado {
+  fim: string;
+  destaques?: string[];
+  acoes?: BriefingAcaoPreparada[];
+}
+
+/** Síntese estruturada opcional aplicada a `bomDia`, `fecharDia` e `falaBalancoSemanal`. */
+export interface BriefingSintese {
+  destaques?: string[] | null;
+  acoes?: BomDiaPreparedAction[] | null;
+}
+
 /** Uma checagem com instrução (o mesmo formato de `InstrucaoFala` em state.ts). */
 export interface InstrucaoDoDono {
   id: string;
@@ -147,6 +178,8 @@ export interface Fala {
   /** Contexto estruturado para "Perguntar à Lúmen" abrir o chat sem enviar sozinho. */
   preparedActionContext?: PreparedActionChatContext;
   actionKind?: PreparedActionKind;
+  /** Até `MAX_BRIEFING_ACTIONS` (4) ações preparadas confirmáveis no cartão de briefing. */
+  preparedActions?: BomDiaPreparedAction[];
 }
 
 /** No máximo tantas cutucadas por dia; depois o motivo volta a ser só o aviso curto de sempre. */
@@ -200,6 +233,10 @@ export interface BomDiaEntrada {
   semLeitura?: { nome: string; pagina: string }[];
   /** Ação preparada de maior prioridade do resumo do dia para confirmação em um clique. */
   preparedAction?: BomDiaPreparedAction | null;
+  /** Até 4 ações preparadas pendentes do resumo do dia (cada uma com token de uso único). */
+  preparedActions?: BomDiaPreparedAction[] | null;
+  /** Síntese cruzada opcional devolvida pelo backend (fallback determinístico quando ausente). */
+  sintese?: BriefingSintese | null;
   /** Notas de memória pessoal relevantes para a pauta (omitidas no modo privado). */
   memoriaNotas?: string[] | null;
 }
@@ -305,15 +342,74 @@ function linhaMemoria(notas: string[] | null | undefined): string | null {
   return `Memória relevante: ${curto(primeira, 88)} (+${limpas.length - 1}).`;
 }
 
+/** Normaliza, deduplica por id e limita até `MAX_BRIEFING_ACTIONS` (4) ações com token válido. */
+function coletarAcoesPreparadas(
+  ...grupos: (
+    | BomDiaPreparedAction
+    | BomDiaPreparedAction[]
+    | null
+    | undefined
+  )[]
+): BomDiaPreparedAction[] {
+  const out: BomDiaPreparedAction[] = [];
+  const seen = new Set<string>();
+  for (const grupo of grupos) {
+    if (!grupo) continue;
+    const lista = Array.isArray(grupo) ? grupo : [grupo];
+    for (const item of lista) {
+      if (!item?.id || !item.decisionToken) continue;
+      if (seen.has(item.id)) continue;
+      seen.add(item.id);
+      out.push(item);
+      if (out.length >= MAX_BRIEFING_ACTIONS) return out;
+    }
+  }
+  return out;
+}
+
+function destaquesLimpos(destaques: string[] | null | undefined): string[] {
+  return (destaques ?? [])
+    .map((d) => d.trim().replace(/\s+/g, " "))
+    .filter(Boolean)
+    .slice(0, MAX_BRIEFING_ACTIONS);
+}
+
+function anexarAcoesPreparadas(
+  fala: Fala,
+  preparedList: BomDiaPreparedAction[],
+  fallbackTitle: string,
+): void {
+  const primary = preparedList[0] ?? null;
+  if (!primary) return;
+  fala.preparedActions = preparedList;
+  fala.actionId = primary.id;
+  fala.decisionToken = primary.decisionToken;
+  fala.confirmLabel = primary.actionLabel?.trim() || ROTULO_ACAO.confirmarAcao;
+  const preparedDraft = primary.draftPreview?.trim()
+    ? curto(primary.draftPreview.trim().replace(/\s+/g, " "), 120)
+    : null;
+  if (preparedDraft) fala.draftPreview = preparedDraft;
+  fala.preparedActionContext = {
+    id: primary.id,
+    source: primary.source ?? "daily_briefing",
+    title:
+      primary.title?.trim() || primary.actionLabel?.trim() || fallbackTitle,
+    context: primary.context?.trim() || "",
+    draftPreview: primary.draftPreview?.trim() || null,
+  };
+  if (primary.actionKind) fala.actionKind = primary.actionKind;
+}
+
 /**
  * O bom dia: a agenda, as tarefas, quem espera, promessas em aberto, aguardando retorno e por último
- * o que não deu para ler (conta conectada sem resposta). Dia vazio diz isso, mas nunca junto de uma
- * fonte que falhou: aí só aparece o que faltou.
+ * o que não deu para ler (conta conectada sem resposta). Quando há síntese cruzada válida, exibe os
+ * destaques sintetizados e até 4 ações preparadas confirmáveis; caso contrário, usa o resumo determinístico.
  * `null` quando nenhuma fonte foi lida e nenhuma conta ficou sem leitura: não há o que dizer, e o dia fica por marcar.
  */
 export function bomDia(e: BomDiaEntrada): Fala | null {
   const falta = linhaSemLeitura(e.semLeitura ?? []);
   const memoria = linhaMemoria(e.memoriaNotas);
+  const sinteseDestaques = destaquesLimpos(e.sintese?.destaques);
   if (
     e.events == null &&
     e.tasks == null &&
@@ -322,43 +418,54 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     e.promises == null &&
     e.unreadMail == null &&
     !memoria &&
-    !falta
+    !falta &&
+    sinteseDestaques.length === 0
   )
     return null;
-  // Todas as linhas ficam; a do que faltou entra no fim, sem tirar nenhuma.
-  const lines = [
-    e.events ? linhaAgenda(e.events, e.now) : null,
-    e.tasks ? linhaTarefas(e.tasks, e.now) : null,
-    linhaConversas(e.waiting, e.unreadMail, e.showNames),
-    linhaPromessas(e.promises),
-    linhaAguardandoOutro(e.waitingOther, e.showNames),
-    memoria,
-  ].filter((l): l is string => l != null);
-  const semLeitura = e.semLeitura ?? [];
-  const agendaIndisponivel =
-    e.events == null || semLeitura.some((f) => f.pagina === "agenda");
-  const tarefasIndisponiveis =
-    e.tasks == null || semLeitura.some((f) => f.pagina === "tasks");
-  if (!agendaIndisponivel && !tarefasIndisponiveis && e.events && e.tasks) {
-    const hoje = eventsOnDay(e.events, e.now);
-    const { atrasadas, hoje: tarefasHoje } = tarefasDeHoje(
-      e.tasks,
-      dayKey(e.now),
+  const lines: string[] = [];
+  if (sinteseDestaques.length > 0) {
+    lines.push(...sinteseDestaques);
+  } else {
+    // Todas as linhas ficam; a do que faltou entra no fim, sem tirar nenhuma.
+    lines.push(
+      ...[
+        e.events ? linhaAgenda(e.events, e.now) : null,
+        e.tasks ? linhaTarefas(e.tasks, e.now) : null,
+        linhaConversas(e.waiting, e.unreadMail, e.showNames),
+        linhaPromessas(e.promises),
+        linhaAguardandoOutro(e.waitingOther, e.showNames),
+        memoria,
+      ].filter((l): l is string => l != null),
     );
-    const tarefasAtivas =
-      atrasadas.filter((t) => !t.done).length +
-      tarefasHoje.filter((t) => !t.done).length;
-    const analise = analisarAgendaDia(hoje, tarefasAtivas);
-    lines.push(...analise.avisos);
+    const semLeitura = e.semLeitura ?? [];
+    const agendaIndisponivel =
+      e.events == null || semLeitura.some((f) => f.pagina === "agenda");
+    const tarefasIndisponiveis =
+      e.tasks == null || semLeitura.some((f) => f.pagina === "tasks");
+    if (!agendaIndisponivel && !tarefasIndisponiveis && e.events && e.tasks) {
+      const hoje = eventsOnDay(e.events, e.now);
+      const { atrasadas, hoje: tarefasHoje } = tarefasDeHoje(
+        e.tasks,
+        dayKey(e.now),
+      );
+      const tarefasAtivas =
+        atrasadas.filter((t) => !t.done).length +
+        tarefasHoje.filter((t) => !t.done).length;
+      const analise = analisarAgendaDia(hoje, tarefasAtivas);
+      lines.push(...analise.avisos);
+    }
   }
   if (falta) lines.push(falta);
-  const prepared =
-    e.preparedAction?.id && e.preparedAction.decisionToken
-      ? e.preparedAction
+  const preparedList = coletarAcoesPreparadas(
+    e.sintese?.acoes,
+    e.preparedActions,
+    e.preparedAction,
+  );
+  const prepared = preparedList[0] ?? null;
+  const preparedDraft =
+    preparedList.length === 1 && prepared?.draftPreview?.trim()
+      ? curto(prepared.draftPreview.trim().replace(/\s+/g, " "), 120)
       : null;
-  const preparedDraft = prepared?.draftPreview?.trim()
-    ? curto(prepared.draftPreview.trim().replace(/\s+/g, " "), 120)
-    : null;
   if (preparedDraft) {
     lines.push(`Rascunho: ${preparedDraft}`);
   }
@@ -384,24 +491,7 @@ export function bomDia(e: BomDiaEntrada): Fala | null {
     actions,
   };
   if (falta) fala.pagina = e.semLeitura?.[0]?.pagina;
-  if (prepared) {
-    fala.actionId = prepared.id;
-    fala.decisionToken = prepared.decisionToken;
-    fala.confirmLabel =
-      prepared.actionLabel?.trim() || ROTULO_ACAO.confirmarAcao;
-    if (preparedDraft) fala.draftPreview = preparedDraft;
-    fala.preparedActionContext = {
-      id: prepared.id,
-      source: prepared.source ?? "daily_briefing",
-      title:
-        prepared.title?.trim() ||
-        prepared.actionLabel?.trim() ||
-        "Resumo do dia",
-      context: prepared.context?.trim() || "",
-      draftPreview: prepared.draftPreview?.trim() || null,
-    };
-    if (prepared.actionKind) fala.actionKind = prepared.actionKind;
-  }
+  anexarAcoesPreparadas(fala, preparedList, "Resumo do dia");
   return fala;
 }
 
@@ -480,7 +570,7 @@ export function planoDeAdiar(tasks: TodoItem[], now: Date): Adiamento[] {
     }));
 }
 
-/** Contexto extra opcional do fechar o dia: promessas, conversas e agenda cedo de amanhã. */
+/** Contexto extra opcional do fechar o dia: promessas, conversas, agenda cedo de amanhã, síntese e ações preparadas. */
 export interface FecharDiaContexto {
   promises?: readonly (KanbanCard | OpenPromiseSummary)[] | null;
   waiting?: KanbanCard[] | null;
@@ -488,6 +578,10 @@ export interface FecharDiaContexto {
   /** Eventos da agenda (filtrados para compromissos com hora de amanhã antes das 10h). */
   tomorrowEvents?: IslandEvent[] | null;
   showNames?: boolean;
+  /** Até 4 ações preparadas confirmáveis para fechar pendências do dia. */
+  preparedActions?: BomDiaPreparedAction[] | null;
+  /** Síntese cruzada opcional devolvida pelo backend (fallback determinístico quando ausente). */
+  sintese?: BriefingSintese | null;
 }
 
 function linhaAmanhaCedo(
@@ -518,48 +612,61 @@ export function fecharDia(
   now: Date,
   ctx?: FecharDiaContexto,
 ): Fala | null {
-  const { atrasadas, hoje } = tarefasDeHoje(tasks, dayKey(now));
-  const a = atrasadas.filter((t) => !t.done).length;
-  const d = hoje.filter((t) => !t.done).length;
+  const sinteseDestaques = destaquesLimpos(ctx?.sintese?.destaques);
+  const preparedList = coletarAcoesPreparadas(
+    ctx?.sintese?.acoes,
+    ctx?.preparedActions,
+  );
   const lines: string[] = [];
-  if (a + d > 0) {
-    const partes: string[] = [];
-    if (d > 0)
-      partes.push(
-        d === 1 ? "Ficou 1 tarefa de hoje" : `Ficaram ${d} tarefas de hoje`,
-      );
-    if (a > 0)
-      partes.push(
-        d > 0
-          ? `${plural(a, "atrasada", "atrasadas")}`
-          : a === 1
-            ? "Ficou 1 tarefa atrasada"
-            : `Ficaram ${a} tarefas atrasadas`,
-      );
-    lines.push(`${partes.join(" e ")}.`);
-  }
-  if (ctx) {
-    const showNames = ctx.showNames ?? false;
-    const conv = linhaConversas(ctx.waiting ?? null, null, showNames);
-    if (conv) lines.push(conv);
-    const prom = linhaPromessas(ctx.promises);
-    if (prom) lines.push(prom);
-    const aguardo = linhaAguardandoOutro(ctx.waitingOther, showNames);
-    if (aguardo) lines.push(aguardo);
-    const amanhaCedo = linhaAmanhaCedo(ctx.tomorrowEvents, now);
-    if (amanhaCedo) lines.push(amanhaCedo);
+  if (sinteseDestaques.length > 0) {
+    lines.push(...sinteseDestaques);
+  } else {
+    const { atrasadas, hoje } = tarefasDeHoje(tasks, dayKey(now));
+    const a = atrasadas.filter((t) => !t.done).length;
+    const d = hoje.filter((t) => !t.done).length;
+    if (a + d > 0) {
+      const partes: string[] = [];
+      if (d > 0)
+        partes.push(
+          d === 1 ? "Ficou 1 tarefa de hoje" : `Ficaram ${d} tarefas de hoje`,
+        );
+      if (a > 0)
+        partes.push(
+          d > 0
+            ? `${plural(a, "atrasada", "atrasadas")}`
+            : a === 1
+              ? "Ficou 1 tarefa atrasada"
+              : `Ficaram ${a} tarefas atrasadas`,
+        );
+      lines.push(`${partes.join(" e ")}.`);
+    }
+    if (ctx) {
+      const showNames = ctx.showNames ?? false;
+      const conv = linhaConversas(ctx.waiting ?? null, null, showNames);
+      if (conv) lines.push(conv);
+      const prom = linhaPromessas(ctx.promises);
+      if (prom) lines.push(prom);
+      const aguardo = linhaAguardandoOutro(ctx.waitingOther, showNames);
+      if (aguardo) lines.push(aguardo);
+      const amanhaCedo = linhaAmanhaCedo(ctx.tomorrowEvents, now);
+      if (amanhaCedo) lines.push(amanhaCedo);
+    }
   }
   if (lines.length === 0) return null;
-  const actions: FalaAcao[] =
-    planoDeAdiar(tasks, now).length > 0
-      ? ["adiarTudo", "verDia", "depois", "menosDisso"]
-      : ["verDia", "depois", "menosDisso"];
-  return {
+  const temAdiar = planoDeAdiar(tasks, now).length > 0;
+  const actions: FalaAcao[] = [];
+  if (preparedList.length > 0) actions.push("confirmarAcao");
+  if (temAdiar) actions.push("adiarTudo");
+  if (preparedList.length > 0) actions.push("perguntarLumen");
+  actions.push("verDia", "depois", "menosDisso");
+  const fala: Fala = {
     kind: "fecharDia",
     title: "Fechando o dia",
     lines,
     actions,
   };
+  anexarAcoesPreparadas(fala, preparedList, "Fechando o dia");
+  return fala;
 }
 
 /** Cartão conciso da ilha para o Balanço da semana (sexta à tarde ou segunda de manhã se pulado). */
@@ -569,36 +676,53 @@ export function falaBalancoSemanal(resumo: {
   agingPromises: { id: string }[];
   overloadedDays: number;
   hasSignals: boolean;
+  preparedActions?: BomDiaPreparedAction[] | null;
+  sintese?: BriefingSintese | null;
 }): Fala | null {
-  if (!resumo.hasSignals) return null;
+  const sinteseDestaques = destaquesLimpos(resumo.sintese?.destaques);
+  const preparedList = coletarAcoesPreparadas(
+    resumo.sintese?.acoes,
+    resumo.preparedActions,
+  );
+  if (!resumo.hasSignals && sinteseDestaques.length === 0) return null;
   const lines: string[] = [];
-  if (resumo.completedCount > 0) {
-    lines.push(
-      `${plural(resumo.completedCount, "tarefa concluída", "tarefas concluídas")} nos últimos 7 dias.`,
-    );
-  }
-  if (resumo.slippingTasks.length > 0) {
-    lines.push(
-      `${plural(resumo.slippingTasks.length, "tarefa adiada", "tarefas adiadas")} 3 ou mais vezes.`,
-    );
-  }
-  if (resumo.agingPromises.length > 0) {
-    lines.push(
-      `${plural(resumo.agingPromises.length, "promessa aberta", "promessas abertas")} há mais de 7 dias.`,
-    );
-  }
-  if (resumo.overloadedDays > 0) {
-    lines.push(
-      `${plural(resumo.overloadedDays, "dia pesado", "dias pesados")} na agenda esta semana.`,
-    );
+  if (sinteseDestaques.length > 0) {
+    lines.push(...sinteseDestaques);
+  } else {
+    if (resumo.completedCount > 0) {
+      lines.push(
+        `${plural(resumo.completedCount, "tarefa concluída", "tarefas concluídas")} nos últimos 7 dias.`,
+      );
+    }
+    if (resumo.slippingTasks.length > 0) {
+      lines.push(
+        `${plural(resumo.slippingTasks.length, "tarefa adiada", "tarefas adiadas")} 3 ou mais vezes.`,
+      );
+    }
+    if (resumo.agingPromises.length > 0) {
+      lines.push(
+        `${plural(resumo.agingPromises.length, "promessa aberta", "promessas abertas")} há mais de 7 dias.`,
+      );
+    }
+    if (resumo.overloadedDays > 0) {
+      lines.push(
+        `${plural(resumo.overloadedDays, "dia pesado", "dias pesados")} na agenda esta semana.`,
+      );
+    }
   }
   if (lines.length === 0) return null;
-  return {
+  const actions: FalaAcao[] =
+    preparedList.length > 0
+      ? ["confirmarAcao", "perguntarLumen", "verDia", "depois", "menosDisso"]
+      : ["verDia", "depois", "menosDisso"];
+  const fala: Fala = {
     kind: "balancoSemanal",
     title: "Balanço da semana",
     lines,
-    actions: ["verDia", "depois", "menosDisso"],
+    actions,
   };
+  anexarAcoesPreparadas(fala, preparedList, "Balanço da semana");
+  return fala;
 }
 
 /**
@@ -840,7 +964,7 @@ export function agoraEmPalavras(now: Date): string {
   return `${DIAS[now.getDay()]}, ${dois(now.getDate())}/${dois(now.getMonth() + 1)}/${now.getFullYear()}, ${dois(now.getHours())}:${dois(now.getMinutes())}`;
 }
 
-/** O que vai ao modelo além da instrução: só o que a ilha já mostra, em linhas curtas. */
+/** O que vai ao modelo além da instrução: retrato cruzado estruturado de todas as fontes locais. */
 export interface RetratoEntrada {
   now: Date;
   events: IslandEvent[] | null;
@@ -852,6 +976,19 @@ export interface RetratoEntrada {
   mails: { senderName: string; subject: string }[] | null;
   notes?: NoteSummary[] | null;
   semLeitura?: { nome: string; pagina: string }[];
+  /** Conflitos de agenda explícitos (quando já calculados pelo chamador). */
+  calendarConflicts?: ConflitoAgenda[] | null;
+  /** Tarefas abertas adiadas repetidamente (>= 3x); se omitido, derivadas de `tasks` quando houver. */
+  slippingTasks?: TodoItem[] | null;
+  /** Itens ranqueados de memória pessoal relevantes para o contexto (omitidos no modo privado). */
+  memoriaNotas?: string[] | null;
+  /** Sinais agregados do balanço semanal para o modo `weekly`. */
+  balancoSemanal?: {
+    completedCount: number;
+    slippingCount: number;
+    agingPromisesCount: number;
+    overloadedDays: number;
+  } | null;
 }
 
 const MAX_AGUARDANDO_OUTRO = 10;
@@ -859,6 +996,8 @@ const MAX_PROMESSAS = 10;
 const MAX_EMAIL_CARDS = 10;
 const MAX_NOTAS_PENDENTES = 5;
 const MAX_TAREFAS_NOTAS = 8;
+const MAX_TAREFAS_ADIADAS = 6;
+const MAX_MEMORIA_RETRATO = 5;
 
 const curto = (s: string, max: number) =>
   s.length > max ? `${s.slice(0, max - 1)}…` : s;
@@ -898,7 +1037,37 @@ export function retratoDoDia(e: RetratoEntrada): string {
       `Tarefas atrasadas: ${lista(atrasadasAbertas)}`,
       `Tarefas de hoje: ${lista(hojeAbertas)}`,
     );
+    const derrapando = (
+      e.slippingTasks ??
+      e.tasks.filter(
+        (t) =>
+          !t.done &&
+          !t.deleted_at &&
+          !t.recurrence &&
+          (t.rollover_count ?? 0) >= 3,
+      )
+    )
+      .slice(0, MAX_TAREFAS_ADIADAS)
+      .map(
+        (t) => `${curto(t.text.trim(), 70)} (adiada ${t.rollover_count ?? 3}x)`,
+      );
+    if (derrapando.length > 0) {
+      out.push(`Tarefas adiadas: ${derrapando.join("; ")}`);
+    }
   } else out.push("Tarefas: sem leitura");
+  if (e.calendarConflicts && e.calendarConflicts.length > 0) {
+    const conflitosFmt = e.calendarConflicts
+      .slice(0, 5)
+      .map((c) => {
+        const ini = new Date(c.inicioMs);
+        const fim = new Date(c.fimMs);
+        const primeiro = c.primeiro.title.trim() || "compromisso";
+        const segundo = c.segundo.title.trim() || "compromisso";
+        return `${dois(ini.getHours())}:${dois(ini.getMinutes())}-${dois(fim.getHours())}:${dois(fim.getMinutes())} ${curto(primeiro, 40)} x ${curto(segundo, 40)}`;
+      })
+      .join("; ");
+    out.push(`Conflitos de agenda: ${conflitosFmt}`);
+  }
   const semLeitura = e.semLeitura ?? [];
   const agendaIndisponivel =
     hojeEventos == null || semLeitura.some((f) => f.pagina === "agenda");
@@ -1057,6 +1226,22 @@ export function retratoDoDia(e: RetratoEntrada): string {
         `Pendências em notas: ${pendencias.length === 0 ? "nenhuma" : pendencias.join("; ")}`,
       );
     }
+  }
+  if (e.memoriaNotas && e.memoriaNotas.length > 0) {
+    const memLimpas = e.memoriaNotas
+      .map((m) => m.trim().replace(/\s+/g, " "))
+      .filter(Boolean)
+      .slice(0, MAX_MEMORIA_RETRATO)
+      .map((m) => curto(m, 120));
+    if (memLimpas.length > 0) {
+      out.push(`Memória pessoal: ${memLimpas.join("; ")}`);
+    }
+  }
+  if (e.balancoSemanal) {
+    const b = e.balancoSemanal;
+    out.push(
+      `Balanço da semana: ${b.completedCount} concluídas, ${b.slippingCount} tarefas adiadas 3+ vezes, ${b.agingPromisesCount} promessas antigas, ${b.overloadedDays} dias pesados`,
+    );
   }
   return out.join("\n");
 }

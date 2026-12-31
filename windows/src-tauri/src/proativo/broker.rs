@@ -3588,6 +3588,8 @@ mod tests {
                 email_snapshot: None,
                 tasks: &[],
                 manual_runs: &[],
+                calendar_conflicts: &[],
+                slipping_tasks: &[],
             },
             |_, _, _| false,
         );
@@ -4058,6 +4060,8 @@ mod tests {
                 email_snapshot: None,
                 tasks: &[],
                 manual_runs: &[],
+                calendar_conflicts: &[],
+                slipping_tasks: &[],
             },
             |alert_type, target, now| policy.is_blocked(alert_type, target, now),
         );
