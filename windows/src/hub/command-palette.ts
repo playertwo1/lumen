@@ -1286,7 +1286,7 @@ export function createCommandPalette(
         h(
           "span",
           { class: "hub-palette-hint" },
-          h("kbd", { class: "hub-palette-kbd sm", text: "> # @ / :" }),
+          h("kbd", { class: "hub-palette-kbd sm", text: "> # @ /" }),
           h("span", { text: t("Filter") }),
         ),
       ),
