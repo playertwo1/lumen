@@ -848,6 +848,7 @@ export interface RetratoEntrada {
   waiting: KanbanCard[] | null;
   waitingOther?: KanbanCard[] | null;
   promises?: readonly (KanbanCard | OpenPromiseSummary)[] | null;
+  mailCards?: KanbanCard[] | null;
   mails: { senderName: string; subject: string }[] | null;
   notes?: NoteSummary[] | null;
   semLeitura?: { nome: string; pagina: string }[];
@@ -855,6 +856,7 @@ export interface RetratoEntrada {
 
 const MAX_AGUARDANDO_OUTRO = 10;
 const MAX_PROMESSAS = 10;
+const MAX_EMAIL_CARDS = 10;
 const MAX_NOTAS_PENDENTES = 5;
 const MAX_TAREFAS_NOTAS = 8;
 
@@ -970,6 +972,28 @@ export function retratoDoDia(e: RetratoEntrada): string {
                         ? `até ${c.date}`
                         : undefined;
                   return resumo ? `${titulo} (${curto(resumo, 120)})` : titulo;
+                })
+                .join("; ")
+        }`,
+      );
+    }
+  }
+  if (e.mailCards !== undefined) {
+    if (e.mailCards === null) {
+      out.push("E-mails no quadro: sem leitura");
+    } else {
+      out.push(
+        `E-mails no quadro: ${
+          e.mailCards.length === 0
+            ? "nenhum"
+            : e.mailCards
+                .slice(0, MAX_EMAIL_CARDS)
+                .map((c) => {
+                  const sender = curto((c.mail?.sender ?? c.title).trim(), 40);
+                  const subject = curto((c.mail?.subject ?? "").trim(), 100);
+                  const resumo = c.summary?.trim();
+                  const base = subject ? `${sender}: ${subject}` : sender;
+                  return resumo ? `${base} (${curto(resumo, 80)})` : base;
                 })
                 .join("; ")
         }`,

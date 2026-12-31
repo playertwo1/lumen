@@ -471,6 +471,42 @@ impl NoteSyncStore {
         Ok((enqueued, enqueued > 0, self_dirty))
     }
 
+    /// Enfileira em lote notas `ready` recém-importadas (inclusive com data de frontmatter
+    /// anterior à janela inicial de 30 dias), persistindo `SyncV11Store` e `NoteSyncStore`
+    /// uma única vez ao final do lote.
+    pub fn enqueue_imported_notes(
+        &mut self,
+        notes: &[Note],
+        v11: &mut SyncV11Store,
+        device_id: &str,
+        now_ms: i64,
+    ) -> Result<usize, String> {
+        let mut enqueued = 0usize;
+        let mut note_store_dirty = false;
+        for note in notes {
+            if note.status != Status::Ready || self.is_deleted(&note.id) {
+                continue;
+            }
+            match self.enqueue_note_in_memory(note, v11, device_id, now_ms)? {
+                EnqueueNoteResult::Unchanged => {}
+                EnqueueNoteResult::ErrorRecorded { .. } => {
+                    note_store_dirty = true;
+                }
+                EnqueueNoteResult::Enqueued => {
+                    enqueued += 1;
+                    note_store_dirty = true;
+                }
+            }
+        }
+        if enqueued > 0 {
+            v11.persist()?;
+        }
+        if note_store_dirty {
+            self.persist()?;
+        }
+        Ok(enqueued)
+    }
+
     /// Botão de enviar anteriores (D-097): envia notas `ready` que ainda não estão em
     /// `synced_note_ids` (sem tombstone).
     #[allow(dead_code)]
@@ -1305,6 +1341,164 @@ mod tests {
         for i in 0..10 {
             assert!(ns_reloaded.is_synced(&format!("note-crash-{i:02}")));
         }
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enqueue_imported_notes_includes_historical_dates_and_deduplicates_batch() {
+        let dir = temp_dir("imported-batch");
+        let now_ms = 1_766_000_000_000i64;
+        let recent_start = (now_ms - 2 * 86_400 * 1000) as u64;
+        let historical_start = (now_ms - 120 * 86_400 * 1000) as u64;
+
+        let mut recent = make_note(
+            "imp-recent",
+            "Import recente",
+            recent_start,
+            Status::Ready,
+            Review::Pending,
+            "corpo recente",
+        );
+        recent.origin = Some("import".to_string());
+
+        let mut historical = make_note(
+            "imp-historical",
+            "Import histórico",
+            historical_start,
+            Status::Ready,
+            Review::Pending,
+            "corpo histórico",
+        );
+        historical.origin = Some("import".to_string());
+
+        let processing = make_note(
+            "imp-proc",
+            "Ainda processando",
+            recent_start,
+            Status::Processing,
+            Review::None,
+            "proc",
+        );
+
+        let mut v11 = SyncV11Store::load_at(dir.clone());
+        let mut ns = NoteSyncStore::load_at(dir.clone());
+
+        // Lote inclui nota recente, nota histórica (> 30d), duplicata da histórica e nota não-ready.
+        let count = ns
+            .enqueue_imported_notes(
+                &[
+                    recent.clone(),
+                    historical.clone(),
+                    historical.clone(),
+                    processing,
+                ],
+                &mut v11,
+                "dev-pc-01",
+                now_ms,
+            )
+            .unwrap();
+        assert_eq!(count, 2);
+        assert!(ns.is_synced("imp-recent"));
+        assert!(ns.is_synced("imp-historical"));
+        assert!(!ns.is_synced("imp-proc"));
+        assert_eq!(v11.outbox().len(), 2);
+
+        // Repetir o mesmo lote deduplica por hash e não gera novas entradas na outbox.
+        let repeat = ns
+            .enqueue_imported_notes(&[recent, historical.clone()], &mut v11, "dev-pc-01", now_ms)
+            .unwrap();
+        assert_eq!(repeat, 0);
+        assert_eq!(v11.outbox().len(), 2);
+
+        // Persistência única em disco sobrevive a recarga de ambos os stores.
+        let reloaded_ns = NoteSyncStore::load_at(dir.clone());
+        let reloaded_v11 = SyncV11Store::load_at(dir.clone());
+        assert!(reloaded_ns.is_synced("imp-recent"));
+        assert!(reloaded_ns.is_synced("imp-historical"));
+        assert_eq!(reloaded_v11.outbox().len(), 2);
+
+        // Regra dos 30 dias continua valendo para notas antigas pré-existentes via upsert.
+        let pre_existing_old = make_note(
+            "old-non-import",
+            "Antiga local",
+            historical_start,
+            Status::Ready,
+            Review::Kept,
+            "antiga",
+        );
+        assert!(!ns
+            .enqueue_note_upsert(&pre_existing_old, &mut v11, "dev-pc-01", now_ms + 1_000)
+            .unwrap());
+        assert!(!ns.is_synced("old-non-import"));
+
+        // Edição posterior de nota histórica importada já sincronizada continua saindo normalmente.
+        let mut historical_edited = historical;
+        historical_edited.title = "Import histórico editado".to_string();
+        assert!(ns
+            .enqueue_note_upsert(&historical_edited, &mut v11, "dev-pc-01", now_ms + 2_000)
+            .unwrap());
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn enqueue_imported_notes_records_oversized_error_without_blocking_smaller_notes() {
+        let dir = temp_dir("imported-oversized");
+        let now_ms = 1_766_000_000_000i64;
+        let historical_start = (now_ms - 90 * 86_400 * 1000) as u64;
+        let secret_marker = "SEGREDO_IMPORT_NAO_VAZAR";
+
+        let small_before = make_note(
+            "imp-small-1",
+            "Pequena 1",
+            historical_start,
+            Status::Ready,
+            Review::Pending,
+            "conteúdo curto 1",
+        );
+        let huge = make_note(
+            "imp-huge",
+            "notas-importadas/arquivo-secreto.md",
+            historical_start,
+            Status::Ready,
+            Review::Pending,
+            &format!("{secret_marker}{}", "z".repeat(65 * MAX_PART_BYTES)),
+        );
+        let small_after = make_note(
+            "imp-small-2",
+            "Pequena 2",
+            historical_start,
+            Status::Ready,
+            Review::Pending,
+            "conteúdo curto 2",
+        );
+
+        let mut v11 = SyncV11Store::load_at(dir.clone());
+        let mut ns = NoteSyncStore::load_at(dir.clone());
+        let count = ns
+            .enqueue_imported_notes(
+                &[small_before, huge, small_after],
+                &mut v11,
+                "dev-pc-01",
+                now_ms,
+            )
+            .unwrap();
+        assert_eq!(count, 2);
+        assert!(ns.is_synced("imp-small-1"));
+        assert!(!ns.is_synced("imp-huge"));
+        assert!(ns.is_synced("imp-small-2"));
+        assert_eq!(v11.outbox().len(), 2);
+
+        let err = ns.last_error().expect("erro esperado para nota gigante");
+        assert!(err.contains("64 partes"));
+        assert!(!err.contains(secret_marker));
+        assert!(!err.contains("arquivo-secreto.md"));
+
+        let reloaded_ns = NoteSyncStore::load_at(dir.clone());
+        assert_eq!(reloaded_ns.last_error(), Some(ERROR_NOTE_TOO_LARGE));
+        assert!(reloaded_ns.is_synced("imp-small-1"));
+        assert!(reloaded_ns.is_synced("imp-small-2"));
 
         let _ = fs::remove_dir_all(&dir);
     }
