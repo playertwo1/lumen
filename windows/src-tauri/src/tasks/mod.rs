@@ -51,7 +51,7 @@ use self::sync_note_comments::{
     note_op_from_envelope, rename_persona_in_notes_on_disk, NoteCommentSyncHandler,
     NoteCommentSyncStore,
 };
-use self::sync_notes::{is_within_initial_window, NoteSyncHandler, NoteSyncStore};
+use self::sync_notes::{NoteSyncHandler, NoteSyncStore};
 use self::sync_personas::{PersonaSyncHandler, PersonaSyncStore};
 use self::sync_preferences::{PreferenceSyncHandler, PreferenceSyncStore, TodoShortcutsSyncStatus};
 use self::sync_v11::{
@@ -433,36 +433,37 @@ pub(crate) fn execute_sync_cycle_v11(
 
         let mut note_store = bundle.note_store.lock().unwrap();
         let mut comment_store = bundle.comment_store.lock().unwrap();
-        if note_room_changed {
-            let _ = note_store.queue_initial_sync(notes_snapshot, v11, &device_id, now_ms)?;
+        let (mut v11_dirty, notes_dirty) = if note_room_changed {
+            let (_, v11_d, notes_d) =
+                note_store.queue_initial_sync_in_memory(notes_snapshot, v11, &device_id, now_ms)?;
+            (v11_d, notes_d)
         } else {
-            for note in notes_snapshot {
-                if note.status == NoteStatus::Ready
-                    && !note_store.is_deleted(&note.id)
-                    && !note_store.is_synced(&note.id)
-                    && is_within_initial_window(note.start, now_ms)
-                {
-                    let _ = note_store.enqueue_note_upsert(note, v11, &device_id, now_ms)?;
-                }
-            }
-        }
+            let (_, v11_d, notes_d) = note_store.enqueue_unsynced_window_notes_in_memory(
+                notes_snapshot,
+                v11,
+                &device_id,
+                now_ms,
+            )?;
+            (v11_d, notes_d)
+        };
         // Comentários existentes só de notas já enviadas, sempre depois da nota.
-        for note in notes_snapshot {
-            if note_store.is_synced(&note.id) && !note_store.is_deleted(&note.id) {
-                let has_unsent = note
-                    .comments
-                    .iter()
-                    .any(|c| !comment_store.has_known(&c.id) && !comment_store.is_deleted(&c.id));
-                if has_unsent {
-                    let _ = comment_store.enqueue_existing_comments_for_note(
-                        note,
-                        &note_store,
-                        v11,
-                        &device_id,
-                        now_ms,
-                    )?;
-                }
-            }
+        let (_, comment_v11_dirty, comments_dirty) = comment_store
+            .enqueue_existing_comments_for_notes_in_memory(
+                notes_snapshot,
+                &note_store,
+                v11,
+                &device_id,
+                now_ms,
+            )?;
+        v11_dirty |= comment_v11_dirty;
+        if v11_dirty {
+            v11.persist()?;
+        }
+        if notes_dirty {
+            note_store.persist()?;
+        }
+        if comments_dirty {
+            comment_store.persist()?;
         }
     }
 
@@ -1770,6 +1771,33 @@ pub fn notes_older_sync_status(app: &AppHandle, notes: &[Note]) -> (bool, usize)
     (true, older_count)
 }
 
+/// Enfileira notas anteriores prontas e seus comentários em memória, persistindo
+/// `v11`, `note_store` e `comment_store` no máximo uma vez cada (nessa ordem).
+pub(crate) fn enqueue_older_notes_and_comments_batch(
+    v11: &mut SyncV11Store,
+    note_store: &mut NoteSyncStore,
+    comment_store: &mut NoteCommentSyncStore,
+    notes: &[Note],
+    device_id: &str,
+    now_ms: i64,
+) -> Result<usize, String> {
+    let (count, mut v11_dirty, notes_dirty) =
+        note_store.enqueue_older_notes_in_memory(notes, v11, device_id, now_ms)?;
+    let (_, comment_v11_dirty, comments_dirty) = comment_store
+        .enqueue_existing_comments_for_notes_in_memory(notes, note_store, v11, device_id, now_ms)?;
+    v11_dirty |= comment_v11_dirty;
+    if v11_dirty {
+        v11.persist()?;
+    }
+    if notes_dirty {
+        note_store.persist()?;
+    }
+    if comments_dirty {
+        comment_store.persist()?;
+    }
+    Ok(count)
+}
+
 /// Botão "Enviar notas anteriores ao celular" (D-097): enfileira notas anteriores prontas e seus
 /// comentários (depois das notas).
 pub fn enqueue_older_notes_for_sync(app: &AppHandle, notes: &[Note]) -> Result<usize, String> {
@@ -1781,19 +1809,14 @@ pub fn enqueue_older_notes_for_sync(app: &AppHandle, notes: &[Note]) -> Result<u
         let device_id = sync.device_id_str().to_string();
         let mut note_store = mgr.v11_bundle.note_store.lock().unwrap();
         let mut comment_store = mgr.v11_bundle.comment_store.lock().unwrap();
-        let count = note_store.enqueue_older_notes(notes, v11, &device_id, now_ms)?;
-        for note in notes {
-            if note_store.is_synced(&note.id) && !note_store.is_deleted(&note.id) {
-                let _ = comment_store.enqueue_existing_comments_for_note(
-                    note,
-                    &note_store,
-                    v11,
-                    &device_id,
-                    now_ms,
-                )?;
-            }
-        }
-        count
+        enqueue_older_notes_and_comments_batch(
+            v11,
+            &mut note_store,
+            &mut comment_store,
+            notes,
+            &device_id,
+            now_ms,
+        )?
     };
     if enqueued > 0 {
         let _ = mgr.sync_wake_tx.send(());

@@ -1696,3 +1696,215 @@ fn wiring_reload_from_disk_replaces_conversation_and_memory_stores() {
     assert_eq!(memories.len(), 1);
     assert_eq!(memories[0].content, "Respostas curtas");
 }
+
+#[test]
+fn regression_enqueue_50_notes_with_4_comments_triggers_at_most_3_state_writes() {
+    let dirs = TestDirs::new("batch-50x4-regression");
+    let (local, bundle) = build_prod_pair(&dirs);
+    let old_ms = (NOW_MS - 60 * DAY_MS) as u64;
+
+    let notes: Vec<Note> = (0..50)
+        .map(|i| {
+            let comments = (0..4)
+                .map(|c| NoteComment {
+                    id: format!("cmt-50x4-{i:02}-{c}"),
+                    character_id: "user".to_string(),
+                    character_name: "Dono".to_string(),
+                    author_kind: "user".to_string(),
+                    content: format!("Comentario {c}"),
+                    reply_to_id: None,
+                    created_at: old_ms + (i * 10 + c) as u64 * 1_000,
+                })
+                .collect();
+            make_note(
+                &format!("note-50x4-{i:02}"),
+                old_ms + i as u64 * 1_000,
+                Review::Kept,
+                comments,
+            )
+        })
+        .collect();
+
+    let (enqueued, stats) = super::sync_store_common::measure_persists(|| {
+        let mut l = local.lock().unwrap();
+        let LocalState { sync, v11, .. } = &mut *l;
+        let device_id = sync.device_id_str().to_string();
+        let mut note_store = bundle.note_store.lock().unwrap();
+        let mut comment_store = bundle.comment_store.lock().unwrap();
+        super::enqueue_older_notes_and_comments_batch(
+            v11,
+            &mut note_store,
+            &mut comment_store,
+            &notes,
+            &device_id,
+            NOW_MS,
+        )
+        .unwrap()
+    });
+
+    assert_eq!(enqueued, 50);
+    assert!(
+        stats.total_writes <= 3,
+        "esperado no máximo 3 gravações de estado para 50 notas x 4 comentários, obtido {}",
+        stats.total_writes
+    );
+    assert_eq!(stats.writes_for("sync_v11.json"), 1);
+    assert_eq!(stats.writes_for("sync_notes_v11.json"), 1);
+    assert_eq!(stats.writes_for("sync_note_comments_v11.json"), 1);
+
+    // Verifica no disco que todas as 50 notas e 200 comentários foram enfileirados.
+    let v11_reloaded = SyncV11Store::load_at(dirs.todo_dir.clone());
+    assert_eq!(v11_reloaded.outbox().len(), 250);
+}
+
+#[test]
+fn benchmark_batched_vs_per_item_persistence_for_notes_comments_and_delivery() {
+    use std::time::Instant;
+
+    // 1) Enfileiramento de 100 notas com 5 comentários cada: batched vs per-item.
+    let dirs_batched = TestDirs::new("bench-batched");
+    let dirs_per_item = TestDirs::new("bench-per-item");
+    let recent_ms = (NOW_MS - 2 * DAY_MS) as u64;
+
+    let notes: Vec<Note> = (0..100)
+        .map(|i| {
+            let comments = (0..5)
+                .map(|c| NoteComment {
+                    id: format!("cmt-bench-{i:03}-{c}"),
+                    character_id: "user".to_string(),
+                    character_name: "Dono".to_string(),
+                    author_kind: "user".to_string(),
+                    content: format!("Comentario sintetico {c} na nota {i}"),
+                    reply_to_id: None,
+                    created_at: recent_ms + (i * 10 + c) as u64 * 1_000,
+                })
+                .collect();
+            make_note(
+                &format!("note-bench-{i:03}"),
+                recent_ms + i as u64 * 1_000,
+                Review::Kept,
+                comments,
+            )
+        })
+        .collect();
+
+    let (local_b, bundle_b) = build_prod_pair(&dirs_batched);
+    let t0 = Instant::now();
+    let (_, batched_enqueue_stats) = super::sync_store_common::measure_persists(|| {
+        let mut l = local_b.lock().unwrap();
+        let LocalState { sync, v11, .. } = &mut *l;
+        let device_id = sync.device_id_str().to_string();
+        let mut note_store = bundle_b.note_store.lock().unwrap();
+        let mut comment_store = bundle_b.comment_store.lock().unwrap();
+        super::enqueue_older_notes_and_comments_batch(
+            v11,
+            &mut note_store,
+            &mut comment_store,
+            &notes,
+            &device_id,
+            NOW_MS,
+        )
+        .unwrap()
+    });
+    let batched_enqueue_elapsed = t0.elapsed();
+
+    let (local_s, bundle_s) = build_prod_pair(&dirs_per_item);
+    let t1 = Instant::now();
+    let (_, per_item_enqueue_stats) = super::sync_store_common::measure_persists(|| {
+        let mut l = local_s.lock().unwrap();
+        let LocalState { sync, v11, .. } = &mut *l;
+        let device_id = sync.device_id_str().to_string();
+        let mut note_store = bundle_s.note_store.lock().unwrap();
+        let mut comment_store = bundle_s.comment_store.lock().unwrap();
+        for note in &notes {
+            let _ = note_store
+                .enqueue_note_upsert(note, v11, &device_id, NOW_MS)
+                .unwrap();
+            for comment in &note.comments {
+                let _ = comment_store
+                    .enqueue_comment_created(
+                        &note.id,
+                        comment,
+                        &note_store,
+                        v11,
+                        &device_id,
+                        NOW_MS,
+                    )
+                    .unwrap();
+            }
+        }
+    });
+    let per_item_enqueue_elapsed = t1.elapsed();
+
+    assert_eq!(batched_enqueue_stats.total_writes, 3);
+    assert!(
+        per_item_enqueue_stats.total_writes >= 700,
+        "baseline por item deveria gravar >= 700 vezes, gravou {}",
+        per_item_enqueue_stats.total_writes
+    );
+    assert!(
+        batched_enqueue_stats.total_bytes * 50 < per_item_enqueue_stats.total_bytes,
+        "esperada redução >50x em bytes gravados (batched={} vs per_item={}, elapsed {:?} vs {:?})",
+        batched_enqueue_stats.total_bytes,
+        per_item_enqueue_stats.total_bytes,
+        batched_enqueue_elapsed,
+        per_item_enqueue_elapsed
+    );
+
+    // 2) Entrega de 150 envelopes v1.1 em Step 3: batched (<= 3 gravações) vs baseline (150).
+    let (target, creds) = test_creds(65);
+    let mailbox = FakeMailbox::default();
+    mailbox.push_to_pc(
+        &creds,
+        &peer_info_env(1, &["task", "note", "note_comment"], true, Some(true)),
+    );
+    let dirs_del = TestDirs::new("bench-delivery-150");
+    let (local_d, bundle_d) = build_prod_pair(&dirs_del);
+    execute_sync_cycle_v11(&local_d, &bundle_d, &target, &creds, &mailbox, &[], NOW_MS).unwrap();
+    mailbox.take_sent_to_phone(&creds);
+
+    {
+        let mut l = local_d.lock().unwrap();
+        for i in 0..150usize {
+            let env = queue_env(
+                "note_comment",
+                &format!("c-bench-{i:03}"),
+                json!({ "id": format!("c-bench-{i:03}"), "v": 1 }),
+            );
+            l.v11.enqueue_entity_envelopes_in_memory(vec![env], NOW_MS);
+        }
+        l.v11.persist().unwrap();
+    }
+    mailbox.state.lock().unwrap().fail_stats_once = true;
+    let t2 = Instant::now();
+    let (out_d, delivery_stats) = super::sync_store_common::measure_persists(|| {
+        execute_sync_cycle_v11(
+            &local_d,
+            &bundle_d,
+            &target,
+            &creds,
+            &mailbox,
+            &[],
+            NOW_MS + 1_000,
+        )
+        .unwrap()
+    });
+    let _delivery_elapsed = t2.elapsed();
+
+    assert_eq!(out_d.0.v11_sent, 150);
+    assert!(
+        delivery_stats.writes_for("sync_v11.json") <= 3,
+        "esperado no máximo 3 gravações de sync_v11.json para 150 envelopes, obtido {}",
+        delivery_stats.writes_for("sync_v11.json")
+    );
+    let single_v11_bytes = fs::metadata(dirs_del.todo_dir.join("sync_v11.json"))
+        .unwrap()
+        .len() as usize;
+    let estimated_per_item_delivery_bytes = single_v11_bytes * 150;
+    assert!(
+        delivery_stats.total_bytes * 30 < estimated_per_item_delivery_bytes,
+        "esperada redução >30x em bytes na entrega (batched={} vs estimado={})",
+        delivery_stats.total_bytes,
+        estimated_per_item_delivery_bytes
+    );
+}

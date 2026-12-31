@@ -286,6 +286,19 @@ pub struct Flow {
     capture_arbiter: Arc<CaptureArbiter>,
     /// One-shot custom dictation mode override set by a mode hotkey before starting hands-free dictation.
     active_mode_override: Mutex<Option<store::DictationMode>>,
+    /// Active system-wide keyboard snippet auto-expansion listener and worker.
+    expander: Mutex<Option<ExpanderHandle>>,
+}
+
+struct ExpanderHandle {
+    stop: Arc<AtomicBool>,
+    _listener: os::ExpansionListener,
+}
+
+impl Drop for ExpanderHandle {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+    }
 }
 
 /// The shortcuts of Lúmen that hold keys of their own, except the agent's (see `own_shortcuts`).
@@ -457,6 +470,7 @@ impl Flow {
             listening: Arc::new(AtomicBool::new(false)),
             capture_arbiter: Arc::new(CaptureArbiter::new()),
             active_mode_override: Mutex::new(None),
+            expander: Mutex::new(None),
         }
     }
 }
@@ -645,6 +659,7 @@ pub fn setup(app: &AppHandle) {
         listening: Arc::new(AtomicBool::new(false)),
         capture_arbiter: Arc::new(CaptureArbiter::new()),
         active_mode_override: Mutex::new(None),
+        expander: Mutex::new(None),
     });
     app.manage(flow.clone());
     let app = app.clone();
@@ -664,6 +679,7 @@ pub fn setup(app: &AppHandle) {
         if prefs.enabled {
             enable(&app, &flow);
         }
+        sync_expander(&app, &flow);
         // A janela pode ter pedido o estado antes desta leitura e recebido as opções vazias.
         let _ = app.emit("flow-prefs", &prefs);
         crate::voice::sync(&app);
@@ -2384,6 +2400,11 @@ pub fn flow_set_prefs(app: AppHandle, flow: State<Arc<Flow>>, mut prefs: Prefs) 
     if restart || before.enabled != prefs.enabled {
         agente::sincronizar(&app);
     }
+    if before.auto_expand_snippets != prefs.auto_expand_snippets
+        || before.excluded_expansion_apps != prefs.excluded_expansion_apps
+    {
+        sync_expander(&app, &flow);
+    }
     let _ = app.emit("flow-prefs", &prefs);
 }
 
@@ -2626,8 +2647,15 @@ pub fn flow_snippets(flow: State<Arc<Flow>>) -> Vec<Snippet> {
 }
 
 #[tauri::command]
-pub fn flow_set_snippets(flow: State<Arc<Flow>>, snippets: Vec<Snippet>) -> Result<(), String> {
-    flow.store.lock_or_recover().set_snippets(snippets)
+pub fn flow_set_snippets(
+    app: AppHandle,
+    flow: State<Arc<Flow>>,
+    snippets: Vec<Snippet>,
+) -> Result<(), String> {
+    let flow = flow.inner().clone();
+    flow.store.lock_or_recover().set_snippets(snippets)?;
+    sync_expander(&app, &flow);
+    Ok(())
 }
 
 #[tauri::command]
@@ -2894,6 +2922,280 @@ where
 #[tauri::command]
 pub async fn flow_copy(text: String) -> bool {
     run_flow_copy(move || paste::copy(&text)).await
+}
+
+/// Resultado de `flow_expand_snippet` devolvido ao Hub / Command Palette.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpandedSnippet {
+    pub text: String,
+    pub cursor_back: usize,
+    pub delivery: String,
+}
+
+fn expand_snippet_body(body: &str) -> text::FinishedText {
+    let now = crate::platform::local_time();
+    let clipboard = if text::snippet_body_needs_clipboard(body) {
+        paste::read_clipboard_text_system()
+    } else {
+        None
+    };
+    let ctx = text::PlaceholderContext {
+        year: now.year,
+        month: now.month,
+        day: now.day,
+        hour: now.hour,
+        minute: now.minute,
+        second: now.second,
+        clipboard,
+    };
+    text::expand_single_snippet(body, &ctx)
+}
+
+fn is_expansion_modifier_vk(vk: u32) -> bool {
+    matches!(
+        vk,
+        0x10..=0x12 | 0x14 | 0x5B | 0x5C | 0xA0..=0xA5
+    )
+}
+
+fn is_expansion_reset_vk(vk: u32) -> bool {
+    // Tab (0x09), Return (0x0D), Escape (0x1B), PageUp/Down/End/Home/Arrows (0x21..=0x28), Delete (0x2E)
+    matches!(vk, 0x09 | 0x0D | 0x1B | 0x21..=0x28 | 0x2E)
+}
+
+fn should_run_expander(flow: &Flow) -> bool {
+    let store = flow.store.lock_or_recover();
+    store.prefs.auto_expand_snippets
+        && store.snippets.iter().any(|s| {
+            s.auto_expand
+                && !s.text.is_empty()
+                && s.normalized_keyword()
+                    .is_some_and(|kw| kw.chars().count() >= 2)
+        })
+}
+
+fn sync_expander(app: &AppHandle, flow: &Arc<Flow>) {
+    let want = should_run_expander(flow);
+    let mut slot = flow.expander.lock_or_recover();
+    if !want {
+        // Dropping the handle unregisters the hook sink and signals the worker to exit,
+        // clearing the rolling buffer immediately.
+        *slot = None;
+        return;
+    }
+    if slot.is_some() {
+        return;
+    }
+    let (tx, rx) = mpsc::sync_channel::<os::RawExpansionEvent>(128);
+    let listener = match os::listen_expansion(tx) {
+        Ok(l) => l,
+        Err(err) => {
+            crate::log::line(format!("flow: expander hook failed: {err}"));
+            return;
+        }
+    };
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_worker = Arc::clone(&stop);
+    let flow_worker = Arc::clone(flow);
+    let app_worker = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("lumen-snippet-expander".into())
+        .spawn(move || {
+            expander_worker_loop(&app_worker, &flow_worker, &stop_worker, rx);
+        });
+    *slot = Some(ExpanderHandle {
+        stop,
+        _listener: listener,
+    });
+}
+
+fn expander_worker_loop(
+    app: &AppHandle,
+    flow: &Arc<Flow>,
+    stop: &AtomicBool,
+    rx: mpsc::Receiver<os::RawExpansionEvent>,
+) {
+    let mut buffer = text::ExpansionBuffer::new();
+    let mut last_window: Option<u64> = None;
+
+    while let Ok(ev) = rx.recv() {
+        if stop.load(Ordering::SeqCst) {
+            buffer.clear();
+            break;
+        }
+        match ev {
+            os::RawExpansionEvent::MouseClick => {
+                buffer.clear();
+            }
+            os::RawExpansionEvent::Key {
+                vk,
+                scan,
+                shift,
+                ctrl,
+                alt,
+                win,
+                caps,
+            } => {
+                if flow.listening.load(Ordering::SeqCst) || crate::pausa_global::is_paused() {
+                    buffer.clear();
+                    continue;
+                }
+                let current_window = os::foreground_window();
+                if current_window != last_window {
+                    buffer.clear();
+                    last_window = current_window;
+                }
+                if is_expansion_modifier_vk(vk) {
+                    continue;
+                }
+                let is_altgr = ctrl && alt && !win && os::is_foreground_layout_altgr();
+                if (ctrl || alt || win) && !is_altgr {
+                    buffer.clear();
+                    continue;
+                }
+                if vk == 0x08 {
+                    buffer.backspace();
+                    continue;
+                }
+                if is_expansion_reset_vk(vk) {
+                    buffer.clear();
+                    continue;
+                }
+                let (enabled, excluded, snippets) = {
+                    let store = flow.store.lock_or_recover();
+                    (
+                        store.prefs.auto_expand_snippets,
+                        store.prefs.excluded_expansion_apps.clone(),
+                        store.snippets.clone(),
+                    )
+                };
+                if !enabled {
+                    buffer.clear();
+                    continue;
+                }
+                let (front, window) = os::foreground_target();
+                if store::is_app_excluded_for_expansion(
+                    front.as_ref().map(|(id, _)| id.as_str()),
+                    front.as_ref().map(|(_, name)| name.as_str()),
+                    &excluded,
+                ) {
+                    buffer.clear();
+                    continue;
+                }
+                let Some(typed) = os::translate_key_to_text(vk, scan, shift, caps, is_altgr) else {
+                    continue;
+                };
+                buffer.push_str(&typed);
+                let Some((matched, kw_chars)) = buffer.match_snippet(&snippets) else {
+                    continue;
+                };
+                let snippet_body = matched.text.clone();
+                buffer.clear();
+
+                if os::foreground_is_elevated() {
+                    pill::announce(
+                        app,
+                        "bolt",
+                        "#F7B32B",
+                        "Não foi possível auto-expandir em janela de administrador.".into(),
+                        None,
+                        5,
+                    );
+                    continue;
+                }
+                let finished = expand_snippet_body(&snippet_body);
+                if os::send_backspaces(kw_chars).is_err() {
+                    pill::announce(
+                        app,
+                        "bolt",
+                        "#F7B32B",
+                        "Não foi possível substituir a palavra-chave neste campo.".into(),
+                        None,
+                        5,
+                    );
+                    continue;
+                }
+                let target = front.as_ref().map(|(id, _)| id.as_str());
+                let use_shift = front.as_ref().is_some_and(|(id, _)| paste_uses_shift(id));
+                let (delivery, _restore) = paste::deliver_system(
+                    &finished.text,
+                    use_shift,
+                    target,
+                    window,
+                    false,
+                    Vec::new(),
+                    None,
+                    finished.cursor_back,
+                );
+                if delivery != paste::Delivery::Sent {
+                    pill::announce(
+                        app,
+                        "bolt",
+                        "#F7B32B",
+                        "Trecho expandido copiado — use Ctrl+V para colar.".into(),
+                        None,
+                        5,
+                    );
+                }
+            }
+        }
+    }
+    buffer.clear();
+}
+
+#[tauri::command]
+pub async fn flow_expand_snippet(
+    app: AppHandle,
+    text: String,
+    paste: Option<bool>,
+) -> Result<ExpandedSnippet, String> {
+    let should_paste = paste.unwrap_or(true);
+    let app_clone = app.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let finished = expand_snippet_body(&text);
+        if !should_paste {
+            let copied = paste::copy(&finished.text);
+            return Ok(ExpandedSnippet {
+                text: finished.text,
+                cursor_back: finished.cursor_back,
+                delivery: if copied { "copied" } else { "failed" }.into(),
+            });
+        }
+        if let Some(hub) = app_clone.get_webview_window(crate::HUB_LABEL) {
+            let _ = hub.hide();
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        let (front, window) = os::foreground_target();
+        let target = front.as_ref().map(|(id, _)| id.as_str());
+        let shift = front.as_ref().is_some_and(|(id, _)| paste_uses_shift(id));
+        let (delivery, _restore) = paste::deliver_system(
+            &finished.text,
+            shift,
+            target,
+            window,
+            false,
+            Vec::new(),
+            None,
+            finished.cursor_back,
+        );
+        let delivery_str = match delivery {
+            paste::Delivery::Sent => "pasted",
+            paste::Delivery::ModifierHeld
+            | paste::Delivery::WindowChanged
+            | paste::Delivery::ElevatedTarget
+            | paste::Delivery::MenuActive
+            | paste::Delivery::KeystrokeFailed => "copied",
+            paste::Delivery::ClipboardFailed | paste::Delivery::Cancelled => "failed",
+        };
+        Ok(ExpandedSnippet {
+            text: finished.text,
+            cursor_back: finished.cursor_back,
+            delivery: delivery_str.into(),
+        })
+    })
+    .await
+    .map_err(|_| "Falha ao expandir trecho em segundo plano.".to_string())?
 }
 
 #[tauri::command]
