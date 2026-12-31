@@ -68,6 +68,7 @@ mod mochi;
 mod nanobot;
 mod net;
 mod notes;
+mod oauth_loopback;
 mod ocr;
 mod openai_compat;
 mod orca;
