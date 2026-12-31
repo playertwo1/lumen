@@ -1235,6 +1235,19 @@ pub fn escolher_motor(engines: Engines) -> Result<Engine, SemMotor> {
 
 // ── O comando ─────────────────────────────────────────────────────────────────
 
+fn preparar_contexto_e_memoria_checagem(
+    instrucao: &str,
+    contexto: &str,
+) -> (Option<String>, String) {
+    let consulta_memoria = consulta_memoria_checagem(instrucao, contexto);
+    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
+    let contexto_para_resumo = match memoria.as_deref() {
+        Some(bloco) => format!("{contexto}\n{bloco}"),
+        None => contexto.to_string(),
+    };
+    (memoria, contexto_para_resumo)
+}
+
 /// Roda a instrução `id` com o retrato que a ilha montou. `dia` é o dia local (`aaaa-mm-dd`) e `agora`,
 /// a hora em palavras ("quinta, 10/12, 08:00").
 #[tauri::command]
@@ -1276,13 +1289,9 @@ pub async fn falas_instrucao_rodar(
     let Some(instrucao) = instrucao else {
         return Resultado::fim("desligada");
     };
-    let consulta_memoria = consulta_memoria_checagem(&instrucao.texto, &contexto);
-    let memoria = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
     // Retrato vazio ou igual ao da última chamada que respondeu: nada novo, sem chamar nem contar (L-MB1).
-    let contexto_para_resumo = match memoria.as_deref() {
-        Some(bloco) => format!("{contexto}\n{bloco}"),
-        None => contexto.clone(),
-    };
+    let (memoria, contexto_para_resumo) =
+        preparar_contexto_e_memoria_checagem(&instrucao.texto, &contexto);
     let r = resumo(&instrucao.texto, &contexto_para_resumo);
     if let Some(fim) = pular_antes_do_modelo(&uso, &instrucao.id, &r, &contexto) {
         return Resultado::fim(fim);
@@ -1999,6 +2008,55 @@ mod tests {
         );
         assert_eq!(bruto.matches("</memoria_pessoal>").count(), 1);
         assert!(!bruto.contains("<system>"));
+    }
+
+    #[test]
+    fn checagem_agendada_suprime_memoria_pessoal_em_modo_privado_e_retoma_ao_desligar() {
+        use crate::proativo::memoria::{Duracao, Memoria, Origem};
+
+        let item = Memoria {
+            id: "falas-priv-1".into(),
+            fonte: "hub".into(),
+            categoria: "contato".into(),
+            sujeito: "Carla Mendes".into(),
+            valor: "avisar apenas urgências de prazo".into(),
+            origem: Origem::Declarado,
+            duracao: Duracao::Temporaria,
+            criada_ms: 1_800_000_000_000,
+            valida_ate_ms: None,
+            certeza: 100,
+            sensivel: false,
+            ambigua: false,
+            confirmada: true,
+            correcao_explicita: false,
+            dias_distintos: 1,
+        };
+        let _cache = crate::proativo::memoria_hub::recall_cache_test_guard(vec![item]);
+        let mut privado = crate::proativo::silencio::privado_test_guard(false);
+
+        let instrucao = "Me avise se Carla Mendes responder.";
+        let contexto = "Conversas esperando resposta: Carla Mendes (Aguardando retorno)";
+
+        let (mem_antes, ctx_antes) = preparar_contexto_e_memoria_checagem(instrucao, contexto);
+        assert!(mem_antes.is_some());
+        assert!(ctx_antes.contains("<memoria_pessoal>"));
+        let prompt_antes =
+            user_prompt_com_memoria(instrucao, contexto, "09:00", mem_antes.as_deref());
+        assert!(prompt_antes.contains("<memoria_pessoal>"));
+        assert!(prompt_antes.contains("avisar apenas urgências de prazo"));
+
+        privado.set(true);
+        let (mem_privado, ctx_privado) = preparar_contexto_e_memoria_checagem(instrucao, contexto);
+        assert!(mem_privado.is_none());
+        assert_eq!(ctx_privado, contexto);
+        let prompt_privado =
+            user_prompt_com_memoria(instrucao, contexto, "09:00", mem_privado.as_deref());
+        assert!(!prompt_privado.contains("<memoria_pessoal>"));
+        assert!(!prompt_privado.contains("avisar apenas urgências de prazo"));
+
+        privado.set(false);
+        let (mem_depois, _) = preparar_contexto_e_memoria_checagem(instrucao, contexto);
+        assert!(mem_depois.is_some());
     }
 
     #[test]

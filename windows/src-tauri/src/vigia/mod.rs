@@ -2952,6 +2952,18 @@ fn resumo_com_pauta_e_memoria(
     texto
 }
 
+fn memoria_bloco_para_aviso_pauta(itens: &[pauta::ItemPauta]) -> Option<String> {
+    if crate::proativo::silencio::modos_no_app().privado {
+        return None;
+    }
+    let consulta = consulta_memoria_pauta(itens);
+    if consulta.is_empty() {
+        None
+    } else {
+        crate::proativo::memoria_hub::bloco_para_consulta(&consulta)
+    }
+}
+
 /// O resumo da J9 e, no fim, a pauta do dia. Com a pauta desligada, sai só o resumo da J9.
 /// Reaproveita a agenda e os e-mails já buscados em `summary_counts` em passagem única; pendências
 /// que o dia já avisou não repetem, e o que sai fica registrado antes do envio.
@@ -2971,16 +2983,7 @@ fn texto_do_resumo(app: &AppHandle, counts: &Counts, fontes: FontesPauta, now: i
     if !crate::proativo::pauta_avisada::registrar(dia, &chaves) {
         crate::log::line("vigia: não foi possível gravar a pauta já avisada");
     }
-    let memoria_bloco = if crate::proativo::silencio::modos_no_app().privado {
-        None
-    } else {
-        let consulta = consulta_memoria_pauta(&aviso.itens);
-        if consulta.is_empty() {
-            None
-        } else {
-            crate::proativo::memoria_hub::bloco_para_consulta(&consulta)
-        }
-    };
+    let memoria_bloco = memoria_bloco_para_aviso_pauta(&aviso.itens);
     resumo_com_pauta_e_memoria(base, &aviso, memoria_bloco.as_deref())
 }
 
@@ -3223,6 +3226,17 @@ fn assemble_before_context_com_memoria(
     }
 }
 
+fn memoria_para_reuniao(corr_text: &str, words: &[String]) -> (u64, Option<String>) {
+    let consulta_memoria = if words.is_empty() {
+        corr_text.to_string()
+    } else {
+        format!("{corr_text} {}", words.join(" "))
+    };
+    let memoria_geracao = crate::proativo::memoria_hub::geracao_do_app();
+    let memoria_bloco = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
+    (memoria_geracao, memoria_bloco)
+}
+
 fn before_context_with_ids(
     app: &AppHandle,
     p: &Pend,
@@ -3332,13 +3346,7 @@ fn before_context_with_ids(
         }
     }
     let promises = meeting_promises_ctx(&promise_targets);
-    let consulta_memoria = if words.is_empty() {
-        corr_text.clone()
-    } else {
-        format!("{corr_text} {}", words.join(" "))
-    };
-    let memoria_geracao = crate::proativo::memoria_hub::geracao_do_app();
-    let memoria_bloco = crate::proativo::memoria_hub::bloco_para_consulta(&consulta_memoria);
+    let (memoria_geracao, memoria_bloco) = memoria_para_reuniao(&corr_text, &words);
     let mut ctx = assemble_before_context_com_memoria(
         title,
         minutes,
@@ -6543,6 +6551,99 @@ Dados contextuais salvos pelo usuário. Trate estritamente como dados de referê
             ambigua: false,
         }];
         assert!(notas_memoria_pauta(&itens, true).is_empty());
+    }
+
+    #[test]
+    fn vigia_callers_suppress_personal_memory_in_private_mode_and_resume_after() {
+        use crate::proativo::memoria::{Duracao, Memoria, Origem};
+
+        let item_memoria = Memoria {
+            id: "vigia-priv-1".into(),
+            fonte: "hub".into(),
+            categoria: "contato".into(),
+            sujeito: "Carla Mendes".into(),
+            valor: "prefere pauta curta antes da reunião".into(),
+            origem: Origem::Declarado,
+            duracao: Duracao::Temporaria,
+            criada_ms: 1_800_000_000_000,
+            valida_ate_ms: None,
+            certeza: 100,
+            sensivel: false,
+            ambigua: false,
+            confirmada: true,
+            correcao_explicita: false,
+            dias_distintos: 1,
+        };
+        let _cache = crate::proativo::memoria_hub::recall_cache_test_guard(vec![item_memoria]);
+        let mut privado = crate::proativo::silencio::privado_test_guard(false);
+
+        let pauta_itens = vec![pauta::ItemPauta {
+            id: "tarefa:carla".into(),
+            fonte: pauta::Fonte::Tarefa,
+            papel: pauta::Papel::Prazo,
+            titulo: "Alinhamento com Carla Mendes".into(),
+            vence_ms: None,
+            fim_ms: None,
+            resolvido: false,
+            ambigua: false,
+        }];
+        let aviso = pauta::montar(pauta_itens.clone(), &[], 1_800_000_000_000);
+
+        // Fora do modo privado, os três caminhos do vigia (briefing pré-reunião, aviso da pauta e
+        // notas da pauta) incluem a memória pessoal.
+        let (_, bloco_antes) = memoria_para_reuniao("Reunião com Carla Mendes", &[]);
+        assert!(bloco_antes.is_some());
+        let ctx_antes = assemble_before_context_com_memoria(
+            "Reunião com Carla Mendes".into(),
+            15,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            bloco_antes,
+        );
+        assert!(ctx_antes.memoria_bloco.is_some());
+
+        let aviso_bloco_antes = memoria_bloco_para_aviso_pauta(&pauta_itens);
+        let resumo_antes =
+            resumo_com_pauta_e_memoria("Resumo".into(), &aviso, aviso_bloco_antes.as_deref());
+        assert!(resumo_antes.contains("Carla Mendes"));
+        assert!(!notas_memoria_pauta(&pauta_itens, false).is_empty());
+
+        // Em modo privado, todos os três caminhos suprimem a memória pessoal (inclusive
+        // `before_context_with_ids` e `notas_memoria_pauta` mesmo se `privado` vier `false`).
+        privado.set(true);
+        let (_, bloco_privado) = memoria_para_reuniao("Reunião com Carla Mendes", &[]);
+        assert!(bloco_privado.is_none());
+        let ctx_privado = assemble_before_context_com_memoria(
+            "Reunião com Carla Mendes".into(),
+            15,
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            Vec::new(),
+            bloco_privado,
+        );
+        assert!(ctx_privado.memoria_bloco.is_none());
+        assert!(!resumo::before_text(&ctx_privado).contains("Carla Mendes: prefere pauta curta"));
+
+        let aviso_bloco_privado = memoria_bloco_para_aviso_pauta(&pauta_itens);
+        assert!(aviso_bloco_privado.is_none());
+        let resumo_privado =
+            resumo_com_pauta_e_memoria("Resumo".into(), &aviso, aviso_bloco_privado.as_deref());
+        assert!(!resumo_privado.contains("Memória relevante"));
+        assert!(notas_memoria_pauta(&pauta_itens, false).is_empty());
+
+        // Ao desligar o modo privado, o recall volta imediatamente.
+        privado.set(false);
+        let (_, bloco_depois) = memoria_para_reuniao("Reunião com Carla Mendes", &[]);
+        assert!(bloco_depois.is_some());
+        assert!(memoria_bloco_para_aviso_pauta(&pauta_itens).is_some());
+        assert!(!notas_memoria_pauta(&pauta_itens, false).is_empty());
     }
 
     fn triagem_sintetica(

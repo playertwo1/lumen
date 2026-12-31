@@ -8,6 +8,7 @@ import {
   getFocusable,
   preserveFocusAroundRedraw,
   redrawPreservingFocus,
+  setBusyButtonState,
 } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { t } from "../../i18n/runtime";
@@ -522,11 +523,7 @@ export function memoriaSecao(ativa: () => boolean): {
           { labelledByRow: true },
         );
         sw.setAttribute("data-focus-key", `memoria-fonte-${fonte.id}`);
-        if (salvandoFonteId === fonte.id) {
-          (sw as HTMLButtonElement).disabled = true;
-          sw.setAttribute("aria-busy", "true");
-          sw.setAttribute("aria-disabled", "true");
-        }
+        setBusyButtonState(sw, salvandoFonteId === fonte.id);
         fontesWrap.append(row(fonte.nome, null, sw));
       }
     });
@@ -621,16 +618,14 @@ export function memoriaSecao(ativa: () => boolean): {
             onConfirm: () => {
               if (esquecendoCriterio || !ativa()) return;
               esquecendoCriterio = true;
-              esquecerCriterioBtn.disabled = true;
-              esquecerCriterioBtn.setAttribute("aria-busy", "true");
+              setBusyButtonState(esquecerCriterioBtn, true);
               visaoSeq += 1;
               const dono = document.activeElement;
               void MemoriaBridge.esquecerCriterio(res.pedido).then((r) => {
                 esquecendoCriterio = false;
                 if (!ativa()) return;
                 visaoSeq += 1;
-                esquecerCriterioBtn.disabled = false;
-                esquecerCriterioBtn.removeAttribute("aria-busy");
+                setBusyButtonState(esquecerCriterioBtn, false);
                 const donoAinda =
                   !document.activeElement ||
                   document.activeElement === document.body ||
@@ -681,10 +676,7 @@ export function memoriaSecao(ativa: () => boolean): {
         "data-focus-key",
         "memoria-esquecer-criterio",
       );
-      esquecerCriterioBtn.disabled = esquecendoCriterio;
-      if (esquecendoCriterio) {
-        esquecerCriterioBtn.setAttribute("aria-busy", "true");
-      }
+      setBusyButtonState(esquecerCriterioBtn, esquecendoCriterio);
 
       criterioWrap.append(
         h(

@@ -2011,10 +2011,12 @@ pub fn proativo_promise_close(
 ) -> Result<View, String> {
     crate::window_guard::only_hub(&window)?;
     let now = SystemClock.now_ms();
-    change(|state| {
+    let view = change(|state| {
         politica::with_policy_mut(|policy| close_promise_in(state, policy, &id, done, now))
             .map_err(String::from)
-    })
+    })?;
+    crate::prepared_actions::emit_changed(window.app_handle());
+    Ok(view)
 }
 
 /// O dono preenche (ou corrige) a data de uma promessa. Só `aaaa-mm-dd`, de hoje em diante.
