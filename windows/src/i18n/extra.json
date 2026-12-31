@@ -7180,21 +7180,6 @@
       "ko": "시간",
       "ja": "時刻"
     },
-    "What's playing": {
-      "zh-Hans": "正在播放",
-      "hi": "अभी क्या चल रहा है",
-      "es": "Lo que suena",
-      "ar": "ما يتم تشغيله",
-      "fr": "La musique en cours",
-      "bn": "যা বাজছে",
-      "pt-BR": "O que está tocando",
-      "ru": "Что играет",
-      "id": "Yang sedang diputar",
-      "de": "Was gerade läuft",
-      "tr": "Çalan şarkı",
-      "ko": "재생 중인 음악",
-      "ja": "再生中の曲"
-    },
     "Nobody has spoken for 15 minutes: Coucou stopped recording the call.": {
       "zh-Hans": "已有 15 分钟没人说话：Coucou 已停止录制通话。",
       "hi": "15 मिनट से कोई नहीं बोला: Coucou ने कॉल की रिकॉर्डिंग रोक दी।",
@@ -11689,13 +11674,7 @@
       "pt-BR": "Paleta de comandos"
     },
     "Search commands, tasks, notes and snippets": {
-      "pt-BR": "Buscar comandos, tarefas, notas ou área de transferência..."
-    },
-    "Clipboard": {
-      "pt-BR": "Área de transferência"
-    },
-    "Clipboard short": {
-      "pt-BR": "Área de transf."
+      "pt-BR": "Buscar comandos, tarefas, notas ou atalhos..."
     },
     "Enter · Copy": {
       "pt-BR": "Enter · Copiar"
@@ -11863,12 +11842,6 @@
     },
     "Go to daily summary": {
       "pt-BR": "Ir para o resumo diário"
-    },
-    "Open clipboard history": {
-      "pt-BR": "Abrir histórico de transferência"
-    },
-    "View recently copied items": {
-      "pt-BR": "Ver itens copiados recentemente"
     },
     "Open email overview": {
       "pt-BR": "Abrir visão geral do e-mail"

@@ -1353,12 +1353,12 @@ test("command palette supports modal-wide keyboard navigation, wireTablist scope
   const prefixes = tabs.map(
     (tab) => tab.find(".hub-palette-tab-prefix")[0]?.textContent ?? "",
   );
-  assert.deepEqual(prefixes, ["", ">", "#", "@", "/", ":"]);
+  assert.deepEqual(prefixes, ["", ">", "#", "@", "/"]);
 
   // Roving tabindex via wireTablist: only the selected tab has tabindex="0".
   assert.deepEqual(
     tabs.map((tab) => tab.getAttribute("tabindex")),
-    ["0", "-1", "-1", "-1", "-1", "-1"],
+    ["0", "-1", "-1", "-1", "-1"],
   );
 
   // ArrowRight on the active scope tab moves selection and focus to "> Ações".
@@ -1394,14 +1394,6 @@ test("command palette supports modal-wide keyboard navigation, wireTablist scope
   assert.equal(
     meuDiaRow.find(".hub-palette-shortcut")[0]?.textContent,
     "Ctrl+Alt+U",
-  );
-  const clipboardRow = rowsBefore.find((row) =>
-    row.textContent.includes(t("Open clipboard history")),
-  );
-  assert.ok(clipboardRow, "Open clipboard history action must appear in Ações");
-  assert.equal(
-    clipboardRow.find(".hub-palette-shortcut")[0]?.textContent,
-    "Ctrl+Alt+H",
   );
 
   // Executing "Abrir Meu Dia" dispatches trigger_shortcut("openMeuDia").

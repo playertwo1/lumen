@@ -1627,7 +1627,7 @@ mod tests {
         set_for_test("de");
         assert_eq!(t("Allow"), "Zulassen");
         assert_eq!(t("Deny"), "Ablehnen");
-        assert_eq!(t("Open the chat"), "Chat öffnen");
+        assert_eq!(t("Capture a task"), "Aufgabe erfassen");
         assert_eq!(
             tf("Uploading {name}", &[("name", "Grüße.pdf")]),
             "Grüße.pdf wird hochgeladen"
@@ -1649,7 +1649,7 @@ mod tests {
         set_for_test("tr");
         assert_eq!(t("Allow"), "İzin ver");
         assert_eq!(t("Deny"), "Reddet");
-        assert_eq!(t("Open the chat"), "Sohbeti aç");
+        assert_eq!(t("Capture a task"), "Görev ekle");
         assert_eq!(
             tf("Uploading {name}", &[("name", "öğrenci.pdf")]),
             "öğrenci.pdf yükleniyor"

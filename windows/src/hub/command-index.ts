@@ -44,13 +44,7 @@ import {
 } from "./search";
 import type { PageId } from "./shell";
 
-export type PaletteScope =
-  | "all"
-  | "actions"
-  | "tasks"
-  | "notes"
-  | "snippets"
-  | "clipboard";
+export type PaletteScope = "all" | "actions" | "tasks" | "notes" | "snippets";
 
 export type PaletteItemKind =
   | "action"
@@ -71,8 +65,6 @@ export type PaletteActionId =
   | "start-note"
   | "open-meu-dia"
   | "sync-tasks"
-  | "open-clipboard"
-  | "open-chat"
   | "open-mail"
   | "open-shortcuts"
   | "toggle-dictation"
@@ -125,7 +117,7 @@ export interface PaletteLocalData {
 
 export interface ParsedPaletteQuery {
   effectiveScope: PaletteScope;
-  prefix: ">" | "#" | "@" | "/" | ":" | null;
+  prefix: ">" | "#" | "@" | "/" | null;
   term: string;
 }
 
@@ -176,10 +168,9 @@ const PREFIX_SCOPES: Record<string, PaletteScope> = {
   "#": "tasks",
   "@": "notes",
   "/": "snippets",
-  ":": "clipboard",
 };
 
-/** Parses optional scope prefix (`>`, `#`, `@`, `/`, `:`) from a raw palette query. */
+/** Parses optional scope prefix (`>`, `#`, `@`, `/`) from a raw palette query. */
 export function parsePaletteQuery(
   rawQuery: string,
   explicitScope: PaletteScope,
@@ -189,7 +180,7 @@ export function parsePaletteQuery(
   if (first && first in PREFIX_SCOPES) {
     return {
       effectiveScope: PREFIX_SCOPES[first],
-      prefix: first as ">" | "#" | "@" | "/" | ":",
+      prefix: first as ">" | "#" | "@" | "/",
       term: trimmed.slice(1).trim(),
     };
   }
@@ -770,22 +761,6 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         icon: "check",
         keywords: ["sincronizar", "tarefas", "sync", "tasks"],
       },
-      {
-        id: "action.open-clipboard",
-        kind: "action",
-        actionId: "open-clipboard",
-        title: t("Open clipboard history"),
-        subtitle: t("View recently copied items"),
-        icon: "copy",
-        shortcut: resolveShortcut("clipboardHistory"),
-        keywords: [
-          "historico",
-          "transferencia",
-          "copiados",
-          "clipboard",
-          "paste",
-        ],
-      },
     );
 
     if (visiblePages.has("mailOverview")) {
@@ -1058,10 +1033,6 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       });
     }
     return scored;
-  }
-
-  function matchClipboard(_qWords: string[]): PaletteItem[] {
-    return [];
   }
 
   function matchBoardCards(qWords: string[], nowMs: number): ScoredItem[] {
@@ -1337,10 +1308,6 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
         );
         return groups;
       }
-      if (effectiveScope === "clipboard") {
-        pushGroup("clipboard", t("Clipboard"), matchClipboard(qWords));
-        return groups;
-      }
 
       // Scope: "all"
       const calcResult =
@@ -1433,7 +1400,6 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       }
 
       pushGroup("actions", t("Actions"), rankScored(actionsScored, qWords, 20));
-      pushGroup("clipboard", t("Clipboard"), matchClipboard(qWords));
       pushGroup("board", t("Board"), rankScored(boardScored, qWords));
       pushGroup(
         "sessions",

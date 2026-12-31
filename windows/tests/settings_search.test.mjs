@@ -1169,10 +1169,10 @@ test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, ar
     );
 
     const tabs = mount.querySelectorAll('[role="tab"]');
-    assert.equal(tabs.length, 6);
+    assert.equal(tabs.length, 5);
     assert.equal(tabs[0].id, "hub-palette-tab-all");
     assert.equal(tabs[1].id, "hub-palette-tab-actions");
-    assert.equal(tabs[5].id, "hub-palette-tab-clipboard");
+    assert.equal(tabs[4].id, "hub-palette-tab-snippets");
     for (const tab of tabs) {
       assert.equal(tab.getAttribute("aria-controls"), "hub-palette-panel");
     }
@@ -1188,12 +1188,12 @@ test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, ar
     assert.equal(tabs[1].getAttribute("tabindex"), "0");
     assert.equal(tabs[1].getAttribute("aria-selected"), "true");
 
-    // End jumps to the last tab ("clipboard"); Home jumps back to "all".
+    // End jumps to the last tab ("snippets"); Home jumps back to "all".
     tabs[1].fire("keydown", { key: "End" });
-    assert.equal(tabs[5].getAttribute("tabindex"), "0");
-    assert.equal(tabs[5].getAttribute("aria-selected"), "true");
+    assert.equal(tabs[4].getAttribute("tabindex"), "0");
+    assert.equal(tabs[4].getAttribute("aria-selected"), "true");
 
-    tabs[5].fire("keydown", { key: "Home" });
+    tabs[4].fire("keydown", { key: "Home" });
     assert.equal(tabs[0].getAttribute("tabindex"), "0");
     assert.equal(tabs[0].getAttribute("aria-selected"), "true");
 

@@ -124,7 +124,7 @@ interface SecondaryAction {
 
 const SCOPE_TABS: {
   id: PaletteScope;
-  prefix?: ">" | "#" | "@" | "/" | ":";
+  prefix?: ">" | "#" | "@" | "/";
   label: () => string;
 }[] = [
   { id: "all", label: () => t("All") },
@@ -132,7 +132,6 @@ const SCOPE_TABS: {
   { id: "tasks", prefix: "#", label: () => t("Tasks") },
   { id: "notes", prefix: "@", label: () => t("Annotations") },
   { id: "snippets", prefix: "/", label: () => t("Snippets") },
-  { id: "clipboard", prefix: ":", label: () => t("Clipboard short") },
 ];
 
 export function createCommandPalette(
@@ -240,8 +239,6 @@ export function createCommandPalette(
         return "notes";
       case "open-meu-dia":
         return "kanban";
-      case "open-chat":
-        return "chat";
       case "open-mail":
         return "mailOverview";
       case "open-shortcuts":
@@ -746,10 +743,6 @@ export function createCommandPalette(
         }
         case "open-meu-dia": {
           void Bridge.triggerShortcut("openMeuDia");
-          break;
-        }
-        case "open-clipboard": {
-          void Bridge.triggerShortcut("clipboardHistory");
           break;
         }
         case "open-mail": {

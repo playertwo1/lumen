@@ -171,11 +171,11 @@ export function generalSection(
     h("option", { value: "time", text: t("The time") }),
     h("option", { value: "datetime", text: t("The date and the time") }),
     h("option", { value: "claude", text: t("Claude usage") }),
-    h("option", { value: "music", text: t("What's playing") }),
     h("option", { value: "empty", text: t("Nothing, just the island") }),
     h("option", { value: "hidden", text: t("Hide the island") }),
   );
   closed.value = closedIsland(settingsState.settings.closedIsland);
+  if (!closed.value) closed.value = "mochi";
   closed.addEventListener("change", () => {
     settingsState.settings.closedIsland = closed.value;
     void save();
