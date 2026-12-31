@@ -474,13 +474,13 @@ impl SyncV11Store {
         self.persist()
     }
 
-    /// Substitui todas as entradas/partes pendentes de uma entidade pelos novos envelopes
-    /// (um envelope inteiro ou o conjunto completo de partes com o mesmo `mutation_id`).
-    pub fn enqueue_entity_envelopes(
+    /// Substitui em memória todas as entradas/partes pendentes de uma entidade pelos novos
+    /// envelopes sem persistir ainda (para lotes que persistem uma única vez no fim).
+    pub fn enqueue_entity_envelopes_in_memory(
         &mut self,
         envelopes: Vec<SyncEnvelopeV11>,
         now_ms: i64,
-    ) -> Result<(), String> {
+    ) {
         if let Some(first) = envelopes.first() {
             let et = first.entity_type.clone();
             let eid = first.entity_id.clone();
@@ -496,6 +496,16 @@ impl SyncV11Store {
                 attempts: 0,
             });
         }
+    }
+
+    /// Substitui todas as entradas/partes pendentes de uma entidade pelos novos envelopes
+    /// (um envelope inteiro ou o conjunto completo de partes com o mesmo `mutation_id`).
+    pub fn enqueue_entity_envelopes(
+        &mut self,
+        envelopes: Vec<SyncEnvelopeV11>,
+        now_ms: i64,
+    ) -> Result<(), String> {
+        self.enqueue_entity_envelopes_in_memory(envelopes, now_ms);
         self.persist()
     }
 

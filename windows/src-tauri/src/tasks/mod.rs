@@ -1555,6 +1555,59 @@ pub fn sync_hook_note_upsert(app: &AppHandle, note: &Note) {
     }
 }
 
+/// Núcleo testável do gancho de sync em lote para notas recém-importadas.
+/// Adquire `local` e `note_store` uma única vez, ignora se não houver sala pareada
+/// e envia um único sinal em `sync_wake_tx` quando pelo menos uma nota entra na outbox.
+fn enqueue_imported_notes_batch_in(
+    local_mutex: &Mutex<LocalState>,
+    note_store_mutex: &Mutex<NoteSyncStore>,
+    sync_wake_tx: &Sender<()>,
+    notes: &[Note],
+    now_ms: i64,
+) -> usize {
+    if notes.is_empty() || !notes.iter().any(|n| n.status == NoteStatus::Ready) {
+        return 0;
+    }
+    let enqueued = {
+        let mut local = local_mutex.lock().unwrap();
+        let LocalState { sync, v11, .. } = &mut *local;
+        // Nunca pareado: não acumula notas; o envio inicial leva o estado atual.
+        if !v11.has_room() {
+            return 0;
+        }
+        let device_id = sync.device_id_str().to_string();
+        let mut note_store = note_store_mutex.lock().unwrap();
+        match note_store.enqueue_imported_notes(notes, v11, &device_id, now_ms) {
+            Ok(count) => count,
+            Err(_) => {
+                crate::log::line("sync v1.1: falha ao enfileirar notas importadas");
+                0
+            }
+        }
+    };
+    if enqueued > 0 {
+        let _ = sync_wake_tx.send(());
+    }
+    enqueued
+}
+
+/// Enfileira em lote notas prontas recém-importadas (inclusive com data de frontmatter
+/// anterior a 30 dias), adquirindo as travas e acordando o worker de sync uma única vez.
+pub fn sync_hook_notes_imported(app: &AppHandle, notes: &[Note]) {
+    if notes.is_empty() || !notes.iter().any(|n| n.status == NoteStatus::Ready) {
+        return;
+    }
+    let Some(mgr) = get(app) else { return };
+    let now_ms = now_utc_ms();
+    let _ = enqueue_imported_notes_batch_in(
+        &mgr.local,
+        &mgr.v11_bundle.note_store,
+        &mgr.sync_wake_tx,
+        notes,
+        now_ms,
+    );
+}
+
 /// Registra tombstone curto de nota apagada e limpa comentários locais associados sem gerar
 /// mutação por comentário (§9.6 / §9.7).
 pub fn sync_hook_note_deleted(app: &AppHandle, note_id: &str) {
@@ -2825,6 +2878,130 @@ mod tests {
         assert_eq!(local.sync.outbox()[0].envelope.entity_id, item.id);
         assert_eq!(local.sync.outbox()[0].envelope.base_version, 0);
         assert_eq!(local.sync.outbox()[0].envelope.new_version, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sync_hook_notes_imported_skips_unpaired_and_wakes_once_per_paired_batch() {
+        let dir = temp_dir("imported-hook");
+        let now_ms = 1_766_000_000_000i64;
+        let recent_start = (now_ms - 86_400 * 1000) as u64;
+        let historical_start = (now_ms - 180 * 86_400 * 1000) as u64;
+
+        let make_imported = |id: &str, title: &str, start: u64| Note {
+            id: id.to_string(),
+            title: title.to_string(),
+            title_edited: false,
+            start,
+            end: Some(start),
+            app: Some("Importado de arquivo.md".to_string()),
+            status: NoteStatus::Ready,
+            speakers: vec![crate::notes::builder::Speaker {
+                id: "me".to_string(),
+                name: "Eu".to_string(),
+                color: 0,
+                is_me: true,
+            }],
+            lines: vec![crate::notes::builder::Line {
+                id: "l1".to_string(),
+                speaker: "me".to_string(),
+                start: 0.0,
+                end: 0.0,
+                text: "Conteúdo importado.".to_string(),
+            }],
+            summary: None,
+            key_points: Vec::new(),
+            todos: Vec::new(),
+            error: None,
+            start_local: "2026-06-01 09:00".to_string(),
+            comments: Vec::new(),
+            comment_hash: None,
+            review: crate::notes::Review::Pending,
+            origin: Some("import".to_string()),
+            tags: Vec::new(),
+            task_id: None,
+            summary_edited: false,
+            template_id: None,
+            audio_notice: None,
+            linked_note_ids: Vec::new(),
+            deleted_at: None,
+        };
+
+        let batch = vec![
+            make_imported("imp-1", "Recente", recent_start),
+            make_imported("imp-2", "Histórica", historical_start),
+        ];
+
+        let local_mutex = Mutex::new(LocalState::load_at(dir.clone()));
+        let note_store_mutex = Mutex::new(NoteSyncStore::load_at(dir.clone()));
+        let (wake_tx, wake_rx) = mpsc::channel();
+
+        // 1) Sem sala pareada (`!v11.has_room()`): não enfileira nada e não acorda o worker.
+        let unpaired = enqueue_imported_notes_batch_in(
+            &local_mutex,
+            &note_store_mutex,
+            &wake_tx,
+            &batch,
+            now_ms,
+        );
+        assert_eq!(unpaired, 0);
+        assert!(local_mutex.lock().unwrap().v11.outbox().is_empty());
+        assert!(!note_store_mutex.lock().unwrap().is_synced("imp-1"));
+        assert!(wake_rx.try_recv().is_err());
+
+        // 2) Com sala pareada: enfileira todo o lote (incluindo histórica) e acorda uma única vez.
+        {
+            let mut local = local_mutex.lock().unwrap();
+            let device_id = local.sync.device_id_str().to_string();
+            let config = SyncV11Config::default().with_enabled_type("note");
+            local
+                .v11
+                .ensure_room("room-import-test", &device_id, &config, now_ms)
+                .unwrap();
+        }
+        let paired = enqueue_imported_notes_batch_in(
+            &local_mutex,
+            &note_store_mutex,
+            &wake_tx,
+            &batch,
+            now_ms,
+        );
+        assert_eq!(paired, 2);
+        assert!(wake_rx.try_recv().is_ok());
+        assert!(wake_rx.try_recv().is_err());
+        {
+            let note_store = note_store_mutex.lock().unwrap();
+            assert!(note_store.is_synced("imp-1"));
+            assert!(note_store.is_synced("imp-2"));
+        }
+        {
+            let local = local_mutex.lock().unwrap();
+            let note_envelopes = local
+                .v11
+                .outbox()
+                .iter()
+                .filter(|e| e.envelope.entity_type == "note")
+                .count();
+            assert_eq!(note_envelopes, 2);
+        }
+
+        // 3) Lote vazio ou já deduplicado não dispara novo sinal de wake.
+        assert_eq!(
+            enqueue_imported_notes_batch_in(&local_mutex, &note_store_mutex, &wake_tx, &[], now_ms),
+            0
+        );
+        assert_eq!(
+            enqueue_imported_notes_batch_in(
+                &local_mutex,
+                &note_store_mutex,
+                &wake_tx,
+                &batch,
+                now_ms
+            ),
+            0
+        );
+        assert!(wake_rx.try_recv().is_err());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
