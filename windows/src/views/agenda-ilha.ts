@@ -324,7 +324,7 @@ export function buildAgendaView(actions: ViewActions): ViewHost {
           }),
           h("div", {
             class: "ag-none",
-            text: "Conecte o Google Agenda, o Orbit ou o Cal.com para ver os compromissos aqui.",
+            text: "Conecte o Google Agenda ou o Cal.com para ver os compromissos aqui.",
           }),
           h(
             "button",

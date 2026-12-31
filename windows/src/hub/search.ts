@@ -589,7 +589,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "whatsapp",
       "github",
       "google",
-      "spotify",
       "notion",
       "backup",
     ],
@@ -605,7 +604,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
           "Resend",
           "Cal.com",
           "WhatsApp",
-          "Spotify",
           "Crypto",
           "Linear",
           "X",
@@ -653,17 +651,7 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
     ],
   },
   voice: {
-    synonyms: [
-      "voice",
-      "voz",
-      "ok lumen",
-      "ok coucou",
-      "wake word",
-      "comando de voz",
-      "tts",
-      "fala",
-      "elevenlabs",
-    ],
+    synonyms: ["voice", "voz", "tts", "fala", "elevenlabs"],
     sections: [
       {
         id: "voice.tts",
@@ -818,7 +806,6 @@ export const PAGE_SEARCH_META: Record<PageId, PageSearchMeta> = {
       "conversas",
       "conversations",
       "whatsapp",
-      "orbit",
       "mensagens",
       "pendencias",
     ],

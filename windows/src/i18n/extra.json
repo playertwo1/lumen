@@ -736,21 +736,6 @@
       "ko": "내가 직접 돌리는 모델과 채팅해 보세요: Ollama나 LM Studio(이 컴퓨터의 기본 주소라면 비워 두세요), 또는 vLLM, llama.cpp처럼 OpenAI API를 쓰는 서버면 다 돼요. 연결되면 채팅창 위에서 골라 주세요.",
       "ja": "自分で動かしているモデルとチャットできます：Ollama や LM Studio（このパソコンの通常のアドレスなら空欄のまま）、または vLLM や llama.cpp など OpenAI API を話すサーバー。接続したら、チャット欄の上で選んでください。"
     },
-    "Choose a model": {
-      "zh-Hans": "选择模型",
-      "hi": "मॉडल चुनें",
-      "es": "Elige un modelo",
-      "ar": "اختر نموذجًا",
-      "fr": "Choisis un modèle",
-      "bn": "একটি মডেল বেছে নিন",
-      "pt-BR": "Escolha um modelo",
-      "ru": "Выберите модель",
-      "id": "Pilih model",
-      "de": "Modell auswählen",
-      "tr": "Model seç",
-      "ko": "모델 고르기",
-      "ja": "モデルを選択"
-    },
     "Classic token with the repo scope, or fine-grained with read access to Pull requests, Commit statuses and Actions.": {
       "zh-Hans": "带 repo 权限范围的经典令牌，或对 Pull requests、Commit statuses 和 Actions 具有读取权限的细粒度令牌。",
       "hi": "repo स्कोप वाला क्लासिक टोकन, या Pull requests, Commit statuses और Actions पर पढ़ने की अनुमति वाला fine-grained टोकन।",
@@ -2236,21 +2221,6 @@
       "ko": "아일랜드 열기/닫기",
       "ja": "アイランドを開く／閉じる"
     },
-    "Open the chat": {
-      "zh-Hans": "打开聊天",
-      "hi": "चैट खोलें",
-      "es": "Abrir el chat",
-      "ar": "فتح الدردشة",
-      "fr": "Ouvrir le chat",
-      "bn": "চ্যাট খুলুন",
-      "pt-BR": "Abrir o chat",
-      "ru": "Открыть чат",
-      "id": "Buka obrolan",
-      "de": "Chat öffnen",
-      "tr": "Sohbeti aç",
-      "ko": "채팅 열기",
-      "ja": "チャットを開く"
-    },
     "Open the terminal": {
       "zh-Hans": "打开终端",
       "hi": "टर्मिनल खोलें",
@@ -2940,21 +2910,6 @@
       "tr": "Pazar",
       "ko": "일요일",
       "ja": "日曜日"
-    },
-    "Switch provider or model": {
-      "zh-Hans": "切换服务商或模型",
-      "hi": "प्रदाता या मॉडल बदलें",
-      "es": "Cambiar de proveedor o modelo",
-      "ar": "تبديل المزوّد أو النموذج",
-      "fr": "Changer de fournisseur ou de modèle",
-      "bn": "প্রদানকারী বা মডেল বদলান",
-      "pt-BR": "Trocar de provedor ou modelo",
-      "ru": "Сменить провайдера или модель",
-      "id": "Ganti penyedia atau model",
-      "de": "Anbieter oder Modell wechseln",
-      "tr": "Sağlayıcı veya model değiştir",
-      "ko": "제공업체나 모델 바꾸기",
-      "ja": "プロバイダまたはモデルを切り替え"
     },
     "That key can't be used in a shortcut.": {
       "zh-Hans": "这个键不能用于快捷键。",
@@ -5425,21 +5380,6 @@
       "ko": "ElevenLabs 키",
       "ja": "ElevenLabs のキー"
     },
-    "Say « OK Coucou », then ask anything: add a pill, play music, the weather, an email to prepare.": {
-      "zh-Hans": "说「OK Coucou」，然后随便问：添加一个胶囊、播放音乐、天气、准备一封邮件。",
-      "hi": "« OK Coucou » कहें, फिर कुछ भी पूछें: एक पिल जोड़ें, संगीत चलाएँ, मौसम, कोई ईमेल तैयार करें।",
-      "es": "Di « OK Coucou » y pide lo que quieras: añadir una píldora, poner música, el tiempo, un correo por preparar.",
-      "ar": "قل « OK Coucou »، ثم اطلب أي شيء: إضافة كبسولة، تشغيل الموسيقى، الطقس، بريد إلكتروني لتجهيزه.",
-      "fr": "Dis « OK Coucou », puis demande ce que tu veux : ajouter une pilule, lancer de la musique, la météo, un e-mail à préparer.",
-      "bn": "« OK Coucou » বলুন, তারপর যা খুশি জিজ্ঞেস করুন: একটি পিল যোগ করা, গান চালানো, আবহাওয়া, একটি ইমেল তৈরি করা।",
-      "pt-BR": "Diga « OK Coucou » e peça o que quiser: adicionar uma pílula, tocar música, o clima, um e-mail para preparar.",
-      "ru": "Скажите « OK Coucou » и просите что угодно: добавить плашку, включить музыку, погоду, подготовить письмо.",
-      "id": "Ucapkan « OK Coucou », lalu minta apa saja: tambah pil, putar musik, cuaca, email yang perlu disiapkan.",
-      "de": "Sage « OK Coucou » und frage dann nach Belieben: eine Kapsel hinzufügen, Musik abspielen, das Wetter oder eine E-Mail vorbereiten.",
-      "tr": "« OK Coucou » de, sonra istediğini sor: araç ekleme, müzik çalma, hava durumu veya hazırlanacak bir e-posta.",
-      "ko": "« OK Coucou »라고 부르고 뭐든 시켜 보세요: 모찌 추가, 음악 틀기, 날씨, 이메일 준비까지.",
-      "ja": "「OK Coucou」と言ってから、なんでも頼んでください：ピルの追加、音楽の再生、天気、メールの準備。"
-    },
     "Listening": {
       "zh-Hans": "聆听",
       "hi": "सुनना",
@@ -5454,81 +5394,6 @@
       "tr": "Dinleniyor",
       "ko": "듣는 중",
       "ja": "聞き取り"
-    },
-    "Listen for « OK Coucou »": {
-      "zh-Hans": "聆听「OK Coucou」",
-      "hi": "« OK Coucou » के लिए सुनें",
-      "es": "Escuchar « OK Coucou »",
-      "ar": "الاستماع إلى « OK Coucou »",
-      "fr": "Écouter « OK Coucou »",
-      "bn": "« OK Coucou »-এর জন্য শুনুন",
-      "pt-BR": "Escutar « OK Coucou »",
-      "ru": "Слушать « OK Coucou »",
-      "id": "Dengarkan « OK Coucou »",
-      "de": "Auf « OK Coucou » hören",
-      "tr": "« OK Coucou » ifadesini dinle",
-      "ko": "« OK Coucou » 듣기",
-      "ja": "「OK Coucou」を聞き取る"
-    },
-    "The microphone stays open; only what follows « OK Coucou » goes further.": {
-      "zh-Hans": "麦克风保持开启；只有「OK Coucou」之后的内容才会被进一步处理。",
-      "hi": "माइक्रोफ़ोन खुला रहता है; केवल « OK Coucou » के बाद कही गई बात ही आगे जाती है।",
-      "es": "El micrófono sigue abierto; solo lo que va después de « OK Coucou » llega más lejos.",
-      "ar": "يبقى الميكروفون مفتوحًا؛ ولا يتجاوز الحاسوب إلا ما يأتي بعد « OK Coucou ».",
-      "fr": "Le micro reste ouvert ; seul ce qui suit « OK Coucou » va plus loin.",
-      "bn": "মাইক্রোফোন খোলা থাকে; কেবল « OK Coucou »-এর পরে যা বলা হয় সেটুকুই আরও এগোয়।",
-      "pt-BR": "O microfone fica aberto; só o que vem depois de « OK Coucou » vai adiante.",
-      "ru": "Микрофон остаётся включённым; дальше уходит только то, что сказано после « OK Coucou ».",
-      "id": "Mikrofon tetap terbuka; hanya yang diucapkan setelah « OK Coucou » yang diteruskan.",
-      "de": "Das Mikrofon bleibt offen; nur das nach « OK Coucou » Gesagte wird weiterverarbeitet.",
-      "tr": "Mikrofon açık kalır; yalnızca « OK Coucou » sonrasında söylediklerin işlenmeye devam eder.",
-      "ko": "마이크는 계속 켜져 있지만, « OK Coucou » 다음에 한 말만 넘어가요.",
-      "ja": "マイクは開いたままです。「OK Coucou」のあとの言葉だけが先に送られます。"
-    },
-    "Hears « OK Coucou » here, without the internet.": {
-      "zh-Hans": "在这台电脑上听到「OK Coucou」，无需联网。",
-      "hi": "« OK Coucou » यहीं सुनता है, इंटरनेट के बिना।",
-      "es": "Oye « OK Coucou » aquí, sin internet.",
-      "ar": "يسمع « OK Coucou » هنا، دون إنترنت.",
-      "fr": "Entend « OK Coucou » ici, sans internet.",
-      "bn": "« OK Coucou » এখানেই শোনে, ইন্টারনেট ছাড়াই।",
-      "pt-BR": "Ouve « OK Coucou » aqui, sem internet.",
-      "ru": "Слышит « OK Coucou » прямо здесь, без интернета.",
-      "id": "Mendengar « OK Coucou » di sini, tanpa internet.",
-      "de": "Erkennt « OK Coucou » hier, ohne Internet.",
-      "tr": "« OK Coucou » ifadesini burada, internet olmadan duyar.",
-      "ko": "인터넷 없이 여기서 « OK Coucou »를 알아들어요.",
-      "ja": "インターネットなしで、ここで「OK Coucou」を聞き取ります。"
-    },
-    "Coucou answers with Claude: add your Claude key in Agents and connections → Chat.": {
-      "zh-Hans": "Coucou 用 Claude 回答：请在代理与连接 → 聊天中添加你的 Claude 密钥。",
-      "hi": "Coucou Claude से जवाब देता है: एजेंट और कनेक्शन → चैट में अपनी Claude कुंजी जोड़ें।",
-      "es": "Coucou responde con Claude: añade tu clave de Claude en Agentes y conexiones → Chat.",
-      "ar": "يجيب Coucou باستخدام Claude: أضف مفتاح Claude الخاص بك في الوكلاء والاتصالات ← الدردشة.",
-      "fr": "Coucou répond avec Claude : ajoute ta clé Claude dans Agents et connexions → Chat.",
-      "bn": "Coucou Claude দিয়ে উত্তর দেয়: এজেন্ট ও সংযোগ → চ্যাট-এ আপনার Claude কী যোগ করুন।",
-      "pt-BR": "O Coucou responde com o Claude: adicione sua chave do Claude em Agentes e conexões → Chat.",
-      "ru": "Coucou отвечает с помощью Claude: добавьте свой ключ Claude в Агенты и подключения → Чат.",
-      "id": "Coucou menjawab dengan Claude: tambahkan kunci Claude-mu di Agen dan koneksi → Obrolan.",
-      "de": "Coucou antwortet mit Claude: Füge deinen Claude-Schlüssel unter Agenten und Verbindungen → Chat hinzu.",
-      "tr": "Coucou, Claude ile yanıt verir: Ajanlar ve bağlantılar → Sohbet bölümünden Claude anahtarını ekle.",
-      "ko": "Coucou는 Claude로 답해요. 에이전트 및 연결 → 채팅에서 Claude 키를 넣어 주세요.",
-      "ja": "Coucou は Claude で答えます：エージェントと接続 → チャットで Claude のキーを追加してください。"
-    },
-    "Download the voice model so Coucou can hear you.": {
-      "zh-Hans": "下载语音模型，Coucou 才能听到你。",
-      "hi": "आवाज़ मॉडल डाउनलोड करें ताकि Coucou आपको सुन सके।",
-      "es": "Descarga el modelo de voz para que Coucou pueda oírte.",
-      "ar": "نزّل نموذج الصوت حتى يتمكن Coucou من سماعك.",
-      "fr": "Télécharge le modèle vocal pour que Coucou puisse t'entendre.",
-      "bn": "ভয়েস মডেল ডাউনলোড করুন যাতে Coucou আপনাকে শুনতে পায়।",
-      "pt-BR": "Baixe o modelo de voz para o Coucou poder ouvir você.",
-      "ru": "Скачайте голосовую модель, чтобы Coucou мог вас слышать.",
-      "id": "Unduh model suara agar Coucou bisa mendengarmu.",
-      "de": "Lade das Sprachmodell herunter, damit Coucou dich hören kann.",
-      "tr": "Coucou'nun seni duyabilmesi için ses modelini indir.",
-      "ko": "Coucou가 들을 수 있게 음성 모델을 받아 주세요.",
-      "ja": "Coucou があなたの声を聞けるように、音声モデルをダウンロードしてください。"
     },
     "Answers": {
       "zh-Hans": "回答",
@@ -5619,51 +5484,6 @@
       "tr": "Erkek",
       "ko": "남성",
       "ja": "男性"
-    },
-    "Your voice never leaves this computer: Whisper turns it into text here. Only the words after « OK Coucou » go to Anthropic with your Claude key, and to ElevenLabs if you picked it for the answers.": {
-      "zh-Hans": "你的声音永远不会离开这台电脑：Whisper 在本机把它转成文字。只有「OK Coucou」之后的文字会用你的 Claude 密钥发送给 Anthropic；如果你选了 ElevenLabs 来朗读回答，也会发送给 ElevenLabs。",
-      "hi": "आपकी आवाज़ कभी इस कंप्यूटर से बाहर नहीं जाती: Whisper उसे यहीं टेक्स्ट में बदलता है। केवल « OK Coucou » के बाद के शब्द आपकी Claude कुंजी के साथ Anthropic को जाते हैं, और अगर आपने जवाबों के लिए ElevenLabs चुना है तो ElevenLabs को भी।",
-      "es": "Tu voz nunca sale de este ordenador: Whisper la convierte en texto aquí. Solo las palabras después de « OK Coucou » van a Anthropic con tu clave de Claude, y a ElevenLabs si lo elegiste para las respuestas.",
-      "ar": "لا يغادر صوتك هذا الحاسوب أبدًا: يحوّله Whisper إلى نص هنا. لا تذهب إلا الكلمات التي تلي « OK Coucou » إلى Anthropic بمفتاح Claude الخاص بك، وإلى ElevenLabs إن اخترته للإجابات.",
-      "fr": "Ta voix ne quitte jamais cet ordinateur : Whisper la transforme en texte ici. Seuls les mots qui suivent « OK Coucou » partent chez Anthropic avec ta clé Claude, et chez ElevenLabs si tu l'as choisi pour les réponses.",
-      "bn": "আপনার কণ্ঠ কখনো এই কম্পিউটার ছেড়ে যায় না: Whisper এখানেই একে টেক্সটে রূপান্তর করে। কেবল « OK Coucou »-এর পরের শব্দগুলো আপনার Claude কী দিয়ে Anthropic-এ যায়, আর উত্তরের জন্য ElevenLabs বেছে নিলে ElevenLabs-এও।",
-      "pt-BR": "Sua voz nunca sai deste computador: o Whisper a transforma em texto aqui. Só as palavras depois de « OK Coucou » vão para a Anthropic com sua chave do Claude, e para a ElevenLabs se você a escolheu para as respostas.",
-      "ru": "Ваш голос никогда не покидает этот компьютер: Whisper превращает его в текст здесь. Только слова после « OK Coucou » уходят в Anthropic с вашим ключом Claude и в ElevenLabs, если вы выбрали его для ответов.",
-      "id": "Suaramu tidak pernah keluar dari komputer ini: Whisper mengubahnya menjadi teks di sini. Hanya kata-kata setelah « OK Coucou » yang dikirim ke Anthropic dengan kunci Claude-mu, dan ke ElevenLabs jika kamu memilihnya untuk jawaban.",
-      "de": "Deine Stimme verlässt diesen Computer nie: Whisper wandelt sie hier in Text um. Nur die Wörter nach « OK Coucou » werden mit deinem Claude-Schlüssel an Anthropic gesendet und an ElevenLabs, falls du es für Antworten ausgewählt hast.",
-      "tr": "Sesin bu bilgisayardan asla dışarı çıkmaz: Whisper burada metne dönüştürür. Yalnızca « OK Coucou » sonrasındaki sözcükler Claude anahtarınla Anthropic'e; yanıtlar için ElevenLabs'i seçtiysen ona da gönderilir.",
-      "ko": "목소리는 이 컴퓨터 밖으로 절대 안 나가요. Whisper가 여기서 글자로 바꿔요. « OK Coucou » 다음 말만 Claude 키와 함께 Anthropic으로 가고, 답변에 ElevenLabs를 골랐다면 거기로도 가요.",
-      "ja": "あなたの声がこのパソコンの外に出ることはありません：Whisper がここでテキストに変換します。「OK Coucou」のあとの言葉だけが Claude のキーで Anthropic に送られ、回答に ElevenLabs を選んだ場合は ElevenLabs にも送られます。"
-    },
-    "An email is never sent by Coucou: your mail app opens with it written, and you send it.": {
-      "zh-Hans": "Coucou 从不发送邮件：你的邮件应用会打开并填好内容，由你来发送。",
-      "hi": "Coucou कभी ईमेल नहीं भेजता: आपका मेल ऐप उसे लिखा हुआ खोलता है, और भेजते आप हैं।",
-      "es": "Coucou nunca envía un correo: tu app de correo se abre con él escrito, y lo envías tú.",
-      "ar": "لا يرسل Coucou أي بريد إلكتروني أبدًا: يُفتح تطبيق البريد لديك والرسالة مكتوبة، وأنت من يرسلها.",
-      "fr": "Coucou n'envoie jamais d'e-mail : ton app de mail s'ouvre avec le message écrit, et c'est toi qui l'envoies.",
-      "bn": "Coucou কখনো ইমেল পাঠায় না: আপনার মেল অ্যাপ লেখা ইমেলসহ খোলে, আর পাঠান আপনি।",
-      "pt-BR": "O Coucou nunca envia um e-mail: seu app de e-mail abre com ele escrito, e quem envia é você.",
-      "ru": "Coucou никогда не отправляет письма: ваше почтовое приложение откроется с готовым текстом, а отправите его вы.",
-      "id": "Coucou tidak pernah mengirim email: aplikasi email-mu terbuka dengan email yang sudah ditulis, dan kamu yang mengirimnya.",
-      "de": "Coucou sendet niemals eine E-Mail: Deine Mail-App öffnet sich mit dem vorbereiteten Text und du sendest ihn.",
-      "tr": "Coucou asla e-posta göndermez: posta uygulaman yazılmış e-postayla açılır ve sen gönderirsin.",
-      "ko": "Coucou는 이메일을 직접 보내지 않아요. 내용이 채워진 메일 앱이 열리면 직접 보내 주세요.",
-      "ja": "Coucou がメールを送ることはありません：書かれた状態でメールアプリが開き、あなたが送信します。"
-    },
-    "Coucou couldn't answer: check your Claude key in Agents and connections → Chat.": {
-      "zh-Hans": "Coucou 无法回答：请检查代理与连接 → 聊天中的 Claude 密钥。",
-      "hi": "Coucou जवाब नहीं दे सका: एजेंट और कनेक्शन → चैट में अपनी Claude कुंजी जाँचें।",
-      "es": "Coucou no pudo responder: revisa tu clave de Claude en Agentes y conexiones → Chat.",
-      "ar": "تعذّر على Coucou الإجابة: تحقّق من مفتاح Claude في الوكلاء والاتصالات ← الدردشة.",
-      "fr": "Coucou n'a pas pu répondre : vérifie ta clé Claude dans Agents et connexions → Chat.",
-      "bn": "Coucou উত্তর দিতে পারেনি: এজেন্ট ও সংযোগ → চ্যাট-এ আপনার Claude কী যাচাই করুন।",
-      "pt-BR": "O Coucou não conseguiu responder: verifique sua chave do Claude em Agentes e conexões → Chat.",
-      "ru": "Coucou не смог ответить: проверьте ключ Claude в Агенты и подключения → Чат.",
-      "id": "Coucou tidak bisa menjawab: periksa kunci Claude-mu di Agen dan koneksi → Obrolan.",
-      "de": "Coucou konnte nicht antworten: Prüfe deinen Claude-Schlüssel unter Agenten und Verbindungen → Chat.",
-      "tr": "Coucou yanıt veremedi: Ajanlar ve bağlantılar → Sohbet bölümündeki Claude anahtarını kontrol et.",
-      "ko": "Coucou가 답하지 못했어요. 에이전트 및 연결 → 채팅에서 Claude 키를 확인해 주세요.",
-      "ja": "Coucou は答えられませんでした：エージェントと接続 → チャットで Claude のキーを確認してください。"
     },
     "Show clock in the island": {
       "zh-Hans": "在灵动岛中显示时钟",
@@ -8607,36 +8427,6 @@
       "ko": "완료됨",
       "ja": "完了"
     },
-    "Cancel execution": {
-      "zh-Hans": "取消执行",
-      "hi": "निष्पादन रद्द करें",
-      "es": "Cancelar ejecución",
-      "ar": "إلغاء التنفيذ",
-      "fr": "Annuler l’exécution",
-      "bn": "কার্যক্রম বাতিল করুন",
-      "pt-BR": "Cancelar execução",
-      "ru": "Отменить выполнение",
-      "id": "Batalkan eksekusi",
-      "de": "Ausführung abbrechen",
-      "tr": "Yürütmeyi iptal et",
-      "ko": "실행 취소",
-      "ja": "実行をキャンセル"
-    },
-    "Pause or resume assistant actions": {
-      "zh-Hans": "暂停或恢复助手操作",
-      "hi": "सहायक की क्रियाएँ रोकें या फिर शुरू करें",
-      "es": "Pausar o reanudar las acciones del asistente",
-      "ar": "إيقاف إجراءات المساعد مؤقتاً أو استئنافها",
-      "fr": "Mettre en pause ou reprendre les actions de l’assistant",
-      "bn": "সহকারীর কাজ বিরতি দিন বা পুনরায় শুরু করুন",
-      "pt-BR": "Pausar ou retomar ações do assistente",
-      "ru": "Приостановить или возобновить действия ассистента",
-      "id": "Jeda atau lanjutkan tindakan asisten",
-      "de": "Assistentenaktionen pausieren oder fortsetzen",
-      "tr": "Asistan işlemlerini duraklat veya sürdür",
-      "ko": "어시스턴트 작업 일시 정지 또는 재개",
-      "ja": "アシスタントの操作を一時停止または再開"
-    },
     "Tool permissions": {
       "zh-Hans": "工具权限",
       "hi": "टूल अनुमतियाँ",
@@ -10635,20 +10425,8 @@
     "Link: {link}": {
       "pt-BR": "Link: {link}"
     },
-    "Waiting for your click on the card.": {
-      "pt-BR": "Aguardando o seu clique no cartão."
-    },
-    "The chat could not answer.": {
-      "pt-BR": "O chat não conseguiu responder."
-    },
     "Stopped.": {
       "pt-BR": "Parado."
-    },
-    "Spoken requests use the chat": {
-      "pt-BR": "Pedidos falados usam o chat"
-    },
-    "What follows « OK Coucou » goes through the same chat as typed requests, with the same tools and permissions. Nothing is approved by voice: every approval stays a click on the card.": {
-      "pt-BR": "O que vem depois de « OK Coucou » passa pelo mesmo chat dos pedidos digitados, com as mesmas ferramentas e permissões. Nada é aprovado por voz: toda aprovação continua sendo um clique no cartão."
     },
     "Microphone on": {
       "pt-BR": "Microfone ligado"
@@ -11072,21 +10850,6 @@
       "tr": "Tekrar dene",
       "ko": "다시 시도",
       "ja": "もう一度試す"
-    },
-    "Switch model": {
-      "zh-Hans": "切换模型",
-      "hi": "मॉडल बदलें",
-      "es": "Cambiar modelo",
-      "ar": "تبديل النموذج",
-      "fr": "Changer de modèle",
-      "bn": "মডেল পরিবর্তন করুন",
-      "pt-BR": "Trocar modelo",
-      "ru": "Сменить модель",
-      "id": "Ganti model",
-      "de": "Modell wechseln",
-      "tr": "Model değiştir",
-      "ko": "모델 변경",
-      "ja": "モデルを変更"
     },
     "Could not open this page": {
       "zh-Hans": "无法打开此页面",
@@ -12106,9 +11869,6 @@
     },
     "View recently copied items": {
       "pt-BR": "Ver itens copiados recentemente"
-    },
-    "Chat with the assistant in the Island": {
-      "pt-BR": "Conversar com o assistente na Ilha"
     },
     "Open email overview": {
       "pt-BR": "Abrir visão geral do e-mail"
@@ -13363,21 +13123,6 @@
       "tr": "Rezervi kaydet",
       "ko": "예약 저장",
       "ja": "予約枠を保存"
-    },
-    "Regenerate": {
-      "zh-Hans": "重新生成",
-      "hi": "फिर से बनाएं",
-      "es": "Regenerar",
-      "ar": "إعادة التوليد",
-      "fr": "Régénérer",
-      "bn": "আবার তৈরি করুন",
-      "pt-BR": "Gerar novamente",
-      "ru": "Сгенерировать заново",
-      "id": "Buat ulang",
-      "de": "Neu generieren",
-      "tr": "Yeniden oluştur",
-      "ko": "다시 생성",
-      "ja": "再生成"
     },
     "No memory matches the filter.": {
       "pt-BR": "Nenhuma memória corresponde ao filtro."

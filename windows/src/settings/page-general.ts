@@ -662,7 +662,7 @@ function falasRows(): HTMLElement[] {
   });
   const vozHint = h("div", {
     class: "hint",
-    text: "Com a voz escolhida em Voz e ditado → OK Lumen. Só das 7h às 22h, e nunca com o microfone em uso ou o Anotador gravando.",
+    text: "Com a voz escolhida em Voz e ditado. Só das 7h às 22h, e nunca com o microfone em uso ou o Anotador gravando.",
   });
   const cutucadasHint = h("div", {
     class: "hint",

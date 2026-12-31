@@ -636,11 +636,7 @@ const LUMEN_PT_BR_ONLY = new Set([
   "This proposal was already decided.",
   "Proposal not found.",
   "Link: {link}",
-  "Waiting for your click on the card.",
-  "The chat could not answer.",
   "Stopped.",
-  "Spoken requests use the chat",
-  "What follows « OK Coucou » goes through the same chat as typed requests, with the same tools and permissions. Nothing is approved by voice: every approval stays a click on the card.",
   "Microphone on",
   "PC control",
   "Lumen reads, clicks and types in the apps you authorize, through accessibility. By default it acts only after you approve each request on the card. Everything starts off.",
@@ -953,7 +949,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Go to daily summary",
   "Open clipboard history",
   "View recently copied items",
-  "Chat with the assistant in the Island",
   "Open email overview",
   "Open Shortcuts",
   "View and configure keyboard shortcuts",
@@ -1333,7 +1328,7 @@ test("English is the key itself, other languages come from either table", () => 
   assert.equal(t("Allow"), "Allow");
   inLanguage("fr", () => {
     assert.equal(t("Allow"), "Autoriser"); // the Mac's catalog
-    assert.equal(t("Open the chat"), "Ouvrir le chat"); // extra.json
+    assert.equal(t("Capture a task"), "Capturer une tâche"); // extra.json
   });
   inLanguage("zh-Hans", () => assert.equal(t("Cancel"), "取消"));
 });
@@ -1475,7 +1470,7 @@ test("German translates both tables, fills placeholders and falls back to Englis
   inLanguage("de", () => {
     assert.equal(t("Allow"), "Zulassen");
     assert.equal(t("Deny"), "Ablehnen");
-    assert.equal(t("Open the chat"), "Chat öffnen");
+    assert.equal(t("Capture a task"), "Aufgabe erfassen");
     assert.equal(
       t("Uploading {name}", { name: "Grüße.pdf" }),
       "Grüße.pdf wird hochgeladen",
@@ -1537,7 +1532,7 @@ test("Turkish translates both tables, interpolates and falls back to English", (
   inLanguage("tr", () => {
     assert.equal(t("Allow"), "İzin ver");
     assert.equal(t("Deny"), "Reddet");
-    assert.equal(t("Open the chat"), "Sohbeti aç");
+    assert.equal(t("Capture a task"), "Görev ekle");
     assert.equal(
       t("Uploading {name}", { name: "öğrenci.pdf" }),
       "öğrenci.pdf yükleniyor",
@@ -1577,7 +1572,7 @@ test("Korean translates both tables, interpolates and falls back to English", ()
   inLanguage("ko", () => {
     assert.equal(t("Allow"), "허용");
     assert.equal(t("Deny"), "거부");
-    assert.equal(t("Open the chat"), "채팅 열기");
+    assert.equal(t("Capture a task"), "할 일 기록");
     assert.equal(
       t("Uploading {name}", { name: "보고서.pdf" }),
       "보고서.pdf 업로드 중",
@@ -1619,7 +1614,7 @@ test("Japanese translates both tables, interpolates and falls back to English", 
   inLanguage("ja", () => {
     assert.equal(t("Allow"), "許可");
     assert.equal(t("Deny"), "拒否");
-    assert.equal(t("Open the chat"), "チャットを開く");
+    assert.equal(t("Capture a task"), "タスクを記録");
     assert.equal(t("API error {code}", { code: 401 }), "API エラー 401");
     assert.equal(t("Some brand new sentence."), "Some brand new sentence.");
     assert.equal(isRtl(), false);
