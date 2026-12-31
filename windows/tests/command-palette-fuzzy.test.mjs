@@ -1002,3 +1002,120 @@ test("CommandPalette preserves selection and open Actions menu across async ensu
     globalThis.localStorage = prevStorage;
   }
 });
+
+test("CommandIndex & CommandPalette - indexes snippet keywords, shows expanded preview, pastes via flow_expand_snippet, and copies expanded text as secondary action", async () => {
+  const prevStorage = globalThis.localStorage;
+  const prevTauri = globalThis.__TAURI_INTERNALS__;
+  globalThis.localStorage = makeStorage().storage;
+  const mount = document.createElement("div");
+  document.body.append(mount);
+
+  const invoked = [];
+  globalThis.__TAURI_INTERNALS__ = {
+    invoke: async (cmd, args) => {
+      invoked.push({ cmd, args });
+      if (cmd === "flow_expand_snippet") {
+        return {
+          text: "Best regards, Rafael - 2026-12-29",
+          cursorBack: 0,
+          delivery: args?.paste ? "pasted" : "copied",
+        };
+      }
+      if (cmd === "flow_copy") return true;
+      return undefined;
+    },
+  };
+
+  const index = createTestIndex({
+    loadLocalData: async () => ({
+      tasks: [],
+      notes: [],
+      snippets: [
+        {
+          id: "s-sig",
+          trigger: "my signature",
+          keyword: "!sig",
+          autoExpand: true,
+          text: "Best regards, Rafael - {date} {cursor}",
+        },
+      ],
+      words: [],
+      replacements: [],
+      boardCards: [],
+      sessions: [],
+    }),
+  });
+  await index.ensureLoaded();
+
+  // 1. Keyword search matches snippet and exposes expanded preview + keyword shortcut
+  const groups = index.query("/!sig", "all");
+  const snipGroup = groups.find((g) => g.id === "snippets");
+  assert.ok(snipGroup && snipGroup.items.length === 1);
+  const snipItem = snipGroup.items[0];
+  assert.equal(snipItem.id, "snippet.s-sig");
+  assert.equal(snipItem.shortcut, "!sig");
+  assert.doesNotMatch(
+    snipItem.subtitle,
+    /\{date\}|\{cursor\}/,
+    "snippet subtitle should show expanded preview without raw placeholders",
+  );
+  assert.match(snipItem.subtitle, /Best regards, Rafael - \d{4}-\d{2}-\d{2}/);
+
+  const palette = createCommandPalette({
+    index,
+    navigate: () => {},
+    setPrefs: async () => {},
+    getDictationEnabled: () => false,
+    mountTarget: mount,
+  });
+
+  try {
+    // 2. Primary Enter invokes flow_expand_snippet with paste: true
+    palette.open();
+    const scrim = mount.querySelector(".hub-palette-scrim");
+    const input = mount.querySelector(".hub-palette-input");
+    input.value = "/!sig";
+    input.fire("input");
+    scrim.fire("keydown", { key: "Enter" });
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.ok(
+      invoked.some(
+        (c) =>
+          c.cmd === "flow_expand_snippet" &&
+          c.args?.paste === true &&
+          c.args?.text === "Best regards, Rafael - {date} {cursor}",
+      ),
+      "Enter on snippet row must invoke flow_expand_snippet with paste: true",
+    );
+
+    // 3. Secondary action 'copy-snippet' invokes flow_expand_snippet with paste: false
+    palette.open();
+    const scrim2 = mount.querySelector(".hub-palette-scrim");
+    const input2 = mount.querySelector(".hub-palette-input");
+    input2.value = "/!sig";
+    input2.fire("input");
+    scrim2.fire("keydown", { key: "Enter", altKey: true });
+    await new Promise((r) => setTimeout(r, 10));
+
+    const copyBtn = mount.querySelector('[data-action-id="copy-snippet"]');
+    assert.ok(copyBtn, "snippet actions menu must offer Copy expanded text");
+    copyBtn.fire("click");
+    await new Promise((r) => setTimeout(r, 10));
+
+    assert.ok(
+      invoked.some(
+        (c) =>
+          c.cmd === "flow_expand_snippet" &&
+          c.args?.paste === false &&
+          c.args?.text === "Best regards, Rafael - {date} {cursor}",
+      ),
+      "copy-snippet secondary action must invoke flow_expand_snippet with paste: false",
+    );
+  } finally {
+    palette.destroy();
+    mount.remove();
+    globalThis.localStorage = prevStorage;
+    globalThis.__TAURI_INTERNALS__ = prevTauri;
+  }
+});

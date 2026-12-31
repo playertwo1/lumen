@@ -871,3 +871,107 @@ test("validation errors bind aria-invalid, aria-describedby, focus first invalid
   assert.equal(text.getAttribute("aria-describedby"), sWarn.id);
   assert.equal(document.activeElement, text);
 });
+
+test("snippetsPage saves keyboard keyword + autoExpand, validates short/duplicate keywords, toggles global pause, and manages excluded apps", async (t) => {
+  const f = await fixture(t, snippetsPage, {
+    snippets: [
+      {
+        id: "existing",
+        trigger: "my signature",
+        text: "Best regards - {date}",
+        keyword: "!sig",
+        autoExpand: true,
+      },
+    ],
+  });
+
+  // 1. Existing snippet displays monospace keyword badge
+  const badge = f.page.querySelector(".hub-snippet-keyword-badge");
+  assert.ok(badge, "monospace keyword badge must be rendered");
+  assert.equal(badge.textContent, "!sig");
+  assert.equal(badge.classList.contains("is-paused"), false);
+
+  // 2. Creating a snippet with autoExpand ON and < 2 char keyword is blocked
+  const [triggerInput, keywordInput] = f.page.find("input");
+  const [bodyInput] = f.page.find("textarea");
+  const autoExpandToggle = f.page
+    .find("button")
+    .find((b) => b.getAttribute("aria-label") === "Auto-expandir ao digitar");
+  assert.ok(autoExpandToggle, "per-snippet autoExpand switch must exist");
+
+  triggerInput.value = "office address";
+  keywordInput.value = "!";
+  bodyInput.value = "742 Evergreen Terrace";
+  autoExpandToggle.fire("click");
+  assert.equal(autoExpandToggle.getAttribute("aria-checked"), "true");
+  button(f.page, "Save").fire("click");
+  await flush();
+  assert.equal(error(f.page).hidden, false);
+  assert.match(error(f.page).textContent, /2 caracteres/);
+  assert.equal(sent("flow_set_snippets").length, 0);
+
+  // 3. Duplicate keyword (case-insensitive) is blocked
+  keywordInput.value = "!SIG";
+  button(f.page, "Save").fire("click");
+  await flush();
+  assert.equal(error(f.page).hidden, false);
+  assert.match(error(f.page).textContent, /já está em uso/);
+  assert.equal(sent("flow_set_snippets").length, 0);
+
+  // 4. Valid unique keyword saves and renders badge
+  keywordInput.value = ";;addr";
+  button(f.page, "Save").fire("click");
+  await flush();
+  assert.equal(error(f.page).hidden, true);
+  assert.equal(f.data.snippets.length, 2);
+  assert.equal(f.data.snippets[1].keyword, ";;addr");
+  assert.equal(f.data.snippets[1].autoExpand, true);
+  const badges = [...f.page.walk()].filter((el) =>
+    el.classList?.contains("hub-snippet-keyword-badge"),
+  );
+  assert.equal(badges.length, 2);
+  assert.equal(badges[1].textContent, ";;addr");
+
+  // 5. Global keyboard auto-expansion toggle pauses badges and updates prefs
+  const globalToggle = f.page
+    .find("button")
+    .find((b) => b.getAttribute("aria-label") === "Auto-expansão por teclado");
+  assert.ok(globalToggle, "global auto-expansion switch must exist");
+  assert.equal(globalToggle.getAttribute("aria-checked"), "true");
+  globalToggle.fire("click");
+  await flush();
+  assert.equal(globalToggle.getAttribute("aria-checked"), "false");
+  const pausedBadges = [...f.page.walk()].filter((el) =>
+    el.classList?.contains("hub-snippet-keyword-badge"),
+  );
+  assert.ok(
+    pausedBadges.every((b) => b.classList.contains("is-paused")),
+    "all keyword badges should appear paused when global auto-expansion is off",
+  );
+
+  // 6. Excluded apps panel adds and removes apps and updates header button count
+  const excludedBtn = f.page.querySelector(".hub-snippet-excluded-btn");
+  assert.ok(excludedBtn);
+  assert.match(excludedBtn.textContent, /Apps excluídos \(0\)/);
+  excludedBtn.fire("click");
+  await flush();
+  const addAppInput = f.page
+    .find("input")
+    .find((el) => el.getAttribute("aria-label") === "Adicionar app excluído");
+  assert.ok(addAppInput, "excluded app input must appear when panel opens");
+  addAppInput.value = "windowsterminal.exe";
+  button(f.page, "Adicionar").fire("click");
+  await flush();
+  assert.match(excludedBtn.textContent, /Apps excluídos \(1\)/);
+  const removeBtn = f.page
+    .find("button")
+    .find(
+      (b) =>
+        b.getAttribute("aria-label") ===
+        "Remover app excluído: windowsterminal",
+    );
+  assert.ok(removeBtn, "excluded app chip remove button must exist");
+  removeBtn.fire("click");
+  await flush();
+  assert.match(excludedBtn.textContent, /Apps excluídos \(0\)/);
+});

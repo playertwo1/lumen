@@ -772,6 +772,8 @@ fn parse_snippets_json(bytes: &[u8]) -> Result<(Vec<Snippet>, usize, Vec<String>
             trigger: trigger.to_string(),
             text: text.to_string(),
             mode,
+            keyword: None,
+            auto_expand: false,
         });
     }
 
@@ -848,6 +850,8 @@ fn parse_snippets_csv(input: &str) -> Result<(Vec<Snippet>, usize, Vec<String>),
             trigger: trigger.to_string(),
             text: body.to_string(),
             mode,
+            keyword: None,
+            auto_expand: false,
         });
     }
 
@@ -1453,6 +1457,8 @@ pub fn apply_import_with_shortcuts(
                         trigger: s.trigger.clone(),
                         text: s.text.clone(),
                         mode: s.mode,
+                        keyword: s.keyword.clone(),
+                        auto_expand: s.auto_expand,
                     });
                     added += 1;
                 }
@@ -1648,6 +1654,8 @@ replacement,only-left,
                 trigger: "minha assinatura".into(),
                 text: "Abraços, Alex".into(),
                 mode: SnippetMode::Exact,
+                keyword: None,
+                auto_expand: false,
             }])
             .unwrap();
 

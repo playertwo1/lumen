@@ -47,6 +47,7 @@ import {
 import { formatDueLabel, type TodoItem } from "../core/tasks";
 import { t } from "../i18n/runtime";
 import { evaluateCalculatorExpression } from "./command-calculator";
+import { previewSnippetText } from "./pages/words";
 import {
   fuzzyMatchDisplay,
   fuzzyScoreNormalized,
@@ -113,6 +114,7 @@ export interface PaletteItem {
   actionId?: PaletteActionId;
   captureText?: string;
   snippetText?: string;
+  snippetKeyword?: string;
   copyValue?: string;
   expression?: string;
   clipboardId?: number;
@@ -363,12 +365,16 @@ function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
         ].join(" "),
       ),
     })),
-    snippets: data.snippets.map((snippet) => ({
-      snippet,
-      norm: normalize(
-        `${snippet.trigger} ${snippet.trigger.replace(/^\/+/, "")} ${snippet.text}`,
-      ),
-    })),
+    snippets: data.snippets.map((snippet) => {
+      const kw = snippet.keyword?.trim() ?? "";
+      const kwBare = kw.replace(/^[^a-zA-Z0-9]+/, "");
+      return {
+        snippet,
+        norm: normalize(
+          `${snippet.trigger} ${snippet.trigger.replace(/^\/+/, "")} ${kw} ${kwBare} ${snippet.text}`,
+        ),
+      };
+    }),
     words: data.words.map((word) => ({
       word,
       norm: normalize(word),
@@ -565,6 +571,7 @@ function sanitizeStoredItem(item: PaletteItem): PaletteItem {
     taskDone: item.taskDone,
     actionId: item.actionId,
     snippetText: item.snippetText,
+    snippetKeyword: item.snippetKeyword,
     quicklinkId: item.quicklinkId,
     quicklinkKind: item.quicklinkKind,
     quicklinkTarget: item.quicklinkTarget,
@@ -1158,6 +1165,15 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
     return scored;
   }
 
+  function formatSnippetPreview(text: string): string {
+    const preview = previewSnippetText(text);
+    const expanded = `${preview.before}${preview.after ?? ""}`
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!expanded) return t("Paste expanded snippet");
+    return expanded.length > 96 ? `${expanded.slice(0, 95)}…` : expanded;
+  }
+
   function matchSnippets(qWords: string[], nowMs: number): ScoredItem[] {
     const scored: ScoredItem[] = [];
     for (let idx = 0; idx < indexedData.snippets.length; idx++) {
@@ -1165,6 +1181,8 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
       const { snippet } = entry;
       const id = `snippet.${snippet.id}`;
       const boost = frecencyBoost(id, nowMs);
+      const kw = snippet.keyword?.trim() || undefined;
+      const subtitle = formatSnippetPreview(snippet.text);
       if (qWords.length === 0) {
         scored.push({
           item: {
@@ -1173,10 +1191,12 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
             itemId: snippet.id,
             page: "snippets",
             title: snippet.trigger,
-            subtitle: t("Copy snippet to clipboard"),
+            subtitle,
             icon: "bolt",
             mono: true,
+            shortcut: kw,
             snippetText: snippet.text,
+            snippetKeyword: kw,
           },
           matchScore: 0,
           totalScore: boost,
@@ -1193,10 +1213,12 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
           itemId: snippet.id,
           page: "snippets",
           title: snippet.trigger,
-          subtitle: t("Copy snippet to clipboard"),
+          subtitle,
           icon: "bolt",
           mono: true,
+          shortcut: kw,
           snippetText: snippet.text,
+          snippetKeyword: kw,
         },
         matchScore: mScore,
         totalScore: mScore + boost,

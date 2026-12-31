@@ -943,7 +943,6 @@ const LUMEN_PT_BR_ONLY = new Set([
   "Toggle voice dictation in the Hub",
   "Dictation enabled",
   "Dictation disabled",
-  "Copy snippet to clipboard",
   "Snippet copied to clipboard",
   "Could not copy snippet",
   "Open command palette",
