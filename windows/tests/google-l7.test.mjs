@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
 import { installFakeDom } from "./fakedom.mjs";
-import { calls, emit, internals, sent } from "./tauri.mjs";
-import { settle, waitFor } from "./helpers.mjs";
+import { calls, internals, sent } from "./tauri.mjs";
+import { waitFor } from "./helpers.mjs";
 
 globalThis.__LUMEN_WINDOWS__ = true;
 
@@ -10,11 +10,8 @@ Object.defineProperty(globalThis, "navigator", {
   configurable: true,
   value: { userAgent: "Windows NT", languages: ["pt-BR"] },
 });
-const unregisteredListeners = [];
 globalThis.__TAURI_EVENT_PLUGIN_INTERNALS__ = {
-  unregisterListener(event, eventId) {
-    unregisteredListeners.push({ event, eventId });
-  },
+  unregisterListener() {},
 };
 
 const initialDom = installFakeDom();
@@ -51,7 +48,6 @@ internals.invoke = async (cmd, args) => {
 
 beforeEach(() => {
   calls.length = 0;
-  unregisteredListeners.length = 0;
   responder = null;
   pageCtx = null;
 });
@@ -59,22 +55,12 @@ beforeEach(() => {
 afterEach(() => {
   pageCtx?.onLeave?.();
   pageCtx = null;
-  runPageCleanups();
   responder = null;
   calls.length = 0;
-  unregisteredListeners.length = 0;
 });
 
 const { GoogleBridge } = await import("../src/core/bridge.ts");
-const { DEFAULT_SETTINGS, State } = await import("../src/core/state.ts");
-const { Island } = await import("../src/island/island.ts");
 const { tasksPage } = await import("../src/hub/pages/tasks.ts");
-const { runPageCleanups, settingsState } = await import(
-  "../src/settings/context.ts"
-);
-const { buildIntegrationsPage } = await import(
-  "../src/settings/page-integrations.ts"
-);
 
 function connectedGoogleStatus(overrides = {}) {
   return {
@@ -87,15 +73,8 @@ function connectedGoogleStatus(overrides = {}) {
     scopes: [
       "openid",
       "email",
-      "https://www.googleapis.com/auth/drive.file",
       "https://www.googleapis.com/auth/calendar.events",
     ],
-    driveFolder: "Pasta Exemplo/Lumen-PC",
-    weeklyBackupEnabled: true,
-    lastBackupAt: "2026-11-15T10:00:00Z",
-    lastBackupAtMs: 1763200800000,
-    lastRestoreAt: null,
-    lastBackupError: null,
     ...overrides,
   };
 }
@@ -226,17 +205,6 @@ test("L7.2 e L7.3 na página Tarefas exigem confirmação dupla para restaurar b
         ],
       };
     }
-    if (cmd === "google_restore_backup") {
-      return {
-        backupCreatedAt: "2026-11-15T10:00:00Z",
-        sha256: "abc",
-        tasksRestored: true,
-        notesRestored: 2,
-        personasRestored: true,
-        settingsRestored: true,
-        safetySnapshot: "BackupRestoreSafety/pre-restore.json",
-      };
-    }
     if (cmd === "google_calendar_create_from_task") {
       return {
         id: "ev-created",
@@ -290,136 +258,4 @@ test("L7.2 e L7.3 na página Tarefas exigem confirmação dupla para restaurar b
   assert.equal(createdCalls.length, 1);
   assert.equal(createdCalls[0].input.taskId, "t-cal-1");
   assert.equal(createdCalls[0].input.confirmed, true);
-});
-
-test("Island.cloudBackupFailed exibe aviso pt-BR de alerta com deduplicação e emote não-feliz", () => {
-  const realRaf = globalThis.requestAnimationFrame;
-  globalThis.requestAnimationFrame = () => 1;
-  internals.metadata = {
-    currentWindow: { label: "island" },
-    currentWebview: { label: "island" },
-  };
-  State.settings = {
-    ...DEFAULT_SETTINGS,
-    mochiReactsToPc: false,
-    closedIsland: "hidden",
-  };
-  State.mode = "hidden";
-
-  const root = initialDom.root();
-  const island = new Island(root);
-  globalThis.requestAnimationFrame = realRaf;
-
-  const emotes = [];
-  let ensureCount = 0;
-  island.engine.triggerEmote = (name, duration) => {
-    emotes.push({ name, duration });
-  };
-  island.ensureRunning = () => {
-    ensureCount += 1;
-  };
-
-  island.cloudBackupFailed("OAuth HTTP 401 unauthorized");
-  assert.equal(emotes.length, 1);
-  assert.notEqual(emotes[0].name, "happy");
-  assert.equal(ensureCount, 1);
-  assert.equal(island.compactNoticeQueue.alertCount, 1);
-
-  // Segunda falha com erro bruto técnico enquanto oculta deve deduplicar na fila
-  island.cloudBackupFailed("panic at google.rs:439 internal error");
-  assert.equal(island.compactNoticeQueue.alertCount, 1);
-  assert.equal(ensureCount, 2);
-
-  const queued = island.compactNoticeQueue.dequeue();
-  assert.ok(queued);
-  assert.equal(queued.priority, "alert");
-  assert.equal(queued.dedupeKey, "google-backup-failed");
-  assert.equal(queued.urgent, true);
-  assert.ok(
-    queued.text.includes("Falha no backup automático do Google Drive."),
-  );
-  assert.ok(!queued.text.includes("panic at google.rs"));
-
-  // Erro vazio usa fallback claro em pt-BR
-  island.cloudBackupFailed("");
-  const emptyQueued = island.compactNoticeQueue.dequeue();
-  assert.ok(emptyQueued);
-  assert.equal(emptyQueued.text, "Falha no backup automático do Google Drive.");
-});
-
-test.skip("Settings Integrations atualiza ao vivo em google-backup-failed/completed e limpa em pageCleanups", async () => {
-  let currentStatus = connectedGoogleStatus({ lastBackupError: null });
-  let statusCalls = 0;
-
-  responder = async (cmd) => {
-    if (cmd === "google_status") {
-      statusCalls += 1;
-      return currentStatus;
-    }
-    if (cmd === "google_set_weekly_backup") {
-      currentStatus = { ...currentStatus, weeklyBackupEnabled: true };
-      return currentStatus;
-    }
-    if (cmd === "secret_present") return false;
-    if (cmd === "spotify_installed") return false;
-    return null;
-  };
-
-  const container = initialDom.root();
-  document.body.append(container);
-  settingsState.root = container;
-  settingsState.notchPage = "integrations";
-
-  const build = await buildIntegrationsPage(container);
-  assert.ok(build);
-  container.append(...build());
-  await settle();
-
-  assert.ok(container.textContent.includes("Google (Drive e Calendar)"));
-  assert.ok(!container.textContent.includes("Último erro de backup:"));
-
-  // Simula falha de backup semanal ao vivo
-  const beforeFailCalls = statusCalls;
-  currentStatus = connectedGoogleStatus({
-    lastBackupError: "HTTP 503 service unavailable",
-  });
-  emit("google-backup-failed", "HTTP 503 service unavailable");
-  await waitFor(() => container.textContent.includes("Último erro de backup:"));
-  assert.ok(container.textContent.includes("Verifique sua conexão"));
-  assert.ok(!container.textContent.includes("HTTP 503"));
-  await waitFor(() => statusCalls > beforeFailCalls);
-
-  // Simula backup concluído ao vivo limpando o banner de erro
-  currentStatus = connectedGoogleStatus({ lastBackupError: null });
-  emit("google-backup-completed", {
-    driveFolder: "Pasta Exemplo/Lumen-PC",
-    fileId: "file-2",
-    createdAt: "2026-11-21T10:00:00Z",
-    createdAtMs: 1763719200000,
-    sha256: "def",
-    notesCount: 2,
-    tasksIncluded: true,
-    personasIncluded: true,
-    settingsIncluded: true,
-  });
-  await waitFor(
-    () => !container.textContent.includes("Último erro de backup:"),
-  );
-
-  // pageCleanups desinscreve os listeners e impede mutação após sair da aba
-  assert.ok(settingsState.pageCleanups.length > 0);
-  runPageCleanups();
-  assert.ok(
-    unregisteredListeners.some((l) => l.event === "google-backup-failed"),
-  );
-  assert.ok(
-    unregisteredListeners.some((l) => l.event === "google-backup-completed"),
-  );
-
-  const callsAfterCleanup = statusCalls;
-  const textAfterCleanup = container.textContent;
-  emit("google-backup-failed", "OAuth HTTP 401 unauthorized");
-  await settle();
-  assert.equal(statusCalls, callsAfterCleanup);
-  assert.equal(container.textContent, textAfterCleanup);
 });

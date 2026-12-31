@@ -441,26 +441,18 @@ test.skip("page-integrations: googleSection disclosure + focus and integrationsS
   document.body.append(container);
   configureSettingsForTest({ container, page: "integrations" });
 
-  let googleStatus = {
+  const googleStatus = {
     configured: false,
     connected: false,
     hasClientSecret: false,
     clientIdPreview: null,
     email: null,
     displayName: null,
-    weeklyBackupEnabled: false,
-    driveFolder: "Segunda Mente/Lumen-PC",
-    lastBackupAt: null,
-    lastRestoreAt: null,
-    lastBackupError: null,
+    scopes: [],
   };
 
-  internals.invoke = async (cmd, args) => {
+  internals.invoke = async (cmd) => {
     if (cmd === "google_status") return googleStatus;
-    if (cmd === "google_set_weekly_backup") {
-      googleStatus = { ...googleStatus, weeklyBackupEnabled: args.enabled };
-      return googleStatus;
-    }
     if (cmd === "google_wizard_status") {
       return { step: "intro", configured: false, connected: false };
     }
@@ -635,11 +627,7 @@ test.skip("page-integrations: googleSection labels, aria-busy focus preservation
     clientIdPreview: "123456...apps.googleusercontent.com",
     email: "user@example.test",
     displayName: "Test User",
-    weeklyBackupEnabled: false,
-    driveFolder: "Segunda Mente/Lumen-PC",
-    lastBackupAt: null,
-    lastRestoreAt: null,
-    lastBackupError: null,
+    scopes: [],
   };
 
   let resolveSaveCfg;

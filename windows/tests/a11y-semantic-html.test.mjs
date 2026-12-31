@@ -237,7 +237,6 @@ test("Tasks page labels tasks-inspector aside and keeps h1 -> h2 heading hierarc
         configured: true,
         connected: false,
         email: null,
-        lastBackupAt: null,
       };
     return null;
   };

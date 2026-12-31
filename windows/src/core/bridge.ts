@@ -1348,12 +1348,6 @@ export interface GoogleStatus {
   email: string | null;
   displayName: string | null;
   scopes: string[];
-  driveFolder: string;
-  weeklyBackupEnabled: boolean;
-  lastBackupAt: string | null;
-  lastBackupAtMs: number | null;
-  lastRestoreAt: string | null;
-  lastBackupError: string | null;
 }
 
 export interface GoogleCalendarEvent {

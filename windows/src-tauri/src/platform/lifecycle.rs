@@ -99,7 +99,6 @@ pub fn dispatch_system_wake(app: &AppHandle, slept_ms: i64) {
     crate::fullscreen::recheck();
     crate::tasks::on_system_wake(app, slept_ms);
     crate::whatsapp::on_system_wake();
-    crate::google::wake_scheduler(app);
     crate::integrations::on_system_wake();
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "system-wake", slept_ms);
 }
@@ -109,7 +108,6 @@ pub fn dispatch_network_online(app: &AppHandle) {
     crate::log::line("lifecycle: conectividade de rede disponível");
     crate::tasks::wake_sync(app);
     crate::whatsapp::on_network_online();
-    crate::google::wake_scheduler(app);
     let _ = app.emit_to(crate::island::WINDOW_LABEL, "network-online", ());
 }
 

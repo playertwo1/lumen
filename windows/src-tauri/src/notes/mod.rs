@@ -554,46 +554,6 @@ pub fn is_recording(app: &AppHandle) -> bool {
     get(app).is_some_and(|n| n.recording.lock_or_recover().is_some())
 }
 
-#[allow(dead_code)]
-pub fn ensure_idle_for_restore(app: &AppHandle) -> Result<(), String> {
-    let Some(taker) = get(app) else {
-        return Ok(());
-    };
-    if taker.recording.lock_or_recover().is_some() {
-        return Err(
-            "Não é possível restaurar notas enquanto uma gravação está em andamento.".into(),
-        );
-    }
-    if !taker.working.lock_or_recover().is_empty() {
-        return Err(
-            "Não é possível restaurar notas enquanto uma transcrição ou resumo está em andamento."
-                .into(),
-        );
-    }
-    Ok(())
-}
-
-#[allow(dead_code)]
-pub fn reload_from_disk(app: &AppHandle) -> Result<(), String> {
-    ensure_idle_for_restore(app)?;
-    let Some(taker) = get(app) else {
-        return Ok(());
-    };
-    let mut loaded = load_active_notes_from_dir(&folder());
-    loaded.sort_by_key(|a| std::cmp::Reverse(a.start));
-    let TrashLoad {
-        trashed,
-        expired_ids,
-    } = load_trash_from_dir(&trash_folder(), now_ms());
-    *taker.notes.lock_or_recover() = loaded;
-    *taker.trashed.lock_or_recover() = trashed;
-    for id in expired_ids {
-        crate::tasks::sync_hook_note_deleted(app, &id);
-    }
-    let _ = app.emit_to(crate::HUB_LABEL, "notes-changed", "");
-    Ok(())
-}
-
 /// Snapshot somente-leitura das notas em memória (libera a trava imediatamente).
 pub fn snapshot_all_notes(app: &AppHandle) -> Vec<Note> {
     get(app)
