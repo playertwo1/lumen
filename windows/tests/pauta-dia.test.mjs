@@ -257,7 +257,7 @@ test("Sem pauta no painel, o bloco não aparece (o Meu dia continua como era)", 
 // ── painel: cada "Abrir" manda o comando certo ──
 
 const mounted = [];
-function _mount() {
+function mountPainel() {
   const painel = buildPainel({
     closePainel() {},
     decide() {},
@@ -268,21 +268,7 @@ function _mount() {
   return { painel, page: painel.el };
 }
 
-function _fakeRustComPauta(view) {
-  const original = originalInvoke;
-  internals.invoke = async (cmd, args) => {
-    if (cmd === "vigia_pauta_do_dia") {
-      calls.push([cmd, args]);
-      return view;
-    }
-    if (cmd === "painel_board") {
-      return { available: true, brain: "ok", cards: [] };
-    }
-    return original(cmd, args);
-  };
-}
-
-function _cleanup(t) {
+function cleanupPainel(t) {
   t.after(() => {
     for (const p of mounted.splice(0)) p.setShown(false);
     internals.invoke = originalInvoke;
@@ -290,15 +276,36 @@ function _cleanup(t) {
   });
 }
 
-async function _abrirNoPainel(page, painel, titulo) {
-  const linha = linhaDe(page, titulo);
-  assert.ok(linha, `linha "${titulo}" na pauta`);
-  linha.find("button")[0].fire("click");
+test("buildPainel omite .pn-dia-pauta na aba Meu dia", async (t) => {
+  cleanupPainel(t);
+  setLanguage("pt-BR");
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "painel_board") {
+      return { available: true, brain: "ok", cards: [] };
+    }
+    return originalInvoke(cmd, args);
+  };
+  const { painel, page } = mountPainel();
+  painel.setShown(true);
   await flush();
-  return painel;
-}
+  assert.equal(
+    page.find(".pn-dia-pauta").length,
+    0,
+    "buildPainel não deve renderizar o cartão .pn-dia-pauta na aba Meu dia",
+  );
+  assert.equal(
+    page.querySelectorAll("[data-pauta-cobrar]").length,
+    0,
+    "nenhum botão de cobrança da pauta deve existir no painel",
+  );
+  assert.equal(
+    calls.some(([cmd]) => cmd === "vigia_pauta_do_dia"),
+    false,
+    "buildPainel não deve invocar vigia_pauta_do_dia",
+  );
+});
 
-test("acaoDaPauta e cobrarDaPauta: roteiam aguardo_resposta de e-mail pessoal e conversa", () => {
+test("acaoDaPauta retorna null para email e promessa, e cobrarDaPauta foi removida", () => {
   const emailAguardo = item({
     id: "email:em-0123456789abcdef",
     fonte: "email",
@@ -307,32 +314,6 @@ test("acaoDaPauta e cobrarDaPauta: roteiam aguardo_resposta de e-mail pessoal e 
     venceMs: null,
     alvo: "em-0123456789abcdef",
   });
-  assert.deepEqual(core.acaoDaPauta(emailAguardo), {
-    area: "email",
-    emailId: "em-0123456789abcdef",
-  });
-  assert.deepEqual(core.cobrarDaPauta(emailAguardo), {
-    fonte: "email",
-    emailId: "em-0123456789abcdef",
-  });
-  assert.deepEqual(core.cobrarDaPauta(ITENS.conversa), {
-    fonte: "conversa",
-    cartaoId: "cartao02",
-  });
-  assert.equal(core.cobrarDaPauta(ITENS.ambigua), null);
-  assert.equal(core.cobrarDaPauta(ITENS.tarefa), null);
-  assert.equal(core.cobrarDaPauta(ITENS.agenda), null);
-  assert.equal(
-    core.cobrarDaPauta(
-      item({
-        id: "email:vazio",
-        fonte: "email",
-        papel: "aguardo_resposta",
-        alvo: "   ",
-      }),
-    ),
-    null,
-  );
   const promessaItem = item({
     id: "promessa:prom-1",
     fonte: "promessa",
@@ -341,16 +322,13 @@ test("acaoDaPauta e cobrarDaPauta: roteiam aguardo_resposta de e-mail pessoal e 
     venceMs: null,
     alvo: "prom-1",
   });
-  assert.deepEqual(core.acaoDaPauta(promessaItem), {
-    area: "promessa",
-    promessaId: "prom-1",
-  });
-  assert.equal(core.cobrarDaPauta(promessaItem), null);
+  assert.equal(core.acaoDaPauta(emailAguardo), null);
+  assert.equal(core.acaoDaPauta(promessaItem), null);
+  assert.equal("cobrarDaPauta" in core, false);
 });
 
-test("Pauta de hoje: linhas aguardo_resposta mostram botão 'Cobrar' em pt-BR para WhatsApp e e-mail", () => {
+test("Pauta de hoje: pautaRow não renderiza botões 'Cobrar' / 'Follow up' nem ações para email ou promessa", () => {
   setLanguage("pt-BR");
-  const cobrados = [];
   const emailAguardo = item({
     id: "email:em-0123456789abcdef",
     fonte: "email",
@@ -359,38 +337,42 @@ test("Pauta de hoje: linhas aguardo_resposta mostram botão 'Cobrar' em pt-BR pa
     venceMs: null,
     alvo: "em-0123456789abcdef",
   });
+  const promessaItem = item({
+    id: "promessa:prom-1",
+    fonte: "promessa",
+    papel: "promessa",
+    titulo: "Ana Sintética · prazo 2026-12-15",
+    venceMs: null,
+    alvo: "prom-1",
+  });
   const el = diaTab(
     diaOpts(
       paneReady({
-        itens: [ITENS.conversa, emailAguardo],
+        itens: [ITENS.conversa, emailAguardo, promessaItem],
         indisponiveis: [],
       }),
-      { cobrarPauta: (it) => cobrados.push(it.id) },
     ),
   );
 
+  assert.equal(el.querySelectorAll("[data-pauta-cobrar]").length, 0);
+
   const linhaWa = linhaDe(el, "Conversa");
   const btnsWa = linhaWa.find("button");
-  assert.equal(btnsWa.length, 2, "WhatsApp aguardando tem Abrir e Cobrar");
+  assert.equal(btnsWa.length, 1, "WhatsApp aguardando tem apenas Abrir");
   assert.equal(btnsWa[0].textContent.trim(), "Abrir");
-  assert.equal(btnsWa[1].textContent.trim(), "Cobrar");
-  assert.equal(btnsWa[1].getAttribute("data-pauta-cobrar"), "conversa");
-  btnsWa[1].fire("click");
 
   const linhaEmail = linhaDe(
     el,
     "Ana Sintética · Proposta revisada (há 4 dias)",
   );
-  const btnsEmail = linhaEmail.find("button");
-  assert.equal(btnsEmail.length, 1, "e-mail aguardando tem Cobrar");
-  assert.equal(btnsEmail[0].textContent.trim(), "Cobrar");
-  assert.equal(btnsEmail[0].getAttribute("data-pauta-cobrar"), "email");
-  btnsEmail[0].fire("click");
+  assert.equal(linhaEmail.find("button").length, 0, "e-mail não tem botão");
 
-  assert.deepEqual(cobrados, [
-    "conversa:cartao02",
-    "email:em-0123456789abcdef",
-  ]);
+  const linhaPromessa = linhaDe(el, "Ana Sintética · prazo 2026-12-15");
+  assert.equal(
+    linhaPromessa.find("button").length,
+    0,
+    "promessa não tem botão",
+  );
 });
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -566,22 +548,17 @@ test("Pauta de hoje: trocar o idioma atualiza rótulos de fonte, dicas, botões 
     linhaDe(ptEl, "Nota sintética").find("button")[0].title,
     "Abre o Anotador",
   );
+  assert.equal(linhaDe(ptEl, "Promessa sintética").find("button").length, 0);
+  assert.equal(linhaDe(ptEl, "Conversa").find("button").length, 1);
   assert.equal(
-    linhaDe(ptEl, "Promessa sintética").find("button")[0].title,
-    "Abre a promessa em Avisos",
+    linhaDe(ptEl, "Conversa").find("button")[0].textContent.trim(),
+    "Abrir",
   );
   assert.equal(
-    linhaDe(ptEl, "Conversa").find("button")[1].textContent.trim(),
-    "Cobrar",
+    linhaDe(ptEl, "Conversa").find("button")[0].title,
+    "Abre a conversa na aba Conversas",
   );
-  assert.equal(
-    linhaDe(ptEl, "Conversa").find("button")[1].title,
-    "Cria um rascunho de cobrança na conversa, sem enviar",
-  );
-  assert.equal(
-    linhaDe(ptEl, "E-mail sintético").find("button")[0].title,
-    "Salva um rascunho de cobrança na conta pessoal, sem enviar",
-  );
+  assert.equal(linhaDe(ptEl, "E-mail sintético").find("button").length, 0);
 
   setLanguage("en");
   const enEl = diaTab(diaOpts(makeView(3)));
@@ -598,22 +575,17 @@ test("Pauta de hoje: trocar o idioma atualiza rótulos de fonte, dicas, botões 
     linhaDe(enEl, "Nota sintética").find("button")[0].title,
     "Opens Notes",
   );
+  assert.equal(linhaDe(enEl, "Promessa sintética").find("button").length, 0);
+  assert.equal(linhaDe(enEl, "Conversa").find("button").length, 1);
   assert.equal(
-    linhaDe(enEl, "Promessa sintética").find("button")[0].title,
-    "Opens the promise in Notices",
+    linhaDe(enEl, "Conversa").find("button")[0].textContent.trim(),
+    "Open",
   );
   assert.equal(
-    linhaDe(enEl, "Conversa").find("button")[1].textContent.trim(),
-    "Follow up",
+    linhaDe(enEl, "Conversa").find("button")[0].title,
+    "Opens the conversation in Conversations",
   );
-  assert.equal(
-    linhaDe(enEl, "Conversa").find("button")[1].title,
-    "Creates a follow-up draft in the conversation, without sending",
-  );
-  assert.equal(
-    linhaDe(enEl, "E-mail sintético").find("button")[0].title,
-    "Saves a follow-up draft in your personal account, without sending",
-  );
+  assert.equal(linhaDe(enEl, "E-mail sintético").find("button").length, 0);
 
   const enOne = diaTab(diaOpts(makeView(1)));
   assert.equal(

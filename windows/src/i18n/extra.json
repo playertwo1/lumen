@@ -61,15 +61,6 @@
     "Opens Notes": {
       "pt-BR": "Abre o Anotador"
     },
-    "Opens the promise in Notices": {
-      "pt-BR": "Abre a promessa em Avisos"
-    },
-    "Saves a follow-up draft in your personal account, without sending": {
-      "pt-BR": "Salva um rascunho de cobrança na conta pessoal, sem enviar"
-    },
-    "Creates a follow-up draft in the conversation, without sending": {
-      "pt-BR": "Cria um rascunho de cobrança na conversa, sem enviar"
-    },
     "1 more scheduled item today.": {
       "pt-BR": "Mais 1 item com horário hoje."
     },
@@ -9734,9 +9725,6 @@
     },
     "Notices": {
       "pt-BR": "Avisos"
-    },
-    "Follow up": {
-      "pt-BR": "Cobrar"
     },
     "{name} has not replied yet": {
       "pt-BR": "{name} ainda não respondeu"

@@ -41,7 +41,6 @@ import type {
 import {
   LIMITE_PRECISA,
   acaoDaPauta,
-  cobrarDaPauta,
   destaqueLabel,
   filtrarPrecisa,
   prazoDaProposta,
@@ -124,10 +123,6 @@ export interface DiaTabOptions {
   retryPauta?: () => void;
   /** "Abrir" de um item da pauta: leva à tarefa, ao compromisso ou à conversa (ver `acaoDaPauta`). */
   openPauta?: (item: ItemPautaDia) => void;
-  /** "Cobrar" de um item aguardando resposta: cria rascunho no WhatsApp ou no e-mail pessoal, sem enviar. */
-  cobrarPauta?: (item: ItemPautaDia) => void;
-  /** Itens da pauta com cobrança em andamento (desabilita o botão para evitar duplo clique). */
-  pautaCobrarBusy?: ReadonlySet<string>;
   /** As sessões de agentes em execução ou recém-concluídas, exibidas em "Em andamento". */
   agentes: AgenteEmAndamento[];
   openPrecisa(item: ItemPrecisa): void;
@@ -867,14 +862,6 @@ function dicaPauta(item: ItemPautaDia): string {
   if (acao.area === "tarefa") return t("Opens the task in Tasks");
   if (acao.area === "agenda") return t("Opens the agenda");
   if (acao.area === "nota") return t("Opens Notes");
-  if (acao.area === "email") {
-    return t(
-      "Saves a follow-up draft in your personal account, without sending",
-    );
-  }
-  if (acao.area === "promessa") {
-    return t("Opens the promise in Notices");
-  }
   return acao.ambigua
     ? t(
         "Origin to confirm: opens the conversation without creating a commitment",
@@ -882,7 +869,7 @@ function dicaPauta(item: ItemPautaDia): string {
     : t("Opens the conversation in Conversations");
 }
 
-/** Uma linha da pauta: o título, o papel com a hora (quando há) e as ações ("Abrir" e "Cobrar"). */
+/** Uma linha da pauta: o título, o papel com a hora (quando há) e a ação ("Abrir"). */
 function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
   const papel = papelPautaLabel(item);
   const sub =
@@ -898,9 +885,7 @@ function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
     ),
   );
   const acao = acaoDaPauta(item);
-  const cobrar = cobrarDaPauta(item);
-  const buttons: HTMLElement[] = [];
-  if (acao !== null && acao.area !== "email") {
+  if (acao !== null) {
     const label = t("Open");
     const btn = button(
       label,
@@ -909,30 +894,7 @@ function pautaRow(item: ItemPautaDia, o: DiaTabOptions): HTMLElement {
       itemActionLabel(label, item.titulo, sub),
     );
     btn.title = dicaPauta(item);
-    buttons.push(btn);
-  }
-  if (cobrar !== null) {
-    const busy = Boolean(o.pautaCobrarBusy?.has(item.id));
-    const label = busy ? "Preparando…" : t("Follow up");
-    const btn = button(
-      label,
-      () => o.cobrarPauta?.(item),
-      "plain",
-      itemActionLabel(t("Follow up"), item.titulo, sub),
-    );
-    btn.disabled = busy;
-    if (busy) btn.setAttribute("aria-busy", "true");
-    btn.title =
-      cobrar.fonte === "email"
-        ? t("Saves a follow-up draft in your personal account, without sending")
-        : t("Creates a follow-up draft in the conversation, without sending");
-    btn.setAttribute("data-pauta-cobrar", cobrar.fonte);
-    buttons.push(btn);
-  }
-  if (buttons.length === 1) {
-    row.append(buttons[0]);
-  } else if (buttons.length > 1) {
-    row.append(h("div", { class: "pn-dia-acts" }, ...buttons));
+    row.append(btn);
   }
   return row;
 }
@@ -1333,7 +1295,7 @@ function balancoSemanalPane(o: DiaTabOptions): HTMLElement | null {
             text: "Promessa aberta há mais de 7 dias",
           }),
         ),
-        o.onBalancoResolvePromise
+        o.onBalancoResolvePromise && prom.channel == null
           ? h(
               "div",
               { class: "pn-actions" },
