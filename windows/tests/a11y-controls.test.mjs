@@ -64,7 +64,7 @@ const { buildCoucoudoroCard } = await import("../src/views/coucoudoro.ts");
 const { buildMailCard } = await import("../src/views/mail.ts");
 const { buildViews } = await import("../src/views/views.ts");
 const { State, DEFAULT_SETTINGS } = await import("../src/core/state.ts");
-const { MAIL_ID, MailChat } = await import("../src/core/mail.ts");
+const { MAIL_ID } = await import("../src/core/mail.ts");
 const { Recap } = await import("../src/recap/recap.ts");
 
 beforeEach(() => {
@@ -72,7 +72,6 @@ beforeEach(() => {
   setLanguage("en");
   calls.length = 0;
   State.settings = { ...DEFAULT_SETTINGS };
-  MailChat.on = false;
 });
 
 test("h() serializes boolean aria-* attributes as 'true'/'false' and preserves HTML boolean attributes", () => {

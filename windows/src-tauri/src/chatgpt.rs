@@ -243,6 +243,7 @@ pub(crate) async fn step(
     .await
 }
 
+#[allow(dead_code)]
 pub async fn send(
     app: &AppHandle,
     chat: &Chat,

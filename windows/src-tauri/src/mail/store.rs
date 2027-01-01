@@ -425,12 +425,6 @@ impl Store {
         self.write("classified.json", &self.classified);
     }
 
-    pub fn record_sent(&mut self, entry: SentEntry) {
-        self.sent.insert(0, entry);
-        self.sent.truncate(KEEP);
-        self.write("sent.json", &self.sent);
-    }
-
     fn write<T: Serialize>(&self, name: &str, value: &T) {
         let Some(dir) = &self.dir else { return };
         let result = serde_json::to_vec_pretty(value)

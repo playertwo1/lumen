@@ -1060,7 +1060,6 @@ async fn chat_send(
     runtime: State<'_, mochi::MochiRuntime>,
     query: String,
     context: Option<ChatContext>,
-    mail: Option<bool>,
     anexo: Option<tasks::ferramentas::AnexoPedido>,
 ) -> Result<ChatSendReply, String> {
     let settings = shared.settings.lock().unwrap().clone();
@@ -1072,10 +1071,9 @@ async fn chat_send(
         }
         None => (query, false),
     };
-    let mut reply = mochi::chat_bridge::chat_send_with_mochi(
-        &app, &chat, &settings, &runtime, query, context, mail,
-    )
-    .await?;
+    let mut reply =
+        mochi::chat_bridge::chat_send_with_mochi(&app, &chat, &settings, &runtime, query, context)
+            .await?;
     if cortado {
         reply.text.push_str(&format!(
             "\n\n_O anexo foi cortado em {} caracteres._",
@@ -1096,8 +1094,7 @@ pub(crate) async fn chat_answer_turn(app: &AppHandle, answer: String) -> Result<
     let chat = app.state::<Chat>();
     let runtime = app.state::<mochi::MochiRuntime>();
     let settings = shared.settings.lock().unwrap().clone();
-    mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, answer, None, None)
-        .await
+    mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, answer, None).await
 }
 
 /// J14.1: um pedido falado é um turno do chat do Lumen, igual ao digitado: o mesmo `chat_send_with_mochi`,
@@ -1108,8 +1105,7 @@ pub(crate) async fn chat_voice_turn(app: &AppHandle, text: String) -> Result<Cha
     let chat = app.state::<Chat>();
     let runtime = app.state::<mochi::MochiRuntime>();
     let settings = shared.settings.lock().unwrap().clone();
-    mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, text, None, None)
-        .await
+    mochi::chat_bridge::chat_send_with_mochi(app, &chat, &settings, &runtime, text, None).await
 }
 
 #[tauri::command]
@@ -1718,10 +1714,6 @@ pub fn run() {
             mail::mail_newsletters,
             mail::mail_unsubscribe_bulk,
             mail::mail_unsubscribe_undo,
-            mail::mail_plan_show,
-            mail::mail_plan_test,
-            mail::mail_plan_start,
-            mail::mail_plan_cancel,
             mail::nativo::mail_contas,
             mail::nativo::mail_conectar_outlook,
             mail::nativo::mail_conectar_gmail,
@@ -2306,7 +2298,6 @@ pub fn run() {
                 tasks::shutdown(app);
                 // GOWA started by Coucou stops with it; the conversations were only in memory.
                 whatsapp::shutdown();
-                mail::shutdown();
                 avisos::silencio::shutdown();
                 log::flush();
             }

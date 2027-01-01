@@ -6,8 +6,6 @@
 //   on a message (each one the user's click).
 // - The Mail section of the Coucou window: automatic sorting (off by default), rules, banned
 //   words, VIPs, a journal with Undo, and what Coucou sent.
-// - The chat's Mail switch: the AI gets the latest messages and may answer with a plan
-//   (plan.rs) that runs only after the user clicks Run on its card.
 //
 // Outlook is read every 60 s only while the pill is on or the sorting is, and only when
 // OUTLOOK.EXE runs: Coucou never starts Outlook, and a closed Outlook costs nothing.
@@ -23,8 +21,6 @@ pub mod mailcraft;
 pub mod nativo;
 pub mod outlook;
 pub mod painel;
-pub mod pdf;
-pub mod plan;
 pub mod quadro;
 pub mod rascunho_tool;
 pub mod rule_proposal;
@@ -32,9 +28,8 @@ pub mod store;
 pub mod triage;
 pub mod unsubscribe;
 
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, HashSet};
 use std::future::Future;
-use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
@@ -45,7 +40,6 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use nativo::novidades;
 use outlook::{Message, RunError};
-use plan::{Plan, Step};
 use store::{JournalEntry, SentEntry, Store};
 use triage::{Action, Facts, Filter, Query, Reason, Settings};
 
@@ -54,10 +48,6 @@ const OUTLOOK_EXE: &str = "OUTLOOK.EXE";
 const TIMEOUT: Duration = Duration::from_secs(40);
 const KEEP: usize = 12;
 const MAX_SHOWN: usize = 60;
-
-/// Set around a chat turn sent with the Mail switch on: chat::system_prompt adds the
-/// mail instructions while it is.
-pub static MAIL_TURN: AtomicBool = AtomicBool::new(false);
 
 static BUSY: AtomicBool = AtomicBool::new(false);
 /// A cycle was skipped because the island was hidden: it is read as soon as the island is back.
@@ -75,9 +65,6 @@ impl<'a> Drop for BusyGuard<'a> {
 const INBOX_SNAPSHOT_TTL_MS: i64 = 120_000;
 const CLASSIFY_BATCH_SIZE: usize = 25;
 const DETAIL_BATCH_CHUNK_SIZE: usize = 50;
-const MAX_PLANS: usize = 32;
-const MAX_CANCELLED: usize = 128;
-const ORPHAN_PLAN_MAX_AGE: Duration = Duration::from_secs(60 * 60);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum SnapshotConsumer {
@@ -108,14 +95,8 @@ struct Runtime {
     running: bool,
     /// Mensagens novas do Gmail (aviso de e-mail novo), as mais recentes primeiro; somem em 24 h.
     novas: Vec<Message>,
-    /// The messages of the last list sent to the AI, by their number.
-    numbered: HashMap<usize, Message>,
     accounts: Vec<(String, String)>,
     last_error: Option<String>,
-    plans: HashMap<String, PlanRun>,
-    plan_order: VecDeque<String>,
-    cancelled: HashSet<String>,
-    cancelled_order: VecDeque<String>,
     /// A última triagem do MailCraft, para a página mostrar ao voltar.
     classified: Vec<classify::Item>,
     /// Itens removidos de `classified` por delete/junk, para restaurar no "Desfazer" sem apagar o restante.
@@ -126,70 +107,6 @@ struct Runtime {
     drafts: HashMap<String, cartoes::MailDraft>,
     /// Última leitura de mensagens com cabeçalhos `List-Unsubscribe` em memória para descadastro em lote.
     newsletter_messages: Vec<unsubscribe::SenderMessage>,
-}
-
-impl Runtime {
-    fn insert_plan(&mut self, id: String, run: PlanRun) -> Vec<PathBuf> {
-        self.insert_plan_capped(id, run, MAX_PLANS)
-    }
-
-    fn insert_plan_capped(&mut self, id: String, run: PlanRun, max_plans: usize) -> Vec<PathBuf> {
-        let mut evicted_dirs = Vec::new();
-        if let Some(prev) = self.plans.insert(id.clone(), run) {
-            // Replacing the same id (e.g. Preparing -> Ready): keep position at back.
-            self.plan_order.retain(|k| k != &id);
-            let _ = prev;
-        }
-        self.plan_order.push_back(id);
-        while self.plans.len() > max_plans {
-            // Prefer evicting the oldest inactive plan; fall back to oldest overall.
-            let pos = self
-                .plan_order
-                .iter()
-                .position(|k| {
-                    self.plans.get(k).is_none_or(|p| {
-                        !matches!(
-                            p.phase,
-                            Phase::Preparing | Phase::Countdown { .. } | Phase::Running { .. }
-                        )
-                    })
-                })
-                .unwrap_or(0);
-            let Some(evict_id) = self.plan_order.remove(pos) else {
-                break;
-            };
-            if let Some(old) = self.plans.remove(&evict_id) {
-                evicted_dirs.extend(old.temp_dirs);
-            }
-            if self.cancelled.remove(&evict_id) {
-                self.cancelled_order.retain(|k| k != &evict_id);
-            }
-        }
-        evicted_dirs
-    }
-
-    fn mark_cancelled(&mut self, id: String) {
-        self.mark_cancelled_capped(id, MAX_CANCELLED);
-    }
-
-    fn mark_cancelled_capped(&mut self, id: String, max_cancelled: usize) {
-        if self.cancelled.insert(id.clone()) {
-            self.cancelled_order.push_back(id);
-            while self.cancelled.len() > max_cancelled {
-                if let Some(oldest) = self.cancelled_order.pop_front() {
-                    self.cancelled.remove(&oldest);
-                } else {
-                    break;
-                }
-            }
-        }
-    }
-
-    fn clear_cancelled(&mut self, id: &str) {
-        if self.cancelled.remove(id) {
-            self.cancelled_order.retain(|k| k != id);
-        }
-    }
 }
 
 fn rt() -> MutexGuard<'static, Runtime> {
@@ -204,13 +121,8 @@ fn rt() -> MutexGuard<'static, Runtime> {
             last_unread: 0,
             running: false,
             novas: Vec::new(),
-            numbered: HashMap::new(),
             accounts: Vec::new(),
             last_error: None,
-            plans: HashMap::new(),
-            plan_order: VecDeque::new(),
-            cancelled: HashSet::new(),
-            cancelled_order: VecDeque::new(),
             classified,
             deleted_classified: HashMap::new(),
             inbox_cache: None,
@@ -403,9 +315,6 @@ async fn checar_novidades(app: &AppHandle, falhas: u32) -> (u64, u32) {
 // ── Polling ──────────────────────────────────────────────────────────────────
 
 pub fn start(app: AppHandle) {
-    tauri::async_runtime::spawn_blocking(|| {
-        let _ = std::fs::remove_dir_all(work_dir());
-    });
     let novidades_app = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(Duration::from_secs(8)).await;
@@ -425,10 +334,6 @@ pub fn start(app: AppHandle) {
             tokio::time::sleep(Duration::from_secs(espera)).await;
         }
     });
-}
-
-pub fn shutdown() {
-    let _ = std::fs::remove_dir_all(work_dir());
 }
 
 /// With the island hidden and no automatic sorting, nobody sees the inbox count: skip polling
@@ -728,17 +633,6 @@ fn triage_detail_requests(fresh: &[Message], needs_text: bool) -> Vec<(&Message,
         return Vec::new();
     }
     fresh.iter().map(|m| (m, 4000)).collect()
-}
-
-fn decorate_detail_requests<'a>(
-    list: &'a [Message],
-    named: &HashSet<usize>,
-) -> Vec<(&'a Message, usize)> {
-    list.iter()
-        .enumerate()
-        .filter(|(i, _)| named.contains(i) || *i < 8)
-        .map(|(i, m)| (m, if named.contains(&i) { 3000 } else { 300 }))
-        .collect()
 }
 
 // ── The pill's commands ──────────────────────────────────────────────────────
@@ -2449,740 +2343,6 @@ pub async fn mail_undo(app: AppHandle, id: String) -> Result<(), String> {
     Ok(())
 }
 
-// ── The chat's Mail switch ───────────────────────────────────────────────────
-
-/// The user's request with the latest messages under it, for the AI.
-pub async fn decorate(query: &str) -> String {
-    let backend = active_backend();
-    if backend.is_mailcraft() {
-        let mut list = match mailcraft::list_inbox(&backend, 20).await {
-            Ok((msgs, _, accounts)) => {
-                if !accounts.is_empty() {
-                    rt().accounts = accounts;
-                }
-                msgs
-            }
-            Err(e) => return format!("{query}\n\n<mail>MailCraft indisponível ({e}).</mail>"),
-        };
-        list.truncate(20);
-        rt().numbered = list
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (i + 1, m.clone()))
-            .collect();
-        let senders: Vec<String> = list.iter().map(sender_of).collect();
-        let subjects: Vec<String> = list.iter().map(|m| m.subject.clone()).collect();
-        let named: HashSet<usize> = plan::mentioned(query, &senders, &subjects, 3)
-            .into_iter()
-            .collect();
-        let mut lines = Vec::new();
-        for (i, m) in list.iter().enumerate() {
-            let mut line = plan::Line {
-                number: i + 1,
-                sender: mailcraft::frame_untrusted_xml(&senders[i]),
-                subject: mailcraft::frame_untrusted_xml(&m.subject),
-                date: m.local.clone(),
-                unread: m.unread,
-                account: m.account.clone(),
-                attachments: Vec::new(),
-                text: None,
-            };
-            if named.contains(&i) || i < 6 {
-                if let Ok(d) = mailcraft::message_detail(
-                    &backend,
-                    &m.entry_id,
-                    if named.contains(&i) { 2000 } else { 300 },
-                )
-                .await
-                {
-                    line.attachments = d.attachments;
-                    line.text = Some(mailcraft::frame_untrusted_xml(&d.text));
-                }
-            }
-            lines.push(line);
-        }
-        let accounts = rt().accounts.clone();
-        return format!(
-            "{query}{}\n\n[MailCraft em modo leitura e preparo de rascunho somente. Nunca proponha nem execute envio automático.]",
-            plan::snapshot(&lines, &accounts)
-        );
-    }
-
-    if !cfg!(windows) {
-        return format!("{query}\n\n<mail>Outlook is only reached on Windows: say so.</mail>");
-    }
-    if !outlook_open() {
-        return format!("{query}\n\n<mail>Outlook is closed: ask the user to open the classic Outlook, then to ask again.</mail>");
-    }
-    let (source, input) = outlook::accounts_script();
-    if let Ok(v) = outlook::run(source, input, TIMEOUT).await {
-        let accounts: Vec<(String, String)> = v["accounts"]
-            .as_array()
-            .map(|a| {
-                a.iter()
-                    .map(|x| {
-                        (
-                            x["name"].as_str().unwrap_or("").to_string(),
-                            x["address"].as_str().unwrap_or("").to_string(),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        rt().accounts = accounts;
-    }
-    let (source, input) = outlook::list_script(20);
-    let mut list = match outlook::run(source, input, TIMEOUT).await {
-        Ok(v) => {
-            serde_json::from_value::<outlook::Listing>(v)
-                .unwrap_or_default()
-                .messages
-        }
-        Err(e) => return format!("{query}\n\n<mail>Coucou could not read Outlook ({e}).</mail>"),
-    };
-    list.sort_by_key(|a| std::cmp::Reverse(a.date));
-    list.truncate(40);
-    rt().numbered = list
-        .iter()
-        .enumerate()
-        .map(|(i, m)| (i + 1, m.clone()))
-        .collect();
-    let senders: Vec<String> = list.iter().map(sender_of).collect();
-    let subjects: Vec<String> = list.iter().map(|m| m.subject.clone()).collect();
-    let named: HashSet<usize> = plan::mentioned(query, &senders, &subjects, 3)
-        .into_iter()
-        .collect();
-    let detail_reqs = decorate_detail_requests(&list, &named);
-    let details = details_batch(&detail_reqs).await;
-    let mut lines = Vec::with_capacity(list.len());
-    for (i, m) in list.iter().enumerate() {
-        let mut line = plan::Line {
-            number: i + 1,
-            sender: senders[i].clone(),
-            subject: m.subject.clone(),
-            date: m.local.clone(),
-            unread: m.unread,
-            account: m.account.clone(),
-            attachments: Vec::new(),
-            text: None,
-        };
-        // The messages the request names get their text; the newest ones their attachments.
-        if named.contains(&i) || i < 8 {
-            if let Some(d) = details.get(&m.id()) {
-                line.attachments = d.attachments.clone();
-                line.text = Some(d.text.clone());
-            }
-        }
-        lines.push(line);
-    }
-    let accounts = rt().accounts.clone();
-    format!("{query}{}", plan::snapshot(&lines, &accounts))
-}
-
-/// One mail a plan will send.
-#[derive(Serialize, Clone, PartialEq, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct PreparedMail {
-    to: Vec<String>,
-    cc: Vec<String>,
-    subject: String,
-    body: String,
-    /// Paths on this computer.
-    attachments: Vec<String>,
-    /// Why it can't be sent ("noPage", "badAddress"): shown in red, skipped.
-    problem: Option<&'static str>,
-}
-
-#[derive(Serialize, Clone, Debug)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum Phase {
-    Preparing,
-    Ready,
-    Countdown { seconds: u32 },
-    Running { done: usize, total: usize },
-    Done { ok: usize, failed: usize },
-    Cancelled,
-}
-
-#[derive(Serialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct SortStep {
-    action: Action,
-    messages: Vec<Message>,
-}
-
-#[derive(Serialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct PlanNote {
-    /// "missing" (a message number not in the list), "noPdf", "fileMissing".
-    kind: &'static str,
-    value: String,
-}
-
-#[derive(Serialize, Clone, Debug)]
-#[serde(rename_all = "camelCase")]
-pub struct PlanRun {
-    phase: Phase,
-    summary: String,
-    sorts: Vec<SortStep>,
-    replies: Vec<(Message, String)>,
-    saves: Vec<(Message, String)>,
-    mails: Vec<PreparedMail>,
-    notes: Vec<PlanNote>,
-    test_sent_to: Option<String>,
-    my_address: Option<String>,
-    step_count: usize,
-    #[serde(skip)]
-    temp_dirs: Vec<PathBuf>,
-}
-
-impl PlanRun {
-    fn new(summary: String) -> PlanRun {
-        PlanRun {
-            phase: Phase::Preparing,
-            summary,
-            sorts: Vec::new(),
-            replies: Vec::new(),
-            saves: Vec::new(),
-            mails: Vec::new(),
-            notes: Vec::new(),
-            test_sent_to: None,
-            my_address: None,
-            step_count: 0,
-            temp_dirs: Vec::new(),
-        }
-    }
-
-    fn count(&self) -> usize {
-        self.sorts.iter().map(|s| s.messages.len()).sum::<usize>()
-            + self.replies.len()
-            + self.saves.len()
-            + self.mails.iter().filter(|m| m.problem.is_none()).count()
-    }
-}
-
-fn emit_plan(app: &AppHandle, id: &str) {
-    let run = rt().plans.get(id).cloned();
-    if let Some(run) = run {
-        let _ = app.emit_to(
-            crate::island::WINDOW_LABEL,
-            "mail-plan",
-            json!({ "id": id, "run": run }),
-        );
-    }
-}
-
-fn set_phase(app: &AppHandle, id: &str, phase: Phase) {
-    if let Some(run) = rt().plans.get_mut(id) {
-        run.phase = phase;
-    }
-    emit_plan(app, id);
-}
-
-fn work_dir() -> PathBuf {
-    std::env::temp_dir().join("coucou-mail-plans")
-}
-
-fn remove_plan_temp_dirs(dirs: Vec<PathBuf>) {
-    if dirs.is_empty() {
-        return;
-    }
-    tauri::async_runtime::spawn_blocking(move || {
-        for dir in dirs {
-            let _ = std::fs::remove_dir_all(dir);
-        }
-    });
-}
-
-/// Remove subpastas órfãs em `coucou-mail-plans` mais antigas que `max_age`.
-fn cleanup_orphaned_plan_dirs(base: &Path, max_age: Duration) -> usize {
-    let Ok(entries) = std::fs::read_dir(base) else {
-        return 0;
-    };
-    let now = std::time::SystemTime::now();
-    let mut removed = 0;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        let Ok(meta) = entry.metadata() else {
-            continue;
-        };
-        let Ok(modified) = meta.modified() else {
-            continue;
-        };
-        let Ok(age) = now.duration_since(modified) else {
-            continue;
-        };
-        if age >= max_age {
-            let ok = if meta.is_dir() {
-                std::fs::remove_dir_all(&path).is_ok()
-            } else {
-                std::fs::remove_file(&path).is_ok()
-            };
-            if ok {
-                removed += 1;
-            }
-        }
-    }
-    removed
-}
-
-/// The card of a chat answer holding a plan: prepared once, then its state.
-#[tauri::command]
-pub async fn mail_plan_show(app: AppHandle, id: String, text: String) -> Result<PlanRun, String> {
-    if let Some(run) = rt().plans.get(&id).cloned() {
-        return Ok(run);
-    }
-    let (_, plan, error) = plan::extract(&text);
-    let plan = plan.ok_or(error.unwrap_or_else(|| "no plan".into()))?;
-    let run = PlanRun::new(plan.summary.clone());
-    let evicted = rt().insert_plan(id.clone(), run.clone());
-    remove_plan_temp_dirs(evicted);
-    tauri::async_runtime::spawn_blocking(|| {
-        let _ = cleanup_orphaned_plan_dirs(&work_dir(), ORPHAN_PLAN_MAX_AGE);
-    });
-    let app2 = app.clone();
-    let id2 = id.clone();
-    tauri::async_runtime::spawn(async move {
-        let mut run = prepare(plan).await;
-        run.phase = Phase::Ready;
-        run.step_count = run.count();
-        let evicted = {
-            let mut r = rt();
-            run.my_address = r
-                .accounts
-                .iter()
-                .map(|a| a.1.clone())
-                .find(|a| !a.is_empty());
-            r.insert_plan(id2.clone(), run)
-        };
-        remove_plan_temp_dirs(evicted);
-        emit_plan(&app2, &id2);
-    });
-    Ok(run)
-}
-
-fn is_windows_reserved_name(stem: &str) -> bool {
-    let upper = stem.to_ascii_uppercase();
-    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
-        || matches!(upper.as_bytes(), [b'C', b'O', b'M', b'1'..=b'9'])
-        || matches!(upper.as_bytes(), [b'L', b'P', b'T', b'1'..=b'9'])
-}
-
-fn is_safe_attachment_name(name: &str) -> bool {
-    if name.trim().is_empty() || name.trim_end_matches([' ', '.']).is_empty() {
-        return false;
-    }
-    if name.contains(['\\', '/', ':']) || name.chars().any(|c| c.is_control()) {
-        return false;
-    }
-    let stem = name.split('.').next().unwrap_or("").trim_end_matches(' ');
-    if is_windows_reserved_name(stem) {
-        return false;
-    }
-    let mut components = std::path::Path::new(name).components();
-    matches!(
-        (components.next(), components.next()),
-        (Some(std::path::Component::Normal(_)), None)
-    )
-}
-
-fn safe_attachment_paths(dir: &std::path::Path, saved: &Value) -> Vec<String> {
-    saved
-        .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(Value::as_str)
-                .filter(|n| is_safe_attachment_name(n))
-                .map(|n| dir.join(n).to_string_lossy().to_string())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-async fn save_attachments(m: &Message, only: Option<&str>) -> (Vec<String>, PathBuf) {
-    let dir = work_dir().join(new_id());
-    let folder = dir.to_string_lossy().to_string();
-    let (source, input) = outlook::save_attachments_script(&m.entry_id, &m.store_id, &folder, only);
-    let paths = match outlook::run(source, input, TIMEOUT).await {
-        Ok(v) => safe_attachment_paths(&dir, &v["saved"]),
-        Err(_) => Vec::new(),
-    };
-    (paths, dir)
-}
-
-fn expand(path: &str) -> String {
-    match path.strip_prefix('~') {
-        Some(rest) => format!("{}{}", crate::platform::home_dir().to_string_lossy(), rest),
-        None => path.to_string(),
-    }
-}
-
-async fn prepare(plan: Plan) -> PlanRun {
-    let mut run = PlanRun::new(plan.summary.clone());
-    let numbered = rt().numbered.clone();
-    let message = |n: usize, run: &mut PlanRun| -> Option<Message> {
-        let m = numbered.get(&n).cloned();
-        if m.is_none() {
-            run.notes.push(PlanNote {
-                kind: "missing",
-                value: n.to_string(),
-            });
-        }
-        m
-    };
-    for step in plan.steps {
-        match step {
-            Step::Sort(action, numbers) => {
-                let messages: Vec<Message> = numbers
-                    .into_iter()
-                    .filter_map(|n| message(n, &mut run))
-                    .collect();
-                if !messages.is_empty() {
-                    run.sorts.push(SortStep { action, messages });
-                }
-            }
-            Step::Reply(n, body) => {
-                if let Some(m) = message(n, &mut run) {
-                    run.replies.push((m, body));
-                }
-            }
-            Step::SaveAttachments(n, folder) => {
-                if let Some(m) = message(n, &mut run) {
-                    run.saves.push((m, expand(&folder)));
-                }
-            }
-            Step::Send(out) => {
-                let mut files = Vec::new();
-                if let Some(m) = out.attachments_from.and_then(|n| message(n, &mut run)) {
-                    let (saved, temp_dir) = save_attachments(&m, None).await;
-                    run.temp_dirs.push(temp_dir);
-                    files.extend(saved);
-                }
-                for f in &out.files {
-                    let p = expand(f);
-                    if std::path::Path::new(&p).is_file() {
-                        files.push(p);
-                    } else {
-                        run.notes.push(PlanNote {
-                            kind: "fileMissing",
-                            value: f.clone(),
-                        });
-                    }
-                }
-                let bad = out
-                    .to
-                    .iter()
-                    .chain(&out.cc)
-                    .any(|a| !plan::valid_address(a));
-                run.mails.push(PreparedMail {
-                    to: out.to,
-                    cc: out.cc,
-                    subject: out.subject,
-                    body: out.body,
-                    attachments: files,
-                    problem: bad.then_some("badAddress"),
-                });
-            }
-            Step::Merge(merge) => {
-                let source = merge.from_message.and_then(|n| message(n, &mut run));
-                prepare_merge(merge, source, &mut run).await;
-            }
-        }
-    }
-    run
-}
-
-async fn prepare_merge(merge: plan::Merge, source: Option<Message>, run: &mut PlanRun) {
-    // The PDF: a file on this computer, or one of a message's attachments.
-    let mut pdf: Option<String> = None;
-    if let Some(file) = &merge.file {
-        let p = expand(file);
-        if std::path::Path::new(&p).is_file() {
-            pdf = Some(p);
-        } else {
-            run.notes.push(PlanNote {
-                kind: "fileMissing",
-                value: file.clone(),
-            });
-        }
-    } else if let Some(m) = &source {
-        let mut name = merge.attachment.clone();
-        if name.is_none() {
-            name = detail(m, 1).await.and_then(|d| {
-                d.attachments
-                    .into_iter()
-                    .find(|a| a.to_lowercase().ends_with(".pdf"))
-            });
-        }
-        if let Some(name) = name {
-            let (saved, temp_dir) = save_attachments(m, Some(&name)).await;
-            run.temp_dirs.push(temp_dir);
-            pdf = saved.into_iter().next();
-        }
-        if pdf.is_none() {
-            run.notes.push(PlanNote {
-                kind: "noPdf",
-                value: String::new(),
-            });
-        }
-    }
-    let mut pages = pdf::Pages {
-        files: Vec::new(),
-        texts: Vec::new(),
-    };
-    if let (Some(path), true) = (&pdf, merge.split_pages) {
-        let path = std::path::PathBuf::from(path);
-        let dir = work_dir().join(new_id());
-        run.temp_dirs.push(dir.clone());
-        match tauri::async_runtime::spawn_blocking(move || pdf::split(&path, &dir)).await {
-            Ok(Ok(p)) => pages = p,
-            _ => run.notes.push(PlanNote {
-                kind: "noPdf",
-                value: String::new(),
-            }),
-        }
-    }
-    let assignments = if merge.split_pages {
-        plan::assign(&pages.texts, &merge.recipients, merge.match_by_key)
-    } else {
-        merge
-            .recipients
-            .iter()
-            .map(|r| plan::Assignment {
-                recipient: r.clone(),
-                page: None,
-                ambiguous: false,
-            })
-            .collect()
-    };
-    let base = pdf
-        .as_deref()
-        .and_then(|p| std::path::Path::new(p).file_name())
-        .map(|n| n.to_string_lossy().to_string())
-        .unwrap_or_else(|| "Plan.pdf".into());
-    for a in assignments {
-        let mut files = Vec::new();
-        let mut problem = None;
-        if merge.split_pages {
-            match a.page.and_then(|p| pages.files.get(p).map(|f| (p, f))) {
-                Some((p, file)) => {
-                    // The recipient gets "Plans - Bordeaux.pdf", not "p3.pdf".
-                    let named =
-                        file.with_file_name(plan::page_file_name(&base, &a.recipient.key, p));
-                    let _ = std::fs::copy(file, &named);
-                    files.push(named.to_string_lossy().to_string());
-                }
-                None => problem = Some("noPage"),
-            }
-        } else if let Some(p) = &pdf {
-            files.push(p.clone());
-        }
-        if !plan::valid_address(&a.recipient.email) {
-            problem = Some("badAddress");
-        }
-        run.mails.push(PreparedMail {
-            to: vec![a.recipient.email.clone()],
-            cc: Vec::new(),
-            subject: plan::fill(&merge.subject, &a.recipient),
-            body: plan::fill(&merge.body, &a.recipient),
-            attachments: files,
-            problem,
-        });
-    }
-}
-
-/// Sends the plan's first mail to the user's own address, "[Test]" in front.
-#[tauri::command]
-pub async fn mail_plan_test(app: AppHandle, id: String) -> Result<(), String> {
-    if active_backend().is_mailcraft() {
-        return Err(
-            "No modo MailCraft, o Lumen nunca envia e-mails (nem mensagens de teste).".to_string(),
-        );
-    }
-    let (first, me) = {
-        let r = rt();
-        let run = r.plans.get(&id).ok_or("no plan")?;
-        let first = run
-            .mails
-            .iter()
-            .find(|m| m.problem.is_none())
-            .cloned()
-            .ok_or("no mail")?;
-        (first, run.my_address.clone().ok_or("no address")?)
-    };
-    let (source, input) = outlook::send_script(
-        std::slice::from_ref(&me),
-        &[],
-        &format!("[Test] {}", first.subject),
-        &first.body,
-        &first.attachments,
-    );
-    outlook::run(source, input, TIMEOUT)
-        .await
-        .map_err(|e| e.to_string())?;
-    if let Some(run) = rt().plans.get_mut(&id) {
-        run.test_sent_to = Some(me);
-    }
-    emit_plan(&app, &id);
-    Ok(())
-}
-
-/// Run: 5 seconds to change one's mind, then every step in order.
-#[tauri::command]
-pub async fn mail_plan_start(app: AppHandle, id: String) -> Result<(), String> {
-    let run = {
-        let mut r = rt();
-        r.clear_cancelled(&id);
-        r.plans.get(&id).cloned().ok_or("no plan")?
-    };
-    if !matches!(run.phase, Phase::Ready | Phase::Cancelled) {
-        return Ok(());
-    }
-    tauri::async_runtime::spawn(async move {
-        for s in (1..=5).rev() {
-            if rt().cancelled.contains(&id) {
-                set_phase(&app, &id, Phase::Cancelled);
-                return;
-            }
-            set_phase(&app, &id, Phase::Countdown { seconds: s });
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-        if rt().cancelled.contains(&id) {
-            set_phase(&app, &id, Phase::Cancelled);
-            return;
-        }
-        execute(&app, &id, run).await;
-    });
-    Ok(())
-}
-
-#[tauri::command]
-pub fn mail_plan_cancel(app: AppHandle, id: String) {
-    let countdown = {
-        let mut r = rt();
-        r.mark_cancelled(id.clone());
-        matches!(
-            r.plans.get(&id).map(|p| &p.phase),
-            Some(Phase::Countdown { .. })
-        )
-    };
-    if countdown {
-        set_phase(&app, &id, Phase::Cancelled);
-    }
-}
-
-fn use_outlook_com_for_plan(backend: &mailcraft::BackendConfig, store_id: &str) -> bool {
-    !backend.is_mailcraft() && !mailcraft::via_api(store_id)
-}
-
-async fn execute(app: &AppHandle, id: &str, run: PlanRun) {
-    let total = run.count();
-    let (mut ok, mut failed) = (0, 0);
-    let step = |success: bool, ok: &mut usize, failed: &mut usize| {
-        if success {
-            *ok += 1
-        } else {
-            *failed += 1
-        }
-        set_phase(
-            app,
-            id,
-            Phase::Running {
-                done: *ok + *failed,
-                total,
-            },
-        );
-    };
-    set_phase(app, id, Phase::Running { done: 0, total });
-    let stopped = || rt().cancelled.contains(id);
-    let backend = active_backend();
-    for s in &run.sorts {
-        for m in &s.messages {
-            if stopped() {
-                break;
-            }
-            step(
-                perform(&s.action, m, Reason::Manual).await.is_ok(),
-                &mut ok,
-                &mut failed,
-            );
-        }
-    }
-    for (m, body) in &run.replies {
-        if stopped() {
-            break;
-        }
-        if !use_outlook_com_for_plan(&backend, &m.store_id) {
-            step(false, &mut ok, &mut failed);
-            continue;
-        }
-        let (source, input) = outlook::open_script(&m.entry_id, &m.store_id, Some(body));
-        let r = outlook::run(source, input, TIMEOUT).await;
-        step(r.is_ok(), &mut ok, &mut failed);
-    }
-    for (m, folder) in &run.saves {
-        if stopped() {
-            break;
-        }
-        if !use_outlook_com_for_plan(&backend, &m.store_id) {
-            step(false, &mut ok, &mut failed);
-            continue;
-        }
-        let (source, input) =
-            outlook::save_attachments_script(&m.entry_id, &m.store_id, folder, None);
-        let r = outlook::run(source, input, TIMEOUT).await;
-        step(r.is_ok(), &mut ok, &mut failed);
-    }
-    let mails: Vec<&PreparedMail> = run.mails.iter().filter(|m| m.problem.is_none()).collect();
-    for (i, mail) in mails.iter().enumerate() {
-        if stopped() || active_backend().is_mailcraft() {
-            break;
-        }
-        let (source, input) = outlook::send_script(
-            &mail.to,
-            &mail.cc,
-            &mail.subject,
-            &mail.body,
-            &mail.attachments,
-        );
-        let sent = outlook::run(source, input, TIMEOUT).await.is_ok();
-        if sent {
-            rt().store.record_sent(SentEntry {
-                id: new_id(),
-                date: now_ms(),
-                to: mail.to.clone(),
-                subject: mail.subject.clone(),
-                attachments: mail
-                    .attachments
-                    .iter()
-                    .filter_map(|p| {
-                        std::path::Path::new(p)
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                    })
-                    .collect(),
-            });
-        }
-        step(sent, &mut ok, &mut failed);
-        // A pause between mails: the provider sees a person, not a burst.
-        if i + 1 < mails.len() {
-            tokio::time::sleep(Duration::from_millis(1200)).await;
-        }
-    }
-    set_phase(app, id, Phase::Done { ok, failed });
-    let temp_dirs = {
-        let mut r = rt();
-        r.plans
-            .get_mut(id)
-            .map(|p| std::mem::take(&mut p.temp_dirs))
-            .unwrap_or(run.temp_dirs)
-    };
-    remove_plan_temp_dirs(temp_dirs);
-    if pill_on(app) {
-        emit_card(app, true);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3296,73 +2456,6 @@ mod tests {
         assert!(body.contains("#54 [lida]"));
         assert!(body.contains("Conteúdo sintético número 54"));
         assert!(body.len() < MAX_SUMMARY_PROMPT_CHARS);
-    }
-
-    #[test]
-    fn attachment_name_validation_rejects_traversal_absolute_and_reserved_names() {
-        for valid in [
-            "plans.pdf",
-            "note d'été 漢字.pdf",
-            "report (2).pdf",
-            "archive.tar.gz",
-            "console.txt",
-            "COM10.pdf",
-        ] {
-            assert!(is_safe_attachment_name(valid), "expected valid: {valid:?}");
-        }
-
-        for invalid in [
-            "",
-            "   ",
-            ".",
-            "..",
-            "...",
-            "../secret.txt",
-            r"..\secret.txt",
-            "sub/file.pdf",
-            r"sub\file.pdf",
-            "/etc/passwd",
-            r"\Windows\win.ini",
-            r"\\server\share\a.pdf",
-            r"C:\Windows\System32\cmd.exe",
-            "C:evil.pdf",
-            "file.pdf:Zone.Identifier",
-            "bad\0name.pdf",
-            "bad\nname.pdf",
-            "CON",
-            "con.txt",
-            "PRN.pdf",
-            "AUX",
-            "nul.docx",
-            "COM1",
-            "com9.pdf",
-            "LPT1.txt",
-            "lpt9",
-        ] {
-            assert!(
-                !is_safe_attachment_name(invalid),
-                "expected invalid: {invalid:?}"
-            );
-        }
-
-        let dir = std::path::Path::new("/tmp/coucou-test");
-        let saved = json!([
-            "plans.pdf",
-            "../evil.txt",
-            r"..\..\evil.bat",
-            r"C:\Windows\evil.dll",
-            "C:relative.exe",
-            "CON.txt",
-            "résumé été.pdf"
-        ]);
-        let paths = safe_attachment_paths(dir, &saved);
-        assert_eq!(
-            paths,
-            vec![
-                dir.join("plans.pdf").to_string_lossy().to_string(),
-                dir.join("résumé été.pdf").to_string_lossy().to_string(),
-            ]
-        );
     }
 
     fn synthetic_ask_items(count: usize) -> ClassifiedFacts {
@@ -3595,13 +2688,8 @@ mod tests {
             last_unread: 0,
             running: false,
             novas: Vec::new(),
-            numbered: HashMap::new(),
             accounts: Vec::new(),
             last_error: None,
-            plans: HashMap::new(),
-            plan_order: VecDeque::new(),
-            cancelled: HashSet::new(),
-            cancelled_order: VecDeque::new(),
             classified: Vec::new(),
             deleted_classified: HashMap::new(),
             drafts: HashMap::new(),
@@ -3691,28 +2779,6 @@ mod tests {
     }
 
     #[test]
-    fn execute_avoids_outlook_com_when_mailcraft_or_nativo_is_active() {
-        let mailcraft_cfg = mailcraft::BackendConfig {
-            backend: "mailcraft".into(),
-            ..Default::default()
-        };
-        let nativo_cfg = mailcraft::BackendConfig {
-            backend: "nativo".into(),
-            ..Default::default()
-        };
-        let outlook_cfg = mailcraft::BackendConfig {
-            backend: "outlook".into(),
-            ..Default::default()
-        };
-
-        assert!(!use_outlook_com_for_plan(&mailcraft_cfg, "0000STORE"));
-        assert!(!use_outlook_com_for_plan(&nativo_cfg, "0000STORE"));
-        assert!(!use_outlook_com_for_plan(&outlook_cfg, "mailcraft"));
-        assert!(!use_outlook_com_for_plan(&outlook_cfg, nativo::STORE));
-        assert!(use_outlook_com_for_plan(&outlook_cfg, "0000STORE"));
-    }
-
-    #[test]
     fn novas_saem_so_com_a_conta_conectada_como_fonte() {
         let m = |id: &str| Message {
             entry_id: id.into(),
@@ -3732,82 +2798,6 @@ mod tests {
         let mut mailcraft = vec![m("b")];
         novas_apos_caixa(&mut mailcraft, false);
         assert_eq!(mailcraft.len(), 1);
-    }
-
-    #[test]
-    fn runtime_plans_and_cancelled_are_bounded_in_ram() {
-        let mut runtime = Runtime {
-            store: Store::default(),
-            shown: KEEP,
-            last: Vec::new(),
-            last_unread: 0,
-            running: false,
-            novas: Vec::new(),
-            numbered: HashMap::new(),
-            accounts: Vec::new(),
-            last_error: None,
-            plans: HashMap::new(),
-            plan_order: VecDeque::new(),
-            cancelled: HashSet::new(),
-            cancelled_order: VecDeque::new(),
-            classified: Vec::new(),
-            deleted_classified: HashMap::new(),
-            drafts: HashMap::new(),
-            inbox_cache: None,
-            newsletter_messages: Vec::new(),
-        };
-
-        let mut active = PlanRun::new("active".into());
-        active.phase = Phase::Running { done: 0, total: 1 };
-        runtime.insert_plan_capped("p-active".into(), active, 3);
-
-        for i in 0..5 {
-            let mut run = PlanRun::new(format!("plan-{i}"));
-            run.phase = Phase::Done { ok: 1, failed: 0 };
-            run.temp_dirs.push(PathBuf::from(format!("tmp-{i}")));
-            let evicted = runtime.insert_plan_capped(format!("p-{i}"), run, 3);
-            if i >= 2 {
-                assert_eq!(evicted.len(), 1);
-            }
-        }
-        assert_eq!(runtime.plans.len(), 3);
-        assert!(
-            runtime.plans.contains_key("p-active"),
-            "active running plan should not be evicted before finished ones"
-        );
-
-        for i in 0..10 {
-            runtime.mark_cancelled_capped(format!("c-{i}"), 4);
-        }
-        assert_eq!(runtime.cancelled.len(), 4);
-        assert!(runtime.cancelled.contains("c-9"));
-        assert!(!runtime.cancelled.contains("c-0"));
-    }
-
-    #[test]
-    fn cleanup_orphaned_plan_dirs_removes_stale_entries() {
-        let base =
-            std::env::temp_dir().join(format!("coucou-mail-plans-test-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&base);
-        let child = base.join("orphan-1");
-        std::fs::create_dir_all(&child).unwrap();
-        std::fs::write(child.join("a.pdf"), b"pdf").unwrap();
-
-        assert_eq!(
-            cleanup_orphaned_plan_dirs(&base, Duration::from_secs(3600)),
-            0,
-            "fresh directories must be kept"
-        );
-        assert!(child.exists());
-
-        assert_eq!(
-            cleanup_orphaned_plan_dirs(&base, Duration::ZERO),
-            1,
-            "entries older than max_age must be removed"
-        );
-        assert!(!child.exists());
-
-        let _ = std::fs::remove_dir_all(&base);
     }
 
     fn synthetic_message(idx: usize, unread: bool, flagged: bool) -> Message {
@@ -3856,26 +2846,6 @@ mod tests {
             assert_eq!(m.id(), format!("S1/E{i}"));
             assert_eq!(*lim, 4000);
         }
-
-        // decorate selection (3000 for named, 300 for i < 8 not named, skipped otherwise)
-        let named: HashSet<usize> = [2, 12].into_iter().collect();
-        let dec_reqs = decorate_detail_requests(&msgs, &named);
-        let dec_ids: Vec<(String, usize)> =
-            dec_reqs.iter().map(|(m, lim)| (m.id(), *lim)).collect();
-        assert_eq!(
-            dec_ids,
-            vec![
-                ("S1/E0".to_string(), 300),
-                ("S1/E1".to_string(), 300),
-                ("S1/E2".to_string(), 3000),
-                ("S1/E3".to_string(), 300),
-                ("S1/E4".to_string(), 300),
-                ("S1/E5".to_string(), 300),
-                ("S1/E6".to_string(), 300),
-                ("S1/E7".to_string(), 300),
-                ("S1/E12".to_string(), 3000),
-            ]
-        );
     }
 
     #[tokio::test]

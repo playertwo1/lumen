@@ -573,13 +573,7 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
     [],
     `Read-only scrollable containers missing scrollableRegion():\n  - ${missing.join("\n  - ")}`,
   );
-  for (const cls of [
-    "pn-cotas",
-    "plan-rows",
-    "pn-rows",
-    "notes-items",
-    "kb-clean-rows",
-  ]) {
+  for (const cls of ["pn-cotas", "pn-rows", "notes-items", "kb-clean-rows"]) {
     assert.ok(
       scrollableRegionClasses.has(cls),
       `expected .${cls} to be wrapped with scrollableRegion()`,
@@ -588,7 +582,6 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
 
   // Per-call-site guard: bounded scrollable lists must not have unwrapped h("div", { class: ... }) sites.
   const perSiteChecked = [
-    { rel: "views/mailplan.ts", cls: "plan-rows" },
     { rel: "painel/aba-github.ts", cls: "pn-rows" },
     { rel: "hub/pages/notes.ts", cls: "notes-items" },
     { rel: "hub/pages/kanban.ts", cls: "kb-clean-rows" },
