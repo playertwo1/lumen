@@ -1010,6 +1010,51 @@ test("hub.css inherits visibility on .hub-section.open .hub-section-body", () =>
   assert.doesNotMatch(match[1], /\bvisibility\s*:\s*visible\s*;/);
 });
 
+test("hub.css uses a linear-gradient sweep on .hub-item.on and logical RTL properties on .hub-panel", () => {
+  const css = readFileSync(
+    new URL("../src/hub/hub.css", import.meta.url),
+    "utf8",
+  );
+
+  const navOnMatch = css.match(
+    /\.hub-item\.on,\s*\.hub-item\.on:hover:not\(:disabled\)\s*\{([^}]*)\}/,
+  );
+  assert.ok(
+    navOnMatch,
+    "expected .hub-item.on, .hub-item.on:hover:not(:disabled) rule in hub.css",
+  );
+  const navOnBody = navOnMatch[1];
+  assert.match(
+    navOnBody,
+    /\bbackground-image\s*:\s*linear-gradient\([\s\S]*?rgba\([\s\S]*?\)\s*,\s*rgba\([\s\S]*?\)\s*\)\s*;/,
+  );
+  assert.match(navOnBody, /\bbackground-color\s*:\s*transparent\s*;/);
+  assert.match(navOnBody, /\bbackground-repeat\s*:\s*no-repeat\s*;/);
+  assert.match(navOnBody, /\bbackground-size\s*:\s*100%\s+100%\s*;/);
+  assert.match(navOnBody, /\bbackground-position\s*:\s*left\s*;/);
+  assert.doesNotMatch(navOnBody, /#[0-9a-f]{3,8}\b/i);
+
+  const navRtlMatch = css.match(
+    /\[dir="rtl"\]\s+\.hub-item\.on,\s*\[data-dir="rtl"\]\s+\.hub-item\.on,\s*\[dir="rtl"\]\s+\.hub-item\.on:hover:not\(:disabled\),\s*\[data-dir="rtl"\]\s+\.hub-item\.on:hover:not\(:disabled\)\s*\{([^}]*)\}/,
+  );
+  assert.ok(navRtlMatch, "expected RTL .hub-item.on and hover rule in hub.css");
+  assert.match(navRtlMatch[1], /\bbackground-position\s*:\s*right\s*;/);
+
+  const panelMatch = css.match(/(?:^|\n)\.hub-panel\s*\{([^}]*)\}/);
+  assert.ok(panelMatch, "expected top-level .hub-panel rule in hub.css");
+  const panelBody = panelMatch[1];
+  assert.match(
+    panelBody,
+    /\bborder-inline-start\s*:\s*1px\s+solid\s+var\(--hub-line\)\s*;/,
+  );
+  assert.match(panelBody, /\bborder-start-start-radius\s*:\s*22px\s*;/);
+  assert.match(panelBody, /\bborder-end-start-radius\s*:\s*22px\s*;/);
+  assert.match(panelBody, /\bborder-start-end-radius\s*:\s*0\s*;/);
+  assert.match(panelBody, /\bborder-end-end-radius\s*:\s*0\s*;/);
+  assert.doesNotMatch(panelBody, /\bborder-left\s*:/);
+  assert.doesNotMatch(panelBody, /\bborder-radius\s*:/);
+});
+
 test("command palette keyboard navigation executes actions, copies snippets with announcement, and deep-links tasks/notes", async () => {
   setLanguage("pt-BR");
   const originalInvoke = internals.invoke;
