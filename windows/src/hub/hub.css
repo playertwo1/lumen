@@ -524,7 +524,14 @@ button.hub-palette-trigger:hover {
 
 .hub-item.on,
 .hub-item.on:hover:not(:disabled) {
-  background: rgba(243, 238, 230, 0.09);
+  background-color: transparent;
+  background-image: linear-gradient(
+    rgba(243, 238, 230, 0.09),
+    rgba(243, 238, 230, 0.09)
+  );
+  background-repeat: no-repeat;
+  background-size: 100% 100%;
+  background-position: left;
   color: var(--hub-text);
   font-weight: 600;
 }
@@ -534,7 +541,9 @@ button.hub-palette-trigger:hover {
 }
 
 [dir="rtl"] .hub-item.on,
-[data-dir="rtl"] .hub-item.on {
+[data-dir="rtl"] .hub-item.on,
+[dir="rtl"] .hub-item.on:hover:not(:disabled),
+[data-dir="rtl"] .hub-item.on:hover:not(:disabled) {
   background-position: right;
 }
 
@@ -734,10 +743,13 @@ button.hub-icon:focus-visible,
   flex: 1 1 auto;
   min-width: 0;
   margin: 0;
-  border-radius: 22px 0 0 22px;
+  border-start-start-radius: 22px;
+  border-end-start-radius: 22px;
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
   background: var(--hub-panel);
   border: 0;
-  border-left: 1px solid var(--hub-line);
+  border-inline-start: 1px solid var(--hub-line);
   overflow: hidden;
   display: flex;
   flex-direction: column;
