@@ -48,34 +48,15 @@ const {
 } = await import("../src/views/dom.ts");
 const { setLanguage, t, tl } = await import("../src/i18n/i18n.ts");
 const { buildViews } = await import("../src/views/views.ts");
-const buildPrompt = () => ({
-  el: document.createElement("div"),
-  sync() {},
-});
 const { attachPicker } = await import("../src/views/attach.ts");
 const { buildTaskCaptureView } = await import("../src/views/tasks.ts");
 const { dictateButton } = await import("../src/views/dictate.ts");
 const { buildAgendaView } = await import("../src/views/agenda-ilha.ts");
-const buildSpotifyCard = () => ({
-  el: document.createElement("div"),
-  sync() {},
-});
 const { CompanionActionPopover } = await import(
   "../src/views/companion-popover.ts"
 );
-const buildAvisosWindowsCard = () => ({
-  el: document.createElement("div"),
-  sync() {},
-});
 const { createClockPopover } = await import("../src/hub/schedule-picker.ts");
 const { State, DEFAULT_SETTINGS } = await import("../src/core/state.ts");
-const Spotify = { state: { running: false, playing: false, track: null } };
-const AvisosWindows = {
-  resumo: null,
-  notices: [],
-  enabled: false,
-  access: "unavailable",
-};
 const { IlhaInfo } = await import("../src/core/ilha-info.ts");
 
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -335,35 +316,7 @@ test("views.ts buildQuestion syncs aria-pressed on multi-select options and nati
   assert.equal(doneAfter.classList.contains("off"), false);
 });
 
-test.skip("chat.ts modelBtn and attach.ts sync aria-expanded and aria-controls on open, close, and Escape", () => {
-  // 1. chat.ts modelBtn
-  const chat = buildPrompt(() => {});
-  const modelBtn = chat.el.querySelector(".model-btn");
-  const pickerEl = chat.el.querySelector(".picker");
-  const chatInput = chat.el.querySelector(".chat-input");
-  assert.equal(modelBtn.getAttribute("type"), "button");
-  assert.equal(modelBtn.getAttribute("aria-expanded"), "false");
-  assert.ok(pickerEl.id);
-  assert.equal(modelBtn.getAttribute("aria-controls"), pickerEl.id);
-
-  modelBtn.fire("click");
-  assert.equal(modelBtn.getAttribute("aria-expanded"), "true");
-  assert.equal(modelBtn.classList.contains("open"), true);
-
-  // Provider chips expose aria-pressed
-  const chips = pickerEl.find(".picker-chip");
-  assert.ok(chips.length > 0);
-  assert.ok(
-    chips.some((c) => c.getAttribute("aria-pressed") === "true"),
-    "active provider chip has aria-pressed='true'",
-  );
-
-  // Escape closes picker and resets aria-expanded
-  chatInput.fire("keydown", { key: "Escape" });
-  assert.equal(modelBtn.getAttribute("aria-expanded"), "false");
-  assert.equal(modelBtn.classList.contains("open"), false);
-
-  // 2. attach.ts
+test("attach.ts syncs aria-expanded and aria-controls on open, close, and Escape", () => {
   const attach = attachPicker(() => {});
   assert.equal(attach.button.getAttribute("aria-expanded"), "false");
   assert.ok(attach.menu.id);
@@ -378,7 +331,7 @@ test.skip("chat.ts modelBtn and attach.ts sync aria-expanded and aria-controls o
   assert.equal(attach.menu.hidden, true);
 });
 
-test.skip("tasks.ts, dictate.ts, agenda-ilha.ts, spotify.ts, avisos-windows.ts, companion-popover.ts, and schedule-picker.ts expose ARIA state and Label in Name", async () => {
+test("tasks.ts, dictate.ts, agenda-ilha.ts, companion-popover.ts, and schedule-picker.ts expose ARIA state and Label in Name", async () => {
   // 1. tasks.ts: micBtn aria-pressed + proposeBtn Label in Name
   const taskView = buildTaskCaptureView({
     collapse: () => {},
@@ -417,67 +370,7 @@ test.skip("tasks.ts, dictate.ts, agenda-ilha.ts, spotify.ts, avisos-windows.ts, 
   assert.equal(dayBtnsAfter[0].getAttribute("aria-pressed"), "true");
   assert.equal(dayBtnsAfter[0].classList.contains("sel"), true);
 
-  // 4. spotify.ts: shuffle & repeat have type="button", localized aria-label without on/off, aria-pressed synced
-  const spotCard = buildSpotifyCard();
-  Spotify.state = {
-    installed: true,
-    running: true,
-    playing: true,
-    shuffle: true,
-    repeat: false,
-    volume: 60,
-    position: 10,
-    positionAt: Date.now(),
-    track: {
-      id: "spotify:track:1",
-      title: "Track",
-      artist: "Artist",
-      album: "Album",
-      duration: 180,
-      artworkUrl: null,
-    },
-  };
-  spotCard.sync();
-  const [shuffle, , , , repeat] =
-    spotCard.el.querySelector(".np-buttons").children;
-  assert.equal(shuffle.getAttribute("type"), "button");
-  assert.equal(shuffle.getAttribute("aria-label"), t("Shuffle"));
-  assert.equal(shuffle.getAttribute("aria-pressed"), "true");
-  assert.equal(repeat.getAttribute("type"), "button");
-  assert.equal(repeat.getAttribute("aria-label"), t("Repeat"));
-  assert.equal(repeat.getAttribute("aria-pressed"), "false");
-
-  // 5. avisos-windows.ts: .av-copy keeps visible label as accessible name in both states
-  const avCard = buildAvisosWindowsCard({
-    openSettingsWindow: () => {},
-  });
-  AvisosWindows.view = {
-    enabled: true,
-    access: "allowed",
-    notices: [
-      {
-        id: "n1",
-        appName: "Banco Exemplo",
-        appId: "Banco",
-        title: "Código",
-        body: "Seu código de verificação é 123456",
-        at: Date.now(),
-      },
-    ],
-  };
-  avCard.sync();
-  const copyBtn = avCard.el.querySelector(".av-copy");
-  assert.ok(copyBtn);
-  assert.equal(copyBtn.getAttribute("aria-label"), null);
-  assert.equal(copyBtn.textContent, "Copiar código");
-  const copyDescId = copyBtn.getAttribute("aria-describedby");
-  assert.ok(copyDescId);
-  assert.match(
-    avCard.el.querySelector(`#${copyDescId}`)?.textContent ?? "",
-    /Banco Exemplo/,
-  );
-
-  // 6. companion-popover.ts: desktop corners use describeControl instead of overriding aria-label
+  // 4. companion-popover.ts: desktop corners use describeControl instead of overriding aria-label
   const deskPop = new CompanionActionPopover({
     actions: [],
     desktopCorners: { onSelect: () => {} },

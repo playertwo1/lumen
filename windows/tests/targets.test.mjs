@@ -33,27 +33,13 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     ".icon-btn::before",
     ".diff-head .icon-btn::before",
     ".switch::before",
-    ".np-icon::before",
-    ".np-play::before",
     ".link-btn::before",
     "#compact-plan::before",
-    ".mochi-pause-btn::before",
-    ".mochi-cancel-btn::before",
     ".model-btn::before",
-    ".chat-action-btn::before",
-    ".chat-history-btn::before",
-    ".chat-new-btn::before",
-    ".chat-history-new::before",
-    ".chat-history-close::before",
-    ".chat-history-action-btn::before",
   ]) {
     assert.ok(css.includes(sel), `style.css should expand ${sel}`);
   }
-  for (const dup of [
-    ".np-pill-btn::before",
-    ".wa-send::before",
-    ".np-bar::before",
-  ]) {
+  for (const dup of [".wa-send::before"]) {
     assert.ok(
       !css.includes(dup),
       `style.css should not duplicate ${dup}; use shared .hit-target`,
@@ -69,23 +55,11 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
   const focusOutlineBlock = focusOutlineBlockMatch[0];
   for (const sel of [
     ".header-actions button:focus-visible",
-    ".np-pill-btn:focus-visible",
     ".wa-send:focus-visible",
     ".mail-icon:focus-visible",
-    ".cb-preview-close:focus-visible",
-    ".cb-limit-btn:focus-visible",
     ".link-btn:focus-visible",
     "#compact-plan:focus-visible",
-    ".mochi-pause-btn:focus-visible",
-    ".mochi-cancel-btn:focus-visible",
     ".model-btn:focus-visible",
-    ".chat-action-btn:focus-visible",
-    ".chat-history-btn:focus-visible",
-    ".chat-new-btn:focus-visible",
-    ".chat-history-new:focus-visible",
-    ".chat-history-close:focus-visible",
-    ".chat-history-action-btn:focus-visible",
-    ".chat-history-item-btn:focus-visible",
   ]) {
     assert.ok(
       focusOutlineBlock.includes(sel),
@@ -108,11 +82,6 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     /\.wa-reply\s*\{[^}]*gap:\s*6px;[^}]*padding:\s*4px\s+8px/s,
   );
   assert.match(css, /\.int-head\s*\{[^}]*gap:\s*6px;/s);
-  assert.match(css, /\.cb-preview-head\s*\{[^}]*gap:\s*8px;/s);
-  assert.match(
-    css,
-    /\.cb-limit-group\s*\{[^}]*gap:\s*3px;[^}]*padding:\s*2px;/s,
-  );
   assert.match(
     css,
     /\.tab\s*\{[^}]*min-height:\s*var\(--target-min\)/s,
@@ -153,7 +122,6 @@ test("Island controls expand via ::before, range sliders are 24px tall, and tigh
     css,
     /input\[type="range"\]::-webkit-slider-runnable-track\s*\{[^}]*height:\s*3px/s,
   );
-  assert.match(css, /\.np-pill-controls\s*\{[^}]*gap:\s*4px/s);
   assert.match(css, /\.ag-day-btn\s*\{[^}]*min-height:\s*var\(--target-min\)/s);
   assert.match(
     css,

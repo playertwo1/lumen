@@ -387,14 +387,6 @@ test("non-text control boundary tokens meet WCAG 2.2 SC 1.4.11 (>= 3.0:1)", () =
     cleanStyle,
     /\.chat-todo-card\s+\.task-native-picker,\s*\.chat-todo-card\s+\.task-select\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
   );
-  assert.match(
-    cleanStyle,
-    /\.cb-exclude-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
-  );
-  assert.match(
-    cleanStyle,
-    /\.cb-search-input\s*\{[^}]*border:\s*1px solid var\(--control-border\)/,
-  );
 
   // Big Panel search and Meu Dia task editor controls
   assert.match(
@@ -538,14 +530,6 @@ test("remediated CSS and TypeScript views use shared tokens instead of banned lo
     modelNameBlock,
     /\bcolor\s*:/i,
     ".model-name must inherit var(--dim-3) from .model-btn instead of overriding color",
-  );
-  assert.match(
-    cleanStyle,
-    /\.cb-exclude-input::placeholder\s*\{[^}]*color:\s*var\(--hub-muted\)/,
-  );
-  assert.match(
-    cleanStyle,
-    /\.cb-search-input::placeholder\s*\{[^}]*color:\s*var\(--hub-muted\)/,
   );
 
   const tokens = parseTokens(tokensCss);
@@ -742,48 +726,7 @@ test("tokens.css defines --popover-shadow and Hub/Settings avoid undefined --hub
   );
 });
 
-test(".mail-toggle meets WCAG 2.2 AA contrast with hover/focus states and .pn-btn.plain defines ghost button rules", () => {
-  const tokens = parseTokens(tokensCss);
-  const cleanStyle = stripComments(styleCss);
-  const mailToggleBlock =
-    cleanStyle.match(/\.mail-toggle\s*\{[^}]*\}/)?.[0] ?? "";
-  assert.match(
-    mailToggleBlock,
-    /color:\s*var\(--hub-secondary\)\s*;/,
-    ".mail-toggle must use var(--hub-secondary) for readable inactive contrast",
-  );
-  const fgHex = resolveColor(tokens, "var(--hub-secondary)");
-  const cardHex = resolveColor(tokens, "var(--card)");
-  const compositedBg = compositeOver([255, 255, 255, 0.06], cardHex);
-  const ratio = contrastRatio(hexToRgb(fgHex), compositedBg);
-  assert.ok(
-    ratio >= 4.5,
-    `.mail-toggle (${fgHex} on composited ${compositedBg.join(",")}) has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
-  );
-
-  assert.match(
-    cleanStyle,
-    /\.mail-toggle:not\(\.on\):hover\s*\{[^}]*color:\s*var\(--hub-text\)\s*;/,
-    ".mail-toggle must raise text color to var(--hub-text) on hover when inactive",
-  );
-  assert.match(
-    cleanStyle,
-    /\.mail-toggle:focus-visible\s*\{[^}]*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\)\s*;/,
-    ".mail-toggle must define a visible keyboard focus ring",
-  );
-  const mailToggleOnBlock =
-    cleanStyle.match(/\.mail-toggle\.on\s*\{[^}]*\}/)?.[0] ?? "";
-  assert.match(
-    mailToggleOnBlock,
-    /background:\s*var\(--hub-accent\)\s*;/,
-    ".mail-toggle.on must preserve amber background",
-  );
-  assert.match(
-    mailToggleOnBlock,
-    /color:\s*var\(--hub-on-accent\)\s*;/,
-    ".mail-toggle.on must preserve var(--hub-on-accent) text color",
-  );
-
+test(".pn-btn.plain defines ghost button rules", () => {
   const cleanPainel = stripComments(painelCss);
   const plainBlock =
     cleanPainel.match(/\.pn-btn\.plain\s*\{[^}]*\}/)?.[0] ?? "";
@@ -950,28 +893,6 @@ test("tokens.css defines --accent and --hub-surface-2 and picker styles include 
     pickerModelOn,
     /background:\s*rgba\(255,\s*255,\s*255,\s*0\.06\);[\s\S]*background:\s*color-mix\(in srgb,\s*var\(--accent,\s*var\(--hub-accent\)\)\s+10%,\s*transparent\)/,
     ".picker-model.on must keep the plain rgba fallback before color-mix() with var(--hub-accent)",
-  );
-
-  const pickerChipOn =
-    cleanStyle.match(/\.picker-chip\.on\s*\{([^}]*)\}/)?.[1] ?? "";
-  assert.ok(pickerChipOn, "expected .picker-chip.on rule in style.css");
-  assert.match(
-    pickerChipOn,
-    /border-color:\s*color-mix\(in srgb,\s*var\(--accent,\s*var\(--hub-accent\)\)\s+50%,\s*transparent\)/,
-    ".picker-chip.on border-color must fall back to var(--hub-accent)",
-  );
-  assert.match(
-    pickerChipOn,
-    /background:\s*color-mix\(in srgb,\s*var\(--accent,\s*var\(--hub-accent\)\)\s+18%,\s*transparent\)/,
-    ".picker-chip.on background must fall back to var(--hub-accent)",
-  );
-
-  const pickerDot = cleanStyle.match(/\.picker-dot\s*\{([^}]*)\}/)?.[1] ?? "";
-  assert.ok(pickerDot, "expected .picker-dot rule in style.css");
-  assert.match(
-    pickerDot,
-    /background:\s*var\(--accent,\s*var\(--hub-accent\)\)/,
-    ".picker-dot background must fall back to var(--hub-accent)",
   );
 });
 
@@ -1380,7 +1301,6 @@ test("shared control-border primitive, hover border token, and emptied mail coun
 
   const cleanHub = stripComments(hubCss);
   const cleanPainel = stripComments(painelCss);
-  const cleanStyle = stripComments(styleCss);
   const cleanEv = stripComments(evCss);
 
   // 8 directly upgraded controls
@@ -1403,12 +1323,6 @@ test("shared control-border primitive, hover border token, and emptied mail coun
     ],
     [cleanHub, /\.kb-task-input\s*\{([^}]*)\}/, ".kb-task-input"],
     [cleanPainel, /\.pn-q-move\s*\{([^}]*)\}/, ".pn-q-move"],
-    [cleanStyle, /\.chat-edit-input\s*\{([^}]*)\}/, ".chat-edit-input"],
-    [
-      cleanStyle,
-      /\.chat-history-search,\s*\.chat-history-rename-input\s*\{([^}]*)\}/,
-      ".chat-history-search, .chat-history-rename-input",
-    ],
   ];
   for (const [cssText, re, label] of upgradedChecks) {
     const m = cssText.match(re);

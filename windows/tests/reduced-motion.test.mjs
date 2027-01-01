@@ -600,17 +600,6 @@ test("style.css @media (prefers-reduced-motion: reduce) removes scale transforms
   assert.match(chipBody, /transform:\s*none/);
   assert.doesNotMatch(chipBody, /transition:[^;]*\btransform\b/);
 
-  assert.doesNotMatch(ruleBody(".np-pill-btn"), /\btransform\b/);
-  assert.match(ruleBody(".np-pill-btn:hover"), /transform:\s*none/);
-
-  const npIconPlay = ruleBody(".np-icon,\n  .np-play");
-  assert.doesNotMatch(npIconPlay, /\btransform\b/);
-  assert.match(npIconPlay, /filter/);
-  assert.match(
-    ruleBody(".np-icon:active,\n  .np-play:active"),
-    /transform:\s*none/,
-  );
-
   const compactPlan = ruleBody("#compact-plan");
   assert.doesNotMatch(compactPlan, /\bright\b/);
   assert.match(compactPlan, /\bopacity\b/);

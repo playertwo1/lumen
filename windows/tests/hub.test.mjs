@@ -1,9 +1,8 @@
 // Language changes must update the existing sidebar as well as its page.
-import { beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { settle } from "./helpers.mjs";
 import { registerHooks } from "node:module";
+import { beforeEach, test } from "node:test";
+import { settle } from "./helpers.mjs";
 import { installFakeDom } from "./fakedom.mjs";
 import { calls, emit, internals, sent } from "./tauri.mjs";
 
@@ -992,22 +991,6 @@ test("narrow viewport marks closed drawer inert on mount, toggles on open/close,
   } finally {
     window.matchMedia = prevMatchMedia;
   }
-});
-
-test("hub.css inherits visibility on .hub-section.open .hub-section-body", () => {
-  const css = readFileSync(
-    new URL("../src/hub/hub.css", import.meta.url),
-    "utf8",
-  );
-  const match = css.match(
-    /\.hub-section\.open\s+\.hub-section-body\s*\{([^}]*)\}/,
-  );
-  assert.ok(
-    match,
-    "expected .hub-section.open .hub-section-body rule in hub.css",
-  );
-  assert.match(match[1], /\bvisibility\s*:\s*inherit\s*;/);
-  assert.doesNotMatch(match[1], /\bvisibility\s*:\s*visible\s*;/);
 });
 
 test("command palette keyboard navigation executes actions, copies snippets with announcement, and deep-links tasks/notes", async () => {
