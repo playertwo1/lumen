@@ -2451,7 +2451,7 @@ test(".hub-subnav preserves native <nav> landmark without tabindex=0 and hub.css
     const css = readFileSync(
       new URL("../src/hub/hub.css", import.meta.url),
       "utf8",
-    );
+    ).replace(/\r\n/g, "\n");
     const mediaStart = css.indexOf(
       "@media (max-width: 720px) {\n  .hub-topbar",
     );
