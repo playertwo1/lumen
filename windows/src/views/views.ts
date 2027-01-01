@@ -16,6 +16,7 @@ import type { PainelArea } from "../core/painel";
 import { pillDefinition, sessionSubtitle } from "../core/pills";
 import { type AgentTask, State } from "../core/state";
 import { WHATSAPP_ID } from "../core/whatsapp";
+import type { PageId } from "../hub/shell";
 import { language, type Msg, N_, t, tl } from "../i18n/runtime";
 import {
   alternarConcentracao,
@@ -80,7 +81,7 @@ export interface ViewActions {
   toggleSound(): void;
   setVolume(v: number): void;
   setAutoClose(seconds: number): void;
-  openSettingsWindow(page?: string): void;
+  openSettingsWindow(page?: PageId): void;
   blip(): void;
   /** The island takes the keyboard (a text field in a card) or gives it back. */
   keyboard(on: boolean): void;

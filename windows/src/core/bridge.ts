@@ -5,6 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { emit, emitTo, listen } from "@tauri-apps/api/event";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import type { PageId } from "../hub/shell";
 import type { RecapHistory, RecapPrefs } from "../recap/summary";
 import { type AgentUsageSnapshot, syntheticAgentUsage } from "./agent-usage";
 import type { EstadoSilencio } from "./atencao";
@@ -521,7 +522,7 @@ export const Bridge = {
     path: string | null,
   ) => call<boolean>("open_focus_target", { pillId, sessionId, path }),
 
-  openSettingsWindow: (page?: string) =>
+  openSettingsWindow: (page?: PageId) =>
     call<void>("open_settings_window", page ? { page } : undefined),
   takePendingHubPage: () => call<string | null>("take_pending_hub_page"),
 

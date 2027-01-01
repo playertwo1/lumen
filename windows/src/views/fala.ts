@@ -163,20 +163,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
           return;
         }
         Falas.registrarResultado("clicou");
-        dispatchPreparedActionRoute(result.nextRoute, {
-          kanban: () => actions.openPainelAt("whatsapp"),
-          tasks: () => actions.openPainelAt("dia"),
-          agenda: () => actions.setView("agenda"),
-          vigia: () => {
-            actions.openSettingsWindow("avisos");
-            actions.collapse();
-          },
-          integrations: () => {
-            actions.openSettingsWindow("integrations");
-            actions.collapse();
-          },
-          fallback: () => actions.collapse(),
-        });
+        routePreparedAction(result.nextRoute);
       });
       return;
     }
@@ -204,6 +191,23 @@ export function buildFalaView(actions: ViewActions): ViewHost {
   }
 
   let confirming = false;
+
+  function routePreparedAction(nextRoute: string | null | undefined) {
+    dispatchPreparedActionRoute(nextRoute, {
+      kanban: () => actions.openPainelAt("whatsapp"),
+      tasks: () => actions.openPainelAt("dia"),
+      agenda: () => actions.setView("agenda"),
+      vigia: () => {
+        actions.openSettingsWindow("avisos");
+        actions.collapse();
+      },
+      integrations: () => {
+        actions.openSettingsWindow("integrations");
+        actions.collapse();
+      },
+      fallback: () => actions.collapse(),
+    });
+  }
 
   function runPreparedConfirm(
     actionId: string | undefined,
@@ -233,20 +237,7 @@ export function buildFalaView(actions: ViewActions): ViewHost {
         return;
       }
       Falas.registrarResultado("clicou");
-      dispatchPreparedActionRoute(result.nextRoute, {
-        kanban: () => actions.openPainelAt("whatsapp"),
-        tasks: () => actions.openPainelAt("dia"),
-        agenda: () => actions.setView("agenda"),
-        vigia: () => {
-          actions.openSettingsWindow("vigia");
-          actions.collapse();
-        },
-        integrations: () => {
-          actions.openSettingsWindow("integrations");
-          actions.collapse();
-        },
-        fallback: () => actions.collapse(),
-      });
+      routePreparedAction(result.nextRoute);
     });
   }
 
@@ -335,7 +326,9 @@ export function buildFalaView(actions: ViewActions): ViewHost {
               "data-focus-key": `fala:prepared:confirm:${item.id}`,
               text: confirmText,
             }) as HTMLButtonElement;
-            confirmBtn.onclick = () => runPreparedConfirm(item.id, confirmBtn);
+            confirmBtn.addEventListener("click", () =>
+              runPreparedConfirm(item.id, confirmBtn),
+            );
             const dismissBtn = h("button", {
               type: "button",
               class: "btn secondary",

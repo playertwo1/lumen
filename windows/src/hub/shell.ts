@@ -230,6 +230,40 @@ const ALL = [
   ...ONBOARDING_PAGES,
 ];
 
+const HUB_PAGE_ALIASES: Record<string, PageId> = {
+  settings: "flowsettings",
+  mail: "mailOverview",
+  vigia: "avisos",
+};
+
+/** Resolves a Hub page ID (including legacy aliases) to a valid `PageId`, or `null` if unknown. */
+export function resolveHubPageId(raw: string): PageId | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const mapped = Object.hasOwn(HUB_PAGE_ALIASES, trimmed)
+    ? HUB_PAGE_ALIASES[trimmed]
+    : trimmed;
+  return ALL.some((p) => p.id === mapped) ? (mapped as PageId) : null;
+}
+
+function warnUnknownHubPage(raw: string, source: "pending" | "event") {
+  const line = `[hub] unknown page id ignored (${source}): ${raw.trim()}`;
+  try {
+    console.warn(line);
+  } catch {
+    // Ignore environments without a working console.
+  }
+  try {
+    const pending = Bridge.log(line);
+    if (pending && typeof pending.catch === "function") {
+      void pending.catch(() => {});
+    }
+  } catch {
+    // Logging must never break navigation.
+  }
+}
+
 export type PrimaryNavId =
   | "hoje"
   | "whatsapp"
@@ -1918,11 +1952,11 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   drawStatus();
   const pendingPage = await Bridge.takePendingHubPage().catch(() => null);
   if (typeof pendingPage === "string" && pendingPage.trim() !== "") {
-    const mapped = (
-      pendingPage === "settings" ? "flowsettings" : pendingPage
-    ) as PageId;
-    if (ALL.some((p) => p.id === mapped)) {
+    const mapped = resolveHubPageId(pendingPage);
+    if (mapped) {
       current = mapped;
+    } else {
+      warnUnknownHubPage(pendingPage, "pending");
     }
   }
   await show(current);
@@ -1952,8 +1986,13 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     void refreshCounters();
   });
   void onEvent<string>("hub-page", (page) => {
-    const id = (page === "settings" ? "flowsettings" : page) as PageId;
-    if (ALL.some((p) => p.id === id)) void show(id);
+    if (typeof page !== "string" || page.trim() === "") return;
+    const id = resolveHubPageId(page);
+    if (id) {
+      void show(id);
+    } else {
+      warnUnknownHubPage(page, "event");
+    }
   });
   void onEvent<string>("promise-focus", (id) => {
     if (typeof id === "string" && id.trim() !== "") {

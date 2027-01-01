@@ -2751,3 +2751,70 @@ test("avisosPage permite dispensar cartão falho sem token, exibe recibo e remov
   );
   assert.match(page.textContent, /Dispensado\. Nada foi executado\./);
 });
+
+test("Island Fala runPreparedConfirm (múltiplas ações) roteia nextRoute vigia para avisos e recolhe", async () => {
+  const { buildFalaView } = await import("../src/views/fala.ts");
+  const { Falas } = await import("../src/core/bom-dia.ts");
+
+  const collapsed = [];
+  const openedSettings = [];
+  const confirmedIds = [];
+  const view = buildFalaView({
+    collapse: () => collapsed.push(true),
+    setView: () => {},
+    openPainelAt: () => {},
+    openSettingsWindow: (page) => openedSettings.push(page),
+  });
+  root().append(view.el);
+
+  const savedCurrent = Falas.current;
+  const savedVersion = Falas.version;
+  const savedConfirmar = Falas.confirmarAcao;
+  try {
+    Falas.current = {
+      kind: "bomDia",
+      title: "Bom dia!",
+      lines: ["2 itens prontos."],
+      actions: ["confirmarAcao", "depois"],
+      preparedActions: [
+        {
+          id: "pa-multi-1",
+          decisionToken: "tok-multi-1",
+          title: "Revisar aviso do vigia",
+          actionLabel: "Revisar aviso",
+        },
+        {
+          id: "pa-multi-2",
+          decisionToken: "tok-multi-2",
+          title: "Segunda ação pronta",
+          actionLabel: "Abrir segunda",
+        },
+      ],
+    };
+    Falas.version = savedVersion + 1;
+    view.sync();
+
+    Falas.confirmarAcao = async (actionId) => {
+      confirmedIds.push(actionId);
+      return { ok: true, nextRoute: "vigia" };
+    };
+
+    const confirmBtn = view.el.querySelector(
+      '[data-focus-key="fala:prepared:confirm:pa-multi-1"]',
+    );
+    assert.ok(
+      confirmBtn,
+      "botão de confirmação da ação preparada deve existir",
+    );
+    confirmBtn.fire("click");
+    await flush();
+
+    assert.deepEqual(confirmedIds, ["pa-multi-1"]);
+    assert.deepEqual(openedSettings, ["avisos"]);
+    assert.equal(collapsed.length, 1);
+  } finally {
+    Falas.current = savedCurrent;
+    Falas.version = savedVersion;
+    Falas.confirmarAcao = savedConfirmar;
+  }
+});

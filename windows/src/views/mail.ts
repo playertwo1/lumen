@@ -260,7 +260,7 @@ export function buildMailCard(host: MailCardHost): MailCard {
           class: "link-btn accent",
           title: "A triagem completa, com apagar em lote",
           text: "Abrir no Hub",
-          onclick: () => void Bridge.openSettingsWindow("mail"),
+          onclick: () => void Bridge.openSettingsWindow("mailOverview"),
         }),
         backToList("mail:triage"),
       ),

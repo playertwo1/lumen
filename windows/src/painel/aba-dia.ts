@@ -6,6 +6,7 @@
 // Quem decide o que cada bloco mostra é src/core/aba-dia.ts; aqui só se desenha, com textContent. Nada é
 // gravado daqui: cada clique chama o que o painel passa (os comandos ficam em painel.ts).
 
+import type { PageId } from "../hub/shell";
 import {
   armedActionButton,
   h,
@@ -175,7 +176,7 @@ export interface PropostaOpts {
 }
 
 /** Abre uma página do Hub em Ajustes (os ids estão em src/hub/shell.ts). */
-function openPage(page: string) {
+function openPage(page: PageId) {
   void Bridge.openSettingsWindow(page);
 }
 
