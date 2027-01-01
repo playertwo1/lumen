@@ -100,13 +100,13 @@ test("error view shows Integration label and generic title for service pills and
   const views = buildViews(actions, () => {});
   const errorView = views.get("error");
 
-  // Active service pill (source: "n8n")
+  // Active service pill (source: "integration")
   State.tasks = [
     {
       id: "integration_github",
       name: "GitHub",
       color: "#F4505E",
-      source: "n8n",
+      source: "integration",
       status: "error",
       steps: ["Webhook 504"],
       finalLine: "",
@@ -128,18 +128,17 @@ test("error view shows Integration label and generic title for service pills and
   assert.match(regions.assertive.textContent, /GitHub/);
   assert.match(regions.assertive.textContent, new RegExp(t("Integration")));
   assert.match(regions.assertive.textContent, /Webhook 504/);
-  assert.doesNotMatch(regions.assertive.textContent, /\bn8n\b/i);
 
   secondary.fire("click");
   assert.deepEqual(events, ["collapse"]);
 
-  // AI-chat pill (source: "n8n")
+  // AI-chat pill (source: "integration")
   State.tasks = [
     {
       id: "ai_openai",
       name: "OpenAI",
       color: "#10A37F",
-      source: "n8n",
+      source: "integration",
       status: "error",
       steps: ["Rate limit exceeded"],
       finalLine: "",
@@ -161,7 +160,6 @@ test("error view shows Integration label and generic title for service pills and
   assert.match(regions.assertive.textContent, /OpenAI/);
   assert.match(regions.assertive.textContent, new RegExp(t("Chat")));
   assert.match(regions.assertive.textContent, /Rate limit exceeded/);
-  assert.doesNotMatch(regions.assertive.textContent, /\bn8n\b/i);
 
   // Unknown non-agent task ID falls back to Integration label.
   State.tasks = [
@@ -169,7 +167,7 @@ test("error view shows Integration label and generic title for service pills and
       id: "custom_unknown",
       name: "Custom",
       color: "#F4505E",
-      source: "n8n",
+      source: "integration",
       status: "error",
       steps: ["Connection reset"],
       finalLine: "",
@@ -183,7 +181,6 @@ test("error view shows Integration label and generic title for service pills and
     `Custom${t("Integration")}`,
   );
   assert.equal(primary.style.display, "none");
-  assert.doesNotMatch(regions.assertive.textContent, /\bn8n\b/i);
 
   // null task keeps Claude Code fallback label and hides primary button.
   State.tasks = [];

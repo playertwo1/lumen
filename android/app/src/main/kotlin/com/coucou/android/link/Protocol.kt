@@ -265,7 +265,7 @@ object Wire {
     )
 
     private val SERVICE_IDS = setOf(
-        "integration_stripe", "integration_github", "integration_vercel", "integration_n8n",
+        "integration_stripe", "integration_github", "integration_vercel",
         "integration_resend", "integration_notion", "integration_calcom",
     )
 

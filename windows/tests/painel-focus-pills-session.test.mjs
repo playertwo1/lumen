@@ -451,7 +451,7 @@ test("pílulas do cabeçalho roteiam GitHub, avisam em agente ocioso e dão feed
     makeTask({
       id: "integration_github",
       name: "GitHub",
-      source: "n8n",
+      source: "integration",
       isIntegration: true,
       state: "idle",
       steps: [],
@@ -470,7 +470,7 @@ test("pílulas do cabeçalho roteiam GitHub, avisam em agente ocioso e dão feed
     makeTask({
       id: "integration_youtubemusic",
       name: "YouTube Music",
-      source: "n8n",
+      source: "integration",
       isIntegration: true,
       state: "idle",
       steps: [],

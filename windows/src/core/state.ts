@@ -81,7 +81,7 @@ const RUN_OVERRIDE_BY_PHASE: Record<MochiRunPhase, BotStateName | null> = {
   failed: null,
 };
 
-export type AgentSource = "claudeCode" | "n8n" | "agent";
+export type AgentSource = "claudeCode" | "integration" | "agent";
 export type PillBadge = "approval" | "finished" | "error";
 
 export interface AgentTask {
@@ -682,7 +682,7 @@ class AppState {
     const t = this.tasks.find((x) => x.id === id);
     if (!t) return;
     this.focusId = id;
-    if (t.source !== "n8n" && t.sessionCwd)
+    if (t.source !== "integration" && t.sessionCwd)
       this.lastWorkspaceSessionCwd = t.sessionCwd;
     this.showingPlanDetail = false;
     t.pillBadge = null;

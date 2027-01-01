@@ -1,5 +1,5 @@
 // Integration pollers — the Rust side of StripePoller / GithubPoller /
-// VercelPoller / N8nPoller / ResendPoller / NotionPoller / CalcomPoller.
+// VercelPoller / ResendPoller / NotionPoller / CalcomPoller.
 //
 // Same endpoints, same first-run delays and intervals as the Swift pollers. Each
 // one emits an `integration` event; the island owns the badge, the sound and the
@@ -3081,8 +3081,6 @@ mod tests {
             ("gitlab-url", Some("integration_gitlab")),
             ("gitea-token", Some("integration_gitea")),
             ("gitea-url", Some("integration_gitea")),
-            ("n8n-api-key", None),
-            ("n8n-url", None),
             ("github-token", Some("integration_github")),
             ("anthropic-api-key", None),
             ("google-api-key", None),

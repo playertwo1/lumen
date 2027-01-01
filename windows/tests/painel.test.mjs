@@ -109,7 +109,7 @@ test("as sessões da ilha viram linhas: serviços e pills parados ficam de fora,
     task({
       id: "integration_github",
       name: "GitHub",
-      source: "n8n",
+      source: "integration",
       isIntegration: true,
       steps: ["x"],
     }),
@@ -1234,7 +1234,7 @@ test("o teclado: o foco começa na aba atual, as setas trocam de aba e as pílul
     task({
       id: "integration_mail",
       name: "Mail",
-      source: "n8n",
+      source: "integration",
       isIntegration: true,
     }),
     task({ id: "agent_codex", name: "Codex", state: "working" }),

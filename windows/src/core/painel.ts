@@ -711,8 +711,8 @@ export function agentRows(
       : queue.find((q) => q.pillId === id);
   const rows: AgentRow[] = [];
   for (const task of tasks) {
-    // Serviços e IAs do chat (GitHub, Spotify, Mail…) têm a fonte "n8n"; só os agentes de código têm sessão.
-    if (task.source === "n8n") continue;
+    // Serviços e IAs do chat (GitHub, Spotify, Mail…) têm a fonte "integration"; só os agentes de código têm sessão.
+    if (task.source === "integration") continue;
     const ask = waitingFor(task.id);
     const active =
       task.state !== "idle" ||

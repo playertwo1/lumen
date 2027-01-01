@@ -75,7 +75,7 @@ test.skip("buildSpotifyPill uses sibling buttons (no nesting) and reveals contro
     name: "Spotify",
     color: "#1DB954",
     state: "idle",
-    source: "n8n",
+    source: "integration",
     isIntegration: true,
     steps: [],
   };

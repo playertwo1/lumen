@@ -386,7 +386,7 @@ test("Island approval, question, error, finished, and note views announce withou
       id: "integration_github",
       name: "GitHub",
       color: "#f00",
-      source: "n8n",
+      source: "integration",
       status: "error",
       steps: ["Timeout 504"],
       finalLine: "",
@@ -397,7 +397,6 @@ test("Island approval, question, error, finished, and note views announce withou
   await wait();
   assert.match(regions.assertive.textContent, /GitHub/);
   assert.match(regions.assertive.textContent, /Timeout 504/);
-  assert.doesNotMatch(regions.assertive.textContent, /\bn8n\b/i);
 
   // Finished -> polite
   State.tasks = [

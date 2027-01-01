@@ -2540,7 +2540,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     const focused = State.tasks.find((x) => x.id === State.focusId) ?? null;
     const focusedActive =
       focused !== null &&
-      focused.source !== "n8n" &&
+      focused.source !== "integration" &&
       (focused.state !== "idle" ||
         focused.steps.length > 0 ||
         !!focused.sessionId ||

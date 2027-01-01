@@ -3,7 +3,7 @@
 // here is the most each card can say, kept short on purpose: a headline, why, and three lines.
 //
 // What never goes in a card: an email address or subject (Resend), a payment's description (Stripe), the text of an
-// n8n error, a link, a token. A card says what the pill's own header says and counts, nothing a click would reveal.
+// integration error, a link, a token. A card says what the pill's own header says and counts, nothing a click would reveal.
 
 import type { PhoneLinkService } from "../core/bridge";
 import { State } from "../core/state";
