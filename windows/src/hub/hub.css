@@ -8277,6 +8277,57 @@ button.hub-icon.tasks-cal-close {
     width: 100%;
   }
 
+  .hub-subnav {
+    padding: 10px 12px;
+    scrollbar-width: thin;
+    scrollbar-color: rgba(243, 238, 230, 0.24) transparent;
+    background-image:
+      linear-gradient(to right, var(--hub-panel) 30%, transparent),
+      linear-gradient(to left, var(--hub-panel) 30%, transparent),
+      linear-gradient(to right, rgba(243, 238, 230, 0.14), transparent),
+      linear-gradient(to left, rgba(243, 238, 230, 0.14), transparent);
+    background-position:
+      left center,
+      right center,
+      left center,
+      right center;
+    background-repeat: no-repeat;
+    background-size:
+      28px 100%,
+      28px 100%,
+      16px 100%,
+      16px 100%;
+    background-attachment: local, local, scroll, scroll;
+  }
+
+  .hub-subnav.has-overflow-end:not(.has-overflow-start) {
+    mask-image: linear-gradient(
+      to right,
+      black 0%,
+      black calc(100% - 28px),
+      transparent 100%
+    );
+  }
+
+  .hub-subnav.has-overflow-start:not(.has-overflow-end) {
+    mask-image: linear-gradient(
+      to right,
+      transparent 0%,
+      black 28px,
+      black 100%
+    );
+  }
+
+  .hub-subnav.has-overflow-start.has-overflow-end {
+    mask-image: linear-gradient(
+      to right,
+      transparent 0%,
+      black 28px,
+      black calc(100% - 28px),
+      transparent 100%
+    );
+  }
+
   .hub-scroll {
     --hub-prefs-toast-clearance: 120px;
     padding: 12px 12px 20px;
