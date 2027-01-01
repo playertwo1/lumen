@@ -35,12 +35,18 @@ test("keeps every key and only pt-BR and en, byte for byte", () => {
 });
 
 test("keeps plural forms and interpolation placeholders", () => {
-  const plural = Object.entries(MAC.strings).find(
+  const pluralCatalog = [MAC, EXTRA].find((catalog) =>
+    Object.values(catalog.strings).some(
+      (e) => e["pt-BR"] && typeof e["pt-BR"] === "object",
+    ),
+  );
+  assert.ok(pluralCatalog, "catalog has a pt-BR plural");
+  const plural = Object.entries(pluralCatalog.strings).find(
     ([, e]) => e["pt-BR"] && typeof e["pt-BR"] === "object",
   );
   assert.ok(plural, "catalog has a pt-BR plural");
   assert.deepEqual(
-    projectCatalog(MAC).strings[plural[0]]["pt-BR"],
+    projectCatalog(pluralCatalog).strings[plural[0]]["pt-BR"],
     plural[1]["pt-BR"],
   );
   const withVars = Object.entries(MAC.strings).find(
