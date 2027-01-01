@@ -59,13 +59,17 @@ test("agents are not part of Meu dia: their tabs are, the day's tabs are not", (
   assert.equal(
     ehAgente({
       id: "integration_whatsapp",
-      source: "n8n",
+      source: "integration",
       isIntegration: true,
     }),
     false,
   );
   assert.equal(
-    ehAgente({ id: "integration_calcom", source: "n8n", isIntegration: true }),
+    ehAgente({
+      id: "integration_calcom",
+      source: "integration",
+      isIntegration: true,
+    }),
     false,
   );
 });
@@ -254,7 +258,7 @@ test("buildMeuDia: loading, error with sibling retry, ready routing, and stale r
   IlhaInfo.sources = [{ source: "google", state: "not_connected" }];
   IlhaInfo.events = [];
   WhatsApp.view = { on: true, unread: 0, conversations: [] };
-  State.tasks = [{ id: MAIL_ID, source: "n8n", isIntegration: true }];
+  State.tasks = [{ id: MAIL_ID, source: "integration", isIntegration: true }];
   State.integrations = {
     [MAIL_ID]: {
       data: {

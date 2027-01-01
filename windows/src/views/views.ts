@@ -1735,14 +1735,14 @@ function buildError(actions: ViewActions): ViewHost {
       clear(who);
       // agentWho already shows an agent's name: its label is just the kind.
       const whoLabel =
-        task?.source === "n8n"
+        task?.source === "integration"
           ? t(pillDefinition(task.id)?.subtitle ?? N_("Integration"))
           : task?.source === "agent"
             ? t("Agent")
             : "Claude Code";
       who.append(agentWho(task, whoLabel));
       title.textContent =
-        task?.source === "n8n"
+        task?.source === "integration"
           ? t("Stopped on an error.")
           : t("Session stopped on an error.");
       detail.textContent =
@@ -1755,7 +1755,7 @@ function buildError(actions: ViewActions): ViewHost {
         lastAnnounced = announceKey;
         announce(msg, { politeness: "assertive" });
       }
-      const showOpen = Boolean(task && task.source !== "n8n");
+      const showOpen = Boolean(task && task.source !== "integration");
       open.style.display = showOpen ? "" : "none";
       // Sessions from the Claude desktop app live there, not in a terminal.
       const label =

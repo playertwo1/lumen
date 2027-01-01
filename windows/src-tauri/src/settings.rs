@@ -1029,9 +1029,8 @@ mod tests {
     }
 
     #[test]
-    fn default_active_integrations_excludes_parked_n8n() {
+    fn default_active_integrations_matches_shipped_defaults() {
         let active = Settings::default().active_integrations;
-        assert!(!active.iter().any(|id| id == "integration_n8n"));
         assert_eq!(
             active,
             vec![
@@ -1058,7 +1057,7 @@ mod tests {
         for (key, wrong) in [
             ("soundVolume", json!("loud")),
             ("soundEnabled", json!(1)),
-            ("activeIntegrations", json!("integration_n8n")),
+            ("activeIntegrations", json!("integration_github")),
             ("mainPill", json!(["agent_cursor"])),
             ("screen", Value::Null),
             ("shortcuts", json!("Ctrl+Alt+A")),

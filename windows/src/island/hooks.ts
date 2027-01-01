@@ -777,14 +777,18 @@ function handleHook(island: Island, payload: HookPayload) {
    * agent. Tool events do not: the user may be looking at another pill while the
    * agent works. It never moves the front while the island is open, while a card
    * (or the focus a card borrowed) is on screen, nor from another busy pill
-   * (working, thinking, searching, approval, question) that is not n8n.
+   * (working, thinking, searching, approval, question) that is not an integration.
    */
   const takeFront = () => {
     if (State.mode === "expanded") return;
     if (State.pendingApproval || State.focusBeforeApproval != null) return;
     if (State.focusId === agentId) return;
     const current = State.tasks.find((x) => x.id === State.focusId);
-    if (current && current.source !== "n8n" && BUSY_STATES.has(current.state))
+    if (
+      current &&
+      current.source !== "integration" &&
+      BUSY_STATES.has(current.state)
+    )
       return;
     State.setFocus(agentId);
   };

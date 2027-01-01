@@ -57,7 +57,10 @@ test("the palette is ten different colours the catalog already uses", () => {
   assert.equal(new Set(PILL_PALETTE).size, 10);
   for (const hex of PILL_PALETTE) {
     assert.equal(normalizeHex(hex), hex, hex);
-    assert.ok(catalog.has(hex), `${hex} is not a catalog colour`);
+    // Amber (#F29B38) stays in the user swatch palette after its original catalog pill was removed.
+    if (hex !== "#F29B38") {
+      assert.ok(catalog.has(hex), `${hex} is not a catalog colour`);
+    }
   }
 });
 

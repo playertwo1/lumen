@@ -54,7 +54,6 @@ test("the catalog holds the Mac's pills with the Claude Code label for Windows a
     ["ai_ollama", "Ollama", "#FACC15", "ai", "Chat"],
     ["ai_lmstudio", "LM Studio", "#A3E635", "ai", "Chat"],
     ["integration_resend", "Resend", "#22C55E", "service", "Integration"],
-    ["integration_n8n", "n8n", "#F29B38", "service", "Integration"],
     ["integration_vercel", "Vercel", "#7C5CFF", "service", "Integration"],
     ["integration_github", "GitHub", "#F4505E", "service", "Integration"],
     ["integration_notion", "Notion", "#8C8C8C", "service", "Integration"],
@@ -126,21 +125,17 @@ test("Gitea is an available service pill", () => {
     color: "#609926",
     category: "service",
     subtitle: "Integration",
-    source: "n8n",
+    source: "integration",
     support: "yes",
     connect: { kind: "keys", keys: ["gitea-token", "gitea-url"] },
   });
 });
 
-test("n8n and Gitea require both API credential and instance URL", () => {
-  assert.deepEqual(pillDefinition("integration_n8n").connect, {
+test("Gitea requires both API credential and instance URL", () => {
+  assert.deepEqual(pillDefinition("integration_gitea").connect, {
     kind: "keys",
-    keys: ["n8n-api-key", "n8n-url"],
+    keys: ["gitea-token", "gitea-url"],
   });
-  assert.deepEqual(requiredKeys(pillDefinition("integration_n8n").connect), [
-    "n8n-api-key",
-    "n8n-url",
-  ]);
   assert.deepEqual(requiredKeys(pillDefinition("integration_gitea").connect), [
     "gitea-token",
     "gitea-url",
@@ -158,7 +153,7 @@ test("the local Git pill has a stable Windows-only service ID", () => {
   const def = pillDefinition("integration_git");
   assert.deepEqual(
     [def.name, def.category, def.support, def.source, def.connect.kind],
-    ["Git", "service", "windows", "n8n", "none"],
+    ["Git", "service", "windows", "integration", "none"],
   );
   assert.ok(availablePills("windows").some((p) => p.id === "integration_git"));
 });
@@ -166,13 +161,12 @@ test("the local Git pill has a stable Windows-only service ID", () => {
 test("the shipped pills keep their IDs, colours and sources with current display names", () => {
   const shipped = [
     ["integration_claude", "Claude Code", "#F5F6F8", "claudeCode", "yes"],
-    ["integration_resend", "Resend", "#22C55E", "n8n", "yes"],
-    ["integration_n8n", "n8n", "#F29B38", "n8n", "no"],
-    ["integration_vercel", "Vercel", "#7C5CFF", "n8n", "yes"],
-    ["integration_github", "GitHub", "#F4505E", "n8n", "yes"],
-    ["integration_notion", "Notion", "#8C8C8C", "n8n", "yes"],
-    ["integration_calcom", "Cal.com", "#C9956A", "n8n", "yes"],
-    ["integration_stripe", "Stripe", "#0570DE", "n8n", "yes"],
+    ["integration_resend", "Resend", "#22C55E", "integration", "yes"],
+    ["integration_vercel", "Vercel", "#7C5CFF", "integration", "yes"],
+    ["integration_github", "GitHub", "#F4505E", "integration", "yes"],
+    ["integration_notion", "Notion", "#8C8C8C", "integration", "yes"],
+    ["integration_calcom", "Cal.com", "#C9956A", "integration", "yes"],
+    ["integration_stripe", "Stripe", "#0570DE", "integration", "yes"],
   ];
   for (const [id, name, color, source, support] of shipped) {
     const def = pillDefinition(id);
@@ -191,7 +185,7 @@ test("IDs are unique", () => {
 
 test("this build leaves out what only macOS has", () => {
   const windows = availablePills("windows").map((p) => p.id);
-  for (const id of ["integration_music", "integration_n8n"]) {
+  for (const id of ["integration_music"]) {
     assert.ok(!windows.includes(id), id);
   }
   // Their plugins are written from Settings → Agents, and the chat talks to
@@ -231,7 +225,7 @@ test("Spotify and Claude Desktop can be declared", () => {
     activeIntegrations: [
       "integration_spotify",
       "integration_vercel",
-      "integration_n8n",
+      "integration_legacy",
     ],
   };
   assert.deepEqual(sanitizeDeclared(d, "windows").activeIntegrations, [
@@ -325,13 +319,27 @@ test("a declaration from an older or edited settings file is made usable", () =>
           "agent_orca",
           "integration_vercel",
           "integration_vercel",
-          "integration_n8n",
+          "integration_legacy",
           "integration_music",
         ],
       },
       "windows",
     ),
     { mainPill: "agent_orca", activeIntegrations: ["integration_vercel"] },
+  );
+  // A removed or legacy pill ID in both mainPill and activeIntegrations is dropped cleanly.
+  assert.deepEqual(
+    sanitizeDeclared(
+      {
+        mainPill: "integration_legacy",
+        activeIntegrations: ["integration_legacy", "integration_vercel"],
+      },
+      "windows",
+    ),
+    {
+      mainPill: "agent_claude-desktop",
+      activeIntegrations: ["integration_vercel"],
+    },
   );
   // No mainPill at all: a settings.json from before this version.
   assert.deepEqual(
@@ -381,7 +389,7 @@ test("up to six pills next to the main one, never the main one itself", () => {
   );
   assert.equal(toggleDeclared(d, "agent_claude-desktop", "windows"), null);
   assert.equal(toggleDeclared(d, "integration_music", "windows"), null);
-  assert.equal(toggleDeclared(d, "integration_n8n", "windows"), null);
+  assert.equal(toggleDeclared(d, "integration_legacy", "windows"), null);
   assert.ok(
     toggleDeclared(d, "integration_claude", "windows").includes(
       "integration_claude",
@@ -407,7 +415,7 @@ test("picking a main pill takes it out of the declared ones, and only workspace 
   });
   assert.equal(chooseMainPill(d, "agent_cursor", "windows"), null);
   assert.equal(chooseMainPill(d, "integration_claude", "windows"), null);
-  assert.equal(chooseMainPill(d, "integration_n8n", "windows"), null);
+  assert.equal(chooseMainPill(d, "integration_legacy", "windows"), null);
   assert.equal(chooseMainPill(d, "agent_gemini", "windows"), null);
 });
 
@@ -416,7 +424,7 @@ test("pills are ordered main first, then other agents, then the catalog's order"
   const tasks = [
     "integration_stripe",
     "agent_mine",
-    "integration_n8n",
+    "integration_resend",
     "agent_cursor",
     "integration_claude",
     "agent_gemini",
@@ -426,7 +434,7 @@ test("pills are ordered main first, then other agents, then the catalog's order"
     "agent_mine",
     "agent_cursor",
     "agent_gemini",
-    "integration_n8n",
+    "integration_resend",
     "integration_stripe",
   ]);
   assert.deepEqual(ids(orderPills(tasks, "agent_cursor")).slice(0, 3), [

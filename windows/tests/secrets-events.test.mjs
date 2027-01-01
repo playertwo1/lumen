@@ -1,5 +1,5 @@
 // Tests for backend secrets-changed event handling on the Island and multi-key
-// readiness (n8n and Gitea) across Island and Settings Active pills.
+// readiness (Gitea) across Island and Settings Active pills.
 
 import assert from "node:assert/strict";
 import { beforeEach, test } from "node:test";
@@ -170,34 +170,28 @@ test("empty integration clear update resets loaded to false so Stripe shows load
   );
 });
 
-test("Gitea stays unconfigured until both token and URL are present; parked n8n never configures", async () => {
+test("Gitea stays unconfigured until both token and URL are present", async () => {
   // Only token present -> still unconfigured.
-  presentKeys.add("n8n-api-key");
   presentKeys.add("gitea-token");
   await refreshConfigured();
 
-  assert.notEqual(State.integrations.integration_n8n?.configured, true);
   assert.equal(State.integrations.integration_gitea?.configured, false);
 
   // Only URL present -> still unconfigured.
   presentKeys.clear();
-  presentKeys.add("n8n-url");
   presentKeys.add("gitea-url");
   await refreshConfigured();
 
-  assert.notEqual(State.integrations.integration_n8n?.configured, true);
   assert.equal(State.integrations.integration_gitea?.configured, false);
 
   // Both token and URL present -> configured.
-  presentKeys.add("n8n-api-key");
   presentKeys.add("gitea-token");
   await refreshConfigured();
 
-  assert.notEqual(State.integrations.integration_n8n?.configured, true);
   assert.equal(State.integrations.integration_gitea?.configured, true);
 });
 
-test("buildPillsPage queries both required keys for multi-key pills and skips parked n8n", async () => {
+test("buildPillsPage queries both required keys for multi-key pills", async () => {
   const checkedKeys = new Set();
   internals.invoke = async (cmd, args) => {
     if (cmd === "secret_present") {
@@ -209,7 +203,6 @@ test("buildPillsPage queries both required keys for multi-key pills and skips pa
     return originalInvoke(cmd, args);
   };
 
-  presentKeys.add("n8n-api-key");
   presentKeys.add("gitea-token");
   const container = root();
   settingsState.root = container;
@@ -218,8 +211,6 @@ test("buildPillsPage queries both required keys for multi-key pills and skips pa
 
   const render = await buildPillsPage(container);
   assert.ok(render, "buildPillsPage returns a renderer");
-  assert.ok(!checkedKeys.has("n8n-api-key"), "parked n8n is not queried");
-  assert.ok(!checkedKeys.has("n8n-url"), "parked n8n is not queried");
   assert.ok(checkedKeys.has("gitea-token"));
   assert.ok(checkedKeys.has("gitea-url"));
 });

@@ -665,31 +665,31 @@ test("service cards say what the pills say and never an address, a subject, a de
     delete State.integrations[id];
 });
 
-test("a service that is not configured or is failing has no card, and parked n8n is skipped", async () => {
+test("a service that is not configured or is failing has no card, and unknown services are skipped", async () => {
   const { serviceCards } = await import("../src/island/phone-services.ts");
   service("integration_stripe", { balance: 1 }, { configured: false });
   service("integration_github", { totalStars: 1 }, { error: "boom" });
-  State.tasks = State.tasks.filter((x) => x.id !== "integration_n8n");
+  State.tasks = State.tasks.filter((x) => x.id !== "integration_legacy");
   assert.deepEqual(
     serviceCards().map((c) => c.id),
     [],
   );
-  const n8n = {
-    id: "integration_n8n",
-    name: "n8n",
+  const legacy = {
+    id: "integration_legacy",
+    name: "Legacy",
     color: "#fff",
     state: "error",
     stepIndex: 0,
     steps: ["Nightly sync", "Error: password=hunter2 at node 3"],
-    source: "n8n",
+    source: "integration",
     isIntegration: true,
   };
-  State.tasks.push(n8n);
+  State.tasks.push(legacy);
   assert.equal(
-    serviceCards().find((c) => c.id === "integration_n8n"),
+    serviceCards().find((c) => c.id === "integration_legacy"),
     undefined,
   );
-  State.tasks = State.tasks.filter((x) => x.id !== "integration_n8n");
+  State.tasks = State.tasks.filter((x) => x.id !== "integration_legacy");
   for (const id of Object.keys(State.integrations))
     delete State.integrations[id];
 });

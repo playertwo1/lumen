@@ -162,10 +162,6 @@ test("pills tab issues 13 blocking IPC calls in parallel without duplicate keys"
     secretKeys.length,
     `pills tab must not query duplicate secret keys: ${JSON.stringify(secretKeys)}`,
   );
-  assert.ok(
-    !secretKeys.includes("n8n-api-key"),
-    "pills tab must not query parked n8n-api-key",
-  );
   assert.equal(
     blocking.filter(([cmd]) => cmd === "claude_ready").length,
     1,
@@ -275,10 +271,6 @@ test("integrations tab issues 11 to 12 blocking IPC calls concurrently without d
     new Set(secretKeys).size,
     11,
     `integrations tab must not repeat secret_present keys: ${JSON.stringify(secretKeys)}`,
-  );
-  assert.ok(
-    !secretKeys.includes("n8n-url") && !secretKeys.includes("n8n-api-key"),
-    "integrations tab must not query parked n8n secrets",
   );
   assert.ok(container.children.length > 0);
 });

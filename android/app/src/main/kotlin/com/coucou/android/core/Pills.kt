@@ -36,7 +36,6 @@ object Pills {
         PillDefinition("ai_ollama", "Ollama", "#FACC15", PillCategory.AI),
         PillDefinition("ai_lmstudio", "LM Studio", "#A3E635", PillCategory.AI),
         PillDefinition("integration_resend", "Resend", "#22C55E", PillCategory.SERVICE),
-        PillDefinition("integration_n8n", "n8n", "#F29B38", PillCategory.SERVICE),
         PillDefinition("integration_vercel", "Vercel", "#7C5CFF", PillCategory.SERVICE),
         PillDefinition("integration_github", "GitHub", "#F4505E", PillCategory.SERVICE),
         PillDefinition("integration_git", "Git", "#F05032", PillCategory.SERVICE),

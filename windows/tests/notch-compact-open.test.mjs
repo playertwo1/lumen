@@ -1244,7 +1244,6 @@ test("openTarget na Island despacha IPC correto para GitLab, Gitea, Git e ignora
 
     // Sem destino: não dispara nenhum comando IPC
     for (const id of [
-      "integration_n8n",
       "integration_player",
       "integration_coucoudoro",
       "ai_anthropic",
@@ -1278,7 +1277,7 @@ test("idleCard exibe botão Abrir para GitLab sempre e para Gitea apenas quando 
     state: "idle",
     steps: [],
     stepIndex: 0,
-    source: "n8n",
+    source: "integration",
     isIntegration: true,
   };
   const gitlabCard = renderIntegrationCard(gitlabTask, hooks);
@@ -1299,7 +1298,7 @@ test("idleCard exibe botão Abrir para GitLab sempre e para Gitea apenas quando 
     state: "idle",
     steps: [],
     stepIndex: 0,
-    source: "n8n",
+    source: "integration",
     isIntegration: true,
   };
   const unconfiguredGiteaCard = renderIntegrationCard(giteaTask, hooks);
