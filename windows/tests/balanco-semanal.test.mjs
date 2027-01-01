@@ -438,4 +438,110 @@ test("dispensa semanal isola bolha do cartão e painel usa balancoSemanalDevido 
       painelSrc.includes("LAST_BALANCO_BUBBLE_KEY"),
     "concluirBalancoSemana deve persistir dispensa do cartão e coordenar com a bolha",
   );
+  assert.equal(
+    painelSrc.includes(
+      "As promessas do módulo proativo foram removidas neste Lumen.",
+    ),
+    false,
+    "painel.ts não deve exibir flash de promessas removidas",
+  );
+});
+
+test("balancoSemanalPane oculta 'Marcar resolvida' para promessas fora do quadro e mantém resolução para cartões do quadro", () => {
+  const now = new Date(2026, 11, 11, 18, 30);
+  const nowMs = now.getTime();
+  const resumoQuadro = calcularBalancoSemanal({
+    tasks: [],
+    cards: [
+      {
+        id: "board-prom-1",
+        kind: "promessa",
+        title: "Enviar contrato revisado",
+        column: "precisa",
+        lastTs: nowMs - 9 * DAY_MS,
+      },
+    ],
+    events: [],
+    now,
+  });
+  const resumoExternas = calcularBalancoSemanal({
+    tasks: [],
+    cards: [],
+    promises: [
+      {
+        id: "email-prom-1",
+        channel: "email",
+        label: "Ana — Enviar orçamento por e-mail",
+        why: "Enviar orçamento por e-mail",
+        date: "2026-12-01",
+        atMs: nowMs - 10 * DAY_MS,
+        reminded: false,
+      },
+      {
+        id: "wa-prom-1",
+        channel: "whatsapp",
+        label: "Bruno — Confirmar entrega no WhatsApp",
+        why: "Confirmar entrega no WhatsApp",
+        date: "2026-12-01",
+        atMs: nowMs - 8 * DAY_MS,
+        reminded: false,
+      },
+    ],
+    events: [],
+    now,
+  });
+  const resumo = {
+    ...resumoQuadro,
+    agingPromises: [
+      ...resumoExternas.agingPromises,
+      ...resumoQuadro.agingPromises,
+    ],
+  };
+
+  const resolved = [];
+  const view = diaTab({
+    now: nowMs,
+    agenda: { lista: [], destaque: null, avisos: [] },
+    agendaState: "ligada",
+    precisa: [],
+    agentes: [],
+    openPrecisa: () => {},
+    openAgente: () => {},
+    balancoSemanal: resumo,
+    onBalancoResolvePromise: (prom, prevCol) =>
+      resolved.push({ id: prom.id, prevCol }),
+  });
+
+  const emailRow = collectNodes(
+    view,
+    (el) => el.getAttribute?.("data-balanco-promise") === "email-prom-1",
+  )[0];
+  assert.ok(emailRow, "promessa de e-mail ainda aparece no balanço");
+  assert.equal(
+    collectNodes(emailRow, (el) => el.tagName === "BUTTON").length,
+    0,
+    "promessa de e-mail não deve exibir botão Marcar resolvida",
+  );
+
+  const waRow = collectNodes(
+    view,
+    (el) => el.getAttribute?.("data-balanco-promise") === "wa-prom-1",
+  )[0];
+  assert.ok(waRow, "promessa de WhatsApp ainda aparece no balanço");
+  assert.equal(
+    collectNodes(waRow, (el) => el.tagName === "BUTTON").length,
+    0,
+    "promessa de WhatsApp não deve exibir botão Marcar resolvida",
+  );
+
+  const boardRow = collectNodes(
+    view,
+    (el) => el.getAttribute?.("data-balanco-promise") === "board-prom-1",
+  )[0];
+  assert.ok(boardRow, "promessa do quadro aparece no balanço");
+  const boardButtons = collectNodes(boardRow, (el) => el.tagName === "BUTTON");
+  assert.equal(boardButtons.length, 1);
+  assert.equal(collectText(boardButtons[0]), "Marcar resolvida");
+  boardButtons[0].fire("click");
+  assert.deepEqual(resolved, [{ id: "board-prom-1", prevCol: "precisa" }]);
 });

@@ -25,15 +25,11 @@ import {
 } from "../core/aba-agentes-hoje";
 import {
   type AgendaState,
-  acaoDaPauta,
   agendaHoje,
-  cobrarDaPauta,
   contadorTarefas,
   emAndamento,
   entradaDaProposta,
   type FiltroPrecisa,
-  type ItemPautaDia,
-  type PautaDia,
   type PerguntaPendente,
   type ProposalOverrides,
   pendencias,
@@ -511,8 +507,6 @@ interface PainelPayloadState {
   /** As tarefas do Lumen (lidas ao abrir o painel e depois de cada comando) e o padrão de aviso. */
   tasks: AsyncPaneState<TodoItem[]>;
   tasksShortcuts: TodoShortcutSettings | null;
-  /** AP01.2: a pauta de hoje do Meu dia (lida ao abrir e depois de cada mudança de tarefa). */
-  pauta: AsyncPaneState<PautaDia>;
   /** Fila unificada "Esperando você" (ações preparadas de e-mail, promessas, vigias e checagens). */
   esperando: AsyncPaneState<PreparedActionView[]>;
   esperandoFilter: SourceFilter;
@@ -536,8 +530,6 @@ interface PainelPayloadState {
   pendingQuestions: PerguntaPendente[];
   /** Perguntas cujo envio de resposta está em andamento (evita duplo clique). */
   questionBusy: Set<string>;
-  /** Itens da pauta cujo rascunho de cobrança está em andamento (evita duplo clique). */
-  pautaCobrarBusy: Set<string>;
   /** Última resposta do assistente retornada por uma pergunta respondida no Meu dia. */
   questionReply: { question: string; text: string } | null;
   /** Meu dia: tarefa atualmente em edição inline no cartão Tarefas. */
@@ -652,7 +644,6 @@ function initialPayloadState(): PainelPayloadState {
     flashUndoLabel: "Restaurar",
     tasks: paneLoading(),
     tasksShortcuts: null,
-    pauta: paneLoading(),
     esperando: paneLoading(),
     esperandoFilter: "all",
     esperandoFeedback: null,
@@ -670,7 +661,6 @@ function initialPayloadState(): PainelPayloadState {
     balancoLoading: false,
     pendingQuestions: [],
     questionBusy: new Set<string>(),
-    pautaCobrarBusy: new Set<string>(),
     questionReply: null,
     editingTaskId: null,
     editingTaskSaving: false,
@@ -5260,8 +5250,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
             );
           return;
         }
+        void loadBoard();
         setFlash(
-          "As promessas do módulo proativo foram removidas neste Lumen.",
+          "Não foi possível encontrar o cartão dessa promessa no quadro.",
         );
       },
       agenda: agendaHoje(IlhaInfo.events, now, tarefasAtivasDia),
@@ -5287,7 +5278,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         body.querySelector<HTMLElement>(".pn-dia-needs-more")?.focus();
       },
       agentes,
-      pauta: st.pauta,
       esperando: st.esperando,
       esperandoFilter: st.esperandoFilter,
       esperandoFeedback: st.esperandoFeedback,
@@ -5451,10 +5441,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         };
       })(),
       onEsperandoAskRadarLumen: (prompt) => openChat(prompt),
-      retryPauta,
-      openPauta: openPautaItem,
-      cobrarPauta: (item) => void cobrarPautaItem(item),
-      pautaCobrarBusy: st.pautaCobrarBusy,
       openPrecisa: (item) => {
         const target = item.target;
         if (target.area === "whatsapp") {
@@ -6771,8 +6757,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
 
   /** Lê as tarefas de novo: ao abrir o painel e depois de concluir, adiar ou criar uma. */
   async function loadTasks() {
-    // A pauta de hoje e a fila "Esperando você" dependem do estado vivo: relê junto, sem timer.
-    void loadPauta();
+    // A fila "Esperando você" depende do estado vivo: relê junto, sem timer.
     void loadPreparedActions();
     if (!IS_TAURI) {
       st.tasks = paneReady([]);
@@ -6802,23 +6787,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     void loadTasks();
   }
 
-  /** AP01.2: a pauta de hoje para o Meu dia. Só lê (o aviso do dia não muda); fora do app, vazia. */
-  async function loadPauta() {
-    if (!IS_TAURI) {
-      st.pauta = paneReady({ itens: [], indisponiveis: [] });
-      requestDiaRedraw();
-      return;
-    }
-    st.pauta = paneReady({ itens: [], indisponiveis: [] });
-    requestDiaRedraw();
-  }
-
-  function retryPauta() {
-    st.pauta = paneLoading();
-    draw();
-    void loadPauta();
-  }
-
   /** Lê a fila unificada "Esperando você" sob demanda (ao abrir o painel ou em evento do Rust; zero timer). */
   async function loadPreparedActions() {
     if (!IS_TAURI) {
@@ -6838,62 +6806,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     st.esperando = paneLoading();
     draw();
     void loadPreparedActions();
-  }
-
-  /**
-   * "Abrir" de um item da pauta (AP01.2): tarefa vai ao Hub em Tarefas; compromisso, à agenda do Hub;
-   * nota, ao Anotador do Hub; promessa, aos Avisos do Hub (focando o cartão); conversa, à aba
-   * Conversas do painel pelo id do cartão. Origem ambígua só abre a conversa: não cria compromisso
-   * nem tarefa.
-   */
-  function openPautaItem(item: ItemPautaDia) {
-    const acao = acaoDaPauta(item);
-    if (!acao) return;
-    if (acao.area === "tarefa") {
-      void TasksBridge.openPage(acao.taskId);
-    } else if (acao.area === "agenda") {
-      void Bridge.openSettingsWindow("agenda");
-    } else if (acao.area === "nota") {
-      void Bridge.openSettingsWindow("notes");
-    } else if (acao.area === "email") {
-      void cobrarPautaItem(item);
-    } else if (acao.area === "promessa") {
-      setFlash("As promessas do módulo proativo foram removidas neste Lumen.");
-    } else {
-      st.waSelected = acao.cartaoId;
-      select("whatsapp");
-    }
-  }
-
-  /**
-   * "Cobrar" de um item aguardando resposta na pauta (L-DU10):
-   * - WhatsApp: cria rascunho local no quadro via `proativo_followup_draft` (nunca envia).
-   * - E-mail pessoal: salva rascunho de resposta via `vigia_pauta_cobrar_email` e abre a URL (nunca envia).
-   */
-  async function cobrarPautaItem(item: ItemPautaDia) {
-    const cobrar = cobrarDaPauta(item);
-    if (!cobrar) return;
-    const busyKey = item.id;
-    if (st.pautaCobrarBusy.has(busyKey)) return;
-    const guard = captureSessionGuard();
-    st.pautaCobrarBusy.add(busyKey);
-    draw();
-    try {
-      if (cobrar.fonte === "conversa") {
-        setFlash("Os vigias foram removidos neste Lumen.");
-        return;
-      }
-      setFlash("Os vigias foram removidos neste Lumen.");
-      return;
-    } catch (err) {
-      if (!guard.isCurrent()) return;
-      setFlash(failureText(err));
-    } finally {
-      if (guard.isCurrent()) {
-        st.pautaCobrarBusy.delete(busyKey);
-        draw();
-      }
-    }
   }
 
   /** Uma falha do comando normalizada em pt-BR simples. */
