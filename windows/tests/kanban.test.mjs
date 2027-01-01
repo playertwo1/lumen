@@ -2381,3 +2381,130 @@ test("editor inline de tarefa no Kanban preserva rascunho não salvo em redesenh
   await flush();
   assert.equal(page.querySelector('[data-task-editor="task-draft-1"]'), null);
 });
+
+test("montar kanbanPage não renderiza banner Orbit removido nem controles mortos do Orbit", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        mailPersonal: true,
+        cards: [card({ id: "wa-clean", title: "Ana Paula" })],
+      };
+    }
+    if (cmd === "kanban_mail_accounts") return accountsView();
+    if (cmd === "kanban_mail_cleanup") {
+      return { state: "ok", groups: [], undo: null };
+    }
+    return undefined;
+  };
+  const page = root();
+  const ctx = makeCtx();
+  t.after(() => ctx.onLeave?.());
+
+  await kanbanPage(page, ctx);
+  await flush();
+
+  assert.ok(
+    !page.textContent.includes("Orbit removido"),
+    'página não renderiza texto "Orbit removido"',
+  );
+  assert.equal(
+    page.find(".kb-note")[0]?.textContent ?? "",
+    "",
+    "banner de status do quadro fica limpo sem erro residual do Orbit",
+  );
+  assert.equal(
+    page.querySelector('[data-filter="orbit"]'),
+    null,
+    'não existe pílula de filtro data-filter="orbit"',
+  );
+  assert.equal(
+    page.querySelector('[data-drawer="orbit"]'),
+    null,
+    'não existe botão de gaveta data-drawer="orbit"',
+  );
+  assert.equal(
+    page.querySelector("#kb-drawer-orbit"),
+    null,
+    "não existe gaveta #kb-drawer-orbit no DOM",
+  );
+
+  // Gaveta de E-mail continua funcionando normalmente.
+  const mailBtn = page.querySelector('[data-drawer="mail"]');
+  const mailDrawer = page.querySelector("#kb-drawer-mail");
+  assert.ok(mailBtn && mailDrawer, "gaveta e gatilho de e-mail permanecem");
+  assert.equal(mailDrawer.hidden, true);
+  mailBtn.fire("click");
+  assert.equal(mailDrawer.hidden, false);
+  mailDrawer.fire("keydown", { key: "Escape" });
+  assert.equal(mailDrawer.hidden, true);
+});
+
+test("estado salvo legado com sourceFilter e openDrawer do Orbit faz fallback limpo para all e null", async (t) => {
+  t.after(() => {
+    internals.invoke = originalInvoke;
+  });
+  setLanguage("pt-BR");
+  t.after(() => setLanguage("en"));
+  internals.invoke = async (cmd) => {
+    if (cmd === "kanban_board") {
+      return {
+        available: true,
+        brain: "ok",
+        mailPersonal: true,
+        cards: [card({ id: "wa-legacy", title: "Carlos Eduardo" })],
+      };
+    }
+    if (cmd === "kanban_mail_accounts") return accountsView();
+    if (cmd === "kanban_mail_cleanup") {
+      return { state: "ok", groups: [], undo: null };
+    }
+    return undefined;
+  };
+  let persisted = {
+    sourceFilter: "orbit",
+    searchQuery: "",
+    openDrawer: "orbit",
+    terminalOverrides: [],
+  };
+  const page = root();
+  const ctx = {
+    ...makeCtx(),
+    getPageState: () => persisted,
+    setPageState: (_id, next) => {
+      persisted = next;
+    },
+  };
+
+  await kanbanPage(page, ctx);
+  await flush();
+
+  const allPill = page.querySelector('[data-filter="all"]');
+  assert.ok(allPill, 'pílula "all" existe');
+  assert.equal(
+    allPill.getAttribute("aria-pressed"),
+    "true",
+    'sourceFilter legado "orbit" faz fallback para "all"',
+  );
+  assert.match(
+    page.find(".kb-board")[0].textContent,
+    /Carlos Eduardo/,
+    "cartão do quadro continua visível após sanitização do filtro legado",
+  );
+  const mailDrawer = page.querySelector("#kb-drawer-mail");
+  assert.equal(
+    mailDrawer.hidden,
+    true,
+    'openDrawer legado "orbit" faz fallback para null sem abrir outra gaveta',
+  );
+
+  ctx.onLeave?.();
+  assert.equal(persisted.sourceFilter, "all");
+  assert.equal(persisted.openDrawer, null);
+});

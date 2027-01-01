@@ -9609,72 +9609,6 @@
     "{count} min": {
       "pt-BR": "{count} min"
     },
-    "Orbit (work)": {
-      "pt-BR": "Orbit (trabalho)"
-    },
-    "Turn off Orbit": {
-      "pt-BR": "Desligar o Orbit"
-    },
-    "Complete in Orbit": {
-      "pt-BR": "Concluir no Orbit"
-    },
-    "Reply to PJ client": {
-      "pt-BR": "Responder cliente PJ"
-    },
-    "Opens Orbit. Nothing is sent from here; PJ messages are only sent after your approval in Orbit.": {
-      "pt-BR": "Abre o Orbit. Nada é enviado daqui; as mensagens PJ só saem depois da sua aprovação no Orbit."
-    },
-    "Orbit opened. Nothing was sent.": {
-      "pt-BR": "Orbit aberto. Nada foi enviado."
-    },
-    "Completing…": {
-      "pt-BR": "Concluindo…"
-    },
-    "Pendency completed in Orbit.": {
-      "pt-BR": "Pendência concluída no Orbit."
-    },
-    "Could not complete: {error}": {
-      "pt-BR": "Não foi possível concluir: {error}"
-    },
-    "Pendency created in Orbit.": {
-      "pt-BR": "Pendência criada no Orbit."
-    },
-    "Could not create: {error}": {
-      "pt-BR": "Não foi possível criar: {error}"
-    },
-    "Created. Orbit warned of {count} similar pendencies.": {
-      "pt-BR": "Criada. O Orbit avisou de {count} pendências parecidas."
-    },
-    "Could not search: {error}": {
-      "pt-BR": "Não foi possível buscar: {error}"
-    },
-    "No client found.": {
-      "pt-BR": "Nenhum cliente encontrado."
-    },
-    "Client name": {
-      "pt-BR": "Nome do cliente"
-    },
-    "Choose the client": {
-      "pt-BR": "Escolha o cliente"
-    },
-    "What to do": {
-      "pt-BR": "O que fazer"
-    },
-    "Date (optional)": {
-      "pt-BR": "Data (opcional)"
-    },
-    "Time (optional)": {
-      "pt-BR": "Hora (opcional)"
-    },
-    "Create in Orbit": {
-      "pt-BR": "Criar no Orbit"
-    },
-    "New pendency in Orbit": {
-      "pt-BR": "Nova pendência no Orbit"
-    },
-    "Created directly in Orbit, which logs it in its history. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.": {
-      "pt-BR": "Criada diretamente no Orbit, que registra no próprio histórico. Com data, o Orbit também a põe no Google Agenda dele. Pede o seu OK na primeira vez."
-    },
     "{count} h": {
       "pt-BR": "{count} h"
     },
@@ -10964,36 +10898,6 @@
       "tr": "E-posta · kurulum",
       "ko": "이메일 · 설정",
       "ja": "メール · 設定"
-    },
-    "Orbit · New pendency": {
-      "zh-Hans": "Orbit · 新待办",
-      "hi": "Orbit · नया कार्य",
-      "es": "Orbit · Nuevo pendiente",
-      "ar": "Orbit · مهمة جديدة",
-      "fr": "Orbit · Nouvelle tâche",
-      "bn": "Orbit · নতুন কাজ",
-      "pt-BR": "Orbit · Nova pendência",
-      "ru": "Orbit · Новая задача",
-      "id": "Orbit · Tugas baru",
-      "de": "Orbit · Neue Aufgabe",
-      "tr": "Orbit · Yeni iş",
-      "ko": "Orbit · 새 할 일",
-      "ja": "Orbit · 新規タスク"
-    },
-    "Orbit · Disconnected": {
-      "zh-Hans": "Orbit · 未连接",
-      "hi": "Orbit · डिस्कनेक्ट",
-      "es": "Orbit · Desconectado",
-      "ar": "Orbit · غير متصل",
-      "fr": "Orbit · Déconnecté",
-      "bn": "Orbit · সংযুক্ত নয়",
-      "pt-BR": "Orbit · Desconectado",
-      "ru": "Orbit · Не подключён",
-      "id": "Orbit · Terputus",
-      "de": "Orbit · Getrennt",
-      "tr": "Orbit · Bağlı değil",
-      "ko": "Orbit · 연결 끊김",
-      "ja": "Orbit · 未接続"
     },
     "Resume this session": {
       "zh-Hans": "恢复会话",
