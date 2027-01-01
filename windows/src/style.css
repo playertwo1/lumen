@@ -4558,6 +4558,60 @@ input[type="range"]::-webkit-slider-thumb {
   min-width: 0;
 }
 
+.hub-state {
+  width: 100%;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--hub-surface);
+  border: 1px solid var(--hub-line);
+  color: var(--hub-secondary);
+  font: 400 11px/1.35 var(--font);
+}
+
+.hub-state-loading {
+  color: var(--hub-body);
+}
+
+.hub-state-error {
+  border-color: rgba(255, 90, 78, 0.35);
+  background: rgba(255, 90, 78, 0.07);
+  color: var(--hub-danger-text);
+}
+
+.hub-state-empty {
+  justify-content: center;
+  text-align: center;
+  color: var(--dim-3);
+}
+
+.hub-state-compact {
+  max-width: none;
+  margin: 6px 0 0;
+  padding: 8px 10px;
+  gap: 6px;
+}
+
+.hub-state-spinner {
+  flex: 0 0 auto;
+  width: 12px;
+  height: 12px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 2px solid var(--hub-line-strong);
+  border-top-color: var(--hub-accent);
+  animation: hub-state-spin 700ms linear infinite;
+}
+
+@keyframes hub-state-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
 .wa-settings {
   color: var(--dim-2);
   padding: 0;
@@ -6660,6 +6714,10 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
     background: rgba(145, 150, 160, 0.25);
   }
 
+  .hub-state-spinner {
+    animation: none;
+  }
+
   .drop-frame rect,
   .drop-card.over .drop-frame rect {
     animation: none;
@@ -7636,6 +7694,39 @@ html[data-dir="rtl"] #views :is(.bubble, .reply .md-p, .reply .md-h, .reply .md-
 
 .fala-error {
   color: var(--hub-danger-text);
+}
+
+.fala-prepared-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.fala-prepared-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.fala-prepared-row > .actions {
+  flex: 0 0 auto;
+  flex-wrap: nowrap;
+}
+
+.fala-prepared-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.fala-snooze-presets {
+  margin-top: 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--hub-line);
 }
 
 /* ── Blocking alertdialog focus ring & inert header dimming ── */

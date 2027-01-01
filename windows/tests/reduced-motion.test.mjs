@@ -206,6 +206,14 @@ test("style.css provides static reduced-motion fallbacks for .shimmer, .typing i
   const spinnerBlock = reduced.match(/\.mail-spinner\s*\{([^}]*)\}/)?.[1] ?? "";
   assert.ok(spinnerBlock, "style.css reduced-motion must style .mail-spinner");
   assert.match(spinnerBlock, /animation\s*:\s*none\s*;/);
+
+  const hubSpinnerBlock =
+    reduced.match(/\.hub-state-spinner\s*\{([^}]*)\}/)?.[1] ?? "";
+  assert.ok(
+    hubSpinnerBlock,
+    "style.css reduced-motion must style .hub-state-spinner",
+  );
+  assert.match(hubSpinnerBlock, /animation\s*:\s*none\s*;/);
 });
 
 test("painel.css disables .pn-btn:active scale transform under reduced motion", () => {
