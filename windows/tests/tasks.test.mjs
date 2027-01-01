@@ -1121,7 +1121,6 @@ test("Hub Tarefas: editar subtarefa preserva rascunho não salvo e move 'Testar 
 
 const { chatTodoListCard } = await import("../src/views/tasks.ts");
 const { splitReceipt } = await import("../src/core/tasks.ts");
-const { filterAttachables } = await import("../src/views/attach.ts");
 
 function listFence(itens) {
   return ["Veja:", "```lumen-todo", JSON.stringify({ itens }), "```"].join(
@@ -1250,29 +1249,6 @@ test("J10.2: o cartão de várias tarefas não grava sem clique e cria só as ma
     },
   ]);
   assert.ok(card.textContent.includes("1 tarefa salva."));
-});
-
-test("J10.8: a busca do anexo ignora acento e caixa e separa tarefas de notas", () => {
-  const items = [
-    {
-      tipo: "tarefa",
-      id: "t1",
-      titulo: "Reunião com o síndico",
-      cortado: false,
-    },
-    { tipo: "nota", id: "n1", titulo: "Notas da reuniao", cortado: true },
-    { tipo: "tarefa", id: "t2", titulo: "Comprar pão", cortado: false },
-  ];
-  const out = filterAttachables(items, "REUNIAO");
-  assert.deepEqual(
-    out.tarefas.map((i) => i.id),
-    ["t1"],
-  );
-  assert.deepEqual(
-    out.notas.map((i) => i.id),
-    ["n1"],
-  );
-  assert.equal(filterAttachables(items, "").tarefas.length, 2);
 });
 
 test("Ilha createProposalEditor: Escape em chip para propagação e chama onDiscard; Ctrl+Enter e Enter em chip ativo confirmam quando válido", async () => {

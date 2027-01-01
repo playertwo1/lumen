@@ -1304,9 +1304,8 @@ test("CommandPalette - wires wireTablist with roving tabindex, aria-controls, ar
   }
 });
 
-test.skip("CommandPalette - clipboard scope searches, copies via ClipboardBridge.copy, and never persists to localStorage", async () => {
+test("CommandPalette - ignores legacy clipboard entries stored in localStorage while preserving valid recents", () => {
   const prevStorage = globalThis.localStorage;
-  const prevTauri = globalThis.__TAURI_INTERNALS__;
   const store = new Map();
   globalThis.localStorage = {
     getItem: (k) => (store.has(k) ? store.get(k) : null),
@@ -1314,174 +1313,52 @@ test.skip("CommandPalette - clipboard scope searches, copies via ClipboardBridge
     removeItem: (k) => store.delete(k),
   };
 
-  const invoked = [];
-  let clipboardSnapshot = [
-    {
-      id: 101,
-      kind: "image",
-      preview: "",
-      snippet: "",
-      chars: 0,
-      lines: 0,
-      thumb: "data:image/png;base64,AA==",
-      width: 1280,
-      height: 720,
-      pinned: false,
-      atMs: Date.now() - 120_000,
-      sourceApp: "Figma",
-      sourceAppId: "figma",
-      files: [],
-      persisted: false,
-    },
-    {
-      id: 102,
-      kind: "text",
-      preview: "SELECT id, status FROM invoices WHERE paid = true",
-      snippet: "SELECT id, status FROM invoices WHERE paid = true",
-      chars: 49,
-      lines: 1,
-      thumb: "",
-      width: 0,
-      height: 0,
-      pinned: true,
-      atMs: Date.now() - 300_000,
-      sourceApp: "VS Code",
-      sourceAppId: "code",
-      files: [],
-      persisted: true,
-    },
-  ];
-
-  globalThis.__TAURI_INTERNALS__ = {
-    invoke: async (cmd, args) => {
-      invoked.push([cmd, args]);
-      if (cmd === "clipboard_search") {
-        return {
-          enabled: true,
-          items: [...clipboardSnapshot],
-          totalMatches: clipboardSnapshot.length,
-          totalItems: clipboardSnapshot.length,
-          pinnedCount: 1,
-          maxItems: 50,
-        };
-      }
-      if (cmd === "clipboard_copy") {
-        return true;
-      }
-      return null;
-    },
-  };
-
-  setLanguage("pt-BR");
-  assert.deepEqual(parsePaletteQuery(":invoices", "all"), {
-    effectiveScope: "clipboard",
-    prefix: ":",
-    term: "invoices",
-  });
-
-  const mount = document.createElement("div");
-  document.body.append(mount);
-  const index = createCommandIndex({
-    getPages: () => [
+  store.set(
+    "lumen.palette.recent",
+    JSON.stringify([
       {
-        id: "tasks",
-        title: "Tarefas",
-        groupTitle: "Trabalho",
-        keywords: [],
+        id: "clipboard.101",
+        kind: "clipboard",
+        title: "Legacy clipboard entry",
+        subtitle: "Clipboard",
+        icon: "clipboard",
       },
-    ],
-    getPageTitle: (id) => id,
-    getPageIcon: () => "sliders",
-    getVisiblePages: () => new Set(["tasks"]),
-    getPlatform: () => "windows",
-    getDictationEnabled: () => true,
-  });
-
-  const palette = createCommandPalette({
-    index,
-    navigate: () => {},
-    setPrefs: async () => {},
-    getDictationEnabled: () => true,
-    mountTarget: mount,
-  });
+      {
+        id: "page.tasks",
+        kind: "page",
+        page: "tasks",
+        title: "Tarefas",
+        subtitle: "Trabalho",
+        icon: "sliders",
+      },
+    ]),
+  );
 
   try {
-    palette.open();
-    await index.ensureLoaded();
-    await new Promise((r) => setTimeout(r, 0));
+    const index = createCommandIndex({
+      getPages: () => [
+        {
+          id: "tasks",
+          title: "Tarefas",
+          groupTitle: "Trabalho",
+          keywords: [],
+        },
+      ],
+      getPageTitle: (id) => id,
+      getPageIcon: () => "sliders",
+      getVisiblePages: () => new Set(["tasks"]),
+      getPlatform: () => "windows",
+      getDictationEnabled: () => true,
+    });
 
-    // Switch to clipboard scope tab.
-    const clipboardTab = mount.querySelector("#hub-palette-tab-clipboard");
-    assert.ok(clipboardTab, "clipboard scope tab must exist");
-    clipboardTab.fire("click");
-
-    const rows = mount.querySelectorAll(".hub-palette-row");
-    assert.equal(rows.length, 2);
-    assert.equal(
-      rows[0].querySelector(".hub-palette-row-title")?.textContent,
-      "Imagem · Figma",
-    );
-    assert.ok(
-      rows[0].querySelector(".hub-palette-row-thumb"),
-      "image clipboard item should render thumbnail",
-    );
-    assert.equal(
-      rows[0].querySelector(".hub-palette-enter")?.textContent,
-      "Enter · Copiar",
-    );
-
-    // Live invalidation while open reloads newly copied items.
-    clipboardSnapshot = [
-      {
-        id: 103,
-        kind: "text",
-        preview: "https://docs.lumen.app/clipboard",
-        snippet: "https://docs.lumen.app/clipboard",
-        chars: 32,
-        lines: 1,
-        thumb: "",
-        width: 0,
-        height: 0,
-        pinned: false,
-        atMs: Date.now() - 5_000,
-        sourceApp: "Chrome",
-        sourceAppId: "chrome",
-        files: [],
-        persisted: true,
-      },
-      ...clipboardSnapshot,
-    ];
-    palette.invalidate();
-    await new Promise((r) => setTimeout(r, 10));
-    assert.equal(mount.querySelectorAll(".hub-palette-row").length, 3);
-
-    // Pressing Enter copies the selected clipboard item and never writes it to localStorage.
-    const scrim = mount.querySelector(".hub-palette-scrim");
-    scrim.fire("keydown", { key: "Enter" });
-    await new Promise((r) => setTimeout(r, 0));
-
-    assert.ok(
-      invoked.some(
-        ([cmd, args]) => cmd === "clipboard_copy" && args.id === 103,
-      ),
-      "Enter on clipboard row must invoke clipboard_copy",
-    );
-    const savedRecents = store.get("lumen.palette.recent");
-    assert.equal(
-      savedRecents,
-      undefined,
-      "localStorage lumen.palette.recent must never store clipboard items",
-    );
-    assert.equal(
-      index.getRecents().filter((r) => r.kind === "clipboard").length,
-      0,
+    const recents = index.getRecents();
+    assert.deepEqual(
+      recents.map((item) => item.id),
+      ["page.tasks"],
+      "legacy clipboard items in lumen.palette.recent must be ignored",
     );
   } finally {
-    palette.destroy();
-    mount.remove();
-    setLanguage("en");
     globalThis.localStorage = prevStorage;
-    globalThis.__TAURI_INTERNALS__ = prevTauri;
   }
 });
 

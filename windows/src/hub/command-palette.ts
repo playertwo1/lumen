@@ -707,11 +707,6 @@ export function createCommandPalette(
       return;
     }
 
-    if (item.kind === "clipboard") {
-      opts.index.invalidate();
-      return;
-    }
-
     if (item.kind === "snippet") {
       const text = item.snippetText ?? "";
       try {
@@ -965,10 +960,7 @@ export function createCommandPalette(
         );
         const enterKbd = h("kbd", {
           class: "hub-palette-enter",
-          text:
-            item.kind === "clipboard" || isCalculator
-              ? t("Enter · Copy")
-              : "Enter",
+          text: isCalculator ? t("Enter · Copy") : "Enter",
           style: "display:none",
         });
 

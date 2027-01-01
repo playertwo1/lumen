@@ -727,34 +727,8 @@ export const Bridge = {
     call<void>("phone_link_publish_prefs", { outfit }),
 
   // ── Chat, files, secrets ──────────────────────────────────────────────────
-  /** One chat turn. The API key and any file bytes never leave Rust. */
-  chatSend: (
-    query: string,
-    context: ChatContext | null,
-    mail = false,
-    anexo: ChatAttachmentRef | null = null,
-  ) =>
-    callOrThrow<{ text: string; threadId?: string }>("chat_send", {
-      query,
-      context,
-      mail,
-      anexo,
-    }),
-  /** J10.8: as tarefas e notas recentes que podem ir anexadas ao chat. */
-  chatAttachables: () => call<ChatAttachable[]>("chat_anexaveis"),
-  chatRewind: (keepMessages: number) =>
-    call<void>("chat_rewind", { keepMessages }),
   chatThreadsState: () => call<ChatThreadState>("chat_threads_state"),
-  chatThreadsList: () => callOrThrow<ChatThreadSummary[]>("chat_threads_list"),
-  chatThreadsSearch: (query: string) =>
-    callOrThrow<ChatThreadSummary[]>("chat_threads_search", { query }),
-  chatThreadLoad: (id: string) =>
-    callOrThrow<ChatLoadedThread>("chat_thread_load", { id }),
   chatThreadCreate: () => call<ChatThreadState>("chat_thread_create"),
-  chatThreadRename: (id: string, title: string) =>
-    callOrThrow<ChatThreadSummary>("chat_thread_rename", { id, title }),
-  chatThreadDelete: (id: string) =>
-    callOrThrow<ChatDeleteThreadResult>("chat_thread_delete", { id }),
   /**
    * The models a provider offers, for the picker in the chat view. Rust asks
    * the provider only when it has a key (or a server address).
@@ -1071,25 +1045,9 @@ export interface IntegrationUpdate {
   event: { success: boolean; label: string; detail: string | null } | null;
 }
 
-/** J10.8: o que vai ao Rust é só o tipo e o id; o conteúdo é lido lá. */
-export interface ChatAttachmentRef {
-  tipo: "tarefa" | "nota";
-  id: string;
-}
-
 export interface ChatPlainTurn {
   role: "user" | "assistant";
   content: string;
-}
-
-export interface ChatThreadSummary {
-  id: string;
-  title: string;
-  createdAt: number;
-  updatedAt: number;
-  lastProvider: string;
-  preview: string;
-  messageCount: number;
 }
 
 export interface ChatThreadState {
@@ -1098,29 +1056,6 @@ export interface ChatThreadState {
   ephemeral: boolean;
   notice: string | null;
 }
-
-export interface ChatLoadedThread {
-  id: string;
-  title: string;
-  lastProvider: string;
-  turns: ChatPlainTurn[];
-}
-
-export interface ChatDeleteThreadResult {
-  deleted: boolean;
-  clearedActive: boolean;
-}
-
-export interface ChatAttachable extends ChatAttachmentRef {
-  titulo: string;
-  /** Passa do limite de 4.000 caracteres e será cortado. */
-  cortado: boolean;
-}
-
-export type ChatContext =
-  | { kind: "file"; name: string; path: string }
-  | { kind: "capture"; name: string; path: string }
-  | { kind: "window"; appName: string; title: string; url?: string };
 
 export interface ModelInfo {
   id: string;
@@ -1477,11 +1412,6 @@ export interface MochiPendingQuestion {
   askedAtMs: number;
 }
 
-export interface MochiQueuedMessage {
-  id: number;
-  text: string;
-}
-
 /** Núcleo local do assistente Mochi (src-tauri/src/mochi). */
 export const MochiBridge = {
   auditList: (limit?: number) =>
@@ -1493,7 +1423,6 @@ export const MochiBridge = {
     callOrThrow<boolean>("mochi_permissions_revoke", { toolId }),
   permissionsResetDefault: () =>
     callOrThrow<void>("mochi_permissions_reset_default"),
-  cancelExecution: () => call<boolean>("mochi_cancel_execution"),
   pendingQuestions: () =>
     call<MochiPendingQuestion[]>("mochi_pending_questions"),
   answerQuestion: (
@@ -1506,12 +1435,6 @@ export const MochiBridge = {
     }),
   cancelQuestion: (questionId: string) =>
     call<boolean>("mochi_cancel_question", { questionId }),
-  enqueueMessage: (text: string) =>
-    call<MochiQueuedMessage | null>("mochi_enqueue_message", { text }),
-  removeQueuedMessage: (id: number) =>
-    call<boolean>("mochi_remove_queued_message", { id }),
-  interruptRun: (id?: number | null) =>
-    call<MochiQueuedMessage | null>("mochi_interrupt_run", { id: id ?? null }),
   mcpStatus: () => call<McpAgentStatus[]>("mochi_mcp_status"),
   mcpPreview: (agent: string, install: boolean) =>
     callOrThrow<AgentHookPlan>("mochi_mcp_preview", { agent, install }),
