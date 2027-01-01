@@ -23,7 +23,7 @@ import {
   tl,
   onLanguageChange,
 } from "../i18n/runtime";
-import { Bridge, onEvent } from "../core/bridge";
+import { Bridge, onEvent, type PhoneLinkStatus } from "../core/bridge";
 import type { Bindings } from "../core/shortcuts";
 import {
   FlowBridge,
@@ -419,7 +419,83 @@ export const PRIMARY_NAV: PrimaryNavItem[] = [
   FOOTER_NAV_ITEM,
 ];
 
-function navItemForPage(page: PageId): PrimaryNavItem | undefined {
+const PHONE_SYNC_POLL_MS = 5000;
+
+export interface PhoneSyncIndicatorState {
+  dotClass: string;
+  label: string;
+}
+
+const RELAY_ERROR_STATES = new Set([
+  "accessRefused",
+  "unreachable",
+  "roomTaken",
+  "tooMany",
+]);
+
+/** Maps live `Bridge.phoneLinkStatus()` state to the sidebar dot class and short label. */
+export function resolvePhoneSyncIndicator(
+  status: PhoneLinkStatus | null | undefined,
+): PhoneSyncIndicatorState {
+  if (!status) {
+    return {
+      dotClass: "hub-sync-dot is-error",
+      label: "Celular indisponível",
+    };
+  }
+  if (typeof status.error === "string" && status.error.trim() !== "") {
+    return {
+      dotClass: "hub-sync-dot is-error",
+      label: "Erro no celular",
+    };
+  }
+  if (!status.enabled && !status.running) {
+    return {
+      dotClass: "hub-sync-dot is-off",
+      label: "Celular desligado",
+    };
+  }
+  if (status.clients > 0 || status.relayState === "linked") {
+    return {
+      dotClass: "hub-sync-dot",
+      label: "Celular sincronizado",
+    };
+  }
+  if (RELAY_ERROR_STATES.has(status.relayState)) {
+    return {
+      dotClass: "hub-sync-dot is-error",
+      label: "Erro no celular",
+    };
+  }
+  if (
+    status.running ||
+    status.enabled ||
+    status.relayState === "connecting" ||
+    status.relayState === "waiting"
+  ) {
+    return {
+      dotClass: "hub-sync-dot is-syncing",
+      label: "Aguardando celular",
+    };
+  }
+  return {
+    dotClass: "hub-sync-dot is-off",
+    label: "Celular desligado",
+  };
+}
+
+function navItemForPage(
+  page: PageId,
+  preferredNavId?: PrimaryNavId,
+): PrimaryNavItem | undefined {
+  if (preferredNavId) {
+    const preferred = PRIMARY_NAV.find(
+      (item) =>
+        item.id === preferredNavId &&
+        (item.page === page || item.matches.includes(page)),
+    );
+    if (preferred) return preferred;
+  }
   return PRIMARY_NAV.find((item) => item.matches.includes(page));
 }
 
@@ -665,15 +741,19 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let countersInFlight: Promise<void> | null = null;
   let countersPendingTrailing = false;
   let onHubVisibleRefresh: (() => void) | null = null;
+  let onHubHidden: (() => void) | null = null;
   await onEvent<boolean>("hub-visible", (shown) => {
     hubVisible = shown;
     setWindowShown(shown);
     if (shown) {
       playLumenIntro();
       onHubVisibleRefresh?.();
-    } else if (countersPendingTrailing) {
-      countersDirty = true;
-      countersPendingTrailing = false;
+    } else {
+      onHubHidden?.();
+      if (countersPendingTrailing) {
+        countersDirty = true;
+        countersPendingTrailing = false;
+      }
     }
   });
   await onEvent<boolean>("quiet-lock", setScreenLocked);
@@ -704,21 +784,18 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   let sidebarCounts: SidebarCounts = {};
   let countersRefreshToken = 0;
   let activeNavId: PrimaryNavId = "hoje";
-  const subnavBar = scrollableRegion(
-    h("nav", {
-      class: "hub-subnav",
-      "aria-label": "Subseções",
-      hidden: true,
-    }),
-    "Subseções",
-  );
+  const subnavBar = h("nav", {
+    class: "hub-subnav",
+    "aria-label": "Subseções",
+    hidden: true,
+  });
   const syncDot = h("span", {
-    class: "hub-sync-dot",
+    class: "hub-sync-dot is-off",
     "aria-hidden": "true",
   });
   const syncLabel = h("span", {
     class: "hub-sync-text",
-    text: "Celular sincronizado",
+    text: "Celular desligado",
   });
   const syncIndicator = h(
     "button",
@@ -1007,7 +1084,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         : null) ??
       fallbackFocusKey ??
       null;
-    await show(current, undefined, { preserveToast: true });
+    await show(current, undefined, {
+      preserveToast: true,
+      navId: activeNavId,
+    });
     scroll.scrollTop = savedScrollTop;
     if (focusKey) {
       const target = scroll.querySelector(
@@ -1353,12 +1433,28 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     lastStatusText = text;
   }
 
+  function syncSubnavOverflow() {
+    if (subnavBar.hidden) {
+      subnavBar.classList.remove("has-overflow-start", "has-overflow-end");
+      return;
+    }
+    const scrollWidth = subnavBar.scrollWidth ?? 0;
+    const clientWidth = subnavBar.clientWidth ?? 0;
+    const scrollLeft = subnavBar.scrollLeft ?? 0;
+    const hasStart = scrollLeft > 1;
+    const hasEnd = scrollWidth - clientWidth - scrollLeft > 1;
+    subnavBar.classList.toggle("has-overflow-start", hasStart);
+    subnavBar.classList.toggle("has-overflow-end", hasEnd);
+  }
+  subnavBar.addEventListener("scroll", syncSubnavOverflow);
+
   function renderSubnav(activeItem: PrimaryNavItem | undefined, page: PageId) {
     clear(subnavBar);
     const tabs = activeItem?.subpages;
     if (!tabs || tabs.length <= 1) {
       subnavBar.hidden = true;
       subnavBar.setAttribute("hidden", "");
+      syncSubnavOverflow();
       return;
     }
     subnavBar.hidden = false;
@@ -1372,12 +1468,16 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
         text: tab.label(),
         "data-subpage": tab.id,
         onclick: () => {
-          void show(tab.id, undefined, { userInitiated: true });
+          void show(tab.id, undefined, {
+            userInitiated: true,
+            navId: activeItem.id,
+          });
         },
       });
       if (isActive) btn.setAttribute("aria-current", "page");
       subnavBar.append(btn);
     }
+    syncSubnavOverflow();
   }
 
   /** Abre todos os elementos `<details>` ancestrais fechados dentro da página ativa. */
@@ -1422,7 +1522,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       (options.navId
         ? PRIMARY_NAV.find((n) => n.id === options.navId)
         : undefined) ??
-      navItemForPage(def.id) ??
+      navItemForPage(def.id, hasMountedPage ? activeNavId : undefined) ??
       PRIMARY_NAV[0];
     activeNavId = matchedNav?.id ?? "hoje";
     topbarTitle.textContent = def.title();
@@ -1488,7 +1588,7 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
           t(
             "Something went wrong while loading this section. You can try again or switch to another page.",
           ),
-          () => void show(def.id, targetAnchor),
+          () => void show(def.id, targetAnchor, { navId: activeNavId }),
           t("Try again"),
         ),
       );
@@ -1892,14 +1992,93 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
       togglePalette();
     }
   };
+  let phoneSyncTimer: ReturnType<typeof window.setInterval> | null = null;
+  let phoneSyncInFlight: Promise<void> | null = null;
+
+  const isPhoneSyncVisible = () =>
+    hubVisible &&
+    (typeof document === "undefined" || document.visibilityState === "visible");
+
+  const applyPhoneSyncStatus = (phoneStatus: PhoneLinkStatus | null) => {
+    const next = resolvePhoneSyncIndicator(phoneStatus);
+    syncDot.className = next.dotClass;
+    syncLabel.textContent = next.label;
+  };
+
+  const refreshPhoneSyncStatus = (): Promise<void> => {
+    if (paletteDisposed) return Promise.resolve();
+    if (phoneSyncInFlight) return phoneSyncInFlight;
+    phoneSyncInFlight = (async () => {
+      try {
+        const phoneStatus = await Bridge.phoneLinkStatus();
+        if (paletteDisposed) return;
+        applyPhoneSyncStatus(phoneStatus ?? null);
+      } catch {
+        if (paletteDisposed) return;
+        applyPhoneSyncStatus(null);
+      } finally {
+        phoneSyncInFlight = null;
+      }
+    })();
+    return phoneSyncInFlight;
+  };
+
+  const stopPhoneSyncPoll = () => {
+    if (phoneSyncTimer !== null) {
+      window.clearInterval(phoneSyncTimer);
+      phoneSyncTimer = null;
+    }
+  };
+
+  const startPhoneSyncPoll = () => {
+    if (paletteDisposed || !hubVisible || phoneSyncTimer !== null) return;
+    const timer = window.setInterval(() => {
+      if (paletteDisposed) {
+        stopPhoneSyncPoll();
+        return;
+      }
+      if (!isPhoneSyncVisible()) return;
+      void refreshPhoneSyncStatus();
+    }, PHONE_SYNC_POLL_MS);
+    if (typeof timer === "object" && timer !== null && "unref" in timer) {
+      (timer as { unref?: () => void }).unref?.();
+    }
+    phoneSyncTimer = timer;
+  };
+
+  const onDocumentVisibilityChange = () => {
+    if (paletteDisposed) return;
+    if (isPhoneSyncVisible()) {
+      void refreshPhoneSyncStatus();
+      startPhoneSyncPoll();
+    }
+  };
+  if (
+    typeof document !== "undefined" &&
+    typeof document.addEventListener === "function"
+  ) {
+    document.addEventListener("visibilitychange", onDocumentVisibilityChange);
+  }
+  window.addEventListener("resize", syncSubnavOverflow);
   window.addEventListener("keydown", onWindowKeyDown);
   activeHubPaletteCleanup = () => {
     paletteDisposed = true;
+    stopPhoneSyncPoll();
     palette?.destroy();
     palette = null;
     palettePending = null;
+    if (
+      typeof document !== "undefined" &&
+      typeof document.removeEventListener === "function"
+    ) {
+      document.removeEventListener(
+        "visibilitychange",
+        onDocumentVisibilityChange,
+      );
+    }
     if (typeof window.removeEventListener === "function") {
       window.removeEventListener("keydown", onWindowKeyDown);
+      window.removeEventListener("resize", syncSubnavOverflow);
     }
   };
 
@@ -1916,24 +2095,39 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
   clear(root);
   root.append(skipLink, scrim, drawerDialog, mainPanel, prefsToast.el);
   drawStatus();
+  let initialNavId: PrimaryNavId | undefined;
   const pendingPage = await Bridge.takePendingHubPage().catch(() => null);
   if (typeof pendingPage === "string" && pendingPage.trim() !== "") {
-    const mapped = (
-      pendingPage === "settings" ? "flowsettings" : pendingPage
-    ) as PageId;
-    if (ALL.some((p) => p.id === mapped)) {
-      current = mapped;
+    if (pendingPage === "whatsapp") {
+      current = "kanban";
+      initialNavId = "whatsapp";
+    } else {
+      const mapped = (
+        pendingPage === "settings" ? "flowsettings" : pendingPage
+      ) as PageId;
+      if (ALL.some((p) => p.id === mapped)) {
+        current = mapped;
+      }
     }
   }
-  await show(current);
+  await show(current, undefined, { navId: initialNavId });
+  onHubHidden = () => {
+    stopPhoneSyncPoll();
+  };
   onHubVisibleRefresh = () => {
     palette?.invalidate();
     if (countersDirty || hubVisible) {
       countersDirty = false;
       void refreshCounters();
     }
+    void refreshPhoneSyncStatus();
+    startPhoneSyncPoll();
   };
   void refreshCounters();
+  void refreshPhoneSyncStatus();
+  if (hubVisible) {
+    startPhoneSyncPoll();
+  }
 
   void onEvent("hub-open-palette", () => {
     openPalette();
@@ -1952,6 +2146,10 @@ export async function startHub(root: HTMLElement, opts: HubOptions) {
     void refreshCounters();
   });
   void onEvent<string>("hub-page", (page) => {
+    if (page === "whatsapp") {
+      void show("kanban", undefined, { navId: "whatsapp" });
+      return;
+    }
     const id = (page === "settings" ? "flowsettings" : page) as PageId;
     if (ALL.some((p) => p.id === id)) void show(id);
   });

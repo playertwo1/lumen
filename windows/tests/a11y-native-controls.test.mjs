@@ -527,6 +527,7 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
     "pn-dia-left",
     "hub-groups",
     "hub-side",
+    "hub-subnav",
     "hub-palette-tabs",
     "hub-palette-results",
     "hub-palette-scrim",

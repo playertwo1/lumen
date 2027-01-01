@@ -69,6 +69,7 @@ const {
   PRIMARY_NAV,
   PRIMARY_NAV_SECTIONS,
   SIDEBAR_GROUPS,
+  resolvePhoneSyncIndicator,
   startHub,
 } = await import("../src/hub/shell.ts");
 const everyPage = [
@@ -2064,4 +2065,414 @@ test("HubContext additive cleanup runs in reverse order, isolates errors, ignore
     events.push("notes:late-cleanup");
   });
   assert.equal(events.at(-1), "notes:late-cleanup");
+});
+
+test("resolvePhoneSyncIndicator maps disabled, waiting, connected, relay, and error states", () => {
+  const base = {
+    enabled: false,
+    running: false,
+    port: 7474,
+    host: "127.0.0.1",
+    name: "Lumen",
+    clients: 0,
+    error: null,
+    relayState: "off",
+  };
+  assert.deepEqual(resolvePhoneSyncIndicator(base), {
+    dotClass: "hub-sync-dot is-off",
+    label: "Celular desligado",
+  });
+  assert.deepEqual(
+    resolvePhoneSyncIndicator({ ...base, enabled: true, running: true }),
+    {
+      dotClass: "hub-sync-dot is-syncing",
+      label: "Aguardando celular",
+    },
+  );
+  assert.deepEqual(
+    resolvePhoneSyncIndicator({
+      ...base,
+      enabled: true,
+      running: true,
+      clients: 1,
+    }),
+    {
+      dotClass: "hub-sync-dot",
+      label: "Celular sincronizado",
+    },
+  );
+  assert.deepEqual(
+    resolvePhoneSyncIndicator({
+      ...base,
+      enabled: true,
+      running: true,
+      clients: 0,
+      relayState: "linked",
+    }),
+    {
+      dotClass: "hub-sync-dot",
+      label: "Celular sincronizado",
+    },
+  );
+  assert.deepEqual(
+    resolvePhoneSyncIndicator({
+      ...base,
+      enabled: true,
+      running: true,
+      clients: 0,
+      relayState: "unreachable",
+    }),
+    {
+      dotClass: "hub-sync-dot is-error",
+      label: "Erro no celular",
+    },
+  );
+  assert.deepEqual(
+    resolvePhoneSyncIndicator({
+      ...base,
+      enabled: true,
+      running: false,
+      error: "Porta ocupada",
+    }),
+    {
+      dotClass: "hub-sync-dot is-error",
+      label: "Erro no celular",
+    },
+  );
+  assert.deepEqual(resolvePhoneSyncIndicator(null), {
+    dotClass: "hub-sync-dot is-error",
+    label: "Celular indisponível",
+  });
+});
+
+test("sidebar phone sync indicator polls on 5s interval only while visible and handles errors", async () => {
+  const originalInvoke = internals.invoke;
+  const originalSetInterval = window.setInterval;
+  const originalClearInterval = window.clearInterval;
+  const originalRaf = globalThis.requestAnimationFrame;
+  const prevVisibility = document.visibilityState;
+
+  globalThis.requestAnimationFrame = () => 0;
+  const timers = new Map();
+  let nextTimerId = 1;
+  window.setInterval = (fn, ms) => {
+    const id = nextTimerId++;
+    timers.set(id, { fn, ms });
+    return id;
+  };
+  window.clearInterval = (id) => {
+    timers.delete(id);
+  };
+
+  let phoneResponse = {
+    enabled: false,
+    running: false,
+    port: 7474,
+    host: "127.0.0.1",
+    name: "Lumen",
+    clients: 0,
+    error: null,
+    relayState: "off",
+  };
+  let shouldReject = false;
+  let phoneCalls = 0;
+
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "phone_link_status") {
+      phoneCalls++;
+      if (shouldReject) throw new Error("ipc down");
+      return phoneResponse;
+    }
+    return originalInvoke(cmd, args);
+  };
+
+  try {
+    document.visibilityState = "visible";
+    const { root, hub, off } = await openHub();
+    try {
+      await settle();
+      const dot = root.find(".hub-sync-dot")[0];
+      const text = root.find(".hub-sync-text")[0];
+      const indicator = root.find(".hub-sync-indicator")[0];
+      assert.equal(phoneCalls, 1, "queries phone status on Hub mount");
+      assert.equal(dot.className, "hub-sync-dot is-off");
+      assert.equal(text.textContent, "Celular desligado");
+
+      // 5s interval should be registered while visible.
+      const pollTimers = [...timers.values()].filter((t) => t.ms === 5000);
+      assert.equal(pollTimers.length, 1);
+
+      // Next poll: running with 0 clients -> .is-syncing
+      phoneResponse = { ...phoneResponse, enabled: true, running: true };
+      pollTimers[0].fn();
+      await settle();
+      assert.equal(phoneCalls, 2);
+      assert.equal(dot.className, "hub-sync-dot is-syncing");
+      assert.equal(text.textContent, "Aguardando celular");
+
+      // Next poll: 1 client connected -> default green
+      phoneResponse = { ...phoneResponse, clients: 1 };
+      pollTimers[0].fn();
+      await settle();
+      assert.equal(phoneCalls, 3);
+      assert.equal(dot.className, "hub-sync-dot");
+      assert.equal(text.textContent, "Celular sincronizado");
+
+      // Document hidden -> interval tick must not call Bridge.phoneLinkStatus().
+      document.visibilityState = "hidden";
+      pollTimers[0].fn();
+      await settle();
+      assert.equal(
+        phoneCalls,
+        3,
+        "must skip polling when document.visibilityState is hidden",
+      );
+
+      // Hub hidden -> clears polling timer completely.
+      document.visibilityState = "visible";
+      emit("hub-visible", false);
+      await settle();
+      assert.equal(
+        [...timers.values()].filter((t) => t.ms === 5000).length,
+        0,
+        "clears 5s polling timer when hub window is hidden",
+      );
+
+      // Hub visible again -> refreshes immediately and restarts 5s timer; rejection -> .is-error.
+      shouldReject = true;
+      emit("hub-visible", true);
+      await settle();
+      assert.equal(
+        phoneCalls,
+        4,
+        "refreshes phone status on visibility resume",
+      );
+      assert.equal(dot.className, "hub-sync-dot is-error");
+      assert.equal(text.textContent, "Celular indisponível");
+      assert.equal(
+        [...timers.values()].filter((t) => t.ms === 5000).length,
+        1,
+        "restarts 5s polling timer when hub becomes visible again",
+      );
+
+      // Null response also maps to .is-error.
+      shouldReject = false;
+      phoneResponse = null;
+      const resumedTimer = [...timers.values()].find((t) => t.ms === 5000);
+      resumedTimer.fn();
+      await settle();
+      assert.equal(dot.className, "hub-sync-dot is-error");
+      assert.equal(text.textContent, "Celular indisponível");
+
+      // Clicking indicator still opens phone settings view.
+      indicator.fire("click");
+      await settle();
+      assert.equal(hub.current(), "phone");
+    } finally {
+      off();
+    }
+  } finally {
+    internals.invoke = originalInvoke;
+    window.setInterval = originalSetInterval;
+    window.clearInterval = originalClearInterval;
+    globalThis.requestAnimationFrame = originalRaf;
+    document.visibilityState = prevVisibility;
+  }
+});
+
+test("WhatsApp and Hoje stay isolated across resyncActivePage() and deep links", async () => {
+  const originalInvoke = internals.invoke;
+  let failSetPrefs = true;
+  internals.invoke = async (cmd, args) => {
+    if (cmd === "flow_set_prefs") {
+      if (failSetPrefs) throw new Error("save failed");
+      return {};
+    }
+    return originalInvoke(cmd, args);
+  };
+
+  let kanbanCtx = null;
+  const root = dom.root();
+  try {
+    const hub = await startHub(root, {
+      version: "test",
+      flowPages: {
+        kanban: (container, ctx) => {
+          kanbanCtx = ctx;
+          container.append(h("h1", { text: "Quadro" }));
+        },
+        avisos: (container) => {
+          container.append(h("h1", { text: "Avisos" }));
+        },
+      },
+      renderNotch: async () => {},
+    });
+    await settle();
+
+    const buttons = root.find(".hub-item");
+    const hojeBtn = buttons.find(
+      (b) => b.getAttribute("data-nav-id") === "hoje",
+    );
+    const waBtn = buttons.find(
+      (b) => b.getAttribute("data-nav-id") === "whatsapp",
+    );
+    const subnav = root.find(".hub-subnav")[0];
+    assert.ok(hojeBtn && waBtn && subnav);
+
+    // Initial state: Hoje active, subnav visible with Hoje & Avisos.
+    assert.equal(hojeBtn.classList.contains("on"), true);
+    assert.equal(waBtn.classList.contains("on"), false);
+    assert.equal(subnav.hidden, false);
+    assert.deepEqual(
+      root.find(".hub-subnav-tab").map((b) => b.getAttribute("data-subpage")),
+      ["kanban", "avisos"],
+    );
+
+    // Click WhatsApp -> highlights WhatsApp and hides subnav.
+    waBtn.fire("click");
+    await settle();
+    assert.equal(hub.current(), "kanban");
+    assert.equal(waBtn.classList.contains("on"), true);
+    assert.equal(hojeBtn.classList.contains("on"), false);
+    assert.equal(subnav.hidden, true);
+
+    // Trigger resyncActivePage() via failed setPrefs + retry button click.
+    failSetPrefs = true;
+    await kanbanCtx.setPrefs((p) => {
+      p.cleanup = true;
+    });
+    await settle();
+    failSetPrefs = false;
+    const retryBtn = root.find(".hub-prefs-toast-retry")[0];
+    assert.ok(retryBtn, "prefs error toast offers retry button");
+    retryBtn.fire("click");
+    await settle();
+
+    assert.equal(
+      waBtn.classList.contains("on"),
+      true,
+      "resyncActivePage() must keep WhatsApp highlighted",
+    );
+    assert.equal(hojeBtn.classList.contains("on"), false);
+    assert.equal(
+      subnav.hidden,
+      true,
+      "resyncActivePage() must keep .hub-subnav hidden on WhatsApp",
+    );
+
+    // Deep link to kanban while on WhatsApp keeps WhatsApp active without flashing subnav.
+    emit("hub-page", "kanban");
+    await settle();
+    assert.equal(waBtn.classList.contains("on"), true);
+    assert.equal(subnav.hidden, true);
+
+    // Click Hoje -> highlights Hoje and shows Hoje + Avisos subnav consistently across resync.
+    hojeBtn.fire("click");
+    await settle();
+    assert.equal(hojeBtn.classList.contains("on"), true);
+    assert.equal(waBtn.classList.contains("on"), false);
+    assert.equal(subnav.hidden, false);
+
+    failSetPrefs = true;
+    await kanbanCtx.setPrefs((p) => {
+      p.cleanup = false;
+    });
+    await settle();
+    failSetPrefs = false;
+    const retryBtn2 = root.find(".hub-prefs-toast-retry")[0];
+    assert.ok(retryBtn2);
+    retryBtn2.fire("click");
+    await settle();
+
+    assert.equal(hojeBtn.classList.contains("on"), true);
+    assert.equal(subnav.hidden, false);
+    assert.deepEqual(
+      root.find(".hub-subnav-tab").map((b) => b.getAttribute("data-subpage")),
+      ["kanban", "avisos"],
+    );
+
+    // Deep link "whatsapp" activates WhatsApp directly.
+    emit("hub-page", "whatsapp");
+    await settle();
+    assert.equal(waBtn.classList.contains("on"), true);
+    assert.equal(subnav.hidden, true);
+  } finally {
+    internals.invoke = originalInvoke;
+  }
+});
+
+test(".hub-subnav preserves native <nav> landmark without tabindex=0 and hub.css aligns narrow padding with overflow cue", async () => {
+  const { root, off, buttons } = await openHub();
+  try {
+    buttons[dictation].fire("click");
+    await settle();
+    const subnav = root.find(".hub-subnav")[0];
+    const scroll = root.find(".hub-scroll")[0];
+    assert.ok(subnav, "subnav exists");
+    assert.equal(subnav.tagName, "NAV");
+    assert.equal(
+      subnav.getAttribute("role"),
+      null,
+      ".hub-subnav must keep native <nav> landmark semantics without role='region'",
+    );
+    assert.equal(
+      subnav.getAttribute("tabindex"),
+      null,
+      ".hub-subnav must not add a redundant container tab stop",
+    );
+    assert.ok(
+      subnav.getAttribute("aria-label"),
+      ".hub-subnav exposes an accessible navigation landmark name",
+    );
+
+    // .hub-scroll must still keep scrollableRegion() semantics.
+    assert.equal(scroll.getAttribute("role"), "region");
+    assert.equal(scroll.getAttribute("tabindex"), "0");
+
+    // Overflow cue classes update on scroll measurements.
+    subnav.scrollWidth = 620;
+    subnav.clientWidth = 360;
+    subnav.scrollLeft = 0;
+    subnav.fire("scroll");
+    assert.equal(subnav.classList.contains("has-overflow-start"), false);
+    assert.equal(subnav.classList.contains("has-overflow-end"), true);
+
+    subnav.scrollLeft = 120;
+    subnav.fire("scroll");
+    assert.equal(subnav.classList.contains("has-overflow-start"), true);
+    assert.equal(subnav.classList.contains("has-overflow-end"), true);
+
+    subnav.scrollLeft = 260;
+    subnav.fire("scroll");
+    assert.equal(subnav.classList.contains("has-overflow-start"), true);
+    assert.equal(subnav.classList.contains("has-overflow-end"), false);
+
+    // Verify @media (max-width: 720px) in hub.css sets 12px horizontal padding and overflow cue.
+    const css = readFileSync(
+      new URL("../src/hub/hub.css", import.meta.url),
+      "utf8",
+    );
+    const mediaStart = css.indexOf(
+      "@media (max-width: 720px) {\n  .hub-topbar",
+    );
+    assert.ok(mediaStart !== -1, "hub.css defines @media (max-width: 720px)");
+    const narrowBlock = css.slice(mediaStart, mediaStart + 2500);
+    assert.match(
+      narrowBlock,
+      /\.hub-subnav\s*\{[^}]*padding:\s*10px\s+12px;/s,
+      "@media (max-width: 720px) aligns .hub-subnav horizontal padding to 12px",
+    );
+    assert.match(
+      narrowBlock,
+      /background-attachment:\s*local,\s*local,\s*scroll,\s*scroll;/,
+      "@media (max-width: 720px) provides horizontal scroll-shadow overflow cue",
+    );
+    assert.match(
+      narrowBlock,
+      /\.hub-subnav\.has-overflow-end/,
+      "@media (max-width: 720px) styles overflowing subnav fade cue",
+    );
+  } finally {
+    off();
+  }
 });
