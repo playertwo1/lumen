@@ -4,6 +4,7 @@
 import {
   canMatchOffline,
   FlowBridge,
+  type FlowPrefs,
   matchesSearch,
   type Replacement,
   type Snippet,
@@ -15,6 +16,7 @@ import { t, tl } from "../../i18n/runtime";
 import { redrawPreservingFocus } from "../../views/a11y";
 import { clear, h } from "../../views/dom";
 import { mountFlowAssetChrome } from "../flow-transfer";
+import { createPrefsSaver } from "../prefs-save";
 import type { HubContext } from "../shell";
 import {
   button,
@@ -873,14 +875,33 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     ...(ctx.status.prefs.excludedExpansionApps ?? []),
   ];
   let excludedOpen = false;
+  let excludedRenderToken = 0;
+  let isUnmounted = false;
 
-  const persistPrefs = async (
-    mutate: (prefs: typeof ctx.status.prefs) => void,
-  ) => {
-    if (typeof ctx.setPrefs === "function") {
-      await ctx.setPrefs(mutate);
-    } else {
-      mutate(ctx.status.prefs);
+  const markUnmounted = () => {
+    isUnmounted = true;
+    excludedRenderToken += 1;
+  };
+  if (typeof ctx.addCleanup === "function") {
+    ctx.addCleanup(markUnmounted);
+  } else {
+    const prevLeave = ctx.onLeave;
+    ctx.onLeave = () => {
+      markUnmounted();
+      prevLeave?.();
+    };
+  }
+
+  const prefsSaver = createPrefsSaver(ctx, { isDisposed: () => isUnmounted });
+
+  const syncPrefsFromStatus = (prefs: FlowPrefs) => {
+    globalAutoExpand = prefs.autoExpandSnippets !== false;
+    globalSwitch.set(globalAutoExpand);
+    excludedApps = [...(prefs.excludedExpansionApps ?? [])];
+    updateExcludedCount();
+    draw();
+    if (excludedOpen) {
+      void drawExcludedPanel();
     }
   };
 
@@ -889,13 +910,21 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     "Auto-expansão por teclado",
     async (next) => {
       globalAutoExpand = next;
-      await persistPrefs((p) => {
-        p.autoExpandSnippets = next;
-      });
       draw();
+      await prefsSaver.save({
+        change: (p) => {
+          p.autoExpandSnippets = next;
+        },
+        rollback: syncPrefsFromStatus,
+      });
     },
   );
+  globalSwitch.btn.setAttribute(
+    "data-focus-key",
+    "snippets-global-auto-expand",
+  );
 
+  const EXCLUDED_PANEL_ID = "snippet-excluded-panel";
   const excludedBtnLabel = h("span", {
     text: `Apps excluídos (${excludedApps.length})`,
   });
@@ -905,6 +934,8 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
       type: "button",
       class: "hub-btn small hub-snippet-excluded-btn",
       "aria-expanded": "false",
+      "aria-controls": EXCLUDED_PANEL_ID,
+      "data-focus-key": "snippets-excluded-toggle",
       onclick: () => {
         excludedOpen = !excludedOpen;
         excludedBtn.setAttribute(
@@ -931,137 +962,213 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     ),
     excludedBtn,
   );
-  page.append(headerControls);
 
   const excludedPanel = h("div", {
+    id: EXCLUDED_PANEL_ID,
     class: "hub-card hub-snippet-excluded-card",
   });
   excludedPanel.hidden = true;
+  page.append(prefsSaver.errorEl, headerControls, excludedPanel);
 
   const updateExcludedCount = () => {
     excludedBtnLabel.textContent = `Apps excluídos (${excludedApps.length})`;
   };
 
+  const excludedFocusFallback = () =>
+    (excludedPanel.querySelector(
+      '[data-focus-key="excluded-app-input"]',
+    ) as HTMLElement | null) ?? excludedBtn;
+
   const saveExcludedApps = async (next: string[]) => {
     excludedApps = next;
     updateExcludedCount();
-    await persistPrefs((p) => {
-      p.excludedExpansionApps = [...next];
+    void drawExcludedPanel();
+    await prefsSaver.save({
+      change: (p) => {
+        p.excludedExpansionApps = [...next];
+      },
+      rollback: syncPrefsFromStatus,
     });
-    await drawExcludedPanel();
   };
 
   const drawExcludedPanel = async () => {
-    clear(excludedPanel);
+    const token = ++excludedRenderToken;
     if (!excludedOpen) {
-      excludedPanel.hidden = true;
+      redrawPreservingFocus(
+        excludedPanel,
+        () => {
+          excludedPanel.hidden = true;
+        },
+        { fallback: () => excludedBtn },
+      );
       return;
     }
-    excludedPanel.hidden = false;
-    const appInput = h("input", {
-      class: "hub-input",
-      placeholder: "Nome do app ou processo (ex.: windowsterminal, 1password)",
-      "aria-label": "Adicionar app excluído",
-    }) as HTMLInputElement;
-    const addExcluded = async (raw: string) => {
+
+    const prevDraft =
+      (
+        excludedPanel.querySelector(
+          '[data-focus-key="excluded-app-input"]',
+        ) as HTMLInputElement | null
+      )?.value ?? "";
+    const runningSlot = h("div", { class: "hub-snippet-running-slot" });
+    runningSlot.hidden = true;
+
+    const addExcluded = async (raw: string, inputEl?: HTMLInputElement) => {
       const clean = raw.trim().replace(/\.exe$/i, "");
       if (!clean) return;
       if (excludedApps.some((a) => a.toLowerCase() === clean.toLowerCase())) {
-        appInput.value = "";
+        if (inputEl) inputEl.value = "";
         return;
       }
-      appInput.value = "";
+      if (inputEl) inputEl.value = "";
       await saveExcludedApps([...excludedApps, clean]);
     };
-    const addBtn = button(
-      "Adicionar",
-      () => {
-        void addExcluded(appInput.value);
-      },
-      "",
-      true,
-    );
-    appInput.addEventListener("keydown", (e: Event) => {
-      const ke = e as KeyboardEvent;
-      if (ke.key === "Enter") {
-        ke.preventDefault();
-        void addExcluded(appInput.value);
-      }
-    });
 
-    const chips = h("div", { class: "hub-chips" });
-    if (excludedApps.length === 0) {
-      chips.append(
-        h("span", {
-          class: "hub-note",
-          text: "Nenhum app excluído ainda.",
-        }),
-      );
-    } else {
-      for (const appName of excludedApps) {
-        const removeBtn = h("button", {
-          type: "button",
-          class: "hub-chip-remove",
-          text: "×",
-          "aria-label": `Remover app excluído: ${appName}`,
-          onclick: () => {
-            void saveExcludedApps(
-              excludedApps.filter(
-                (a) => a.toLowerCase() !== appName.toLowerCase(),
+    excludedPanel.hidden = false;
+    redrawPreservingFocus(
+      excludedPanel,
+      () => {
+        const appInput = h("input", {
+          class: "hub-input",
+          placeholder:
+            "Nome do app ou processo (ex.: windowsterminal, 1password)",
+          "aria-label": "Adicionar app excluído",
+          "data-focus-key": "excluded-app-input",
+        }) as HTMLInputElement;
+        appInput.value = prevDraft;
+        const addBtn = button(
+          "Adicionar",
+          () => {
+            void addExcluded(appInput.value, appInput);
+          },
+          "",
+          true,
+        );
+        addBtn.setAttribute("data-focus-key", "excluded-app-add");
+        appInput.addEventListener("keydown", (e: Event) => {
+          const ke = e as KeyboardEvent;
+          if (ke.key === "Enter") {
+            ke.preventDefault();
+            void addExcluded(appInput.value, appInput);
+          }
+        });
+
+        const chips = h("div", { class: "hub-chips" });
+        if (excludedApps.length === 0) {
+          chips.append(
+            h("span", {
+              class: "hub-note",
+              text: "Nenhum app excluído ainda.",
+            }),
+          );
+        } else {
+          for (const appName of excludedApps) {
+            const removeBtn = h("button", {
+              type: "button",
+              class: "hub-chip-remove",
+              text: "×",
+              "aria-label": `Remover app excluído: ${appName}`,
+              "data-focus-key": `excluded-remove-${appName.toLowerCase()}`,
+              onclick: () => {
+                void saveExcludedApps(
+                  excludedApps.filter(
+                    (a) => a.toLowerCase() !== appName.toLowerCase(),
+                  ),
+                );
+              },
+            });
+            chips.append(
+              h(
+                "span",
+                { class: "hub-chip" },
+                h("span", { text: appName }),
+                removeBtn,
               ),
             );
-          },
-        });
-        chips.append(
-          h(
-            "span",
-            { class: "hub-chip" },
-            h("span", { text: appName }),
-            removeBtn,
-          ),
-        );
-      }
-    }
+          }
+        }
 
-    const runningRow = h("div", { class: "hub-placeholder-bar" });
-    const running = (await FlowBridge.runningApps()) ?? [];
-    const available = running.filter(
-      (app) =>
-        !excludedApps.some(
-          (ex) =>
-            ex.toLowerCase() === app.id.toLowerCase() ||
-            ex.toLowerCase() === app.name.toLowerCase(),
-        ),
-    );
-    if (available.length > 0) {
-      runningRow.append(
-        h("span", { class: "hub-note", text: "Apps abertos:" }),
-        ...available.slice(0, 6).map((app) =>
-          h("button", {
-            type: "button",
-            class: "hub-placeholder-chip",
-            text: `+ ${app.name}`,
-            onclick: () => {
-              void addExcluded(app.id);
-            },
+        excludedPanel.append(
+          h("div", {
+            class: "hub-snippet-form-title",
+            text: "Apps excluídos da auto-expansão",
           }),
-        ),
-      );
-    }
-
-    excludedPanel.append(
-      h("div", {
-        class: "hub-snippet-form-title",
-        text: "Apps excluídos da auto-expansão",
-      }),
-      h("div", {
-        class: "hub-note",
-        text: "A auto-expansão por teclado fica pausada automaticamente nestes apps (como terminais ou gerenciadores de senhas).",
-      }),
-      chips,
-      h("div", { class: "hub-row" }, appInput, addBtn),
-      available.length > 0 ? runningRow : "",
+          h("div", {
+            class: "hub-note",
+            text: "A auto-expansão por teclado fica pausada automaticamente nestes apps (como terminais ou gerenciadores de senhas).",
+          }),
+          chips,
+          h("div", { class: "hub-row" }, appInput, addBtn),
+          runningSlot,
+        );
+      },
+      { fallback: excludedFocusFallback },
     );
+
+    const renderRunningError = () => {
+      redrawPreservingFocus(
+        runningSlot,
+        () => {
+          runningSlot.hidden = false;
+          runningSlot.append(
+            h("span", {
+              class: "hub-note",
+              text: "Não foi possível listar os apps abertos agora. Você ainda pode digitar o nome do processo acima.",
+            }),
+          );
+        },
+        { fallback: excludedFocusFallback },
+      );
+    };
+
+    try {
+      const running = await FlowBridge.runningApps();
+      if (token !== excludedRenderToken || !excludedOpen || isUnmounted) return;
+      if (running === null) {
+        renderRunningError();
+        return;
+      }
+      const available = running.filter(
+        (app) =>
+          !excludedApps.some(
+            (ex) =>
+              ex.toLowerCase() === app.id.toLowerCase() ||
+              ex.toLowerCase() === app.name.toLowerCase(),
+          ),
+      );
+      redrawPreservingFocus(
+        runningSlot,
+        () => {
+          if (available.length === 0) {
+            runningSlot.hidden = true;
+            return;
+          }
+          runningSlot.hidden = false;
+          runningSlot.append(
+            h(
+              "div",
+              { class: "hub-placeholder-bar" },
+              h("span", { class: "hub-note", text: "Apps abertos:" }),
+              ...available.slice(0, 6).map((app) =>
+                h("button", {
+                  type: "button",
+                  class: "hub-placeholder-chip",
+                  text: `+ ${app.name}`,
+                  "data-focus-key": `excluded-running-${app.id.toLowerCase()}`,
+                  onclick: () => {
+                    void addExcluded(app.id);
+                  },
+                }),
+              ),
+            ),
+          );
+        },
+        { fallback: excludedFocusFallback },
+      );
+    } catch {
+      if (token !== excludedRenderToken || !excludedOpen || isUnmounted) return;
+      renderRunningError();
+    }
   };
 
   let editing: Snippet | null = null;
@@ -1325,7 +1432,6 @@ export async function snippetsPage(page: HTMLElement, ctx: HubContext) {
     cancelEdit();
   });
   page.append(formCard);
-  page.append(excludedPanel);
   edit(null);
 
   const list = h("div", { class: "hub-snippets-list" });

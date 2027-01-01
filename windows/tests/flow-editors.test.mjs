@@ -975,3 +975,421 @@ test("snippetsPage saves keyboard keyword + autoExpand, validates short/duplicat
   await flush();
   assert.match(excludedBtn.textContent, /Apps excluídos \(0\)/);
 });
+
+test("snippetsPage mounts excludedPanel inline after headerControls with aria-controls and preserves keyboard focus across add/remove", async (t) => {
+  const f = await fixture(t, snippetsPage, {
+    snippets: [
+      {
+        id: "existing",
+        trigger: "my signature",
+        text: "Best regards",
+        keyword: "!sig",
+        autoExpand: true,
+      },
+    ],
+  });
+
+  const headerControls = f.page.querySelector(".hub-snippet-header-controls");
+  const excludedPanel = f.page.querySelector(".hub-snippet-excluded-card");
+  const formCard = f.page.querySelector(".hub-snippet-editor-card");
+  const excludedBtn = f.page.querySelector(".hub-snippet-excluded-btn");
+  assert.ok(headerControls && excludedPanel && formCard && excludedBtn);
+
+  // 1. DOM placement: headerControls -> excludedPanel -> formCard
+  const children = f.page.children;
+  const headerIdx = children.indexOf(headerControls);
+  const panelIdx = children.indexOf(excludedPanel);
+  const formIdx = children.indexOf(formCard);
+  assert.equal(
+    panelIdx,
+    headerIdx + 1,
+    "excludedPanel must mount immediately after headerControls",
+  );
+  assert.ok(panelIdx < formIdx, "excludedPanel must mount before formCard");
+
+  // 2. aria-controls links excludedBtn to excludedPanel's stable id
+  assert.ok(excludedPanel.id, "excludedPanel must have a stable id");
+  assert.equal(
+    excludedBtn.getAttribute("aria-controls"),
+    excludedPanel.id,
+    "excludedBtn must reference excludedPanel via aria-controls",
+  );
+  assert.equal(excludedBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(excludedPanel.hidden, true);
+
+  // 3. Open panel and add via Enter in appInput -> focus stays on appInput
+  excludedBtn.focus();
+  excludedBtn.fire("click");
+  assert.equal(excludedBtn.getAttribute("aria-expanded"), "true");
+  assert.equal(excludedPanel.hidden, false);
+  await flush();
+
+  const getAppInput = () =>
+    excludedPanel.querySelector('[data-focus-key="excluded-app-input"]');
+  const getAddBtn = () =>
+    excludedPanel.querySelector('[data-focus-key="excluded-app-add"]');
+
+  const firstInput = getAppInput();
+  assert.ok(firstInput, "appInput must be rendered inside excludedPanel");
+  firstInput.focus();
+  firstInput.value = "windowsterminal.exe";
+  firstInput.fire("keydown", { key: "Enter" });
+  await flush();
+  assert.match(excludedBtn.textContent, /Apps excluídos \(1\)/);
+  assert.ok(
+    excludedPanel.contains(document.activeElement),
+    "focus must stay inside excludedPanel after Enter add",
+  );
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "excluded-app-input",
+    "focus must stay on appInput after Enter add",
+  );
+
+  // 4. Add a second app via Adicionar button -> focus stays on Adicionar button
+  const secondInput = getAppInput();
+  secondInput.value = "1password";
+  const addBtn = getAddBtn();
+  addBtn.focus();
+  addBtn.fire("click");
+  await flush();
+  assert.match(excludedBtn.textContent, /Apps excluídos \(2\)/);
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "excluded-app-add",
+    "focus must stay on Adicionar button after click add",
+  );
+
+  // 5. Removing first chip moves focus to next chip's remove button inside excludedPanel
+  const removeFirst = excludedPanel.querySelector(
+    '[data-focus-key="excluded-remove-windowsterminal"]',
+  );
+  assert.ok(removeFirst);
+  removeFirst.focus();
+  removeFirst.fire("click");
+  await flush();
+  assert.match(excludedBtn.textContent, /Apps excluídos \(1\)/);
+  assert.ok(
+    excludedPanel.contains(document.activeElement),
+    "focus must remain inside excludedPanel after removing first chip",
+  );
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "excluded-remove-1password",
+    "focus must move to remaining chip remove button",
+  );
+
+  // 6. Removing last chip moves focus to appInput inside excludedPanel (not document.body)
+  const removeLast = excludedPanel.querySelector(
+    '[data-focus-key="excluded-remove-1password"]',
+  );
+  assert.ok(removeLast);
+  removeLast.focus();
+  removeLast.fire("click");
+  await flush();
+  assert.match(excludedBtn.textContent, /Apps excluídos \(0\)/);
+  assert.notEqual(document.activeElement, document.body);
+  assert.ok(
+    excludedPanel.contains(document.activeElement),
+    "focus must stay inside excludedPanel after removing last chip",
+  );
+  assert.equal(
+    document.activeElement.getAttribute("data-focus-key"),
+    "excluded-app-input",
+    "focus must fall back to appInput when last chip is removed",
+  );
+
+  // 7. Closing panel restores aria-expanded and clears panel cleanly
+  excludedBtn.fire("click");
+  await flush();
+  assert.equal(excludedBtn.getAttribute("aria-expanded"), "false");
+  assert.equal(excludedPanel.hidden, true);
+  assert.equal(excludedPanel.children.length, 0);
+});
+
+test("snippetsPage guards overlapping runningApps redraws and handles runningApps failures gracefully", async (t) => {
+  calls.length = 0;
+  const deferreds = [];
+  let failRunningApps = false;
+  t.mock.method(internals, "invoke", async (cmd, args) => {
+    if (cmd === "flow_running_apps") {
+      if (failRunningApps) {
+        throw new Error("runningApps IPC timeout");
+      }
+      return new Promise((resolve, reject) => {
+        deferreds.push({ resolve, reject });
+      });
+    }
+    const fallback = await originalInvoke(cmd, args);
+    if (cmd === "flow_snippets") return [];
+    return fallback;
+  });
+
+  const page = root();
+  const status = { prefs: { cleanup: true, defaultStyle: "natural" } };
+  await snippetsPage(page, {
+    hero: root,
+    status,
+    refresh: async () => status,
+    setPrefs: async (change) => {
+      change(status.prefs);
+      return true;
+    },
+  });
+  await flush();
+
+  const excludedBtn = page.querySelector(".hub-snippet-excluded-btn");
+  const excludedPanel = page.querySelector(".hub-snippet-excluded-card");
+
+  // 1. Open panel: heading, chips, and input render synchronously while runningApps is pending
+  excludedBtn.fire("click");
+  assert.equal(excludedPanel.hidden, false);
+  assert.equal(deferreds.length, 1);
+  assert.equal(
+    excludedPanel.find(".hub-snippet-form-title").length,
+    1,
+    "heading must render synchronously before runningApps resolves",
+  );
+  assert.equal(
+    excludedPanel.find("input").length,
+    1,
+    "manual input must render synchronously before runningApps resolves",
+  );
+
+  // 2. Add an app while first runningApps() is still pending -> triggers second redraw, no duplicates
+  const input = excludedPanel.find("input")[0];
+  input.value = "keepass";
+  button(excludedPanel, "Adicionar").fire("click");
+  await flush();
+  assert.equal(deferreds.length, 2);
+  assert.equal(
+    excludedPanel.find(".hub-snippet-form-title").length,
+    1,
+    "overlapping redraw must never duplicate heading",
+  );
+  assert.equal(
+    excludedPanel.find("input").length,
+    1,
+    "overlapping redraw must never duplicate input",
+  );
+  assert.equal(excludedPanel.find(".hub-chip").length, 1);
+
+  // 3. Resolve newer response (#2) then stale response (#1): stale response must be discarded
+  deferreds[1].resolve([{ id: "vscode", name: "VS Code" }]);
+  await flush();
+  assert.match(excludedPanel.textContent, /\+ VS Code/);
+
+  deferreds[0].resolve([{ id: "staleapp", name: "Stale App" }]);
+  await flush();
+  assert.match(excludedPanel.textContent, /\+ VS Code/);
+  assert.doesNotMatch(
+    excludedPanel.textContent,
+    /Stale App/,
+    "stale runningApps response must be discarded",
+  );
+  assert.equal(excludedPanel.find(".hub-snippet-form-title").length, 1);
+
+  // 4. Closing panel before a pending runningApps resolves discards its output
+  excludedBtn.fire("click"); // close
+  excludedBtn.fire("click"); // reopen -> deferreds[2]
+  assert.equal(deferreds.length, 3);
+  excludedBtn.fire("click"); // close again before deferreds[2] resolves
+  deferreds[2].resolve([{ id: "lateapp", name: "Late App" }]);
+  await flush();
+  assert.equal(excludedPanel.hidden, true);
+  assert.equal(excludedPanel.children.length, 0);
+  assert.doesNotMatch(excludedPanel.textContent, /Late App/);
+
+  // 5. Rejected runningApps keeps chips and manual input functional and shows inline note
+  failRunningApps = true;
+  excludedBtn.fire("click"); // open
+  await flush();
+  assert.equal(excludedPanel.hidden, false);
+  assert.equal(excludedPanel.find(".hub-chip").length, 1);
+  assert.equal(excludedPanel.find("input").length, 1);
+  assert.match(
+    excludedPanel.textContent,
+    /Não foi possível listar os apps abertos/,
+    "rejected runningApps must display an inline fallback note",
+  );
+
+  // Manual entry still works after runningApps failure
+  const fallbackInput = excludedPanel.find("input")[0];
+  fallbackInput.value = "1password";
+  button(excludedPanel, "Adicionar").fire("click");
+  await flush();
+  assert.match(excludedBtn.textContent, /Apps excluídos \(2\)/);
+  assert.equal(excludedPanel.find(".hub-chip").length, 2);
+});
+
+test("snippetsPage rolls back failed preference saves in place without losing formCard drafts and resyncs on retry", async (t) => {
+  calls.length = 0;
+  t.mock.method(internals, "invoke", async (cmd) => {
+    const fallback = await originalInvoke(cmd);
+    if (cmd === "flow_snippets") {
+      return [
+        {
+          id: "existing",
+          trigger: "my signature",
+          text: "Best regards",
+          keyword: "!sig",
+          autoExpand: true,
+        },
+      ];
+    }
+    if (cmd === "flow_running_apps") {
+      return [{ id: "editor", name: "Editor" }];
+    }
+    return fallback;
+  });
+
+  const page = root();
+  const status = {
+    prefs: {
+      cleanup: true,
+      defaultStyle: "natural",
+      autoExpandSnippets: true,
+      excludedExpansionApps: [],
+    },
+  };
+  const failSetPrefs = true;
+  let lastFailedRetry = null;
+  const setPrefsCalls = [];
+  let resyncCount = 0;
+
+  await snippetsPage(page, {
+    hero: root,
+    get status() {
+      return status;
+    },
+    refresh: async () => status,
+    setPrefs: async (change, opts) => {
+      setPrefsCalls.push(opts);
+      const prev = structuredClone(status.prefs);
+      const next = { ...prev };
+      change(next);
+      status.prefs = next;
+      if (failSetPrefs) {
+        status.prefs = prev;
+        if (!opts?.handledRollback) {
+          resyncCount += 1;
+        }
+        lastFailedRetry = () => {
+          const retried = { ...status.prefs };
+          change(retried);
+          status.prefs = retried;
+          opts?.onRetrySuccess?.();
+        };
+        return false;
+      }
+      return true;
+    },
+  });
+  await flush();
+
+  // Populate unsaved draft in formCard
+  const formCard = page.querySelector(".hub-snippet-editor-card");
+  const triggerInput = formCard.querySelector("#snippet-voice-trigger");
+  const keywordInput = formCard.querySelector("#snippet-keyboard-keyword");
+  const bodyInput = formCard.find("textarea")[0];
+  triggerInput.value = "rascunho importante";
+  keywordInput.value = "!rasc";
+  bodyInput.value = "Texto ainda não salvo no formulário";
+
+  // 1. Failing globalSwitch rolls back in place and preserves formCard draft
+  const globalToggle = page
+    .find("button")
+    .find((b) => b.getAttribute("aria-label") === "Auto-expansão por teclado");
+  assert.equal(globalToggle.getAttribute("aria-checked"), "true");
+  globalToggle.fire("click");
+  await flush();
+
+  assert.equal(setPrefsCalls.length, 1);
+  assert.equal(
+    setPrefsCalls[0]?.handledRollback,
+    true,
+    "globalSwitch must opt into handledRollback",
+  );
+  assert.equal(resyncCount, 0, "shell must not remount page on failure");
+  assert.equal(
+    globalToggle.getAttribute("aria-checked"),
+    "true",
+    "globalSwitch must roll back to true on failure",
+  );
+  assert.equal(
+    page
+      .querySelector(".hub-snippet-keyword-badge")
+      .classList.contains("is-paused"),
+    false,
+    "keyword badge must roll back to active on failure",
+  );
+  assert.equal(triggerInput.value, "rascunho importante");
+  assert.equal(keywordInput.value, "!rasc");
+  assert.equal(bodyInput.value, "Texto ainda não salvo no formulário");
+
+  // 2. Retrying globalSwitch via shell toast (onRetrySuccess) resyncs without losing draft
+  assert.ok(lastFailedRetry, "retry callback must be captured");
+  lastFailedRetry();
+  await flush();
+  assert.equal(globalToggle.getAttribute("aria-checked"), "false");
+  assert.equal(
+    page
+      .querySelector(".hub-snippet-keyword-badge")
+      .classList.contains("is-paused"),
+    true,
+  );
+  assert.equal(triggerInput.value, "rascunho importante");
+  assert.equal(bodyInput.value, "Texto ainda não salvo no formulário");
+
+  // 3. Failing saveExcludedApps rolls back count and open panel in place and preserves draft
+  const excludedBtn = page.querySelector(".hub-snippet-excluded-btn");
+  const excludedPanel = page.querySelector(".hub-snippet-excluded-card");
+  excludedBtn.fire("click");
+  await flush();
+
+  const addAppInput = excludedPanel.querySelector(
+    '[data-focus-key="excluded-app-input"]',
+  );
+  addAppInput.value = "windowsterminal";
+  button(excludedPanel, "Adicionar").fire("click");
+  await flush();
+
+  assert.equal(setPrefsCalls.length, 2);
+  assert.equal(
+    setPrefsCalls[1]?.handledRollback,
+    true,
+    "saveExcludedApps must opt into handledRollback",
+  );
+  assert.equal(resyncCount, 0);
+  assert.match(
+    excludedBtn.textContent,
+    /Apps excluídos \(0\)/,
+    "header badge count must roll back to 0 on failure",
+  );
+  assert.equal(
+    excludedPanel.find(".hub-chip").length,
+    0,
+    "open panel must roll back chip list on failure",
+  );
+  assert.equal(triggerInput.value, "rascunho importante");
+  assert.equal(keywordInput.value, "!rasc");
+  assert.equal(bodyInput.value, "Texto ainda não salvo no formulário");
+
+  // 4. Retrying saveExcludedApps via shell toast (onRetrySuccess) resyncs count and open panel
+  lastFailedRetry();
+  await flush();
+  assert.match(
+    excludedBtn.textContent,
+    /Apps excluídos \(1\)/,
+    "retry must update header badge count",
+  );
+  assert.equal(
+    excludedPanel.find(".hub-chip").length,
+    1,
+    "retry must resync open excludedPanel chips",
+  );
+  assert.match(excludedPanel.textContent, /windowsterminal/);
+  assert.equal(triggerInput.value, "rascunho importante");
+  assert.equal(keywordInput.value, "!rasc");
+  assert.equal(bodyInput.value, "Texto ainda não salvo no formulário");
+});
