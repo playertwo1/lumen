@@ -16,12 +16,16 @@ import {
 } from "../core/tasks";
 import { getFocusable, preserveFocusAroundRedraw } from "../views/a11y";
 import { clear, h, setPressed, toggleButton } from "../views/dom";
+import { t, tn } from "../i18n/runtime";
 import { button, icon } from "./ui";
 
 const WEEKDAYS_PT = ["D", "S", "T", "Q", "Q", "S", "S"] as const;
 const DIAL_SIZE = 212;
 const DIAL_CENTER = DIAL_SIZE / 2;
 const DIAL_RADIUS = 80;
+const DIAL_INNER_RADIUS = 58;
+const DIAL_TIP_RADIUS = 16;
+const DIAL_INNER_TIP_RADIUS = 4;
 
 function parseIsoParts(iso: string | null): { year: number; month: number } {
   if (isValidIsoDate(iso)) {
@@ -317,11 +321,15 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
       svg.setAttribute("class", "tasks-clock-svg");
       svg.setAttribute("aria-hidden", "true");
 
-      const tickIndex =
-        step === "hour" ? hour % 12 : Math.round(minute / 5) % 12;
-      const angleRad = ((tickIndex * 30 - 90) * Math.PI) / 180;
-      const handX = DIAL_CENTER + Math.cos(angleRad) * DIAL_RADIUS;
-      const handY = DIAL_CENTER + Math.sin(angleRad) * DIAL_RADIUS;
+      const angleDeg = step === "hour" ? (hour % 12) * 30 : minute * 6;
+      const angleRad = ((angleDeg - 90) * Math.PI) / 180;
+      const isOffFiveMinute = step === "minute" && minute % 5 !== 0;
+      const handRadius = isOffFiveMinute ? DIAL_INNER_RADIUS : DIAL_RADIUS;
+      const tipRadius = isOffFiveMinute
+        ? DIAL_INNER_TIP_RADIUS
+        : DIAL_TIP_RADIUS;
+      const handX = DIAL_CENTER + Math.cos(angleRad) * handRadius;
+      const handY = DIAL_CENTER + Math.sin(angleRad) * handRadius;
 
       const handLine = document.createElementNS(
         "http://www.w3.org/2000/svg",
@@ -348,7 +356,7 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
       );
       tipDot.setAttribute("cx", handX.toFixed(1));
       tipDot.setAttribute("cy", handY.toFixed(1));
-      tipDot.setAttribute("r", "16");
+      tipDot.setAttribute("r", String(tipRadius));
       tipDot.setAttribute("class", "tasks-clock-tip-dot");
 
       svg.append(handLine, centerDot, tipDot);
@@ -371,7 +379,7 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
             text: labelText,
             style: `left:${xPct.toFixed(2)}%;top:${yPct.toFixed(2)}%`,
             "data-hour": String(valHour),
-            "aria-label": `${valHour} horas`,
+            "aria-label": tn("{count} hour", "{count} hours", valHour),
             "aria-pressed": active,
             onclick: () => {
               hour = valHour;
@@ -398,7 +406,7 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
             text: labelText,
             style: `left:${xPct.toFixed(2)}%;top:${yPct.toFixed(2)}%`,
             "data-minute": String(valMin),
-            "aria-label": `${valMin} minutos`,
+            "aria-label": tn("{count} minute", "{count} minutes", valMin),
             "aria-pressed": active,
             onclick: () => {
               minute = valMin;
@@ -519,31 +527,37 @@ export function createClockPopover(opts: ClockPopoverOptions): HTMLElement {
     renderPresetManager();
   }
 
+  const decMinBtn = button(
+    "-1 min",
+    () => {
+      minute = (minute + 59) % 60;
+      step = "minute";
+      syncUI();
+      notifyLiveTime();
+    },
+    "",
+    true,
+  );
+  decMinBtn.setAttribute("aria-label", t("Decrease 1 minute"));
+
+  const incMinBtn = button(
+    "+1 min",
+    () => {
+      minute = (minute + 1) % 60;
+      step = "minute";
+      syncUI();
+      notifyLiveTime();
+    },
+    "",
+    true,
+  );
+  incMinBtn.setAttribute("aria-label", t("Increase 1 minute"));
+
   const fineMinRow = h(
     "div",
     { class: "tasks-clock-fine" },
-    button(
-      "-1 min",
-      () => {
-        minute = (minute + 59) % 60;
-        step = "minute";
-        syncUI();
-        notifyLiveTime();
-      },
-      "",
-      true,
-    ),
-    button(
-      "+1 min",
-      () => {
-        minute = (minute + 1) % 60;
-        step = "minute";
-        syncUI();
-        notifyLiveTime();
-      },
-      "",
-      true,
-    ),
+    decMinBtn,
+    incMinBtn,
   );
 
   const foot =
