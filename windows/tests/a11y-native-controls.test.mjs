@@ -588,7 +588,6 @@ test("every read-only overflow: auto/scroll container in entry stylesheets uses 
 
   // Per-call-site guard: bounded scrollable lists must not have unwrapped h("div", { class: ... }) sites.
   const perSiteChecked = [
-    { rel: "views/mailplan.ts", cls: "plan-rows" },
     { rel: "painel/aba-github.ts", cls: "pn-rows" },
     { rel: "hub/pages/notes.ts", cls: "notes-items" },
     { rel: "hub/pages/kanban.ts", cls: "kb-clean-rows" },

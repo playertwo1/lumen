@@ -53,7 +53,6 @@ export type PaletteItemKind =
   | "task"
   | "note"
   | "snippet"
-  | "clipboard"
   | "board-card"
   | "session"
   | "github-repo"
@@ -90,7 +89,6 @@ export interface PaletteItem {
   snippetKeyword?: string;
   copyValue?: string;
   expression?: string;
-  clipboardId?: number;
   url?: string;
   thumb?: string;
   keywords?: string[];
@@ -113,7 +111,6 @@ export interface PaletteLocalData {
   replacements: Replacement[];
   boardCards?: KanbanCard[];
   sessions?: HistorySession[];
-  clipboardItems?: unknown[];
   githubRepos?: RepoGithub[];
 }
 
@@ -229,13 +226,6 @@ interface IndexedSession {
   norm: string;
 }
 
-interface IndexedClipboardItem {
-  item: unknown;
-  title: string;
-  icon: string;
-  norm: string;
-}
-
 interface IndexedGithubRepo {
   repo: RepoGithub;
   url: string;
@@ -250,7 +240,6 @@ interface IndexedLocalData {
   replacements: IndexedReplacement[];
   boardCards: IndexedBoardCard[];
   sessions: IndexedSession[];
-  clipboard: IndexedClipboardItem[];
   githubRepos: IndexedGithubRepo[];
 }
 
@@ -265,7 +254,6 @@ function emptyIndexedData(): IndexedLocalData {
     replacements: [],
     boardCards: [],
     sessions: [],
-    clipboard: [],
     githubRepos: [],
   };
 }
@@ -352,7 +340,6 @@ function buildIndexedData(data: PaletteLocalData): IndexedLocalData {
         ].join(" "),
       ),
     })),
-    clipboard: [],
     githubRepos: (data.githubRepos ?? []).flatMap((repo) => {
       const url = safeGitHubUrl(repo.url);
       if (!url) return [];
@@ -426,7 +413,6 @@ async function defaultLoadLocalData(): Promise<PaletteLocalData> {
       ? boardSnap.cards.filter((card) => ACTIVE_COLUMN_SET.has(card.column))
       : [],
     sessions: Array.isArray(usageSnap?.history) ? usageSnap.history : [],
-    clipboardItems: [],
     githubRepos: Array.isArray(githubInv?.repos) ? githubInv.repos : [],
   };
 }
@@ -437,7 +423,7 @@ function isValidPaletteItem(entry: unknown): entry is PaletteItem {
     typeof entry === "object" &&
     typeof (entry as PaletteItem).id === "string" &&
     typeof (entry as PaletteItem).kind === "string" &&
-    (entry as PaletteItem).kind !== "clipboard" &&
+    (entry as Record<string, unknown>).kind !== "clipboard" &&
     typeof (entry as PaletteItem).title === "string"
   );
 }
@@ -1479,9 +1465,8 @@ export function createCommandIndex(opts: CommandIndexOptions): CommandIndex {
     },
 
     recordRecent(item: PaletteItem) {
-      // DPAPI privacy guardrail: never persist clipboard history to localStorage.
-      // Transient calculator answers also stay out of frecency storage.
-      if (item.kind === "clipboard" || item.kind === "calculator") return;
+      // Transient calculator answers stay out of frecency storage.
+      if (item.kind === "calculator") return;
       const nowMs = now();
       // Normalize dynamic new-task-query to the canonical new-task action for frecency.
       const stored: PaletteItem =

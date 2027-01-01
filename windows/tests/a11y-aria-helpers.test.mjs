@@ -52,7 +52,6 @@ const buildPrompt = () => ({
   el: document.createElement("div"),
   sync() {},
 });
-const { attachPicker } = await import("../src/views/attach.ts");
 const { buildTaskCaptureView } = await import("../src/views/tasks.ts");
 const { dictateButton } = await import("../src/views/dictate.ts");
 const { buildAgendaView } = await import("../src/views/agenda-ilha.ts");
@@ -335,7 +334,7 @@ test("views.ts buildQuestion syncs aria-pressed on multi-select options and nati
   assert.equal(doneAfter.classList.contains("off"), false);
 });
 
-test.skip("chat.ts modelBtn and attach.ts sync aria-expanded and aria-controls on open, close, and Escape", () => {
+test.skip("chat.ts modelBtn syncs aria-expanded and aria-controls on open, close, and Escape", () => {
   // 1. chat.ts modelBtn
   const chat = buildPrompt(() => {});
   const modelBtn = chat.el.querySelector(".model-btn");
@@ -362,20 +361,6 @@ test.skip("chat.ts modelBtn and attach.ts sync aria-expanded and aria-controls o
   chatInput.fire("keydown", { key: "Escape" });
   assert.equal(modelBtn.getAttribute("aria-expanded"), "false");
   assert.equal(modelBtn.classList.contains("open"), false);
-
-  // 2. attach.ts
-  const attach = attachPicker(() => {});
-  assert.equal(attach.button.getAttribute("aria-expanded"), "false");
-  assert.ok(attach.menu.id);
-  assert.equal(attach.button.getAttribute("aria-controls"), attach.menu.id);
-  attach.button.fire("click");
-  assert.equal(attach.button.getAttribute("aria-expanded"), "true");
-  assert.equal(attach.menu.hidden, false);
-  attach.menu.querySelector(".chat-attach-search").fire("keydown", {
-    key: "Escape",
-  });
-  assert.equal(attach.button.getAttribute("aria-expanded"), "false");
-  assert.equal(attach.menu.hidden, true);
 });
 
 test.skip("tasks.ts, dictate.ts, agenda-ilha.ts, spotify.ts, avisos-windows.ts, companion-popover.ts, and schedule-picker.ts expose ARIA state and Label in Name", async () => {
