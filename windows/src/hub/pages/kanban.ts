@@ -10,18 +10,11 @@
 // "Responder", que abre o rascunho do MailCraft; nada é enviado), a escolha da conta pessoal (sem
 // ela nenhum e-mail entra) e a limpeza proposta em grupos, com a lista à vista, caixas para tirar
 // itens, "Arquivar N" e o Desfazer do lote. Apagar não existe aqui.
-//
-// O Orbit (J5) também entra no quadro: as pendências e os prazos do trabalho viram cartões marcados
-// "Orbit", cada um com "Concluir no Orbit" (o Rust grava pelo MCP dele, com o clique da M1 na
-// primeira vez) e "Responder cliente PJ" (só abre o Orbit; nada PJ é enviado daqui). Se o item mudou
-// no Orbit, nada é gravado e a tela mostra o estado atual. Sem o Orbit, o quadro segue sem esses
-// cartões e diz "Orbit não conectado".
 
 import { githubConnection } from "../../core/aba-github";
 import { Bridge, IS_TAURI, onEvent, TasksBridge } from "../../core/bridge";
 import { dictationModel, type FlowStatus, flowKeyId } from "../../core/flow";
 import { safeGitHubUrl } from "../../core/github";
-import type { OrbitCard } from "../../core/kanban";
 import {
   ALL_PROJECTS_FILTER,
   approveHint,
@@ -75,7 +68,6 @@ import {
   MIN_TECH_WIP_LIMIT,
   mailNote,
   matchesKanbanCard,
-  matchesOrbitCard,
   matchesTodoItem,
   moveTargets,
   openTodosCount,
@@ -140,89 +132,6 @@ import {
 } from "../../core/tasks";
 import { userErrorText } from "../../core/user-error";
 import { createProposalEditor } from "../../views/tasks";
-
-type OrbitBoard = {
-  state: string;
-  root: string;
-  cards: OrbitCard[];
-  createToken?: string;
-  note?: string;
-};
-type OrbitClient = { id: string; name: string };
-type OrbitActionResult = {
-  conflict: boolean;
-  current: OrbitCard | null;
-  board: OrbitBoard;
-  duplicates: number;
-};
-const canComplete = (_c: OrbitCard): boolean => false;
-const canCreate = (_b: unknown): boolean => false;
-const connected = (_b: OrbitBoard | null): boolean => false;
-const dueLabel = (_c: OrbitCard): string => "";
-const overdueLabel = (_c: OrbitCard): string => "";
-const conflictNote = (_c: OrbitCard | null): string => "";
-const orbitNote = (_b: OrbitBoard | null): string => "";
-const inColumn = (cards: OrbitCard[], col: string): OrbitCard[] =>
-  cards.filter((c) => c.column === col);
-const OrbitBridge = {
-  board: async (): Promise<
-    { ok: false; error: string } | { ok: true; value: OrbitBoard }
-  > => ({
-    ok: false,
-    error: "Orbit removido",
-  }),
-  complete: async (
-    _c: OrbitCard,
-  ): Promise<
-    { ok: false; error: string } | { ok: true; value: OrbitActionResult }
-  > => ({
-    ok: false,
-    error: "Orbit removido",
-  }),
-  open: async (): Promise<
-    { ok: false; error: string } | { ok: true; value: undefined }
-  > => ({
-    ok: false,
-    error: "Orbit removido",
-  }),
-  setRoot: async (
-    _r: string | null,
-  ): Promise<
-    { ok: false; error: string } | { ok: true; value: OrbitBoard }
-  > => ({
-    ok: false,
-    error: "Orbit removido",
-  }),
-  clients: async (
-    _q: string,
-  ): Promise<
-    { ok: false; error: string } | { ok: true; value: OrbitClient[] }
-  > => ({
-    ok: false,
-    error: "Orbit removido",
-  }),
-  create: async (
-    _t: string,
-    _f: unknown,
-  ): Promise<
-    { ok: false; error: string } | { ok: true; value: OrbitActionResult }
-  > => ({
-    ok: false,
-    error: "Orbit removido",
-  }),
-};
-const orbitConnector = (
-  _btn: (
-    text: string,
-    onclick: () => void,
-    kind?: "" | "primary" | "danger",
-  ) => HTMLElement,
-  _onBoard: (b: OrbitBoard) => void,
-) => ({
-  el: h("div", { class: "gw gw-orbit" }),
-  update: async (_b: OrbitBoard | null) => {},
-});
-
 import { t, tl } from "../../i18n/runtime";
 import { getFocusable, redrawPreservingFocus } from "../../views/a11y";
 import { clear, h, labeledField, scrollableRegion } from "../../views/dom";
@@ -781,80 +690,6 @@ function cardView(card: KanbanCard, actions: CardActions): HTMLElement {
   return attachCardTriage(box, card, actions);
 }
 
-interface OrbitActions {
-  onComplete: () => void;
-  onOpen: () => void;
-  busy: () => boolean;
-}
-
-/** O cartão do Orbit: a pendência, o cliente, o prazo e as duas ações. Nada daqui envia mensagem. */
-function orbitCardView(card: OrbitCard, actions: OrbitActions): HTMLElement {
-  const { el: box, heading } = assistantCard(card.title, {
-    className: "kb-card kb-orbit-card",
-    headingClassName: "kb-title",
-    attrs: {
-      "data-kind": "orbit",
-      "data-column": card.column,
-    },
-  });
-  box.append(
-    h(
-      "div",
-      { class: "kb-head" },
-      heading,
-      h("span", { class: "hub-tag", text: "Orbit" }),
-    ),
-  );
-  if (card.clientName)
-    box.append(h("div", { class: "kb-mail-subject", text: card.clientName }));
-  const meta = [dueLabel(card), overdueLabel(card)].filter(Boolean).join(" · ");
-  if (meta)
-    box.append(
-      h("div", {
-        class:
-          card.overdue && !card.done
-            ? "hub-note kb-due-overdue"
-            : "hub-note kb-time",
-        text: meta,
-      }),
-    );
-  const foot = h("div", { class: "kb-actions" });
-  if (canComplete(card)) {
-    foot.append(
-      withFocusKey(
-        contextualButton(
-          t("Complete in Orbit"),
-          card.title,
-          () => {
-            if (!actions.busy()) actions.onComplete();
-          },
-          "primary",
-          true,
-        ),
-        `kb-orbit-complete-${card.id}`,
-      ),
-    );
-  }
-  const reply = withFocusKey(
-    contextualButton(
-      t("Reply to PJ client"),
-      card.title,
-      () => {
-        if (!actions.busy()) actions.onOpen();
-      },
-      "",
-      true,
-    ),
-    `kb-orbit-reply-${card.id}`,
-  );
-  reply.title = t(
-    "Opens Orbit. Nothing is sent from here; PJ messages are only sent after your approval in Orbit.",
-  );
-  foot.append(reply);
-  box.append(h("div", { class: "kb-foot" }, foot));
-  return box;
-}
-
 export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   page.append(
     ctx.hero(
@@ -890,13 +725,6 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     "aria-label": t("Personal e-mail account"),
   });
   mailBox.hidden = true;
-  const orbitBox = h("div", {
-    id: "kb-drawer-orbit",
-    class: "kb-mail kb-orbit kb-drawer",
-    role: "region",
-    "aria-label": t("Orbit (work)"),
-  });
-  orbitBox.hidden = true;
   const onboardingPromptSlot = h("div", { class: "kb-onboarding-slot" });
   const stateBox = h("div", { class: "hub-state-slot" });
   const columns = anchor("kanban.board", h("div", { class: "kb-board" }));
@@ -908,7 +736,6 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     note.el,
     message.el,
     mailBox,
-    orbitBox,
     onboardingPromptSlot,
     stateBox,
     columns,
@@ -917,7 +744,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   interface KanbanPageState {
     sourceFilter: KanbanSourceFilter;
     searchQuery: string;
-    openDrawer: "mail" | "orbit" | null;
+    openDrawer: "mail" | null;
     terminalOverrides?: Array<[KanbanColumn, boolean]>;
     viewMode?: KanbanViewMode;
     techProjectFilter?: string;
@@ -959,13 +786,14 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let lastDrawTodayIso = todayIsoLocal();
   let accounts: MailAccounts | null = null;
   let cleanup: CleanupView | null = null;
-  let orbit: OrbitBoard | null = null;
-  let orbitClients: OrbitClient[] = [];
-  let orbitMessage = "";
-  let sourceFilter: KanbanSourceFilter = savedState?.sourceFilter ?? "all";
+  let sourceFilter: KanbanSourceFilter =
+    savedState?.sourceFilter && savedState.sourceFilter !== "orbit"
+      ? savedState.sourceFilter
+      : "all";
   let searchQuery = savedState?.searchQuery ?? "";
   let lastFilterEmptyKey = "";
-  let openDrawer: "mail" | "orbit" | null = savedState?.openDrawer ?? null;
+  let openDrawer: "mail" | null =
+    savedState?.openDrawer === "mail" ? "mail" : null;
   let viewMode: KanbanViewMode = savedState?.viewMode ?? "pessoal";
   let techProjectFilter: string =
     savedState?.techProjectFilter ?? ALL_PROJECTS_FILTER;
@@ -1041,7 +869,6 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   let loadError: string | null = null;
   let left = false;
   let onboardingPromptHidden = false;
-  let orbitFormEl: HTMLElement | null = null;
   let pendingBoardRefresh = false;
   let pendingTasksRefresh = false;
 
@@ -1242,7 +1069,6 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     ["tarefas", t("Tasks")],
     ["whatsapp", "WhatsApp"],
     ["email", t("E-mail")],
-    ["orbit", "Orbit"],
     ["sessao", t("Sessions")],
     ["github", "GitHub"],
   ];
@@ -1285,22 +1111,6 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       setOpenDrawer(null, { restoreFocus: true });
     } else {
       setOpenDrawer("mail", { focusDrawer: true });
-    }
-  });
-
-  const orbitTrigger = h("button", {
-    type: "button",
-    class: "kb-tool-btn",
-    "data-drawer": "orbit",
-    "aria-controls": "kb-drawer-orbit",
-    "aria-expanded": "false",
-    text: "Orbit",
-  }) as HTMLButtonElement;
-  orbitTrigger.addEventListener("click", () => {
-    if (openDrawer === "orbit") {
-      setOpenDrawer(null, { restoreFocus: true });
-    } else {
-      setOpenDrawer("orbit", { focusDrawer: true });
     }
   });
 
@@ -1356,13 +1166,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       h("div", { class: "kb-search-wrap" }, icon("search"), searchInput),
       filterGroup,
     ),
-    h(
-      "div",
-      { class: "kb-toolbar-tools" },
-      mailTrigger,
-      orbitTrigger,
-      terminalToggles,
-    ),
+    h("div", { class: "kb-toolbar-tools" }, mailTrigger, terminalToggles),
   );
 
   function syncDrawers() {
@@ -1383,22 +1187,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     mailBox.hidden = !mailOpen;
     mailTrigger.classList.toggle("is-active", mailOpen);
     mailTrigger.setAttribute("aria-expanded", String(mailOpen));
-
-    const hasOrbit = !inTech && Boolean(orbit || orbitMessage);
-    orbitTrigger.hidden = !hasOrbit;
-    if (hasOrbit) {
-      orbitTrigger.textContent = connected(orbit)
-        ? t("Orbit · New pendency")
-        : t("Orbit · Disconnected");
-    }
-    const orbitOpen = openDrawer === "orbit" && hasOrbit;
-    orbitBox.hidden = !orbitOpen;
-    orbitTrigger.classList.toggle("is-active", orbitOpen);
-    orbitTrigger.setAttribute("aria-expanded", String(orbitOpen));
   }
 
-  function focusDrawer(drawer: "mail" | "orbit") {
-    const box = drawer === "mail" ? mailBox : orbitBox;
+  function focusDrawer(_drawer: "mail") {
+    const box = mailBox;
     if (box.hidden) return;
     const target = getFocusable(box)[0] ?? box;
     if (target === box && box.getAttribute("tabindex") === null) {
@@ -1428,13 +1220,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     if (taskEditorEl?.contains(el)) {
       return true;
     }
-    if (!orbitBox.hidden && orbitFormEl && orbitFormEl.contains(el)) {
-      return true;
-    }
     return false;
   }
 
-  function isEditingDraftOrOrbitForm(): boolean {
+  function isEditingProtectedEditor(): boolean {
     return isNodeInProtectedEditor(document.activeElement);
   }
 
@@ -1443,7 +1232,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const stillEditing =
       nextTarget !== undefined
         ? isNodeInProtectedEditor(nextTarget)
-        : isEditingDraftOrOrbitForm();
+        : isEditingProtectedEditor();
     if (stillEditing) return;
     const runBoard = pendingBoardRefresh;
     const runTasks = pendingTasksRefresh;
@@ -1458,7 +1247,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   }
 
   function setOpenDrawer(
-    next: "mail" | "orbit" | null,
+    next: "mail" | null,
     opts?: { focusDrawer?: boolean; restoreFocus?: boolean },
   ) {
     const previous = openDrawer;
@@ -1468,11 +1257,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     if (next !== null && opts?.focusDrawer) {
       focusDrawer(next);
     } else if (next === null && previous !== null && opts?.restoreFocus) {
-      const trigger = previous === "mail" ? mailTrigger : orbitTrigger;
-      if (!trigger.hidden) trigger.focus?.();
-    }
-    if (previous === "orbit" && next !== "orbit") {
-      flushDeferredRefreshes(null);
+      if (!mailTrigger.hidden) mailTrigger.focus?.();
     }
   }
 
@@ -5299,7 +5084,6 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
 
   function drawTechnicalBoard(
     boardCards: readonly KanbanCard[],
-    orbitCards: readonly OrbitCard[],
     todayIso: string,
   ) {
     pruneStaleTechOverrides(boardCards, tasks);
@@ -5307,7 +5091,6 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const githubPulse = ghConn.kind === "ready" ? ghConn.pulse : null;
     const snapshot = buildTechnicalBoardSnapshot({
       cards: boardCards,
-      orbitCards,
       todos: tasks,
       todayIso,
       overrides: techColumnOverrides,
@@ -5483,18 +5266,15 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     drawUndoBanner();
     drawOnboardingPrompt();
     drawTasksBar();
-    const brain = board ? (brainNote(board) ?? "") : "";
-    const noteText =
-      brain || (openDrawer !== "orbit" && orbitMessage ? orbitMessage : "");
+    const noteText = board ? (brainNote(board) ?? "") : "";
     if (noteText) note.show(noteText);
     else note.clear();
     const boardCards = Array.isArray(board?.cards) ? board.cards : [];
-    const orbitCardsAll = Array.isArray(orbit?.cards) ? orbit.cards : [];
     const now = Date.now();
     const todayIso = todayIsoLocal(new Date(now));
     lastDrawTodayIso = todayIso;
     if (viewMode === "tecnico" && loaded) {
-      drawTechnicalBoard(boardCards, orbitCardsAll, todayIso);
+      drawTechnicalBoard(boardCards, todayIso);
       return;
     }
     techBar.hidden = true;
@@ -5539,7 +5319,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
       );
       return;
     }
-    if (boardCards.length === 0 && orbitCardsAll.length === 0 && !hasAnyTasks) {
+    if (boardCards.length === 0 && !hasAnyTasks) {
       dropZones = [];
       cardElements.clear();
       visibleCardsById.clear();
@@ -5602,17 +5382,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     const filteredBoard = boardCards.filter((c) =>
       matchesKanbanCard(c, sourceFilter, searchQuery),
     );
-    const filteredOrbit = orbitCardsAll.filter((c: OrbitCard) =>
-      matchesOrbitCard(c, sourceFilter, searchQuery),
-    );
     redrawPreservingFocus(
       stateBox,
       () => {
-        if (
-          filteredBoard.length === 0 &&
-          filteredOrbit.length === 0 &&
-          filteredTodos.length === 0
-        ) {
+        if (filteredBoard.length === 0 && filteredTodos.length === 0) {
           const emptyText = t("No items match the current filter.");
           const clearBtn = withFocusKey(
             button(
@@ -5651,26 +5424,11 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     );
     const groups = groupByColumn(filteredBoard);
     const counts: Record<KanbanColumn, number> = {
-      precisa:
-        groups.precisa.length +
-        inColumn(filteredOrbit, "precisa").length +
-        todoGroups.precisa.length,
-      afazer:
-        groups.afazer.length +
-        inColumn(filteredOrbit, "afazer").length +
-        todoGroups.afazer.length,
-      esperando:
-        groups.esperando.length +
-        inColumn(filteredOrbit, "esperando").length +
-        todoGroups.esperando.length,
-      feito:
-        groups.feito.length +
-        inColumn(filteredOrbit, "feito").length +
-        todoGroups.feito.length,
-      nao:
-        groups.nao.length +
-        inColumn(filteredOrbit, "nao").length +
-        todoGroups.nao.length,
+      precisa: groups.precisa.length + todoGroups.precisa.length,
+      afazer: groups.afazer.length + todoGroups.afazer.length,
+      esperando: groups.esperando.length + todoGroups.esperando.length,
+      feito: groups.feito.length + todoGroups.feito.length,
+      nao: groups.nao.length + todoGroups.nao.length,
     };
     const shownColumns = visibleColumns(counts, terminalOverrides);
     dropZones = [];
@@ -5718,10 +5476,9 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
 
         for (const column of shownColumns) {
           const cards = groups[column];
-          const orbitCards = inColumn(filteredOrbit, column);
           const todos = todoGroups[column];
           const body = h("div", { class: "kb-cards" });
-          if (cards.length + orbitCards.length + todos.length === 0)
+          if (cards.length + todos.length === 0)
             body.append(
               h("div", { class: "hub-note kb-empty", text: t("Nothing here") }),
             );
@@ -5757,15 +5514,6 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
             });
             cardElements.set(card.id, el);
             body.append(el);
-          }
-          for (const oc of orbitCards) {
-            body.append(
-              orbitCardView(oc, {
-                onComplete: () => void completeOrbit(oc),
-                onOpen: () => void openOrbit(),
-                busy: () => busy,
-              }),
-            );
           }
           const section = h(
             "section",
@@ -5803,8 +5551,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   async function load(showLoading = false) {
     if (showLoading) {
       message.clear();
-      const hasCards =
-        (board?.cards?.length ?? 0) + (orbit?.cards?.length ?? 0) > 0;
+      const hasCards = (board?.cards?.length ?? 0) > 0;
       if (!hasCards) {
         loaded = false;
         draw();
@@ -5851,7 +5598,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
     loaded = true;
     draw();
-    await Promise.all([loadMail(), loadOrbit()]);
+    await loadMail();
     if (left) return;
     if (targetCard && cardElements.has(targetCard.id)) {
       const targetCardId = targetCard.id;
@@ -5862,273 +5609,6 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
         focusTargetCard(targetCardId);
       }, 0);
     }
-  }
-
-  async function loadOrbit() {
-    const r = await OrbitBridge.board();
-    orbit = r.ok ? (r.value ?? null) : null;
-    if (!r.ok) orbitMessage = r.error;
-    drawOrbit();
-    draw();
-  }
-
-  /** Ações que gravam no Orbit: o Rust pede o clique da M1 e devolve o quadro e, no conflito, o estado atual. */
-  function afterOrbitWrite(
-    r: { ok: true; value: OrbitActionResult } | { ok: false; error: string },
-    done: string,
-    failed: (error: string) => string,
-  ) {
-    if (!r.ok) {
-      orbitMessage = failed(r.error);
-      return;
-    }
-    orbit = r.value.board;
-    if (r.value.conflict) orbitMessage = conflictNote(r.value.current);
-    else if (r.value.duplicates > 0)
-      orbitMessage = t("Created. Orbit warned of {count} similar pendencies.", {
-        count: String(r.value.duplicates),
-      });
-    else orbitMessage = done;
-  }
-
-  async function completeOrbit(card: OrbitCard) {
-    if (busy) return;
-    busy = true;
-    orbitMessage = t("Completing…");
-    drawOrbit();
-    const r = await OrbitBridge.complete(card);
-    busy = false;
-    afterOrbitWrite(r, t("Pendency completed in Orbit."), (error) =>
-      t("Could not complete: {error}", { error }),
-    );
-    drawOrbit();
-    draw();
-    if (!r.ok) await loadOrbit();
-  }
-
-  async function openOrbit() {
-    if (busy) return;
-    const r = await OrbitBridge.open();
-    orbitMessage = r.ok ? t("Orbit opened. Nothing was sent.") : r.error;
-    drawOrbit();
-    draw();
-  }
-
-  async function chooseRoot(root: string | null) {
-    if (busy) return;
-    busy = true;
-    const r = await OrbitBridge.setRoot(root);
-    busy = false;
-    orbitMessage = r.ok ? "" : r.error;
-    if (r.ok) orbit = r.value;
-    drawOrbit();
-    draw();
-  }
-
-  /** "Conectar o Orbit" só com cliques: acha a pasta sozinho ou abre o seletor de pasta. */
-  const orbitConnect = orbitConnector(
-    (text, onclick, kind = "") => button(text, onclick, kind, true),
-    (board) => {
-      orbit = board;
-      orbitMessage = "";
-      drawOrbit();
-      draw();
-    },
-  );
-
-  /** A área "Orbit (trabalho)": o estado, a pasta, "Responder cliente PJ" e o formulário de nova pendência. */
-  function drawOrbit() {
-    syncDrawers();
-    redrawPreservingFocus(
-      orbitBox,
-      () => {
-        orbitFormEl = null;
-        // Sem resposta do Rust (fora do aplicativo) a área nem aparece; só o erro, se houver.
-        if (!orbit) {
-          if (orbitMessage) {
-            orbitBox.append(
-              statusBanner({
-                class: "hub-note",
-                text: orbitMessage,
-                dedupeKey: "kanban-orbit-msg",
-              }),
-            );
-          } else {
-            resetBannerDedupe("kanban-orbit-msg", "polite");
-          }
-          return;
-        }
-        const head = h(
-          "div",
-          { class: "kb-mail-account kb-drawer-head" },
-          sectionHeading(t("Orbit (work)")),
-        );
-        const headActions = h("div", { class: "kb-actions" });
-        if (orbit && orbit.state !== "notConfigured")
-          headActions.append(
-            withFocusKey(
-              button(
-                t("Turn off Orbit"),
-                () => void chooseRoot(null),
-                "",
-                true,
-              ),
-              "kb-orbit-turn-off",
-            ),
-          );
-        headActions.append(
-          withFocusKey(
-            contextualButton(
-              t("Close"),
-              t("Orbit (work)"),
-              () => setOpenDrawer(null, { restoreFocus: true }),
-              "subtle",
-              true,
-            ),
-            "kb-orbit-close",
-          ),
-        );
-        head.append(headActions);
-        orbitBox.append(head, orbitConnect.el);
-        void orbitConnect.update(orbit);
-        const why = orbitNote(orbit);
-        if (why) {
-          orbitBox.append(
-            statusBanner({
-              class: "hub-note kb-orbit-note",
-              text: why,
-              dedupeKey: "kanban-orbit-note",
-            }),
-          );
-        } else {
-          resetBannerDedupe("kanban-orbit-note", "polite");
-        }
-        if (orbitMessage) {
-          orbitBox.append(
-            statusBanner({
-              class: "hub-note",
-              text: orbitMessage,
-              dedupeKey: "kanban-orbit-msg",
-            }),
-          );
-        } else {
-          resetBannerDedupe("kanban-orbit-msg", "polite");
-        }
-        if (!connected(orbit)) return;
-        orbitFormEl = orbitForm();
-        orbitBox.append(orbitFormEl);
-      },
-      { fallback: () => (!orbitTrigger.hidden ? orbitTrigger : searchInput) },
-    );
-  }
-
-  function orbitForm(): HTMLElement {
-    const form = { clientId: "", action: "", dueOn: "", dueTime: "" };
-    const search = h("input", {
-      type: "text",
-      class: "kb-account",
-      "data-focus-key": "kb-orbit-client-search",
-      "aria-label": t("Client name"),
-      placeholder: t("Client name"),
-    }) as HTMLInputElement;
-    const pick = h("select", {
-      class: "kb-account",
-      "data-focus-key": "kb-orbit-client-pick",
-      "aria-label": t("Choose the client"),
-    }) as HTMLSelectElement;
-    const action = h("input", {
-      type: "text",
-      class: "kb-account",
-      maxlength: "500",
-      "data-focus-key": "kb-orbit-action",
-      "aria-label": t("What to do"),
-      placeholder: t("What to do"),
-    }) as HTMLInputElement;
-    const date = h("input", {
-      type: "date",
-      class: "kb-account",
-      "data-focus-key": "kb-orbit-date",
-      "aria-label": t("Date (optional)"),
-    }) as HTMLInputElement;
-    const time = h("input", {
-      type: "time",
-      class: "kb-account",
-      "data-focus-key": "kb-orbit-time",
-      "aria-label": t("Time (optional)"),
-    }) as HTMLInputElement;
-    const searchBtn = withFocusKey(
-      button(t("Search"), () => void find(), "", true),
-      "kb-orbit-client-search-btn",
-    );
-    const create = withFocusKey(
-      button(t("Create in Orbit"), () => void submit(), "primary", true),
-      "kb-orbit-create",
-    );
-    const sync = () => {
-      form.clientId = pick.value ?? "";
-      form.action = action.value ?? "";
-      form.dueOn = date.value ?? "";
-      form.dueTime = time.value ?? "";
-      const ok = canCreate(form);
-      create.disabled = !ok;
-      create.setAttribute("aria-disabled", String(!ok));
-    };
-    const fill = () => {
-      // focus-guard: allow (select options only; select element stays mounted)
-      clear(pick);
-      pick.append(h("option", { value: "", text: t("Choose the client") }));
-      for (const c of orbitClients)
-        pick.append(h("option", { value: c.id, text: c.name }));
-      sync();
-    };
-    for (const el of [pick, action, date, time]) {
-      el.addEventListener("input", sync);
-      el.addEventListener("change", sync);
-    }
-    for (const el of [search, searchBtn, pick, action, date, time, create]) {
-      el.addEventListener("blur", (e) =>
-        flushDeferredRefreshes(
-          ((e as FocusEvent).relatedTarget as Node | null) ?? null,
-        ),
-      );
-    }
-    async function find() {
-      const r = await OrbitBridge.clients(search.value);
-      orbitClients = r.ok ? r.value : [];
-      if (!r.ok)
-        orbitMessage = t("Could not search: {error}", { error: r.error });
-      else if (orbitClients.length === 0) orbitMessage = t("No client found.");
-      fill();
-    }
-    async function submit() {
-      if (busy || create.disabled) return;
-      busy = true;
-      orbitMessage = t("Creating…");
-      const r = await OrbitBridge.create(orbit?.createToken ?? "", form);
-      busy = false;
-      afterOrbitWrite(r, t("Pendency created in Orbit."), (error) =>
-        t("Could not create: {error}", { error }),
-      );
-      if (r.ok) orbitClients = [];
-      drawOrbit();
-      draw();
-      if (!r.ok) await loadOrbit();
-      flushDeferredRefreshes(null);
-    }
-    fill();
-    return h(
-      "div",
-      { class: "kb-clean" },
-      cardHeading(t("New pendency in Orbit"), "kb-title"),
-      h("div", { class: "kb-actions" }, search, searchBtn, pick),
-      h("div", { class: "kb-actions" }, action, date, time, create),
-      h("div", {
-        class: "hub-note",
-        text: t(
-          "Created directly in Orbit, which logs it in its history. With a date, Orbit also adds it to its own Google Calendar. Asks for your OK the first time.",
-        ),
-      }),
-    );
   }
 
   async function loadMail() {
@@ -6686,15 +6166,8 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     }
   }
 
-  function handleOrbitFocusout(event: Event) {
-    const e = event as FocusEvent;
-    const nextTarget = (e.relatedTarget as Node | null) ?? null;
-    flushDeferredRefreshes(nextTarget);
-  }
-
   page.addEventListener("keydown", handleKeydown);
   columns.addEventListener("focusout", handleBoardFocusout);
-  orbitBox.addEventListener("focusout", handleOrbitFocusout);
 
   async function approve(card: KanbanCard, text: string) {
     if (busy) return;
@@ -6721,10 +6194,10 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   }
 
   // O Rust avisa o Hub a cada ciclo de leitura e a cada resumo novo; o quadro se refaz sozinho.
-  // Enquanto um arraste ou edição de rascunho/formulário do Orbit estiver ativo, adiamos o redesenho.
+  // Enquanto um arraste ou edição protegida (rascunho/tarefa/gate) estiver ativo, adiamos o redesenho.
   const unlisten = await onEvent<unknown>("whatsapp-pessoal", () => {
     if (left) return;
-    if (isEditingDraftOrOrbitForm()) {
+    if (isEditingProtectedEditor()) {
       pendingBoardRefresh = true;
       return;
     }
@@ -6732,7 +6205,7 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
   });
   const unlistenTasks = await onEvent<unknown>("tasks-changed", () => {
     if (left) return;
-    if (isEditingDraftOrOrbitForm()) {
+    if (isEditingProtectedEditor()) {
       pendingTasksRefresh = true;
       return;
     }
@@ -6748,7 +6221,6 @@ export async function kanbanPage(page: HTMLElement, ctx: HubContext) {
     clearTargetFocusTimer();
     page.removeEventListener("keydown", handleKeydown);
     columns.removeEventListener("focusout", handleBoardFocusout);
-    orbitBox.removeEventListener("focusout", handleOrbitFocusout);
     mcPanelScope.close(false);
     triage.reset();
     unlisten();

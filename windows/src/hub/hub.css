@@ -10979,7 +10979,7 @@ input.phone-mono-input {
     transition: none;
   }
 }
-/* Gavetas sob demanda (E-mail e Orbit) e faixa compacta de Desfazer. */
+/* Gaveta sob demanda (E-mail) e faixa compacta de Desfazer. */
 .kb-mail {
   display: flex;
   flex-direction: column;
