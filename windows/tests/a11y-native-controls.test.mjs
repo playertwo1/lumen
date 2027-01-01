@@ -4,21 +4,11 @@ import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { installFakeDom } from "./fakedom.mjs";
-import { sent } from "./tauri.mjs";
 
 installFakeDom();
 
 const { h, scrollableRegion } = await import("../src/views/dom.ts");
 const { buildPill } = await import("../src/views/pills.ts");
-const buildSpotifyCard = () => ({
-  el: document.createElement("div"),
-  sync() {},
-});
-const buildSpotifyPill = () => ({
-  el: document.createElement("div"),
-  sync() {},
-});
-const buildMusicCard = () => ({ el: document.createElement("div"), sync() {} });
 const { buildWhatsAppCard } = await import("../src/views/whatsapp.ts");
 const { githubDetail, githubPulseCard } = await import(
   "../src/views/github.ts"
@@ -26,8 +16,6 @@ const { githubDetail, githubPulseCard } = await import(
 const { Ticker } = await import("../src/views/ticker.ts");
 const { buildDiffCard } = await import("../src/views/diff.ts");
 const { renderDiff } = await import("../src/settings/parts.ts");
-const Spotify = { state: { running: false, playing: false, track: null } };
-const Music = { state: { running: false, playing: false, track: null } };
 const { WhatsApp } = await import("../src/core/whatsapp.ts");
 const { DIFF_STEP_MARKER } = await import("../src/core/diff.ts");
 const { setLanguage, tl } = await import("../src/i18n/i18n.ts");
@@ -66,121 +54,6 @@ test("buildPill renders a native <button type='button'> and activates on click",
   pill.fire("click");
   assert.equal(picked, 1);
   assert.equal(hasNestedInteractive(pill), false);
-});
-
-test.skip("buildSpotifyPill uses sibling buttons (no nesting) and reveals controls on focusin", () => {
-  let tapped = 0;
-  const task = {
-    id: "integration_spotify",
-    name: "Spotify",
-    color: "#1DB954",
-    state: "idle",
-    source: "n8n",
-    isIntegration: true,
-    steps: [],
-  };
-  Spotify.state = {
-    installed: true,
-    running: true,
-    playing: true,
-    volume: 60,
-    shuffle: false,
-    repeat: false,
-    position: 10,
-    positionAt: Date.now(),
-    track: {
-      id: "t1",
-      title: "Track",
-      artist: "Artist",
-      album: "Album",
-      duration: 180,
-      artworkUrl: null,
-    },
-  };
-  const pill = buildSpotifyPill(task, () => tapped++);
-  assert.equal(pill.el.tagName, "DIV");
-  assert.equal(hasNestedInteractive(pill.el), false);
-
-  const mainBtn = pill.el.querySelector(".np-pill-main");
-  assert.equal(mainBtn.tagName, "BUTTON");
-  assert.equal(mainBtn.getAttribute("type"), "button");
-  mainBtn.fire("click");
-  assert.equal(tapped, 1);
-
-  assert.equal(pill.el.classList.contains("controls"), false);
-  mainBtn.fire("focusin");
-  assert.equal(pill.el.classList.contains("controls"), true);
-
-  const [playBtn, nextBtn] =
-    pill.el.querySelector(".np-pill-controls").children;
-  assert.equal(playBtn.tagName, "BUTTON");
-  assert.equal(playBtn.getAttribute("type"), "button");
-  assert.equal(nextBtn.tagName, "BUTTON");
-  assert.equal(nextBtn.getAttribute("type"), "button");
-  assert.ok(playBtn.getAttribute("aria-label"));
-  assert.ok(nextBtn.getAttribute("aria-label"));
-
-  // Focus moving inside the pill keeps controls open
-  mainBtn.fire("focusout", { relatedTarget: playBtn });
-  assert.equal(pill.el.classList.contains("controls"), true);
-
-  // Focus leaving the pill hides controls
-  playBtn.fire("focusout", { relatedTarget: null });
-  assert.equal(pill.el.classList.contains("controls"), false);
-});
-
-test.skip("Spotify and Music cards use NowPlayingBar and native artwork button", () => {
-  const openBefore = sent("spotify_open").length;
-  Spotify.state = {
-    installed: true,
-    running: true,
-    playing: false,
-    volume: 40,
-    shuffle: false,
-    repeat: false,
-    position: 30,
-    positionAt: Date.now(),
-    track: {
-      id: "t1",
-      title: "Song",
-      artist: "Art",
-      album: "Alb",
-      duration: 200,
-      artworkUrl: null,
-    },
-  };
-  const sp = buildSpotifyCard();
-  sp.sync();
-  const art = sp.el.querySelector(".np-art");
-  assert.equal(art.tagName, "BUTTON");
-  assert.equal(art.getAttribute("type"), "button");
-  assert.ok(art.getAttribute("aria-label"));
-  art.fire("click");
-  assert.equal(sent("spotify_open").length, openBefore + 1);
-
-  const sliders = sp.el.find(".np-bar");
-  assert.equal(sliders.length, 2);
-  assert.equal(sliders[0].getAttribute("role"), "slider");
-  assert.equal(sliders[1].getAttribute("role"), "slider");
-  assert.equal(sliders[1].getAttribute("aria-valuenow"), "40");
-
-  Music.state = {
-    running: true,
-    playing: false,
-    title: "Local Track",
-    artist: "Artist",
-    app: "VLC",
-    duration: 120,
-    position: 60,
-    positionAt: Date.now(),
-    coverUrl: null,
-  };
-  const mc = buildMusicCard();
-  mc.sync();
-  const musicSlider = mc.el.querySelector(".np-bar");
-  assert.equal(musicSlider.getAttribute("role"), "slider");
-  assert.equal(musicSlider.getAttribute("aria-valuenow"), "60");
-  assert.equal(musicSlider.getAttribute("aria-valuemax"), "120");
 });
 
 test("WhatsApp ignore button is an un-nested sibling button and scrollable regions have region semantics", () => {

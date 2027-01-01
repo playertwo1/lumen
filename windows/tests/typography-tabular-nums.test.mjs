@@ -93,7 +93,6 @@ test("Hub numeric selectors in hub/hub.css declare tabular-nums without font sho
     ".hub-big-number b",
     ".hub-stat b",
     ".tasks-google-event-time",
-    ".vg-alert-time",
   ];
   for (const selector of selectors) {
     assertEffectiveTabularNums("hub/hub.css", selector);

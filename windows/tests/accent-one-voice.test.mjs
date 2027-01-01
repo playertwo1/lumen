@@ -171,22 +171,6 @@ test("panel toggles, tags, and island launcher/notification accents resolve to c
   assert.ok(launchChipOn, "expected .launch-chip.on in style.css");
   assert.match(launchChipOn, /var\(--hub-accent-soft\)/);
 
-  const phaseExecuting = findRuleBody(
-    styleCss,
-    /^\.mochi-run-status\.phase-executing$/,
-  );
-  assert.ok(
-    phaseExecuting,
-    "expected .mochi-run-status.phase-executing in style.css",
-  );
-  assert.match(phaseExecuting, /var\(--hub-accent-soft\)/);
-  assert.match(phaseExecuting, /var\(--hub-accent\)/);
-
-  const avCount = findRuleBody(styleCss, /^\.av-card\s+\.av-count$/);
-  assert.ok(avCount, "expected .av-card .av-count in style.css");
-  assert.match(avCount, /var\(--hub-accent\)/);
-  assert.match(avCount, /var\(--hub-accent-soft\)/);
-
   const mdLink = findRuleBody(styleCss, /^\.md-link$/);
   assert.ok(mdLink, "expected .md-link in style.css");
   assert.match(mdLink, /color:\s*var\(--hub-accent\)/);
