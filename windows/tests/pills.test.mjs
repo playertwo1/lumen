@@ -60,14 +60,6 @@ test("the catalog holds the Mac's pills with the Claude Code label for Windows a
     ["integration_notion", "Notion", "#8C8C8C", "service", "Integration"],
     ["integration_calcom", "Cal.com", "#C9956A", "service", "Integration"],
     ["integration_stripe", "Stripe", "#0570DE", "service", "Integration"],
-    ["integration_spotify", "Spotify", "#1DB954", "service", "Integration"],
-    [
-      "integration_youtubemusic",
-      "YouTube Music",
-      "#FF0033",
-      "service",
-      "Integration",
-    ],
     ["integration_mail", "Mail", "#2F8CFF", "service", "Integration"],
     ["integration_whatsapp", "WhatsApp", "#25D366", "service", "Integration"],
     [
@@ -86,8 +78,6 @@ test("the catalog holds the Mac's pills with the Claude Code label for Windows a
           "integration_gitlab",
           "integration_gitea",
           "agent_orca",
-          "integration_player",
-          "integration_avisos_windows",
         ].includes(p.id),
     ).map((p) => [p.id, p.name, p.color, p.category, p.subtitle]),
     mac,
@@ -95,19 +85,6 @@ test("the catalog holds the Mac's pills with the Claude Code label for Windows a
   assert.deepEqual(
     PILL_CATEGORIES.map((c) => c.title),
     ["Where you code", "Agents", "AI for the chat", "Services"],
-  );
-});
-
-test("Avisos do Windows is a Windows-only service pill with nothing to set up in the catalog", () => {
-  const def = pillDefinition("integration_avisos_windows");
-  assert.deepEqual(
-    [def.name, def.category, def.support, def.connect.kind],
-    ["Avisos do Windows", "service", "windows", "none"],
-  );
-  assert.ok(
-    availablePills("windows").some(
-      (p) => p.id === "integration_avisos_windows",
-    ),
   );
 });
 
@@ -149,7 +126,7 @@ test("n8n and Gitea require both API credential and instance URL", () => {
     "stripe-api-key",
   ]);
   assert.deepEqual(
-    requiredKeys(pillDefinition("integration_spotify").connect),
+    requiredKeys(pillDefinition("integration_coucoudoro").connect),
     [],
   );
 });
@@ -209,39 +186,43 @@ test("this build leaves out what only macOS has", () => {
   }
   assert.ok(windows.includes("agent_claude-desktop"));
   assert.ok(windows.includes("integration_mail"));
-  assert.ok(windows.includes("integration_youtubemusic"));
-  assert.ok(windows.includes("integration_player"));
-  assert.ok(windows.includes("integration_spotify"));
+  for (const removed of [
+    "integration_spotify",
+    "integration_youtubemusic",
+    "integration_player",
+    "integration_avisos_windows",
+  ]) {
+    assert.ok(!windows.includes(removed), removed);
+    assert.equal(pillDefinition(removed), undefined, removed);
+  }
 });
 
-test("Spotify: a service with nothing to set up", () => {
-  const def = pillDefinition("integration_spotify");
-  assert.equal(def.support, "yes");
-  assert.deepEqual(def.connect, { kind: "none" });
-  assert.equal(def.category, "service");
-  assert.ok(!isHookPill("integration_spotify"));
-  assert.ok(
-    !mainPillChoices("windows").some((p) => p.id === "integration_spotify"),
-  );
-});
-
-test("Spotify and Claude Desktop can be declared", () => {
+test("sanitizeDeclared strips removed media and Windows Alerts IDs and frees active slots", () => {
   const d = {
     mainPill: "integration_claude",
     activeIntegrations: [
       "integration_spotify",
+      "integration_youtubemusic",
+      "integration_player",
+      "integration_avisos_windows",
       "integration_vercel",
       "integration_n8n",
     ],
   };
   assert.deepEqual(sanitizeDeclared(d, "windows").activeIntegrations, [
-    "integration_spotify",
     "integration_vercel",
   ]);
   const empty = { mainPill: "integration_claude", activeIntegrations: [] };
-  assert.deepEqual(toggleDeclared(empty, "integration_spotify", "windows"), [
-    "integration_spotify",
-  ]);
+  assert.equal(toggleDeclared(empty, "integration_spotify", "windows"), null);
+  assert.equal(
+    toggleDeclared(empty, "integration_youtubemusic", "windows"),
+    null,
+  );
+  assert.equal(toggleDeclared(empty, "integration_player", "windows"), null);
+  assert.equal(
+    toggleDeclared(empty, "integration_avisos_windows", "windows"),
+    null,
+  );
   assert.deepEqual(toggleDeclared(empty, "agent_claude-desktop", "windows"), [
     "agent_claude-desktop",
   ]);

@@ -449,11 +449,7 @@ export function buildIslandAnswers(): Record<string, unknown> {
         planRelayInstalled: true,
         showCodexPlanInNotch: true,
         showAntigravityPlanInNotch: true,
-        activeIntegrations: [
-          "integration_mail",
-          "integration_whatsapp",
-          "integration_player",
-        ],
+        activeIntegrations: ["integration_mail", "integration_whatsapp"],
       },
       screen: { x: 0, y: 0, width: 1440, height: 900, scale: 1 },
       version: "0.9.4",

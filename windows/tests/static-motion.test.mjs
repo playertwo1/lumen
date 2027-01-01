@@ -408,10 +408,6 @@ test("Island zeroes mascot gaze, disables dancing, snaps bot position in Static 
   const prevPath2D = globalThis.Path2D;
   const prevMode = State.mode;
   const prevView = State.view;
-  const prevSpotifyDesc = Object.getOwnPropertyDescriptor(
-    State,
-    "spotifyPlaying",
-  );
   const prevMouse = { ...State.mouse };
   const prevInvoke = internals.invoke;
   const origCreate = document.createElement;
@@ -449,11 +445,6 @@ test("Island zeroes mascot gaze, disables dancing, snaps bot position in Static 
     delete internals.metadata;
     State.mode = prevMode;
     State.view = prevView;
-    if (prevSpotifyDesc) {
-      Object.defineProperty(State, "spotifyPlaying", prevSpotifyDesc);
-    } else {
-      delete State.spotifyPlaying;
-    }
     State.mouse = prevMouse;
   });
 
@@ -472,10 +463,6 @@ test("Island zeroes mascot gaze, disables dancing, snaps bot position in Static 
   });
   State.mode = "compact";
   State.view = "overview";
-  Object.defineProperty(State, "spotifyPlaying", {
-    configurable: true,
-    get: () => true,
-  });
   State.mouse = { x: 900, y: 400 };
 
   const root = dom.root();

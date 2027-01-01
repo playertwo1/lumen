@@ -154,9 +154,6 @@ pub struct Settings {
     /// Piloto dos cartões de ação (OpenBot no Lúmen 01): leitura de CI por fixture e ação simulada no Hub.
     /// Desligado por padrão, sem disparo ao iniciar; só se liga editando o settings.json (o webview não muda).
     pub action_cards_pilot: bool,
-    /// Letra sincronizada no cartão de música (LRCLIB). Desligado por padrão: só com ele ligado o app consulta a rede
-    /// por letras (music.rs).
-    pub show_lyrics: bool,
     /// Perfis por app: o nome do programa (`chrome.exe`, em minúsculas) → "hide" (esconde a ilha enquanto ele está
     /// na frente) ou "alerts" (só avisos importantes: nada abre sozinho, salvo pedidos de permissão).
     pub app_profiles: BTreeMap<String, String>,
@@ -259,7 +256,6 @@ impl Default for Settings {
             island_zoom: ISLAND_ZOOM_MIN,
             agy_approvals_enabled: false,
             action_cards_pilot: false,
-            show_lyrics: false,
             app_profiles: BTreeMap::new(),
             click_through_hold: false,
             fala_bom_dia: true,
@@ -604,7 +600,6 @@ mod tests {
   "islandZoom": 1.5,
   "agyApprovalsEnabled": true,
   "actionCardsPilot": true,
-  "showLyrics": true,
   "appProfiles": { "game.exe": "hide", "chrome.exe": "alerts" },
   "clickThroughHold": true,
   "falaBomDia": false,
@@ -1320,7 +1315,6 @@ mod tests {
                 "islandZoom",
                 "agyApprovalsEnabled",
                 "actionCardsPilot",
-                "showLyrics",
                 "appProfiles",
                 "clickThroughHold",
                 "falaBomDia",
@@ -1367,6 +1361,23 @@ mod tests {
             .unwrap()
             .keys()
             .all(|k| !k.to_lowercase().contains("esp32")));
+        assert_eq!(after["soundEnabled"], false);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_removed_show_lyrics_key_is_dropped_on_the_next_save() {
+        let (dir, file) = scratch("show-lyrics-key");
+        let mut old = custom();
+        old.as_object_mut()
+            .unwrap()
+            .insert("showLyrics".into(), json!(true));
+        std::fs::write(&file, serde_json::to_vec(&old).unwrap()).unwrap();
+        let loaded = load_from(&file);
+        assert!(!loaded.sound_enabled);
+        save_to(&file, &loaded).unwrap();
+        let after: Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert!(after.get("showLyrics").is_none());
         assert_eq!(after["soundEnabled"], false);
         let _ = std::fs::remove_dir_all(&dir);
     }

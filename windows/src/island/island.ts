@@ -2088,8 +2088,6 @@ export class Island {
       case "plan":
         this.openPlan(action.provider);
         break;
-      case "music":
-        break;
       case "task":
         void this.openPainelAt("dia");
         break;

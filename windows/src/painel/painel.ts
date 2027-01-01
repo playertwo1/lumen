@@ -358,11 +358,6 @@ const LOADED_LABELS: Record<string, string> = {
   video: "Vídeo carregado.",
 };
 const GITHUB_ID = "integration_github";
-const MEDIA_PILL_IDS = new Set([
-  "integration_spotify",
-  "integration_youtubemusic",
-  "integration_player",
-]);
 
 const AREA_NAMES: Record<PainelArea, () => string> = {
   dia: () => t("My day"),
@@ -2525,10 +2520,9 @@ export function buildPainel(actions: PainelActions): PainelHandle {
   function pillRole(
     x: AgentTask,
     rows: AgentRow[],
-  ): "nav" | "idle-agent" | "media" | "info" {
+  ): "nav" | "idle-agent" | "info" {
     if (x.id === MAIL_ID || x.id === WHATSAPP_ID || x.id === GITHUB_ID)
       return "nav";
-    if (MEDIA_PILL_IDS.has(x.id)) return "media";
     if (x.source === "agent" || x.source === "claudeCode") {
       return rows.some((r) => r.id === x.id) ? "nav" : "idle-agent";
     }
@@ -2569,7 +2563,7 @@ export function buildPainel(actions: PainelActions): PainelHandle {
         pill.setAttribute("aria-label", `${x.name} — Ocioso`);
         pill.title = `${x.name} — Ocioso`;
         pill.append(h("span", { class: "pn-pill-state", text: "Ocioso" }));
-      } else if (role === "media" || role === "info") {
+      } else if (role === "info") {
         pill.classList.add("pn-pill-info");
         pill.setAttribute("aria-disabled", "true");
         pill.setAttribute("aria-label", `${x.name} — Na ilha`);
@@ -2585,10 +2579,6 @@ export function buildPainel(actions: PainelActions): PainelHandle {
     if (x.id === MAIL_ID) return select("email");
     if (x.id === WHATSAPP_ID) return select("whatsapp");
     if (x.id === GITHUB_ID) return select("github");
-    if (MEDIA_PILL_IDS.has(x.id)) {
-      setFlash(`${x.name} é controlado pela ilha e não tem aba no painel.`);
-      return;
-    }
     const rows = currentRows();
     if (rows.some((r) => r.id === x.id)) {
       st.agentSelected = x.id;

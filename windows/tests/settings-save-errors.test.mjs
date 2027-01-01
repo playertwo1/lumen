@@ -225,6 +225,26 @@ test("chatProvidersSection surfaces secretSet and secretClear errors with alertB
   assert.equal(googleDot.getAttribute("aria-label"), "Not stored");
 });
 
+test("integrationsSection omits removed media integrations, Windows Alerts, and lyrics controls", () => {
+  setLanguage("pt-BR");
+  const section = integrationsSection({});
+  const legends = section.find("legend").map((el) => el.textContent);
+  for (const removedName of [
+    "Spotify",
+    "YouTube Music",
+    "Player de música",
+    "Avisos do Windows",
+  ]) {
+    assert.ok(
+      !legends.includes(removedName),
+      `should not render ${removedName}`,
+    );
+  }
+  assert.doesNotMatch(section.textContent, /Mostrar letra|lrclib/i);
+  assert.ok(legends.includes("Stripe"), "working integrations remain rendered");
+  assert.ok(legends.includes("GitHub"), "working integrations remain rendered");
+});
+
 test("integrationsSection surfaces secretSet errors with alertBanner and clears stale alerts on success", async () => {
   setLanguage("en");
   const present = {};

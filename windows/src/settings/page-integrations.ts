@@ -20,7 +20,6 @@ import {
   KEY_STORE,
   MAX_ACTIVE,
   pickColor,
-  save,
   settingsState,
   toggle,
 } from "./context";
@@ -179,27 +178,6 @@ const INTEGRATIONS: IntegrationDef[] = [
         secret: true,
       },
     ],
-  },
-  // Nothing to enter: Spotify is read from the OS (src-tauri/src/spotify.rs).
-  {
-    id: "integration_spotify",
-    name: "Spotify",
-    color: "var(--brand-spotify)",
-    fields: [],
-  },
-  // Nothing to enter either: read from the web app's or the client's media session.
-  {
-    id: "integration_youtubemusic",
-    name: "YouTube Music",
-    color: "var(--brand-youtube)",
-    fields: [],
-  },
-  // Qualquer player: segue a sessão de mídia atual do Windows (src-tauri/src/music.rs).
-  {
-    id: "integration_player",
-    name: "Player de música",
-    color: "var(--hub-accent)",
-    fields: [],
   },
 ];
 
@@ -596,27 +574,6 @@ export function integrationsSection(
     }
 
     if (def.hint) rows.append(h("div", { class: "hint", text: t(def.hint) }));
-    if (def.id === "integration_player") {
-      const lyricsHint = h("div", {
-        class: "hint",
-        text: "Letra sincronizada do LRCLIB (lrclib.net), sem conta. Só com isto ligado o Lumen consulta a internet: envia o artista, o título e a duração da faixa. As letras ficam guardadas neste computador.",
-      });
-      rows.append(
-        h("div", {
-          class: "hint hint-top-5",
-          text: "Segue o que está tocando no Windows, em qualquer player: navegador, YouTube Music, Apple Music, VLC…",
-        }),
-        labeledRow(
-          "Mostrar letra",
-          toggle(settingsState.settings.showLyrics, (v) => {
-            settingsState.settings.showLyrics = v;
-            void save();
-          }),
-          { labelClass: "label-compact", describedBy: lyricsHint },
-        ),
-        lyricsHint,
-      );
-    }
     list.append(
       h(
         "fieldset",

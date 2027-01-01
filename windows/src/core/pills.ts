@@ -364,42 +364,6 @@ export const PILL_CATALOG: readonly PillDefinition[] = [
     support: "yes",
     connect: key("stripe-api-key"),
   },
-  // Spotify through MPRIS on Linux and the system media controls on Windows
-  // (src-tauri/src/spotify.rs).
-  {
-    id: "integration_spotify",
-    name: "Spotify",
-    color: "#1DB954",
-    category: "service",
-    subtitle: N_("Integration"),
-    source: "n8n",
-    support: "yes",
-    connect: none,
-  },
-  // YouTube Music through the system media controls (src-tauri/src/spotify.rs): its web app
-  // (installed from Chrome or Edge) or a desktop client. Shares Spotify's card.
-  {
-    id: "integration_youtubemusic",
-    name: "YouTube Music",
-    color: "#FF0033",
-    category: "service",
-    subtitle: N_("Integration"),
-    source: "n8n",
-    support: "windows",
-    connect: none,
-  },
-  // Qualquer player de música: segue a sessão atual dos controles de mídia do Windows (navegador, Apple Music, VLC…),
-  // com letra sincronizada opcional (src-tauri/src/music.rs). A pílula do Spotify continua a de sempre.
-  {
-    id: "integration_player",
-    name: "Player de música",
-    color: "#E99A3D",
-    category: "service",
-    subtitle: N_("Integration"),
-    source: "n8n",
-    support: "windows",
-    connect: none,
-  },
   // Mail: MailCraft (principal via canal local/MCP) e Outlook clássico no Windows (secundário).
   {
     id: "integration_mail",
@@ -421,18 +385,6 @@ export const PILL_CATALOG: readonly PillDefinition[] = [
     subtitle: N_("Integration"),
     source: "n8n",
     support: "yes",
-    connect: none,
-  },
-  // Avisos do Windows (src-tauri/src/avisos_windows): as notificações que o Windows mostra, lidas depois do
-  // "Permitir" em Ajustes → Integrações → Avisos do Windows; desligado até lá.
-  {
-    id: "integration_avisos_windows",
-    name: "Avisos do Windows",
-    color: "#8B93FF",
-    category: "service",
-    subtitle: N_("Integration"),
-    source: "n8n",
-    support: "windows",
     connect: none,
   },
   // Local countdown: work, then rest, until the user stops. No account, no network.

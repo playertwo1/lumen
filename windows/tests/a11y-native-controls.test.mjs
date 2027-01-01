@@ -14,10 +14,6 @@ const buildSpotifyCard = () => ({
   el: document.createElement("div"),
   sync() {},
 });
-const buildSpotifyPill = () => ({
-  el: document.createElement("div"),
-  sync() {},
-});
 const buildMusicCard = () => ({ el: document.createElement("div"), sync() {} });
 const { buildWhatsAppCard } = await import("../src/views/whatsapp.ts");
 const { githubDetail, githubPulseCard } = await import(
@@ -66,67 +62,6 @@ test("buildPill renders a native <button type='button'> and activates on click",
   pill.fire("click");
   assert.equal(picked, 1);
   assert.equal(hasNestedInteractive(pill), false);
-});
-
-test.skip("buildSpotifyPill uses sibling buttons (no nesting) and reveals controls on focusin", () => {
-  let tapped = 0;
-  const task = {
-    id: "integration_spotify",
-    name: "Spotify",
-    color: "#1DB954",
-    state: "idle",
-    source: "n8n",
-    isIntegration: true,
-    steps: [],
-  };
-  Spotify.state = {
-    installed: true,
-    running: true,
-    playing: true,
-    volume: 60,
-    shuffle: false,
-    repeat: false,
-    position: 10,
-    positionAt: Date.now(),
-    track: {
-      id: "t1",
-      title: "Track",
-      artist: "Artist",
-      album: "Album",
-      duration: 180,
-      artworkUrl: null,
-    },
-  };
-  const pill = buildSpotifyPill(task, () => tapped++);
-  assert.equal(pill.el.tagName, "DIV");
-  assert.equal(hasNestedInteractive(pill.el), false);
-
-  const mainBtn = pill.el.querySelector(".np-pill-main");
-  assert.equal(mainBtn.tagName, "BUTTON");
-  assert.equal(mainBtn.getAttribute("type"), "button");
-  mainBtn.fire("click");
-  assert.equal(tapped, 1);
-
-  assert.equal(pill.el.classList.contains("controls"), false);
-  mainBtn.fire("focusin");
-  assert.equal(pill.el.classList.contains("controls"), true);
-
-  const [playBtn, nextBtn] =
-    pill.el.querySelector(".np-pill-controls").children;
-  assert.equal(playBtn.tagName, "BUTTON");
-  assert.equal(playBtn.getAttribute("type"), "button");
-  assert.equal(nextBtn.tagName, "BUTTON");
-  assert.equal(nextBtn.getAttribute("type"), "button");
-  assert.ok(playBtn.getAttribute("aria-label"));
-  assert.ok(nextBtn.getAttribute("aria-label"));
-
-  // Focus moving inside the pill keeps controls open
-  mainBtn.fire("focusout", { relatedTarget: playBtn });
-  assert.equal(pill.el.classList.contains("controls"), true);
-
-  // Focus leaving the pill hides controls
-  playBtn.fire("focusout", { relatedTarget: null });
-  assert.equal(pill.el.classList.contains("controls"), false);
 });
 
 test.skip("Spotify and Music cards use NowPlayingBar and native artwork button", () => {

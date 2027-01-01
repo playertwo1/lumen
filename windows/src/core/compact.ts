@@ -251,7 +251,6 @@ export type JumpTarget =
   | { kind: "whatsapp" }
   | { kind: "gitlab" }
   | { kind: "gitea" }
-  | { kind: "spotify" }
   | { kind: "vscode"; path: string }
   | { kind: "url"; url: string };
 
@@ -282,11 +281,6 @@ const JUMP_URL_TARGETS: Record<string, string> = {
   integration_calcom: "https://app.cal.com/bookings",
 };
 
-const JUMP_SPOTIFY_IDS = new Set([
-  "integration_spotify",
-  "integration_youtubemusic",
-]);
-
 /**
  * Resolve o destino do botão ↗ (Abrir) para a pílula em foco.
  * Retorna `null` quando não há ação válida para a pílula no estado atual.
@@ -310,7 +304,6 @@ export function resolveJumpTarget(
   if (task.id === "integration_gitea") {
     return options?.giteaConfigured ? { kind: "gitea" } : null;
   }
-  if (JUMP_SPOTIFY_IDS.has(task.id)) return { kind: "spotify" };
   if (task.id === "integration_git") {
     const path =
       typeof lastWorkspaceSessionCwd === "string" &&
