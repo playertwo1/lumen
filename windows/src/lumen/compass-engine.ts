@@ -153,7 +153,6 @@ const AGENT_CHARACTER_MAP: Record<string, LumenCharacter> = {
   integration_orca: "orca",
   "orca-desktop": "orca",
   "agent_orca-desktop": "orca",
-  integration_youtubemusic: "youtube-music",
   youtubemusic: "youtube-music",
   "youtube-music": "youtube-music",
   integration_mail: "mail",

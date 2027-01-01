@@ -1035,11 +1035,6 @@ test("resolveJumpTarget cobre todas as pílulas do PILL_CATALOG com regras consi
         resolveJumpTarget(idleTask, null, { giteaConfigured: true }),
         { kind: "gitea" },
       );
-    } else if (
-      def.id === "integration_spotify" ||
-      def.id === "integration_youtubemusic"
-    ) {
-      assert.deepEqual(resolved, { kind: "spotify" });
     } else if (def.id === "integration_git") {
       assert.equal(resolved, null);
       assert.equal(resolveJumpTarget(idleTask, "   "), null);
@@ -1119,9 +1114,8 @@ test("buildOverview esconde a seta ↗ quando a pílula não tem destino válido
   const jump = overview.el.querySelector(".icon-btn.jump");
   assert.ok(jump);
 
-  // Sem destino: player, coucoudoro, ai_*, agente ocioso fora de focusTargets, git sem cwd, gitea não configurado
+  // Sem destino: coucoudoro, ai_*, agente ocioso fora de focusTargets, git sem cwd, gitea não configurado
   for (const id of [
-    "integration_player",
     "integration_coucoudoro",
     "ai_anthropic",
     "ai_openai",
@@ -1236,7 +1230,6 @@ test("openTarget na Island despacha IPC correto para GitLab, Gitea, Git e ignora
       clickFor("integration_whatsapp").map((c) => c.cmd),
       ["whatsapp_open_app"],
     );
-    assert.deepEqual(clickFor("integration_spotify"), []);
     assert.deepEqual(
       clickFor("agent_codex").map((c) => c.cmd),
       ["open_focus_target"],
@@ -1245,7 +1238,6 @@ test("openTarget na Island despacha IPC correto para GitLab, Gitea, Git e ignora
     // Sem destino: não dispara nenhum comando IPC
     for (const id of [
       "integration_n8n",
-      "integration_player",
       "integration_coucoudoro",
       "ai_anthropic",
       "agent_cursor",

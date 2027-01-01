@@ -311,42 +311,6 @@ test("Hub hero themes and notes persona fallback avoid banned purple/blue accent
   assert.match(notesTs, /persona\?\.color\s*\?\?\s*pageAccent\(\)/);
 });
 
-test.skip("integration_player uses copper-amber #E99A3D while preserving third-party brand colors", () => {
-  const settingsMain = readSrc("settings/page-integrations.ts");
-  const pillsTs = readSrc("core/pills.ts");
-
-  assert.match(
-    settingsMain,
-    /id:\s*"integration_player"[\s\S]*?color:\s*"var\(--hub-accent\)"/,
-  );
-  assert.doesNotMatch(
-    settingsMain,
-    /id:\s*"integration_player"[\s\S]*?color:\s*"#8B5CF6"/i,
-  );
-
-  // Preserve third-party brand colors for Spotify and YouTube Music.
-  assert.match(
-    settingsMain,
-    /id:\s*"integration_spotify"[\s\S]*?color:\s*"var\(--brand-spotify\)"/,
-  );
-  assert.match(
-    settingsMain,
-    /id:\s*"integration_youtubemusic"[\s\S]*?color:\s*"var\(--brand-youtube\)"/,
-  );
-
-  assert.match(pillsTs, /id:\s*"integration_player"[\s\S]*?color:\s*"#E99A3D"/);
-  assert.doesNotMatch(
-    pillsTs,
-    /id:\s*"integration_player"[\s\S]*?color:\s*"#8B5CF6"/i,
-  );
-
-  assert.match(
-    musicTs,
-    /pillDefinition\(PLAYER_ID\)\?\.color\s*\?\?\s*"#E99A3D"/,
-  );
-  assert.doesNotMatch(musicTs, /#8B5CF6/i);
-});
-
 test("painel.css drift guard: zero raw hex colors, linear-gradient, var(--font), or off-scale border-radius values", () => {
   const painelCss = stripComments(readSrc("painel/painel.css"));
 

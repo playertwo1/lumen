@@ -58,7 +58,6 @@ const { Recap } = await import("../src/recap/recap.ts");
 const { sampleHistory, previousWeekStart } = await import(
   "../src/recap/summary.ts"
 );
-const AVISOS_WINDOWS_ID = "integration_avisos_windows";
 const AvisosWindows = { resumo: null };
 const { limparFilaAtencao, registerAtencaoHandlers } = await import(
   "../src/island/atencao.ts"
@@ -124,7 +123,7 @@ beforeEach(() => {
 
   State.settings = {
     ...DEFAULT_SETTINGS,
-    activeIntegrations: [AVISOS_WINDOWS_ID],
+    activeIntegrations: [],
     falaBomDia: true,
     falaBomDiaHora: 8,
     falaFecharDia: true,

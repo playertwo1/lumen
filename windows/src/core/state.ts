@@ -260,8 +260,6 @@ export interface Settings {
   showCodexPlanInNotch: boolean;
   /** Show the Antigravity plan pill in the island's header. */
   showAntigravityPlanInNotch: boolean;
-  /** Letra sincronizada no cartão do player de música (LRCLIB). Desligado: nada vai à rede por letras. */
-  showLyrics: boolean;
   /** Perfis por app: nome do programa (`chrome.exe`) → "hide" ou "alerts". */
   appProfiles: Record<string, string>;
   /** Segurar Ctrl+Alt (esquerdos) deixa o clique atravessar a ilha. */
@@ -362,7 +360,6 @@ export const DEFAULT_SETTINGS: Settings = {
   planRelayInstalled: false,
   showCodexPlanInNotch: false,
   showAntigravityPlanInNotch: false,
-  showLyrics: false,
   appProfiles: {},
   clickThroughHold: false,
   falaBomDia: true,
@@ -667,11 +664,6 @@ class AppState {
     const own = this.stateOverride ?? this.focusTask?.state ?? "idle";
     // Meeting mode: Mochi listens along while the Notetaker records, unless something needs you.
     return this.meeting && own === "idle" ? "thinking" : own;
-  }
-
-  /** Spotify integration removed in F4a. */
-  get spotifyPlaying(): boolean {
-    return false;
   }
 
   get otherTasks(): AgentTask[] {

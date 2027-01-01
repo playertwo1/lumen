@@ -468,8 +468,8 @@ test("pílulas do cabeçalho roteiam GitHub, avisam em agente ocioso e dão feed
       finalLine: null,
     }),
     makeTask({
-      id: "integration_youtubemusic",
-      name: "YouTube Music",
+      id: "integration_coucoudoro",
+      name: "Coucoudoro",
       source: "n8n",
       isIntegration: true,
       state: "idle",
@@ -486,17 +486,17 @@ test("pílulas do cabeçalho roteiam GitHub, avisam em agente ocioso e dão feed
   const pills = page.find(".pn-pills")[0].find("button");
   const ghPill = pills.find((p) => p.textContent.includes("GitHub"));
   const idlePill = pills.find((p) => p.textContent.includes("Antigravity"));
-  const mediaPill = pills.find((p) => p.textContent.includes("YouTube Music"));
+  const infoPill = pills.find((p) => p.textContent.includes("Coucoudoro"));
 
   assert.ok(ghPill, "pílula GitHub renderizada");
   assert.ok(idlePill, "pílula Antigravity renderizada");
-  assert.ok(mediaPill, "pílula YouTube Music renderizada");
+  assert.ok(infoPill, "pílula Coucoudoro renderizada");
 
-  // Agente ocioso mostra estado Ocioso; mídia mostra estado informativo
+  // Agente ocioso mostra estado Ocioso; integração só da ilha mostra estado informativo
   assert.ok(idlePill.classList.contains("pn-pill-idle"));
   assert.match(idlePill.textContent, /Ocioso/);
-  assert.ok(mediaPill.classList.contains("pn-pill-info"));
-  assert.equal(mediaPill.getAttribute("aria-disabled"), "true");
+  assert.ok(infoPill.classList.contains("pn-pill-info"));
+  assert.equal(infoPill.getAttribute("aria-disabled"), "true");
 
   // Clique em GitHub abre aba GitHub
   ghPill.fire("click");
@@ -510,10 +510,10 @@ test("pílulas do cabeçalho roteiam GitHub, avisam em agente ocioso e dão feed
   const flashEl = page.find(".pn-flash")[0];
   assert.match(flashEl.textContent, /Antigravity está ocioso/i);
 
-  // Clique em pílula de mídia não falha silenciosamente
-  mediaPill.fire("click");
+  // Clique em pílula informativa não falha silenciosamente
+  infoPill.fire("click");
   await flush();
-  assert.match(flashEl.textContent, /YouTube Music/);
+  assert.match(flashEl.textContent, /Coucoudoro/);
 });
 
 test("fechar com Escape limpa DOM e payloads sensíveis, e reabrir restaura aba, busca, filtro, seleção e Limpar filtros", async (t) => {
