@@ -444,3 +444,33 @@ test("estado ocupado de Resumir/Triagem sobrevive a syncList e não sobrescreve 
   );
   assert.equal(card.el.find(".mail-summary-box").length, 0);
 });
+
+test("botão Abrir no Hub na triagem abre a página mailOverview no Hub", async () => {
+  State.integrations[MAIL_ID] = caixa();
+  const { botao, calls } = montar({
+    mail_classify: () => ({
+      note: null,
+      items: [
+        {
+          message: mensagem(9),
+          category: "conta",
+          recommend: "ler",
+          reason: "Fatura",
+        },
+      ],
+    }),
+  });
+
+  botao("Triagem").fire("click");
+  await flush();
+
+  const abrirNoHub = botao("Abrir no Hub");
+  assert.ok(abrirNoHub, "botão Abrir no Hub deve aparecer na triagem");
+  abrirNoHub.fire("click");
+  await flush();
+
+  assert.deepEqual(
+    calls.filter(([cmd]) => cmd === "open_settings_window"),
+    [["open_settings_window", { page: "mailOverview" }]],
+  );
+});

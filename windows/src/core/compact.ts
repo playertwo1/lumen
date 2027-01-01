@@ -1,6 +1,7 @@
 // Conteúdo dinâmico do Centro Contextual no Notch Compacto (Modo 2A + Centro Contextual).
 // Mantido livre de DOM para facilitar testes determinísticos de prioridade e largura.
 
+import type { PageId } from "../hub/shell";
 import type { TodoItem } from "./tasks";
 import { pad2 } from "./format";
 import type { PainelArea } from "./painel";
@@ -14,7 +15,7 @@ export type CompactCenterAction =
   | { kind: "task"; taskId: string }
   | { kind: "painel"; area: PainelArea }
   | { kind: "music" }
-  | { kind: "hubPage"; page: string }
+  | { kind: "hubPage"; page: PageId }
   | { kind: "view"; view: "overview" | "taskCapture" | "agenda" | "prompt" };
 
 export interface CompactNotice {

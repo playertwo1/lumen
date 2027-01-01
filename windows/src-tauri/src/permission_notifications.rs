@@ -233,7 +233,7 @@ pub fn show_aviso(toasts: &PermissionToasts, title: String, body: String) -> boo
     show_aviso_page(toasts, title, body, "avisos")
 }
 
-/// Aviso genérico que abre uma página específica do Hub (ex.: `"vigia"` para resumo e vigias).
+/// Aviso genérico que abre uma página específica do Hub (ex.: `"avisos"` para resumo e vigias).
 #[allow(dead_code)]
 pub fn show_aviso_page(
     toasts: &PermissionToasts,

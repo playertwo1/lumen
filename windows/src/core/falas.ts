@@ -8,6 +8,7 @@
 // saudação de abertura acaba e quando a ilha acorda do escondido (o dono voltou ao computador).
 // Frases em português puro, escritas direto (sem passar por `t`).
 
+import type { PageId } from "../hub/shell";
 import { dayKey } from "./calendar";
 import {
   eventTime,
@@ -165,7 +166,7 @@ export interface Fala {
   /** O link de "Entrar" (compromisso com videochamada). */
   link?: string;
   /** A página dos Ajustes que "Reconectar" abre. */
-  pagina?: string;
+  pagina?: PageId;
   /** O id da checagem com instrução (para "Menos disso" calar só ela por 7 dias). */
   instrucaoId?: string;
   /** Ação preparada opcional devolvida por uma checagem agendada (allowlist estrita). */
@@ -230,7 +231,7 @@ export interface BomDiaEntrada {
    * As contas conectadas que não deu para ler (L-MB4, estudo do OpenMausBot): o nome e a página dos Ajustes
    * em que se reconecta. Conta que nunca foi conectada não entra.
    */
-  semLeitura?: { nome: string; pagina: string }[];
+  semLeitura?: { nome: string; pagina: PageId }[];
   /** Ação preparada de maior prioridade do resumo do dia para confirmação em um clique. */
   preparedAction?: BomDiaPreparedAction | null;
   /** Até 4 ações preparadas pendentes do resumo do dia (cada uma com token de uso único). */
@@ -975,7 +976,7 @@ export interface RetratoEntrada {
   mailCards?: KanbanCard[] | null;
   mails: { senderName: string; subject: string }[] | null;
   notes?: NoteSummary[] | null;
-  semLeitura?: { nome: string; pagina: string }[];
+  semLeitura?: { nome: string; pagina: PageId }[];
   /** Conflitos de agenda explícitos (quando já calculados pelo chamador). */
   calendarConflicts?: ConflitoAgenda[] | null;
   /** Tarefas abertas adiadas repetidamente (>= 3x); se omitido, derivadas de `tasks` quando houver. */

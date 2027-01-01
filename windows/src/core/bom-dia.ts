@@ -3,6 +3,7 @@
 // acordar a ilha ou pelo heartbeat "falas-tick" do vigia (para disparar no horário configurado mesmo sem o
 // usuário encostar na ilha). O dia em que ele saiu fica no armazenamento da janela da ilha.
 
+import type { PageId } from "../hub/shell";
 import { LUMEN_WINDOWS } from "../i18n/runtime";
 import {
   emSilencioOs,
@@ -789,11 +790,13 @@ class FalasController {
       : [];
     const topBriefing = preparedActions[0] ?? null;
     // Conta conectada que não respondeu (L-MB4): agenda pedindo reconexão e e-mail com erro.
-    const semLeitura = [
+    const semLeitura: { nome: string; pagina: PageId }[] = [
       ...(IlhaInfo.loaded ? IlhaInfo.sources : [])
         .filter((src) => src.state === "reconnect")
-        .map((src) => ({ nome: src.label, pagina: "agenda" })),
-      ...(mail?.error ? [{ nome: "e-mail", pagina: "mailOverview" }] : []),
+        .map((src) => ({ nome: src.label, pagina: "agenda" as const })),
+      ...(mail?.error
+        ? [{ nome: "e-mail", pagina: "mailOverview" as const }]
+        : []),
     ];
     return {
       semLeitura,

@@ -69,6 +69,7 @@ const {
   PRIMARY_NAV,
   PRIMARY_NAV_SECTIONS,
   SIDEBAR_GROUPS,
+  resolveHubPageId,
   startHub,
 } = await import("../src/hub/shell.ts");
 const everyPage = [
@@ -2064,4 +2065,103 @@ test("HubContext additive cleanup runs in reverse order, isolates errors, ignore
     events.push("notes:late-cleanup");
   });
   assert.equal(events.at(-1), "notes:late-cleanup");
+});
+
+test("resolveHubPageId maps legacy aliases, trims whitespace, and rejects unknown IDs", () => {
+  assert.equal(resolveHubPageId("mailOverview"), "mailOverview");
+  assert.equal(resolveHubPageId("avisos"), "avisos");
+  assert.equal(resolveHubPageId("settings"), "flowsettings");
+  assert.equal(resolveHubPageId("mail"), "mailOverview");
+  assert.equal(resolveHubPageId("vigia"), "avisos");
+  assert.equal(resolveHubPageId("  mail  "), "mailOverview");
+  assert.equal(resolveHubPageId("  vigia\n"), "avisos");
+  assert.equal(resolveHubPageId("  settings "), "flowsettings");
+  assert.equal(resolveHubPageId(""), null);
+  assert.equal(resolveHubPageId("   "), null);
+  assert.equal(resolveHubPageId("toString"), null);
+  assert.equal(resolveHubPageId("paginaInexistente"), null);
+});
+
+test("Hub router resolves legacy aliases and logs a warning for unknown IDs on startup and hub-page events", async () => {
+  const originalInvoke = internals.invoke;
+  const originalWarn = console.warn;
+  const warnings = [];
+  console.warn = (...args) => {
+    warnings.push(args.join(" "));
+  };
+
+  try {
+    // 1. Startup take_pending_hub_page resolves legacy alias "mail" -> "mailOverview".
+    internals.invoke = async (cmd, args) => {
+      if (cmd === "take_pending_hub_page") return " mail ";
+      return originalInvoke(cmd, args);
+    };
+    const { hub: hubFromMail, off: offMail } = await openHub();
+    try {
+      assert.equal(hubFromMail.current(), "mailOverview");
+      assert.deepEqual(warnings, []);
+    } finally {
+      offMail();
+    }
+
+    // 2. Startup take_pending_hub_page with unknown ID keeps default page and logs warning.
+    calls.length = 0;
+    warnings.length = 0;
+    internals.invoke = async (cmd, args) => {
+      if (cmd === "take_pending_hub_page") return "pagina-desconhecida";
+      return originalInvoke(cmd, args);
+    };
+    const { hub, off } = await openHub();
+    try {
+      const initialPage = hub.current();
+      assert.ok(
+        warnings.some((w) => w.includes("pagina-desconhecida")),
+        "expected console.warn for unknown startup page ID",
+      );
+      assert.ok(
+        sent("log_line").some((a) =>
+          String(a?.message ?? "").includes("pagina-desconhecida"),
+        ),
+        "expected Bridge.log for unknown startup page ID",
+      );
+
+      // 3. Runtime hub-page event resolves legacy aliases ("vigia", "settings", "mail").
+      warnings.length = 0;
+      calls.length = 0;
+      emit("hub-page", "vigia");
+      await settle();
+      assert.equal(hub.current(), "avisos");
+
+      emit("hub-page", "settings");
+      await settle();
+      assert.equal(hub.current(), "flowsettings");
+
+      emit("hub-page", "  mail  ");
+      await settle();
+      assert.equal(hub.current(), "mailOverview");
+      assert.deepEqual(warnings, []);
+
+      // 4. Runtime hub-page event with unknown ID stays on current page and logs warning.
+      calls.length = 0;
+      emit("hub-page", "id-invalido-runtime");
+      await settle();
+      assert.equal(hub.current(), "mailOverview");
+      assert.ok(
+        warnings.some((w) => w.includes("id-invalido-runtime")),
+        "expected console.warn for unknown runtime hub-page ID",
+      );
+      assert.ok(
+        sent("log_line").some((a) =>
+          String(a?.message ?? "").includes("id-invalido-runtime"),
+        ),
+        "expected Bridge.log for unknown runtime hub-page ID",
+      );
+      assert.notEqual(initialPage, "pagina-desconhecida");
+    } finally {
+      off();
+    }
+  } finally {
+    internals.invoke = originalInvoke;
+    console.warn = originalWarn;
+  }
 });
