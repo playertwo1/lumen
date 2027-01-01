@@ -404,10 +404,6 @@ pub fn system_prompt_for_query(web_search: bool, query: Option<&str>) -> String 
     );
     let memoria = crate::memoria::hub::bloco_para_consulta(query.unwrap_or(""));
     base = with_memory_block(base, memoria.as_deref());
-    // The chat's Mail switch is on for this turn: how to write a mail plan.
-    if crate::mail::MAIL_TURN.load(std::sync::atomic::Ordering::Relaxed) {
-        return base + crate::mail::plan::INSTRUCTIONS;
-    }
     base
 }
 
@@ -987,6 +983,7 @@ pub(crate) fn validated_context(
 }
 
 /// One chat turn with the provider chosen in the settings.
+#[allow(dead_code)]
 pub async fn send(
     app: &AppHandle,
     chat: &Chat,

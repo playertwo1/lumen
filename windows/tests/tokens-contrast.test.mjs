@@ -274,14 +274,6 @@ test("accent buttons and .gw-error exceed 5.5:1 contrast", () => {
   assert.doesNotMatch(styleCss, /\.plan-today-note[^}]*#4d5159/i);
   assert.match(
     styleCss,
-    /\.mail-plan\s+\.plan-btn\.primary\s*\{[^}]*color:\s*var\(--hub-on-accent\)/,
-  );
-  assert.match(
-    styleCss,
-    /\.mail-plan\s+\.plan-btn\.primary\s*\{[^}]*background:\s*var\(--hub-accent\)/,
-  );
-  assert.match(
-    styleCss,
     /\.dictate-btn\.on\s*\{[^}]*color:\s*var\(--on-bright-accent\)/,
   );
   assert.match(
@@ -742,48 +734,7 @@ test("tokens.css defines --popover-shadow and Hub/Settings avoid undefined --hub
   );
 });
 
-test(".mail-toggle meets WCAG 2.2 AA contrast with hover/focus states and .pn-btn.plain defines ghost button rules", () => {
-  const tokens = parseTokens(tokensCss);
-  const cleanStyle = stripComments(styleCss);
-  const mailToggleBlock =
-    cleanStyle.match(/\.mail-toggle\s*\{[^}]*\}/)?.[0] ?? "";
-  assert.match(
-    mailToggleBlock,
-    /color:\s*var\(--hub-secondary\)\s*;/,
-    ".mail-toggle must use var(--hub-secondary) for readable inactive contrast",
-  );
-  const fgHex = resolveColor(tokens, "var(--hub-secondary)");
-  const cardHex = resolveColor(tokens, "var(--card)");
-  const compositedBg = compositeOver([255, 255, 255, 0.06], cardHex);
-  const ratio = contrastRatio(hexToRgb(fgHex), compositedBg);
-  assert.ok(
-    ratio >= 4.5,
-    `.mail-toggle (${fgHex} on composited ${compositedBg.join(",")}) has contrast ${ratio.toFixed(2)}:1 (< 4.5:1)`,
-  );
-
-  assert.match(
-    cleanStyle,
-    /\.mail-toggle:not\(\.on\):hover\s*\{[^}]*color:\s*var\(--hub-text\)\s*;/,
-    ".mail-toggle must raise text color to var(--hub-text) on hover when inactive",
-  );
-  assert.match(
-    cleanStyle,
-    /\.mail-toggle:focus-visible\s*\{[^}]*outline:\s*var\(--focus-ring-width\)\s+solid\s+var\(--focus-ring-color\)\s*;/,
-    ".mail-toggle must define a visible keyboard focus ring",
-  );
-  const mailToggleOnBlock =
-    cleanStyle.match(/\.mail-toggle\.on\s*\{[^}]*\}/)?.[0] ?? "";
-  assert.match(
-    mailToggleOnBlock,
-    /background:\s*var\(--hub-accent\)\s*;/,
-    ".mail-toggle.on must preserve amber background",
-  );
-  assert.match(
-    mailToggleOnBlock,
-    /color:\s*var\(--hub-on-accent\)\s*;/,
-    ".mail-toggle.on must preserve var(--hub-on-accent) text color",
-  );
-
+test(".pn-btn.plain defines ghost button rules", () => {
   const cleanPainel = stripComments(painelCss);
   const plainBlock =
     cleanPainel.match(/\.pn-btn\.plain\s*\{[^}]*\}/)?.[0] ?? "";

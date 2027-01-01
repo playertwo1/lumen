@@ -381,95 +381,6 @@ Write-Output '{"ok":true}'"#,
     )
 }
 
-/// Saves a message's attachments (only `only` when given) in `folder`; prints their names.
-pub fn save_attachments_script(
-    entry_id: &str,
-    store_id: &str,
-    folder: &str,
-    only: Option<&str>,
-) -> (String, Value) {
-    (
-        script(
-            r#"$i = Coucou-Item ([string]$inputData.entryId) ([string]$inputData.storeId)
-$dir = [string]$inputData.folder
-$null = New-Item -ItemType Directory -Force -Path $dir
-$fullDir = [System.IO.Path]::GetFullPath($dir)
-$fullDirWithSep = if ($fullDir.EndsWith('\')) { $fullDir } else { $fullDir + '\' }
-$used = @{}
-$saved = @()
-foreach ($a in $i.Attachments) {
-  if ($null -ne $inputData.only -and $a.FileName -ne [string]$inputData.only) { continue }
-  try { $leaf = [System.IO.Path]::GetFileName([string]$a.FileName) } catch { continue }
-  if ([string]::IsNullOrWhiteSpace($leaf)) { continue }
-  $leaf = $leaf.TrimEnd(' ', '.')
-  if ([string]::IsNullOrWhiteSpace($leaf) -or $leaf -eq '.' -or $leaf -eq '..') { continue }
-  if ($leaf -match '[\\/:\x00-\x1F\x7F]') { continue }
-  $baseName = ($leaf -split '\.', 2)[0].TrimEnd(' ')
-  if ($baseName -match '^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$') { continue }
-  $stem = [System.IO.Path]::GetFileNameWithoutExtension($leaf)
-  $ext = [System.IO.Path]::GetExtension($leaf)
-  $candidate = $leaf
-  $idx = 2
-  while ($used.ContainsKey($candidate)) {
-    $candidate = if ([string]::IsNullOrEmpty($stem)) { "$ext ($idx)" } else { "$stem ($idx)$ext" }
-    $idx++
-  }
-  $leaf = $candidate
-  $dest = [System.IO.Path]::GetFullPath((Join-Path $fullDir $leaf))
-  if (-not $dest.StartsWith($fullDirWithSep, [System.StringComparison]::OrdinalIgnoreCase)) { continue }
-  $a.SaveAsFile($dest)
-  $used[$leaf] = $true
-  $saved += $leaf
-}
-[pscustomobject]@{ saved = @($saved) } | ConvertTo-Json -Depth 3 -Compress"#,
-        ),
-        json!({ "entryId": entry_id, "storeId": store_id, "folder": folder, "only": only }),
-    )
-}
-
-/// Sends one message from Outlook (the default account), attachments as file paths.
-pub fn send_script(
-    to: &[String],
-    cc: &[String],
-    subject: &str,
-    body: &str,
-    attachments: &[String],
-) -> (String, Value) {
-    (
-        script(
-            r#"$m = $ol.CreateItem(0)
-$m.To = [string]$inputData.to
-if ($inputData.cc) { $m.CC = [string]$inputData.cc }
-$m.Subject = [string]$inputData.subject
-$m.Body = [string]$inputData.body
-foreach ($a in @($inputData.attachments)) {
-  if ($a) { $null = $m.Attachments.Add([string]$a) }
-}
-$m.Send()
-Write-Output '{"ok":true}'"#,
-        ),
-        json!({
-            "to": to.join("; "),
-            "cc": cc.join("; "),
-            "subject": subject,
-            "body": body,
-            "attachments": attachments,
-        }),
-    )
-}
-
-/// Every account: its name and address.
-pub fn accounts_script() -> (String, Value) {
-    (
-        script(
-            r#"$rows = @()
-foreach ($a in $ns.Accounts) { $rows += [pscustomobject]@{ name = [string]$a.DisplayName; address = [string]$a.SmtpAddress } }
-[pscustomobject]@{ accounts = @($rows) } | ConvertTo-Json -Depth 3 -Compress"#,
-        ),
-        json!({}),
-    )
-}
-
 #[derive(Debug, PartialEq, Eq)]
 #[cfg_attr(not(windows), allow(dead_code))]
 pub enum RunError {
@@ -697,24 +608,7 @@ mod tests {
     }
 
     #[test]
-    fn sending_and_drafts() {
-        let (s, payload) = send_script(
-            &["a@x.fr".into(), "b@x.fr".into()],
-            &[],
-            "Plan 'Lyon'",
-            "Bonjour",
-            &["C:\\p 1.pdf".into()],
-        );
-        assert!(s.contains("$m.To = [string]$inputData.to"));
-        assert!(s.contains("$m.Subject = [string]$inputData.subject"));
-        assert!(s.contains("$m.Attachments.Add([string]$a)") && s.contains("$m.Send()"));
-        assert!(!s.contains("Plan 'Lyon'") && !s.contains("a@x.fr"));
-        assert_eq!(payload["to"], "a@x.fr; b@x.fr");
-        assert_eq!(payload["cc"], "");
-        assert_eq!(payload["subject"], "Plan 'Lyon'");
-        assert_eq!(payload["body"], "Bonjour");
-        assert_eq!(payload["attachments"], json!(["C:\\p 1.pdf"]));
-
+    fn drafts_and_open_scripts() {
         assert_eq!(
             plain_path(r"\\?\C:\Coucou\inbox\a.pdf"),
             r"C:\Coucou\inbox\a.pdf"
@@ -749,11 +643,6 @@ mod tests {
         assert_eq!(r_p["replyBody"], "Merci");
         let (_, r_none_p) = open_script("E", "S", None);
         assert!(r_none_p["replyBody"].is_null());
-
-        let (save_s, save_p) = save_attachments_script("E", "S", "C:\\t", Some("plans.pdf"));
-        assert!(save_s.contains("$a.FileName -ne [string]$inputData.only"));
-        assert_eq!(save_p["folder"], "C:\\t");
-        assert_eq!(save_p["only"], "plans.pdf");
     }
 
     #[test]
@@ -761,7 +650,6 @@ mod tests {
         // Contains ASCII apostrophe, all four Unicode single quotes that Windows PowerShell 5.1
         // treats as string delimiters (U+2018, U+2019, U+201A, U+201B), newlines, and PS syntax.
         let evil = "a'b\u{2018}c\u{2019}d\u{201A}e\u{201B}f; $(calc.exe)\r\n`n$env:USERNAME";
-        let evil_vec = vec![evil.to_string()];
 
         let cases: Vec<(&str, (String, Value))> = vec![
             ("search", search_script(evil, 10)),
@@ -775,14 +663,6 @@ mod tests {
             ("detail_batch", detail_batch_script(&[(evil, evil, 500)])),
             ("open", open_script(evil, evil, Some(evil))),
             ("draft", draft_script(evil, evil)),
-            (
-                "save_attachments",
-                save_attachments_script(evil, evil, evil, Some(evil)),
-            ),
-            (
-                "send",
-                send_script(&evil_vec, &evil_vec, evil, evil, &evil_vec),
-            ),
         ];
 
         for (name, (src, payload)) in cases {
@@ -833,10 +713,6 @@ mod tests {
         assert_eq!(
             apply_script("E1", "S1", &Action::Junk).0,
             apply_script(evil, evil, &Action::Move(evil.into())).0
-        );
-        assert_eq!(
-            send_script(&["a@b.c".into()], &[], "s", "b", &[]).0,
-            send_script(&evil_vec, &evil_vec, evil, evil, &evil_vec).0
         );
         assert_eq!(
             detail_batch_script(&[]).0,
@@ -913,30 +789,6 @@ mod tests {
         assert_eq!(multi_batch.items[1].id(), "S2/E2");
         assert_eq!(multi_batch.items[1].text, "Body 2");
         assert_eq!(multi_batch.items[1].attachments, vec!["x.pdf", "y.png"]);
-    }
-
-    #[test]
-    fn save_attachments_script_sanitizes_filenames_and_checks_containment() {
-        let (s, _) = save_attachments_script("E", "S", "C:\\t", None);
-        assert!(s.contains("[System.IO.Path]::GetFullPath($dir)"));
-        assert!(s.contains("[System.IO.Path]::GetFileName([string]$a.FileName)"));
-        assert!(s.contains("$leaf -eq '.' -or $leaf -eq '..'"));
-        assert!(s.contains(r"$leaf -match '[\\/:\x00-\x1F\x7F]'"));
-        assert!(s.contains("CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]"));
-        assert!(s.contains("[System.IO.Path]::GetFullPath((Join-Path $fullDir $leaf))"));
-        assert!(s.contains(
-            "$dest.StartsWith($fullDirWithSep, [System.StringComparison]::OrdinalIgnoreCase)"
-        ));
-        assert!(s.contains("$a.SaveAsFile($dest)"));
-        assert!(s.contains("$saved += $leaf"));
-        assert!(!s.contains("Join-Path $dir $a.FileName"));
-        assert!(!s.contains("$saved += [string]$a.FileName"));
-        assert!(s.contains("while ($used.ContainsKey($candidate))"));
-        assert!(s.contains("$a.FileName -ne [string]$inputData.only"));
-
-        let (only_s, only_p) = save_attachments_script("E", "S", "C:\\t", Some("plan 'été'.pdf"));
-        assert!(!only_s.contains("plan"));
-        assert_eq!(only_p["only"], "plan 'été'.pdf");
     }
 
     #[test]

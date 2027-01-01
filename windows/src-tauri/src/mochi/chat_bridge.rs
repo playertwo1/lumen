@@ -18,7 +18,7 @@ use tauri::{AppHandle, Emitter};
 use crate::chat::{self, Chat, ChatContext, ChatReply};
 use crate::settings::Settings;
 use crate::tasks::ferramentas::{com_blocos, e_de_tarefa, Resultado};
-use crate::{claude, cli_relay, local_chat, mail, openai_compat};
+use crate::{claude, cli_relay, local_chat, openai_compat};
 
 use super::approval_bridge::TauriApprovalRequester;
 use super::guardas::{
@@ -1716,59 +1716,6 @@ fn provider_name_for_turn(settings: &Settings) -> String {
     }
 }
 
-struct MailTurnGuard;
-
-impl Drop for MailTurnGuard {
-    fn drop(&mut self) {
-        mail::MAIL_TURN.store(false, Ordering::Relaxed);
-    }
-}
-
-async fn run_mail_turn(
-    app: &AppHandle,
-    chat: &Chat,
-    settings: &Settings,
-    runtime: &MochiRuntime,
-    query: String,
-    context: Option<ChatContext>,
-) -> Result<ChatReply, String> {
-    if crate::integrations::PAUSED.load(Ordering::Relaxed) {
-        let msg = ToolError::Paused.to_string();
-        emit_run_state(app, MochiRunState::Failed, None, Some(msg.clone()));
-        return Err(msg);
-    }
-    let (run_id, mut cancel_rx, silent_cancel) = runtime.begin_run_tracked();
-    let _guard = ActiveRunGuard { runtime, run_id };
-    emit_run_state(app, MochiRunState::Thinking, None, None);
-
-    let decorated = mail::decorate(&query).await;
-    mail::MAIL_TURN.store(true, Ordering::Relaxed);
-    let _mail_guard = MailTurnGuard;
-
-    let res = tokio::select! {
-        biased;
-        _ = super::wait_for_cancel(&mut cancel_rx) => {
-            let msg = ToolError::Cancelled.to_string();
-            if !silent_cancel.load(Ordering::SeqCst) {
-                emit_run_state(app, MochiRunState::Failed, None, Some(msg.clone()));
-            }
-            return Err(msg);
-        }
-        res = chat::send(app, chat, settings, decorated, context) => res,
-    };
-
-    match res {
-        Ok(reply) => {
-            emit_run_state(app, MochiRunState::Done, None, None);
-            Ok(reply)
-        }
-        Err(err) => {
-            emit_run_state(app, MochiRunState::Failed, None, Some(err.clone()));
-            Err(err)
-        }
-    }
-}
-
 /// Ponto de entrada único do comando `chat_send` conectado ao núcleo Mochi.
 pub async fn chat_send_with_mochi(
     app: &AppHandle,
@@ -1777,12 +1724,7 @@ pub async fn chat_send_with_mochi(
     runtime: &MochiRuntime,
     query: String,
     context: Option<ChatContext>,
-    mail_on: Option<bool>,
 ) -> Result<ChatReply, String> {
-    if mail_on == Some(true) {
-        return run_mail_turn(app, chat, settings, runtime, query, context).await;
-    }
-
     // J7.7: com uma tarefa parada numa pergunta ao dono, esta mensagem é a resposta dela. O turno
     // recomeça do mesmo ponto (mesma pergunta original, mesmo histórico de ferramentas).
     let parked_task = take_latest_parked(crate::whatsapp::gateway::now_ms());

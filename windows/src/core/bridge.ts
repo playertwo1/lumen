@@ -731,13 +731,11 @@ export const Bridge = {
   chatSend: (
     query: string,
     context: ChatContext | null,
-    mail = false,
     anexo: ChatAttachmentRef | null = null,
   ) =>
     callOrThrow<{ text: string; threadId?: string }>("chat_send", {
       query,
       context,
-      mail,
       anexo,
     }),
   /** J10.8: as tarefas e notas recentes que podem ir anexadas ao chat. */

@@ -140,36 +140,6 @@ export interface ClassifyResult {
   totalReported?: number | null;
 }
 
-export interface PreparedMail {
-  to: string[];
-  cc: string[];
-  subject: string;
-  body: string;
-  attachments: string[];
-  problem: "noPage" | "badAddress" | null;
-}
-
-export type PlanPhase =
-  | { kind: "preparing" }
-  | { kind: "ready" }
-  | { kind: "countdown"; seconds: number }
-  | { kind: "running"; done: number; total: number }
-  | { kind: "done"; ok: number; failed: number }
-  | { kind: "cancelled" };
-
-export interface PlanRun {
-  phase: PlanPhase;
-  summary: string;
-  sorts: { action: MailAction; messages: MailMessage[] }[];
-  replies: [MailMessage, string][];
-  saves: [MailMessage, string][];
-  mails: PreparedMail[];
-  notes: { kind: "missing" | "noPdf" | "fileMissing"; value: string }[];
-  testSentTo: string | null;
-  myAddress: string | null;
-  stepCount: number;
-}
-
 /** `nativo`: contas conectadas direto pelo provedor (Outlook pela Microsoft Graph, Gmail pela Gmail API), sem o MailCraft. */
 export type MailBackend = "mailcraft" | "outlook" | "nativo";
 
@@ -430,15 +400,7 @@ export const MailBridge = {
     if (!IS_TAURI) throw new Error("Disponível apenas no app desktop.");
     return invoke<NewsletterUndoResult>("mail_unsubscribe_undo", { batch });
   },
-  planShow: (id: string, text: string) =>
-    call<PlanRun>("mail_plan_show", { id, text }),
-  planTest: (id: string) => call<void>("mail_plan_test", { id }),
-  planStart: (id: string) => call<void>("mail_plan_start", { id }),
-  planCancel: (id: string) => call<void>("mail_plan_cancel", { id }),
 };
-
-/** The chat's Mail switch: off at each start, like the Mac's. */
-export const MailChat = { on: false };
 
 export function messageId(m: MailMessage): string {
   return `${m.storeId}/${m.entryId}`;

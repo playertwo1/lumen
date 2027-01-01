@@ -370,6 +370,7 @@ async fn step_with(
 }
 
 /// One chat turn with a model server; the island gets the streamed text as `chat-delta` events.
+#[allow(dead_code)]
 pub async fn send(
     app: &AppHandle,
     chat: &Chat,
