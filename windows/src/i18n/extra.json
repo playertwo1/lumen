@@ -16423,6 +16423,148 @@
       "tr": "Parçacıklar yüklenemedi",
       "ko": "스니펫을 불러올 수 없습니다",
       "ja": "スニペットを読み込めませんでした"
+    },
+    "{count} hours": {
+      "zh-Hans": {
+        "other": "{count} 小时"
+      },
+      "hi": {
+        "one": "{count} घंटा",
+        "other": "{count} घंटे"
+      },
+      "es": {
+        "one": "{count} hora",
+        "other": "{count} horas"
+      },
+      "ar": {
+        "zero": "{count} ساعة",
+        "one": "{count} ساعة",
+        "two": "ساعتان",
+        "few": "{count} ساعات",
+        "many": "{count} ساعة",
+        "other": "{count} ساعة"
+      },
+      "fr": {
+        "one": "{count} heure",
+        "other": "{count} heures"
+      },
+      "bn": {
+        "one": "{count} ঘণ্টা",
+        "other": "{count} ঘণ্টা"
+      },
+      "pt-BR": {
+        "one": "{count} hora",
+        "other": "{count} horas"
+      },
+      "ru": {
+        "one": "{count} час",
+        "few": "{count} часа",
+        "many": "{count} часов",
+        "other": "{count} часа"
+      },
+      "id": {
+        "other": "{count} jam"
+      },
+      "de": {
+        "one": "{count} Stunde",
+        "other": "{count} Stunden"
+      },
+      "tr": {
+        "one": "{count} saat",
+        "other": "{count} saat"
+      },
+      "ko": {
+        "other": "{count}시간"
+      },
+      "ja": {
+        "other": "{count}時間"
+      }
+    },
+    "{count} minutes": {
+      "zh-Hans": {
+        "other": "{count} 分钟"
+      },
+      "hi": {
+        "one": "{count} मिनट",
+        "other": "{count} मिनट"
+      },
+      "es": {
+        "one": "{count} minuto",
+        "other": "{count} minutos"
+      },
+      "ar": {
+        "zero": "{count} دقيقة",
+        "one": "{count} دقيقة",
+        "two": "دقيقتان",
+        "few": "{count} دقائق",
+        "many": "{count} دقيقة",
+        "other": "{count} دقيقة"
+      },
+      "fr": {
+        "one": "{count} minute",
+        "other": "{count} minutes"
+      },
+      "bn": {
+        "one": "{count} মিনিট",
+        "other": "{count} মিনিট"
+      },
+      "pt-BR": {
+        "one": "{count} minuto",
+        "other": "{count} minutos"
+      },
+      "ru": {
+        "one": "{count} минута",
+        "few": "{count} минуты",
+        "many": "{count} минут",
+        "other": "{count} минуты"
+      },
+      "id": {
+        "other": "{count} menit"
+      },
+      "de": {
+        "one": "{count} Minute",
+        "other": "{count} Minuten"
+      },
+      "tr": {
+        "one": "{count} dakika",
+        "other": "{count} dakika"
+      },
+      "ko": {
+        "other": "{count}분"
+      },
+      "ja": {
+        "other": "{count}分"
+      }
+    },
+    "Decrease 1 minute": {
+      "zh-Hans": "减少 1 分钟",
+      "hi": "1 मिनट कम करें",
+      "es": "Restar 1 minuto",
+      "ar": "إنقاص دقيقة واحدة",
+      "fr": "Diminuer d'une minute",
+      "bn": "১ মিনিট কমান",
+      "pt-BR": "Diminuir 1 minuto",
+      "ru": "Уменьшить на 1 минуту",
+      "id": "Kurangi 1 menit",
+      "de": "1 Minute verringern",
+      "tr": "1 dakika azalt",
+      "ko": "1분 줄이기",
+      "ja": "1分減らす"
+    },
+    "Increase 1 minute": {
+      "zh-Hans": "增加 1 分钟",
+      "hi": "1 मिनट बढ़ाएँ",
+      "es": "Sumar 1 minuto",
+      "ar": "زيادة دقيقة واحدة",
+      "fr": "Augmenter d'une minute",
+      "bn": "১ মিনিট বাড়ান",
+      "pt-BR": "Aumentar 1 minuto",
+      "ru": "Увеличить на 1 минуту",
+      "id": "Tambah 1 menit",
+      "de": "1 Minute erhöhen",
+      "tr": "1 dakika artır",
+      "ko": "1분 늘리기",
+      "ja": "1分増やす"
     }
   }
 }
