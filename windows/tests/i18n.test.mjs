@@ -1365,16 +1365,10 @@ test("plurals follow each language's rules", () => {
     assert.equal(files(21), "21 репозиторий");
   });
   inLanguage("zh-Hans", () => assert.equal(files(7), "7 个仓库"));
-  // The Mac's plural entry: Spanish one/other.
+  // Spanish one/other plural entry.
   inLanguage("es", () => {
-    assert.equal(
-      tn("✓ Connected · {count} model", "✓ Connected · {count} models", 1),
-      "✓ Conectado · 1 modelo",
-    );
-    assert.equal(
-      tn("✓ Connected · {count} model", "✓ Connected · {count} models", 2),
-      "✓ Conectado · 2 modelos",
-    );
+    assert.equal(tn("{count} model", "{count} models", 1), "1 modelo");
+    assert.equal(tn("{count} model", "{count} models", 2), "2 modelos");
   });
   assert.equal(
     tn("{count} result found", "{count} results found", 1),
@@ -1397,11 +1391,11 @@ test("plurals follow each language's rules", () => {
 });
 
 test("labels() tables and dates read in the current language", () => {
-  const table = labels({ bow: N_("Bow"), hat: N_("Party hat") });
-  assert.equal(table.bow, "Bow");
+  const table = labels({ allow: N_("Allow"), deny: N_("Deny") });
+  assert.equal(table.allow, "Allow");
   inLanguage("fr", () => {
-    assert.equal(table.bow, "Nœud");
-    assert.deepEqual(Object.keys(table), ["bow", "hat"]);
+    assert.equal(table.allow, "Autoriser");
+    assert.deepEqual(Object.keys(table), ["allow", "deny"]);
     assert.match(monthShort(9), /^oct/);
   });
   assert.equal(monthShort(9), "Oct");
@@ -1483,12 +1477,8 @@ test("German selects singular only for one in both plural catalogs", () => {
         `${count} ${count === 1 ? "Beitrag" : "Beiträge"}`,
       );
       assert.equal(
-        tn(
-          "✓ Connected · {count} model",
-          "✓ Connected · {count} models",
-          count,
-        ),
-        `✓ Verbunden · ${count} ${count === 1 ? "Modell" : "Modelle"}`,
+        tn("{count} model", "{count} models", count),
+        `${count} ${count === 1 ? "Modell" : "Modelle"}`,
       );
     }
   });
@@ -1537,12 +1527,8 @@ test("Turkish keeps nouns singular after counts in both tables", () => {
     for (const count of [0, 1, 2, 21]) {
       assert.equal(tn("{count} repo", "{count} repos", count), `${count} depo`);
       assert.equal(
-        tn(
-          "✓ Connected · {count} model",
-          "✓ Connected · {count} models",
-          count,
-        ),
-        `✓ Bağlı · ${count} model`,
+        tn("{count} model", "{count} models", count),
+        `${count} model`,
       );
     }
   });
@@ -1579,12 +1565,8 @@ test("Korean has one form after any count in both tables", () => {
         `저장소 ${count}개`,
       );
       assert.equal(
-        tn(
-          "✓ Connected · {count} model",
-          "✓ Connected · {count} models",
-          count,
-        ),
-        `✓ 연결됨 · 모델 ${count}개`,
+        tn("{count} model", "{count} models", count),
+        `모델 ${count}개`,
       );
     }
   });
@@ -1617,12 +1599,8 @@ test("Japanese has one form after any count in both tables", () => {
         `リポジトリ ${count} 個`,
       );
       assert.equal(
-        tn(
-          "✓ Connected · {count} model",
-          "✓ Connected · {count} models",
-          count,
-        ),
-        `✓ 接続済み · モデル ${count} 個`,
+        tn("{count} model", "{count} models", count),
+        `モデル ${count} 個`,
       );
     }
   });
@@ -1860,9 +1838,13 @@ test("every string the code shows is translated in every language", () => {
     .filter(([key]) => !isComplete(key) && !LUMEN_PT_BR_ONLY.has(key))
     .map(([key, path]) => `${path}: ${JSON.stringify(key)}`);
   assert.deepEqual(missing, []);
-  // And the hand-written table carries nothing the code no longer uses.
-  const unused = Object.keys(EXTRA.strings).filter((key) => !keys.has(key));
-  assert.deepEqual(unused, []);
+  // Neither catalog carries anything the code no longer uses.
+  const unusedExtra = Object.keys(EXTRA.strings).filter(
+    (key) => !keys.has(key),
+  );
+  assert.deepEqual(unusedExtra, []);
+  const unusedMac = Object.keys(MAC.strings).filter((key) => !keys.has(key));
+  assert.deepEqual(unusedMac, []);
 });
 
 test("lookup() answers from the merged tables", () => {
