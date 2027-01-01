@@ -24,12 +24,14 @@ import type { HubContext } from "../shell";
 import {
   button,
   card,
+  createAsyncActionGuard,
   emptyState,
   errorState,
   loadingState,
   row,
   segmented,
   setContextualLabel,
+  syncSegmented,
 } from "../ui";
 
 const SEARCH_DELAY_MS = 400;
@@ -115,6 +117,12 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
   let token = 0;
   let forecastToken = 0;
   let left = false;
+  let activeCurrentControls: HTMLButtonElement[] = [];
+  let activeChooseButtons: HTMLButtonElement[] = [];
+  const mutationGuard = createAsyncActionGuard(() => [
+    ...activeCurrentControls,
+    ...activeChooseButtons,
+  ]);
 
   async function loadConfig() {
     const loadingCard = loadingState("Carregando clima…");
@@ -145,11 +153,14 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
   }
 
   async function drawCurrent() {
+    const mineForecast = ++forecastToken;
     let preview: LiveBannerSlot | null = null;
+    let previewRow: HTMLElement | null = null;
     let forecastSkeleton: HTMLElement | null = null;
     redrawPreservingFocus(
       current,
       () => {
+        activeCurrentControls = [];
         if (configError) {
           const errCard = errorState(
             "Não foi possível carregar o clima",
@@ -171,59 +182,83 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
           return;
         }
         const city = config.city;
+        const unitButtons: HTMLButtonElement[] = [];
         const unit = segmented<"c" | "f">(
           [
             ["c", "°C"],
             ["f", "°F"],
           ],
           config.unit,
-          (unit) => {
-            void IlhaBridge.weatherUnit(unit).then((result) => {
-              if (!result.ok) {
-                status.show(result.error, {
-                  politeness: "assertive",
-                  force: true,
-                });
+          (nextUnit) => {
+            if (mutationGuard.busy) {
+              syncSegmented(unit, config.unit);
+              return;
+            }
+            if (nextUnit === config.unit) return;
+            const clickedBtn = unitButtons.find(
+              (btn) => btn.getAttribute("data-value") === nextUnit,
+            );
+            void mutationGuard.run(
+              async () => {
+                const result = await IlhaBridge.weatherUnit(nextUnit);
+                if (left) return;
+                if (!result.ok) {
+                  syncSegmented(unit, config.unit);
+                  status.show(result.error, {
+                    politeness: "assertive",
+                    force: true,
+                  });
+                  return;
+                }
+                config = result.value;
+                status.clear();
                 void drawCurrent();
-                return;
-              }
-              config = result.value;
-              status.clear();
-              void drawCurrent();
-            });
+              },
+              { button: clickedBtn },
+            );
           },
         );
         for (const btn of unit.querySelectorAll("button")) {
           const val = btn.getAttribute("data-value");
           if (val) btn.setAttribute("data-focus-key", `clima-unit-${val}`);
+          unitButtons.push(btn as HTMLButtonElement);
         }
         const off = button(
           "Desligar",
           () => {
-            void IlhaBridge.weatherOff().then((result) => {
-              if (!result.ok) {
-                status.show(result.error, {
-                  politeness: "assertive",
+            if (mutationGuard.busy) return;
+            void mutationGuard.run(
+              async () => {
+                const result = await IlhaBridge.weatherOff();
+                if (left) return;
+                if (!result.ok) {
+                  status.show(result.error, {
+                    politeness: "assertive",
+                    force: true,
+                  });
+                  return;
+                }
+                config = result.value;
+                status.show("Clima desligado.", {
+                  politeness: "polite",
                   force: true,
                 });
-                return;
-              }
-              config = result.value;
-              status.show("Clima desligado.", {
-                politeness: "polite",
-                force: true,
-              });
-              void drawCurrent();
-            });
+                void drawCurrent();
+              },
+              { button: off },
+            );
           },
           "",
           true,
         );
         off.setAttribute("data-focus-key", "clima-off");
+        activeCurrentControls = [...unitButtons, off];
         const label = [city.name, city.region].filter(Boolean).join(", ");
         const slot = liveBannerSlot({ class: "detail", politeness: "polite" });
         slot.show("Lendo a previsão…", { silent: true });
         preview = slot;
+        const pRow = h("div", { class: "hub-row" }, slot.el);
+        previewRow = pRow;
         const sk = h(
           "div",
           {
@@ -233,28 +268,35 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
           h("div", { class: "hub-sk", style: "height:12px;width:60%" }),
         );
         forecastSkeleton = sk;
-        current.append(
-          row("Cidade escolhida", label, unit, off),
-          h("div", { class: "hub-row" }, slot.el),
-          sk,
-        );
+        current.append(row("Cidade escolhida", label, unit, off), pRow, sk);
       },
       { fallback: () => input },
     );
     if (configError || !config.city || !preview) return;
-    const mineForecast = ++forecastToken;
     const forecast = await IlhaBridge.weather();
     if (left || mineForecast !== forecastToken) return;
     (forecastSkeleton as HTMLElement | null)?.remove();
     const weather =
       forecast.ok && forecast.value ? (forecast.value as Weather) : null;
-    (preview as LiveBannerSlot).show(
-      weather
-        ? weatherLine(weather, Date.now())
-        : "Sem previsão agora. A ilha tenta de novo mais tarde.",
-      { politeness: "polite" },
-    );
-    const days = weather ? (weather.days ?? []) : [];
+    if (!weather) {
+      (preview as LiveBannerSlot).clear();
+      (previewRow as HTMLElement | null)?.remove();
+      const errCard = errorState(
+        "Sem previsão agora",
+        "A ilha tenta de novo mais tarde.",
+        () => void drawCurrent(),
+        "Tentar de novo",
+      );
+      errCard.classList.add("hub-state-compact");
+      const retryBtn = errCard.querySelector("button");
+      retryBtn?.setAttribute("data-focus-key", "clima-retry");
+      current.append(errCard);
+      return;
+    }
+    (preview as LiveBannerSlot).show(weatherLine(weather, Date.now()), {
+      politeness: "polite",
+    });
+    const days = weather.days ?? [];
     if (days.length) {
       current.append(
         h(
@@ -272,24 +314,13 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
         ),
       );
     }
-    if (!weather) {
-      const errCard = errorState(
-        "Sem previsão agora",
-        "A ilha tenta de novo mais tarde.",
-        () => void drawCurrent(),
-        "Tentar de novo",
-      );
-      errCard.classList.add("hub-state-compact");
-      const retryBtn = errCard.querySelector("button");
-      retryBtn?.setAttribute("data-focus-key", "clima-retry");
-      current.append(errCard);
-    }
   }
 
   function drawResults(list: WeatherCity[]) {
     redrawPreservingFocus(
       results,
       () => {
+        activeChooseButtons = [];
         results.hidden = false;
         if (!list.length) {
           announce("Nenhuma cidade encontrada. Tente só o nome da cidade.", {
@@ -314,8 +345,14 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
           const chooseBtn = button(
             "Escolher",
             () => {
-              void IlhaBridge.weatherChoose(city, config.unit).then(
-                (result) => {
+              if (mutationGuard.busy) return;
+              void mutationGuard.run(
+                async () => {
+                  const result = await IlhaBridge.weatherChoose(
+                    city,
+                    config.unit,
+                  );
+                  if (left) return;
                   if (!result.ok) {
                     status.show(result.error, {
                       politeness: "assertive",
@@ -331,11 +368,13 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
                   const hadFocus = results.contains(
                     document.activeElement as Node | null,
                   );
+                  activeChooseButtons = [];
                   results.hidden = true;
                   input.value = "";
                   if (hadFocus) input.focus();
                   void drawCurrent();
                 },
+                { button: chooseBtn },
               );
             },
             "primary",
@@ -347,6 +386,7 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
             "Escolher",
             [city.name, city.region].filter(Boolean).join(", "),
           );
+          activeChooseButtons.push(chooseBtn);
           results.append(row(city.name, detail, chooseBtn));
         }
       },
@@ -360,6 +400,7 @@ export async function climaPage(page: HTMLElement, ctx: HubContext) {
     if (query.length < 2) {
       // Um pedido em andamento já não vale: quando ele voltar, não reabre a lista.
       token++;
+      activeChooseButtons = [];
       results.hidden = true;
       return;
     }
